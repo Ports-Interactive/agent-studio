@@ -136,7 +136,7 @@ fn well(id: &'static str, name: &'static str, cx: &mut App) -> El {
                 let own = look::chosen(cx).theme(mode, &look::themes(cx)).look();
                 let now = own.shown.get(id).copied().unwrap_or(now);
                 let began = began.clone();
-                let picks = ui::color_body("color", name, now, move |to, _, cx| {
+                let picks = ui::color_body("picked", name, now, move |to, _, cx| {
                     if !began.replace(true) {
                         look::begin(cx);
                     }

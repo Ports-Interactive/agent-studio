@@ -206,7 +206,7 @@ fn a_changed_color_becomes_a_theme_of_ones_own(cx: &mut TestAppContext) {
     assert_eq!(own(cx).dark, look::arranged::Paint::of(mine[0].id.clone()));
     // A color of it is changed by its text, and saved into it.
     click("color/text", cx);
-    click("color-text", cx);
+    click("picked/text", cx);
     keys("ctrl-a", cx);
     cx.simulate_input("ffffff");
     settle(cx);
@@ -271,8 +271,8 @@ fn a_key_is_pressed_anew(cx: &mut TestAppContext) {
     // Another that has the same says so, and Escape leaves it as it is.
     click("key/needs", cx);
     keys("ctrl-j", cx);
-    let texts = cx.update(|window, _| window.drawn_texts());
-    assert!(texts.iter().any(|(text, _)| text.contains("also Move to history")));
+    let told = reads(cx).join("\n");
+    assert!(told.contains("also Move to history"), "{told}");
     click("key/needs", cx);
     keys("escape", cx);
     assert_eq!(own(cx).keys["needs"], "Ctrl J");

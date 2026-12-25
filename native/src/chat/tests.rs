@@ -2,6 +2,7 @@
 //! its dialogs choose.
 mod ahead;
 mod drops;
+mod engine;
 mod find;
 mod folders;
 mod offers;
@@ -12,9 +13,7 @@ use super::{ChatPage, column::Handle};
 use crate::{
     format::{self, Millis},
     model::{HasModel, Letter, Model, Place, staged::Staged, user_message},
-    testing::{
-        choose_all, click, focused, keys, place, places, reads, settle, stage, turn, wheel,
-    },
+    testing::{choose_all, click, focused, keys, place, places, reads, settle, stage, turn, wheel},
     ui::typing,
 };
 use gpui_kit::{
@@ -201,8 +200,8 @@ fn a_bubble_is_as_wide_as_its_words(cx: &mut TestAppContext) {
     chat["messages"][0] = message("said", "user", "Which one?", json!({}));
     let workspace = json!({ "conversations": [chat] });
     let shown = open(workspace, Place::Chat("one".into()), cx);
-    let words = place("said/mine/words", shown.cx).expect("its words").size;
-    assert!(words.width < px(140.), "{words:?}");
+    let bubble = place("said/mine/words/bubble", shown.cx).expect("the bubble").size;
+    assert!(bubble.width < px(140.), "{bubble:?}");
 }
 
 #[gpui_kit::test]
@@ -302,10 +301,9 @@ fn a_fast_turn_of_the_wheel_goes_as_far_as_it_turned(cx: &mut TestAppContext) {
     };
     let workspace = json!({ "conversations": [tall("up"), tall("down")] });
     let mut shown = open(workspace, Place::Chat("up".into()), cx);
-    let near = |some: &[(SharedString, f64)], others: &[(SharedString, f64)]| {
-        let mut both = some.iter().zip(others);
-        some.len() == others.len()
-            && both.all(|(own, other)| own.0 == other.0 && (own.1 - other.1).abs() < 1.)
+    let near = |rows: &[(SharedString, f64)]| -> Vec<(SharedString, i64)> {
+        let whole = rows.iter().map(|(key, y)| (key.clone(), y.round() as i64));
+        whole.collect()
     };
     turn("chat", -20., shown.cx);
     let fast = shown.rows();
@@ -315,8 +313,7 @@ fn a_fast_turn_of_the_wheel_goes_as_far_as_it_turned(cx: &mut TestAppContext) {
     for _ in 0..20 {
         turn("chat", -1., shown.cx);
     }
-    let slow = shown.rows();
-    assert!(near(&fast, &slow), "{fast:?} {slow:?}");
+    assert_eq!(near(&fast), near(&shown.rows()));
 
     shown.go(Place::Chat("down".into()));
     let from_beginning = |shown: &mut Shown| {
@@ -336,8 +333,7 @@ fn a_fast_turn_of_the_wheel_goes_as_far_as_it_turned(cx: &mut TestAppContext) {
     for _ in 0..20 {
         turn("chat", 1., shown.cx);
     }
-    let slow = shown.rows();
-    assert!(near(&fast, &slow), "{fast:?} {slow:?}");
+    assert_eq!(near(&fast), near(&shown.rows()));
 }
 
 /// What is chosen goes across messages, those far out of sight among them, and copies in the order it
@@ -399,7 +395,7 @@ fn jump_to_latest_goes_to_the_end_and_follows_it(cx: &mut TestAppContext) {
     assert!(shown.cx.update(|window, _| typing(window)));
 }
 
-/// A message sent from the end glides there, and one sent from above it leaves the reader alone.
+/// A message sent glides into view, from wherever its reader was.
 #[gpui_kit::test]
 fn a_message_sent_from_the_end_glides_into_view(cx: &mut TestAppContext) {
     let workspace = json!({ "conversations": [long("one", 30)] });
@@ -416,10 +412,12 @@ fn a_message_sent_from_the_end_glides_into_view(cx: &mut TestAppContext) {
     shown.app.ends(&run, "complete");
     settle(shown.cx);
     shown.wheel(-900.);
-    let read = shown.rows();
+    assert!(!shown.follows());
     shown.send("one", "And on");
-    settle(shown.cx);
-    assert_eq!(shown.rows(), read);
+    for _ in 0..8 {
+        settle(shown.cx);
+    }
+    assert!(shown.follows());
 }
 
 /// A chat is read aloud in its order: whose each message is and when, its words, and how a reply ended
@@ -536,8 +534,7 @@ fn a_started_chat_and_the_one_that_started_it_lead_to_each_other(cx: &mut TestAp
         model.nav.read_with(shown.cx, |nav, _| nav.place().clone())
     }
     assert_eq!(place(&mut shown), Place::Chat(id(212).into()));
-    assert!(shown.place("of-chat").is_some());
-    click("of-chat/open", shown.cx);
+    click("of-chat", shown.cx);
     assert_eq!(place(&mut shown), Place::Chat(id(211).into()));
 }
 
@@ -558,7 +555,7 @@ fn a_chat_that_could_not_be_read_is_read_again(cx: &mut TestAppContext) {
         Ok(json!({ "chats": [{ "id": "chat-39", "file": "f", "chat": last, "kept": [] }] }))
     });
     click("read-again", shown.cx);
-    assert!(shown.row("chat-39-a2/heading").is_some());
+    assert!(shown.row("chat-39-a2/who").is_some());
 }
 
 /// Keys that scroll do so with the keyboard nowhere too, and a field keeps those that are its own.

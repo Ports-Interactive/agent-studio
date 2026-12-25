@@ -166,6 +166,7 @@ pub(super) fn row_of_lists(cx: &mut App) -> El {
             })
     });
     customize::part(el("div.lists"), "lists", 0, true)
+        .key("lists")
         .role("tablist")
         .says("Lists")
         .children(tabs)

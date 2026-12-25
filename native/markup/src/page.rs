@@ -116,7 +116,7 @@ impl Page {
     fn follow(&self, scale: f32) {
         if self.scale.replace(scale) != scale {
             self.worked.borrow_mut().clear();
-            self.drawn.borrow_mut().clear();
+            self.drawn.clear();
             self.revision.set(self.revision.get() + 1);
         }
     }

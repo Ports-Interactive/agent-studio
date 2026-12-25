@@ -542,6 +542,8 @@ impl Column {
         let now = self.now.expect("a frame began");
         let step = glide.step(left.max(0.), self.view, now);
         let Some(own) = step else {
+            // As good as there.
+            let laid = self.from(at, y - left.max(0.), Blank::UpTo(self.space))?;
             return Ok(Laid {
                 following: true,
                 ..laid

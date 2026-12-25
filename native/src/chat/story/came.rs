@@ -126,7 +126,9 @@ pub fn score(lane: &Lane, message: &Message, tool: &Tool, cx: &App) -> Option<Sc
 /// Lines of what a command printed, in their box.
 pub fn printed(id: SharedString, lines: Printed, window: &mut Window, cx: &mut App) -> El {
     let set = lines.set(cx);
-    let own = el("div.printed").put(code_lines(format!("{id}/lines"), Rc::new(lines), set));
+    let text: Vec<_> = (0..lines.count()).map(|at| lines.text(at).to_owned()).collect();
+    let own = el("div.printed").role("label").says(text.join("\n"));
+    let own = own.put(code_lines(format!("{id}/lines"), Rc::new(lines), set));
     sideways(id, own, window, cx)
 }
 
@@ -233,7 +235,7 @@ fn changes(
             parts.push(el("p.en-sum").child(line));
         }
         let id = lane.key(format_args!("came/{}/{at}", tool.id));
-        let (hidden, set) = (changed.hidden(), changed.set(cx));
+        let (hidden, set, told) = (changed.hidden(), changed.set(cx), changed.told());
         let lines = code_lines(format!("{id}/lines"), Rc::new(changed), set);
         let more = (hidden > 0).then(|| {
             el("button.dl-more")
@@ -241,7 +243,7 @@ fn changes(
                 .child(many(hidden, "more line", "more lines"))
                 .press(flips(lane, &opened(tool)))
         });
-        let own = el("div.dl").put(lines).children(more);
+        let own = el("div.dl").role("group").says(told).put(lines).children(more);
         parts.push(sideways(id, own, window, cx));
     }
     parts

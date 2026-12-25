@@ -2,15 +2,17 @@
 //! jobs, and the groups they are kept in.
 //!
 //! The computer that runs a screen's commands keeps it, and is asked for everything about it
-//! (calls.rs). What each computer has is held in shelves.rs, for the sidebar's tree (tree/, by the
-//! rules of groups.rs) and the page of a screen (page.rs, drawn by bar.rs), whose own page asks for
-//! things through bridge.rs. Its jobs show in a dialog of their own (jobs.rs and output.rs).
-mod bar;
+//! (calls.rs). What each computer has is held in shelves.rs, for the list at the side (tree/, by the
+//! rules of groups.rs) and the page of a screen (page.rs, drawn by head.rs), whose own page asks for
+//! things through bridge.rs. What can be done with one is in one menu (menus.rs and changes.rs), and
+//! its jobs show in another (jobs.rs and output.rs).
 mod bridge;
 mod calls;
-mod deletion;
+mod changes;
 mod groups;
+mod head;
 mod jobs;
+mod menus;
 mod output;
 mod page;
 mod shelves;
@@ -22,13 +24,10 @@ pub use page::page;
 pub use tree::scrolled_by;
 
 use crate::{
-    look::HasLook,
+    kit::{El, el, icon},
     sidebar,
-    ui::{TextStyles, aloud, icon, measured},
 };
-use gpui_kit::{
-    AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
-};
+use gpui_kit::{AnyElement, App, Context, IntoElement as _, SharedString, Window};
 use shelves::Shelves;
 use tree::Tree;
 
@@ -66,34 +65,39 @@ pub fn known(cx: &App) -> Vec<(SharedString, SharedString, SharedString)> {
 
 /// What the screen `id` is called, and nothing where no computer told of it.
 pub fn title(id: &str, cx: &App) -> SharedString {
-    let shelves = Shelves::get(cx).map(|shelves| shelves.read(cx));
-    let listed = shelves.and_then(|shelves| shelves.listed(id));
-    listed.map_or_else(SharedString::default, |listed| listed.title.clone())
+    page::listed(id, cx).map_or_else(SharedString::default, |listed| listed.title)
 }
 
-/// Has a computer list `screen` too, for a picture of one that is not there.
-#[cfg(any(feature = "pictures", feature = "checks"))]
-pub fn knows(screen: serde_json::Value, cx: &mut App) {
-    let shelves = Shelves::of(cx);
-    if let Ok(screen) = serde_json::from_value(screen) {
-        shelves.update(cx, |shelves, cx| shelves.note(screen, cx));
-    }
+/// The icon the screen `id` is shown by.
+pub fn icon_of(id: &str, cx: &App) -> SharedString {
+    let listed = page::listed(id, cx).unwrap_or_default();
+    listed.glyph().to_owned().into()
 }
 
-/// The page of the screen `id` while that is open, for who pictures it.
-#[cfg(any(feature = "pictures", feature = "checks"))]
-pub fn web_of(id: &str, cx: &App) -> Option<gpui_kit::Entity<crate::web::WebPage>> {
-    page::web_of(id, cx)
+/// Whether a job runs for the screen `id`.
+pub fn works(id: &str, cx: &App) -> bool {
+    page::listed(id, cx).is_some_and(|listed| listed.running > 0)
 }
 
-/// The screens of every computer in their groups, as the sidebar's Screens tab lists them, or what
-/// stands in their place: that they are being read, that there are none, or what could not be read.
+/// The screens of every computer in their groups, as the list at the side holds them, or what stands in
+/// their place: that they are being read, that there are none, or what could not be read.
 pub fn tree(window: &mut Window, cx: &mut App) -> AnyElement {
     let search = sidebar::search(cx);
     found(&search, window, cx)
 }
 
-/// The tab is open for as long as this is kept.
+/// A quiet line that says `text`, read aloud by its `role`.
+fn quiet(role: &str, text: impl Into<SharedString>) -> El {
+    let text = text.into();
+    el("p.none").role(role).says(text.clone()).child(text)
+}
+
+/// What the entries under it in a menu are.
+fn over(text: &'static str) -> El {
+    el("h5").role("heading").says(text).child(text)
+}
+
+/// The list is open for as long as this is kept.
 struct Visit;
 
 impl Visit {
@@ -120,74 +124,29 @@ impl Visit {
 /// As `tree`, of what `search` finds.
 fn found(search: &str, window: &mut Window, cx: &mut App) -> AnyElement {
     window.use_keyed_state("screens-tab", cx, Visit::new);
-    let look = cx.look();
     let shelves = Shelves::of(cx);
     let shown = shelves.read(cx);
     let (nothing, reads) = (shown.tree(search, cx).is_empty(), shown.is_loading());
-    let problems = shown.problems(cx);
-    let quiet = |text: SharedString, around: f32| {
-        div()
-            .px(px(8.))
-            .py(px(around))
-            .text_size(look.text_sm)
-            .leading(look.leading_normal)
-            .text_color(look.text_muted)
-            .child(aloud(text))
-    };
-    let content = if !nothing {
+    let problems = shown.problems(cx).into_iter().map(|problem| {
+        let (computer, error) = (problem.computer, problem.error);
+        format!("Could not read the screens of {computer}: {error}")
+    });
+    let whole = el("div");
+    let whole = if !nothing {
         let tree = Tree::of(cx);
         tree.update(cx, |tree, cx| tree.look_for(search, cx));
-        tree.into_any_element()
+        whole.put(tree)
     } else if reads {
-        quiet("Reading screens…".into(), 18.).into_any_element()
+        whole.child(quiet("status", "Reading screens…").class("in-group"))
     } else {
-        empty(search.trim().is_empty(), cx)
+        let (glyph, says) = match search.trim().is_empty() {
+            true => ("layout-dashboard", "No screens"),
+            false => ("search", "Nothing found"),
+        };
+        let empty = el("div.empty").key("screens/empty");
+        let says = el("p").role("status").says(says).child(says);
+        whole.child(empty.child(icon(glyph, 20.)).child(says))
     };
-    let problems = problems.into_iter().map(|problem| {
-        let (computer, error) = (problem.computer, problem.error);
-        let said = format!("Could not read the screens of {computer}: {error}");
-        quiet(said.into(), 4.)
-    });
-    div()
-        .pt(px(4.))
-        .pb(px(8.))
-        .child(content)
-        .children(problems.collect::<Vec<_>>())
-        .into_any_element()
-}
-
-/// A quiet mark over one short line, where nothing is listed (`SidebarEmpty.svelte`).
-fn empty(all: bool, cx: &App) -> AnyElement {
-    let look = cx.look();
-    let (glyph, text) = match all {
-        true => ("layout-dashboard", "No screens"),
-        false => ("search-x", "No matches"),
-    };
-    let tile = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(look.control_px(36.))
-        .border_1()
-        .border_color(look.border)
-        .rounded(look.radius_lg)
-        .bg(look.surface_1)
-        .child(icon(glyph, 17.).color(look.text_muted));
-    let said = div()
-        .text_size(look.text_sm)
-        .leading(look.leading_normal)
-        .weight(500.)
-        .text_color(look.text_secondary)
-        .child(aloud(text));
-    let whole = div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(10.))
-        .pt(px(32.))
-        .pb(px(16.))
-        .px(px(12.))
-        .child(tile)
-        .child(said);
-    measured("screens/empty", whole).into_any_element()
+    let problems = problems.map(|says| quiet("alert", says).class("in-group"));
+    whole.children(problems).into_any_element()
 }

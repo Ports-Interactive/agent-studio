@@ -16,7 +16,7 @@ const page_ = fileURLToPath(new URL('./page/', import.meta.url));
 /** What the page holds, as plain data. */
 const read = () => {
   const plain = (value) => JSON.parse(JSON.stringify(value, (key, own) => (typeof own === 'function' || key === 'beats' ? undefined : own)));
-  return plain({ PLACES, PROJECTS, ACCOUNTS, MODELS, CHATS, SESSIONS, PRS, RESULTS, FLOWS, SCREEN_LIST, FEED: S.feed, DRAFTS: S.drafts, FILES });
+  return plain({ PLACES, PROJECTS, ACCOUNTS, MODELS, CHATS, SESSIONS, PRS, RESULTS, FLOWS, SCREEN_LIST, JOBS, FEED: S.feed, DRAFTS: S.drafts, FILES });
 };
 
 const id = (() => {
@@ -148,6 +148,25 @@ function workspace(world) {
       });
     });
   }
+  // The screens: each with a small page of its own, those of a group in it, and their jobs.
+  const minutes = (count) => iso(now - count * 60e3);
+  const groups = [...new Set(world.SCREEN_LIST.map((own) => own.group))].filter(Boolean);
+  const environment = (own) => id(envs[own.on]);
+  const screens = () => ({
+    list: world.SCREEN_LIST.map((own, index) => {
+      const project = projects.get(world.CHATS.find((chat) => chat.id === own.chat)?.p)?.path ?? '';
+      return {
+        id: id(`screen ${own.id}`), revision: 1, title: own.name, description: '', icon: own.icon, environmentId: environment(own), project, folder: project,
+        conversationId: id(own.chat || 'no chat'), createdAt: minutes(300 + index), updatedAt: minutes(10 + index), commands: 0, tools: 0, allowed: true, running: 0,
+        ...(own.group ? { group: id(`group ${own.group}`) } : {}), html: `<h1>${own.name}</h1>`,
+      };
+    }),
+    groups: groups.map((name) => ({ id: id(`group ${name}`), name, environmentId: environment(world.SCREEN_LIST.find((own) => own.group === name)), createdAt: minutes(400) })),
+    jobs: Object.fromEntries(world.SCREEN_LIST.map((own) => [id(`screen ${own.id}`), world.JOBS.filter((job) => job.screen === own.id).map((job) => ({
+      job: { id: id(`job ${job.id}`), label: job.name, params: {}, keep: true, state: 'done', exitCode: 0, startedAt: iso(timeOf(job.at, now)), durationMs: job.secs * 1000 },
+      text: job.out.map((line) => `${line}\n`).join(''),
+    }))])),
+  });
   const accounts = Object.values(world.ACCOUNTS);
   const connections = accounts.flatMap((own) => own.on.map((on) => ({ id: connection(own.id, on), environmentId: id(envs[on]), accountId: id(own.id), profile: own.name.includes('CLI login') ? 'existing' : 'isolated' })));
   const statuses = Object.fromEntries(connections.map((own) => {
@@ -174,7 +193,8 @@ function workspace(world) {
     appSessions: sessions,
     preferences: { lastProvider: 'claude', modelByProvider: { claude: 'opus', codex: 'gpt-6.3-astra', gemini: 'gemini-4-neon' }, reasoningByProvider: { claude: 'max' }, recentLocations: world.PROJECTS.filter((own) => own.path).map((own) => location(own.id)) },
     conversations,
-    accounts: { clis: ['claude', 'codex', 'gemini'].map((own) => ({ id: own, installed: true, version: '1.2.3', auth: 'ready', detail: 'Signed in', location: 'Windows' })), statuses },
+    screens: screens(),
+    accounts: { clis: ['claude', 'codex', 'gemini'].map((own) => ({ id: own, installed: true, version: '1.2.3', auth: 'ready', detail: 'Signed in', location: 'Windows' })), statuses, presence: [{ environmentId: id('vps'), online: true }] },
     answers: { installed_fonts: [{ family: 'Consolas', mono: true }], resource_usage: null },
     names: Object.fromEntries(world.CHATS.map((own) => [own.id, id(own.id)])),
   };

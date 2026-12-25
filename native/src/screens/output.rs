@@ -4,15 +4,13 @@ use super::calls::{Chunk, Stream};
 use crate::{
     chat::{
         Piece,
-        column::{Handle, Messages},
+        column::{Handle, Lies, Messages, column as column_of},
     },
-    look::HasLook,
-    text,
-    ui::TextStyles,
+    kit, text, ui,
 };
 use gpui_kit::{
-    App, FontWeight, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, Window, div,
+    App, Font, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use std::{ops::Range, rc::Rc};
 
@@ -147,6 +145,29 @@ impl Printout {
             rest = after;
         }
     }
+
+    /// The last `count` lines, fewer where it has no more: a look at its end, for which one longer than any
+    /// box begins where it may.
+    pub fn last_lines(&self, count: usize) -> Vec<SharedString> {
+        let mut text = String::new();
+        for block in self.blocks.iter().rev() {
+            text.insert_str(0, &block.text);
+            let lines = text.trim_end_matches('\n').matches('\n').count();
+            if lines >= count || text.len() > LONGEST {
+                break;
+            }
+        }
+        let text = text.trim_end_matches('\n');
+        if text.is_empty() {
+            return Vec::new();
+        }
+        let mut lines: Vec<_> = text.rsplit('\n').take(count).collect();
+        lines.reverse();
+        lines
+            .into_iter()
+            .map(|line| line.to_owned().into())
+            .collect()
+    }
 }
 
 /// What the printout's column is named by there.
@@ -159,8 +180,54 @@ pub fn column() -> Handle {
     handle
 }
 
-fn draw(number: usize, block: &Block, cx: &App) -> impl IntoElement + use<> {
-    let look = cx.look();
+/// All of a printout in a column of its own, which follows its end and whose text can be chosen, in the
+/// letters of the element it fills.
+#[derive(IntoElement)]
+pub struct Whole {
+    pub name: SharedString,
+    pub printed: Rc<Printout>,
+    pub column: Handle,
+}
+
+impl RenderOnce for Whole {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let set = kit::around().map(|around| {
+            let letters = &around.computed().letters;
+            Set {
+                font: letters.font(),
+                size: px(letters.size),
+                line: px(letters.line_px(window.scale_factor())),
+                color: letters.color,
+            }
+        });
+        let shown = Shown {
+            printed: self.printed,
+            looks: ui::made_of(format!("{set:?}")),
+            set,
+        };
+        let lies = Lies {
+            // As wide as there is room for, within what its element has around it.
+            widest: px(1e5),
+            aside: px(0.),
+            above: px(0.),
+            below: px(0.),
+        };
+        let column = column_of(self.name, &self.column, Rc::new(shown), lies, false);
+        div().size_full().child(column)
+    }
+}
+
+/// How letters are set.
+#[derive(Clone, Debug)]
+struct Set {
+    font: Font,
+    size: Pixels,
+    line: Pixels,
+    color: Hsla,
+}
+
+/// A block of it.
+fn draw(number: usize, block: &Block, set: Option<&Set>) -> impl IntoElement + use<> {
     let id = ("printed", number);
     let words = text::selectable(id, block.text.clone()).warned(block.warned.clone());
     div()
@@ -168,10 +235,12 @@ fn draw(number: usize, block: &Block, cx: &App) -> impl IntoElement + use<> {
         .role(Role::Paragraph)
         .aria_label(block.text.clone())
         .w_full()
-        .font(look.code.font(FontWeight(400.)))
-        .text_size(look.text_xs)
-        .leading(1.55)
-        .text_color(look.text)
+        .when_some(set.cloned(), |this, set| {
+            this.font(set.font)
+                .text_size(set.size)
+                .line_height(set.line)
+                .text_color(set.color)
+        })
         .child(words)
 }
 
@@ -183,26 +252,31 @@ impl Printout {
 }
 
 /// A printout as its column asks for it.
-pub struct Shown(pub Rc<Printout>);
+struct Shown {
+    printed: Rc<Printout>,
+    set: Option<Set>,
+    /// A number for how that is.
+    looks: u64,
+}
 
 impl Messages for Shown {
     fn generation(&self, _: usize, _: &SharedString, _: &mut App) -> u64 {
-        let last = self.0.blocks.last().map_or(0, |last| last.text.len());
-        (self.0.blocks.len() as u64) << 32 | last as u64
+        let last = self.printed.blocks.last().map_or(0, |last| last.text.len());
+        ui::made_of((self.printed.blocks.len(), last, self.looks))
     }
 
     fn pieces(&self, _: usize, _: &SharedString, _: &mut Window, _: &mut App) -> Vec<Piece> {
-        if self.0.blocks.is_empty() {
+        if self.printed.blocks.is_empty() {
             // The column asks for more of what it shows, so something always does.
             return vec![Piece::new("printed", 0, |_, _| div().into_any_element())];
         }
-        let blocks = self.0.blocks.iter().enumerate();
+        let blocks = self.printed.blocks.iter().enumerate();
         blocks
             .map(|(number, block)| {
-                let (key, version) = (format!("printed/{number}"), block.text.len() as u64);
-                let block = block.clone();
-                Piece::new(key, version, move |_, cx| {
-                    draw(number, &block, cx).into_any_element()
+                let version = ui::made_of((block.text.len(), self.looks));
+                let (block, set) = (block.clone(), self.set.clone());
+                Piece::new(format!("printed/{number}"), version, move |_, _| {
+                    draw(number, &block, set.as_ref()).into_any_element()
                 })
             })
             .collect()
@@ -258,6 +332,23 @@ mod tests {
         assert_eq!(lines_of, [60, 60, 60, 22]);
         assert!(printout.blocks[0].text.starts_with(&*first.text));
         assert_eq!(printout.text(), format!("{}{lines}", first.text));
+    }
+
+    #[test]
+    fn a_look_at_its_end_has_whole_lines() {
+        let mut printout = Printout::default();
+        assert!(printout.last_lines(3).is_empty());
+        printout.push(&chunk(Stream::Stdout, "one\n"));
+        assert_eq!(printout.last_lines(3), ["one"]);
+        let lines: String = (0..200).map(|line| format!("line {line}\n")).collect();
+        printout.push(&chunk(Stream::Stdout, &lines));
+        printout.push(&chunk(Stream::Stderr, "last, still "));
+        printout.push(&chunk(Stream::Stderr, "going"));
+        let end = ["line 198", "line 199", "last, still going"];
+        assert_eq!(printout.last_lines(3), end);
+        let long = "é".repeat(LONGEST);
+        printout.push(&chunk(Stream::Stdout, &long));
+        assert_eq!(printout.last_lines(3).len(), 1);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! The screens of every computer as a tree (src/lib/screen-groups.ts): under each computer its groups
+//! The screens of every computer as a tree (src/lib/screen-groups.ts): of each computer its groups
 //! by name, each holding its own groups and then its screens as the computer lists them, the newest
 //! first, and after them the screens in no group. The computer that keeps screens keeps their groups.
 use super::calls::{Group, Listed, Regroup};
@@ -197,22 +197,18 @@ pub fn tree(
     sections
 }
 
-/// A place a screen or a group can go: a group, or the top of its computer.
+/// A group a screen or another group can go into.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Destination {
-    pub group: Option<SharedString>,
+    pub group: SharedString,
     pub name: SharedString,
-    pub depth: usize,
+    /// The names of the groups it is in, from the top.
+    pub within: Vec<SharedString>,
 }
 
-/// Where something of `environment` can go, in the tree's order: the top of its computer, named `top`,
-/// then each group there but `moving` and what that holds.
-pub fn destinations(
-    groups: &[Group],
-    environment: &str,
-    top: SharedString,
-    moving: Option<&str>,
-) -> Vec<Destination> {
+/// The groups something of `environment` can go into, in the tree's order: each there but `moving` and
+/// what that holds.
+pub fn destinations(groups: &[Group], environment: &str, moving: Option<&str>) -> Vec<Destination> {
     let known = Known::of(groups);
     let mut held: HashMap<Option<&str>, Vec<&Group>> = HashMap::new();
     for group in groups
@@ -225,24 +221,24 @@ pub fn destinations(
     for groups in held.values_mut() {
         groups.sort_by(|one, other| by_name(&other.name, &one.name));
     }
-    let mut places = vec![Destination {
-        group: None,
-        name: top,
-        depth: 0,
-    }];
+    let mut places = Vec::new();
     let begins = held.remove(&None).unwrap_or_default();
-    let mut next: Vec<(&Group, usize)> = begins.into_iter().map(|group| (group, 1)).collect();
-    while let Some((group, depth)) = next.pop() {
+    let mut next: Vec<_> = begins
+        .into_iter()
+        .map(|group| (group, Vec::new()))
+        .collect();
+    while let Some((group, within)) = next.pop() {
         if moving == Some(&group.id) {
             continue;
         }
+        let path: Vec<SharedString> = within.iter().chain([&group.name]).cloned().collect();
         places.push(Destination {
-            group: Some(group.id.clone()),
+            group: group.id.clone(),
             name: group.name.clone(),
-            depth,
+            within,
         });
-        let within = held.remove(&Some(&*group.id)).unwrap_or_default();
-        next.extend(within.into_iter().map(|group| (group, depth + 1)));
+        let holds = held.remove(&Some(&*group.id)).unwrap_or_default();
+        next.extend(holds.into_iter().map(|group| (group, path.clone())));
     }
     places
 }
@@ -414,27 +410,26 @@ mod tests {
 
     #[test]
     fn a_group_never_goes_into_itself() {
-        let names = |environment: &str, top: &'static str, moving: Option<&str>| {
-            let places = destinations(&groups(), environment, top.into(), moving);
-            let name = |place: Destination| format!("{}{}", "-".repeat(place.depth), place.name);
+        let names = |environment: &str, moving: Option<&str>| {
+            let places = destinations(&groups(), environment, moving);
+            let name = |place: Destination| {
+                let path = place.within.into_iter().chain([place.name]);
+                path.collect::<Vec<_>>().join(" › ")
+            };
             places.into_iter().map(name).collect::<Vec<_>>()
         };
         assert_eq!(
-            names("desk", "Desktop", None),
+            names("desk", None),
             [
-                "Desktop",
-                "-Edvisor",
-                "--archive",
-                "--Linear",
-                "-Empty",
-                "-Unreal editors"
+                "Edvisor",
+                "Edvisor › archive",
+                "Edvisor › Linear",
+                "Empty",
+                "Unreal editors"
             ]
         );
-        assert_eq!(
-            names("desk", "Desktop", Some("2")),
-            ["Desktop", "-Empty", "-Unreal editors"]
-        );
-        assert_eq!(names("wsl", "Ubuntu", None), ["Ubuntu", "-Edvisor"]);
+        assert_eq!(names("desk", Some("2")), ["Empty", "Unreal editors"]);
+        assert_eq!(names("wsl", None), ["Edvisor"]);
         let groups = groups();
         assert!(is_inside(&groups, "3", "2") && is_inside(&groups, "2", "2"));
         assert!(!is_inside(&groups, "2", "3"));

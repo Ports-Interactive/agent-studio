@@ -1,105 +1,69 @@
-//! The page of a screen: with what its own page shows in the window, and in the states it has without
-//! one.
-use super::NOW;
-use agent_studio_native::{
-    look::HasLook,
-    model::{HasModel, Model, Place},
-    screens,
-    ui::measured,
-    web::Phase,
-};
-use futures::FutureExt;
-use gpui_kit::{
-    AnyElement, AnyView, App, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
-};
+//! What the computers of a sample world answer of their screens, by the `screens` of its workspace: each
+//! as it is listed with its page, their groups, and the jobs of each with what they printed.
+use agent_studio_native::model::staged::Staged;
+use futures::{FutureExt, future::BoxFuture};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
-/// A computer that is there and one that is not, whose screens answer by their ids.
-fn stage(cx: &mut App) {
-    let workspace = json!({
-        "installation": { "id": "here", "computerId": "pc", "name": "Desktop",
-            "platform": "windows" },
-        "fleet": {
-            "computers": [{ "id": "pc", "name": "Desktop" }, { "id": "away", "name": "Laptop" }],
-            "environments": [
-                { "id": "here", "computerId": "pc", "name": "Windows", "platform": "windows" },
-                { "id": "away", "computerId": "away", "name": "Linux", "platform": "linux" },
-            ],
-            "accounts": [], "connections": [],
-        },
-        "conversations": [],
-    });
-    let staged = Model::stage(workspace, NOW, cx);
-    staged.answers_in_time("manage_screen", |asked| {
-        let request = &asked["request"];
-        let answer: Result<Value, String> = match (request["op"].as_str(), &request["id"]) {
-            (Some("read"), id) if id == "opens" => {
-                return futures::future::pending().boxed();
-            }
-            (Some("read"), id) if id == "builds" => Ok(json!({
-                "id": "builds", "revision": 1, "title": "Build status", "environmentId": "here",
-                "html": include_str!("../../samples/screen.html"),
-            })),
-            (Some("read"), _) => Err("This screen is no longer on this computer.".into()),
-            _ => Ok(json!({ "screens": [], "groups": [], "values": {}, "jobs": [] })),
-        };
-        futures::future::ready(answer).boxed()
-    });
+/// What the computer of the environment `on` answers.
+fn answer(screens: &Value, on: &Value, request: &Value) -> Result<Value, String> {
+    let its = |list: &Value| {
+        let list = list.as_array().cloned().unwrap_or_default().into_iter();
+        let own = list.filter(|own| own["environmentId"] == *on);
+        own.collect::<Vec<_>>()
+    };
+    let (list, id) = (its(&screens["list"]), &request["id"]);
+    let jobs = &screens["jobs"][id.as_str().unwrap_or_default()];
+    Ok(match request["op"].as_str().unwrap_or_default() {
+        "list" => json!({ "screens": list, "groups": its(&screens["groups"]) }),
+        "read" => {
+            let found = list.into_iter().find(|screen| screen["id"] == *id);
+            found.ok_or("This screen is no longer on this computer.")?
+        }
+        "load" => json!({ "values": {} }),
+        "jobs" => {
+            let jobs = jobs.as_array().into_iter().flatten();
+            let jobs: Vec<_> = jobs.map(|job| job["job"].clone()).collect();
+            json!({ "jobs": jobs })
+        }
+        "output" => {
+            let mut jobs = jobs.as_array().into_iter().flatten();
+            let own = jobs.find(|own| own["job"]["id"] == request["job"]);
+            let own = own.ok_or("This job is no longer kept on this computer.")?;
+            let text = own["text"].as_str().unwrap_or_default();
+            let chunks = match request["after"] == 0 {
+                true => json!([{ "stream": "stdout", "text": text }]),
+                false => json!([]),
+            };
+            json!({ "chunks": chunks, "next": text.len(), "job": own["job"] })
+        }
+        _ => return Err("The scene does not do that.".into()),
+    })
 }
 
-fn page(environment: &'static str, id: &'static str, window: &mut Window, cx: &mut App) -> AnyView {
-    screens::page(environment.into(), id.into(), window, cx)
-}
-
-pub struct State(Vec<(SharedString, AnyView)>);
-
-/// Opens the screen of the scene `name`, or those of its states.
-pub fn open(name: &str, window: &mut Window, cx: &mut App) -> State {
-    stage(cx);
-    if name == "screen" {
-        let nav = cx.model().nav.clone();
-        let place = Place::Screen {
-            environment: "here".into(),
-            id: "builds".into(),
-        };
-        nav.update(cx, |nav, cx| nav.go(place, cx));
-        return State(vec![("screen".into(), page("here", "builds", window, cx))]);
+/// The same as the core gives it: who waits for more of a job that runs has it as there is some, which
+/// here is never.
+fn in_time(screens: &Value, asked: &Value) -> BoxFuture<'static, Result<Value, String>> {
+    let request = &asked["request"];
+    let answer = answer(screens, &asked["environmentId"], request);
+    let news = answer.as_ref().is_ok_and(|answer| {
+        let nothing = answer["chunks"].as_array().is_some_and(Vec::is_empty);
+        !nothing || answer["job"]["state"] != "running"
+    });
+    match request["wait"] == true && answer.is_ok() && !news {
+        true => futures::future::pending().boxed(),
+        false => futures::future::ready(answer).boxed(),
     }
-    screens::knows(
-        json!({ "id": "offline", "revision": 1, "title": "Builds of every branch",
-            "description": "What each of them prints", "environmentId": "away",
-            "project": "/home/me/bluevox", "folder": "/home/me/bluevox" }),
-        cx,
-    );
-    let states = [("away", "offline"), ("here", "fails"), ("here", "opens")];
-    State(
-        states
-            .into_iter()
-            .map(|(environment, id)| (id.into(), page(environment, id, window, cx)))
-            .collect(),
-    )
 }
 
-/// Whether the screen's own page shows what it holds.
-pub fn is_shown(cx: &App) -> bool {
-    screens::web_of("builds", cx).is_some_and(|web| *web.read(cx).phase() == Phase::Shown)
-}
-
-pub fn draw(state: &State, _: &mut Window, cx: &mut App) -> AnyElement {
-    let look = cx.look();
-    let alone = state.0.len() == 1;
-    let places = state.0.iter().map(|(name, page)| {
-        let place = div()
-            .flex()
-            .flex_col()
-            .bg(look.bg_sidebar)
-            .child(page.clone());
-        let place = if alone {
-            place.h_full()
-        } else {
-            place.h(px(220.))
-        };
-        measured(name.clone(), place)
+pub fn answers(staged: &Staged, screens: Value) {
+    let screens = Arc::new(screens);
+    let others = screens.clone();
+    staged.answers_in_time("manage_screen", move |asked| in_time(&screens, asked));
+    staged.answers_in_time("ask_computer", move |asked| {
+        match asked["method"] == "screens" {
+            true => in_time(&others, &asked["args"]),
+            false => futures::future::ready(Err("The scene does not do that.".into())).boxed(),
+        }
     });
-    div().size_full().children(places).into_any_element()
 }

@@ -7,7 +7,7 @@ use crate::{
     motion::eased,
     screens::{
         groups::{group_of, is_inside, parent_of},
-        shelves::{Shelves, Shown},
+        shelves::Shelves,
     },
 };
 use gpui_kit::{
@@ -39,10 +39,9 @@ impl Item {
     }
 }
 
-/// A place something can be let go over, as it was last drawn: a group, or the top of a computer.
+/// A place something can be let go over, as it was last drawn: a group, or what is around them all.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Zone {
-    pub computer: SharedString,
     pub group: Option<SharedString>,
     pub bounds: Bounds<Pixels>,
 }
@@ -58,11 +57,10 @@ pub fn zone_at(
     zones.find(|zone| zone.bounds.contains(&at) && !zone.group.as_ref().is_some_and(&carried))
 }
 
-/// The pointer went down on what moves an item of `computer`.
+/// The pointer went down on what moves an item.
 #[derive(Clone, Debug)]
 pub struct Press {
     pub item: Item,
-    pub computer: SharedString,
     pub at: Point<Pixels>,
     /// How far the list was scrolled.
     pub scrolled: Pixels,
@@ -78,7 +76,7 @@ impl Press {
 pub struct Drag {
     pub press: Press,
     pub pointer: Point<Pixels>,
-    /// Where it would land: a group, or the top of its computer.
+    /// Where it would land: a group, or outside of all.
     pub over: Option<Option<SharedString>>,
     /// When the list last scrolled for it.
     last: Option<Instant>,
@@ -144,15 +142,14 @@ impl Returning {
 }
 
 impl Tree {
-    /// The pointer went down on what moves `item`.
-    pub(super) fn pressed(&mut self, item: Item, shown: &Shown, event: &MouseDownEvent, cx: &App) {
+    /// The pointer went down on what moves `item`, if its computer moves it now.
+    pub(super) fn pressed(&mut self, item: Item, usable: bool, event: &MouseDownEvent, cx: &App) {
         self.dragged = false;
         let held = event.modifiers;
         let plain = !(held.control || held.platform || held.shift || held.alt);
-        if plain && shown.is_usable() && self.drag.is_none() {
+        if plain && usable && self.drag.is_none() {
             self.press = Some(Press {
                 item,
-                computer: shown.section.computer.id.clone(),
                 at: event.position,
                 scrolled: scrolled(cx),
             });
@@ -184,7 +181,7 @@ impl Tree {
         let groups = shelves.groups();
         let into = zone.group.as_ref();
         let named = |id: &SharedString| groups.iter().find(|group| group.id == *id);
-        // The top of a computer holds the screens of each of its environments.
+        // Outside of all groups stand the screens of every environment.
         let holds = |environment: &str| match into {
             Some(into) => named(into).is_some_and(|into| into.environment_id == environment),
             None => true,
@@ -210,9 +207,9 @@ impl Tree {
         cx.defer(move |cx| {
             let _ = tree.update(cx, |tree, _| tree.dragged = false);
         });
-        let (item, computer) = (drag.press.item.clone(), drag.press.computer.clone());
+        let item = drag.press.item.clone();
         match drag.over.clone().filter(|_| lands) {
-            Some(into) => self.move_into(&computer, &item, into, false, cx),
+            Some(into) => self.move_into(&item, into, false, cx),
             None => {
                 let now = cx.background_executor().now();
                 let from = drag.offset(scrolled(cx));
@@ -254,8 +251,13 @@ impl Tree {
             Item::Group(id) => is_inside(&groups, group, id),
             Item::Screen(_) => false,
         };
-        let zone = zone_at(&laid.zones, drag.pointer, carried);
-        let zone = zone.filter(|zone| zone.computer == drag.press.computer);
+        // All the room the list has is outside of its groups, however few they are.
+        let outside = scroller(cx).map(|scroll| Zone {
+            group: None,
+            bounds: scroll.bounds(),
+        });
+        let outside = outside.filter(|zone| zone.bounds.contains(&drag.pointer));
+        let zone = zone_at(&laid.zones, drag.pointer, carried).or(outside.as_ref());
         let taken = zone.filter(|zone| Self::accepts(&drag.press.item, zone, shelves));
         drag.over = taken.map(|zone| zone.group.clone());
         window.request_animation_frame();
@@ -281,7 +283,6 @@ mod tests {
     fn press() -> Press {
         Press {
             item: Item::Screen("a".into()),
-            computer: "pc".into(),
             at: point(px(50.), px(100.)),
             scrolled: px(20.),
         }
@@ -322,7 +323,6 @@ mod tests {
     #[test]
     fn it_lands_in_the_innermost_place_under_the_pointer() {
         let zone = |group: Option<&'static str>, top: f32, height: f32| Zone {
-            computer: "pc".into(),
             group: group.map(Into::into),
             bounds: Bounds::new(point(px(0.), px(top)), size(px(200.), px(height))),
         };

@@ -5359,6 +5359,151 @@
    ]
   }
  ],
+ "screens": {
+  "list": [
+   {
+    "id": "00000000-0000-4000-8000-000000000318",
+    "revision": 1,
+    "title": "Road to 2.0",
+    "description": "",
+    "icon": "flag",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "project": "",
+    "folder": "",
+    "conversationId": "00000000-0000-4000-8000-000000000076",
+    "createdAt": "2026-12-24T09:58:00.000Z",
+    "updatedAt": "2026-12-24T14:48:00.000Z",
+    "commands": 0,
+    "tools": 0,
+    "allowed": true,
+    "running": 0,
+    "group": "00000000-0000-4000-8000-000000000319",
+    "html": "<h1>Road to 2.0</h1>"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000320",
+    "revision": 1,
+    "title": "Run tidepool",
+    "description": "",
+    "icon": "play",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "project": "C:\\Projects\\tidepool",
+    "folder": "C:\\Projects\\tidepool",
+    "conversationId": "00000000-0000-4000-8000-000000000014",
+    "createdAt": "2026-12-24T09:57:00.000Z",
+    "updatedAt": "2026-12-24T14:47:00.000Z",
+    "commands": 0,
+    "tools": 0,
+    "allowed": true,
+    "running": 0,
+    "group": "00000000-0000-4000-8000-000000000319",
+    "html": "<h1>Run tidepool</h1>"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000321",
+    "revision": 1,
+    "title": "Harbours at a glance",
+    "description": "",
+    "icon": "anchor",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "project": "C:\\Projects\\tidepool",
+    "folder": "C:\\Projects\\tidepool",
+    "conversationId": "00000000-0000-4000-8000-000000000014",
+    "createdAt": "2026-12-24T09:56:00.000Z",
+    "updatedAt": "2026-12-24T14:46:00.000Z",
+    "commands": 0,
+    "tools": 0,
+    "allowed": true,
+    "running": 0,
+    "group": "00000000-0000-4000-8000-000000000319",
+    "html": "<h1>Harbours at a glance</h1>"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000322",
+    "revision": 1,
+    "title": "My day",
+    "description": "",
+    "icon": "calendar-days",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "project": "",
+    "folder": "",
+    "conversationId": "00000000-0000-4000-8000-000000000076",
+    "createdAt": "2026-12-24T09:55:00.000Z",
+    "updatedAt": "2026-12-24T14:45:00.000Z",
+    "commands": 0,
+    "tools": 0,
+    "allowed": true,
+    "running": 0,
+    "html": "<h1>My day</h1>"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000323",
+    "revision": 1,
+    "title": "Room on the server",
+    "description": "",
+    "icon": "hard-drive",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "project": "/srv/harbour",
+    "folder": "/srv/harbour",
+    "conversationId": "00000000-0000-4000-8000-000000000061",
+    "createdAt": "2026-12-24T09:54:00.000Z",
+    "updatedAt": "2026-12-24T14:44:00.000Z",
+    "commands": 0,
+    "tools": 0,
+    "allowed": true,
+    "running": 0,
+    "html": "<h1>Room on the server</h1>"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000324",
+    "revision": 1,
+    "title": "What screens are made of",
+    "description": "",
+    "icon": "shapes",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "project": "",
+    "folder": "",
+    "conversationId": "00000000-0000-4000-8000-000000000325",
+    "createdAt": "2026-12-24T09:53:00.000Z",
+    "updatedAt": "2026-12-24T14:43:00.000Z",
+    "commands": 0,
+    "tools": 0,
+    "allowed": true,
+    "running": 0,
+    "html": "<h1>What screens are made of</h1>"
+   }
+  ],
+  "groups": [
+   {
+    "id": "00000000-0000-4000-8000-000000000319",
+    "name": "tidepool",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "createdAt": "2026-12-24T08:18:00.000Z"
+   }
+  ],
+  "jobs": {
+   "00000000-0000-4000-8000-000000000318": [],
+   "00000000-0000-4000-8000-000000000320": [],
+   "00000000-0000-4000-8000-000000000321": [],
+   "00000000-0000-4000-8000-000000000322": [],
+   "00000000-0000-4000-8000-000000000323": [
+    {
+     "job": {
+      "id": "00000000-0000-4000-8000-000000000326",
+      "label": "Measure the folders",
+      "params": {},
+      "keep": true,
+      "state": "done",
+      "exitCode": 0,
+      "startedAt": "2026-12-24T12:12:00.000Z",
+      "durationMs": 14000
+     },
+     "text": "/srv/photos  38 GB\n/var/log  6.1 GB\n/srv/site  1.2 GB\n"
+    }
+   ],
+   "00000000-0000-4000-8000-000000000324": []
+  }
+ },
  "accounts": {
   "clis": [
    {
@@ -5639,7 +5784,13 @@
     "location": "Windows",
     "account": "Gemini CLI login"
    }
-  }
+  },
+  "presence": [
+   {
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "online": true
+   }
+  ]
  },
  "answers": {
   "installed_fonts": [

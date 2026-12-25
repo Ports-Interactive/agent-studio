@@ -86,7 +86,7 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
     let now = now.unwrap_or(NOW);
     let workspace = shot.workspace.clone().unwrap_or_else(|| json!({}));
     settings::Played::stand_in(&workspace["answers"], cx);
-    let images = workspace["images"].clone();
+    let (images, screens) = (workspace["images"].clone(), workspace["screens"].clone());
     let staged = Model::stage(workspace, now, cx);
     cx.set_global(Staging(staged.clone()));
     if images.is_object() {
@@ -99,6 +99,9 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
             let file = std::fs::read(web::samples().join(format!("{name}.png")));
             Ok(json!(file.map_err(|error| error.to_string())?))
         });
+    }
+    if screens["list"].is_array() {
+        screens::answers(&staged, screens);
     }
     if shot.workspace.is_none() {
         return open(&shot.scene, window, cx);
@@ -209,13 +212,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             cx.set_global(Ready(panels::is_shown));
             let state = panels::open(name, window, cx);
             Box::new(move |window, cx| panels::draw(&state, window, cx))
-        }
-        "screen" | "screen-states" => {
-            if name == "screen" {
-                cx.set_global(Ready(screens::is_shown));
-            }
-            let state = screens::open(name, window, cx);
-            Box::new(move |window, cx| screens::draw(&state, window, cx))
         }
         "pages" => {
             let state = panels::open(name, window, cx);

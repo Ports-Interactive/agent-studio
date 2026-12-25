@@ -13,12 +13,16 @@ import process from 'node:process';
 const here = fileURLToPath(new URL('.', import.meta.url));
 const world = JSON.parse(readFileSync(join(here, '../workspaces/world.json'), 'utf8'));
 const chat = (name) => world.names[name];
+const screen = (title) => ['click', `screen:${world.screens.list.find((own) => own.title === title).id}`];
 /** Where the window opens for a place of the page, and what is done there. */
 const PLACES = {
   chat: [chat('tide')],
   history: [chat('tide'), ['click', 'list/history']],
   flows: [chat('tide'), ['click', 'list/flows']],
-  screens: [chat('tide'), ['click', 'list/screens']],
+  screens: [chat('tide'), ['click', 'list/screens'], screen('Road to 2.0'), ['away']],
+  screenmenu: [chat('tide'), ['click', 'list/screens'], screen('Road to 2.0'), ['click', 'screen/more'], ['away']],
+  screengroup: [chat('tide'), ['click', 'list/screens'], screen('Road to 2.0'), ['menu', `group:${world.screens.groups[0].id}`], ['away']],
+  screenjobs: [chat('tide'), ['click', 'list/screens'], screen('Room on the server'), ['click', 'screen/jobs'], ['away']],
   question: [chat('map')],
   plan: [chat('offline')],
   limit: [chat('last')],

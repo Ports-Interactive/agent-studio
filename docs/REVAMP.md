@@ -43,7 +43,9 @@ native/pictures/mock/all-looks.sh                        # every look that was d
 
 - Selectors, `:is :not :has :nth-* :empty`, states, `::before ::after ::placeholder`, `var()`, `calc()`
   with shares and pixels, `color-mix`, grid, flex, blocks, text in lines with boxes among it, gradients,
-  shadows, masks in cells, corners in steps, transitions, keyframes, container queries, zoom.
+  shadows, masks in cells, corners in steps, transitions, keyframes, container queries, zoom. What is
+  zoomed as a transform would, as a workflow's graph is, also says `--magnified`: its letters then stand
+  in their lines as they did before.
 - `sheet.unread` names what it does not know, and a test holds it to nothing.
 - `:has()` and `:nth-child()` see elements, not what stands in a view of its own. A state that a parent's
   look goes by is a class of the parent.

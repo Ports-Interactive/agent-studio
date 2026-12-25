@@ -69,7 +69,9 @@ impl Names for Live<'_> {
 
     fn is_here(&self, environment: &str) -> bool {
         let workspace = self.0.model().workspace.read(self.0);
-        workspace.installation().is_some_and(|here| here.id == environment)
+        workspace
+            .installation()
+            .is_some_and(|here| here.id == environment)
     }
 
     fn model(&self, provider: Provider, id: &str) -> SharedString {

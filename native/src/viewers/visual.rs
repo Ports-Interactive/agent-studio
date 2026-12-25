@@ -72,7 +72,13 @@ pub fn piece(of: &Of, id: &str, cx: &mut App) -> Option<Piece> {
         draw(&of, &visual, &shown, (&id, code), window, cx).into_any_element()
     });
     // Its own words are the page's: only what the agent wrote is text of the chat's.
-    Some(piece.says(move |_| if code { Said::one(source.clone()) } else { Vec::new() }))
+    Some(piece.says(move |_| {
+        if code {
+            Said::one(source.clone())
+        } else {
+            Vec::new()
+        }
+    }))
 }
 
 fn draw(
@@ -91,7 +97,9 @@ fn draw(
         id: visual.id.clone(),
     };
     let button = |glyph: &str, name: &'static str| {
-        ib_of(glyph, 14., name).key(key(glyph)).says(format!("{name}: {title}"))
+        ib_of(glyph, 14., name)
+            .key(key(glyph))
+            .says(format!("{name}: {title}"))
     };
     let restarts = page.clone();
     let turn = |open: bool| {
@@ -127,7 +135,10 @@ fn draw(
         // It lies on the card, which shows wherever the page draws nothing.
         false => {
             let page = web_view(&page).on(cx.look().surface_1);
-            Child::Any(page.named(format!("{title} visualization")).into_any_element())
+            Child::Any(
+                page.named(format!("{title} visualization"))
+                    .into_any_element(),
+            )
         }
     };
     el("figure.visual")

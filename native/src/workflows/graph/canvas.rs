@@ -16,10 +16,10 @@ use crate::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, AvailableSpace, Bounds, Context, DispatchPhase, Element,
-    ElementId, Entity, EventEmitter, FocusHandle, Focusable, Global, GlobalElementId, HitboxBehavior,
-    InspectorElementId, InteractiveElement as _, IntoElement, KeyDownEvent, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollEvent,
-    SharedString, Style, Window, point, px, size,
+    ElementId, Entity, EventEmitter, FocusHandle, Focusable, Global, GlobalElementId,
+    HitboxBehavior, InspectorElementId, InteractiveElement as _, IntoElement, KeyDownEvent,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render,
+    ScrollDelta, ScrollEvent, SharedString, Style, Window, point, px, size,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -289,7 +289,9 @@ impl Canvas {
     pub(super) fn put(&mut self, view: View, cx: &mut Context<Self>) {
         let held = view.held(&self.all(), self.size());
         self.shown = held;
-        cx.default_global::<Views>().0.insert(self.key.clone(), held);
+        cx.default_global::<Views>()
+            .0
+            .insert(self.key.clone(), held);
         cx.notify();
     }
 
@@ -342,7 +344,9 @@ impl Canvas {
                 ..self.shown
             };
             self.shown = view;
-            cx.default_global::<Views>().0.insert(self.key.clone(), view);
+            cx.default_global::<Views>()
+                .0
+                .insert(self.key.clone(), view);
             cx.notify();
         }
     }
@@ -360,7 +364,11 @@ impl Canvas {
             focus.focus(window, cx);
         }
         window.prevent_default();
-        let opens = self.shows.graph.card(id).and_then(|card| card.opens.clone());
+        let opens = self
+            .shows
+            .graph
+            .card(id)
+            .and_then(|card| card.opens.clone());
         if let Some(opens) = opens.filter(|_| event.click_count == 2) {
             self.held = None;
             return cx.emit(Told::Open(opens));
@@ -442,7 +450,12 @@ impl Canvas {
     }
 
     fn away(&self, id: &str) -> (f64, f64) {
-        let own = self.shows.graph.card(id).map(|card| card.away).unwrap_or_default();
+        let own = self
+            .shows
+            .graph
+            .card(id)
+            .map(|card| card.away)
+            .unwrap_or_default();
         self.moved.get(id).copied().unwrap_or(own)
     }
 
@@ -479,8 +492,11 @@ impl Canvas {
                     if !self.chosen.contains(&id) {
                         self.chosen = [id].into();
                     }
-                    let all: Vec<_> =
-                        self.chosen.iter().map(|id| (id.clone(), self.away(id))).collect();
+                    let all: Vec<_> = self
+                        .chosen
+                        .iter()
+                        .map(|id| (id.clone(), self.away(id)))
+                        .collect();
                     if let Some(Held::Card { starts, .. }) = &mut self.held {
                         starts.clone_from(&all);
                     }
@@ -511,7 +527,10 @@ impl Canvas {
         let cards = self.shows.graph.cards.iter().rev();
         let mut cards = cards.filter(|card| card.id != node && card.input);
         let over = |card: &&Card| {
-            self.laid.at.get(&card.id).is_some_and(|spot| spot.holds(x, y, 8.))
+            self.laid
+                .at
+                .get(&card.id)
+                .is_some_and(|spot| spot.holds(x, y, 8.))
         };
         cards.find(over).map(|card| card.id.clone())
     }
@@ -554,7 +573,9 @@ impl Canvas {
                     cx.emit(Told::Moved(moved));
                 }
             }
-            Held::Way { node, port, opens, .. } => {
+            Held::Way {
+                node, port, opens, ..
+            } => {
                 if !dragged {
                     return cx.emit(Told::Add {
                         from: Some((node, port)),
@@ -585,7 +606,10 @@ impl Canvas {
                 let (left, right) = (from.0.min(to.0), from.0.max(to.0));
                 let (top, foot) = (from.1.min(to.1), from.1.max(to.1));
                 let within = |spot: &Spot| {
-                    spot.left() >= left && spot.right() <= right && spot.y >= top && spot.foot() <= foot
+                    spot.left() >= left
+                        && spot.right() <= right
+                        && spot.y >= top
+                        && spot.foot() <= foot
                 };
                 let all = self.laid.at.iter().filter(|(_, spot)| within(spot));
                 self.chosen = all.map(|(id, _)| id.clone()).collect();
@@ -601,13 +625,16 @@ impl Canvas {
 
     /// Finds the line under the pointer, which is over nothing else.
     fn point(&mut self, at: Option<gpui_kit::Point<Pixels>>, cx: &mut Context<Self>) {
-        let line = at.filter(|_| self.held.is_none() && self.shows.edits).and_then(|at| {
-            let at = self.ground().graph(at);
-            let near = |route: &Route| route.distance(at);
-            let near = self.routes.iter().map(|(id, _, route)| (id, near(route)));
-            let near = near.filter(|(id, away)| *away <= NEAR && !id.starts_with(HOME));
-            near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(id, _)| id.clone())
-        });
+        let line = at
+            .filter(|_| self.held.is_none() && self.shows.edits)
+            .and_then(|at| {
+                let at = self.ground().graph(at);
+                let near = |route: &Route| route.distance(at);
+                let near = self.routes.iter().map(|(id, _, route)| (id, near(route)));
+                let near = near.filter(|(id, away)| *away <= NEAR && !id.starts_with(HOME));
+                near.min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(id, _)| id.clone())
+            });
         if line != self.line {
             self.line = line;
             cx.notify();
@@ -625,11 +652,19 @@ impl Canvas {
         if held.control || held.platform {
             let at = event.position - self.lies.origin;
             // A pinch on a Mac's trackpad comes as a turn with Ctrl, in small steps.
-            let by = if cfg!(target_os = "macos") { 0.01 } else { 0.0022 };
+            let by = if cfg!(target_os = "macos") {
+                0.01
+            } else {
+                0.0022
+            };
             self.zoom((y * by).exp(), Some((f64::from(at.x), f64::from(at.y))), cx);
             return true;
         }
-        let (x, y) = if held.shift && x == 0. { (y, 0.) } else { (x, y) };
+        let (x, y) = if held.shift && x == 0. {
+            (y, 0.)
+        } else {
+            (x, y)
+        };
         let was = self.shown;
         let to = View {
             x: was.x + x,
@@ -703,17 +738,28 @@ impl Canvas {
     // ---------- laid out ----------
     /// How large it draws its graph at first.
     fn guessed(&self, cx: &App) -> f64 {
-        let first = if self.shown == View::default() { None } else { Some(self.shown) };
+        let first = if self.shown == View::default() {
+            None
+        } else {
+            Some(self.shown)
+        };
         self.kept(cx).or(first).map_or(FIRST, |view| view.z)
     }
 
     /// The cards of its graph, which are the same ones for as long as that is.
     fn counted(&mut self) -> Counted {
         let graph = &self.shows.graph;
-        if let Some((_, counted)) = self.counted.as_ref().filter(|(of, _)| Rc::ptr_eq(of, graph)) {
+        if let Some((_, counted)) = self
+            .counted
+            .as_ref()
+            .filter(|(of, _)| Rc::ptr_eq(of, graph))
+        {
             return counted.clone();
         }
-        let counted = graph.cards.iter().map(|card| (Rc::new(card.clone()), card.made()));
+        let counted = graph
+            .cards
+            .iter()
+            .map(|card| (Rc::new(card.clone()), card.made()));
         let counted: Counted = Rc::new(counted.collect());
         self.counted = Some((graph.clone(), counted.clone()));
         counted
@@ -733,8 +779,7 @@ impl Canvas {
         let (wide, _) = self.size();
         let stays = self.laid_from.as_ref().is_some_and(|from| {
             Rc::ptr_eq(&from.graph, &self.shows.graph)
-                && (from.measured, from.wide, from.edits)
-                    == (self.measured, wide, self.shows.edits)
+                && (from.measured, from.wide, from.edits) == (self.measured, wide, self.shows.edits)
                 && from.moved == self.moved
         });
         if !stays {
@@ -766,7 +811,11 @@ impl Canvas {
         let high = |id: &str| self.heights.get(id).map_or(90., |(_, high)| *high);
         let laid = lay_out(&graph, high, wide);
         let routes = graph.links.iter().filter_map(|link| {
-            Some((link.id.clone(), link.went, routes::route(&graph, link, &laid)?))
+            Some((
+                link.id.clone(),
+                link.went,
+                routes::route(&graph, link, &laid)?,
+            ))
         });
         let home = laid.home.iter().filter_map(|(from, to)| {
             let own = routes::home(laid.at.get(from)?, laid.at.get(to)?);
@@ -780,7 +829,9 @@ impl Canvas {
         let routes: Vec<_> = routes.chain(home).collect();
         let mut ends = Vec::new();
         for card in graph.cards.iter().filter(|_| self.shows.edits) {
-            let Some(spot) = laid.at.get(&card.id) else { continue };
+            let Some(spot) = laid.at.get(&card.id) else {
+                continue;
+            };
             for (at, way) in card.ways.iter().enumerate() {
                 let mut links = graph.links.iter();
                 let leads = links.any(|link| link.source == card.id && link.port == way.port);
@@ -814,9 +865,17 @@ impl Canvas {
         };
         let (undoes, redoes) = self.shows.steps;
         let edits = self.shows.edits;
-        let aside = self.shows.graph.cards.iter().any(|card| card.away != (0., 0.));
+        let aside = self
+            .shows
+            .graph
+            .cards
+            .iter()
+            .any(|card| card.away != (0., 0.));
         let button = |name: &str, title: &'static str| {
-            ib(name, title).key(SharedString::from(format!("graph/{}", title.to_lowercase())))
+            ib(name, title).key(SharedString::from(format!(
+                "graph/{}",
+                title.to_lowercase()
+            )))
         };
         let undo = edits.then(|| {
             button("undo-2", "Undo")
@@ -956,9 +1015,7 @@ impl Field {
             name: SharedString::from(format!("part/{}", card.id)),
             wide,
             made,
-            draw: Rc::new(move |_, cx| {
-                node::draw(&own, runs, stands, wide, &focus, &canvas, cx)
-            }),
+            draw: Rc::new(move |_, cx| node::draw(&own, runs, stands, wide, &focus, &canvas, cx)),
         };
         let mut part = world.put(part).into_any_element();
         let room = size(AvailableSpace::Definite(wide), AvailableSpace::MinContent);
@@ -978,14 +1035,10 @@ impl Field {
             .block_mouse_except_scroll()
     }
 
-    fn put(
-        &mut self,
-        own: El,
-        at: gpui_kit::Point<Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let world = el("div.w-world").style(format!("zoom:{}", self.z)).own("--magnified", 1);
+    fn put(&mut self, own: El, at: gpui_kit::Point<Pixels>, window: &mut Window, cx: &mut App) {
+        let world = el("div.w-world")
+            .style(format!("zoom:{}", self.z))
+            .own("--magnified", 1);
         let world = world.child(own);
         let mut own = world.into_any_element();
         let room = size(AvailableSpace::MinContent, AvailableSpace::MinContent);
@@ -997,13 +1050,19 @@ impl Field {
     fn adds(&mut self, ground: &Ground, window: &mut Window, cx: &mut App) {
         let (routes, ends, edits) = {
             let canvas = self.canvas.read(cx);
-            (canvas.routes.clone(), canvas.ends.clone(), canvas.shows.edits)
+            (
+                canvas.routes.clone(),
+                canvas.ends.clone(),
+                canvas.shows.edits,
+            )
         };
         if !edits {
             return;
         }
         let small = self.z < PRESSED;
-        let lines = routes.iter().filter(|(id, ..)| !small && !id.starts_with(HOME));
+        let lines = routes
+            .iter()
+            .filter(|(id, ..)| !small && !id.starts_with(HOME));
         for (id, _, route) in lines {
             let (canvas, line) = (self.canvas.clone(), id.clone());
             let own = self
@@ -1204,7 +1263,8 @@ impl Element for Field {
                 }
                 let (part, high) = self.card(own, width(&graph, at), window, cx);
                 drawn.insert(card.id.clone(), part);
-                self.canvas.update(cx, |canvas, _| canvas.measures(&card.id, made, high));
+                self.canvas
+                    .update(cx, |canvas, _| canvas.measures(&card.id, made, high));
             }
             let wants = self.canvas.update(cx, |canvas, cx| canvas.arrange(cx));
             if more == 0 || (wants - self.z).abs() < 0.002 {
@@ -1239,7 +1299,9 @@ impl Element for Field {
         order.sort_by_key(|(_, (card, _))| self.canvas.read(cx).moved.contains_key(&card.id));
         for (at, own) in order {
             let card = &own.0;
-            let Some(spot) = laid.at.get(&card.id) else { continue };
+            let Some(spot) = laid.at.get(&card.id) else {
+                continue;
+            };
             let corner = ground.place((spot.left(), spot.y));
             let extent = size(px((spot.w * z) as f32), px((spot.h * z) as f32));
             let bounds = Bounds::new(corner, extent);
@@ -1259,7 +1321,10 @@ impl Element for Field {
         // The card the keyboard came to comes into sight.
         let by_keys = window.last_input_was_keyboard();
         self.canvas.update(cx, |canvas, cx| {
-            let on = canvas.focuses.iter().find(|(_, focus)| focus.is_focused(window));
+            let on = canvas
+                .focuses
+                .iter()
+                .find(|(_, focus)| focus.is_focused(window));
             let on = on.map(|(id, _)| id.clone());
             if on != canvas.seen {
                 canvas.seen.clone_from(&on);
@@ -1322,6 +1387,9 @@ mod tests {
         let at = |x: f32, y: f32| point(px(x), px(y));
         assert!(!went(at(0., 0.), at(2., 2.)));
         assert!(went(at(0., 0.), at(0., 4.)));
-        assert_eq!(below(Bounds::new(at(10., 20.), size(px(22.), px(22.)))), at(10., 48.));
+        assert_eq!(
+            below(Bounds::new(at(10., 20.), size(px(22.), px(22.)))),
+            at(10., 48.)
+        );
     }
 }

@@ -93,7 +93,9 @@ pub fn open(id: &str, cx: &mut App) {
     });
     // It opens on the tab one had last.
     let tab = flows(cx).read(cx).beside.tab;
-    let chat = summary.filter(|_| tab == Tab::Chat).and_then(|own| chat_of(&own, cx));
+    let chat = summary
+        .filter(|_| tab == Tab::Chat)
+        .and_then(|own| chat_of(&own, cx));
     match chat.filter(|_| has_chat(id, cx)) {
         Some(chat) => go(Place::Chat(chat), cx),
         None => go(Place::Workflow(workflow), cx),

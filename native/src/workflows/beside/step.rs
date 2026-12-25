@@ -8,13 +8,7 @@ use super::{
 use crate::{
     kit::{Child, Choice, El, el, field, item, menu, opt, pick, switch},
     model::folder_icons,
-    workflows::{
-        form::follows::Hears,
-        graph::values,
-        page::Editor,
-        pickers,
-        steps::settings,
-    },
+    workflows::{form::follows::Hears, graph::values, page::Editor, pickers, steps::settings},
 };
 use agent_studio_core::{
     sends::places::Place,
@@ -153,7 +147,11 @@ impl Step {
         let step = self.clone();
         move |value, _, cx| {
             let value = value.to_string();
-            step.write(field, |config| _ = config.insert(field.to_owned(), value.into()), cx);
+            step.write(
+                field,
+                |config| _ = config.insert(field.to_owned(), value.into()),
+                cx,
+            );
         }
     }
 
@@ -168,7 +166,13 @@ impl Step {
         window: &mut Window,
         cx: &mut App,
     ) -> El {
-        let own = say(self.field_id(field), label, self.text(field), place, self.writes(field));
+        let own = say(
+            self.field_id(field),
+            label,
+            self.text(field),
+            place,
+            self.writes(field),
+        );
         own.rows(rows).draw(self, window, cx)
     }
 
@@ -189,7 +193,9 @@ impl Step {
         let sets = move |value: SharedString, _: &mut Window, cx: &mut App| {
             step.set(field, value.to_string(), cx);
         };
-        pick(label, self.text(field), list, sets).draw().key(self.field_id(field))
+        pick(label, self.text(field), list, sets)
+            .draw()
+            .key(self.field_id(field))
     }
 
     /// The setting `field`, one of a few side by side.
@@ -200,7 +206,9 @@ impl Step {
         list: impl IntoIterator<Item = (&'static str, &'static str)>,
     ) -> El {
         let step = self.clone();
-        let list = list.into_iter().map(|(own, name)| (SharedString::from(own), name));
+        let list = list
+            .into_iter()
+            .map(|(own, name)| (SharedString::from(own), name));
         parts::seg(label, &self.text(field), list, move |value, _, cx| {
             step.set(field, value.to_string(), cx);
         })
@@ -229,7 +237,10 @@ impl Step {
                 if target.is_none() && !id.is_empty() {
                     return;
                 }
-                let path = kept.as_ref().map(|place| place.path.clone()).unwrap_or_default();
+                let path = kept
+                    .as_ref()
+                    .map(|place| place.path.clone())
+                    .unwrap_or_default();
                 chosen(target.map(|target| Place { path, ..target }), cx);
             },
         );
@@ -276,10 +287,16 @@ impl Step {
             );
         };
         let picks = pick("Chat", value, list, sets).unknown("Which one?");
-        let mut all: Vec<Child> =
-            vec![opt("Chat of", None, vec![picks.draw().into()]).key("chat-of").into()];
+        let mut all: Vec<Child> = vec![
+            opt("Chat of", None, vec![picks.draw().into()])
+                .key("chat-of")
+                .into(),
+        ];
         if by_value {
-            all.push(self.say("The chat", "conversationId", "Its id", 1, window, cx).into());
+            all.push(
+                self.say("The chat", "conversationId", "Its id", 1, window, cx)
+                    .into(),
+            );
         }
         all
     }
@@ -287,21 +304,30 @@ impl Step {
     /// The steps that have a chat, those before this one if there are any, by their keys.
     fn with_chats(&self) -> Vec<(SharedString, SharedString)> {
         let has = |node: &&Node| self.id != node.id && node.agent_like();
-        let before = values::before(&self.graph, &self.id).into_iter().filter(has);
+        let before = values::before(&self.graph, &self.id)
+            .into_iter()
+            .filter(has);
         let mut steps: Vec<&Node> = before.collect();
         if steps.is_empty() {
             steps = self.graph.nodes.iter().filter(has).collect();
         }
         // One that is chosen already stays to be seen.
         let now = self.text("step");
-        let chosen = self.graph.nodes.iter().filter(has).find(|node| now == node.key);
+        let chosen = self
+            .graph
+            .nodes
+            .iter()
+            .filter(has)
+            .find(|node| now == node.key);
         if let Some(chosen) = chosen
             && !steps.iter().any(|node| node.id == chosen.id)
         {
             steps.push(chosen);
         }
         let named = steps.into_iter();
-        named.map(|node| (node.key.clone().into(), node.name().to_owned().into())).collect()
+        named
+            .map(|node| (node.key.clone().into(), node.name().to_owned().into()))
+            .collect()
     }
 
     /// The computer and the screen of it a step works with.
@@ -333,12 +359,20 @@ impl Step {
         );
         let says = if none { "None there" } else { "Which one?" };
         vec![
-            opt("Computer", None, vec![computers.unknown("Which one?").draw().into()])
-                .key("computer")
-                .into(),
-            opt("Screen", None, vec![screens.unknown(says).off(none).draw().into()])
-                .key("screen")
-                .into(),
+            opt(
+                "Computer",
+                None,
+                vec![computers.unknown("Which one?").draw().into()],
+            )
+            .key("computer")
+            .into(),
+            opt(
+                "Screen",
+                None,
+                vec![screens.unknown(says).off(none).draw().into()],
+            )
+            .key("screen")
+            .into(),
         ]
     }
 
@@ -381,7 +415,13 @@ impl Step {
                     cx,
                 );
             };
-            let value = say(format!("{id}/value"), key.clone(), text(value), "Value", typed);
+            let value = say(
+                format!("{id}/value"),
+                key.clone(),
+                text(value),
+                "Value",
+                typed,
+            );
             let value = value.draw(self, window, cx);
             let (step, gone) = (self.clone(), key.clone());
             let drop: Drops = Rc::new(move |cx| {
@@ -456,7 +496,15 @@ pub fn free_name(first: &str, taken: &[String]) -> String {
 /// `name` as a script can call a variable.
 fn variable(name: &str) -> String {
     let letters = name.trim().chars();
-    letters.map(|own| if own.is_ascii_alphanumeric() || own == '_' { own } else { '_' }).collect()
+    letters
+        .map(|own| {
+            if own.is_ascii_alphanumeric() || own == '_' {
+                own
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 /// Takes the folder that was chosen, or none.
@@ -473,11 +521,15 @@ pub fn folder_of(
     moves: Moves,
     cx: &App,
 ) -> El {
-    let path = at.as_ref().map(|place| place.path.clone()).unwrap_or_default();
-    let shown = at.as_ref().filter(|place| !place.path.is_empty()).map(folder_shows(cx));
-    let (glyph, name) = shown.unwrap_or_else(|| {
-        (crate::kit::icon("folder", 14.), none.into())
-    });
+    let path = at
+        .as_ref()
+        .map(|place| place.path.clone())
+        .unwrap_or_default();
+    let shown = at
+        .as_ref()
+        .filter(|place| !place.path.is_empty())
+        .map(folder_shows(cx));
+    let (glyph, name) = shown.unwrap_or_else(|| (crate::kit::icon("folder", 14.), none.into()));
     let puts: Puts = Rc::new(move |path, cx| {
         let standalone = pickers::place_on(&pickers::here(cx), cx);
         if let Some(target) = at.clone().or(standalone) {
@@ -496,13 +548,18 @@ pub fn folder_of(
             let sent = puts.clone();
             let holds = move |window: &mut Window, cx: &mut App| -> Vec<Child> {
                 let folders = pickers::folders(&on, cx);
-                let known = folders.iter().map(|own| own.to_string()).chain([String::new()]);
+                let known = folders
+                    .iter()
+                    .map(|own| own.to_string())
+                    .chain([String::new()]);
                 let entries = known.map(|own| {
                     let place = place_at(&on, &own, cx);
-                    let shown = place.as_ref().filter(|_| !own.is_empty()).map(folder_shows(cx));
-                    let (glyph, name) = shown.unwrap_or_else(|| {
-                        (crate::kit::icon("folder", 16.), none.into())
-                    });
+                    let shown = place
+                        .as_ref()
+                        .filter(|_| !own.is_empty())
+                        .map(folder_shows(cx));
+                    let (glyph, name) =
+                        shown.unwrap_or_else(|| (crate::kit::icon("folder", 16.), none.into()));
                     let puts = puts.clone();
                     let entry = item(name).before(glyph).on(own == path).title(own.clone());
                     entry.press(move |_, cx| puts(own.clone(), cx))
@@ -510,28 +567,41 @@ pub fn folder_of(
                 let entries: Vec<Child> = entries.map(Into::into).collect();
                 let sent = sent.clone();
                 let hears = Hears {
-                    left: Some(Rc::new(move |typed: &SharedString, _: &mut Window, cx: &mut App| {
-                        sent(typed.trim().to_owned(), cx);
-                    })),
+                    left: Some(Rc::new(
+                        move |typed: &SharedString, _: &mut Window, cx: &mut App| {
+                            sent(typed.trim().to_owned(), cx);
+                        },
+                    )),
                     sent: Some(Rc::new(|window: &mut Window, cx: &mut App| {
                         crate::kit::close_menu(window, cx);
                     })),
                     ..Hears::default()
                 };
                 let typed = parts::text_of("folder/path", &path, "Its path", hears, window, cx);
-                let list = el("div.menu-list").role("listbox").says("Folder").children(entries);
+                let list = el("div.menu-list")
+                    .role("listbox")
+                    .says("Folder")
+                    .children(entries);
                 vec![
-                    field(&typed, "Path of the folder").class("menu-find").into(),
+                    field(&typed, "Path of the folder")
+                        .class("menu-find")
+                        .into(),
                     crate::kit::scrolled("folders", list, window, cx).into(),
                 ]
             };
-            menu("folder", press).label("Folder").calm().open(holds, window, cx);
+            menu("folder", press)
+                .label("Folder")
+                .calm()
+                .open(holds, window, cx);
         })
 }
 
 fn place_at(environment: &str, path: &str, cx: &App) -> Option<Place> {
     let place = pickers::place_on(environment, cx)?;
-    Some(Place { path: path.to_owned(), ..place })
+    Some(Place {
+        path: path.to_owned(),
+        ..place
+    })
 }
 
 /// How a folder shows: its icon and its name.
@@ -542,7 +612,10 @@ fn folder_shows(cx: &App) -> impl Fn(&Place) -> (El, SharedString) + '_ {
     move |place| {
         let location = crate::workflows::live::location(place);
         let name = crate::model::places::folder_name(&location.path).to_owned();
-        (crate::kit::folder_icon(icons.of(&location), 14.), name.into())
+        (
+            crate::kit::folder_icon(icons.of(&location), 14.),
+            name.into(),
+        )
     }
 }
 

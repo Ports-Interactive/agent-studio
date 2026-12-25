@@ -72,8 +72,10 @@ impl Step {
     fn part_switch(&self, label: &'static str, part: &'static str, name: &'static str) -> El {
         let step = self.clone();
         let on = self.value(part)[name].as_bool().unwrap_or_default();
-        switch(label, None, on, true, move |on, _, cx| step.set_part(part, name, on.into(), cx))
-            .key(self.field_id(&format!("{part}/{name}")))
+        switch(label, None, on, true, move |on, _, cx| {
+            step.set_part(part, name, on.into(), cx)
+        })
+        .key(self.field_id(&format!("{part}/{name}")))
     }
 
     /// Which of `items` a list of one of its parts holds: any of them.
@@ -88,12 +90,20 @@ impl Step {
         let buttons = items.iter().map(|(item, says)| {
             let on = list(&all).iter().any(|known| known == item);
             let (step, all, item) = (self.clone(), all.clone(), *item);
-            el("button").key(item).pressed(on).child(*says).press(move |_, _, cx| {
-                step.set_part(part, name, with(&all, item, !on), cx);
-            })
+            el("button")
+                .key(item)
+                .pressed(on)
+                .child(*says)
+                .press(move |_, _, cx| {
+                    step.set_part(part, name, with(&all, item, !on), cx);
+                })
         });
         let buttons: Vec<El> = buttons.collect();
-        el("div.w-hands").key(label).role("group").says(label).children(buttons)
+        el("div.w-hands")
+            .key(label)
+            .role("group")
+            .says(label)
+            .children(buttons)
     }
 
     fn part_line(
@@ -110,7 +120,15 @@ impl Step {
             step.set_part(part, name, typed.trim().to_owned().into(), cx);
         };
         let id = self.field_id(&format!("{part}/{name}"));
-        line(id, label, &text(&self.value(part)[name]), place, typed, window, cx)
+        line(
+            id,
+            label,
+            &text(&self.value(part)[name]),
+            place,
+            typed,
+            window,
+            cx,
+        )
     }
 
     /// Makes it a start of another kind. A name that still says the kind follows the new one.
@@ -119,11 +137,15 @@ impl Step {
         self.change(
             |config| {
                 config.insert("trigger".into(), kind.word().into());
-                let secret = config.get("webhook").map(|webhook| text(&webhook["secret"]));
+                let secret = config
+                    .get("webhook")
+                    .map(|webhook| text(&webhook["secret"]));
                 if kind == TriggerKind::Webhook && secret.is_none_or(|secret| secret.is_empty()) {
                     config.insert("webhook".into(), json!({ "secret": webhook_secret() }));
                 }
-                let scheduled = config.get("schedules").is_some_and(|all| !list(all).is_empty());
+                let scheduled = config
+                    .get("schedules")
+                    .is_some_and(|all| !list(all).is_empty());
                 if kind == TriggerKind::Schedule && !scheduled {
                     config.insert("schedules".into(), json!([times::new_schedule(&at)]));
                 }
@@ -193,7 +215,12 @@ pub fn more(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let overlaps = [Overlap::Parallel, Overlap::Queue, Overlap::Skip];
     let overlaps = overlaps.map(|own| (own.word(), overlap_label(own)));
     let still = step.seg("If its last run still goes on", "overlap", overlaps);
-    all.push(el("div").key("overlap").child(el("small").child("If its last run still goes on")).child(still));
+    all.push(
+        el("div")
+            .key("overlap")
+            .child(el("small").child("If its last run still goes on"))
+            .child(still),
+    );
     all
 }
 
@@ -201,7 +228,10 @@ pub fn more(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
 /// What a run by hand is asked for: a question each, with what it is filled in at first.
 fn asks(step: &Step, window: &mut Window, cx: &mut App) -> El {
     let inputs = list(step.value("inputs"));
-    let taken: Vec<String> = inputs.iter().map(|own| text(&own["name"]).to_string()).collect();
+    let taken: Vec<String> = inputs
+        .iter()
+        .map(|own| text(&own["name"]).to_string())
+        .collect();
     let drawn = inputs.iter().enumerate().map(|(at, input)| {
         let id = step.field_id(&format!("inputs/{at}"));
         let (key, label) = (text(&input["name"]), text(&input["label"]));
@@ -211,7 +241,11 @@ fn asks(step: &Step, window: &mut Window, cx: &mut App) -> El {
                 put_input(&own, at, name, typed.to_string().into(), cx);
             }
         };
-        let shown = if label.is_empty() { spoken(&key) } else { label.to_string() };
+        let shown = if label.is_empty() {
+            spoken(&key)
+        } else {
+            label.to_string()
+        };
         // A question that was just made is called in texts by what it asks.
         let (own, was, others) = (step.clone(), key.clone(), taken.clone());
         let left = move |typed: &SharedString, _: &mut Window, cx: &mut App| {
@@ -225,7 +259,11 @@ fn asks(step: &Step, window: &mut Window, cx: &mut App) -> El {
             left: Some(Rc::new(left)),
             ..Hears::default()
         };
-        let label = if key.starts_with("question") && label.is_empty() { String::new() } else { shown };
+        let label = if key.starts_with("question") && label.is_empty() {
+            String::new()
+        } else {
+            shown
+        };
         let name = format!("{id}/label");
         let asks = text_of(name.clone(), &label, "What it asks", hears, window, cx);
         let asks = field(&asks, "Question").key(SharedString::from(name));
@@ -278,7 +316,9 @@ fn put_input(step: &Step, at: usize, name: &'static str, value: Value, cx: &mut 
 fn call_input(step: &Step, at: usize, was: &str, now: &str, cx: &mut App) {
     let fits = |own: &str| {
         own.starts_with(|own: char| own.is_ascii_alphabetic())
-            && own.chars().all(|own| own.is_ascii_alphanumeric() || own == '_')
+            && own
+                .chars()
+                .all(|own| own.is_ascii_alphanumeric() || own == '_')
             && own.len() <= 64
     };
     if was == now {
@@ -288,11 +328,16 @@ fn call_input(step: &Step, at: usize, was: &str, now: &str, cx: &mut App) {
         return crate::kit::tell("Letters, digits and _ alone.", cx);
     }
     let taken = list(step.value("inputs"));
-    if taken.iter().enumerate().any(|(other, own)| other != at && text(&own["name"]) == now) {
+    if taken
+        .iter()
+        .enumerate()
+        .any(|(other, own)| other != at && text(&own["name"]) == now)
+    {
         return crate::kit::tell("Another question has this key.", cx);
     }
     put_input(step, at, "name", now.into(), cx);
-    step.editor.update(cx, |editor, cx| editor.call_input(was, now, cx));
+    step.editor
+        .update(cx, |editor, cx| editor.call_input(was, now, cx));
 }
 
 /// How texts name what was asked for.
@@ -300,7 +345,11 @@ fn keys(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let inputs = list(step.value("inputs"));
     let drawn = inputs.iter().enumerate().map(|(at, input)| {
         let (key, label) = (text(&input["name"]), text(&input["label"]));
-        let shown = if label.is_empty() { spoken(&key) } else { label.to_string() };
+        let shown = if label.is_empty() {
+            spoken(&key)
+        } else {
+            label.to_string()
+        };
         let (own, was) = (step.clone(), key.clone());
         let left = move |typed: &SharedString, _: &mut Window, cx: &mut App| {
             call_input(&own, at, &was, typed.trim(), cx);
@@ -308,7 +357,12 @@ fn keys(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         let id = step.field_id(&format!("inputs/{at}/key/{key}"));
         let label = format!("Key of “{shown}”");
         let field = line_left(id, label.clone(), &key, "", left, window, cx);
-        opt(label, None, vec![field.class("mono").class("w-short").into()]).key(("key", at))
+        opt(
+            label,
+            None,
+            vec![field.class("mono").class("w-short").into()],
+        )
+        .key(("key", at))
     });
     drawn.collect()
 }
@@ -326,8 +380,11 @@ const EVENTS: [(&str, &str); 4] = [
     ("failed", "Has failed"),
     ("stopped", "Was stopped"),
 ];
-const ENDINGS: [(&str, &str); 3] =
-    [("completed", "Has finished"), ("failed", "Has failed"), ("stopped", "Was stopped")];
+const ENDINGS: [(&str, &str); 3] = [
+    ("completed", "Has finished"),
+    ("failed", "Has failed"),
+    ("stopped", "Was stopped"),
+];
 
 fn chat(step: &Step, window: &mut Window, cx: &mut App) -> El {
     let own = step.value("chat").clone();
@@ -341,7 +398,10 @@ fn chat(step: &Step, window: &mut Window, cx: &mut App) -> El {
     let at = (!path.is_empty())
         .then(|| pickers::place_on(&on, cx))
         .flatten()
-        .map(|place| Place { path: path.to_string(), ..place });
+        .map(|place| Place {
+            path: path.to_string(),
+            ..place
+        });
     let sets = step.clone();
     let moves: super::step::Moves = Rc::new(move |place, cx| {
         let path = place.map(|place| place.path).unwrap_or_default();
@@ -353,13 +413,20 @@ fn chat(step: &Step, window: &mut Window, cx: &mut App) -> El {
         .child(step.part_list("What happens", "chat", "events", &EVENTS))
         .child(opt("In", None, vec![folder.into()]).key("folder"))
         .child(step.part_pick("With", "chat", "provider", agents()))
-        .child(step.part_pick("On", "chat", "environmentId", or_none("Any computer", pickers::computers(cx))))
+        .child(step.part_pick(
+            "On",
+            "chat",
+            "environmentId",
+            or_none("Any computer", pickers::computers(cx)),
+        ))
         .child(named("Its name contains", title))
 }
 
 fn workflow(step: &Step, cx: &App) -> El {
     let own = step.editor.read(cx).id().clone();
-    let others = pickers::workflows(cx).into_iter().filter(|other| other.id != own);
+    let others = pickers::workflows(cx)
+        .into_iter()
+        .filter(|other| other.id != own);
     let others = or_none("Any other", others.collect());
     plain("workflow")
         .child(step.part_pick("Workflow", "workflow", "workflowId", others))
@@ -403,7 +470,10 @@ fn webhook(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let typed = move |typed: &SharedString, _: &mut Window, cx: &mut App| {
         own.set_part("webhook", "signing", typed.to_string().into(), cx);
     };
-    let hears = Hears { typed: Some(Rc::new(typed)), ..Hears::default() };
+    let hears = Hears {
+        typed: Some(Rc::new(typed)),
+        ..Hears::default()
+    };
     let signing = text(&step.value("webhook")["signing"]);
     let state = text_of(id.clone(), &signing, "None", hears, window, cx);
     let held = step.field_id("webhook/masked");
@@ -413,7 +483,11 @@ fn webhook(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         state.update(cx, |state, cx| state.set_masked(!shown, window, cx));
     }
     let side = step.side.clone();
-    let (glyph, name) = if shown { ("eye-off", "Hide") } else { ("eye", "Show") };
+    let (glyph, name) = if shown {
+        ("eye-off", "Hide")
+    } else {
+        ("eye", "Show")
+    };
     let shows = ib_of(glyph, 14., name).key("show").press(move |_, _, cx| {
         side.update(cx, |side, cx| side.open(&id, !shown, cx));
     });
@@ -462,7 +536,11 @@ fn usage(step: &Step, cx: &App) -> El {
 fn watch(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let own = step.value("watch").clone();
     let id = step.field_id("watch");
-    let shell = if text(&own["shell"]) == "powershell" { "powershell" } else { "bash" };
+    let shell = if text(&own["shell"]) == "powershell" {
+        "powershell"
+    } else {
+        "bash"
+    };
     let sets = step.clone();
     let typed = move |typed: &SharedString, _: &mut Window, cx: &mut App| {
         sets.set_part("watch", "script", typed.to_string().into(), cx);
@@ -485,11 +563,18 @@ fn watch(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let every = own["every"].as_f64().unwrap_or(1.);
     let every = num(format!("{id}/every"), "Every", every, 1., put, window, cx);
     let units = [("minutes", "minutes"), ("hours", "hours")];
-    let units = units.map(|(own, name)| Choice::new(SharedString::from(own), name)).to_vec();
+    let units = units
+        .map(|(own, name)| Choice::new(SharedString::from(own), name))
+        .to_vec();
     let sets = step.clone();
-    let unit = pick("Unit", text(&own["unit"]), units, move |unit: SharedString, _, cx| {
-        sets.set_part("watch", "unit", unit.to_string().into(), cx);
-    });
+    let unit = pick(
+        "Unit",
+        text(&own["unit"]),
+        units,
+        move |unit: SharedString, _, cx| {
+            sets.set_part("watch", "unit", unit.to_string().into(), cx);
+        },
+    );
     let moves = step.clone();
     let place = step.place(
         place_of(own.get("location")),
@@ -513,8 +598,13 @@ fn watch(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         cx,
     );
     let sets = step.clone();
-    let how = shell_and_limit(&own, move |name, value, cx| sets.set_part("watch", name, value, cx));
-    let line = el("div.w-say-line").child("Every").child(every).child(unit.draw().key("unit"));
+    let how = shell_and_limit(&own, move |name, value, cx| {
+        sets.set_part("watch", name, value, cx)
+    });
+    let line = el("div.w-say-line")
+        .child("Every")
+        .child(every)
+        .child(unit.draw().key("unit"));
     let mut all = vec![
         sect("Command").child(code).child(line),
         sect("Where").child(place).child(how),
@@ -525,9 +615,22 @@ fn watch(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
 
 /// How what a command lists is told apart, and what it does at first.
 fn watched(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
-    let id = step.part_line("What tells one entry from another", "watch", "id", "id", window, cx);
-    let version =
-        step.part_line("What tells that one changed", "watch", "version", "All of it", window, cx);
+    let id = step.part_line(
+        "What tells one entry from another",
+        "watch",
+        "id",
+        "id",
+        window,
+        cx,
+    );
+    let version = step.part_line(
+        "What tells that one changed",
+        "watch",
+        "version",
+        "All of it",
+        window,
+        cx,
+    );
     let own = step.clone();
     let seconds = step.value("watch")["timeout"].as_u64().unwrap_or_default();
     let limit = limit_line(
@@ -551,7 +654,8 @@ fn looked(step: &Step, cx: &App) -> Option<El> {
     let last = cx.model().flows.read(cx).look(workflow, &step.id)?;
     let time = last.checked_at.as_deref().and_then(format::parse);
     let time = time.map(agent_studio_core::workflows::js::clock);
-    let whole = super::parts::sect_with("Last look", time.map(|time| el("small").child(time).into()));
+    let whole =
+        super::parts::sect_with("Last look", time.map(|time| el("small").child(time).into()));
     Some(whole.child(match (&last.error, last.looking) {
         (_, true) => {
             let waits = last.waiting.clone().unwrap_or_else(|| "Looks now.".into());

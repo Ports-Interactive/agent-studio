@@ -319,20 +319,21 @@ impl Flows {
     }
 
     /// Tries a step alone, here, as a run of its workflow that says so.
-    pub fn start_try(
-        &mut self,
-        start: Tried,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<(), String>> {
-        let revision = self.summary(&start.workflow).map_or(0, |summary| summary.revision);
+    pub fn start_try(&mut self, start: Tried, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+        let revision = self
+            .summary(&start.workflow)
+            .map_or(0, |summary| summary.revision);
         let id = new_id();
         let driver = DriverChoice {
             preferred: here(cx).unwrap_or_default(),
             elsewhere: false,
             continue_on: None,
         };
-        let source =
-            engine::Source { id: &start.workflow, revision, definition: &start.alone };
+        let source = engine::Source {
+            id: &start.workflow,
+            revision,
+            definition: &start.alone,
+        };
         let first = start.alone.graph.nodes.first().map(|node| node.id.clone());
         let firing = engine::Firing {
             node: first.unwrap_or_default(),
@@ -341,8 +342,15 @@ impl Flows {
         };
         let now = cx.now();
         let made = || new_id().to_string();
-        let run =
-            static_run(&source, &start.inputs, driver, user(cx), Some(firing), now, made);
+        let run = static_run(
+            &source,
+            &start.inputs,
+            driver,
+            user(cx),
+            Some(firing),
+            now,
+            made,
+        );
         let created = self.create_run(id.clone(), run, cx);
         let tries = (start.workflow, start.node);
         cx.spawn(async move |flows, cx| {

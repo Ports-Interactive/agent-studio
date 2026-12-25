@@ -5,7 +5,10 @@ use crate::testing::{dead, silent_from};
 /// Everything in sight is read aloud, and what can be pressed says that it can.
 #[track_caller]
 fn all_is_told(when: &str, shown: &mut Shown) {
-    let page = shown.place("workflow-page").expect("a workflow shows").left();
+    let page = shown
+        .place("workflow-page")
+        .expect("a workflow shows")
+        .left();
     // A day's first letter and a model's mark are told by their names, and the room for an answer by its own.
     let mut silent = silent_from(page, shown.cx);
     silent.retain(|text| text.trim().chars().count() > 1 && text != "Or in your own words");
@@ -44,7 +47,9 @@ fn each_kind_of_start_is_read_aloud(cx: &mut TestAppContext) {
     let nodes = shown.definition("Every trigger").graph.nodes.clone();
     for node in nodes {
         let id = SharedString::from(node.id.clone());
-        shown.cx.update(|window, cx| super::super::page::choose(&id, window, cx));
+        shown
+            .cx
+            .update(|window, cx| super::super::page::choose(&id, window, cx));
         settle(shown.cx);
         if !shown.beside("Notes") {
             shown.presses("More");

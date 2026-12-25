@@ -15,8 +15,8 @@ use super::{
     flows::{Body, Following},
     going,
     graph::{
-        Canvas, Cards, On, Opens, Shows as Drawn, Told, choice_of, definition_cards,
-        draft_cards, mission_cards, run_cards,
+        Canvas, Cards, On, Opens, Shows as Drawn, Told, choice_of, definition_cards, draft_cards,
+        mission_cards, run_cards,
     },
     live::{Live, computer_name},
     replies,
@@ -38,7 +38,8 @@ use dialogs::Doomed;
 use gpui_kit::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, Focusable as _,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, Render, SharedString,
-    Subscription, Window, base::input::{InputEvent, InputState},
+    Subscription, Window,
+    base::input::{InputEvent, InputState},
 };
 use std::{collections::HashSet, rc::Rc, sync::Arc};
 
@@ -57,7 +58,10 @@ impl Shows {
     /// What the page of `place` shows, or none where a chat shows alone.
     fn of(place: &At, cx: &App) -> Option<Self> {
         if let At::Workflow(id) = place {
-            return Some(Self::Workflow { id: id.clone(), chat: false });
+            return Some(Self::Workflow {
+                id: id.clone(),
+                chat: false,
+            });
         }
         if let Some(id) = going::at_chat(place, cx) {
             return Some(Self::Workflow { id, chat: true });
@@ -66,7 +70,9 @@ impl Shows {
             return None;
         }
         let flow = cx.model().next.read(cx).scratch()?.flow.as_ref()?;
-        Some(Self::New { dynamic: flow.mission })
+        Some(Self::New {
+            dynamic: flow.mission,
+        })
     }
 }
 
@@ -134,7 +140,11 @@ enum Stage {
     Nothing(&'static str),
     Edits(Entity<Editor>),
     /// A run: in the place of its workflow, or on its own.
-    Ran { id: SharedString, run: Arc<Run>, back: bool },
+    Ran {
+        id: SharedString,
+        run: Arc<Run>,
+        back: bool,
+    },
 }
 
 impl Page {
@@ -193,7 +203,10 @@ impl Page {
         };
         let is_run = kind == Some(DocKind::Run);
         // What is typed may not read as a workflow yet: it is edited on.
-        let edits = flow.editor.as_ref().is_some_and(|own| own.read(cx).draft().is_some());
+        let edits = flow
+            .editor
+            .as_ref()
+            .is_some_and(|own| own.read(cx).draft().is_some());
         if kind == Some(DocKind::Definition) && (read || edits) && flow.editor.is_none() {
             let editor = Editor::new(id, cx);
             cx.observe(&editor, |_, _, cx| cx.notify()).detach();
@@ -206,19 +219,29 @@ impl Page {
                 (run, following)
             });
         }
-        flow.side.update(cx, |side, cx| side.show(flow.editor.as_ref(), run.as_ref(), cx));
+        flow.side.update(cx, |side, cx| {
+            side.show(flow.editor.as_ref(), run.as_ref(), cx)
+        });
         if let Some(run) = run {
             let flows = flows.read(cx);
             let body = flows.doc(&run).and_then(|doc| doc.body.run().cloned());
             return match body {
-                Some(own) => Stage::Ran { id: run, run: own, back: !is_run },
+                Some(own) => Stage::Ran {
+                    id: run,
+                    run: own,
+                    back: !is_run,
+                },
                 None if flows.summary(&run).is_some() || flows.is_loading() => {
                     Stage::Nothing("Opening…")
                 }
                 None => Stage::Nothing("This run is gone."),
             };
         }
-        if let Some(editor) = flow.editor.clone().filter(|own| own.read(cx).draft().is_some()) {
+        if let Some(editor) = flow
+            .editor
+            .clone()
+            .filter(|own| own.read(cx).draft().is_some())
+        {
             return Stage::Edits(editor);
         }
         let flows = flows.read(cx);
@@ -232,7 +255,12 @@ impl Page {
     /// The graph of a run, worked out anew each second for what its chats do, and as it changes.
     fn cards_of(&mut self, id: &SharedString, run: &Run, cx: &mut Context<Self>) -> Rc<Cards> {
         let now = beside::now(run.status.active(), cx);
-        let revision = cx.model().flows.read(cx).doc(id).map_or(0, |doc| doc.revision);
+        let revision = cx
+            .model()
+            .flows
+            .read(cx)
+            .doc(id)
+            .map_or(0, |doc| doc.revision);
         let of = (id.clone(), revision, now, replies::came(cx));
         if let Some(seen) = self.seen.as_ref().filter(|seen| seen.of == of) {
             return seen.cards.clone();
@@ -244,16 +272,17 @@ impl Page {
         };
         let same = self.seen.as_ref().filter(|seen| *seen.cards == cards);
         let cards = same.map_or_else(|| Rc::new(cards), |seen| seen.cards.clone());
-        self.seen = Some(Seen { of, cards: cards.clone() });
+        self.seen = Some(Seen {
+            of,
+            cards: cards.clone(),
+        });
         cx.defer(replies::fetch);
         cards
     }
 
     /// The graph a workflow about to be made starts with.
     fn draft(&mut self, dynamic: bool, cx: &App) -> Rc<Cards> {
-        if !dynamic
-            && let Some((false, cards)) = &self.draft
-        {
+        if !dynamic && let Some((false, cards)) = &self.draft {
             // It keeps the one it was given first, whose step has an id of its own.
             return cards.clone();
         }
@@ -343,7 +372,10 @@ impl Page {
                     side.update(cx, |side, cx| side.decide(run, question, *yes, cx));
                 }
             }
-            Told::Menu { on: On::Card(card), screen } => match &editor {
+            Told::Menu {
+                on: On::Card(card),
+                screen,
+            } => match &editor {
                 Some(_) => {
                     let at = menu_here("flownode", *screen);
                     menus::of_step(&side, card, at, window, cx);
@@ -371,9 +403,11 @@ impl Page {
     // ---------- its head ----------
     fn toggle(&self, window: &mut Window, cx: &mut Context<Self>) -> El {
         let open = going::beside_shows(window, cx);
-        ib("panel-right", "Side panel").key("side").class_if(open, "is-on").pressed(open).press(
-            move |_, window, cx| going::show_beside(!open, window, cx),
-        )
+        ib("panel-right", "Side panel")
+            .key("side")
+            .class_if(open, "is-on")
+            .pressed(open)
+            .press(move |_, window, cx| going::show_beside(!open, window, cx))
     }
 
     /// Pauses, resumes or stops a run that goes on.
@@ -383,10 +417,18 @@ impl Page {
         };
         let does = |name: &'static str, glyph: &str, first: bool, kind: CommandKind| {
             let (side, id) = (flow.side.clone(), id.clone());
-            let button = if first { el("button.go.small") } else { el("button.soft.small") };
-            button.key(name).child(icon(glyph, 13.)).child(name).press(move |_, _, cx| {
-                side.update(cx, |side, cx| side.command(&id, kind, None, cx));
-            })
+            let button = if first {
+                el("button.go.small")
+            } else {
+                el("button.soft.small")
+            };
+            button
+                .key(name)
+                .child(icon(glyph, 13.))
+                .child(name)
+                .press(move |_, _, cx| {
+                    side.update(cx, |side, cx| side.command(&id, kind, None, cx));
+                })
         };
         let mut all = match run.status {
             // One that waits for its user does nothing that could be held.
@@ -396,7 +438,10 @@ impl Page {
             _ => return Vec::new(),
         };
         let (id, title) = (id.clone(), title.clone());
-        let stop = el("button.soft.small").key("Stop").child(icon("circle-stop", 13.)).child("Stop");
+        let stop = el("button.soft.small")
+            .key("Stop")
+            .child(icon("circle-stop", 13.))
+            .child("Stop");
         all.push(stop.press(move |_, window, cx| {
             dialogs::ask(id.clone(), title.clone(), Doomed::Stops, None, window, cx);
         }));
@@ -430,11 +475,21 @@ impl Page {
         let id = flow.id.clone();
         let small = Fit::of(window).phone();
         let mut acts: Vec<El> = Vec::new();
-        let runs = cx.model().flows.read(cx).runs_of(&id).cloned().unwrap_or_default();
+        let runs = cx
+            .model()
+            .flows
+            .read(cx)
+            .runs_of(&id)
+            .cloned()
+            .unwrap_or_default();
         if !small && !runs.is_empty() {
             acts.push(beside::bars(&runs, 16, None, &id, cx));
         }
-        let why = editor.read(cx).blocking().next().map(|issue| issue.message.clone());
+        let why = editor
+            .read(cx)
+            .blocking()
+            .next()
+            .map(|issue| issue.message.clone());
         let (off, own) = (why.is_some(), editor.clone());
         let run = el("button.go.small")
             .key("run")
@@ -447,7 +502,13 @@ impl Page {
             None => run,
         });
         acts.push(self.toggle(window, cx));
-        Some(head_of(vec![el("div.title").child(name)], acts, ends, window, cx))
+        Some(head_of(
+            vec![el("div.title").child(name)],
+            acts,
+            ends,
+            window,
+            cx,
+        ))
     }
 
     fn head_run(
@@ -467,13 +528,25 @@ impl Page {
         let mut before: Vec<El> = Vec::new();
         if back {
             let of = self.flow.as_ref()?.id.clone();
-            before.push(ib("arrow-left", "Back to the workflow").key("back").occlude().press(
-                move |_, _, cx| going::show_run(&of, None, cx),
-            ));
+            before.push(
+                ib("arrow-left", "Back to the workflow")
+                    .key("back")
+                    .occlude()
+                    .press(move |_, _, cx| going::show_run(&of, None, cx)),
+            );
         }
-        let says = if small { word.to_owned() } else { format!("{word}, {when}") };
+        let says = if small {
+            word.to_owned()
+        } else {
+            format!("{word}, {when}")
+        };
         let name = el("b.named").role("heading").child(title.clone());
-        before.push(el("div.title").child(name).child(el("em").child("/")).child(el("span").child(says)));
+        before.push(
+            el("div.title")
+                .child(name)
+                .child(el("em").child("/"))
+                .child(el("span").child(says)),
+        );
         let mut acts = self.run_keys(id, run, &title);
         let editor = self.flow.as_ref()?.editor.clone();
         if !run.status.active()
@@ -485,8 +558,14 @@ impl Page {
                 trigger: run.trigger.as_ref().map(|own| own.node_id.clone()),
                 ..StartRun::default()
             };
-            let tried = run.trigger.as_ref().is_some_and(|own| own.kind == super::flows::TRY);
-            let again = el("button.soft.small").key("again").child(icon("play", 13.)).child("Run again");
+            let tried = run
+                .trigger
+                .as_ref()
+                .is_some_and(|own| own.kind == super::flows::TRY);
+            let again = el("button.soft.small")
+                .key("again")
+                .child(icon("play", 13.))
+                .child("Run again");
             acts.extend((!tried).then(|| {
                 again.press(move |_, _, cx| {
                     let start = start.clone();
@@ -515,7 +594,11 @@ impl Page {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let said = said.map(|said| el("p.w-trouble").key("trouble").role("alert").child(said));
-        let main = el("div.w-main").key("main").children(head).children(said).child(main);
+        let main = el("div.w-main")
+            .key("main")
+            .children(head)
+            .children(said)
+            .child(main);
         el("div.w-page")
             .key("workflow-page")
             .class_if(wide, "wide")
@@ -546,14 +629,25 @@ impl Page {
 
     /// The window's chat, laid out as what stands in the panel.
     fn chat(&self, cx: &mut Context<Self>) -> AnyElement {
-        let card = Card { close: None, home: None };
+        let card = Card {
+            close: None,
+            home: None,
+        };
         self.chat.update(cx, |chat, cx| chat.lie_in(Some(card), cx));
         self.chat.clone().into_any_element()
     }
 
-    fn new_one(&mut self, dynamic: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn new_one(
+        &mut self,
+        dynamic: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         self.flow = None;
-        let shows = Drawn { graph: self.draft(dynamic, cx), ..Drawn::default() };
+        let shows = Drawn {
+            graph: self.draft(dynamic, cx),
+            ..Drawn::default()
+        };
         let key = SharedString::from(if dynamic { "new/goal" } else { "new" });
         let canvas = self.canvas(key, NAME, shows, window, cx);
         let wide = !Fit::of(window).slim();
@@ -563,8 +657,17 @@ impl Page {
         // Its chat is what there is to do here: it cannot be put away.
         let head = head_of(vec![title], Vec::new(), !wide, window, cx);
         let chat = self.chat(cx);
-        let side = self.blank.get_or_insert_with(|| Side::new(&SharedString::default(), cx)).clone();
-        let stands = Stands { wide, tab: Tab::Chat, dynamic, chat: true, new: true };
+        let side = self
+            .blank
+            .get_or_insert_with(|| Side::new(&SharedString::default(), cx))
+            .clone();
+        let stands = Stands {
+            wide,
+            tab: Tab::Chat,
+            dynamic,
+            chat: true,
+            new: true,
+        };
         let side = beside::draw(&side, stands, Some(chat), window, cx);
         let main = Child::Any(canvas.into_any_element());
         self.lay(Some(head), None, main, Some(side), wide, cx)
@@ -579,7 +682,9 @@ pub fn choose(id: &SharedString, window: &mut Window, cx: &mut App) {
     let (Some(page), At::Workflow(_)) = (shown, place) else {
         return;
     };
-    page.update(cx, |page, cx| page.hear(&Told::Select(Some(id.clone())), window, cx));
+    page.update(cx, |page, cx| {
+        page.hear(&Told::Select(Some(id.clone())), window, cx)
+    });
 }
 
 #[cfg(test)]
@@ -595,7 +700,11 @@ fn edits(editor: &Entity<Editor>, told: &Told, window: &mut Window, cx: &mut App
         editor.update(cx, |editor, cx| act(editor, cx));
     };
     match told {
-        Told::Connect { source, port, target } => {
+        Told::Connect {
+            source,
+            port,
+            target,
+        } => {
             does(cx, &|editor, cx| editor.connect(source, port, target, cx));
         }
         Told::Moved(moved) => does(cx, &|editor, cx| editor.put_aside(moved, cx)),
@@ -603,11 +712,19 @@ fn edits(editor: &Entity<Editor>, told: &Told, window: &mut Window, cx: &mut App
         Told::Undo => does(cx, &|editor, cx| editor.step_back(true, cx)),
         Told::Redo => does(cx, &|editor, cx| editor.step_back(false, cx)),
         Told::Arrange => does(cx, &|editor, cx| editor.arrange(cx)),
-        Told::Menu { on: On::Link(line), screen } => {
+        Told::Menu {
+            on: On::Link(line),
+            screen,
+        } => {
             menus::of_line(editor, line, *screen, window, cx);
         }
-        Told::Add { from, line, screen, .. } => {
-            let place = Place { from: from.clone(), line: line.clone() };
+        Told::Add {
+            from, line, screen, ..
+        } => {
+            let place = Place {
+                from: from.clone(),
+                line: line.clone(),
+            };
             menus::steps(editor, place, menu_here("steps", *screen), window, cx);
         }
         Told::Select(_) | Told::Open(_) | Told::Answer { .. } | Told::Menu { .. } => {}
@@ -644,11 +761,18 @@ impl Render for Page {
                 let title = el("div.title").child(el("b.named").role("heading").child(name));
                 let head = head_of(vec![title], Vec::new(), ends, window, cx);
                 let says = el("p.none").role("status").child(says);
-                (Some(head), trouble, Child::from(el("div.page").child(says)), false)
+                (
+                    Some(head),
+                    trouble,
+                    Child::from(el("div.page").child(says)),
+                    false,
+                )
             }
             Stage::Edits(editor) => {
                 let head = self.head_edits(&editor, ends, window, cx);
-                let cards = editor.update(cx, |editor, cx| editor.cards(cx)).unwrap_or_default();
+                let cards = editor
+                    .update(cx, |editor, cx| editor.cards(cx))
+                    .unwrap_or_default();
                 let own = editor.read(cx);
                 let shows = Drawn {
                     graph: cards,
@@ -662,12 +786,17 @@ impl Render for Page {
                 let canvas = self.canvas(id.clone(), "The graph", shows, window, cx);
                 (head, said, Child::Any(canvas.into_any_element()), false)
             }
-            Stage::Ran { id: run_id, run, back } => {
+            Stage::Ran {
+                id: run_id,
+                run,
+                back,
+            } => {
                 let head = self.head_run((&run_id, &run, back), ends, window, cx);
                 let dynamic = run.mode == Mode::Dynamic;
-                let selected = self.flow.as_ref().and_then(|flow| {
-                    flow.side.read(cx).selected().cloned()
-                });
+                let selected = self
+                    .flow
+                    .as_ref()
+                    .and_then(|flow| flow.side.read(cx).selected().cloned());
                 let shows = Drawn {
                     graph: self.cards_of(&run_id, &run, cx),
                     runs: true,
@@ -676,16 +805,30 @@ impl Render for Page {
                 };
                 let key = SharedString::from(format!("{id}/{run_id}"));
                 let canvas = self.canvas(key, "What the run did", shows, window, cx);
-                (head, trouble, Child::Any(canvas.into_any_element()), dynamic)
+                (
+                    head,
+                    trouble,
+                    Child::Any(canvas.into_any_element()),
+                    dynamic,
+                )
             }
         };
-        let side = self.flow.as_ref().filter(|_| open).map(|flow| flow.side.clone());
+        let side = self
+            .flow
+            .as_ref()
+            .filter(|_| open)
+            .map(|flow| flow.side.clone());
         let side = side.map(|side| {
-            let stands = Stands { wide, tab, dynamic, chat: has_chat, new: false };
+            let stands = Stands {
+                wide,
+                tab,
+                dynamic,
+                chat: has_chat,
+                new: false,
+            };
             let chat = (tab == Tab::Chat).then(|| self.chat(cx));
             beside::draw(&side, stands, chat, window, cx)
         });
         self.lay(head, said, main, side, wide, cx)
     }
 }
-

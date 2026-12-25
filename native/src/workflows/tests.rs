@@ -202,7 +202,9 @@ impl Shown<'_> {
         let texts = self.cx.update(|window, _| window.drawn_texts()).into_iter();
         let is_in = |at: &Bounds<Pixels>| within.is_none_or(|own| own.contains(&at.center()));
         // What lies under others is drawn before them.
-        let mut own = texts.rev().filter(|(own, at)| own.trim() == text && is_in(at));
+        let mut own = texts
+            .rev()
+            .filter(|(own, at)| own.trim() == text && is_in(at));
         own.next().map(|(_, at)| at.center())
     }
 

@@ -153,7 +153,10 @@ fn take_out(graph: &mut Graph, id: &str) {
             continue;
         }
         if edge.target == id {
-            let Some(next) = next.as_ref().filter(|next| **next != edge.source && *next != id) else {
+            let Some(next) = next
+                .as_ref()
+                .filter(|next| **next != edge.source && *next != id)
+            else {
                 continue;
             };
             edge.target.clone_from(next);
@@ -196,7 +199,9 @@ impl Editor {
                         (editor.id.clone(), editor.revision, editor.base.clone());
                     let flows = cx.model().flows.clone();
                     flows
-                        .update(cx, |flows, cx| flows.save_draft(&id, revision, base, body, cx))
+                        .update(cx, |flows, cx| {
+                            flows.save_draft(&id, revision, base, body, cx)
+                        })
                         .detach();
                 }
             })
@@ -286,7 +291,12 @@ impl Editor {
     }
 
     pub fn node(&self, id: &str) -> Option<&Node> {
-        self.draft.as_ref()?.graph.nodes.iter().find(|node| node.id == id)
+        self.draft
+            .as_ref()?
+            .graph
+            .nodes
+            .iter()
+            .find(|node| node.id == id)
     }
 
     /// Shows the settings of a step, or of the workflow.
@@ -392,8 +402,7 @@ impl Editor {
         change(own);
         moves(&mut away);
         let of = |id: &str| away.get(id).copied().unwrap_or_default();
-        let places: HashMap<String, Position> =
-            graph::places(&own.graph, of).into_iter().collect();
+        let places: HashMap<String, Position> = graph::places(&own.graph, of).into_iter().collect();
         for node in &mut own.graph.nodes {
             if let Some(place) = places.get(&node.id) {
                 node.position = *place;
@@ -534,10 +543,17 @@ impl Editor {
                 if let Ok(Some(why)) = why {
                     return Err(why.to_string());
                 }
-                cx.background_executor().timer(Duration::from_millis(40)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(40))
+                    .await;
             }
-            let start = StartRun { workflow: id.clone(), ..start };
-            let run = flows.update(cx, |flows, cx| flows.start_run(start, cx)).await?;
+            let start = StartRun {
+                workflow: id.clone(),
+                ..start
+            };
+            let run = flows
+                .update(cx, |flows, cx| flows.start_run(start, cx))
+                .await?;
             cx.update(|cx| going::show_run(&id, Some(run.clone()), cx));
             Ok(run)
         })
@@ -553,10 +569,16 @@ impl Editor {
     ) -> Option<SharedString> {
         let draft = self.draft.clone()?;
         let edges = &draft.graph.edges;
-        let line = place.line.as_ref().and_then(|id| edges.iter().find(|edge| edge.id == *id));
+        let line = place
+            .line
+            .as_ref()
+            .and_then(|id| edges.iter().find(|edge| edge.id == *id));
         let from = match line {
             Some(line) => Some((line.source.clone(), line.source_port.clone())),
-            None => place.from.as_ref().map(|(node, port)| (node.to_string(), port.to_string())),
+            None => place
+                .from
+                .as_ref()
+                .map(|(node, port)| (node.to_string(), port.to_string())),
         };
         let near: Vec<&Node> = match &from {
             Some((id, _)) => {
@@ -577,11 +599,16 @@ impl Editor {
                 let graph = &mut definition.graph;
                 let takes = takes_input(&node);
                 graph.nodes.push(node);
-                let split = graph.edges.iter_mut().find(|edge| Some(&edge.id) == line.as_ref());
+                let split = graph
+                    .edges
+                    .iter_mut()
+                    .find(|edge| Some(&edge.id) == line.as_ref());
                 if let Some(split) = split.filter(|_| takes) {
                     let next = std::mem::replace(&mut split.target, own.clone());
                     // What came after it follows the new step, unless that ends the run.
-                    graph.edges.extend(main.map(|port| new_edge(&own, port, &next)));
+                    graph
+                        .edges
+                        .extend(main.map(|port| new_edge(&own, port, &next)));
                 } else if let Some((source, port)) = from.filter(|_| takes) {
                     graph.edges.push(new_edge(&source, &port, &own));
                 }
@@ -599,7 +626,9 @@ impl Editor {
                 away.insert(id.to_string(), *by);
             }
         };
-        let what = moved.first().map(|(id, _)| SharedString::from(format!("move {id}")));
+        let what = moved
+            .first()
+            .map(|(id, _)| SharedString::from(format!("move {id}")));
         self.change(what, |_| {}, moves, cx);
         // A drag is one step of Undo, and another drag another.
         self.wrote = None;
@@ -615,9 +644,7 @@ impl Editor {
             edge.source == source && edge.source_port == port && edge.target == target
         };
         let draft = self.draft.as_ref();
-        if source == target
-            || draft.is_none_or(|draft| draft.graph.edges.iter().any(is_there))
-        {
+        if source == target || draft.is_none_or(|draft| draft.graph.edges.iter().any(is_there)) {
             return;
         }
         let edge = new_edge(source, port, target);
@@ -650,7 +677,10 @@ impl Editor {
     }
 
     pub fn disconnect(&mut self, line: &str, cx: &mut Context<Self>) {
-        self.edit(|definition| definition.graph.edges.retain(|edge| edge.id != line), cx);
+        self.edit(
+            |definition| definition.graph.edges.retain(|edge| edge.id != line),
+            cx,
+        );
     }
 
     /// Changes a step.
@@ -692,13 +722,23 @@ impl Editor {
     }
 
     /// Calls the values of a step by another key, and wherever they are named. Answers why it cannot.
-    pub fn call_step(&mut self, id: &str, key: &str, cx: &mut Context<Self>) -> Option<&'static str> {
+    pub fn call_step(
+        &mut self,
+        id: &str,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<&'static str> {
         if !is_node_key(key) {
             return Some("Lowercase letters, digits and _ alone.");
         }
         let draft = self.draft.as_ref()?;
         let was = self.node(id)?.key.clone();
-        if draft.graph.nodes.iter().any(|node| node.id != id && node.key == key) {
+        if draft
+            .graph
+            .nodes
+            .iter()
+            .any(|node| node.id != id && node.key == key)
+        {
             return Some("Another step has this key.");
         }
         self.write(
@@ -733,7 +773,10 @@ impl Editor {
     /// Calls what a run by hand is asked for by another key wherever that is named.
     pub fn call_input(&mut self, was: &str, now: &str, cx: &mut Context<Self>) {
         let (was, now) = (format!("input.{was}"), format!("input.{now}"));
-        self.edit(|definition| rename_key(&mut definition.graph, &was, &now), cx);
+        self.edit(
+            |definition| rename_key(&mut definition.graph, &was, &now),
+            cx,
+        );
     }
 
     /// Whether a step can be deleted: every one but a workflow's last trigger.
@@ -741,7 +784,8 @@ impl Editor {
         let Some(draft) = &self.draft else {
             return false;
         };
-        self.node(id).is_some_and(|node| !is_start(node) || triggers(&draft.graph) > 1)
+        self.node(id)
+            .is_some_and(|node| !is_start(node) || triggers(&draft.graph) > 1)
     }
 
     /// A copy of a step, which the same way leads to as to what follows it, with a key, schedules and a
@@ -760,7 +804,9 @@ impl Editor {
             }
         }
         if let Some(webhook) = copy.config.get_mut("webhook")
-            && webhook["secret"].as_str().is_some_and(|secret| !secret.is_empty())
+            && webhook["secret"]
+                .as_str()
+                .is_some_and(|secret| !secret.is_empty())
         {
             webhook["secret"] = webhook_secret().into();
         }
@@ -786,7 +832,12 @@ impl Editor {
         };
         let mut left = triggers(&draft.graph);
         let mut gone: Vec<(String, SharedString)> = Vec::new();
-        for node in draft.graph.nodes.iter().filter(|node| steps.iter().any(|id| *id == node.id)) {
+        for node in draft
+            .graph
+            .nodes
+            .iter()
+            .filter(|node| steps.iter().any(|id| *id == node.id))
+        {
             if is_start(node) {
                 if left == 1 {
                     continue;
@@ -798,7 +849,11 @@ impl Editor {
         if gone.is_empty() {
             return Vec::new();
         }
-        if self.selected.as_ref().is_some_and(|id| gone.iter().any(|(gone, _)| id == gone)) {
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|id| gone.iter().any(|(gone, _)| id == gone))
+        {
             self.selected = None;
         }
         self.edit(
@@ -814,7 +869,10 @@ impl Editor {
 
     /// What a step does as it fails: its run fails, goes on, or goes another way.
     pub fn failure(&self, id: &str) -> Failure {
-        let edges = self.draft.as_ref().map(|draft| draft.graph.edges.as_slice());
+        let edges = self
+            .draft
+            .as_ref()
+            .map(|draft| draft.graph.edges.as_slice());
         let mut edges = edges.unwrap_or_default().iter();
         if edges.any(|edge| edge.source == id && edge.source_port == "error")
             || self.fails.contains(id)
@@ -836,7 +894,9 @@ impl Editor {
             |definition| {
                 let graph = &mut definition.graph;
                 if failure != Failure::Way {
-                    graph.edges.retain(|edge| edge.source != id || edge.source_port != "error");
+                    graph
+                        .edges
+                        .retain(|edge| edge.source != id || edge.source_port != "error");
                 }
                 if let Some(node) = graph.nodes.iter_mut().find(|node| node.id == id) {
                     node.on_error = match failure {
@@ -865,7 +925,12 @@ impl Editor {
     pub fn set_overlap(&mut self, overlap: Overlap, cx: &mut Context<Self>) {
         self.edit(
             |definition| {
-                for node in definition.graph.nodes.iter_mut().filter(|node| is_start(node)) {
+                for node in definition
+                    .graph
+                    .nodes
+                    .iter_mut()
+                    .filter(|node| is_start(node))
+                {
                     node.config.insert("overlap".into(), overlap.word().into());
                 }
             },
@@ -927,11 +992,22 @@ pub enum Failure {
 
 /// What a new step is set to: whatever can be told from the steps `near` it, the nearest last.
 fn first_set(node: &mut Node, near: &[&Node], draft: &Definition, cx: &App) {
-    let last_agent = near.iter().rev().find(|step| matches!(&*step.kind, "agent" | "screen"));
-    let giver = near.iter().rev().map(|step| values::gives(step)).find(|gives| !gives.is_empty());
-    let place = near.iter().rev().find_map(|step| step.config.get("location").cloned());
+    let last_agent = near
+        .iter()
+        .rev()
+        .find(|step| matches!(&*step.kind, "agent" | "screen"));
+    let giver = near
+        .iter()
+        .rev()
+        .map(|step| values::gives(step))
+        .find(|gives| !gives.is_empty());
+    let place = near
+        .iter()
+        .rev()
+        .find_map(|step| step.config.get("location").cloned());
     let set = |node: &mut Node, more: Value| {
-        node.config.extend(more.as_object().cloned().unwrap_or_default());
+        node.config
+            .extend(more.as_object().cloned().unwrap_or_default());
     };
     match node.kind.as_str() {
         "agent" | "screen" => {
@@ -969,7 +1045,10 @@ fn first_set(node: &mut Node, near: &[&Node], draft: &Definition, cx: &App) {
             }
         }
         "wait" => set(node, json!({ "amount": 10 })),
-        "set" => set(node, json!({ "values": [{ "name": "value", "value": "", "json": false }] })),
+        "set" => set(
+            node,
+            json!({ "values": [{ "name": "value", "value": "", "json": false }] }),
+        ),
         "workflow" => {
             let flows = cx.model().flows.read(cx);
             let mut saved = flows.summaries().filter(|summary| !summary.is_run());
@@ -1024,7 +1103,11 @@ mod tests {
         let mut graph = graph();
         take_out(&mut graph, "passed");
         let lines = |graph: &Graph| -> Vec<String> {
-            graph.edges.iter().map(|edge| format!("{}>{}", edge.source, edge.target)).collect()
+            graph
+                .edges
+                .iter()
+                .map(|edge| format!("{}>{}", edge.source, edge.target))
+                .collect()
         };
         // What led to it leads on along its first way, and its other goes with it.
         assert_eq!(lines(&graph), ["start>draft", "draft>end", "mend>draft"]);
@@ -1043,12 +1126,32 @@ mod tests {
             let node = nodes.find(|node| node.id == id).unwrap();
             node.config.insert(field.into(), value);
         };
-        set(&mut graph, "mend", "text", "{{draft.output}}, {{ draft.json.a }} and {{drafts.output}}".into());
+        set(
+            &mut graph,
+            "mend",
+            "text",
+            "{{draft.output}}, {{ draft.json.a }} and {{drafts.output}}".into(),
+        );
         set(&mut graph, "mend", "step", "draft".into());
-        set(&mut graph, "end", "values", json!([{ "value": "{{draft.output}}" }]));
+        set(
+            &mut graph,
+            "end",
+            "values",
+            json!([{ "value": "{{draft.output}}" }]),
+        );
         rename_key(&mut graph, "draft", "write");
-        let of = |id: &str| &graph.nodes.iter().find(|node| node.id == id).unwrap().config;
-        assert_eq!(of("mend")["text"], "{{write.output}}, {{write.json.a}} and {{drafts.output}}");
+        let of = |id: &str| {
+            &graph
+                .nodes
+                .iter()
+                .find(|node| node.id == id)
+                .unwrap()
+                .config
+        };
+        assert_eq!(
+            of("mend")["text"],
+            "{{write.output}}, {{write.json.a}} and {{drafts.output}}"
+        );
         assert_eq!(of("mend")["step"], "write");
         assert_eq!(of("end")["values"][0]["value"], "{{write.output}}");
     }

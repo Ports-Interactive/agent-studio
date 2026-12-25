@@ -36,7 +36,8 @@ fn long(card: &Card, cx: &mut App) -> Option<String> {
         Status::Queued | Status::Running | Status::Waiting => {
             let clock = cx.model().clock.clone();
             let now = Clock::read(&clock, cx);
-            card.began.map(|began| time((now - began).max(0) as f64 / 1000.))
+            card.began
+                .map(|began| time((now - began).max(0) as f64 / 1000.))
         }
         // One that went more than once tells how often.
         Status::Done | Status::Skipped if card.count.is_empty() => card.took.map(brief),
@@ -61,11 +62,17 @@ fn end(card: &Card, long: Option<&String>) -> Vec<El> {
         Status::Failed => vec![light("i.light.needs.bad").child("!")],
         Status::Held => vec![icon("pause", 13.)],
         Status::Stopped => vec![icon("circle-stop", 13.)],
-        Status::Done | Status::Skipped => {
-            count.into_iter().chain(long).chain([icon("check", 14.).class("w-ok")]).collect()
-        }
+        Status::Done | Status::Skipped => count
+            .into_iter()
+            .chain(long)
+            .chain([icon("check", 14.).class("w-ok")])
+            .collect(),
         Status::Idle | Status::Planned if !card.issue.is_empty() => {
-            vec![light("i.light.needs.bad").child("!").title(card.issue.clone())]
+            vec![
+                light("i.light.needs.bad")
+                    .child("!")
+                    .title(card.issue.clone()),
+            ]
         }
         Status::Idle | Status::Planned | Status::Ready => Vec::new(),
     }
@@ -81,10 +88,19 @@ fn says(card: &Card, long: Option<&String>) -> String {
     let count = card.count.replace('/', " of ");
     let head = [&*card.title, status, &*count, long.map_or("", |long| long)];
     let does = card.says.iter().map(|part| part.draw().words(true));
-    let ways = card.ways.iter().filter(|_| card.ways.len() > 1).map(|way| way.name.to_string());
+    let ways = card
+        .ways
+        .iter()
+        .filter(|_| card.ways.len() > 1)
+        .map(|way| way.name.to_string());
     let head = head.into_iter().map(String::from);
     let all = head.chain(does).chain([card.why.to_string()]).chain(ways);
-    let all = all.map(|part| part.split(' ').filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" "));
+    let all = all.map(|part| {
+        part.split(' ')
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
     let all = all.filter(|part| !part.is_empty());
     all.collect::<Vec<_>>().join(", ")
 }
@@ -125,7 +141,10 @@ pub fn draw(
         let button = |sign: &'static str, name: &SharedString, yes: bool| {
             let (canvas, question) = (canvas.clone(), asks.question.clone());
             el(sign)
-                .key(SharedString::from(format!("{id}/{}", if yes { "yes" } else { "no" })))
+                .key(SharedString::from(format!(
+                    "{id}/{}",
+                    if yes { "yes" } else { "no" }
+                )))
                 .child(name.clone())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .press(move |_, _, cx| {
@@ -140,18 +159,26 @@ pub fn draw(
     let why = (card.status == Status::Failed && !card.why.is_empty())
         .then(|| el("small.w-why").child(card.why.clone()));
     let several = card.ways.len() > 1;
-    let ways = card.ways.iter().enumerate().filter(|_| several).map(|(at, way)| {
-        el("span.w-way")
-            .class(if at > 0 { "to-side" } else { "to-down" })
-            .class_if(way.name.is_empty(), "bare")
-            .class_if(way.took == Some(true), "took")
-            .class_if(way.took == Some(false), "not")
-            .child(way.name.clone())
-    });
+    let ways = card
+        .ways
+        .iter()
+        .enumerate()
+        .filter(|_| several)
+        .map(|(at, way)| {
+            el("span.w-way")
+                .class(if at > 0 { "to-side" } else { "to-down" })
+                .class_if(way.name.is_empty(), "bare")
+                .class_if(way.took == Some(true), "took")
+                .class_if(way.took == Some(false), "not")
+                .child(way.name.clone())
+        });
     let whole = el("div.w-node")
         .class(card.family.class())
         .class_if(stands.on, "on")
-        .class_if(!state.is_empty(), if state.is_empty() { "plain" } else { state })
+        .class_if(
+            !state.is_empty(),
+            if state.is_empty() { "plain" } else { state },
+        )
         .class_if(stands.moving, "moving")
         .class_if(stands.fresh, "fresh")
         .key(SharedString::from(format!("card/{id}")))
@@ -163,13 +190,18 @@ pub fn draw(
         .adjust(move |style| style.size.width = Some(wide.into()))
         .focused_by(&focus.clone().tab_stop(true))
         .block_mouse_except_scroll()
-        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-            cx.stop_propagation();
-            held.update(cx, |canvas, cx| canvas.take(&own, event, window, cx));
-        })
+        .on_mouse_down(
+            MouseButton::Left,
+            move |event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                held.update(cx, |canvas, cx| canvas.take(&own, event, window, cx));
+            },
+        )
         .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
             cx.stop_propagation();
-            asked.update(cx, |canvas, cx| canvas.ask_menu(&own_menu, event.position, cx));
+            asked.update(cx, |canvas, cx| {
+                canvas.ask_menu(&own_menu, event.position, cx)
+            });
         })
         .on_key_down(keys)
         // The pointer's press is heard as it lets go, since it may move the card.

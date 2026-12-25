@@ -33,16 +33,24 @@ impl Lie {
     }
 
     fn place(&self, (x, y): (f64, f64)) -> (f64, f64) {
-        ((x - self.from.0) * self.scale + ROOM, (y - self.from.1) * self.scale + ROOM)
+        (
+            (x - self.from.0) * self.scale + ROOM,
+            (y - self.from.1) * self.scale + ROOM,
+        )
     }
 
     fn graph(&self, (x, y): (f64, f64)) -> (f64, f64) {
-        ((x - ROOM) / self.scale + self.from.0, (y - ROOM) / self.scale + self.from.1)
+        (
+            (x - ROOM) / self.scale + self.from.0,
+            (y - ROOM) / self.scale + self.from.1,
+        )
     }
 }
 
 fn boxed(sign: &'static str, (x, y): (f64, f64), (wide, high): (f64, f64)) -> El {
-    el(sign).style(format!("left:{x}px;top:{y}px;width:{wide}px;height:{high}px"))
+    el(sign).style(format!(
+        "left:{x}px;top:{y}px;width:{wide}px;height:{high}px"
+    ))
 }
 
 pub fn map(held: &Entity<Canvas>, canvas: &Canvas, _: &mut Context<Canvas>) -> El {
@@ -54,7 +62,10 @@ pub fn map(held: &Entity<Canvas>, canvas: &Canvas, _: &mut Context<Canvas>) -> E
         Some(boxed("i.w-dot-card", at, size).class(card.family.class()))
     });
     let (wide, high) = canvas.size();
-    let (from, to) = (canvas.shown.graph((0., 0.)), canvas.shown.graph((wide, high)));
+    let (from, to) = (
+        canvas.shown.graph((0., 0.)),
+        canvas.shown.graph((wide, high)),
+    );
     let clamp = |(x, y): (f64, f64)| {
         let (x, y) = lie.place((x, y));
         (x.clamp(1., lie.size.0 - 1.), y.clamp(1., lie.size.1 - 1.))
@@ -88,11 +99,14 @@ pub fn map(held: &Entity<Canvas>, canvas: &Canvas, _: &mut Context<Canvas>) -> E
         .style(format!("width:{}px;height:{}px", lie.size.0, lie.size.1))
         .lies(move |bounds, _, _| lies.set(bounds))
         .occlude()
-        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window: &mut Window, cx| {
-            cx.stop_propagation();
-            window.prevent_default();
-            pressed(event.position, cx);
-        })
+        .on_mouse_down(
+            MouseButton::Left,
+            move |event: &MouseDownEvent, window: &mut Window, cx| {
+                cx.stop_propagation();
+                window.prevent_default();
+                pressed(event.position, cx);
+            },
+        )
         .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
             if event.pressed_button == Some(MouseButton::Left) {
                 dragged(event.position, cx);
@@ -109,7 +123,12 @@ mod tests {
 
     #[test]
     fn the_map_holds_the_whole_graph() {
-        let all = Around { left: -100., top: 0., right: 300., foot: 1600. };
+        let all = Around {
+            left: -100.,
+            top: 0.,
+            right: 300.,
+            foot: 1600.,
+        };
         let lie = Lie::new(&all);
         assert!((lie.size.1 - HIGH).abs() < 1e-9 && lie.size.0 < WIDE);
         assert_eq!(lie.place((-100., 0.)), (ROOM, ROOM));

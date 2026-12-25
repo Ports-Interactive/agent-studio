@@ -1,8 +1,7 @@
 //! What came of a step last time, a try of it alone with what the steps before it gave then, where a run
 //! goes on from it, and what it does as it fails.
 use super::{
-    Side,
-    kinds,
+    Side, kinds,
     parts::{num, sect, sect_with, seg},
     step::Step,
 };
@@ -16,8 +15,8 @@ use crate::{
         flows::tried,
         going,
         graph::{
-            activation_status, Status,
-            took, values::{self, Values, gives},
+            Status, activation_status, took,
+            values::{self, Values, gives},
             ways,
         },
         page::Failure,
@@ -54,20 +53,32 @@ impl Came {
 
 /// What the replies runs name said.
 pub fn answers(cx: &App) -> impl Fn(&MessageRef) -> Option<String> + '_ {
-    |from| said(&from.conversation_id, Part::Reply(from.message_id.clone().into()), cx)
+    |from| {
+        said(
+            &from.conversation_id,
+            Part::Reply(from.message_id.clone().into()),
+            cx,
+        )
+    }
 }
 
 /// The last time a run came by a step, that it ended there one way or the other.
 fn ended(run: &Run, node: &str) -> Option<usize> {
-    run.activations
-        .iter()
-        .rposition(|step| step.node_id == node && matches!(step.status, Stage::Done | Stage::Failed))
+    run.activations.iter().rposition(|step| {
+        step.node_id == node && matches!(step.status, Stage::Done | Stage::Failed)
+    })
 }
 
 impl Side {
     /// The workflow's runs but for tries, the newest first.
     fn whole_runs(&self, cx: &App) -> Vec<Arc<Summary>> {
-        let runs = cx.model().flows.read(cx).runs_of(self.id()).cloned().unwrap_or_default();
+        let runs = cx
+            .model()
+            .flows
+            .read(cx)
+            .runs_of(self.id())
+            .cloned()
+            .unwrap_or_default();
         runs.iter().filter(|run| !tried(run)).cloned().collect()
     }
 
@@ -77,7 +88,10 @@ impl Side {
 
     /// The runs of it that were read, the newest first.
     fn known_runs(&self, cx: &App) -> Vec<Arc<Run>> {
-        self.whole_runs(cx).iter().filter_map(|run| self.read(&run.id, cx)).collect()
+        self.whole_runs(cx)
+            .iter()
+            .filter_map(|run| self.read(&run.id, cx))
+            .collect()
     }
 
     /// Reads runs one after another until one came by `node`, or was made before that was there.
@@ -109,10 +123,22 @@ impl Side {
     /// The last time a run, or a try, came by `node`.
     pub fn came(&self, node: &str, cx: &App) -> Option<Came> {
         let tried = self.try_of(node, cx).and_then(|run| self.read(&run, cx));
-        let tried = tried.and_then(|run| Some(Came { at: ended(&run, node)?, run, tried: true }));
+        let tried = tried.and_then(|run| {
+            Some(Came {
+                at: ended(&run, node)?,
+                run,
+                tried: true,
+            })
+        });
         tried.or_else(|| {
             let runs = self.known_runs(cx).into_iter();
-            { runs }.find_map(|run| Some(Came { at: ended(&run, node)?, run, tried: false }))
+            { runs }.find_map(|run| {
+                Some(Came {
+                    at: ended(&run, node)?,
+                    run,
+                    tried: false,
+                })
+            })
         })
     }
 
@@ -120,7 +146,9 @@ impl Side {
     fn has_older(&self, node: &str, cx: &App) -> bool {
         let runs = self.whole_runs(cx);
         let looked = self.back.max(BACK);
-        let last = runs.get(..looked).and_then(|runs| self.read(&runs.last()?.id, cx));
+        let last = runs
+            .get(..looked)
+            .and_then(|runs| self.read(&runs.last()?.id, cx));
         runs.len() > looked
             && last.is_some_and(|run| run.graph.nodes.iter().any(|own| own.id == node))
     }
@@ -131,11 +159,20 @@ impl Side {
         let head = path.split('.').next().unwrap_or_default();
         let graph = self.editor()?.read(cx).graph().clone();
         // What a try of a step gave is what it gave last.
-        let own = graph.nodes.iter().find(|node| node.key == head && node.kind != "start");
+        let own = graph
+            .nodes
+            .iter()
+            .find(|node| node.key == head && node.kind != "start");
         let own = own.and_then(|node| self.try_of(&node.id, cx));
         let own = own.and_then(|run| self.read(&run, cx));
         let runs = own.into_iter().chain(self.known_runs(cx));
-        { runs }.find_map(|run| Values { run: &run, replies: &answers }.at(path))
+        { runs }.find_map(|run| {
+            Values {
+                run: &run,
+                replies: &answers,
+            }
+            .at(path)
+        })
     }
 
     pub fn last_text(&self, path: &str, cx: &App) -> Option<String> {
@@ -193,13 +230,20 @@ impl Side {
         };
         let was = |path: &str| self.last_value(path, cx).map(|own| value_text(Some(&own)));
         let (alone, inputs) = alone(&draft, own, was, chat);
-        let start = Tried { workflow: self.id().clone(), node: node.to_owned().into(), alone, inputs };
+        let start = Tried {
+            workflow: self.id().clone(),
+            node: node.to_owned().into(),
+            alone,
+            inputs,
+        };
         let flows = cx.model().flows.clone();
         let started = flows.update(cx, |flows, cx| flows.start_try(start, cx));
         cx.spawn(async move |side, cx| {
             let started = started.await;
             let _ = side.update(cx, |_, cx| {
-                editor.update(cx, |editor, cx| editor.tell(started.err().map(Into::into), cx));
+                editor.update(cx, |editor, cx| {
+                    editor.tell(started.err().map(Into::into), cx)
+                });
                 cx.notify();
             });
         })
@@ -224,8 +268,15 @@ fn chat_step<'a>(node: &Node, graph: &'a Graph) -> Option<&'a Node> {
 pub fn can_try(node: &Node) -> bool {
     matches!(
         node.kind.as_str(),
-        "agent" | "message" | "command" | "read" | "notify" | "screen" | "screenAction"
-            | "screenData" | "workflow"
+        "agent"
+            | "message"
+            | "command"
+            | "read"
+            | "notify"
+            | "screen"
+            | "screenAction"
+            | "screenData"
+            | "workflow"
     )
 }
 
@@ -244,7 +295,9 @@ fn alone(
                 let mut from = 0;
                 for (place, path) in placeholders(text) {
                     let count = names.len() + 1;
-                    let name = names.entry(path.to_owned()).or_insert_with(|| format!("v{count}"));
+                    let name = names
+                        .entry(path.to_owned())
+                        .or_insert_with(|| format!("v{count}"));
                     whole.push_str(&text[from..place.start]);
                     whole.push_str(&values::written(&format!("input.{name}")));
                     from = place.end;
@@ -274,7 +327,10 @@ fn alone(
         .map(|(path, name)| (name, was(&path).unwrap_or_default()))
         .collect();
     let asked: Vec<Value> = inputs.keys().map(|name| json!({ "name": name })).collect();
-    let mut start = Node { config: serde_json::Map::new(), ..node.clone() };
+    let mut start = Node {
+        config: serde_json::Map::new(),
+        ..node.clone()
+    };
     start.id = format!("try-{}", node.id);
     start.key = "start".into();
     start.kind = "start".into();
@@ -286,8 +342,17 @@ fn alone(
         source_port: "out".into(),
         target: own.id.clone(),
     };
-    let graph = Graph { nodes: vec![start, own], edges: vec![edge] };
-    (Definition { graph, ..draft.clone() }, inputs)
+    let graph = Graph {
+        nodes: vec![start, own],
+        edges: vec![edge],
+    };
+    (
+        Definition {
+            graph,
+            ..draft.clone()
+        },
+        inputs,
+    )
 }
 
 // ---------- drawn ----------
@@ -305,7 +370,13 @@ fn first_part(text: &str) -> Option<usize> {
 }
 
 /// A text as it was given, all of it once that is asked for.
-pub fn long(step_side: &gpui_kit::Entity<Side>, id: &str, text: &str, code: bool, cx: &App) -> Vec<Child> {
+pub fn long(
+    step_side: &gpui_kit::Entity<Side>,
+    id: &str,
+    text: &str,
+    code: bool,
+    cx: &App,
+) -> Vec<Child> {
     let key = SharedString::from(format!("whole/{id}"));
     let cut = first_part(text).filter(|_| !step_side.read(cx).is_open(&key));
     let shown = cut.map_or(text, |cut| &text[..cut]);
@@ -319,9 +390,11 @@ pub fn long(step_side: &gpui_kit::Entity<Side>, id: &str, text: &str, code: bool
     let more = first_part(text).map(|_| {
         let (side, whole) = (step_side.clone(), cut.is_none());
         let button = el("button.link").key(key.clone());
-        button.child(if whole { "Show less" } else { "Show all" }).press(move |_, _, cx| {
-            side.update(cx, |side, cx| side.open(&key, !whole, cx));
-        })
+        button
+            .child(if whole { "Show less" } else { "Show all" })
+            .press(move |_, _, cx| {
+                side.update(cx, |side, cx| side.open(&key, !whole, cx));
+            })
     });
     [own].into_iter().chain(more.map(Into::into)).collect()
 }
@@ -335,15 +408,22 @@ pub fn gave(
     cx: &App,
 ) -> Option<El> {
     let answers = answers(cx);
-    let of_run = Values { run, replies: &answers };
+    let of_run = Values {
+        run,
+        replies: &answers,
+    };
     let whole = of_run.output(step.output.as_ref());
     let list = gives(node).into_iter().filter_map(|(path, name)| {
         let field = path.strip_prefix(&format!("{}.", node.key));
         let (text, code) = match field {
             // What this very time of it gave, which later ones may have given otherwise.
-            Some("output") => {
-                (whole.clone(), matches!(node.kind.as_str(), "command" | "screenAction" | "loop" | "merge"))
-            }
+            Some("output") => (
+                whole.clone(),
+                matches!(
+                    node.kind.as_str(),
+                    "command" | "screenAction" | "loop" | "merge"
+                ),
+            ),
             // The same once more.
             Some("json") => return None,
             Some("run") | Some("chat") => return None,
@@ -355,7 +435,10 @@ pub fn gave(
         .map(|(path, name, text, code)| {
             let id = format!("{}/{}/{path}", side.entity_id(), step.id);
             let own = el("dd").children(long(side, &id, &text, code, cx));
-            el("div").key(SharedString::from(path)).child(el("dt").child(name)).child(own)
+            el("div")
+                .key(SharedString::from(path))
+                .child(el("dt").child(name))
+                .child(own)
         })
         .collect();
     (!list.is_empty()).then(|| el("dl.w-gave").children(list))
@@ -364,34 +447,48 @@ pub fn gave(
 /// The buttons that lead to what a step did: its chat, and the run it started.
 pub fn leads(step: &Activation, cx: &App) -> Vec<El> {
     let button = |glyph: &str, name: &'static str| {
-        el("button.quiet.w-chat").key(name).child(icon(glyph, 13.)).child(name)
+        el("button.quiet.w-chat")
+            .key(name)
+            .child(icon(glyph, 13.))
+            .child(name)
     };
-    let chat = step.conversation_id.clone().filter(|chat| {
-        cx.model().workspace.read(cx).row(chat).is_some()
-    });
+    let chat = step
+        .conversation_id
+        .clone()
+        .filter(|chat| cx.model().workspace.read(cx).row(chat).is_some());
     let chat = chat.map(|chat| {
         button("message-circle", "Its chat").press(move |_, _, cx| going::open_chat(&chat, cx))
     });
-    let run = step.child_run_id.clone().map(|run| {
-        button("workflow", "Its run").press(move |_, _, cx| going::open(&run, cx))
-    });
+    let run = step
+        .child_run_id
+        .clone()
+        .map(|run| button("workflow", "Its run").press(move |_, _, cx| going::open(&run, cx)));
     chat.into_iter().chain(run).collect()
 }
 
 /// What came of a step the last time it ran, whichever run that was in.
 pub fn last_time(step: &Step, cx: &mut App) -> Option<El> {
     let node = &*step.node;
-    if matches!(node.kind.as_str(), "condition" | "merge" | "wait" | "end" | "start") {
+    if matches!(
+        node.kind.as_str(),
+        "condition" | "merge" | "wait" | "end" | "start"
+    ) {
         return None;
     }
     let side = step.side.read(cx);
     if side.tries(&node.id, cx) {
         let run = side.try_of(&node.id, cx);
-        let word = if node.kind == "command" { "Runs" } else { "Works" };
+        let word = if node.kind == "command" {
+            "Runs"
+        } else {
+            "Works"
+        };
         let opens = run.map(|run| {
-            el("button.quiet.w-chat").key("run").child(icon("workflow", 13.)).child("Its run").press(
-                move |_, _, cx| going::open(&run, cx),
-            )
+            el("button.quiet.w-chat")
+                .key("run")
+                .child(icon("workflow", 13.))
+                .child("Its run")
+                .press(move |_, _, cx| going::open(&run, cx))
         });
         let whole = sect_with("Last time", Some(el("i.light.work").into()));
         let says = format!("{word} with the values of the last run.");
@@ -404,13 +501,19 @@ pub fn last_time(step: &Step, cx: &mut App) -> Option<El> {
             true => {
                 let side = step.side.clone();
                 let count = side.read(cx).back.max(BACK);
-                let looks = el("button.link").child("Look further back").press(move |_, _, cx| {
-                    side.update(cx, |side, cx| {
-                        side.back = side.back.max(BACK) * 4;
-                        cx.notify();
+                let looks = el("button.link")
+                    .child("Look further back")
+                    .press(move |_, _, cx| {
+                        side.update(cx, |side, cx| {
+                            side.back = side.back.max(BACK) * 4;
+                            cx.notify();
+                        });
                     });
-                });
-                own.child(el("p.none").child(format!("Not in the last {count} runs. ")).child(looks))
+                own.child(
+                    el("p.none")
+                        .child(format!("Not in the last {count} runs. "))
+                        .child(looks),
+                )
             }
             false => own.child(el("p.none").child("Never ran.")),
         });
@@ -437,7 +540,10 @@ pub fn last_time(step: &Step, cx: &mut App) -> Option<El> {
         return Some(whole.child(why).children(leads(own, cx)));
     }
     if node.kind == "confirm" {
-        let port = own.output.as_ref().and_then(|output| output.port.as_deref());
+        let port = own
+            .output
+            .as_ref()
+            .and_then(|output| output.port.as_deref());
         let named = ways(node, false);
         let named = named.iter().find(|(own, _)| Some(*own) == port);
         let named = named.map(|(_, name)| name.clone()).unwrap_or_default();
@@ -459,7 +565,10 @@ pub fn goes_on(step: &Step, cx: &App) -> Option<El> {
         return None;
     }
     let graph = step.graph();
-    let others = graph.nodes.iter().filter(|node| node.id != *step.id && node.kind != "start");
+    let others = graph
+        .nodes
+        .iter()
+        .filter(|node| node.id != *step.id && node.kind != "start");
     let others: Vec<Choice<SharedString>> = others
         .map(|node| Choice::new(node.id.clone().into(), node.name().to_owned()))
         .collect();
@@ -467,24 +576,36 @@ pub fn goes_on(step: &Step, cx: &App) -> Option<El> {
     let mut drawn: Vec<El> = Vec::new();
     for (port, name) in ways {
         let edges = graph.edges.iter();
-        let leads: Vec<&Edge> =
-            edges.filter(|edge| edge.source == *step.id && edge.source_port == port).collect();
+        let leads: Vec<&Edge> = edges
+            .filter(|edge| edge.source == *step.id && edge.source_port == port)
+            .collect();
         let name: SharedString = match (&*name, several) {
             ("", true) => "If it goes well".into(),
             ("", false) => "With".into(),
             _ => name,
         };
-        let nothing = if port == "each" { "Nothing" } else { "The run ends" };
+        let nothing = if port == "each" {
+            "Nothing"
+        } else {
+            "The run ends"
+        };
         let mut row = |edge: Option<&Edge>, at: usize| {
             let mut list = vec![Choice::new(SharedString::default(), nothing)];
             list.extend(others.iter().cloned());
             let now = edge.map(|edge| edge.target.clone()).unwrap_or_default();
             let (editor, id) = (step.editor.clone(), step.id.clone());
             let was = edge.map(|edge| edge.id.clone());
-            let picks = pick(name.clone(), SharedString::from(now), list, move |to: SharedString, _, cx| {
-                let to = Some(&*to).filter(|to| !to.is_empty());
-                editor.update(cx, |editor, cx| editor.lead(&id, port, was.as_deref(), to, cx));
-            });
+            let picks = pick(
+                name.clone(),
+                SharedString::from(now),
+                list,
+                move |to: SharedString, _, cx| {
+                    let to = Some(&*to).filter(|to| !to.is_empty());
+                    editor.update(cx, |editor, cx| {
+                        editor.lead(&id, port, was.as_deref(), to, cx)
+                    });
+                },
+            );
             let says = if at == 0 { name.clone() } else { "And".into() };
             let key = SharedString::from(format!("{port}/{at}"));
             drawn.push(opt(says, None, vec![picks.unknown("Gone").draw().into()]).key(key));
@@ -500,7 +621,8 @@ pub fn goes_on(step: &Step, cx: &App) -> Option<El> {
 }
 
 fn change(step: &Step, change: impl FnOnce(&mut Node), cx: &mut App) {
-    step.editor.update(cx, |editor, cx| editor.change_step(&step.id, change, cx));
+    step.editor
+        .update(cx, |editor, cx| editor.change_step(&step.id, change, cx));
 }
 
 /// One of a few numbers that have a name, or any other, written beside.
@@ -519,18 +641,28 @@ fn number_of(
     let key = step.field_id(&format!("{label}/other"));
     let is_known = known.iter().any(|(own, _)| *own == now);
     let other = !is_known || step.side.read(cx).is_open(&key);
-    let mut list: Vec<Choice<f64>> =
-        known.iter().map(|(own, name)| Choice::new(*own, *name)).collect();
+    let mut list: Vec<Choice<f64>> = known
+        .iter()
+        .map(|(own, name)| Choice::new(*own, *name))
+        .collect();
     list.push(Choice::new(OTHER, "Another number"));
     let (own, side, opens) = (step.clone(), step.side.clone(), key.clone());
-    let picks = pick(label, if other { OTHER } else { now }, list, move |to, _, cx| {
-        side.update(cx, |side, cx| side.open(&opens, to == OTHER, cx));
-        if to != OTHER {
-            change(&own, |node| put(node, to), cx);
-        }
-    });
-    let mut all: Vec<Child> =
-        vec![opt(label, None, vec![picks.draw().into()]).key(label).into()];
+    let picks = pick(
+        label,
+        if other { OTHER } else { now },
+        list,
+        move |to, _, cx| {
+            side.update(cx, |side, cx| side.open(&opens, to == OTHER, cx));
+            if to != OTHER {
+                change(&own, |node| put(node, to), cx);
+            }
+        },
+    );
+    let mut all: Vec<Child> = vec![
+        opt(label, None, vec![picks.draw().into()])
+            .key(label)
+            .into(),
+    ];
     if other {
         let own = step.clone();
         let puts = move |to: f64, cx: &mut App| change(&own, |node| put(node, to), cx);
@@ -548,7 +680,11 @@ pub fn more(step: &Step, window: &mut Window, cx: &mut App) -> El {
     let turn = el("button.quiet.turn-line")
         .key(key)
         .expanded(open)
-        .child(icon("chevron-right", 13.).class("turn").class_if(open, "down"))
+        .child(
+            icon("chevron-right", 13.)
+                .class("turn")
+                .class_if(open, "down"),
+        )
         .child("More")
         .press(move |_, _, cx| side.update(cx, |side, cx| side.open(key, !open, cx)));
     let whole = el("section.w-sect").key("more").child(turn);
@@ -556,29 +692,65 @@ pub fn more(step: &Step, window: &mut Window, cx: &mut App) -> El {
         return whole;
     }
     let node = step.node.clone();
-    let mut all: Vec<Child> =
-        kinds::more_of(step, window, cx).into_iter().map(Into::into).collect();
+    let mut all: Vec<Child> = kinds::more_of(step, window, cx)
+        .into_iter()
+        .map(Into::into)
+        .collect();
     let cannot = matches!(
         node.kind.as_str(),
         "start" | "condition" | "merge" | "end" | "loop" | "set" | "wait"
     );
     if !cannot {
         let (editor, id) = (step.editor.clone(), step.id.clone());
-        let list =
-            [(Failure::Stops, "Stop"), (Failure::GoesOn, "Go on"), (Failure::Way, "Another way")];
-        let fails = seg("If it fails", &editor.read(cx).failure(&id), list, move |to, _, cx| {
-            editor.update(cx, |editor, cx| editor.set_failure(&id, to, cx));
-        });
-        let own = el("div").key("fails").child(el("small").child("If it fails")).child(fails);
+        let list = [
+            (Failure::Stops, "Stop"),
+            (Failure::GoesOn, "Go on"),
+            (Failure::Way, "Another way"),
+        ];
+        let fails = seg(
+            "If it fails",
+            &editor.read(cx).failure(&id),
+            list,
+            move |to, _, cx| {
+                editor.update(cx, |editor, cx| editor.set_failure(&id, to, cx));
+            },
+        );
+        let own = el("div")
+            .key("fails")
+            .child(el("small").child("If it fails"))
+            .child(fails);
         all.push(own.into());
         let tries = [(0., "Never"), (1., "Once"), (2., "Twice"), (5., "5 times")];
         let retries = |node: &mut Node, to: f64| node.retries = to.floor() as u64;
         let now = node.retries as f64;
-        all.extend(number_of(step, "Try again", now, &tries, "times", retries, window, cx));
+        all.extend(number_of(
+            step,
+            "Try again",
+            now,
+            &tries,
+            "times",
+            retries,
+            window,
+            cx,
+        ));
         if node.retries > 0 {
-            let known = [(0., "At once"), (30., "30 seconds"), (300., "5 minutes"), (3600., "1 hour")];
+            let known = [
+                (0., "At once"),
+                (30., "30 seconds"),
+                (300., "5 minutes"),
+                (3600., "1 hour"),
+            ];
             let after = |node: &mut Node, to: f64| node.retry_delay = to;
-            all.extend(number_of(step, "After", node.retry_delay, &known, "seconds", after, window, cx));
+            all.extend(number_of(
+                step,
+                "After",
+                node.retry_delay,
+                &known,
+                "seconds",
+                after,
+                window,
+                cx,
+            ));
         }
     }
     all.extend(kinds::of_every(step, window, cx));
@@ -607,7 +779,10 @@ mod tests {
         assert_eq!(alone.graph.nodes.len(), 2);
         let own = &alone.graph.nodes[1];
         // A value is named once, however often it is written, and what it holds is no part of the text.
-        assert_eq!(own.config["script"], "echo {{input.v1}} {{input.v1}} {{input.v2}}");
+        assert_eq!(
+            own.config["script"],
+            "echo {{input.v1}} {{input.v1}} {{input.v2}}"
+        );
         assert_eq!(own.config["params"]["SUM"], "{{input.v3}}");
         assert_eq!(inputs["v1"], "Uses {{now}} too");
         assert_eq!((inputs["v2"].as_str(), inputs.len()), ("", 3));
@@ -626,7 +801,10 @@ mod tests {
         assert_eq!(chat_step(own, &draft.graph).unwrap().id, "draft");
         let (alone, _) = alone(&draft, own, |_| None, Some("chat-1".into()));
         let own = &alone.graph.nodes[1].config;
-        assert_eq!((&own["target"], &own["conversationId"]), (&json!("chat"), &json!("chat-1")));
+        assert_eq!(
+            (&own["target"], &own["conversationId"]),
+            (&json!("chat"), &json!("chat-1"))
+        );
     }
 
     #[test]

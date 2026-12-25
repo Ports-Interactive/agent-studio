@@ -81,7 +81,11 @@ pub fn bars(
     let list = runs.iter().filter(|run| !tried(run)).take(most);
     let list: Vec<&Arc<Summary>> = list.collect();
     // One that still goes on, or waits for its user for days, leaves the others as high as they are.
-    let ended = list.iter().filter(|run| !run.active()).map(|run| long_of(run, now)).max();
+    let ended = list
+        .iter()
+        .filter(|run| !run.active())
+        .map(|run| long_of(run, now))
+        .max();
     let top = ended.or_else(|| list.iter().map(|run| long_of(run, now)).max());
     let top = top.unwrap_or(1).max(1) as f64;
     let bars = list.into_iter().rev().map(|run| {
@@ -100,7 +104,11 @@ pub fn bars(
                 _ => "r-done",
             })
             .class_if(shown == Some(&*run.id), "on")
-            .title(format!("{when}, {}, {}", word.to_lowercase(), time(took / 1000.)))
+            .title(format!(
+                "{when}, {}, {}",
+                word.to_lowercase(),
+                time(took / 1000.)
+            ))
             .says(format!("Run of {when}"))
             .child(el("i").style(format!("height:{high}%")))
             .press(move |_, _, cx| going::show_run(&workflow, Some(id.clone()), cx))
@@ -120,7 +128,13 @@ pub fn now(goes: bool, cx: &mut App) -> Millis {
 /// The tab of a workflow's runs.
 pub fn runs(side: &Entity<Side>, width: Pixels, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let id = side.read(cx).id().clone();
-    let runs = cx.model().flows.read(cx).runs_of(&id).cloned().unwrap_or_default();
+    let runs = cx
+        .model()
+        .flows
+        .read(cx)
+        .runs_of(&id)
+        .cloned()
+        .unwrap_or_default();
     if runs.is_empty() {
         return vec![el("p.none").child("Never ran.").into()];
     }
@@ -128,7 +142,11 @@ pub fn runs(side: &Entity<Side>, width: Pixels, window: &mut Window, cx: &mut Ap
     let whole = runs.iter().filter(|run| !tried(run)).count();
     let mut all: Vec<Child> = Vec::new();
     if whole > 1 {
-        all.push(plain("bars").child(bars(&runs, 40, shown.as_deref(), &id, cx)).into());
+        all.push(
+            plain("bars")
+                .child(bars(&runs, 40, shown.as_deref(), &id, cx))
+                .into(),
+        );
     }
     let parts = runs.len().div_ceil(PART);
     let list = (0..parts).map(|part| {
@@ -136,14 +154,21 @@ pub fn runs(side: &Entity<Side>, width: Pixels, window: &mut Window, cx: &mut Ap
         let of = (Rc::as_ptr(&runs) as usize, shown.clone());
         let draw = move |_: &mut Window, cx: &mut App| {
             let own = runs.iter().skip(part * PART).take(PART);
-            let lines: Vec<El> =
-                own.map(|run| line(run, &id, shown.as_deref() == Some(&*run.id), cx)).collect();
+            let lines: Vec<El> = own
+                .map(|run| line(run, &id, shown.as_deref() == Some(&*run.id), cx))
+                .collect();
             el("div.w-runs").children(lines).into_any_element()
         };
         sliding("flow-runs", ("runs", part), width, of, draw, window, cx)
     });
     let list: Vec<Child> = list.collect();
-    all.push(el("div.w-list").key("runs").role("list").children(list).into());
+    all.push(
+        el("div.w-list")
+            .key("runs")
+            .role("list")
+            .children(list)
+            .into(),
+    );
     all
 }
 
@@ -155,7 +180,11 @@ fn line(run: &Arc<Summary>, workflow: &SharedString, on: bool, cx: &mut App) -> 
         "bad" | "work" if !detail.is_empty() => detail.to_owned(),
         _ => word.to_owned(),
     };
-    let says = if tried(run) { format!("Tried a step, {}", says.to_lowercase()) } else { says };
+    let says = if tried(run) {
+        format!("Tried a step, {}", says.to_lowercase())
+    } else {
+        says
+    };
     let (workflow, id) = (workflow.clone(), SharedString::from(run.id.clone()));
     el("button.line")
         .key(id.clone())
@@ -188,9 +217,10 @@ impl Side {
         let doc = cx.model().flows.read(cx).doc(id)?;
         let run = doc.body.run()?;
         let events: &[Event] = &doc.events;
-        let known = self.log.as_ref().filter(|log| {
-            (&log.run, log.revision, log.count) == (id, doc.revision, events.len())
-        });
+        let known = self
+            .log
+            .as_ref()
+            .filter(|log| (&log.run, log.revision, log.count) == (id, doc.revision, events.len()));
         let entries = match known {
             Some(log) => log.entries.clone(),
             None => {
@@ -199,9 +229,7 @@ impl Side {
                     Mode::Static => static_timeline(run, events),
                 };
                 // How it ended stands in its head, and what came of it below.
-                entries.retain(|entry| {
-                    entry.activation.is_some() || !ENDS.contains(&entry.icon)
-                });
+                entries.retain(|entry| entry.activation.is_some() || !ENDS.contains(&entry.icon));
                 Rc::new(entries)
             }
         };
@@ -235,7 +263,9 @@ impl Side {
         cx: &mut gpui_kit::Context<Self>,
     ) {
         let flows = cx.model().flows.clone();
-        let asked = flows.update(cx, |flows, cx| flows.command(id, kind, activation, None, cx));
+        let asked = flows.update(cx, |flows, cx| {
+            flows.command(id, kind, activation, None, cx)
+        });
         cx.spawn(async move |_, cx| {
             if let Err(error) = asked.await {
                 cx.update(|cx| crate::kit::tell(error, cx));
@@ -250,12 +280,19 @@ impl Side {
 fn span(run: &Run, now: Millis) -> (Millis, Millis) {
     let began = format::parse(&run.started_at).unwrap_or(now);
     let waits = |step: &&Activation| activation_status(step) == Status::Attention;
-    let mut open = run.activations.iter().filter(|step| step.status.open()).peekable();
+    let mut open = run
+        .activations
+        .iter()
+        .filter(|step| step.status.open())
+        .peekable();
     let only_waits = open.peek().is_some() && open.all(|step| waits(&step));
     let last = if !run.status.active() {
         run.ended_at.as_deref().and_then(format::parse)
     } else if only_waits {
-        let ended = run.activations.iter().filter_map(|step| step.ended_at.as_deref());
+        let ended = run
+            .activations
+            .iter()
+            .filter_map(|step| step.ended_at.as_deref());
         ended.filter_map(format::parse).max()
     } else {
         None
@@ -280,7 +317,11 @@ pub fn run(
     let at = now(goes, cx);
     let (_, whole) = span(&run, at);
     let whole = el("small").child(time(whole as f64 / 1000.));
-    all.push(sect_with("What it did", Some(whole.into())).child(log(side, id, &run, &entries, width, window, cx)).into());
+    all.push(
+        sect_with("What it did", Some(whole.into()))
+            .child(log(side, id, &run, &entries, width, window, cx))
+            .into(),
+    );
     all.extend(result(side, &run, cx).map(Into::into));
     all.extend(given(side, &run, cx).map(Into::into));
     all.extend(notes(side, id, &run, cx).map(Into::into));
@@ -303,10 +344,16 @@ fn given(side: &Entity<Side>, run: &Run, cx: &App) -> Option<El> {
     let asked = starts.flat_map(|node| config::<StartConfig>(node, "start").inputs);
     let asked: Vec<String> = asked.map(|input| input.name).collect();
     let names = values::inputs(&run.graph);
-    let mut given: Vec<_> =
-        run.inputs.iter().filter(|(_, value)| !value.trim().is_empty()).collect();
+    let mut given: Vec<_> = run
+        .inputs
+        .iter()
+        .filter(|(_, value)| !value.trim().is_empty())
+        .collect();
     given.sort_by_key(|(name, _)| {
-        asked.iter().position(|own| own == *name).unwrap_or(asked.len())
+        asked
+            .iter()
+            .position(|own| own == *name)
+            .unwrap_or(asked.len())
     });
     let rows: Vec<El> = given
         .into_iter()
@@ -314,7 +361,10 @@ fn given(side: &Entity<Side>, run: &Run, cx: &App) -> Option<El> {
             let label = names.iter().find(|(own, _)| own == name);
             let label = label.map_or_else(|| values::spoken(name), |(_, label)| label.clone());
             let own = el("dd").children(long(side, &format!("given/{name}"), value, false, cx));
-            el("div").key(SharedString::from(name.clone())).child(el("dt").child(label)).child(own)
+            el("div")
+                .key(SharedString::from(name.clone()))
+                .child(el("dt").child(label))
+                .child(own)
         })
         .collect();
     (!rows.is_empty()).then(|| sect("What it was given").child(el("dl.w-gave").children(rows)))
@@ -325,7 +375,10 @@ fn failed(side: &Entity<Side>, id: &SharedString, run: &Run, cx: &App) -> Option
     if run.status != RunStatus::Failed {
         return None;
     }
-    let step = run.activations.iter().rfind(|step| step.status == Stage::Failed);
+    let step = run
+        .activations
+        .iter()
+        .rfind(|step| step.status == Stage::Failed);
     let node = step.and_then(|step| run.graph.node(&step.node_id));
     let why = match run.detail.trim() {
         "" => match node {
@@ -336,31 +389,37 @@ fn failed(side: &Entity<Side>, id: &SharedString, run: &Run, cx: &App) -> Option
     };
     let again = step.map(|step| {
         let (run, step) = (id.clone(), step.id.clone());
-        go("Try the step again").key("again").press(move |_, _, cx| {
-            let flows = cx.model().flows.clone();
-            let asked = flows.update(cx, |flows, cx| flows.try_again(&run, &step, cx));
-            cx.spawn(async move |cx| {
-                if let Err(error) = asked.await {
-                    cx.update(|cx| crate::kit::tell(error, cx));
-                }
+        go("Try the step again")
+            .key("again")
+            .press(move |_, _, cx| {
+                let flows = cx.model().flows.clone();
+                let asked = flows.update(cx, |flows, cx| flows.try_again(&run, &step, cx));
+                cx.spawn(async move |cx| {
+                    if let Err(error) = asked.await {
+                        cx.update(|cx| crate::kit::tell(error, cx));
+                    }
+                })
+                .detach();
             })
-            .detach();
-        })
     });
     // The step as the workflow has it now, where it still does.
     let editor = side.read(cx).editor().cloned();
     let there = node.filter(|node| {
-        editor.as_ref().is_some_and(|editor| editor.read(cx).node(&node.id).is_some())
+        editor
+            .as_ref()
+            .is_some_and(|editor| editor.read(cx).node(&node.id).is_some())
     });
     let change = there.map(|node| {
         let (node, editor) = (SharedString::from(node.id.clone()), editor.clone());
         let workflow = side.read(cx).id().clone();
-        soft("Change the step").key("change").press(move |_, _, cx| {
-            going::show_run(&workflow, None, cx);
-            if let Some(editor) = &editor {
-                editor.update(cx, |editor, cx| editor.select(Some(node.clone()), cx));
-            }
-        })
+        soft("Change the step")
+            .key("change")
+            .press(move |_, _, cx| {
+                going::show_run(&workflow, None, cx);
+                if let Some(editor) = &editor {
+                    editor.update(cx, |editor, cx| editor.select(Some(node.clone()), cx));
+                }
+            })
     });
     let acts = el("div.acts").children(again).children(change);
     Some(plain("failed").child(el("div.ask.bad").child(el("p").child(why)).child(acts)))
@@ -386,7 +445,9 @@ pub fn log(
         let of = (Arc::as_ptr(&run) as usize, Rc::as_ptr(&entries) as usize);
         let draw = move |_: &mut Window, cx: &mut App| {
             let own = entries.iter().skip(part * PART).take(PART);
-            let lines: Vec<El> = own.map(|entry| entry_of(&side, &id, &run, entry, cx)).collect();
+            let lines: Vec<El> = own
+                .map(|entry| entry_of(&side, &id, &run, entry, cx))
+                .collect();
             el("div.w-log").children(lines).into_any_element()
         };
         sliding("flow-log", ("log", part), width, of, draw, window, cx)
@@ -423,9 +484,8 @@ fn entry_of(
     let key = SharedString::from(format!("log/{}", entry.id));
     let open = side.read(cx).is_open(&key);
     let took = match step {
-        Some(step) if goes => {
-            format::parse(step.started_at.as_deref().unwrap_or(&step.created_at)).map(|began| at - began)
-        }
+        Some(step) if goes => format::parse(step.started_at.as_deref().unwrap_or(&step.created_at))
+            .map(|began| at - began),
         Some(step) => took(step),
         None => None,
     };
@@ -437,7 +497,8 @@ fn entry_of(
         let left = (from.unwrap_or(began) - began).max(0) as f64 / whole as f64 * 100.;
         let wide = (took as f64 / whole as f64 * 100.).max(0.6);
         let left = left.min(100. - 0.6);
-        el("i.w-took").child(el("b").style(format!("left:{left}%;width:{}%", wide.min(100. - left))))
+        el("i.w-took")
+            .child(el("b").style(format!("left:{left}%;width:{}%", wide.min(100. - left))))
     });
     let time_ = match (step, took) {
         _ if asks => String::new(),
@@ -466,7 +527,9 @@ fn entry_of(
         .child(el("time").child(time_).children(mark))
         .children(share)
         .press(move |_, _, cx| {
-            toggles.update(cx, |side, cx| side.open_entry(&own, !open, opened.clone(), cx));
+            toggles.update(cx, |side, cx| {
+                side.open_entry(&own, !open, opened.clone(), cx)
+            });
         });
     let body = open.then(|| el("div.w-open").children(opened_of(side, id, run, entry, step, cx)));
     let wanted = side.read(cx).wants.as_ref() == Some(&entry.id);
@@ -500,9 +563,11 @@ fn opened_of(
         return of_event(side, run, entry, cx);
     };
     if let Some(error) = step.error.as_ref().filter(|error| !error.trim().is_empty()) {
-        all.extend(long(side, &format!("why/{}", step.id), error, true, cx).into_iter().map(|own| {
-            Child::from(el("div.bad").child(own))
-        }));
+        all.extend(
+            long(side, &format!("why/{}", step.id), error, true, cx)
+                .into_iter()
+                .map(|own| Child::from(el("div.bad").child(own))),
+        );
     }
     let waits = step.status == Stage::Waiting || entry.status == Status::Waiting;
     if let Some(wait) = step.wait.clone().filter(|wait| waits && !wait.is_empty()) {
@@ -518,11 +583,15 @@ fn opened_of(
     let mut acts = leads(step, cx);
     let commands = |name: &'static str, glyph: &str, kind: CommandKind| {
         let (side, run, step) = (side.clone(), id.clone(), step.id.clone());
-        el("button.quiet.w-chat").key(name).child(icon(glyph, 13.)).child(name).press(
-            move |_, _, cx| {
-                side.update(cx, |side, cx| side.command(&run, kind, Some(step.clone()), cx));
-            },
-        )
+        el("button.quiet.w-chat")
+            .key(name)
+            .child(icon(glyph, 13.))
+            .child(name)
+            .press(move |_, _, cx| {
+                side.update(cx, |side, cx| {
+                    side.command(&run, kind, Some(step.clone()), cx)
+                });
+            })
     };
     if run.status.active() && matches!(step.status, Stage::Failed | Stage::Stopped) {
         acts.push(commands("Try again", "rotate-ccw", CommandKind::Retry));
@@ -560,7 +629,10 @@ fn of_event(side: &Entity<Side>, run: &Run, entry: &Entry, cx: &App) -> Vec<Chil
     let there = |chat: &&SharedString| cx.model().workspace.read(cx).row(chat).is_some();
     let chat = entry.chat.as_ref().filter(there);
     if let Some(chat) = chat {
-        let answer = entry.message.clone().and_then(|own| said(chat, Part::Reply(own), cx));
+        let answer = entry
+            .message
+            .clone()
+            .and_then(|own| said(chat, Part::Reply(own), cx));
         let answer = answer.filter(|text| !text.trim().is_empty());
         match (answer, said(chat, Part::Task, cx)) {
             (Some(answer), _) => row("Its answer", &answer),
@@ -577,14 +649,18 @@ fn of_event(side: &Entity<Side>, run: &Run, entry: &Entry, cx: &App) -> Vec<Chil
         all.push(el("dl.w-gave").children(rows).into());
     }
     let button = |glyph: &str, name: &'static str| {
-        el("button.quiet.w-chat").key(name).child(icon(glyph, 13.)).child(name)
+        el("button.quiet.w-chat")
+            .key(name)
+            .child(icon(glyph, 13.))
+            .child(name)
     };
     let chat = chat.cloned().map(|chat| {
         button("message-circle", "Its chat").press(move |_, _, cx| going::open_chat(&chat, cx))
     });
-    let run = entry.run.clone().map(|run| {
-        button("workflow", "Its run").press(move |_, _, cx| going::open(&run, cx))
-    });
+    let run = entry
+        .run
+        .clone()
+        .map(|run| button("workflow", "Its run").press(move |_, _, cx| going::open(&run, cx)));
     let acts: Vec<El> = chat.into_iter().chain(run).collect();
     if !acts.is_empty() {
         all.push(el("div.w-leads").children(acts).into());
@@ -599,7 +675,10 @@ fn of_event(side: &Entity<Side>, run: &Run, entry: &Entry, cx: &App) -> Vec<Chil
 /// Who started it: a chat or a run that one can go to, else a word.
 fn by(run: &Run, cx: &App) -> Child {
     let link = |name: SharedString, go: Rc<dyn Fn(&mut App)>| {
-        el("button.link").child(name).press(move |_, _, cx| go(cx)).into()
+        el("button.link")
+            .child(name)
+            .press(move |_, _, cx| go(cx))
+            .into()
     };
     if let Some(chat) = run.caller().map(|chat| SharedString::from(chat.to_owned())) {
         let row = cx.model().workspace.read(cx).row(&chat);
@@ -610,7 +689,12 @@ fn by(run: &Run, cx: &App) -> Child {
     }
     if let Some(parent) = &run.parent {
         let id = SharedString::from(parent.run_id.clone());
-        let title = cx.model().flows.read(cx).summary(&id).map(|own| own.title.clone());
+        let title = cx
+            .model()
+            .flows
+            .read(cx)
+            .summary(&id)
+            .map(|own| own.title.clone());
         return match title {
             Some(title) => link(title.into(), Rc::new(move |cx| going::open(&id, cx))),
             None => "A workflow".into(),
@@ -628,14 +712,18 @@ pub fn facts(side: &Entity<Side>, id: &SharedString, run: &Run, cx: &mut App) ->
     let goes = run.status.active();
     let at = now(goes, cx);
     let fact = |name: &'static str, value: Child| {
-        el("div").key(name).child(el("dt").child(name)).child(el("dd").child(value))
+        el("div")
+            .key(name)
+            .child(el("dt").child(name))
+            .child(el("dd").child(value))
     };
     let flows = cx.model().flows.read(cx);
-    let lease = flows.lease(id).filter(|lease| goes && lease.expires_at > flows.now(cx));
+    let lease = flows
+        .lease(id)
+        .filter(|lease| goes && lease.expires_at > flows.now(cx));
     let on = lease.map_or(run.driver.preferred.clone(), |lease| lease.holder.clone());
-    let place = (!on.is_empty()).then(|| {
-        computer_name(&on, cx).unwrap_or_else(|| "A computer".into())
-    });
+    let place =
+        (!on.is_empty()).then(|| computer_name(&on, cx).unwrap_or_else(|| "A computer".into()));
     let mut all = vec![
         fact("Began", run_time(Some(&run.started_at), at).into()),
         fact("By", by(run, cx)),
@@ -645,9 +733,14 @@ pub fn facts(side: &Entity<Side>, id: &SharedString, run: &Run, cx: &mut App) ->
     if goes {
         let opened = side.read(cx).is_open("driver");
         let toggles = side.clone();
-        whole = whole.child(el("button.link.w-link").key("move").child("Run it elsewhere").press(
-            move |_, _, cx| toggles.update(cx, |side, cx| side.open("driver", !opened, cx)),
-        ));
+        whole = whole.child(
+            el("button.link.w-link")
+                .key("move")
+                .child("Run it elsewhere")
+                .press(move |_, _, cx| {
+                    toggles.update(cx, |side, cx| side.open("driver", !opened, cx))
+                }),
+        );
         if opened {
             let own = id.clone();
             let fields = super::whole::driver(&run.driver, cx, {
@@ -678,15 +771,28 @@ pub fn facts(side: &Entity<Side>, id: &SharedString, run: &Run, cx: &mut App) ->
     let chats: Vec<SharedString> = chats.into_iter().map(|own| own.to_owned().into()).collect();
     let back = (run.mode == Mode::Static).then(|| side.read(cx).id().clone());
     let back = back.filter(|back| back != id);
-    let gone = if run.mode == Mode::Dynamic { "Delete the workflow" } else { "Delete this run" };
+    let gone = if run.mode == Mode::Dynamic {
+        "Delete the workflow"
+    } else {
+        "Delete this run"
+    };
     whole.child(
         el("button.soft.danger.w-gone")
             .key("delete")
             .child(icon("trash", 14.))
             .child(gone)
             .press(move |_, window, cx| {
-                let doomed = Doomed::Run { chats: chats.clone() };
-                dialogs::ask(own.clone(), title.clone().into(), doomed, back.clone(), window, cx);
+                let doomed = Doomed::Run {
+                    chats: chats.clone(),
+                };
+                dialogs::ask(
+                    own.clone(),
+                    title.clone().into(),
+                    doomed,
+                    back.clone(),
+                    window,
+                    cx,
+                );
             }),
     )
 }

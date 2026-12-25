@@ -39,11 +39,19 @@ pub fn route(cards: &Cards, link: &Link, laid: &Laid) -> Option<Route> {
     };
     if laid.back.contains(&link.id) {
         let (low, high) = (a.y.min(b.y), foot.max(b.foot()));
-        let beside = laid.at.values().filter(|spot| spot.y < high && spot.foot() > low);
+        let beside = laid
+            .at
+            .values()
+            .filter(|spot| spot.y < high && spot.foot() > low);
         let lane = beside.map(Spot::right).fold(f64::MIN, f64::max) + 26.;
         let to = b.middle();
         return Some(Route {
-            points: vec![(a.right(), middle), (lane, middle), (lane, to), (b.right(), to)],
+            points: vec![
+                (a.right(), middle),
+                (lane, middle),
+                (lane, to),
+                (b.right(), to),
+            ],
             plus: (lane, (middle + to) / 2.),
             tip: Tip::Left,
         });
@@ -64,7 +72,11 @@ pub fn route(cards: &Cards, link: &Link, laid: &Laid) -> Option<Route> {
         return Some(down(points, (lane, (middle + above) / 2.)));
     }
     // Further rows of tasks are reached between the cards of those above.
-    let hands_out = cards.lies == Lies::Goal && cards.cards.first().is_some_and(|goal| goal.id != link.source);
+    let hands_out = cards.lies == Lies::Goal
+        && cards
+            .cards
+            .first()
+            .is_some_and(|goal| goal.id != link.source);
     if hands_out && !b.first && a.w > b.w {
         let lane = b.x + if b.x < 0. { 1. } else { -1. } * (b.w / 2. + 12.);
         let top = foot + BELOW / 2.;
@@ -80,7 +92,10 @@ pub fn route(cards: &Cards, link: &Link, laid: &Laid) -> Option<Route> {
     }
     if (a.x - b.x).abs() < 2. {
         let low = if ways > 1 { 8. } else { 0. };
-        return Some(down(vec![(a.x, foot), (b.x, b.y)], (a.x, (foot + b.y) / 2. + low)));
+        return Some(down(
+            vec![(a.x, foot), (b.x, b.y)],
+            (a.x, (foot + b.y) / 2. + low),
+        ));
     }
     let points = vec![(a.x, foot), (a.x, above), (b.x, above), (b.x, b.y)];
     Some(down(points, ((a.x + b.x) / 2., above)))
@@ -90,7 +105,12 @@ pub fn route(cards: &Cards, link: &Link, laid: &Laid) -> Option<Route> {
 pub fn home(from: &Spot, to: &Spot) -> Route {
     let (lane, middle, foot) = (from.left() - 13., from.middle(), to.foot() - 13.);
     Route {
-        points: vec![(from.left(), middle), (lane, middle), (lane, foot), (to.right(), foot)],
+        points: vec![
+            (from.left(), middle),
+            (lane, middle),
+            (lane, foot),
+            (to.right(), foot),
+        ],
         plus: (lane, middle),
         tip: Tip::Left,
     }
@@ -109,7 +129,10 @@ pub fn pieces(points: &[Point]) -> (Vec<[Point; 2]>, Vec<Bend>) {
     let towards = |from: Point, to: Point, by: f64| {
         let long = distance(from, to).max(1e-9);
         let share = by / long;
-        (from.0 + (to.0 - from.0) * share, from.1 + (to.1 - from.1) * share)
+        (
+            from.0 + (to.0 - from.0) * share,
+            from.1 + (to.1 - from.1) * share,
+        )
     };
     let (mut straight, mut bends) = (Vec::new(), Vec::new());
     let mut from = points.first().copied().unwrap_or_default();
@@ -195,7 +218,10 @@ mod tests {
         assert_eq!(of(0).plus, (0., 127.));
         assert_eq!(of(1).points, [(116., 204.), (292., 204.), (292., 308.)]);
         // Back up it goes in a lane beside every card on its way.
-        assert_eq!(of(2).points, [(408., 358.), (434., 358.), (434., 50.), (116., 50.)]);
+        assert_eq!(
+            of(2).points,
+            [(408., 358.), (434., 358.), (434., 50.), (116., 50.)]
+        );
         assert_eq!(of(2).tip, Tip::Left);
         assert!(of(2).distance((434., 200.)) < 1e-9);
         assert!((of(2).distance((440., 200.)) - 6.).abs() < 1e-9);

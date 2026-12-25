@@ -41,16 +41,25 @@ fn next_of(
     count: usize,
 ) -> Option<Vec<Millis>> {
     // It goes on from its last slot, whenever it was made.
-    let own = Schedule { since: None, ..schedule.clone() };
+    let own = Schedule {
+        since: None,
+        ..schedule.clone()
+    };
     let every = i64::try_from(own.interval.max(1)).ok()?;
     let mut all = Vec::new();
     let takes = |slot: Millis| slot > now && within_hours(hours, slot);
     match own.every {
         Every::Minutes | Every::Hours => {
-            let unit = if own.every == Every::Minutes { 60_000 } else { HOUR };
+            let unit = if own.every == Every::Minutes {
+                60_000
+            } else {
+                HOUR
+            };
             let period = every.checked_mul(unit)?;
             // Its hours are the same each week.
-            let end = period.checked_mul(count as i64 + 1)?.checked_add(now + 8 * DAY)?;
+            let end = period
+                .checked_mul(count as i64 + 1)?
+                .checked_add(now + 8 * DAY)?;
             let mut slot = now.div_euclid(period).checked_add(1)?.checked_mul(period)?;
             while all.len() < count && slot < end {
                 if takes(slot) {
@@ -78,7 +87,9 @@ fn next_of(
             for turn in 0..=(count as i64 + 1) {
                 let middle = last + turn * every * 7 * DAY;
                 let halves = (-14..=14).map(|half| middle + half * 12 * HOUR);
-                let slots = halves.filter(|at| *at > now).filter_map(|at| latest_slot(&own, at));
+                let slots = halves
+                    .filter(|at| *at > now)
+                    .filter_map(|at| latest_slot(&own, at));
                 all.extend(slots.filter(|slot| takes(*slot)));
                 all.sort_unstable();
                 all.dedup();
@@ -166,7 +177,8 @@ fn change_schedule(step: &Step, at: usize, field: &'static str, value: Value, cx
 pub fn schedules_of(config: &Map<String, Value>) -> Vec<Schedule> {
     let all = config.get("schedules").and_then(Value::as_array);
     let all = all.into_iter().flatten();
-    all.filter_map(|own| serde_json::from_value(own.clone()).ok()).collect()
+    all.filter_map(|own| serde_json::from_value(own.clone()).ok())
+        .collect()
 }
 
 pub fn hours_of(config: &Map<String, Value>) -> Option<Hours> {
@@ -198,18 +210,23 @@ const ZONES: [(&str, &str); 20] = [
 ];
 
 /// What chooses whose clock a time goes by.
-fn zone(
-    value: &str,
-    put: impl Fn(String, &mut App) + 'static,
-) -> El {
+fn zone(value: &str, put: impl Fn(String, &mut App) + 'static) -> El {
     let here = local_zone();
-    let mut list = vec![Choice::new(SharedString::from(here.clone()), "This computer’s time")];
+    let mut list = vec![Choice::new(
+        SharedString::from(here.clone()),
+        "This computer’s time",
+    )];
     let others = ZONES.iter().filter(|(own, _)| *own != here);
     list.extend(others.map(|(own, name)| Choice::new(SharedString::from(*own), *name)));
     let city = value.rsplit('/').next().unwrap_or(value).replace('_', " ");
-    let own = pick("Time zone", SharedString::from(value.to_owned()), list, move |own, _, cx| {
-        put(own.to_string(), cx);
-    });
+    let own = pick(
+        "Time zone",
+        SharedString::from(value.to_owned()),
+        list,
+        move |own, _, cx| {
+            put(own.to_string(), cx);
+        },
+    );
     own.unknown(city).draw().key("zone")
 }
 
@@ -231,7 +248,9 @@ pub fn schedules(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let at = cx.now();
     let next = next_times(&all, hours_of(&step.config).as_ref(), at, 3);
     let none = next.is_empty().then(|| {
-        let chosen = all.iter().any(|own| own.every != Every::Weeks || !own.days.is_empty());
+        let chosen = all
+            .iter()
+            .any(|own| own.every != Every::Weeks || !own.days.is_empty());
         let rare = all.iter().any(|own| own.enabled && own.interval > RARE);
         el("small").child(match (chosen, rare) {
             (_, true) => "Years from now.",
@@ -239,13 +258,18 @@ pub fn schedules(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
             (false, false) => "No day is chosen.",
         })
     });
-    let next: Vec<El> = next.into_iter().map(|to| el("span").child(time_says(to, at))).collect();
+    let next: Vec<El> = next
+        .into_iter()
+        .map(|to| el("span").child(time_says(to, at)))
+        .collect();
     drawn.push(sect("Next").child(el("div.w-next").children(next).children(none)));
     let own = step.clone();
-    drawn.push(plain("another-time").child(adds("Another time", move |_, cx| {
-        let schedule = new_schedule(&now(cx));
-        change_list(&own, "schedules", |all| all.push(schedule), cx);
-    })));
+    drawn.push(
+        plain("another-time").child(adds("Another time", move |_, cx| {
+            let schedule = new_schedule(&now(cx));
+            change_list(&own, "schedules", |all| all.push(schedule), cx);
+        })),
+    );
     drawn
 }
 
@@ -293,7 +317,15 @@ fn editor(
     let every = |window: &mut Window, cx: &mut App| {
         let put = puts("interval");
         let put = move |own: f64, cx: &mut App| put(whole(own.floor()), cx);
-        num(format!("{id}/interval"), "Every", schedule.interval as f64, 1., put, window, cx)
+        num(
+            format!("{id}/interval"),
+            "Every",
+            schedule.interval as f64,
+            1.,
+            put,
+            window,
+            cx,
+        )
     };
     let mut whole_ = plain(id.clone()).child(how);
     let line = el("div.w-say-line");
@@ -303,11 +335,20 @@ fn editor(
             let units = units.map(|(own, name)| Choice::new(SharedString::from(own), name));
             let put = puts("every");
             let now = SharedString::from(schedule.every.word());
-            let unit = pick("Unit", now, units.to_vec(), move |own: SharedString, _, cx| {
-                put(own.to_string().into(), cx);
-            });
+            let unit = pick(
+                "Unit",
+                now,
+                units.to_vec(),
+                move |own: SharedString, _, cx| {
+                    put(own.to_string().into(), cx);
+                },
+            );
             let number = every(window, cx);
-            whole_.child(line.child("Every").child(number).child(unit.draw().key("unit")))
+            whole_.child(
+                line.child("Every")
+                    .child(number)
+                    .child(unit.draw().key("unit")),
+            )
         }
         _ => {
             let days_ = (often == Often::Weekly).then(|| {
@@ -317,13 +358,15 @@ fn editor(
             // Of a week one says how many only where it is not each.
             let few = often == Often::Daily || schedule.interval > 1;
             let few = few.then(|| {
-                let words = if often == Often::Daily { "days" } else { "weeks" };
+                let words = if often == Often::Daily {
+                    "days"
+                } else {
+                    "weeks"
+                };
                 (every(window, cx), words)
             });
             let (line, at) = match few {
-                Some((number, words)) => {
-                    (line.child("Every").child(number), format!("{words} at"))
-                }
+                Some((number, words)) => (line.child("Every").child(number), format!("{words} at")),
                 None => (line, "at".to_owned()),
             };
             let put = puts("at");
@@ -337,7 +380,9 @@ fn editor(
             );
             let put = puts("timezone");
             let zone = zone(&schedule.timezone, move |own, cx| put(own.into(), cx));
-            whole_.children(days_).child(line.child(at).child(time).child(zone))
+            whole_
+                .children(days_)
+                .child(line.child(at).child(time).child(zone))
         }
     };
     if alone {
@@ -360,7 +405,10 @@ pub fn weeks(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         };
         let id = step.field_id(&format!("schedules/{}/weeks", schedule.id));
         let number = num(id, "Weeks", schedule.interval as f64, 1., put, window, cx);
-        el("div.w-say-line").child("Every").child(number).child("weeks")
+        el("div.w-say-line")
+            .child("Every")
+            .child(number)
+            .child("weeks")
     });
     drawn.collect()
 }
@@ -369,9 +417,15 @@ pub fn weeks(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
 pub fn hours(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let hours = hours_of(&step.config);
     let own = step.clone();
-    let on = switch("Only at certain hours", None, hours.is_some(), true, move |on, _, cx| {
-        set_hours(&own, on.then(|| json!({})), cx);
-    });
+    let on = switch(
+        "Only at certain hours",
+        None,
+        hours.is_some(),
+        true,
+        move |on, _, cx| {
+            set_hours(&own, on.then(|| json!({})), cx);
+        },
+    );
     let mut all = vec![on.key("hours")];
     let Some(hours) = hours else {
         return all;
@@ -385,14 +439,28 @@ pub fn hours(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         let put = move |time: String, cx: &mut App| {
             set_hours(&own, Some(json!({ field: time })), cx);
         };
-        clock(step.field_id(&format!("hours/{field}")), label, value, put, window, cx)
+        clock(
+            step.field_id(&format!("hours/{field}")),
+            label,
+            value,
+            put,
+            window,
+            cx,
+        )
     };
-    let (from, to) = (time("From", "from", &hours.from), time("Until", "to", &hours.to));
+    let (from, to) = (
+        time("From", "from", &hours.from),
+        time("Until", "to", &hours.to),
+    );
     let own = step.clone();
     let zone = zone(&hours.timezone, move |zone, cx| {
         set_hours(&own, Some(json!({ "timezone": zone })), cx);
     });
-    let line = el("div.w-say-line").child("Between").child(from).child("and").child(to);
+    let line = el("div.w-say-line")
+        .child("Between")
+        .child(from)
+        .child("and")
+        .child(to);
     all.push(line.child(zone));
     all
 }
@@ -419,7 +487,10 @@ mod tests {
     fn next(all: &[Schedule], hours: Option<&Hours>, count: usize) -> Vec<String> {
         // A Thursday.
         let now = format::parse("2026-12-24T11:58:00.000Z").unwrap();
-        next_times(all, hours, now, count).into_iter().map(format::iso).collect()
+        next_times(all, hours, now, count)
+            .into_iter()
+            .map(format::iso)
+            .collect()
     }
 
     #[test]
@@ -446,7 +517,11 @@ mod tests {
         let weekly = schedule(json!({ "every": "weeks", "at": "07:00", "days": [1, 5] }));
         assert_eq!(
             next(&[weekly], None, 3),
-            ["2026-12-25T07:00:00.000Z", "2026-12-28T07:00:00.000Z", "2027-01-01T07:00:00.000Z"]
+            [
+                "2026-12-25T07:00:00.000Z",
+                "2026-12-28T07:00:00.000Z",
+                "2027-01-01T07:00:00.000Z"
+            ]
         );
         let often = schedule(json!({ "every": "minutes", "interval": 15 }));
         assert_eq!(
@@ -458,9 +533,19 @@ mod tests {
             "days": [5], "from": "10:00", "to": "20:00", "timezone": "UTC",
         }))
         .unwrap();
-        assert_eq!(next(&[often], Some(&hours), 1), ["2026-12-25T10:00:00.000Z"]);
+        assert_eq!(
+            next(&[often], Some(&hours), 1),
+            ["2026-12-25T10:00:00.000Z"]
+        );
         assert!(next(&[schedule(json!({ "enabled": false }))], None, 1).is_empty());
-        assert!(next(&[schedule(json!({ "every": "weeks", "days": [] }))], None, 1).is_empty());
+        assert!(
+            next(
+                &[schedule(json!({ "every": "weeks", "days": [] }))],
+                None,
+                1
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -483,7 +568,11 @@ mod tests {
         let evening = schedule(json!({ "id": "b", "at": "19:00" }));
         assert_eq!(
             next(&[morning, evening], None, 3),
-            ["2026-12-24T19:00:00.000Z", "2026-12-25T07:00:00.000Z", "2026-12-25T19:00:00.000Z"]
+            [
+                "2026-12-24T19:00:00.000Z",
+                "2026-12-25T07:00:00.000Z",
+                "2026-12-25T19:00:00.000Z"
+            ]
         );
     }
 }

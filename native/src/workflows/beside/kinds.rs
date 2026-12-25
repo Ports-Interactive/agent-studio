@@ -73,8 +73,14 @@ pub fn more_of(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
             more
         }
         "ask" | "confirm" => vec![one("Heading", "header", "")],
-        "screen" => vec![one("Its id, to change one there is", "screenId", "A new one")],
-        "workflow" if step.text("kind") == "dynamic" => vec![one("Title", "title", "From its goal")],
+        "screen" => vec![one(
+            "Its id, to change one there is",
+            "screenId",
+            "A new one",
+        )],
+        "workflow" if step.text("kind") == "dynamic" => {
+            vec![one("Title", "title", "From its goal")]
+        }
         "condition" | "loop" => {
             let field = by_hand_field(step);
             vec![by_hand(step, field, cx)]
@@ -95,11 +101,18 @@ fn by_hand_field(step: &Step) -> &'static str {
 fn is_by_hand(step: &Step, field: &str, cx: &App) -> bool {
     let own = step.text(field);
     let is_value = own.trim().is_empty() || only_value(&own).is_some();
-    !is_value || step.side.read(cx).is_open(&step.field_id(&format!("{field}/by-hand")))
+    !is_value
+        || step
+            .side
+            .read(cx)
+            .is_open(&step.field_id(&format!("{field}/by-hand")))
 }
 
 fn by_hand(step: &Step, field: &'static str, cx: &App) -> El {
-    let (side, id) = (step.side.clone(), step.field_id(&format!("{field}/by-hand")));
+    let (side, id) = (
+        step.side.clone(),
+        step.field_id(&format!("{field}/by-hand")),
+    );
     let own = step.text(field);
     let has_to = !own.trim().is_empty() && only_value(&own).is_none();
     let on = has_to || side.read(cx).is_open(&id);
@@ -110,7 +123,14 @@ fn by_hand(step: &Step, field: &'static str, cx: &App) -> El {
 
 // ---------- agents ----------
 fn agent(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
-    let prompt = step.say("What it does", "prompt", "What should it do?", 5, window, cx);
+    let prompt = step.say(
+        "What it does",
+        "prompt",
+        "What should it do?",
+        5,
+        window,
+        cx,
+    );
     let fields = match step.is_on("json") {
         true => Some(answer_fields(step, window, cx)),
         false => None,
@@ -140,7 +160,9 @@ fn agent(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     );
     let mut all = vec![
         plain("prompt").child(prompt),
-        sect("Who works, and where").child(engine(step, cx)).child(step_place(step, cx)),
+        sect("Who works, and where")
+            .child(engine(step, cx))
+            .child(step_place(step, cx)),
         sect("Its answer").child(answer).children(fields),
     ];
     // Each value of the key has a chat of its own, which it goes on in.
@@ -163,9 +185,8 @@ fn step_place(step: &Step, cx: &App) -> El {
             own.change(
                 |config| {
                     let was = place_of(config.get("location"));
-                    let on = |place: &Option<Place>| {
-                        place.as_ref().map(super::step::environment_of)
-                    };
+                    let on =
+                        |place: &Option<Place>| place.as_ref().map(super::step::environment_of);
                     if has_agent && on(&was) != on(&place) {
                         config.insert("connectionId".into(), "".into());
                     }
@@ -201,7 +222,11 @@ fn answer_fields(step: &Step, window: &mut Window, cx: &mut App) -> El {
     };
     let fields = Rc::new(fields);
     let writes = |step: &Step, fields: Vec<Field>, cx: &mut App| {
-        step.write("schema", |config| _ = config.insert("schema".into(), schema_of(&fields).into()), cx);
+        step.write(
+            "schema",
+            |config| _ = config.insert("schema".into(), schema_of(&fields).into()),
+            cx,
+        );
     };
     let drawn = fields.iter().enumerate().map(|(at, field)| {
         let id = step.field_id(&format!("schema/{at}"));
@@ -224,7 +249,9 @@ fn answer_fields(step: &Step, window: &mut Window, cx: &mut App) -> El {
         let name = parts::text_of(id.clone(), &field.name, "Name", hears, window, cx);
         let name = crate::kit::field(&name, "Name of the field").key(id);
         let (own, all) = (step.clone(), fields.clone());
-        let kinds = FieldKind::ALL.map(|kind| Choice::new(kind, kind.name())).to_vec();
+        let kinds = FieldKind::ALL
+            .map(|kind| Choice::new(kind, kind.name()))
+            .to_vec();
         let kind = pick("Kind", field.kind, kinds, move |kind, _, cx| {
             let mut fields = (*all).clone();
             fields[at].kind = kind;
@@ -266,8 +293,13 @@ fn call_field(step: &Step, fields: &[Field], at: usize, name: &str, cx: &mut App
     let now = key_for(name, &taken);
     fields[at].name = name.to_owned();
     fields[at].key.clone_from(&now);
-    step.write("schema", |config| _ = config.insert("schema".into(), schema_of(&fields).into()), cx);
-    step.editor.update(cx, |editor, cx| editor.call_field(&step.id, &was, &now, cx));
+    step.write(
+        "schema",
+        |config| _ = config.insert("schema".into(), schema_of(&fields).into()),
+        cx,
+    );
+    step.editor
+        .update(cx, |editor, cx| editor.call_field(&step.id, &was, &now, cx));
 }
 
 fn schema(step: &Step, window: &mut Window, cx: &mut App) -> El {
@@ -289,16 +321,27 @@ fn schema(step: &Step, window: &mut Window, cx: &mut App) -> El {
 fn message(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let chat = step.chat(window, cx);
     let text = step.say("Message", "text", "What should it say?", 4, window, cx);
-    let how = [("next", "As its next message"), ("steer", "Steer its reply")];
+    let how = [
+        ("next", "As its next message"),
+        ("steer", "Steer its reply"),
+    ];
     vec![
         plain("message").children(chat).child(text),
-        plain("how").child(step.seg("How", "mode", how)).child(step.switch("Wait for its answer", "wait")),
+        plain("how")
+            .child(step.seg("How", "mode", how))
+            .child(step.switch("Wait for its answer", "wait")),
     ]
 }
 
 fn read(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
-    let what = [("reply", "Last answer"), ("messages", "Last messages"), ("chat", "All of it")];
-    let mut own = plain("read").children(step.chat(window, cx)).child(step.seg("What", "what", what));
+    let what = [
+        ("reply", "Last answer"),
+        ("messages", "Last messages"),
+        ("chat", "All of it"),
+    ];
+    let mut own = plain("read")
+        .children(step.chat(window, cx))
+        .child(step.seg("What", "what", what));
     if step.text("what") == "messages" {
         let last = count(step, "How many", "count", 1., window, cx);
         own = own.child(el("div.w-say-line").child("The last").child(last));
@@ -318,7 +361,11 @@ fn count(
     let own = step.clone();
     let value = step.value(field).as_f64().unwrap_or(low);
     let put = move |value: f64, cx: &mut App| {
-        own.write(field, |config| _ = config.insert(field.to_owned(), whole(value)), cx);
+        own.write(
+            field,
+            |config| _ = config.insert(field.to_owned(), whole(value)),
+            cx,
+        );
     };
     num(step.field_id(field), label, value, low, put, window, cx)
 }
@@ -355,9 +402,23 @@ fn as_seen(own: El) -> El {
 }
 
 fn ask(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
-    let question = step.say("Question", "question", "What do you want to know?", 2, window, cx);
-    let all = step.value("choices").as_array().cloned().unwrap_or_default();
-    let all: Vec<String> = all.iter().map(|own| super::step::text(own).to_string()).collect();
+    let question = step.say(
+        "Question",
+        "question",
+        "What do you want to know?",
+        2,
+        window,
+        cx,
+    );
+    let all = step
+        .value("choices")
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let all: Vec<String> = all
+        .iter()
+        .map(|own| super::step::text(own).to_string())
+        .collect();
     let drawn = all.iter().enumerate().map(|(at, choice)| {
         let own = step.clone();
         let typed = move |typed: &SharedString, _: &mut Window, cx: &mut App| {
@@ -381,7 +442,9 @@ fn ask(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let several = step.is_on("multiple");
     let options = all.iter().filter(|own| !own.trim().is_empty()).map(|own| {
         let tick = el("i.tick").class_if(several, "box");
-        el("div.w-opt").child(tick).child(el("span").child(own.clone()))
+        el("div.w-opt")
+            .child(tick)
+            .child(el("span").child(own.clone()))
     });
     let options: Vec<El> = options.collect();
     let asks = filled(step, &step.text("question"), cx);
@@ -390,18 +453,15 @@ fn ask(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         .child(el("div.opts").children(options));
     vec![
         plain("question").child(question),
-        sect("Choices").child(list).child(step.switch("Several at once", "multiple")),
+        sect("Choices")
+            .child(list)
+            .child(step.switch("Several at once", "multiple")),
         as_seen(seen),
     ]
 }
 
 /// Changes a list of the step's settings.
-pub fn change_list(
-    step: &Step,
-    field: &str,
-    change: impl FnOnce(&mut Vec<Value>),
-    cx: &mut App,
-) {
+pub fn change_list(step: &Step, field: &str, change: impl FnOnce(&mut Vec<Value>), cx: &mut App) {
     step.change(
         |config| {
             let all = config.entry(field.to_owned()).or_insert_with(|| json!([]));
@@ -434,9 +494,18 @@ fn confirm(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let question = step.say("What to confirm", "question", "Go on?", 2, window, cx);
     let yes = step.say("Yes", "approve", "Approve", 1, window, cx);
     let no = step.say("No", "reject", "Reject", 1, window, cx);
-    let or = |text: String, other: &str| if text.trim().is_empty() { other.to_owned() } else { text };
+    let or = |text: String, other: &str| {
+        if text.trim().is_empty() {
+            other.to_owned()
+        } else {
+            text
+        }
+    };
     let asks = or(filled(step, &step.text("question"), cx), "…");
-    let (go, away) = (filled(step, &step.text("approve"), cx), filled(step, &step.text("reject"), cx));
+    let (go, away) = (
+        filled(step, &step.text("approve"), cx),
+        filled(step, &step.text("reject"), cx),
+    );
     let seen = el("div.ask").child(el("p").children(rich(&asks))).child(
         el("div.acts")
             .child(el("span.go").child(or(go, "Approve")))
@@ -453,7 +522,11 @@ fn notify(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let title = step.say("Title", "title", "Title", 1, window, cx);
     let text = step.say("Text", "text", "Text", 2, window, cx);
     let shown = filled(step, &step.text("title"), cx);
-    let shown = if shown.trim().is_empty() { step.draft.name.clone() } else { shown };
+    let shown = if shown.trim().is_empty() {
+        step.draft.name.clone()
+    } else {
+        shown
+    };
     let more = filled(step, &step.text("text"), cx);
     let words = el("span")
         .child(el("b").child(shown))
@@ -486,7 +559,9 @@ fn value_of(
 fn condition(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let op = step.text("op");
     let left = value_of(step, "left", "What it looks at", "A value", 1, window, cx);
-    let tests = TESTS.map(|(own, says)| Choice::new(SharedString::from(own), says)).to_vec();
+    let tests = TESTS
+        .map(|(own, says)| Choice::new(SharedString::from(own), says))
+        .to_vec();
     let test = step.picks("Compared how", "op", tests);
     let alone = is_alone(&op);
     let right = (!alone).then(|| step.say("Compared with", "right", "Value", 1, window, cx));
@@ -512,27 +587,61 @@ fn came(step: &Step, cx: &App) -> Option<El> {
     if !known {
         return None;
     }
-    let was = |field: &str| render(&step.text(field), |path| step.last_text(path, cx).map(Into::into));
+    let was = |field: &str| {
+        render(&step.text(field), |path| {
+            step.last_text(path, cx).map(Into::into)
+        })
+    };
     let (left, right) = (was("left"), was("right"));
     let holds = condition_holds(&step.text("op"), &left, &right, step.is_on("ignoreCase"));
-    let shown = left.trim_end().lines().last().unwrap_or_default().trim().to_owned();
-    let shown = if shown.is_empty() { "Nothing".to_owned() } else { shown };
-    let says = if holds { el("b.add").child("Yes") } else { el("b.del").child("No") };
-    Some(sect("Last time").child(
-        el("div.w-came").child(el("code").child(shown)).child(icon("arrow-right", 14.)).child(says),
-    ))
+    let shown = left
+        .trim_end()
+        .lines()
+        .last()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let shown = if shown.is_empty() {
+        "Nothing".to_owned()
+    } else {
+        shown
+    };
+    let says = if holds {
+        el("b.add").child("Yes")
+    } else {
+        el("b.del").child("No")
+    };
+    Some(
+        sect("Last time").child(
+            el("div.w-came")
+                .child(el("code").child(shown))
+                .child(icon("arrow-right", 14.))
+                .child(says),
+        ),
+    )
 }
 
 /// The entries a loop would go through, as they show.
 fn entries(value: Option<&Value>) -> Vec<String> {
-    loop_items(value).iter().map(|own| js::first_line(&value_text(Some(own))).to_owned()).collect()
+    loop_items(value)
+        .iter()
+        .map(|own| js::first_line(&value_text(Some(own))).to_owned())
+        .collect()
 }
 
 /// How many of them show at first.
 const FEW: usize = 8;
 
 fn goes_through(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
-    let items = value_of(step, "items", "Goes through", "One entry a line", 3, window, cx);
+    let items = value_of(
+        step,
+        "items",
+        "Goes through",
+        "One entry a line",
+        3,
+        window,
+        cx,
+    );
     let text = step.text("items");
     let was = only_value(&text).map(|path| step.side.read(cx).last_value(path, cx));
     let list = match was {
@@ -543,7 +652,10 @@ fn goes_through(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         }
     };
     let more = list.len().saturating_sub(FEW);
-    let shown = list.iter().take(FEW).map(|own| el("span").child(own.clone()));
+    let shown = list
+        .iter()
+        .take(FEW)
+        .map(|own| el("span").child(own.clone()));
     let shown: Vec<El> = shown.collect();
     let shown = (!shown.is_empty()).then(|| {
         let more = (more > 0).then(|| el("small").child(format!("{more} more")));
@@ -556,28 +668,45 @@ fn goes_through(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         [(false, "One by one"), (true, "All")],
         move |all, _, cx| own.set("parallel", all, cx),
     );
-    vec![sect("Goes through").child(items).children(shown), sect("At once").child(once)]
+    vec![
+        sect("Goes through").child(items).children(shown),
+        sect("At once").child(once),
+    ]
 }
 
 fn merge(step: &Step) -> Vec<El> {
     let graph = step.graph();
     let leads = graph.edges.iter().filter(|edge| edge.target == *step.id);
     let named = leads.filter_map(|edge| graph.node(&edge.source));
-    let named: Vec<El> =
-        named.map(|node| el("span").child(node.name().to_owned())).collect();
-    let none = named.is_empty().then(|| el("small").child("Nothing leads here."));
+    let named: Vec<El> = named
+        .map(|node| el("span").child(node.name().to_owned()))
+        .collect();
+    let none = named
+        .is_empty()
+        .then(|| el("small").child("Nothing leads here."));
     vec![sect("Waits for").child(el("div.w-next").children(named).children(none))]
 }
 
 fn wait(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
-    let how = step.seg("How long", "mode", [("for", "For a while"), ("until", "Until a time")]);
+    let how = step.seg(
+        "How long",
+        "mode",
+        [("for", "For a while"), ("until", "Until a time")],
+    );
     let own = plain("wait").child(how);
     if step.text("mode") == "until" {
         let until = step.say("Until", "until", "14:30, or a date and time", 1, window, cx);
         return vec![own.child(until)];
     }
-    let units = [("seconds", "seconds"), ("minutes", "minutes"), ("hours", "hours"), ("days", "days")];
-    let units = units.map(|(own, name)| Choice::new(SharedString::from(own), name)).to_vec();
+    let units = [
+        ("seconds", "seconds"),
+        ("minutes", "minutes"),
+        ("hours", "hours"),
+        ("days", "days"),
+    ];
+    let units = units
+        .map(|(own, name)| Choice::new(SharedString::from(own), name))
+        .to_vec();
     let line = el("div.w-say-line")
         .child(count(step, "How long", "amount", 0., window, cx))
         .child(step.picks("Unit", "unit", units));
@@ -586,8 +715,10 @@ fn wait(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
 
 fn set(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let all = step.value("values").as_array().cloned().unwrap_or_default();
-    let taken: Vec<String> =
-        all.iter().map(|own| super::step::text(&own["name"]).to_string()).collect();
+    let taken: Vec<String> = all
+        .iter()
+        .map(|own| super::step::text(&own["name"]).to_string())
+        .collect();
     let drawn = all.iter().enumerate().map(|(at, value)| {
         let puts = |field: &'static str| {
             let own = step.clone();
@@ -605,8 +736,20 @@ fn set(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         };
         let id = step.field_id(&format!("values/{at}"));
         let called = super::step::text(&value["name"]);
-        let name = line(format!("{id}/name"), "Name of the value", &called, "Name", puts("name"), window, cx);
-        let label = if called.is_empty() { "Value".into() } else { called };
+        let name = line(
+            format!("{id}/name"),
+            "Name of the value",
+            &called,
+            "Name",
+            puts("name"),
+            window,
+            cx,
+        );
+        let label = if called.is_empty() {
+            "Value".into()
+        } else {
+            called
+        };
         let text = say(
             format!("{id}/value"),
             label,
@@ -621,7 +764,10 @@ fn set(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         let kind = pick("Read as", is_data, kinds, move |on, _, cx| {
             own.change(|config| config["values"][at]["json"] = on.into(), cx);
         });
-        let whole = el("div.w-ask").child(name).child(kind.draw().key("kind")).child(text);
+        let whole = el("div.w-ask")
+            .child(name)
+            .child(kind.draw().key("kind"))
+            .child(text);
         (el("div").child(whole), drop_at(step, "values", at))
     });
     let drawn: Vec<_> = drawn.collect();
@@ -634,8 +780,19 @@ fn set(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
 }
 
 fn end(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
-    let how = step.seg("The run has", "status", [("completed", "Completed"), ("failed", "Failed")]);
-    let gives = step.say("What the run gives", "output", "What the run gives", 2, window, cx);
+    let how = step.seg(
+        "The run has",
+        "status",
+        [("completed", "Completed"), ("failed", "Failed")],
+    );
+    let gives = step.say(
+        "What the run gives",
+        "output",
+        "What the run gives",
+        2,
+        window,
+        cx,
+    );
     vec![plain("end").child(how).child(gives)]
 }
 
@@ -651,7 +808,10 @@ const LIMITS: [(u64, &str); 5] = [
 
 fn limit_name(seconds: u64) -> String {
     let known = LIMITS.iter().find(|(own, _)| *own == seconds);
-    known.map_or_else(|| crate::kit::time(seconds as f64), |(_, name)| (*name).to_owned())
+    known.map_or_else(
+        || crate::kit::time(seconds as f64),
+        |(_, name)| (*name).to_owned(),
+    )
 }
 
 /// The shell of a command and how long it may take.
@@ -662,10 +822,17 @@ pub fn shell_and_limit(
     let sets = Rc::new(sets);
     let (shells, limits) = (sets.clone(), sets);
     let list = [("bash", "bash"), ("powershell", "PowerShell")];
-    let list = list.map(|(own, name)| Choice::new(SharedString::from(own), name)).to_vec();
-    let shell = pick("Shell", super::step::text(&config["shell"]), list, move |own, _, cx| {
-        shells("shell", own.to_string().into(), cx);
-    });
+    let list = list
+        .map(|(own, name)| Choice::new(SharedString::from(own), name))
+        .to_vec();
+    let shell = pick(
+        "Shell",
+        super::step::text(&config["shell"]),
+        list,
+        move |own, _, cx| {
+            shells("shell", own.to_string().into(), cx);
+        },
+    );
     let now = config["timeout"].as_u64().unwrap_or_default();
     let known = LIMITS.map(|(own, name)| Choice::new(own, name)).to_vec();
     let limit = pick("Stops after", now, known, move |own, _, cx| {
@@ -688,7 +855,10 @@ pub fn limit_line(
 ) -> El {
     let put = move |own: f64, cx: &mut App| put(own.floor() as u64, cx);
     let own = num(id, "Seconds", seconds as f64, 0., put, window, cx);
-    el("div.w-say-line").child("Stops after").child(own).child("seconds, or never at 0")
+    el("div.w-say-line")
+        .child("Stops after")
+        .child(own)
+        .child("seconds, or never at 0")
 }
 
 fn command(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
@@ -699,7 +869,11 @@ fn command(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         "Command",
         &step.text("script"),
         "npm test",
-        if shell == "powershell" { "powershell" } else { "bash" },
+        if shell == "powershell" {
+            "powershell"
+        } else {
+            "bash"
+        },
         4,
         writes,
         window,
@@ -708,7 +882,11 @@ fn command(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let own = step.clone();
     let config = Value::Object((*step.config).clone());
     let how = shell_and_limit(&config, move |field, value, cx| own.set(field, value, cx));
-    let has = step.config.get("params").and_then(Value::as_object).is_some_and(|own| !own.is_empty());
+    let has = step
+        .config
+        .get("params")
+        .and_then(Value::as_object)
+        .is_some_and(|own| !own.is_empty());
     let named = has.then(|| el("small").child("$PARAM_NAME"));
     let given = step.pairs("params", "Value", "VALUE", true, window, cx);
     vec![
@@ -765,14 +943,25 @@ fn screen(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let does = seg(
         "What it does",
         &now,
-        [("screen", "Make it"), ("screenAction", "Press a button"), ("screenData", "Keep values")],
+        [
+            ("screen", "Make it"),
+            ("screenAction", "Press a button"),
+            ("screenData", "Keep values"),
+        ],
         move |kind, _, cx| turn(&own, kind, cx),
     );
     let whole = plain("screen").child(does);
     match now {
         "screenAction" => {
             let screen = step.screen(cx);
-            let button = step.say("Button", "action", "Its action, such as refresh", 1, window, cx);
+            let button = step.say(
+                "Button",
+                "action",
+                "Its action, such as refresh",
+                1,
+                window,
+                cx,
+            );
             let given = step.pairs("params", "Value", "name", false, window, cx);
             vec![
                 whole.children(screen).child(named("Button", button)),
@@ -793,7 +982,14 @@ fn screen(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         }
         _ => {
             let name = step.say("Name", "screenTitle", "Name", 1, window, cx);
-            let shows = step.say("What it shows", "spec", "What should it show?", 4, window, cx);
+            let shows = step.say(
+                "What it shows",
+                "spec",
+                "What should it show?",
+                4,
+                window,
+                cx,
+            );
             let who = sect("Who makes it")
                 .child(engine(step, cx))
                 .child(step_place(step, cx));
@@ -808,8 +1004,13 @@ fn workflow(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     let waits = step.switch("Wait until it has ended", "wait");
     if step.text("kind") == "dynamic" {
         let goal = step.say("Goal", "goal", "What should be reached?", 4, window, cx);
-        let leads = sect("Leads").child(engine(step, cx)).child(step_place(step, cx));
-        return vec![plain("workflow").child(which).child(goal).child(waits), leads];
+        let leads = sect("Leads")
+            .child(engine(step, cx))
+            .child(step_place(step, cx));
+        return vec![
+            plain("workflow").child(which).child(goal).child(waits),
+            leads,
+        ];
     }
     let id = step.text("workflowId");
     let saved = choices(pickers::workflows(cx));
@@ -823,7 +1024,11 @@ fn workflow(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         .child(opt("Workflow", None, vec![picks.into()]).key("which"));
     // What it asks for, each with its own field, and whatever else is given it as an agent wrote it.
     let asks = step.side.update(cx, |side, cx| side.asks_of(&id, cx));
-    let given = step.value("inputs").as_object().cloned().unwrap_or_default();
+    let given = step
+        .value("inputs")
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
     for (name, label, first) in &asks {
         let (put, key) = (step.clone(), name.clone());
         let typed = move |typed: &SharedString, _: &mut Window, cx: &mut App| {
@@ -837,14 +1042,25 @@ fn workflow(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
                 cx,
             );
         };
-        let value = given.get(name).map_or_else(|| first.clone(), super::step::text);
-        let field = say(step.field_id(&format!("inputs/{name}")), label.clone(), value, "", typed);
+        let value = given
+            .get(name)
+            .map_or_else(|| first.clone(), super::step::text);
+        let field = say(
+            step.field_id(&format!("inputs/{name}")),
+            label.clone(),
+            value,
+            "",
+            typed,
+        );
         own = own.child(named(label.clone(), field.draw(step, window, cx)));
     }
     let own = own.child(waits);
-    let other = given.keys().any(|name| !asks.iter().any(|(own, ..)| own == name));
-    let others = (other || asks.is_empty() && !id.is_empty())
-        .then(|| sect("What it is given").child(step.pairs("inputs", "Value", "name", false, window, cx)));
+    let other = given
+        .keys()
+        .any(|name| !asks.iter().any(|(own, ..)| own == name));
+    let others = (other || asks.is_empty() && !id.is_empty()).then(|| {
+        sect("What it is given").child(step.pairs("inputs", "Value", "name", false, window, cx))
+    });
     vec![own].into_iter().chain(others).collect()
 }
 
@@ -859,7 +1075,16 @@ pub fn of_every(step: &Step, window: &mut Window, cx: &mut App) -> Vec<Child> {
                 editor.write_step(&id, "notes", |node| node.notes = typed, cx);
             });
         };
-        lines(step.field_id("notes"), "Notes", &step.node.notes, "", 2, typed, window, cx)
+        lines(
+            step.field_id("notes"),
+            "Notes",
+            &step.node.notes,
+            "",
+            2,
+            typed,
+            window,
+            cx,
+        )
     };
     let (editor, id) = (step.editor.clone(), step.id.clone());
     let left = move |typed: &SharedString, _: &mut Window, cx: &mut App| {
@@ -878,7 +1103,12 @@ pub fn of_every(step: &Step, window: &mut Window, cx: &mut App) -> Vec<Child> {
         cx,
     );
     let key = (step.node.kind != "start").then(|| {
-        opt("Its key in texts", None, vec![key.class("mono").class("w-short").into()]).key("key")
+        opt(
+            "Its key in texts",
+            None,
+            vec![key.class("mono").class("w-short").into()],
+        )
+        .key("key")
     });
     let mut all: Vec<Child> = key.into_iter().map(Into::into).collect();
     all.push(named("Notes", notes).into());

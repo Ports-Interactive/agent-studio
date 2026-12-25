@@ -106,7 +106,13 @@ pub fn draft_cards(who: Option<Who>, place: String) -> Cards {
     if !place.is_empty() {
         says.push(Part::Small(place.into()));
     }
-    first_two("", Card { says, ..Card::default() })
+    first_two(
+        "",
+        Card {
+            says,
+            ..Card::default()
+        },
+    )
 }
 
 /// Who an agent of a run is.
@@ -129,7 +135,11 @@ fn told(agent: &Agent, status: Status, chats: &dyn Chats, names: &dyn Names) -> 
     let chat = agent.conversation_id.as_str();
     let mut says = vec![Part::Who(who_of(agent, names))];
     if status.goes_on() {
-        let wait = agent.wait.as_ref().filter(|wait| !wait.is_empty()).map(shared);
+        let wait = agent
+            .wait
+            .as_ref()
+            .filter(|wait| !wait.is_empty())
+            .map(shared);
         says.extend(chats.doing(chat).or(wait).map(Part::Small));
     } else if let Some(last) = chats.last(chat).filter(|_| status == Status::Done) {
         // What came of it stands for who did it.
@@ -145,7 +155,11 @@ pub fn mission_cards(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Cards {
     let mut graph = first_two(goal.unwrap_or_default(), lead(run, chats, names));
     graph.cards[0].status = Status::Ready;
     graph.links[0].went = Went::Done;
-    let workers = || run.agents.iter().filter(|agent| agent.role != Role::Orchestrator);
+    let workers = || {
+        run.agents
+            .iter()
+            .filter(|agent| agent.role != Role::Orchestrator)
+    };
     let went = |status: Status| match status {
         Status::Planned | Status::Idle | Status::Ready => Went::Ahead,
         _ => Went::Done,
@@ -153,8 +167,9 @@ pub fn mission_cards(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Cards {
     let tasks: HashSet<&str> = run.tasks.iter().map(|task| task.id.as_str()).collect();
     for task in &run.tasks {
         let own = workers().filter(|agent| agent.task_id.as_deref() == Some(&task.id));
-        let own: Vec<(&Agent, Status)> =
-            own.map(|agent| (agent, agent_status(agent, chats))).collect();
+        let own: Vec<(&Agent, Status)> = own
+            .map(|agent| (agent, agent_status(agent, chats)))
+            .collect();
         let any = |status: Status| own.iter().rev().find(|(_, own)| *own == status);
         let at_work = any(Status::Attention).or_else(|| any(Status::Running));
         let shown = at_work.or(own.last());
@@ -170,13 +185,20 @@ pub fn mission_cards(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Cards {
         let result = task.result.trim();
         if !result.is_empty() && !status.goes_on() {
             says.retain(|part| !matches!(part, Part::Text(_)));
-            says.insert(0, Part::Text(vec![Bit::Text(js::head(result, SHOWN).to_owned().into())]));
+            says.insert(
+                0,
+                Part::Text(vec![Bit::Text(js::head(result, SHOWN).to_owned().into())]),
+            );
         } else if own.is_empty() && !task.description.trim().is_empty() {
             let about = js::head(task.description.trim(), SHOWN).to_owned();
             says.push(Part::Text(vec![Bit::Text(about.into())]));
         }
         let id = format!("task:{}", task.id);
-        let title = if task.title.is_empty() { &task.id } else { &task.title };
+        let title = if task.title.is_empty() {
+            &task.id
+        } else {
+            &task.title
+        };
         graph.cards.push(Card {
             id: shared(&id),
             icon: "bot",
@@ -185,7 +207,9 @@ pub fn mission_cards(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Cards {
             says,
             ways: down(),
             status,
-            began: shown.and_then(|(agent, _)| began(agent)).filter(|_| status.goes_on()),
+            began: shown
+                .and_then(|(agent, _)| began(agent))
+                .filter(|_| status.goes_on()),
             count: match own.len() {
                 0 | 1 => SharedString::default(),
                 count => format!("{count}×").into(),
@@ -194,7 +218,10 @@ pub fn mission_cards(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Cards {
             input: true,
             ..Card::default()
         });
-        let before = task.depends_on.iter().filter(|id| tasks.contains(id.as_str()));
+        let before = task
+            .depends_on
+            .iter()
+            .filter(|id| tasks.contains(id.as_str()));
         let before: Vec<String> = before.map(|id| format!("task:{id}")).collect();
         graph.follow(&before, &id, went(status));
     }
@@ -202,8 +229,10 @@ pub fn mission_cards(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Cards {
         let task = agent.task_id.as_deref();
         task.is_none_or(|task| !tasks.contains(task))
     };
-    let alone: HashSet<&str> =
-        workers().filter(apart).map(|agent| agent.conversation_id.as_str()).collect();
+    let alone: HashSet<&str> = workers()
+        .filter(apart)
+        .map(|agent| agent.conversation_id.as_str())
+        .collect();
     for agent in workers().filter(apart) {
         let status = agent_status(agent, chats);
         let id = format!("agent:{}", agent.conversation_id);
@@ -227,9 +256,15 @@ pub fn mission_cards(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Cards {
     for child in &run.children {
         let status = child_status(child.status);
         let id = format!("workflow:{}", child.run_id);
-        let output = child.output.as_deref().map(str::trim).filter(|text| !text.is_empty());
+        let output = child
+            .output
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty());
         let says = match output {
-            Some(text) => vec![Part::Text(vec![Bit::Text(js::head(text, SHOWN).to_owned().into())])],
+            Some(text) => vec![Part::Text(vec![Bit::Text(
+                js::head(text, SHOWN).to_owned().into(),
+            )])],
             None => vec![Part::Small("Workflow".into())],
         };
         graph.cards.push(Card {
@@ -253,7 +288,10 @@ fn lead(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Card {
     let session = run.session();
     let chat = session.map(|session| session.conversation_id.as_str());
     let doing = chat.and_then(|chat| chats.doing(chat));
-    let mut own = run.questions.iter().filter(|asked| asked.source == Asker::Orchestrator);
+    let mut own = run
+        .questions
+        .iter()
+        .filter(|asked| asked.source == Asker::Orchestrator);
     let asks = own.any(|asked| asked.pending()) || chat.is_some_and(|chat| chats.asks(chat));
     let status = match run.status {
         RunStatus::Completed => Status::Done,
@@ -265,10 +303,15 @@ fn lead(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Card {
         RunStatus::Running => Status::Ready,
     };
     let choice = run.mission.as_ref().map(|mission| &mission.orchestrator);
-    let who = choice.map(|choice| super::choice_of(choice, names)).map(|who| Who {
-        folder: run.mission.as_ref().and_then(|mission| names.folder(mission.location.as_ref()?)),
-        ..who
-    });
+    let who = choice
+        .map(|choice| super::choice_of(choice, names))
+        .map(|who| Who {
+            folder: run
+                .mission
+                .as_ref()
+                .and_then(|mission| names.folder(mission.location.as_ref()?)),
+            ..who
+        });
     let place = session.map_or_else(
         || "Starting".to_owned(),
         |session| {
@@ -327,7 +370,10 @@ mod tests {
         let session = |chat: &str, more: serde_json::Value| {
             let mut whole = json!({ "conversationId": chat, "environmentId": "#pc", "startedAt": AT,
                 "reason": "start" });
-            whole.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            whole
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
             whole
         };
         let mut whole = json!({
@@ -349,9 +395,16 @@ mod tests {
         assert_eq!(find(&graph, GOAL).says, [Part::Goal("Ship it".into())]);
         let first = find(&graph, LEAD);
         assert_eq!(first.status, Status::Running);
-        assert_eq!(first.says.last(), Some(&Part::Small("Editing main.rs".into())));
+        assert_eq!(
+            first.says.last(),
+            Some(&Part::Small("Editing main.rs".into()))
+        );
         assert_eq!(first.count, "2×");
-        assert_eq!(find(&graph, "task:build").status, Status::Attention, "its agent asks");
+        assert_eq!(
+            find(&graph, "task:build").status,
+            Status::Attention,
+            "its agent asks"
+        );
         assert_eq!(find(&graph, "task:check").status, Status::Planned);
         assert_eq!(link(&graph, "task:build-task:check").went, Went::Ahead);
         assert_eq!(link(&graph, "orchestrator-task:build").went, Went::Done);

@@ -246,6 +246,12 @@ pub enum Calc {
     Least(CalcSum, CalcSum),
     /// The larger of two.
     Most(CalcSum, CalcSum),
+    /// The least that what is in it takes, for a size alone.
+    MinContent,
+    /// All that what is in it takes, for a size alone.
+    MaxContent,
+    /// As much of that as there is room for, for a size alone.
+    FitContent,
 }
 
 /// The lengths of a style that are worked out as it is laid out. Each stands for the field of

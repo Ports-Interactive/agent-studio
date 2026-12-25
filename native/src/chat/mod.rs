@@ -36,28 +36,23 @@ mod switches;
 #[cfg(test)]
 mod tests;
 
-pub use answer::placed;
 pub use days::said_at;
-pub use story::{addressed, agent_work, path};
 #[cfg(test)]
 pub use find::held as search_held;
 pub use find::{FindNext, FindPrevious, open as open_find};
 pub use folders::{FolderAsk, ask_for_folder, choose_place, computer_choice};
 pub use instructions::show as show_instructions;
-pub use story::awaits;
 pub use list::{beside, follow};
 pub use notes::open_chat;
 pub use page::{Card, ChatPage};
+pub use story::{addressed, agent_work, awaits, path};
 
 use crate::{
     model::{Chat, HasModel, Message},
     text::{Blocks, Passage, Said},
     ui::made_of,
 };
-use gpui_kit::{
-    AnyElement, App, Entity, Global, IntoElement as _, ParentElement as _, SharedString, Styled as _,
-    Window, div, px,
-};
+use gpui_kit::{AnyElement, App, Entity, Global, IntoElement as _, SharedString, Window, div};
 use recall::Recalls;
 use std::{
     cell::{Cell, OnceCell},
@@ -203,40 +198,11 @@ impl Piece {
         self
     }
 
-    /// It as `draw` draws it, in all else what it was.
-    pub fn drawn_by(self, draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Self {
-        let made = Self::new(self.key.clone(), self.version, draw);
-        Self {
-            made: made.made,
-            draw: made.draw,
-            ..self
-        }
-    }
-
     /// The room it asks for above and below itself, as a block's margins in CSS: between two pieces of
     /// a reply the larger of the two that meet counts, and not their sum.
     pub fn margins(mut self, above: f32, below: f32) -> Self {
         self.margins = [above, below];
         self
-    }
-
-    /// The room it asks for around itself, of which the pieces beside it share nothing: `above` and
-    /// `below` in place of the first of its margins and the last.
-    pub fn inset(self, above: f32, below: f32) -> Self {
-        let [over, under] = self.margins;
-        let draw = self.draw.clone();
-        let margins = [
-            if above > 0. { 0. } else { over },
-            if below > 0. { 0. } else { under },
-        ];
-        let version = made_of((self.version, above.to_bits(), below.to_bits()));
-        let mut piece = self.drawn_by(move |window, cx| {
-            let drawn = draw(window, cx);
-            let room = div().w_full().pt(px(above)).pb(px(below));
-            room.child(drawn).into_any_element()
-        });
-        (piece.margins, piece.version) = (margins, version);
-        piece
     }
 }
 
@@ -269,12 +235,6 @@ impl Of {
 pub fn changed(chat: &SharedString, cx: &mut App) {
     let recalls = Recalls::of(cx);
     recalls.update(cx, |recalls, cx| recalls.changed(chat, cx));
-}
-
-/// Whether the reader of the chat the window shows is at its end, where what a reply brings shows by
-/// itself.
-pub fn follows_end(cx: &App) -> bool {
-    page::shown(cx).is_none_or(|page| page.read(cx).follows_end(cx))
 }
 
 /// Has `chat` show its end and follow it, where the window shows that: what it was has changed.

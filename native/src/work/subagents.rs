@@ -8,7 +8,7 @@ use super::{
 use crate::model::{ActivityStatus, Agent, Message, Status, Tool};
 use agent_studio_core::sends::places;
 use gpui_kit::SharedString;
-use std::{borrow::Cow, collections::HashSet};
+use std::collections::HashSet;
 
 /// A sub-agent, and the call that holds its record.
 #[derive(Clone, Copy, Debug)]
@@ -298,15 +298,6 @@ pub fn is_carried(messages: &[Message], id: &str) -> bool {
                 .iter()
                 .any(|earlier| earlier.id == id)
     })
-}
-
-/// The call at `at` of a sub-agent's conversation: one of its reply's, or the one that stands for
-/// the sub-agents it started.
-pub fn call<'a>(found: Found<'a>, message: &'a Message, at: usize) -> Option<Cow<'a, Tool>> {
-    if at == NESTED {
-        return nested(found.holder, found.agent).map(Cow::Owned);
-    }
-    tool_at(message, at).map(Cow::Borrowed)
 }
 
 #[cfg(test)]

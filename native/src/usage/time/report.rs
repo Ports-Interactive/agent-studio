@@ -88,10 +88,6 @@ impl Agent {
             ActivityStatus::Complete => return None,
         })
     }
-
-    pub fn has_failed(&self) -> bool {
-        matches!(self.status, ActivityStatus::Error | ActivityStatus::Blocked)
-    }
 }
 
 /// Commands of a kind.

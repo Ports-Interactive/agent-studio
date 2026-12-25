@@ -78,7 +78,7 @@ impl Staged {
     }
 
     /// Has the other computers of a picture answer as this one does.
-    #[cfg(feature = "pictures")]
+    #[cfg(any(feature = "pictures", feature = "checks"))]
     pub fn answers_for_others(&self) {
         let stage = self.clone();
         self.answers_in_time("ask_computer", move |asked| {

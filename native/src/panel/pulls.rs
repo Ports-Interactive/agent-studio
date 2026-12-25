@@ -7,7 +7,7 @@ use crate::{
     client::Host,
     format::{self, Millis},
     kit::{El, el, nums},
-    look::{HasLook, arranged::Tab},
+    look::arranged::Tab,
     model::{ActivityStatus, Chat, FilePatch, HasModel, Location, Message, ReplyTold, Row},
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
@@ -748,11 +748,6 @@ pub fn chip(row: &Row, cx: &mut App) -> Option<El> {
         .children(checks(&pull))
         .press(move |_, _, cx| super::open_pull(&chat, &url, cx));
     Some(chip)
-}
-
-/// Whether the head has a place for the chip, for which they are read whatever the panel shows.
-pub fn is_wanted(cx: &App) -> bool {
-    cx.own().head.iter().any(|piece| piece == "pr")
 }
 
 #[cfg(test)]

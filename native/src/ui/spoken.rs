@@ -19,20 +19,6 @@ pub fn spoken_state(
     div().id(id).role(role).aria_label(says)
 }
 
-/// A block that begins a part of a page, called `says`.
-pub fn spoken_heading(says: impl Into<SharedString>) -> Stateful<Div> {
-    let says = says.into();
-    div()
-        .id(SharedString::from(format!("heading {says}")))
-        .role(Role::Heading)
-        .aria_label(says)
-}
-
-/// One thing of a list, read as `says`.
-pub fn spoken_item(id: impl Into<ElementId>, says: impl Into<SharedString>) -> Stateful<Div> {
-    div().id(id).role(Role::ListItem).aria_label(says)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

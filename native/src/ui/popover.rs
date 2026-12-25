@@ -76,14 +76,8 @@ pub fn popover(
 
 impl Popover {
     /// Ends where its trigger ends, for a trigger at the end of its row.
-    pub fn from_end(mut self, from_end: bool) -> Self {
+    pub fn at_end(mut self, from_end: bool) -> Self {
         self.from_end = from_end;
-        self
-    }
-
-    /// Opens above its trigger while there is room, as over a field whose buttons stand below.
-    pub fn prefers_above(mut self) -> Self {
-        self.prefers_above = true;
         self
     }
 }

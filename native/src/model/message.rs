@@ -39,23 +39,6 @@ impl Provider {
             Self::Gemini => "Gemini",
         }
     }
-
-    pub fn company(self) -> &'static str {
-        match self {
-            Self::Codex => "OpenAI",
-            Self::Claude => "Anthropic",
-            Self::Gemini => "Google",
-        }
-    }
-
-    /// What its accounts are accounts of.
-    pub fn account(self) -> &'static str {
-        match self {
-            Self::Codex => "ChatGPT",
-            Self::Claude => "Claude",
-            Self::Gemini => "Google",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

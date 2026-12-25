@@ -7,11 +7,14 @@ use gpui_kit::{
 };
 use std::{rc::Rc, time::Duration};
 
+/// What a press does.
+pub(crate) type Does = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// What a line that was told offers to do.
 #[derive(Clone)]
 pub struct Way {
     pub name: SharedString,
-    pub run: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub run: Does,
 }
 
 pub struct Toast {

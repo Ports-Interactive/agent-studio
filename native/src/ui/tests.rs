@@ -7,8 +7,7 @@ use crate::{
 use gpui_kit::{
     AnyView, AppContext, Context, Entity, InteractiveElement, Modifiers, MouseButton,
     ParentElement, Render, Role, ScrollHandle, TestAppContext, VisualTestContext, accesskit,
-    base::input::{InputState, TextareaState},
-    point,
+    base::input::InputState, point,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -123,35 +122,6 @@ fn a_hint_is_as_wide_as_its_words(cx: &mut TestAppContext) {
     assert!(long.height > line * 2., "{long:?}");
 }
 
-#[gpui_kit::test]
-fn a_searchable_picker_filters_as_one_types(cx: &mut TestAppContext) {
-    let said = Said::default();
-    let tell = said.clone();
-    let names = ["Geist", "Inter", "Fira Code", "Cascadia Code"];
-    let options = Rc::new(names.map(|name| Choice::new(name, name)).to_vec());
-    let (_, cx) = stage(cx, move |_, _| {
-        let tell = tell.clone();
-        picker("font", "Font", options.clone(), "Geist")
-            .searchable()
-            .typed(|text| Some(Choice::new(text.to_string(), text.to_string())))
-            .on_change(move |id, _, _| tell.borrow_mut().push(id.to_string()))
-            .into_any_element()
-    });
-    click("font", cx);
-    cx.simulate_input("code");
-    settle(cx);
-    assert!(place("font/options/Fira Code", cx).is_some());
-    assert!(place("font/options/Geist", cx).is_none());
-    keys("down enter", cx);
-    assert_eq!(*said.borrow(), ["Cascadia Code"]);
-    // What no option is named stands for itself.
-    click("font", cx);
-    cx.simulate_input("Iosevka");
-    settle(cx);
-    keys("enter", cx);
-    assert_eq!(said.borrow().last().unwrap(), "Iosevka");
-}
-
 /// A value a control changes, which the view shows.
 struct Shared<T>(Rc<RefCell<T>>);
 
@@ -175,88 +145,6 @@ impl<T: Clone + 'static> Shared<T> {
         *self.0.borrow_mut() = next;
         view.update(cx, |_, cx| cx.notify());
     }
-}
-
-#[gpui_kit::test]
-fn a_stepper_steps_types_and_keeps_within_its_ends(cx: &mut TestAppContext) {
-    let value = Shared::new(13.);
-    let shown = value.clone();
-    let (_, cx) = stage(cx, move |_, cx| {
-        let (value, view) = (shown.clone(), cx.entity());
-        stepper("size", "Size", shown.get(), [11., 20.])
-            .precision(0.5)
-            .unit("px")
-            .on_change(move |next, _, cx| value.set(&view, next, cx))
-            .into_any_element()
-    });
-    // Tab goes to the button, then into the field, whose text is chosen whole.
-    keys("tab tab up up", cx);
-    assert_eq!(value.get(), 15.);
-    keys("down", cx);
-    assert_eq!(value.get(), 14.);
-    choose_all(cx);
-    cx.simulate_input("17,3");
-    keys("enter", cx);
-    assert_eq!(
-        value.get(),
-        17.5,
-        "a typed number is rounded to the precision"
-    );
-    choose_all(cx);
-    cx.simulate_input("99");
-    keys("tab", cx);
-    assert_eq!(value.get(), 20., "leaving the field applies what it holds");
-    click("size/plus", cx);
-    assert_eq!(value.get(), 20.);
-    click("size/minus", cx);
-    assert_eq!(value.get(), 19.);
-}
-
-#[gpui_kit::test]
-fn segments_and_tabs_move_with_the_arrows(cx: &mut TestAppContext) {
-    let (width, scope) = (
-        Shared::new("normal".to_string()),
-        Shared::new("week".to_string()),
-    );
-    let shown = (width.clone(), scope.clone());
-    let (_, cx) = stage(cx, move |_, cx| {
-        let view = cx.entity();
-        let (width, scope) = (shown.0.clone(), shown.1.clone());
-        let (one, other) = (view.clone(), view);
-        div()
-            .child(
-                segmented(
-                    "width",
-                    "Width",
-                    vec![
-                        Segment::new("narrow", "Narrow"),
-                        Segment::new("normal", "Normal"),
-                        Segment::new("wide", "Wide"),
-                    ],
-                    width.get(),
-                )
-                .on_change(move |id, _, cx| width.set(&one, id.to_string(), cx)),
-            )
-            .child(
-                tabs(
-                    "scope",
-                    "Scope",
-                    vec![("day".into(), "Day".into()), ("week".into(), "Week".into())],
-                    scope.get(),
-                )
-                .on_change(move |id, _, cx| scope.set(&other, id.to_string(), cx)),
-            )
-            .into_any_element()
-    });
-    keys("tab right", cx);
-    assert_eq!(width.get(), "wide");
-    keys("right", cx);
-    assert_eq!(width.get(), "narrow", "they go around");
-    // The whole group is one stop of the keyboard's.
-    keys("tab left", cx);
-    assert_eq!(scope.get(), "day");
-    click("scope/week", cx);
-    assert_eq!(scope.get(), "week");
 }
 
 #[gpui_kit::test]
@@ -348,7 +236,7 @@ fn a_menu_acts_and_gives_focus_back(cx: &mut TestAppContext) {
         let items = vec![
             Item::new("fork", "Fork", "git-fork", act("fork")).disabled(true),
             Item::new("pin", "Pin", "pin", act("pin")),
-            Item::new("remove", "Delete", "trash", act("delete")).danger(),
+            Item::new("remove", "Delete", "trash", act("delete")),
         ];
         div()
             .child(Button::new("more", "More").on_click(move |_, window, cx| {
@@ -384,109 +272,20 @@ fn a_menu_acts_and_gives_focus_back(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_reasoning_slider_steps_and_waits_before_what_lies_apart(cx: &mut TestAppContext) {
-    let level = Shared::new("low".to_string());
-    let shown = level.clone();
-    let options = Rc::new(vec![
-        Choice::new("low", "Low"),
-        Choice::new("high", "High"),
-        Choice::new("max", "Max"),
-        Choice::new("persistent", "Persistent").apart(),
-    ]);
-    let (_, cx) = stage(cx, move |_, cx| {
-        let (level, view) = (shown.clone(), cx.entity());
-        picker("reasoning", "Reasoning", options.clone(), shown.get())
-            .slider()
-            .on_change(move |id, _, cx| level.set(&view, id.to_string(), cx))
-            .into_any_element()
-    });
-    click("reasoning", cx);
-    keys("right", cx);
-    assert_eq!(level.get(), "high");
-    // End goes to the scale's own end first, and it stays open as each step is a choice.
-    keys("end", cx);
-    assert_eq!(level.get(), "max");
-    let track = place("reasoning/options/slider/track", cx).unwrap();
-    let at = |stop: f32| {
-        point(
-            track.left() + px(10.) + (track.size.width - px(20.)) * (stop / 3.),
-            track.center().y,
-        )
-    };
-    let left = gpui_kit::MouseButton::Left;
-    cx.simulate_mouse_down(at(0.), left, Modifiers::default());
-    settle(cx);
-    assert_eq!(level.get(), "low", "a press chooses where it lands");
-    // A drag past the end stays at the scale's last choice until it rests there.
-    cx.simulate_mouse_move(at(1.), left, Modifiers::default());
-    cx.simulate_mouse_move(at(3.), left, Modifiers::default());
-    cx.run_until_parked();
-    assert_eq!(level.get(), "max");
-    cx.executor().advance_clock(Duration::from_millis(400));
-    cx.run_until_parked();
-    assert_eq!(level.get(), "max");
-    cx.executor().advance_clock(Duration::from_millis(200));
-    cx.run_until_parked();
-    assert_eq!(level.get(), "persistent");
-    cx.simulate_mouse_up(at(3.), left, Modifiers::default());
-    settle(cx);
-    keys("enter", cx);
-    assert!(place("reasoning/popover", cx).is_none());
-}
-
-/// The outer names of a slider reach past halfway to the next stop, and each chooses its own.
-#[gpui_kit::test]
-fn a_reasoning_name_chooses_itself_wherever_it_is_pressed(cx: &mut TestAppContext) {
-    let level = Shared::new("low".to_string());
-    let shown = level.clone();
-    let options = Rc::new(vec![
-        Choice::new("low", "Low"),
-        Choice::new("medium", "Medium"),
-        Choice::new("high", "High"),
-        Choice::new("most", "Truly thorough"),
-    ]);
-    let (_, cx) = stage(cx, move |_, cx| {
-        let (level, view) = (shown.clone(), cx.entity());
-        let picks = picker("reasoning", "Reasoning", options.clone(), shown.get())
-            .slider()
-            .on_change(move |id, _, cx| level.set(&view, id.to_string(), cx));
-        // As narrow as the composer has it, whose popover is no wider than the names need.
-        div().w(px(120.)).child(picks).into_any_element()
-    });
-    click("reasoning", cx);
-    let track = place("reasoning/options/slider/track", cx).unwrap();
-    assert!(track.size.width < px(300.), "{track:?}");
-    let step = (track.size.width - px(20.)) / 3.;
-    // Nearer to the stop before, on the second line of the names, which take turns on two.
-    let at = point(
-        track.right() - px(10.) - step * 0.6,
-        track.bottom() + px(29.),
-    );
-    cx.simulate_click(at, Modifiers::default());
-    settle(cx);
-    let far = level.get();
-    // The track itself still goes by the nearest stop.
-    let at = point(at.x, track.center().y);
-    cx.simulate_click(at, Modifiers::default());
-    settle(cx);
-    assert_eq!([far, level.get()], ["most", "high"]);
-}
-
-#[gpui_kit::test]
 fn a_color_is_picked_typed_and_kept(cx: &mut TestAppContext) {
     let color = Shared::new("#c4e88c".to_string());
     let shown = color.clone();
     let (_, cx) = stage(cx, move |_, cx| {
         let (color, view) = (shown.clone(), cx.entity());
-        color_picker("accent", "Accent", Rgb::parse(&shown.get()).unwrap())
-            .suggestions(vec![("Blue".into(), Rgb::parse("#8ab4f8").unwrap())])
-            .on_change(move |hex, _, cx| color.set(&view, hex.to_string(), cx))
-            .into_any_element()
+        let now = Rgb::parse(&shown.get()).unwrap();
+        let picks = color_body("accent", "Accent", now, move |hex, _, cx| {
+            color.set(&view, hex.to_string(), cx)
+        });
+        div().w(px(240.)).child(picks).into_any_element()
     });
-    click("accent", cx);
-    // Focus is in the square, whose arrows change the saturation.
+    // The arrows change the saturation in the square.
     let before = color.get();
-    keys("right", cx);
+    keys("tab right", cx);
     assert_ne!(color.get(), before);
     click("accent/text", cx);
     choose_all(cx);
@@ -499,55 +298,6 @@ fn a_color_is_picked_typed_and_kept(cx: &mut TestAppContext) {
     );
     keys("enter", cx);
     assert_eq!(color.get(), "#ffffff");
-    assert!(place("accent/popover", cx).is_none());
-    click("accent", cx);
-    click("accent/Blue", cx);
-    assert_eq!(color.get(), "#8ab4f8");
-    keys("escape", cx);
-    assert!(place("accent/popover", cx).is_none());
-}
-
-/// Whatever is drawn as disabled is told so, and nothing else is.
-#[gpui_kit::test]
-fn what_cannot_be_used_says_so(cx: &mut TestAppContext) {
-    let (_, cx) = stage(cx, |window, cx| {
-        let line = window.use_keyed_state("line", cx, InputState::new);
-        let area = window.use_keyed_state("area", cx, |window, cx| {
-            let mut area = TextareaState::new(window, cx);
-            area.set_disabled(true, cx);
-            area
-        });
-        let choices = Rc::new(vec![Choice::new("a", "A")]);
-        let both = vec![("day".into(), "Day".into()), ("week".into(), "Week".into())];
-        let mut whole = div();
-        for off in [true, false] {
-            let id = |name: &str| SharedString::from(format!("{name}-{off}"));
-            whole = whole
-                .child(Button::new(id("button"), id("Button")).disabled(off))
-                .child(tool(id("tool"), icon("plus", 16.), id("Tool")).disabled(off))
-                .child(picker(id("picker"), id("Picker"), choices.clone(), "a").disabled(off))
-                .child(checkbox(id("box"), id("Box"), false).disabled(off));
-        }
-        whole
-            .child(tabs("tabs", "Tabs", both, "week").off(Some("day")))
-            .child(field("line", "Line", &line).disabled(true))
-            .child(text_area("area", "Area", &area))
-            .into_any_element()
-    });
-    let mut told = crate::testing::disabled(cx);
-    told.sort();
-    assert_eq!(
-        told,
-        [
-            "Button Button-true",
-            "Button Tool-true",
-            "CheckBox Box-true",
-            "ComboBox Picker-true A",
-            "MultilineTextInput Area",
-            "Tab Day",
-            "TextInput Line",
-        ]
-    );
 }
 
 #[gpui_kit::test]
@@ -559,7 +309,7 @@ fn a_disabled_control_does_nothing(cx: &mut TestAppContext) {
             let tell = tell.clone();
             move || tell.borrow_mut().push(name.into())
         };
-        let (off, on, check) = (tells("off"), tells("on"), tells("check"));
+        let (off, on) = (tells("off"), tells("on"));
         div()
             .child(
                 Button::new("off", "Off")
@@ -567,15 +317,9 @@ fn a_disabled_control_does_nothing(cx: &mut TestAppContext) {
                     .on_click(move |_, _, _| off()),
             )
             .child(Button::new("on", "On").on_click(move |_, _, _| on()))
-            .child(
-                checkbox("check", "Check", false)
-                    .disabled(true)
-                    .on_change(move |_, _, _| check()),
-            )
             .into_any_element()
     });
     click("off", cx);
-    click("check/box", cx);
     assert!(said.borrow().is_empty());
     // The keyboard goes past it.
     keys("tab enter tab enter", cx);

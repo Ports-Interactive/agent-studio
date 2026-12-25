@@ -3,7 +3,7 @@
 //! and in the user's time zone.
 mod names;
 
-pub use names::{NameOrder, by_name, by_name_and_number, name_order};
+pub use names::{by_name, by_name_and_number, name_order};
 
 use chrono::{DateTime, Datelike, Local, TimeZone, Timelike, Utc};
 use icu_datetime::{
@@ -59,10 +59,6 @@ pub enum Look {
     Time,
     /// 02:05 PM, `{ hour: '2-digit', minute: '2-digit' }`.
     Time2,
-    /// 2:05:09 PM.
-    TimeSeconds,
-    /// 02:05:09 PM.
-    Time2Seconds,
     /// 2 PM.
     Hour,
     /// 14:05 in every language, `hourCycle: 'h23'`.
@@ -85,14 +81,10 @@ pub enum Look {
     WeekdayDate,
     /// Dec 5, 2026, `{ dateStyle: 'medium' }`.
     Date,
-    /// December 5, 2026, `{ dateStyle: 'long' }`.
-    LongDate,
     /// Saturday, December 5, 2026, `{ dateStyle: 'full' }`.
     FullDate,
     /// 12/5/2026, 2:05:09 PM, `toLocaleString()`.
     Moment,
-    /// Dec 5, 2026, 2:05 PM, `{ dateStyle: 'medium', timeStyle: 'short' }`.
-    DateTime,
     /// Saturday, December 5, 2026 at 2:05 PM, `{ dateStyle: 'full', timeStyle: 'short' }`.
     FullDateTime,
 }
@@ -186,12 +178,9 @@ fn writer(locale: &Locale, look: Look) -> Option<Write> {
         keywords.set(extensions::unicode::key!("hc"), cycle);
         locale
     };
-    let seconds = fieldsets::T::medium().with_time_precision(TimePrecision::Second);
     Some(match look {
         Look::Time => clocks(locale, minutes)?,
         Look::Time2 => clocks(locale, minutes.with_alignment(Alignment::Column))?,
-        Look::TimeSeconds => clocks(locale, seconds)?,
-        Look::Time2Seconds => clocks(locale, seconds.with_alignment(Alignment::Column))?,
         Look::Hour => clocks(
             locale,
             fieldsets::T::medium().with_time_precision(TimePrecision::Hour),
@@ -212,14 +201,12 @@ fn writer(locale: &Locale, look: Look) -> Option<Write> {
         Look::MonthYear => dates!(YM::long()),
         Look::WeekdayDate => dates!(YMDE::medium()),
         Look::Date => dates!(YMD::medium()),
-        Look::LongDate => dates!(YMD::long()),
         Look::FullDate => dates!(YMDE::long()),
         Look::Moment => moments!(
             YMD::short()
                 .with_year_style(YearStyle::Full)
                 .with_time(TimePrecision::Second)
         ),
-        Look::DateTime => moments!(YMD::medium().with_time_hm()),
         Look::FullDateTime => moments!(YMDE::long().with_time_hm()),
     })
 }
@@ -410,17 +397,14 @@ mod tests {
         let all = [
             Look::Time,
             Look::Time2,
-            Look::TimeSeconds,
             Look::Hour,
             Look::Weekday,
             Look::MonthDay,
             Look::WeekdayMonthDay,
             Look::WeekdayDate,
             Look::Date,
-            Look::LongDate,
             Look::FullDate,
             Look::Moment,
-            Look::DateTime,
             Look::FullDateTime,
         ];
         let read = |locale: &str| {
@@ -432,33 +416,28 @@ mod tests {
             [
                 "2:05 PM",
                 "02:05 PM",
-                "2:05:09 PM",
                 "2 PM",
                 "Saturday",
                 "Dec 5",
                 "Sat, Dec 5",
                 "Sat, Dec 5, 2026",
                 "Dec 5, 2026",
-                "December 5, 2026",
                 "Saturday, December 5, 2026",
                 "12/5/2026, 2:05:09 PM",
-                "Dec 5, 2026, 2:05 PM",
                 "Saturday, December 5, 2026 at 2:05 PM",
             ]
         );
         assert_eq!(
-            read("pt-BR")[..12],
+            read("pt-BR")[..10],
             [
                 "14:05",
                 "14:05",
-                "14:05:09",
                 "14",
                 "sábado",
                 "5 de dez.",
                 "sáb., 5 de dez.",
                 "sáb., 5 de dez. de 2026",
                 "5 de dez. de 2026",
-                "5 de dezembro de 2026",
                 "sábado, 5 de dezembro de 2026",
                 "05/12/2026, 14:05:09",
             ]

@@ -1,17 +1,16 @@
 //! ModelMark.svelte, ModelIcon.svelte and ChatUses.svelte: a model line's small print, flat shapes
 //! composed like a mid-century art print, beside the model's version or in the color of the account
 //! that uses it. A model of no known line shows its provider's glyph on its tint instead.
-use super::{TextStyles, glyph_font, provider_color, provider_glyph};
+use super::{TextStyles, provider_color, provider_glyph};
 use crate::{
     assets::Assets,
     look::{HasLook, Tokens},
     model::Provider,
 };
 use gpui_kit::{
-    AnyElement, App, AssetSource as _, BorderStyle, Bounds, BoxShadow, Corners, DevicePixels,
-    Edges, Global, Hsla, IntoElement, PaintQuad, ParentElement, Pixels, Point, RenderImage,
-    RenderOnce, SharedString, Styled, SvgSize, Window, canvas, div, fill, outline, point,
-    prelude::*, px, size,
+    AnyElement, App, AssetSource as _, Bounds, BoxShadow, Corners, DevicePixels, Global, Hsla,
+    IntoElement, ParentElement, Pixels, Point, RenderImage, RenderOnce, SharedString, Styled,
+    SvgSize, Window, canvas, div, point, prelude::*, px, size,
 };
 use std::{collections::HashMap, sync::Arc};
 
@@ -177,8 +176,6 @@ pub enum MarkShape {
     Chip,
     /// Before a choice's name, one width for the usual versions.
     Pill,
-    /// As high as the control it stands in.
-    Badge,
     /// A reply's avatar, the version beneath the print.
     Tile,
 }
@@ -195,14 +192,6 @@ pub fn model_mark(mark: ModelMark, shape: MarkShape) -> ModelMarkView {
         mark,
         shape,
         side: None,
-    }
-}
-
-impl ModelMarkView {
-    /// How wide a tile is, where that is not a reply's avatar.
-    pub fn side(mut self, side: Pixels) -> Self {
-        self.side = Some(side);
-        self
     }
 }
 
@@ -295,65 +284,6 @@ fn edge(tint: Hsla) -> BoxShadow {
     }
 }
 
-/// ChatUses.svelte: what a chat uses at a glance, its model's print framed in its account's color,
-/// `side` wide and high. A line of the sidebar's own surface lies between them, so that a frame keeps
-/// its color beside a print of the same hue. One whose account is gone keeps the print in the same
-/// place, without a frame.
-pub fn chat_uses(
-    mark: &ModelMark,
-    account: Option<Hsla>,
-    side: Pixels,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    let look = cx.look();
-    let (line, tint) = (mark.line, mark.tint(&look));
-    let corner = side * 0.3 * look.radius_scale;
-    // The frame, two whole pixels where the display scales by 150%, and the line within it.
-    let gap = px(4. / 3. + 1.);
-    let inner = (corner - gap).max(px(0.));
-    let ground = look.bg_sidebar;
-    let drawn = canvas(
-        |_, _, _| {},
-        move |bounds, _, window, cx| {
-            let laid = bounds.inset(gap);
-            let art = on_pixels(laid, window);
-            if let Some(account) = account {
-                window.paint_quad(fill(bounds, account).corner_radii(corner));
-                let thick = px(window.scale_factor().floor().max(1.) / window.scale_factor());
-                let between = outline(art.dilate(thick), ground, BorderStyle::Solid);
-                window.paint_quad(PaintQuad {
-                    corner_radii: Corners::all(inner + thick),
-                    border_widths: Edges::all(thick),
-                    ..between
-                });
-            }
-            match line {
-                Some(line) => line.paint(laid, Corners::all(inner), window, cx),
-                None => window.paint_quad(fill(art, tint.opacity(0.12)).corner_radii(inner)),
-            }
-            window.paint_inset_shadows(art, Corners::all(inner), &[edge(tint)]);
-        },
-    );
-    let glyph = line.is_none().then(|| {
-        div()
-            .relative()
-            .font(glyph_font())
-            .text_size(px(10.))
-            .leading(1.)
-            .text_color(look.provider_ink(tint))
-            .child(provider_glyph(mark.provider))
-    });
-    div()
-        .relative()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(side)
-        .child(drawn.absolute().inset_0())
-        .children(glyph)
-}
-
 impl RenderOnce for ModelMarkView {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let look = cx.look();
@@ -363,7 +293,6 @@ impl RenderOnce for ModelMarkView {
         let (side, radius) = match shape {
             MarkShape::Chip => (px(20.), look.radius_sm),
             MarkShape::Pill => (px(26.), look.radius_md),
-            MarkShape::Badge => (look.control_md, look.radius_md),
             MarkShape::Tile => (side.unwrap_or(px(28.)), look.radius_md),
         };
         let tile = shape == MarkShape::Tile;
@@ -379,7 +308,6 @@ impl RenderOnce for ModelMarkView {
                 let size = match shape {
                     MarkShape::Chip => 13.,
                     MarkShape::Pill => 15.,
-                    MarkShape::Badge => 14.,
                     MarkShape::Tile => 16.,
                 };
                 div()
@@ -407,7 +335,6 @@ impl RenderOnce for ModelMarkView {
                 .child(version);
             match shape {
                 MarkShape::Pill => version.flex_1().px(px(6.)).text_center(),
-                MarkShape::Badge => version.pl(px(5.)).pr(px(6.)),
                 _ => version.pt(px(3.)).pb(px(4.)),
             }
         });

@@ -9,7 +9,6 @@
 //! merges it with what was saved meanwhile by the sync's rules (relay_sync/window.rs).
 use super::{
     chat::{Chat, Reading, Row, Saved, Whole},
-    message::Message,
     settings::{Index, Installation},
 };
 use crate::client::{Client, Host};
@@ -560,16 +559,6 @@ impl Workspace {
 
     pub fn row(&self, id: &str) -> Option<&Row> {
         self.rows.get(id)
-    }
-
-    /// How many chats wait for the user, by the first rule of 1.x's `pendingChatCount`; what the
-    /// sidebar adds to it comes with ticket 6.
-    pub fn pending(&self) -> usize {
-        let pending = |row: &&Row| {
-            let running = row.running().filter(|reply| !reply.idle_compact);
-            !row.archived && running.is_none_or(Message::awaits_answer)
-        };
-        self.rows.values().filter(pending).count()
     }
 
     /// The chat `id` held whole, read if it is not: it says itself how its reading stands. Whoever

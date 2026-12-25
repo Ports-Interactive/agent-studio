@@ -78,14 +78,6 @@ pub fn places(text: &str) -> Places {
     places
 }
 
-/// The bytes of `text` a new line may begin with, and its end.
-pub fn line_breaks(text: &str) -> Vec<usize> {
-    let places = places(text);
-    let ends = (1..text.len()).filter(|at| places.contains(*at));
-    ends.chain((!text.is_empty()).then_some(text.len()))
-        .collect()
-}
-
 /// Where each character of `text` begins as a reader counts them, for a word longer than its line.
 pub fn characters(text: &str) -> Places {
     let mut places = Places::of(text);
@@ -105,8 +97,9 @@ mod tests {
     use super::*;
 
     fn cut(text: &str) -> Vec<&str> {
-        let mut cuts = vec![0];
-        cuts.extend(line_breaks(text));
+        let places = places(text);
+        let ends = (1..text.len()).filter(|at| places.contains(*at));
+        let cuts: Vec<usize> = [0].into_iter().chain(ends).chain([text.len()]).collect();
         cuts.windows(2).map(|cut| &text[cut[0]..cut[1]]).collect()
     }
 

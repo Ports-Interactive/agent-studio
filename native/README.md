@@ -20,63 +20,56 @@ To run beside one, give it another: `TAURI_CONFIG='{"identifier":"…","productN
 | `src/start.rs` | The app's start, in 1.x's order: helpers, the startup guard, server mode, one instance, then the core and the window |
 | `src/window/`, `shell.rs` | The window, and the shell that says where its screens go |
 | `src/model/` | What the window holds of the app, for every screen to show and none to own |
-| `src/sidebar/`, `now/`, `chat/`, `work/`, `composer/`, `questions/`, `panel/`, `panels/`, `screens/`, `viewers/`, `connections/`, `settings/`, `usage/`, `workflows/`, `reservations/`, `resources/`, `context/`, `history/`, `worktrees/`, `comparisons/`, `administration/` | The screens, an area each: [SCREENS.md](SCREENS.md) says what each replaces and how one is made |
+| `src/sidebar/`, `now/`, `chat/`, `work/`, `composer/`, `questions/`, `panel/`, `panels/`, `screens/`, `viewers/`, `connections/`, `settings/`, `usage/`, `workflows/`, `reservations/`, `resources/`, `context/`, `history/`, `worktrees/`, `comparisons/`, `administration/` | The screens, an area each: [SCREENS.md](SCREENS.md) says what each holds and how one is made |
 | `src/tray.rs`, `badge.rs`, `alerts.rs`, `autostart.rs`, `instance.rs` | What the system shows and starts of the app |
 | `src/watchdog/`, `health.rs`, `updates/` | The watch over the window, and the app's updates |
-| `src/look/` | The tokens, themes, fonts and sizes of Settings → Appearance |
-| `src/ui/`, `motion.rs`, `wheel.rs` | The controls, how they move, and the wheel |
+| `src/look/`, `customize/` | The arrangement: how every part looks and behaves, and Customize, which changes it |
+| `look/`, `markup/` | The design's stylesheets, and the engine that lays elements out and colors them by those |
+| `src/kit/` | What a screen draws with: the design's elements, menus, dialogs, fields and icons |
+| `src/ui/`, `motion.rs`, `wheel.rs` | What stands beneath the kit: the press, focus, scrolling, fields, spelling and kept parts |
 | `src/text/` | Markdown, code in color, links, and what of any text is chosen and copied |
 | `src/web/`, `web/` | Web content: the pages, their pool, WebView2, and the page the views hold |
 | `src/client.rs` | The window as one of the interfaces of the app's API |
-| `pictures/` | The picture checks and the checks in real windows |
+| `pictures/` | The proof beside the design's page (`mock/`), and the checks in real windows (`window/`) |
 | `vendor/`, `gpui-fork.json` | The GPUI fork ([FORK.md](FORK.md)) |
 
 ## The look
 
-`look/sheet.rs` reads the tokens from 1.x's own `src/lib/theme.css`, and `look/themes.rs` works the
-themes out as `src/lib/themes.ts` does; `src/lib/native-look.test.ts` records what 1.x answers, and
-the tests here compare it. Elements draw with `cx.look()` and never with a color or a size of their
-own, so another theme, font, size or corner reaches all of them.
+The window is drawn as its design: [docs/REVAMP.md](../docs/REVAMP.md) says where that is kept, how a part
+is written with `crate::kit`, and how it is proved. The design's own stylesheets (`look/*.css`) are the only
+place of colors, sizes and spaces; `look/arranged.rs` holds what a reader changes of them and of what the
+window does. `cx.look()` has the tokens of the same look for what is not drawn with elements: letters of
+`src/text`, pictures, canvases and web pages.
 
-Layout, text and colors follow Chromium's rules, which 1.x's look depends on:
+Layout and text follow Chromium's rules, by which the design was made:
 
 - `ui::init` turns on the fork's browser layout: lengths keep their fractions of a display pixel
   all through layout and are rounded only where something is painted, borders down.
 - A `div()` is a block, in which the margins of neighbours collapse; in a flex column they add up.
-- `sized()` gives text the line height its font asks for in whole pixels, `leading()` a multiple.
 - The window draws ClearType text as WebView2 does, and converts colors to the display's profile.
   `GPUI_DISABLE_COLOR_PROFILES=1` turns the second off.
 
 ## The controls
 
-Each control of `src/ui` names the 1.x component or class it is, and stands on GPUI Kit's unstyled
-one for the keyboard, the focus and what assistive technology reads. `Held` keeps what the pointer
-and the keyboard do to it, `ringed` shows the focus after a key and brings what takes it out of sight
-into view, `scaled` gives while it is pressed, `faded` fades it as one picture, and `hint` says the
-name of an icon alone. Boxes that scroll are `scroll_box`, `scroll_list` or `text_area`: Edge's
-scrollbar, a wheel that glides as Chromium's, and Chromium's scrolling by the middle button
-(`ui/scroll/pan.rs`), but over what stops that button's press, as a link does. A `long_column` in one
-makes only the rows in view.
-One that is there to be read, as a result or a diff, is a `stop` of the keyboard's, whose keys scroll it.
-The other button of the mouse opens the menu a browser gives a field, a picture, a link and chosen text.
-What a user writes in a language of theirs is checked as they write (`spelled`, `ui/spelling`), by the
-dictionaries of Windows.
-
-`flow` is text of more than one size on its lines, with commands and names to press in it.
-`live_mark` draws an icon whose parts move as a CSS animation's keyframes have them, by the window
-alone. `report` is the large window that tells a lot, over the app. Text that is no control's name is
-told to nobody: `spoken` gives it to assistive technology, `spoken_state` has it read out as it comes,
-as what loads or failed is, and the tests read them with `reads`.
+`src/ui` is what the kit's elements stand on. `ringed` shows the focus after a key and brings what takes
+it out of sight into view. Boxes that scroll have a wheel that glides as Chromium's and its scrolling by the
+middle button (`ui/scroll/pan.rs`), but over what stops that button's press, as a link does; `rows` makes
+only those in view. One that is there to be read, as a result or a diff, is a `stop` of the keyboard's, whose
+keys scroll it. The other button of the mouse opens the menu a browser gives a field, a picture, a link and
+chosen text. What a user writes in a language of theirs is checked as they write (`spelled`,
+`ui/spelling`), by the dictionaries of Windows. Text that is no control's name is told to nobody: `spoken`
+gives it to assistive technology, `spoken_state` has it read out as it comes, as what loads or failed is, and
+the tests read them with `reads`.
 
 ## Text
 
-`text::markdown(id, source)` is 1.x's `.prose`, with `comment`, `reasoning`, `artifacts` and `inert`
-for the places that show it another way; `text::segments` hands a column an answer block by block,
+`text::markdown(id, source)` is 1.x's `.prose`, with `reasoning`, `card` and `panel` for the places that
+show it another way; `text::segments` hands a column an answer block by block,
 so that a long one costs what is in sight. Markdown is read as marked reads it and code colored as
 highlight.js colors it: both are ports, which `src/lib/native-text.test.ts` records the answers of
 1.x's own for. Lines are broken and placed in Chromium's units by `src/text` itself.
 
-`selectable(id, text)` is plain text to choose from, and `text::source` code by itself. Whatever
+`selectable(id, text)` is plain text to choose from. Whatever
 draws text of its own tells it to `text::choice`, and shapes it in the runs of `text::lettered`,
 which takes arrows, signs and other scripts from the fonts a browser takes them from. In tests it
 notes what it draws (`Window::note_drawn_text`), or a text that is blank or out of date passes them. A
@@ -120,7 +113,6 @@ clips a page and menus lie over it; under a dialog and out of sight its last pic
 cd native
 cargo fmt --check && cargo clippy --all-targets --features pictures,checks -- -D warnings
 cargo test --lib
-node pictures/compare.mjs [scene …] [--all]       # every control beside 1.x's
 REAL_CHATS=<copy of the app's data> cargo test --lib every_chat_opens -- --ignored --nocapture
 cd ..
 # The core's own tests, built as the window has it: GPUI's crates change how JSON is written.
@@ -128,7 +120,7 @@ cargo test --manifest-path src-tauri/Cargo.toml -p agent-studio-core --features 
 REAL_CHATS=<copy of the app's data> node scripts/native-speed.mjs [part …]   # frames, thread, memory
 node scripts/native-speed.mjs --pages <workspace, or an app's data> [part …] # the pages, and swaps
 REAL_CHATS=<copy of the app's data> node scripts/native-start.mjs            # the app's start
-node scripts/native-web-smoke.mjs [check …]       # frame colors pages chat files photo pace
+node scripts/native-web-smoke.mjs [check …]       # frame whole colors pages made chat files photo pace
 node scripts/native-window-smoke.mjs              # the app: chats, tray, second launch, Ctrl+R
 node scripts/native-composer-smoke.mjs            # writing with real keys, kept through the app's end
 node scripts/native-drafts-smoke.mjs              # drafts shared with 1.x's page over the relay (npm run build first)
@@ -139,39 +131,16 @@ node scripts/native-macos-check.mjs clippy -- -D warnings   # what only a Mac bu
 npx vitest run src/lib/native-*.test.ts            # what 1.x answers, which the tests here compare
 ```
 
-**Pictures.** `pictures/scenes.json` lists the scenes, their shots and the steps before each. The
-page side (`pictures/page/scenes/*.svelte`) mounts 1.x's own components and classes in Edge; the
-native side (`pictures/native/scenes/*.rs`) lays the same out with the controls, headless, or in a
-real window on a desktop nobody sees where a scene has web pages (`"inWindow": true`). A scene of
-the whole window opens 1.x's page as its users have it, built once for its sources.
-`compare.mjs` fails on a part that lies elsewhere, on one that looks too different, and on a color
-only one side has, and writes `artifacts/native-pictures/index.html` with both sides and their
-difference. With `"whole": true` it compares all of the picture too, by squares of 16 pixels, and
-says where one differs: that is how something missing shows that no part names. There it also tells
-what is too small for a square's mean, such as an arrow or a dash only one side has, and where letters
-have colored edges, as ClearType's, on one side and gray ones on the other. Both draw ClearType, at 150%
-unless a scene has a `"scale"` of its own. A new control comes with a scene, and a
-screen of part 2 with its own. What is meant to look otherwise than in 1.x a scene tells in
-`"differs"`, each with its `"why"` and the area it is `"at"`, the `"names"` of it or those of what has
-other `"tones"`, or that its `"letters"` have other edges or its smallest `"bits"` lie elsewhere, and
-the check then tells it apart from what is out of place. A page that seems out of place is pictured once more, since a busy browser draws one a
-pixel off now and then. `--built` draws with the native side as it was built last, so that its sources
-can be edited meanwhile.
-
-A step does what a user does (`click`, `hover`, `press`, `menu`, `wheel` by notches, `key`, `type`,
-`away`), has the app tell the window something (`tell` an event, `says` what a running reply
-reports), or, last, `wait`s so many milliseconds to hold a moment of what moves. In any other shot what moves
-for good, such as a spinner, stands still on both sides. `"waits"` names what 1.x's page shows once
-it has read what it opens with. In a workspace, `images` names samples of `pictures/shown.mjs` by the
-hashes of a message's images, `$sample:<file>` stands for what a file of `pictures/samples` says, and
-`$version` for the version both sides are built as. The largest workspaces, and the scenes over them, are
-written by a script beside them, which leaves what was added to its scenes by hand. `"alone": true` is
-for what 1.x left to its browser, as finding words: only the native side is drawn, to be looked at.
+**Pictures.** `pictures/mock` pictures the window over the design's sample world
+(`pictures/workspaces/world.json`) beside the design's own page in Edge, at the same places and in every look:
+docs/REVAMP.md, The proof of a part. The `pictures` example draws it, headless, and fails a shot whose marks,
+drawn alone, leave other pixels than the whole window drawn again. Look at both pictures at full size: a new
+control or state comes with a place there.
 
 **Read aloud.** `src/shell_tests/keyboard.rs` goes through the whole window with Tab, and fails on a
 control that says neither what it is nor what it is called, or takes the keyboard where nobody sees it.
 `ALOUD=<folder> cargo test --lib every_window_read_aloud -- --ignored` writes down what assistive
-technology reads, and the way of the keyboard, in every state the pictures of whole windows open. It
+technology reads, and the way of the keyboard, in every state it opens. It
 fails on a control that neither takes a press nor says that it cannot be used. `testing::silent` names
 the texts a window draws that are told nowhere: hold an area to having none in each of its states, as
 `viewers/tests/aloud.rs` and `panel/tests` do.
@@ -179,12 +148,10 @@ the texts a window draws that are told nowhere: hold an area to having none in e
 **Speed.** What a frame costs is held by checks that count and need no quiet computer.
 `src/drawn_tests.rs` names the parts of the window each action draws anew: one more fails it. In every
 test, each `settle` compares the window as it stands, kept parts and all, with the same window drawn
-whole, its words too, so a part that missed what it shows fails where it is used. `compare.mjs` fails a shot whose
-marks, drawn alone, leave other pixels than the whole window drawn again. `src/shell_tests/swaps.rs`
+whole, its words too, so a part that missed what it shows fails where it is used. `src/shell_tests/swaps.rs`
 notes every frame from one place to the next: the first that shows a place is what it comes to, and is
-drawn at most twice. A page that scrolls is made of parts that slide (`ui::sliding`), moved as they
-were drawn; picture all scenes of a page after dividing it, since margins no longer collapse across
-the edges of a part. `every_chat_opens` opens
+drawn at most twice. A page that scrolls is made of parts that slide (`kit::slides`), moved as they
+were drawn; picture a page after dividing it, since margins no longer collapse across the edges of a part. `every_chat_opens` opens
 every chat of a copy of an app's data and holds the slowest to a budget.
 Milliseconds come from `scripts/native-speed.mjs` (the shell in a real window over real chats, a
 part for each action, `--pages` for the pages over a fleet, `--profile` for where the thread was,
@@ -194,7 +161,9 @@ part for each action, `--pages` for the pages over a fleet, `--profile` for wher
 [PERFORMANCE.md](../docs/PERFORMANCE.md), The native window. Reserve the computer for them.
 
 **Real windows.** `scripts/native-web-smoke.mjs` runs `pictures/window` with what a user does sent
-as the system sends it. `files` ends with a chat of videos (`plays.rs`): from the press to the first
+as the system sends it. `whole` is the app's window over the sample world: what moves and sizes it, its own
+buttons and the snap layouts, an input method, menus, a page beneath what opens, and displays at 100% and
+200%. `files` ends with a chat of videos (`plays.rs`): from the press to the first
 new picture the window shows it allows 250 ms, on the play button, on the picture and on one just
 scrolled back to, it wants a press to count that came before the video did, and nothing turning over
 one that is there. `photo` tells how long a photo of 24 megapixels takes to show, and holds the

@@ -4,13 +4,17 @@
 use crate::{
     plays,
     scenes::web::{Chat, VISUAL, VISUALS, shown},
+    whole,
     window::Stage,
 };
 use agent_studio_native::look::{self, HasLook, Mode};
 use anyhow::{Result, ensure};
 use gpui_kit::{App, AsyncApp, Window, point, px};
 use std::{cell::RefCell, rc::Rc, time::Instant};
-use windows_sys::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC, VREFRESH};
+use windows_sys::Win32::{
+    Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC, VREFRESH},
+    UI::Input::KeyboardAndMouse::VK_ESCAPE,
+};
 
 /// The room of a window that fills a 4K display at 150%.
 const WINDOW: [f32; 2] = [2500., 1340.];
@@ -67,17 +71,18 @@ pub async fn frames_keep_pace(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp
         stage.rest(1000, cx).await;
     }
     stage.close(cx).await;
-    // A dialog blurs all that lies beneath it, anew with each frame.
-    let stage = Stage::open("overlays", WINDOW, scale, cx).await?;
+    // The app's window over the sample world: all of it drawn anew, then under a dialog, and every color
+    // of it as one theme takes another's place.
+    let stage = whole::open(WINDOW, scale, cx).await?;
+    stage.rest(2000, cx).await;
     let took = frames(&stage, cx, |_, window, _| window.refresh()).await?;
     judge("a window drawn whole", LATE, took);
-    stage.click("open", cx).await?;
+    stage.click("search", cx).await?;
     stage.rest(600, cx).await;
     let took = frames(&stage, cx, |_, window, _| window.refresh()).await?;
     judge("a window drawn whole under a dialog", LATE, took);
-    stage.close(cx).await;
-    // Every color of every control moves while one theme takes another's place.
-    let stage = Stage::open("cards", WINDOW, scale, cx).await?;
+    stage.key(VK_ESCAPE, &[], cx).await;
+    stage.rest(600, cx).await;
     let turn = |at: usize, _: &mut Window, cx: &mut App| {
         if at.is_multiple_of(60) {
             let other = match cx.look().mode {

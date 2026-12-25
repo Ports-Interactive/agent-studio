@@ -66,28 +66,6 @@ pub fn ahead(chat: &str, draft: Content, message: Returning, cx: &App) -> Conten
     returned(draft, message, connection, scope.into())
 }
 
-/// Puts what `chat`'s composer held back, for a rewind that could not be saved.
-pub struct Undo {
-    chat: SharedString,
-    /// What it held as this was made, and what it was left with.
-    before: Content,
-    after: Content,
-    placed: Option<Placed>,
-}
-
-impl Undo {
-    pub fn undo(self, cx: &mut App) {
-        if is_as_left(&content(&self.chat, cx), &self.after) {
-            replace(&self.chat, self.before, cx);
-        }
-        let kept = kept(cx);
-        match self.placed {
-            Some(placed) => kept.insert(self.chat, placed),
-            None => kept.remove(&self.chat),
-        };
-    }
-}
-
 /// Puts the user's message `message`, which a rewind took out of `chat` with the reply it got, back
 /// into the chat's composer: ahead of its draft, in place of one an earlier rewind returned there
 /// that is still as it was. `last` is the rewind the chat had until then, and `rewind` this one,
@@ -99,48 +77,32 @@ pub fn give_back(
     message: &Message,
     reply: Option<&Message>,
     cx: &mut App,
-) -> Undo {
+) {
     let draft = content(chat, cx);
     let earlier = kept(cx).get(chat).cloned();
     let base = match &earlier {
         Some(earlier) if Some(&earlier.rewind) == last && is_as_left(&draft, &earlier.after) => {
             earlier.before.clone()
         }
-        _ => draft.clone(),
+        _ => draft,
     };
     let after = ahead(chat, base.clone(), Returning::sent(message, reply), cx);
     replace(chat, after.clone(), cx);
     let placed = Placed {
         rewind: rewind.clone(),
         before: base,
-        after: after.clone(),
+        after,
     };
     kept(cx).insert(chat.clone(), placed);
-    Undo {
-        chat: chat.clone(),
-        before: draft,
-        after,
-        placed: earlier,
-    }
 }
 
 /// Undo rewind takes the message it returned back out of the composer of `chat`, while it is as the
 /// rewind `rewind` left it.
-pub fn take_back(chat: &SharedString, rewind: &SharedString, cx: &mut App) -> Undo {
+pub fn take_back(chat: &SharedString, rewind: &SharedString, cx: &mut App) {
     let placed = kept(cx).remove(chat);
-    let draft = content(chat, cx);
-    let own = placed
-        .as_ref()
-        .filter(|placed| placed.rewind == *rewind && is_as_left(&draft, &placed.after));
-    let after = own.map_or_else(|| draft.clone(), |placed| placed.before.clone());
-    if own.is_some() {
-        replace(chat, after.clone(), cx);
-    }
-    Undo {
-        chat: chat.clone(),
-        before: draft,
-        after,
-        placed,
+    let own = placed.filter(|placed| placed.rewind == *rewind);
+    if let Some(own) = own.filter(|own| is_as_left(&content(chat, cx), &own.after)) {
+        replace(chat, own.before, cx);
     }
 }
 

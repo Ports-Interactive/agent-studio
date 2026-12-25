@@ -21,9 +21,9 @@ use crate::{
     workflows,
 };
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalImages,
-    ExternalPaths, ExternalText, Global, IntoElement, Keystroke, Render, ScrollHandle,
-    SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, prelude::*, px,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalImages, ExternalPaths,
+    ExternalText, Global, IntoElement, Keystroke, Render, ScrollHandle, SharedString,
+    StyleRefinement, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 
 /// How the chat lies beside a workflow's graph, whose page gives it its place.
@@ -136,11 +136,6 @@ impl ChatPage {
         Some(self.messages.as_ref()?.read(cx).chat())
     }
 
-    pub(super) fn follows_end(&self, cx: &App) -> bool {
-        let messages = self.messages.as_ref();
-        messages.is_none_or(|messages| messages.read(cx).is_at_its_end())
-    }
-
     /// Goes to the end of `chat` and follows it, where that shows.
     pub(super) fn show_end(&self, chat: &str, cx: &mut App) {
         let messages = self.messages.as_ref();
@@ -188,7 +183,9 @@ impl ChatPage {
         let title = run.as_ref().map(|run| run.title.clone());
         let line = el("div.strip").role("note");
         if let Some((name, go)) = self.card().and_then(|card| card.home.clone()) {
-            let back = el("button.quiet").key("workflow-home").child(icon("arrow-left", 14.));
+            let back = el("button.quiet")
+                .key("workflow-home")
+                .child(icon("arrow-left", 14.));
             let back = back.child(name).press(move |_, window, cx| go(window, cx));
             let of = title.map_or(String::new(), |title| title.to_string());
             return line.child(back).child(el("span").child(of));
@@ -197,7 +194,9 @@ impl ChatPage {
             true => "target",
             false => "workflow",
         };
-        let words = title.map_or("Part of a workflow".into(), |title| format!("Part of {title}"));
+        let words = title.map_or("Part of a workflow".into(), |title| {
+            format!("Part of {title}")
+        });
         line.child(icon(mark, 15.)).child(el("span").child(words))
     }
 
@@ -268,12 +267,7 @@ impl ChatPage {
 
     /// What is under the messages: what is over the message box, that box, and what is left of its
     /// account.
-    fn below(
-        &mut self,
-        chat: &Entity<Chat>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> El {
+    fn below(&mut self, chat: &Entity<Chat>, window: &mut Window, cx: &mut Context<Self>) -> El {
         let column = el("div.col");
         if workflows::read_only(&chat.read(cx).id, cx) {
             let chat = chat.read(cx);
@@ -320,12 +314,18 @@ impl Render for ChatPage {
             return match self.card {
                 Some(_) => {
                     let wide = frame::page_wide(window, cx);
-                    view.child(start::begin(&self.composer, wide, &self.welcome, window, cx))
+                    view.child(start::begin(
+                        &self.composer,
+                        wide,
+                        &self.welcome,
+                        window,
+                        cx,
+                    ))
                 }
                 None => start::start(&self.composer, &self.welcome, window, cx),
             };
         };
-        let head = Some(&chat).filter(|_| self.card.is_none()).and_then(|chat| {
+        let head = self.card.is_none().then_some(&chat).and_then(|chat| {
             let id = chat.read(cx).id.clone();
             let row = cx.model().workspace.read(cx).row(&id)?.clone();
             let naming = head::naming(&mut self.naming, &row, window, cx);
@@ -336,7 +336,8 @@ impl Render for ChatPage {
             Some(messages) => {
                 let filling = StyleRefinement::default().size_full();
                 let own = el("div.chat.pages").key("messages/box");
-                customize::part(own, "messages", 0, true).put(messages.clone().cached_while(filling, standing(cx)))
+                customize::part(own, "messages", 0, true)
+                    .put(messages.clone().cached_while(filling, standing(cx)))
             }
             // It is being read.
             None => el("div.chat").key("messages/box"),

@@ -2,7 +2,7 @@
 //! `differential_tests` has more of them, made at random, beside 1.x's own code.
 use super::{
     kinds::Kind,
-    reading::{report, waited},
+    reading::report,
     report::Report,
     words::{makeup, share},
 };
@@ -386,22 +386,6 @@ fn measurements_tell_what_ran_beside_them() {
         super::words::measurements(&report.measurements[..1]),
         "1 measurement, all clean"
     );
-}
-
-#[test]
-fn the_panel_under_a_reply_needs_none_of_its_calls() {
-    let spent = json!({ "commands": 55_000, "thinking": 45_000 });
-    let message = reply(
-        spending(100_000, spent),
-        vec![call("a", ran("npm test", 55_000))],
-    );
-    let message: Message = serde_json::from_value(message).unwrap();
-    let (short, whole) = (
-        waited(&message),
-        report(std::slice::from_ref(&message), None),
-    );
-    assert_eq!(short.parts, whole.parts);
-    assert!(short.ran.is_empty() && !whole.ran.is_empty());
 }
 
 #[test]

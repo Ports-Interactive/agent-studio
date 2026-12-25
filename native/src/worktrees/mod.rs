@@ -20,8 +20,7 @@ pub use repository::{Held, moved_mentions};
 pub use starts::{Prepared, Preparing};
 pub use tool::{apart, branches, choose_apart, has_branches, look_again, starts};
 
-use crate::look::HasLook;
-use gpui_kit::{App, Hsla, IntoElement, SharedString, Styled, Task, svg};
+use gpui_kit::{App, SharedString, Task};
 use starts::Starts;
 
 /// Prepares where the chat the window shows starts, as its composer shows, before the first message
@@ -80,14 +79,4 @@ pub fn deleting(chat: &SharedString, seen: Option<Held>, cx: &mut App) {
 pub fn stays(chat: &SharedString, cx: &mut App) {
     let starts = Starts::of(cx);
     starts.update(cx, |starts, _| starts.leaving.stays(chat));
-}
-
-/// GitIcon.svelte: the Git logo drawn like the Lucide icons beside it, `size` at the usual size of
-/// the interface's text.
-pub fn git_icon(size: f32, color: Hsla, cx: &App) -> impl IntoElement + use<> {
-    svg()
-        .path("marks/git.svg")
-        .flex_none()
-        .size(cx.look().control_px(size))
-        .text_color(color)
 }

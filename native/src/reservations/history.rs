@@ -218,22 +218,12 @@ fn or_none<'de, D: serde::Deserializer<'de>>(from: D) -> Result<HeldUp, D::Error
 }
 
 impl Record {
-    /// Ids start again with the app, so a record is known by when it was asked for too.
-    pub fn key(&self) -> SharedString {
-        format!("{}:{}", self.asked_at, self.id).into()
-    }
-
     /// How long it waited for its window: until it opened, or until it ended unopened.
     pub fn waited(&self) -> Millis {
         self.waited_ms.unwrap_or_else(|| match self.opened_at {
             None => (self.ended_at - self.asked_at).max(0),
             Some(_) => 0,
         })
-    }
-
-    /// Its wait and its measurement together.
-    pub fn spent(&self) -> Millis {
-        self.waited() + self.window_ms.unwrap_or(0)
     }
 
     pub fn ended_by(&self) -> &'static str {
@@ -439,7 +429,6 @@ pub(super) mod tests {
         );
         assert_eq!((&old.held, old.machine()), (&HeldUp::default(), None));
         assert!(history.turns.is_empty());
-        assert_eq!(old.key(), "20000:pc-2");
     }
 
     #[test]

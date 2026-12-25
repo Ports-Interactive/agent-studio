@@ -91,56 +91,8 @@ impl Choice {
         self
     }
 
-    pub fn attention(mut self) -> Self {
-        self.attention = true;
-        self
-    }
-
-    pub fn icon(mut self, icon: Icon) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-
     pub fn mark(mut self, mark: impl Into<SharedString>, color: Hsla) -> Self {
         self.mark = Some((mark.into(), color));
-        self
-    }
-
-    /// As `mark`, on a color of its own, an account's.
-    pub fn account(self, mark: impl Into<SharedString>, color: Hsla) -> Self {
-        Self {
-            filled: true,
-            ..self.mark(mark, color)
-        }
-    }
-
-    pub fn sign(mut self, sign: impl Fn(&App) -> AnyElement + 'static) -> Self {
-        self.sign = Some(Rc::new(sign));
-        self
-    }
-
-    pub fn model(mut self, mark: ModelMark) -> Self {
-        self.model = Some(mark);
-        self
-    }
-
-    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
-        self
-    }
-
-    pub fn font(mut self, font: impl Into<SharedString>) -> Self {
-        self.font = Some(font.into());
-        self
-    }
-
-    pub fn apart(mut self) -> Self {
-        self.apart = true;
-        self
-    }
-
-    pub fn group(mut self, group: impl Into<SharedString>) -> Self {
-        self.group = Some(group.into());
         self
     }
 }
@@ -229,136 +181,9 @@ impl Picker {
         self
     }
 
-    /// Stands on the trigger in an icon's place, such as the mark of the account chosen.
-    pub fn mark(mut self, mark: impl IntoElement) -> Self {
-        self.mark = Some(mark.into_any_element());
-        self
-    }
-
-    /// What the trigger says once the pointer rests on it: its label unless told.
-    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.hint = Some(hint.into());
-        self
-    }
-
-    /// How wide the trigger gets at most, for one whose names are longer than most.
-    pub fn at_most(mut self, width: Pixels) -> Self {
-        self.widest = Some(width);
-        self
-    }
-
-    /// Shown while nothing is chosen; without it the first option stands in.
-    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
-        self.placeholder = Some(placeholder.into());
-        self
-    }
-
-    pub fn heading(mut self, heading: impl Into<SharedString>) -> Self {
-        self.heading = Some(heading.into());
-        self
-    }
-
-    pub fn empty(mut self, message: impl Into<SharedString>) -> Self {
-        self.empty = message.into();
-        self
-    }
-
-    /// The list's width when that is wider than the trigger, within the window.
-    pub fn width(mut self, width: Pixels) -> Self {
-        self.width = Some(width);
-        self
-    }
-
-    /// As `width`, worked out only while the list is open.
-    pub fn width_as_opened(mut self, width: impl Fn(&mut App) -> Option<Pixels> + 'static) -> Self {
-        self.opened_width = Some(Rc::new(width));
-        self
-    }
-
-    /// The list ends where the trigger ends, for one at the end of its row.
-    pub fn from_end(mut self, from_end: bool) -> Self {
-        self.from_end = from_end;
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    /// As wide as its form, with a field's box.
-    pub fn field(mut self) -> Self {
-        self.field = true;
-        self
-    }
-
-    /// Opens a slider over the options, in their order, instead of a list. Each step is a choice,
-    /// and it stays open until it is closed.
-    pub fn slider(mut self) -> Self {
-        self.slider = true;
-        self
-    }
-
-    /// Puts a field over the list that filters it by name.
-    pub fn searchable(mut self) -> Self {
-        self.searchable = true;
-        self
-    }
-
-    /// The choice that what the field holds stands for, when no option has that name.
-    pub fn typed(mut self, typed: impl Fn(&str) -> Option<Choice> + 'static) -> Self {
-        self.typed = Some(Rc::new(typed));
-        self
-    }
-
-    /// The trigger shows its icon alone, in a square.
-    pub fn icon_only(mut self) -> Self {
-        self.icon_only = true;
-        self
-    }
-
     /// The trigger is as small and as quiet as the buttons of a card's bar it stands among.
     pub fn small(mut self) -> Self {
         self.small = true;
-        self
-    }
-
-    /// The trigger wears the accent, as a toggle that is on does.
-    pub fn accent(mut self, accent: bool) -> Self {
-        self.accent = accent;
-        self
-    }
-
-    /// Controls below the list, such as a checkbox that goes with the choice.
-    pub fn footer(mut self, footer: impl IntoElement) -> Self {
-        self.footer = Some(footer.into_any_element());
-        self
-    }
-
-    /// More about each option at its side, by its id, and how wide that is: below its name where the
-    /// list has no room for both.
-    pub fn aside(
-        mut self,
-        aside: impl Fn(&SharedString, &mut Window, &mut App) -> Option<(AnyElement, Pixels)> + 'static,
-    ) -> Self {
-        self.aside = Some(Rc::new(aside));
-        self
-    }
-
-    /// Opens once `asked` holds true, which it then no longer does: how another control opens it.
-    pub fn opens_as_asked(mut self, asked: &Rc<Cell<bool>>) -> Self {
-        self.asked = Some(asked.clone());
-        self
-    }
-
-    pub fn on_open(mut self, on_open: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_open = Some(Rc::new(on_open));
-        self
-    }
-
-    /// Hears whether it is open each time that changes, however it came to.
-    pub fn on_toggle(mut self, on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_toggle = Some(Rc::new(on_toggle));
         self
     }
 
@@ -858,7 +683,7 @@ impl RenderOnce for Picker {
             popover(part(&held.id, "popover"), least, move |room, window, cx| {
                 list.draw(room, window, cx)
             })
-            .from_end(self.from_end)
+            .at_end(self.from_end)
         });
         div()
             .relative()
@@ -1265,13 +1090,6 @@ mod tests {
         assert_eq!(
             names(&listed(&options, "geist mono", Some(&typed))),
             ["Geist Mono"]
-        );
-        // Those in groups stay in them.
-        let group = |(at, choice): (usize, Choice)| choice.group(if at < 2 { "A" } else { "B" });
-        let grouped: Vec<Choice> = options.into_iter().enumerate().map(group).collect();
-        assert_eq!(
-            names(&listed(&grouped, "code", None)),
-            ["Fira Code", "Cascadia Code", "Code New Roman"]
         );
     }
 

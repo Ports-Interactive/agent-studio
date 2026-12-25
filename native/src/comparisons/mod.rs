@@ -86,18 +86,13 @@ pub fn on_screen_with(chat: &SharedString, cx: &App) -> Vec<SharedString> {
     runs.unwrap_or_else(|| vec![chat.clone()])
 }
 
-/// Whether the run `chat` stands beside the others of its comparison now, rather than alone.
-pub fn stands_beside(chat: &SharedString, cx: &App) -> bool {
-    let shown = cx.model().nav.read(cx).chat();
-    let runs = shown.map(|shown| on_screen_with(shown, cx));
-    runs.is_some_and(|runs| runs.len() > 1 && runs.contains(chat))
-}
-
 /// What can be done with the comparison of the chat `chat` as a whole, for its head.
 pub fn acts(chat: &str, cx: &App) -> Vec<El> {
     let settings = cx.model().workspace.read(cx).settings();
     let comparison = list::of(&settings.comparisons, chat);
-    comparison.map(|comparison| Grid::acts(comparison, cx)).unwrap_or_default()
+    comparison
+        .map(|comparison| Grid::acts(comparison, cx))
+        .unwrap_or_default()
 }
 
 /// The runs over the message's text while a new chat compares.
@@ -137,11 +132,6 @@ pub fn notice(cx: &App) -> Option<(SharedString, bool)> {
 /// Turns comparing on or off for the new chat being written.
 pub fn toggle(cx: &mut App) {
     Comparing::toggle(cx);
-}
-
-/// Sends the task of a comparison.
-pub fn send(text: SharedString, cx: &mut App) {
-    send_with(text, Vec::new(), cx).detach();
 }
 
 /// Sends the task of a comparison with its images, which the image store holds. Answers whether its

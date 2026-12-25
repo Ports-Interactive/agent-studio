@@ -46,11 +46,10 @@ pub use lights::{
 };
 pub use lines::Standing;
 pub use menus::of_chat as chat_menu;
-pub use rows::{Used, used};
-pub use shutdown::shutdown;
 pub use opening::begin;
 pub use peek::peeks;
-pub use snoozes::Standing as Snoozed;
+pub use rows::used;
+pub use shutdown::shutdown;
 pub use watch::look_again;
 
 use crate::{
@@ -176,8 +175,10 @@ impl Sidebar {
         let shown = lists(cx);
         cx.observe(&shown, |_, _, cx| cx.notify()).detach();
         cx.observe(&model.nav, |_, _, cx| cx.notify()).detach();
-        cx.observe(&model.workspace, |_, _, cx| cx.notify()).detach();
-        cx.observe(&model.reservations, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model.workspace, |_, _, cx| cx.notify())
+            .detach();
+        cx.observe(&model.reservations, |_, _, cx| cx.notify())
+            .detach();
         let watched = watch::watch(cx);
         cx.observe(&watched, |_, _, cx| cx.notify()).detach();
         cx.observe_window_activation(window, |_, _, cx| {
@@ -225,7 +226,7 @@ impl Sidebar {
                 ib("rotate-ccw-clock", "History")
                     .key("rail/history")
                     .occlude()
-                    .press(|press, window, cx| menus::past(press, window, cx)),
+                    .press(menus::past),
             )
             .child(
                 ib("settings", "Settings")
@@ -263,7 +264,10 @@ impl Render for Sidebar {
             "sidebar/foot",
             "sidebar/foot",
             inner,
-            (own.foot.clone(), cx.model().nav.read(cx).place() == &crate::model::Place::Usage),
+            (
+                own.foot.clone(),
+                cx.model().nav.read(cx).place() == &crate::model::Place::Usage,
+            ),
             |window, cx| foot::foot(window, cx).into_any_element(),
             window,
             cx,

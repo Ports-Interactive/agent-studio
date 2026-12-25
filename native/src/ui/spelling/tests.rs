@@ -1,11 +1,12 @@
 use super::*;
 use crate::{
+    kit::typed_area,
     testing::{keys, place, reads, settle, stage},
-    ui::text_area,
+    ui::measured,
 };
 use gpui_kit::{
-    AppContext as _, IntoElement as _, Modifiers, MouseButton, TestAppContext, VisualTestContext,
-    base::input::TextareaState, point, px,
+    AppContext as _, IntoElement as _, Modifiers, MouseButton, ParentElement as _, Styled as _,
+    TestAppContext, VisualTestContext, base::input::TextareaState, div, point, px,
 };
 
 /// The words in `text`.
@@ -107,9 +108,8 @@ fn checked_by<'a>(
         let mut kept = kept.borrow_mut();
         let state = kept
             .get_or_insert_with(|| cx.new(|cx| TextareaState::new(window, cx).default_value(text)));
-        text_area("notes", "Notes", state)
-            .spelled()
-            .into_any_element()
+        let area = typed_area(state, "Notes").rows(4).spelled();
+        measured("notes", div().p(px(16.)).child(area)).into_any_element()
     });
     settle(cx);
     let state = state.borrow().clone().unwrap();

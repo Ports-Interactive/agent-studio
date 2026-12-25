@@ -166,19 +166,6 @@ impl Grammar {
             .get_or_init(|| self.compiled(&format!("^(?m:{})", own.source), false))
             .as_ref()
     }
-
-    /// Makes every expression ready.
-    pub fn prepare(&self) {
-        for mode in &self.modes {
-            let ends = [mode.begin, mode.terminator, mode.illegal, mode.words];
-            for number in ends.into_iter().flatten() {
-                self.expression(number);
-            }
-            if let Some(end) = mode.end {
-                self.expression_at_start(end);
-            }
-        }
-    }
 }
 
 /// A grammar as it is recorded, read once some code is in its language.
@@ -243,7 +230,13 @@ mod tests {
         assert!(GRAMMARS.len() >= 37);
         for name in GRAMMARS.keys() {
             let grammar = grammar(name).unwrap();
-            grammar.prepare();
+            for mode in &grammar.modes {
+                let ends = [mode.begin, mode.terminator, mode.illegal, mode.words];
+                for number in ends.into_iter().flatten() {
+                    grammar.expression(number);
+                }
+                mode.end.and_then(|end| grammar.expression_at_start(end));
+            }
             for own in &grammar.expressions {
                 let made = [&own.anywhere, &own.at_start];
                 let failed = |made: &&OnceLock<Option<Regex>>| matches!(made.get(), Some(None));

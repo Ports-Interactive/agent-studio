@@ -175,56 +175,6 @@ fn connected_and_own_tools_go_by_what_they_are() {
 }
 
 #[test]
-fn each_edited_file_has_the_icon_of_its_type() {
-    let cases = [
-        ("src/lib/theme.css", Mark::Style),
-        ("src/lib/styles.scss", Mark::Style),
-        ("src/app.html", Mark::Markup),
-        ("static/page.xml", Mark::Markup),
-        ("src/lib/components/FileChanges.svelte", Mark::Component),
-        ("web/App.tsx", Mark::Component),
-        ("src/lib/tool-presentation.ts", Mark::Code),
-        ("src-tauri/src/lib.rs", Mark::Code),
-        ("scripts/brand-icons.mjs", Mark::Code),
-        ("src/lib/file-changes.test.ts", Mark::Test),
-        ("tests/file-changes.spec.ts", Mark::Test),
-        ("runner_test.go", Mark::Test),
-        ("test_menu.py", Mark::Test),
-        ("package.json", Mark::Data),
-        ("package-lock.json", Mark::Lock),
-        ("pnpm-lock.yaml", Mark::Lock),
-        ("src-tauri/Cargo.lock", Mark::Lock),
-        ("src-tauri/Cargo.toml", Mark::Config),
-        (".github/workflows/release.yml", Mark::Config),
-        (".env.production", Mark::Config),
-        (".prettierrc", Mark::Config),
-        ("scripts/vps/install.sh", Mark::Shell),
-        ("scripts/start-windows.ps1", Mark::Shell),
-        ("relay/Dockerfile", Mark::Container),
-        ("compose.yaml", Mark::Container),
-        (".gitattributes", Mark::Git),
-        ("Makefile", Mark::Build),
-        ("docs/CAPABILITIES.md", Mark::File),
-        ("LICENSE", Mark::File),
-        ("notes.unknown", Mark::File),
-        ("static/favicon.svg", Mark::Image),
-        ("artifacts/file-changes.png", Mark::Image),
-        ("analysis.ipynb", Mark::Notebook),
-        ("db/schema.sql", Mark::Database),
-        ("data/report.csv", Mark::Spreadsheet),
-        ("static/fonts/Geist.woff2", Mark::Font),
-        ("release/installer.zip", Mark::Archive),
-        ("docs/demo.mp4", Mark::Media),
-        ("target/debug/studio.exe", Mark::Binary),
-        (r"C:\Projects\studio\src\lib\Theme.CSS", Mark::Style),
-        ("unlock.ts", Mark::Code),
-    ];
-    for (path, mark) in cases {
-        assert_eq!(file_mark(path), mark, "{path}");
-    }
-}
-
-#[test]
 fn a_file_is_colored_by_its_extension() {
     assert_eq!(file_language("src/lib/activity.ts"), Some("typescript"));
     assert_eq!(file_language("src-tauri/src/lib.rs"), Some("rust"));
@@ -266,19 +216,6 @@ fn every_mark_has_its_drawing() {
         Edit,
         NewFile,
         Notebook,
-        Component,
-        Markup,
-        Style,
-        Data,
-        Config,
-        Shell,
-        Database,
-        Spreadsheet,
-        Font,
-        Archive,
-        Lock,
-        Media,
-        Binary,
         FindFiles,
         Grep,
         Web,
@@ -303,7 +240,6 @@ fn every_mark_has_its_drawing() {
         Artifact,
         Compare,
         Hook,
-        Background,
         Rest,
         Tool,
     ];

@@ -51,7 +51,7 @@ pub use cli_updates::CliUpdates;
 pub use clis::Clis;
 pub use clock::Clock;
 pub use device::Device;
-pub use events::{Applied, Event, FileKind, file_kind};
+pub use events::{Event, FileKind, file_kind};
 pub use link::{Link, Pairing};
 pub use message::*;
 pub use nav::{Came, How, Nav, Place, Tab};

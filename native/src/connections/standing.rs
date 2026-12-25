@@ -42,29 +42,6 @@ impl Status {
             Self::NeedsAttention => "Needs attention on host",
         }
     }
-
-    /// Whether it asks for the user, as an account to sign in to does.
-    pub fn needs_attention(self) -> bool {
-        matches!(
-            self,
-            Self::SignInNeeded | Self::SignInNeededThere | Self::NeedsAttention
-        )
-    }
-
-    /// Why the account's usage cannot be read, or none while it can.
-    pub fn unread(self) -> Option<&'static str> {
-        Some(match self {
-            Self::Connected => return None,
-            Self::Offline => "Computer offline.",
-            Self::SignInNeeded | Self::Unsure => "Sign in to read usage.",
-            Self::Checking => "Checking…",
-            Self::NoCli => "Install the CLI to read usage.",
-            Self::CheckFailed => "Refresh to read usage.",
-            Self::SignInNeededThere | Self::NeedsAttention => {
-                "Connect the account on its computer to read usage."
-            }
-        })
-    }
 }
 
 /// The model, read for one frame.
@@ -440,42 +417,6 @@ impl<'a> Standing<'a> {
                 && connections.any(|own| self.fleet.is_on(&own.environment_id, view))
         };
         accounts.filter(there).collect()
-    }
-
-    /// The accounts connected on no computer of the user's (`unassignedAccounts`).
-    pub fn unassigned(&self) -> Vec<&'a Account> {
-        let accounts = self.fleet.accounts.iter();
-        let placed = |account: &&Account| {
-            let mut connections = self.fleet.connections_of(&account.id);
-            connections.any(|own| {
-                let place = self.fleet.environment(&own.environment_id);
-                place.is_some_and(|place| self.fleet.computer(&place.computer_id).is_some())
-            })
-        };
-        accounts.filter(|account| !placed(account)).collect()
-    }
-
-    /// What the last look says of the CLI of `provider` in `environment` (`inventoryLabel`).
-    pub fn installation(&self, environment: &str, provider: Provider) -> &'static str {
-        let inventory = self.clis.inventory(environment);
-        let entry = inventory.and_then(|inventory| inventory.entry(provider));
-        match inventory {
-            Some(known) if known.checking && entry.is_some() => "Updating…",
-            Some(known) if known.checking => "Checking installation…",
-            Some(known) if known.error.is_some() && entry.is_some() => "Last check",
-            Some(known) if known.error.is_some() => "Installation unknown",
-            _ => match entry.map(|entry| entry.path.is_some()) {
-                Some(true) => "Installed",
-                Some(false) => "Not installed",
-                None => "Installation unknown",
-            },
-        }
-    }
-
-    /// The name of the environment `id` (`locationName`).
-    pub fn place_name(&self, id: &str) -> SharedString {
-        let place = self.fleet.environment(id);
-        place.map_or("Unknown environment".into(), |place| place.name.clone())
     }
 
     /// The account's connections on the computer `view`, or all of them.

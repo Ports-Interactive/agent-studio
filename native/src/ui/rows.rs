@@ -73,14 +73,6 @@ impl Rows {
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.0.borrow().rows.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
     fn total(&self) -> Pixels {
         let kept = self.0.borrow();
         kept.rows
@@ -199,11 +191,17 @@ impl Element for Column {
             let mut kept = self.rows.0.borrow_mut();
             let view = kept.scroll.bounds().size.height;
             // Not before the box knows how high it is.
-            let goes = if view > px(0.) { kept.goes.take() } else { None };
+            let goes = if view > px(0.) {
+                kept.goes.take()
+            } else {
+                None
+            };
             let goes = goes.map(|to| {
                 let above = kept.rows[..to.min(kept.rows.len())].iter();
                 let above = above.fold(px(0.), |sum, row| sum + row.height);
-                (above - view * 0.3).max(px(0.)).min((bounds.size.height - view).max(px(0.)))
+                (above - view * 0.3)
+                    .max(px(0.))
+                    .min((bounds.size.height - view).max(px(0.)))
             });
             (kept.scroll.clone(), kept.rows.len(), goes)
         };
@@ -385,6 +383,6 @@ mod tests {
         assert_eq!(scroll.offset().y, px(-300.));
         list.list(["another".into()]);
         assert_eq!(scroll.offset().y, px(0.));
-        assert_eq!(list.len(), 1);
+        assert_eq!(list.0.borrow().rows.len(), 1);
     }
 }

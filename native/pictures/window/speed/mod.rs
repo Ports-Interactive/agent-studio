@@ -5,6 +5,7 @@
 //!
 //! The app behind it reads and saves the copy and does nothing else: a stand-in answers every other
 //! call, and plays the replies.
+mod flows;
 pub mod heap;
 mod pages;
 mod says;
@@ -74,6 +75,8 @@ const PARTS: &[&str] = &[
     "lists",
     "places",
     "customize",
+    "flow",
+    "flow-zoom",
     "menu",
     "panel",
     "select",
@@ -283,6 +286,8 @@ impl Real {
             "lists" => one(self.lists(part, cx).await?),
             "places" => one(self.places(part, cx).await?),
             "customize" => one(self.customizes(part, cx).await?),
+            "flow" => one(self.flow(part, cx).await?),
+            "flow-zoom" => one(self.flow_zoom(part, cx).await?),
             "text" => one(self.reply(part, words, cx).await?),
             "calls" => one(self.reply(part, calls, cx).await?),
             "sub-chats" => one(self.reply(part, sub_agents, cx).await?),

@@ -1,10 +1,10 @@
 //! The small map of a large graph at the canvas's lower right: all of its cards, and what of them shows.
 //! A press or a drag in it moves the graph.
-use super::{Canvas, View, lay::Spot};
+use super::{Canvas, Family, View, wires::ink};
 use crate::kit::{El, el};
 use gpui_kit::{
-    App, Bounds, Context, Entity, InteractiveElement as _, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Window,
+    App, Bounds, Context, Entity, InteractiveElement as _, IntoElement as _, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Styled as _, Window, fill, point, px, size,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -53,14 +53,36 @@ fn boxed(sign: &'static str, (x, y): (f64, f64), (wide, high): (f64, f64)) -> El
     ))
 }
 
-pub fn map(held: &Entity<Canvas>, canvas: &Canvas, _: &mut Context<Canvas>) -> El {
+pub fn map(
+    held: &Entity<Canvas>,
+    canvas: &Canvas,
+    window: &mut Window,
+    cx: &mut Context<Canvas>,
+) -> El {
     let lie = Lie::new(&canvas.all());
-    let cards = canvas.shows.graph.cards.iter().filter_map(|card| {
-        let spot: &Spot = canvas.laid.at.get(&card.id)?;
-        let at = lie.place((spot.left(), spot.y));
-        let size = ((spot.w * lie.scale).max(2.), (spot.h * lie.scale).max(2.));
-        Some(boxed("i.w-dot-card", at, size).class(card.family.class()))
-    });
+    let (graph, laid) = (canvas.shows.graph.clone(), canvas.laid.clone());
+    let inks = Family::ALL.map(|family| (family, ink(&["div.w-map", dot(family)], window, cx)));
+    // A graph moves with every frame, and may have hundreds of them: they are painted, and no elements.
+    let cards = gpui_kit::canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            for card in &graph.cards {
+                let Some(spot) = laid.at.get(&card.id) else {
+                    continue;
+                };
+                let (x, y) = lie.place((spot.left(), spot.y));
+                let (wide, high) = ((spot.w * lie.scale).max(2.), (spot.h * lie.scale).max(2.));
+                let own = Bounds::new(
+                    bounds.origin + point(px(x as f32), px(y as f32)),
+                    size(px(wide as f32), px(high as f32)),
+                );
+                let known = inks.iter().find(|(family, _)| *family == card.family);
+                let ink = known.map(|(_, ink)| *ink).unwrap_or_default();
+                window.paint_quad(fill(own, ink).corner_radii(px(2.)));
+            }
+        },
+    );
+    let cards = cards.absolute().size_full().into_any_element();
     let (wide, high) = canvas.size();
     let (from, to) = (
         canvas.shown.graph((0., 0.)),
@@ -112,8 +134,18 @@ pub fn map(held: &Entity<Canvas>, canvas: &Canvas, _: &mut Context<Canvas>) -> E
                 dragged(event.position, cx);
             }
         })
-        .children(cards)
+        .put(cards)
         .child(sight)
+}
+
+fn dot(family: Family) -> &'static str {
+    match family {
+        Family::Agents => "i.w-dot-card.f-agents",
+        Family::You => "i.w-dot-card.f-you",
+        Family::Order => "i.w-dot-card.f-order",
+        Family::Computer => "i.w-dot-card.f-computer",
+        Family::Start => "i.w-dot-card.f-start",
+    }
 }
 
 #[cfg(test)]

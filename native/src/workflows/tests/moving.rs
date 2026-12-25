@@ -142,3 +142,114 @@ fn a_graph_of_hundreds_moves_beside_the_settings_of_a_step(cx: &mut TestAppConte
     // All of its steps are in sight at once.
     assert!(most < MOST * 3, "{most:?}");
 }
+
+/// One far too wide to be read whole opens where it begins, at a size that reads. All of it shows once that
+/// is asked for, as boxes one can press, and its first step again with the next press.
+#[gpui_kit::test]
+fn a_wide_graph_opens_where_it_begins(cx: &mut TestAppContext) {
+    let wide = workspace(|workspace| {
+        let docs = &mut workspace["answers"]["workflow_store"]["docs"];
+        let docs = docs.as_array_mut().unwrap();
+        let known = docs
+            .iter()
+            .find(|doc| doc["title"] == "Every step" && doc["kind"] == "definition");
+        let mut wide = known.expect("it is there").clone();
+        let id = "00000000-0000-4000-8000-000000000301";
+        (wide["id"], wide["title"]) = (id.into(), "Wide".into());
+        let node = |id: String, kind: &str| {
+            json!({ "id": id, "key": id, "type": kind, "title": id, "config": {},
+                "position": { "x": 0, "y": 0 } })
+        };
+        let lanes = 30;
+        let mut nodes = vec![node("begin".into(), "start")];
+        nodes.extend((0..lanes).map(|at| node(format!("lane{at}"), "agent")));
+        let edges = (0..lanes).map(|at| {
+            json!({ "id": format!("e{at}"), "source": "begin", "sourcePort": "out", "target": format!("lane{at}") })
+        });
+        let edges: Vec<Value> = edges.collect();
+        let body = wide["body"].as_object_mut().unwrap();
+        body.remove("assistant");
+        body.insert("name".into(), "Wide".into());
+        body.insert("graph".into(), json!({ "nodes": nodes, "edges": edges }));
+        docs.push(wide);
+    });
+    let mut shown = open(wide, cx);
+    shown.go("Wide");
+    let graph = shown.place("The graph").unwrap();
+    let first = shown.place("card/begin").unwrap();
+    assert!(
+        (first.center().x - graph.center().x).abs() < px(2.),
+        "{first:?} in {graph:?}"
+    );
+    assert!(
+        (first.size.width - px(232. * 0.6)).abs() < px(1.),
+        "{first:?}"
+    );
+    assert!(shown.shows("60%"));
+    shown.click("graph/all");
+    for card in ["card/lane0", "card/lane29"] {
+        let at = shown.place(card).unwrap();
+        assert!(
+            graph.contains(&at.center()),
+            "{card} at {at:?} in {graph:?}"
+        );
+    }
+    shown.click("card/lane29");
+    assert!(shown.beside("Try it"), "its settings show");
+    shown.click("graph/all");
+    assert!(shown.shows("60%"));
+}
+
+/// Opens each workflow of a copy of an app's store, moves it and zooms it, and says how long that takes:
+/// `REAL_FLOWS=<copy of the app's data>/workflows cargo test --lib workflows_of_a_copy -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore = "opens the workflows of a copy of the user's, which REAL_FLOWS names"]
+fn workflows_of_a_copy_open_move_and_zoom(cx: &mut TestAppContext) {
+    let folder =
+        std::env::var("REAL_FLOWS").expect("REAL_FLOWS names a copy of an app's workflows");
+    let mut names = Vec::new();
+    let real = workspace(|workspace| {
+        let docs = &mut workspace["answers"]["workflow_store"]["docs"];
+        let docs = docs.as_array_mut().unwrap();
+        for file in std::fs::read_dir(folder).unwrap() {
+            let path = file.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.starts_with("doc-") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mut doc: Value = serde_json::from_str(&text).unwrap();
+            let steps = doc["body"]["graph"]["nodes"].as_array().map_or(0, Vec::len);
+            if steps > 2 {
+                doc["title"] = doc["body"]["name"].clone();
+                names.push((steps, doc["title"].as_str().unwrap().to_owned()));
+                docs.push(doc);
+            }
+        }
+    });
+    let mut shown = open(real, cx);
+    names.sort();
+    for (steps, name) in names {
+        let began = Instant::now();
+        shown.go(&name);
+        let opened = began.elapsed();
+        let moved = drags(&mut shown, "The graph");
+        let mut zoomed = Vec::new();
+        for button in [
+            "graph/larger",
+            "graph/smaller",
+            "graph/smaller",
+            "graph/larger",
+        ] {
+            let began = Instant::now();
+            shown.click(button);
+            zoomed.push(began.elapsed());
+        }
+        let began = Instant::now();
+        shown.click("graph/all");
+        let all = began.elapsed();
+        println!(
+            "{steps} steps: opens in {opened:?}, a frame of it moved {moved:?}, zoomed {zoomed:?}, all of it {all:?}"
+        );
+    }
+}

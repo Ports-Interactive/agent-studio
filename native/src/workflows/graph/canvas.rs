@@ -33,9 +33,18 @@ const STEP: f64 = 4.;
 const LEAP: f64 = 20.;
 /// How near a line the pointer has to be to press it.
 const NEAR: f64 = 8.;
-/// From how many cards on a map of the graph shows, and only those near the canvas are drawn.
+/// From how many cards on a map of the graph shows.
 const MAPPED: usize = 12;
-const MANY: usize = 80;
+/// From how many on they are measured once, at their full size, and only those near the canvas are drawn: a
+/// smaller graph has every card as high as it is at the size it is drawn, to the pixel.
+const MANY: usize = 24;
+/// How far beyond the canvas a card is drawn already, and what adds to the graph.
+const AROUND: Pixels = px(200.);
+const BESIDE: Pixels = px(24.);
+/// Drawn smaller than this, its cards are plain boxes, since nobody could read a word of them.
+const FAR: f64 = 0.28;
+/// The dots of the ground are never nearer to one another than this: of a small graph only some show.
+const DOTS: f64 = 11.;
 /// How large a graph is taken to be until its cards were measured.
 const FIRST: f64 = 0.74;
 /// How far below its card a step is added where nothing follows, and beside it past the way's name.
@@ -170,6 +179,8 @@ pub struct Canvas {
     laid_from: Option<LaidFrom>,
     counted: Option<(Rc<Cards>, Counted)>,
     pub(super) laid: Rc<Laid>,
+    /// How often it was laid out.
+    times: u64,
     routes: Rc<Vec<(SharedString, Went, Route)>>,
     ends: Rc<Vec<End>>,
     /// The canvas in the window, and whether that is another size than before.
@@ -215,6 +226,7 @@ impl Canvas {
             laid_from: None,
             counted: None,
             laid: Rc::default(),
+            times: 0,
             routes: Rc::default(),
             ends: Rc::default(),
             lies: Bounds::default(),
@@ -274,8 +286,10 @@ impl Canvas {
     /// The box around the graph with what stands beside it.
     pub(super) fn all(&self) -> super::lay::Around {
         let mut all = around(self.laid.at.values());
-        if !self.laid.back.is_empty() {
-            all.right += STUB;
+        let routes = self.routes.iter();
+        for (_, _, route) in routes.filter(|(id, ..)| self.laid.back.contains(id)) {
+            let far = route.points.iter().map(|point| point.0);
+            all.right = far.fold(all.right, |all, x| all.max(x + 4.));
         }
         for end in self.ends.iter() {
             if let Some((x, y)) = end.plus {
@@ -295,16 +309,34 @@ impl Canvas {
         cx.notify();
     }
 
-    /// Shows all of it again, and goes on doing so as it changes.
+    /// Shows all of it again, and goes on doing so as it changes while that can be read.
     pub fn show_all(&mut self, cx: &mut Context<Self>) {
+        let (first, entire) = (self.first(), self.entire());
         cx.default_global::<Views>().0.remove(&self.key);
+        // One too large for that is seen whole, and with the next press where it begins again.
+        if entire.z + 0.001 < first.z && (self.shown.z - entire.z).abs() > 0.001 {
+            self.put(entire, cx);
+        }
         cx.notify();
+    }
+
+    /// What it shows by itself.
+    fn first(&self) -> View {
+        let starts = self.laid.at.values().filter(|spot| spot.y <= 0.);
+        let starts: Vec<f64> = starts.map(|spot| spot.x).collect();
+        let first = starts.iter().sum::<f64>() / starts.len().max(1) as f64;
+        View::whole(&self.all(), first, self.size())
+    }
+
+    fn entire(&self) -> View {
+        View::entire(&self.all(), self.size())
     }
 
     pub fn zoom(&mut self, by: f64, about: Option<Point>, cx: &mut Context<Self>) {
         let (wide, high) = self.size();
         let about = about.unwrap_or((wide / 2., high / 2.));
-        self.put(self.shown.zoomed(by, about), cx);
+        let entire = self.entire().z;
+        self.put(self.shown.zoomed(by, about, entire), cx);
     }
 
     /// Brings the card `id` into sight, as far as that takes.
@@ -561,6 +593,12 @@ impl Canvas {
                 self.choose(Some(id), cx);
             }
             Held::Card { starts, .. } => {
+                // Dropped on another, it goes back.
+                let others = |id: &str| !self.moved.contains_key(id);
+                if starts.iter().any(|(id, _)| self.laid.is_on(id, others)) {
+                    self.moved.clear();
+                    return;
+                }
                 let moved = starts.iter().filter_map(|(id, _)| {
                     let to = self.moved.get(id)?;
                     Some((id.clone(), *to))
@@ -796,7 +834,7 @@ impl Canvas {
         self.shown = match self.kept(cx) {
             Some(view) if resized => view.held(&self.all(), self.size()),
             Some(view) => view,
-            None => View::whole(&self.all(), self.size()),
+            None => self.first(),
         };
         self.shown.z
     }
@@ -809,7 +847,8 @@ impl Canvas {
             }
         }
         let high = |id: &str| self.heights.get(id).map_or(90., |(_, high)| *high);
-        let laid = lay_out(&graph, high, wide);
+        let held = |id: &str| self.dragged && self.moved.contains_key(id);
+        let laid = lay_out(&graph, high, wide, held);
         let routes = graph.links.iter().filter_map(|link| {
             Some((
                 link.id.clone(),
@@ -817,14 +856,13 @@ impl Canvas {
                 routes::route(&graph, link, &laid)?,
             ))
         });
-        let home = laid.home.iter().filter_map(|(from, to)| {
-            let own = routes::home(laid.at.get(from)?, laid.at.get(to)?);
-            let went = match graph.card(from).map(|card| card.status) {
+        let home = routes::homes(&laid).into_iter().map(|(from, own)| {
+            let went = match graph.card(&from).map(|card| card.status) {
                 _ if !self.shows.runs => Went::Plain,
                 Some(super::Status::Idle) | None => Went::Ahead,
                 Some(_) => Went::Done,
             };
-            Some((SharedString::from(format!("{HOME}{from}")), went, own))
+            (SharedString::from(format!("{HOME}{from}")), went, own)
         });
         let routes: Vec<_> = routes.chain(home).collect();
         let mut ends = Vec::new();
@@ -852,6 +890,7 @@ impl Canvas {
             }
         }
         self.laid = Rc::new(laid);
+        self.times += 1;
         self.routes = Rc::new(routes);
         self.ends = Rc::new(ends);
     }
@@ -931,6 +970,10 @@ impl Render for Canvas {
             z,
             parts: Vec::new(),
         };
+        let mut dots = 22. * z;
+        while dots < DOTS {
+            dots *= 2.;
+        }
         let panning = matches!(self.held, Some(Held::Ground { .. })) && self.dragged;
         let lies = this.clone();
         let own = el("div.w-canvas")
@@ -960,11 +1003,10 @@ impl Render for Canvas {
             }))
             // By itself, since how everything in an element looks goes by that element's own style.
             .child(el("div.w-ground").key("ground").style(format!(
-                "background-position:{x}px {y}px;background-size:{size}px {size}px",
-                size = 22. * z
+                "background-position:{x}px {y}px;background-size:{dots}px {dots}px"
             )))
             .put(field);
-        let map = mapped.then(|| map::map(&this, self, cx));
+        let map = mapped.then(|| map::map(&this, self, window, cx));
         own.child(self.tools(cx)).children(map)
     }
 }
@@ -1023,6 +1065,133 @@ impl Field {
         (part, f64::from(high) / z)
     }
 
+    /// Works out where everything lies and how large the graph is, by how high its cards are at that size.
+    /// Answers the cards drawn for it.
+    fn measured(
+        &mut self,
+        cards: &[(Rc<Card>, u64)],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> HashMap<SharedString, AnyElement> {
+        let graph = self.canvas.read(cx).shows.graph.clone();
+        let many = cards.len() > MANY;
+        let mut drawn = HashMap::new();
+        self.z = match many {
+            true => 1.,
+            false => self.canvas.read(cx).guessed(cx),
+        };
+        for more in (0..3).rev() {
+            let looks = crate::ui::made_of((kit::standing(cx), self.z.to_bits()));
+            for (at, own) in cards.iter().enumerate() {
+                let (card, made) = own;
+                let made = crate::ui::made_of((made, looks));
+                let known = self.canvas.read(cx).heights.get(&card.id).copied();
+                if many && known.is_some_and(|(known, _)| known == made) {
+                    continue;
+                }
+                let (part, high) = self.card(own, width(&graph, at), window, cx);
+                drawn.insert(card.id.clone(), part);
+                self.canvas
+                    .update(cx, |canvas, _| canvas.measures(&card.id, made, high));
+            }
+            let wants = self.canvas.update(cx, |canvas, cx| canvas.arrange(cx));
+            let same = (wants - self.z).abs() < 0.002;
+            if same || more == 0 && !many {
+                break;
+            }
+            self.z = wants;
+            drawn.clear();
+            if many {
+                break;
+            }
+        }
+        drawn
+    }
+
+    /// All cards as they are seen from far away: how each stands, and what family it is of. They are kept
+    /// as they were drawn while only the canvas moves.
+    fn afar(&self, window: &mut Window, cx: &mut App) -> (AnyElement, gpui_kit::Point<Pixels>) {
+        let z = self.z;
+        let focuses = self.canvas.update(cx, |canvas, cx| {
+            let cards = canvas.shows.graph.cards.iter();
+            for card in cards {
+                let focus = canvas.focuses.entry(card.id.clone());
+                focus.or_insert_with(|| cx.focus_handle());
+            }
+            canvas.focuses.clone()
+        });
+        let canvas = self.canvas.read(cx);
+        let (graph, laid) = (canvas.shows.graph.clone(), canvas.laid.clone());
+        let all = around(laid.at.values());
+        let corner = canvas.ground().place((all.left, all.top));
+        let runs = canvas.shows.runs;
+        let mut chosen: Vec<SharedString> = canvas.chosen.iter().cloned().collect();
+        chosen.sort();
+        let made =
+            crate::ui::made_of((canvas.times, z.to_bits(), runs, &chosen, graph.cards.len()));
+        let name = SharedString::from(format!("far/{}", canvas.key));
+        let (wide, high) = ((all.right - all.left) * z, (all.foot - all.top) * z);
+        let held = self.canvas.clone();
+        let draw = move |_: &mut Window, _: &mut App| {
+            let cards = graph.cards.iter().filter_map(|card| {
+                let spot = laid.at.get(&card.id)?;
+                let state = if runs { card.status.class() } else { "" };
+                let (taken, asked) = (held.clone(), held.clone());
+                let (own, own_menu) = (card.id.clone(), card.id.clone());
+                let focus = focuses.get(&card.id)?.clone();
+                let part = el("i.w-far")
+                    .key(SharedString::from(format!("card/{}", card.id)))
+                    .class(card.family.class())
+                    .class_if(!state.is_empty(), state)
+                    .class_if(chosen.contains(&card.id), "on")
+                    .role("button")
+                    .title(card.title.clone())
+                    .says(card.title.clone())
+                    .style(format!(
+                        "left:{}px;top:{}px;width:{}px;height:{}px",
+                        (spot.left() - all.left) * z,
+                        (spot.y - all.top) * z,
+                        spot.w * z,
+                        spot.h * z
+                    ))
+                    .focused_by(&focus.tab_stop(true))
+                    .block_mouse_except_scroll()
+                    .on_key_down(node::keys(&held, &card.id))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        move |event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            taken.update(cx, |canvas, cx| canvas.take(&own, event, window, cx));
+                        },
+                    )
+                    .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        asked.update(cx, |canvas, cx| {
+                            canvas.ask_menu(&own_menu, event.position, cx)
+                        });
+                    });
+                Some(part)
+            });
+            el("div")
+                .style(format!("position:relative;width:{wide}px;height:{high}px"))
+                .children(cards)
+                .into_any_element()
+        };
+        let part = InWorld {
+            name,
+            wide: px(wide as f32),
+            made,
+            draw: Rc::new(draw),
+        };
+        let mut part = part.into_any_element();
+        let room = size(
+            AvailableSpace::Definite(px(wide as f32)),
+            AvailableSpace::MinContent,
+        );
+        part.layout_as_root(room, window, cx);
+        (part, corner)
+    }
+
     /// The button that adds a step at `at` of the graph.
     fn plus(&self, key: String, line: bool) -> El {
         el("button.edge-add")
@@ -1060,9 +1229,11 @@ impl Field {
             return;
         }
         let small = self.z < PRESSED;
+        let sight = ground.clip.dilate(BESIDE);
         let lines = routes
             .iter()
-            .filter(|(id, ..)| !small && !id.starts_with(HOME));
+            .filter(|(id, ..)| !small && !id.starts_with(HOME))
+            .filter(|(_, _, route)| sight.contains(&ground.place(route.plus)));
         for (id, _, route) in lines {
             let (canvas, line) = (self.canvas.clone(), id.clone());
             let own = self
@@ -1079,7 +1250,8 @@ impl Field {
                 });
             self.put(own, ground.place(route.plus), window, cx);
         }
-        for end in ends.iter().filter(|end| !small || end.plus.is_some()) {
+        let ends = ends.iter().filter(|end| !small || end.plus.is_some());
+        for end in ends.filter(|end| sight.contains(&ground.place(end.plus.unwrap_or(end.at)))) {
             let from = (end.node.clone(), end.port.clone());
             let holds = {
                 let (canvas, from) = (self.canvas.clone(), from.clone());
@@ -1247,32 +1419,8 @@ impl Element for Field {
         cx: &mut App,
     ) -> (Ground, gpui_kit::Hitbox) {
         let graph = self.canvas.read(cx).shows.graph.clone();
-        let many = graph.cards.len() > MANY;
         let cards = self.canvas.update(cx, |canvas, _| canvas.counted());
-        let mut drawn: HashMap<SharedString, AnyElement> = HashMap::new();
-        // How large the graph is goes by how high its cards are, which are measured at that size.
-        self.z = self.canvas.read(cx).guessed(cx);
-        for more in (0..3).rev() {
-            let looks = crate::ui::made_of((kit::standing(cx), self.z.to_bits()));
-            for (at, own) in cards.iter().enumerate() {
-                let (card, made) = own;
-                let made = crate::ui::made_of((made, looks));
-                let known = self.canvas.read(cx).heights.get(&card.id).copied();
-                if many && known.is_some_and(|(known, _)| known == made) {
-                    continue;
-                }
-                let (part, high) = self.card(own, width(&graph, at), window, cx);
-                drawn.insert(card.id.clone(), part);
-                self.canvas
-                    .update(cx, |canvas, _| canvas.measures(&card.id, made, high));
-            }
-            let wants = self.canvas.update(cx, |canvas, cx| canvas.arrange(cx));
-            if more == 0 || (wants - self.z).abs() < 0.002 {
-                break;
-            }
-            self.z = wants;
-            drawn.clear();
-        }
+        let mut drawn = self.measured(&cards, window, cx);
         let z = self.z;
         let ground = self.canvas.update(cx, |canvas, _| {
             // Its middle stays where it was found, at the size it is drawn.
@@ -1294,9 +1442,14 @@ impl Element for Field {
         });
         let laid = self.canvas.read(cx).laid.clone();
         // What lies near the canvas, those the pointer moves over the others.
-        let near = ground.clip.dilate(ground.clip.size.height);
+        let near = ground.clip.dilate(AROUND.min(ground.clip.size.height));
         let mut order: Vec<(usize, &(Rc<Card>, u64))> = cards.iter().enumerate().collect();
         order.sort_by_key(|(_, (card, _))| self.canvas.read(cx).moved.contains_key(&card.id));
+        let far = z < FAR;
+        if far {
+            let part = self.afar(window, cx);
+            self.parts.push(part);
+        }
         for (at, own) in order {
             let card = &own.0;
             let Some(spot) = laid.at.get(&card.id) else {
@@ -1305,6 +1458,10 @@ impl Element for Field {
             let corner = ground.place((spot.left(), spot.y));
             let extent = size(px((spot.w * z) as f32), px((spot.h * z) as f32));
             let bounds = Bounds::new(corner, extent);
+            if far {
+                measure(|| format!("card/{}", card.id), bounds, cx);
+                continue;
+            }
             let part = match drawn.remove(&card.id) {
                 Some(part) => part,
                 None if near.intersects(&bounds) => self.card(own, width(&graph, at), window, cx).0,

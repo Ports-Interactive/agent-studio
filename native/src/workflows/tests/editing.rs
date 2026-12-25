@@ -103,8 +103,7 @@ fn a_step_is_copied_with_what_it_is_set_to(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_card_dragged_aside_stays_there_until_all_is_arranged(cx: &mut TestAppContext) {
     let mut shown = show("Ship a change", cx);
-    // Its user put some of them aside before.
-    shown.click("graph/arrange");
+    // It was laid out otherwise before, and arranges itself.
     assert!(!shown.has("graph/arrange"));
     let before = shown.place("card/files").unwrap();
     let (from, none) = (before.center(), Modifiers::default());
@@ -269,6 +268,8 @@ fn an_answer_in_fields_is_what_later_steps_can_name(cx: &mut TestAppContext) {
         .unwrap()
         .id
         .clone();
+    // It opens where it begins, with the step out of sight.
+    shown.click("graph/all");
     shown.click(&format!("card/{agent}"));
     let config = |shown: &Shown| node(&shown.definition("Every step"), &agent).config.clone();
     if config(&shown).get("json") == Some(&json!(true)) {

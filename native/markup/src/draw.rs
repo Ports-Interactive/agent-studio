@@ -112,6 +112,46 @@ thread_local! {
     static KNOWN: RefCell<FxHashMap<Rc<str>, Rc<Drawing>>> = RefCell::default();
 }
 
+/// How many pictures of zoomed drawings are kept: more than one size of a graph shows at once.
+const ZOOMED: usize = 96;
+
+type Zoomed = (SharedString, [u32; 6], Arc<RenderImage>);
+
+thread_local! {
+    /// The pictures of drawings that were zoomed, the one drawn last at the end. A graph has its prints at
+    /// another size with each step it is zoomed by, which would never end.
+    static KEPT: RefCell<Vec<Zoomed>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The picture `key` of the drawing `name`, which is zoomed: as it was drawn, or as `make` draws it.
+fn zoomed(
+    name: &SharedString,
+    key: [u32; 6],
+    make: impl FnOnce() -> Option<Arc<RenderImage>>,
+    window: &mut Window,
+) -> Option<Arc<RenderImage>> {
+    let known = KEPT.with_borrow_mut(|kept| {
+        let mut all = kept.iter().rev();
+        let at = all.position(|(own, of, _)| (own, of) == (name, &key))?;
+        let known = kept.remove(kept.len() - 1 - at);
+        let picture = known.2.clone();
+        kept.push(known);
+        Some(picture)
+    });
+    if known.is_some() {
+        return known;
+    }
+    let picture = make()?;
+    let gone = KEPT.with_borrow_mut(|kept| {
+        kept.push((name.clone(), key, picture.clone()));
+        (kept.len() > ZOOMED).then(|| kept.remove(0).2)
+    });
+    if let Some(gone) = gone {
+        let _ = window.drop_image(gone);
+    }
+    Some(picture)
+}
+
 /// The drawing an SVG writes. Each is read once.
 pub fn drawing(text: &str) -> Rc<Drawing> {
     if let Some(known) = KNOWN.with_borrow(|known| known.get(text).cloned()) {
@@ -679,25 +719,22 @@ impl Shown {
             bits(left),
             bits(top),
         ];
-        let picture = {
-            let known = self.pictures.borrow().get(&key).cloned();
-            match known {
-                Some(picture) => picture,
-                None => {
-                    let fine = whole.map(|side| (side as f32 * FINE) as u32);
-                    let Some(pixels) = self.raster(drawing, &raster, fine, None) else {
-                        return;
-                    };
-                    let picture = Arc::new(coarse(&pixels, whole));
-                    let mut pictures = self.pictures.borrow_mut();
-                    if pictures.len() > 12 {
-                        pictures.clear();
-                    }
-                    pictures.insert(key, picture.clone());
-                    picture
-                }
-            }
+        let make = || {
+            let fine = whole.map(|side| (side as f32 * FINE) as u32);
+            let pixels = self.raster(drawing, &raster, fine, None)?;
+            Some(Arc::new(coarse(&pixels, whole)))
         };
+        let known = self.pictures.borrow().get(&key).cloned();
+        let picture = match known {
+            Some(picture) => Some(picture),
+            None if zoom == 1. => {
+                let picture = make();
+                let mut pictures = self.pictures.borrow_mut();
+                picture.inspect(|picture| _ = pictures.insert(key, picture.clone()))
+            }
+            None => zoomed(&self.name, key, make, window),
+        };
+        let Some(picture) = picture else { return };
         // From the pixel of the display nearest to its corner.
         let snapped = |length: Pixels| px((length.as_f32() * scale).round() / scale);
         let corner = point(snapped(area.left()), snapped(area.top()));

@@ -24,6 +24,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -81,6 +82,8 @@ function shared() {
     const [from, to] = [chats, data].map((folder) => join(folder, 'chats', name));
     linkSync(from, to);
   }
+  const flows = join(chats, 'workflows');
+  if (existsSync(flows)) cpSync(flows, join(data, 'workflows'), { recursive: true });
   return data;
 }
 

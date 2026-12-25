@@ -105,7 +105,7 @@ pub fn driver(
     all
 }
 
-fn start_row(node: &Node, editor: &Entity<Editor>, cx: &App) -> El {
+fn start_row(node: &Node, paused: bool, editor: &Entity<Editor>, cx: &App) -> El {
     let kind = trigger_of(node);
     let says = match kind {
         TriggerKind::Manual => "By hand".to_owned(),
@@ -116,7 +116,7 @@ fn start_row(node: &Node, editor: &Entity<Editor>, cx: &App) -> El {
     let is_clock = kind == TriggerKind::Schedule;
     let on = !is_clock || schedules.iter().any(|schedule| schedule.enabled);
     let at = cx.now();
-    let next = (is_clock && on).then(|| {
+    let next = (is_clock && on && !paused).then(|| {
         let next = times::next_times(&schedules, times::hours_of(&config).as_ref(), at, 1);
         match next.first() {
             Some(next) => format!("Next {}", times::next_says(*next, at)),
@@ -210,9 +210,10 @@ pub fn whole(
 
     let nodes = draft.graph.nodes.iter().filter(|node| node.kind == "start");
     let nodes: Vec<&Node> = nodes.collect();
+    let paused = editor.read(cx).is_paused();
     let rows: Vec<El> = nodes
         .iter()
-        .map(|node| start_row(node, editor, cx))
+        .map(|node| start_row(node, paused, editor, cx))
         .collect();
     let by_itself = nodes
         .iter()
@@ -224,7 +225,6 @@ pub fn whole(
             editor.add_step(start, &Place::default(), cx)
         });
     });
-    let paused = editor.read(cx).is_paused();
     let turns = by_itself.then(|| {
         let editor = editor.clone();
         switch("Starts by itself", None, !paused, true, move |on, _, cx| {

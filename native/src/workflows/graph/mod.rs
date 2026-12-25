@@ -121,7 +121,7 @@ impl Status {
     }
 
     /// Its class on a card of a run.
-    fn class(self) -> &'static str {
+    pub fn class(self) -> &'static str {
         match self {
             Self::Queued | Self::Running | Self::Waiting => "now",
             Self::Attention => "asks",
@@ -280,24 +280,32 @@ pub fn places(
     nodes.collect()
 }
 
-/// How far each step stands from where it would by itself. A graph that was moved as a whole, as one an
-/// agent laid out may be, has none of it aside.
+/// How far each step stands from where it would by itself: from where most of them stand, since a graph may
+/// have been moved as a whole. One that lies otherwise altogether, as an agent may have laid it out, has
+/// nothing aside and arranges itself.
 pub fn aside(
     graph: &agent_studio_core::workflows::model::Graph,
 ) -> std::collections::HashMap<String, (f64, f64)> {
     let arranged = agent_studio_core::workflows::layout::arrange(graph);
-    let by = |node: &agent_studio_core::workflows::model::Node| {
-        let at = arranged.get(&node.id)?;
-        Some((node.position.x - at.x, node.position.y - at.y))
-    };
-    let whole = graph.nodes.iter().find_map(by).unwrap_or_default();
     let away = graph.nodes.iter().filter_map(|node| {
-        let (x, y) = by(node)?;
-        let (x, y) = (x - whole.0, y - whole.1);
-        let near = x.abs() < 1. && y.abs() < 1.;
-        (!near).then(|| (node.id.clone(), (x, y)))
+        let at = arranged.get(&node.id)?;
+        Some((&node.id, (node.position.x - at.x, node.position.y - at.y)))
     });
-    away.collect()
+    let away: Vec<(&String, (f64, f64))> = away.collect();
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1. && (a.1 - b.1).abs() < 1.;
+    let like = |own: (f64, f64)| away.iter().filter(|(_, by)| near(*by, own)).count();
+    // The first of those that most stand with.
+    let whole = away.iter().rev().map(|(_, by)| (like(*by), *by));
+    let Some((most, whole)) = whole.max_by_key(|(count, _)| *count) else {
+        return Default::default();
+    };
+    if most * 2 < away.len() {
+        return Default::default();
+    }
+    let aside = away.iter().filter(|(_, by)| !near(*by, whole));
+    aside
+        .map(|(id, by)| ((*id).clone(), (by.0 - whole.0, by.1 - whole.1)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -333,6 +341,15 @@ mod tests {
         for node in &mut graph.nodes {
             node.position.x += 300.;
             node.position.y += 40.;
+        }
+        assert!(aside(&graph).is_empty());
+        // The first step put aside is that one, not all the others.
+        graph.nodes[0].position.y -= 12.;
+        assert_eq!(aside(&graph)["start"], (0., -12.));
+        assert_eq!(aside(&graph).len(), 1);
+        // One that somebody else laid out arranges itself.
+        for (at, node) in graph.nodes.iter_mut().enumerate() {
+            node.position.x = 144. * (at * at) as f64;
         }
         assert!(aside(&graph).is_empty());
     }

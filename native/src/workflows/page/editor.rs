@@ -914,9 +914,12 @@ impl Editor {
     }
 
     /// What its triggers do while an earlier run goes on, where all of them do the same.
+    /// What its starts do while the last run goes on, if they agree: those that begin by themselves, since
+    /// a run begun by hand always begins.
     pub fn overlap(&self) -> Option<Overlap> {
         let draft = self.draft.as_ref()?;
         let starts = draft.graph.nodes.iter().filter(|node| is_start(node));
+        let starts = starts.filter(|node| trigger_of(node) != TriggerKind::Manual);
         let mut all = starts.map(|node| {
             let config: agent_studio_core::workflows::model::StartConfig =
                 agent_studio_core::workflows::model::config(node, "start");

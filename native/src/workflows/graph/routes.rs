@@ -2,11 +2,15 @@
 //! corner from the second, in a lane beside the cards back up to one above, and home to a loop.
 use super::{
     Cards, Lies, Link,
-    lay::{BELOW, Laid, Spot, leaves_aside},
+    lay::{BELOW, LANE, Laid, Spot, leaves_aside},
 };
+use gpui_kit::SharedString;
 
 /// How round the corners of a line are.
 pub const ROUND: f64 = 11.;
+
+/// How far apart two lines back up stand.
+const BESIDE: f64 = 12.;
 
 pub type Point = (f64, f64);
 
@@ -15,6 +19,9 @@ pub type Point = (f64, f64);
 pub enum Tip {
     Down,
     Left,
+    Right,
+    /// It joins another line, which has the tip.
+    None,
 }
 
 /// A line's corners, one after another, where a step is added on it, and its tip.
@@ -43,7 +50,12 @@ pub fn route(cards: &Cards, link: &Link, laid: &Laid) -> Option<Route> {
             .at
             .values()
             .filter(|spot| spot.y < high && spot.foot() > low);
-        let lane = beside.map(Spot::right).fold(f64::MIN, f64::max) + 26.;
+        let beside = beside.map(Spot::right).fold(f64::MIN, f64::max);
+        // Several stand beside one another.
+        let back = cards.links.iter();
+        let mut back = back.filter(|own| laid.back.contains(&own.id));
+        let nth = back.position(|own| own.id == link.id).unwrap_or(0);
+        let lane = beside + 26. + BESIDE * nth as f64;
         let to = b.middle();
         return Some(Route {
             points: vec![
@@ -57,11 +69,12 @@ pub fn route(cards: &Cards, link: &Link, laid: &Laid) -> Option<Route> {
         });
     }
     if side {
-        if b.x > a.right() + 8. && b.y > middle + 12. {
+        let lane = laid.lanes.get(&link.id).copied();
+        if lane.is_none() && b.x > a.right() + 8. && b.y > middle + 12. {
             let points = vec![(a.right(), middle), (b.x, middle), (b.x, b.y)];
             return Some(down(points, (b.x, (middle + b.y) / 2. + 4.)));
         }
-        let lane = a.right() + 24.;
+        let lane = lane.unwrap_or_default().max(a.right() + LANE);
         let points = vec![
             (a.right(), middle),
             (lane, middle),
@@ -101,19 +114,47 @@ pub fn route(cards: &Cards, link: &Link, laid: &Laid) -> Option<Route> {
     Some(down(points, ((a.x + b.x) / 2., above)))
 }
 
-/// The way from the last step of what a loop does each time home to it.
-pub fn home(from: &Spot, to: &Spot) -> Route {
-    let (lane, middle, foot) = (from.left() - 13., from.middle(), to.foot() - 13.);
-    Route {
-        points: vec![
-            (from.left(), middle),
-            (lane, middle),
-            (lane, foot),
-            (to.right(), foot),
-        ],
-        plus: (lane, middle),
-        tip: Tip::Left,
+/// The ways home from the last steps of what each loop does each time, each with that step and its loop.
+/// Those on one side of a loop come together on their way along it, which is drawn once.
+pub fn homes(laid: &Laid) -> Vec<(SharedString, Route)> {
+    let mut all = Vec::new();
+    let mut loops: Vec<&SharedString> = laid.home.iter().map(|(_, to)| to).collect();
+    loops.dedup();
+    for to in loops {
+        let Some(own) = laid.at.get(to) else { continue };
+        let foot = own.foot() - 13.;
+        let from = laid.home.iter().filter(|(_, of)| of == to);
+        let from = from.filter_map(|(from, _)| Some((from, laid.at.get(from)?)));
+        let lane = |spot: &Spot| spot.left() - 13.;
+        let (mut left, mut right): (Vec<_>, Vec<_>) =
+            from.partition(|(_, spot)| lane(spot) < own.left());
+        // The nearest first, which the others join.
+        left.sort_by(|a, b| b.1.x.total_cmp(&a.1.x));
+        right.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+        for (from, end, tip) in [
+            (left, own.left(), Tip::Right),
+            (right, own.right(), Tip::Left),
+        ] {
+            let (mut end, mut tip) = (end, tip);
+            for (id, spot) in from {
+                let (lane, middle) = (lane(spot), spot.middle());
+                let points = vec![
+                    (spot.left(), middle),
+                    (lane, middle),
+                    (lane, foot),
+                    (end, foot),
+                ];
+                let route = Route {
+                    points,
+                    plus: (lane, middle),
+                    tip,
+                };
+                all.push((id.clone(), route));
+                (end, tip) = (lane, Tip::None);
+            }
+        }
     }
+    all
 }
 
 fn distance(a: Point, b: Point) -> f64 {
@@ -212,7 +253,7 @@ mod tests {
     #[test]
     fn a_line_goes_down_around_the_corner_and_back_up() {
         let cards = cards();
-        let laid = lay_out(&cards, |_| 100., 900.);
+        let laid = lay_out(&cards, |_| 100., 900., |_| false);
         let of = |at: usize| route(&cards, &cards.links[at], &laid).unwrap();
         assert_eq!(of(0).points, [(0., 100.), (0., 154.)]);
         assert_eq!(of(0).plus, (0., 127.));
@@ -225,6 +266,43 @@ mod tests {
         assert_eq!(of(2).tip, Tip::Left);
         assert!(of(2).distance((434., 200.)) < 1e-9);
         assert!((of(2).distance((440., 200.)) - 6.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ways_home_come_together() {
+        let spot = |x: f64, y: f64| Spot {
+            x,
+            y,
+            w: 200.,
+            h: 100.,
+            first: false,
+        };
+        let home = |id: &'static str| (SharedString::from(id), SharedString::from("loop"));
+        let laid = Laid {
+            at: [
+                ("loop".into(), spot(0., 0.)),
+                ("near".into(), spot(300., 300.)),
+                ("far".into(), spot(600., 300.)),
+                ("left".into(), spot(-300., 300.)),
+            ]
+            .into(),
+            home: vec![home("far"), home("left"), home("near")],
+            ..Laid::default()
+        };
+        let all = homes(&laid);
+        let ends: Vec<_> = all
+            .iter()
+            .map(|(id, own)| (id.as_ref(), *own.points.last().unwrap(), own.tip))
+            .collect();
+        assert_eq!(
+            ends,
+            [
+                ("left", (-100., 87.), Tip::Right),
+                ("near", (100., 87.), Tip::Left),
+                // It ends where the way of the nearer one begins.
+                ("far", (187., 87.), Tip::None),
+            ]
+        );
     }
 
     #[test]

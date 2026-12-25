@@ -162,6 +162,7 @@ The window drawn as its design (docs/REVAMP.md), measured on 2026-12-25 on the r
 
 What came after that (rows drawn once as they come, a pointer only its own elements follow, edges that move alone) was measured beside other chats' work only: chats open with the thread at 17%, 389 frames for 737, and an edge that is dragged takes 8 ms a frame where it took 18.
 
+- The largest workflow of the copy, 116 steps, took 20 ms a frame as it was moved, beside other chats' work, and 4.4 ms once what lies outside the canvas was left out: dashes of lines many windows long, arrowheads (now one of a few pictures made once), buttons on lines, and a small map of elements that is painted now. It opened in 3 s and shows in 0.3 s (`node scripts/native-speed.mjs flow flow-zoom`).
 - What moves the keyboard has GPUI draw the whole window (`Window::focus`), as a hint that comes does: a menu, a dialog and a press on another part cost one such frame, 9 to 20 ms with what opens. That is what is left between the two versions.
 - As the sidebar's edge is dragged the rows of a chat are drawn anew for each step, since each is as wide as the page and has its column in the middle.
 

@@ -149,6 +149,7 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 | `.tt-tab` has `max-width: 212px` | The layout library takes what is in a box for its largest size, where a browser takes its `flex-basis` |
 | `.news > li`, `.d-list > li` have a `::before` of their own (`window.css`) | A browser draws the points of a list by itself |
 | `.mx-row` has as many columns as there are computers (`--n`, `window.css`) | The page has its three |
+| Each line of a `.w-code` is an element of its own (`window.css`) | A browser cuts each line of a text with an ellipsis of its own, the window only the text |
 
 ## Decisions
 
@@ -160,6 +161,9 @@ user's words on each round decide where the two differ. For the window:
 - The device keeps the look under `agent-studio.look`, only what differs from the first one, beside the
   user's own looks and themes. The first start takes over what Settings → Appearance kept
   (`agent-studio.theme`, `agent-studio.appearance`), which stay as they are for 1.x.
+- A workflow's graph is arranged as the page arranges its samples and goes on from there for what those have not:
+  branches with room for all they lead to, lines past several rows, loops in loops, and hundreds of steps
+  (`native/src/workflows/graph/lay.rs`).
 - Artifacts, visuals and screens stay web content in the sandboxed views, drawn with the kit of the
   page (`made.js`, `made.css`).
 

@@ -110,6 +110,19 @@ pub fn made(card: u64, runs: bool, stands: Stands) -> u64 {
     made_of((card, runs, stands))
 }
 
+/// What a key does on the card `id` of `canvas`.
+pub fn keys(
+    canvas: &Entity<Canvas>,
+    id: &SharedString,
+) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
+    let (canvas, id) = (canvas.clone(), id.clone());
+    move |event, window, cx| {
+        if canvas.update(cx, |canvas, cx| canvas.key(&id, event, window, cx)) {
+            cx.stop_propagation();
+        }
+    }
+}
+
 /// The card, `wide` pixels of the window wide. `runs` where it is one of a run.
 pub fn draw(
     card: &Rc<Card>,
@@ -124,14 +137,6 @@ pub fn draw(
     let state = if runs { card.status.class() } else { "" };
     let (held, asked, pressed) = (canvas.clone(), canvas.clone(), canvas.clone());
     let (own, own_menu, on) = (id.clone(), id.clone(), id.clone());
-    let keys = {
-        let (canvas, id) = (canvas.clone(), id.clone());
-        move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-            if canvas.update(cx, |canvas, cx| canvas.key(&id, event, window, cx)) {
-                cx.stop_propagation();
-            }
-        }
-    };
     let long = long(card, cx);
     let head = el("span.w-head")
         .child(el("span.w-ic").child(icon(card.icon, 14.)))
@@ -175,10 +180,7 @@ pub fn draw(
     let whole = el("div.w-node")
         .class(card.family.class())
         .class_if(stands.on, "on")
-        .class_if(
-            !state.is_empty(),
-            if state.is_empty() { "plain" } else { state },
-        )
+        .class_if(!state.is_empty(), state)
         .class_if(stands.moving, "moving")
         .class_if(stands.fresh, "fresh")
         .key(SharedString::from(format!("card/{id}")))
@@ -203,7 +205,7 @@ pub fn draw(
                 canvas.ask_menu(&own_menu, event.position, cx)
             });
         })
-        .on_key_down(keys)
+        .on_key_down(keys(canvas, &id))
         // The pointer's press is heard as it lets go, since it may move the card.
         .press(move |press, _, cx| {
             if press.by_keys() {

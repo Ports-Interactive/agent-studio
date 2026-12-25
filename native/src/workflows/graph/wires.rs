@@ -5,10 +5,13 @@ use super::{
     routes::{Point, Route, Tip, pieces},
     view::View,
 };
-use crate::kit::{Computed, Ink, stands_as};
+use crate::{
+    kit::{Computed, Ink, stands_as},
+    look::HasLook,
+};
 use gpui_kit::{
-    App, Bounds, ContentMask, Corners, Edges, Hsla, PaintQuad, PathBuilder, Pixels, Window, fill,
-    point, px, size,
+    App, Bounds, ContentMask, Corners, DevicePixels, Edges, Hsla, PaintQuad, PathBuilder, Pixels,
+    Size, TransformationMatrix, Window, fill, point, px, size,
 };
 use std::rc::Rc;
 
@@ -20,14 +23,23 @@ pub struct Pen {
     dash: Rc<[f32]>,
 }
 
+/// The color the sheet draws the innermost element `signs` write with.
+pub fn ink(signs: &[&'static str], window: &mut Window, cx: &mut App) -> Hsla {
+    stroke(&stands_as(signs, window, cx))
+}
+
+fn stroke(own: &Computed) -> Hsla {
+    match own.letters.stroke {
+        Ink::Plain(color) => color,
+        _ => gpui_kit::transparent_black(),
+    }
+}
+
 impl Pen {
     /// What the sheet has for the innermost element `signs` write.
     fn of(signs: &[&'static str], window: &mut Window, cx: &mut App) -> Self {
         let own: Rc<Computed> = stands_as(signs, window, cx);
-        let color = match own.letters.stroke {
-            Ink::Plain(color) => color,
-            _ => gpui_kit::transparent_black(),
-        };
+        let color = stroke(&own);
         Self {
             color: color.opacity(own.opacity),
             width: own.letters.stroke_width,
@@ -51,15 +63,19 @@ pub struct Pens {
 
 impl Pens {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        // Many lines may go the same way, which would add up if one saw through them.
+        let ground = cx.look().bg;
+        let whole = |pen: Pen| Pen {
+            color: ground.blend(pen.color),
+            ..pen
+        };
         let line = |sign: &'static str, window: &mut Window, cx: &mut App| {
-            Pen::of(
-                &["div.w-canvas", "div.w-world", "svg", sign, "path"],
-                window,
-                cx,
-            )
+            let signs = ["div.w-canvas", "div.w-world", "svg", sign, "path"];
+            whole(Pen::of(&signs, window, cx))
         };
         let alone = |sign: &'static str, window: &mut Window, cx: &mut App| {
-            Pen::of(&["div.w-canvas", "div.w-world", "svg", sign], window, cx)
+            let signs = ["div.w-canvas", "div.w-world", "svg", sign];
+            whole(Pen::of(&signs, window, cx))
         };
         Self {
             plain: line("g.w-line", window, cx),
@@ -119,8 +135,25 @@ impl Ground {
         (at.x.as_f32() * scale, at.y.as_f32() * scale)
     }
 
+    /// Whether something of what lies along `points` may be in sight.
+    fn shows(&self, points: &[Point]) -> bool {
+        const AROUND: f32 = 12.;
+        let mut placed = points.iter().map(|at| self.place(*at));
+        let Some(first) = placed.next() else {
+            return false;
+        };
+        let (from, to) = placed.fold((first, first), |(from, to), at| {
+            (from.min(&at), to.max(&at))
+        });
+        let all = Bounds::from_corners(from, to).dilate(px(AROUND));
+        self.clip.intersects(&all)
+    }
+
     /// Draws a line along `points`.
     pub fn line(&self, points: &[Point], pen: &Pen, window: &mut Window) {
+        if !self.shows(points) {
+            return;
+        }
         if !pen.dash.is_empty() {
             return self.dashes(points, pen, window);
         }
@@ -268,7 +301,76 @@ impl Ground {
         });
     }
 
+    /// Dashes along `points`: those in sight alone, of a line that may be many windows long.
     fn dashes(&self, points: &[Point], pen: &Pen, window: &mut Window) {
+        let straight = points.windows(2).all(|ends| {
+            (ends[0].0 - ends[1].0)
+                .abs()
+                .min((ends[0].1 - ends[1].1).abs())
+                < 1e-6
+        });
+        let [on, off] = [0, 1].map(|at| pen.dash.get(at).or(pen.dash.first()).copied());
+        let (Some(on), Some(off), true) = (on, off, straight) else {
+            return self.dashes_across(points, pen, window);
+        };
+        let scale = window.scale_factor();
+        let z = self.view.z as f32 * scale;
+        let half = (pen.width * z).max(1.) / 2.;
+        let (on, every) = (on * z, (on + off) * z);
+        // So near to one another they are a fainter line.
+        const LEAST: f32 = 4.;
+        let (on, every, color) = match every < LEAST {
+            true => (f32::MAX, f32::MAX, pen.color.opacity(on / every)),
+            false => (on, every, pen.color),
+        };
+        let clip = self.clip.dilate(px(2.));
+        let clip = [
+            clip.left().as_f32() * scale,
+            clip.top().as_f32() * scale,
+            clip.right().as_f32() * scale,
+            clip.bottom().as_f32() * scale,
+        ];
+        let (straight, bends) = pieces(points);
+        let mut bends = bends.into_iter();
+        // How far it has come before each piece, by which its dashes go on around the corners.
+        let mut come = 0.;
+        for [from, to] in straight {
+            let (from, to) = (self.device(from, scale), self.device(to, scale));
+            let long = (to.0 - from.0).hypot(to.1 - from.1);
+            if long > 0. {
+                let way = ((to.0 - from.0) / long, (to.1 - from.1) / long);
+                let seen = |least: f32, most: f32, from: f32, way: f32| match way == 0. {
+                    true if from < least || from > most => (0., 0.),
+                    true => (0., long),
+                    false => {
+                        let (a, b) = ((least - from) / way, (most - from) / way);
+                        (a.min(b).max(0.), a.max(b).min(long))
+                    }
+                };
+                let across = seen(clip[0], clip[2], from.0, way.0);
+                let down = seen(clip[1], clip[3], from.1, way.1);
+                let (first, last) = (across.0.max(down.0), across.1.min(down.1));
+                let at = |along: f32| (from.0 + way.0 * along, from.1 + way.1 * along);
+                let mut dash = ((come + first) / every).floor() * every - come;
+                while dash < last {
+                    let (begins, ends) = (dash.max(first), (dash + on).min(last));
+                    if begins < ends {
+                        self.bar(at(begins), at(ends), half, scale, color, window);
+                    }
+                    dash += every;
+                }
+                come += long;
+            }
+            if let Some(bend) = bends.next() {
+                let bend = bend.map(|at| self.device(at, scale));
+                self.bend(bend, half, scale, color, window);
+                come += (bend[0].0 - bend[1].0).hypot(bend[0].1 - bend[1].1) * 1.57;
+            }
+        }
+    }
+
+    /// Dashes of a line that goes anywhere, as one that is pulled does.
+    fn dashes_across(&self, points: &[Point], pen: &Pen, window: &mut Window) {
         let z = self.view.z as f32;
         let dash: Vec<Pixels> = pen.dash.iter().map(|long| px(long * z)).collect();
         let mut path = PathBuilder::stroke(px(pen.width * z)).dash_array(&dash);
@@ -291,21 +393,61 @@ impl Ground {
     /// Draws a line with its tip.
     pub fn route(&self, route: &Route, pen: &Pen, window: &mut Window) {
         self.line(&route.points, pen, window);
-        let Some((x, y)) = route.points.last().copied() else {
-            return;
-        };
-        let points = match route.tip {
-            Tip::Left => [(x + 6., y - 4.5), (x + 1., y), (x + 6., y + 4.5)],
-            Tip::Down => [(x - 4.5, y - 6.), (x, y - 1.), (x + 4.5, y - 6.)],
-        };
-        let mut path = PathBuilder::stroke(px((pen.width * self.view.z as f32).max(1.)));
-        path.move_to(self.place(points[0]));
-        path.line_to(self.place(points[1]));
-        path.line_to(self.place(points[2]));
-        if let Ok(path) = path.build() {
-            window.paint_path(path, pen.color);
+        if let Some(at) = route.points.last() {
+            self.tip(*at, route.tip, pen, window);
         }
     }
+
+    /// Two strokes to a point, which is one of a few pictures: each is made once for a size and a place
+    /// within a pixel.
+    fn tip(&self, at: Point, tip: Tip, pen: &Pen, window: &mut Window) {
+        let points = match tip {
+            Tip::Left => [(6., -4.5), (1., 0.), (6., 4.5)],
+            Tip::Right => [(-6., -4.5), (-1., 0.), (-6., 4.5)],
+            Tip::Down => [(-4.5, -6.), (0., -1.), (4.5, -6.)],
+            Tip::None => return,
+        };
+        if !self.shows(&[at]) {
+            return;
+        }
+        let scale = window.scale_factor();
+        let part = |of: f32, parts: f32| (of * parts).round() / parts;
+        let z = part(self.view.z as f32 * scale, 16.);
+        let half = (pen.width * z).max(scale) / 2.;
+        let (x, y) = self.device(at, scale);
+        let reach = (6. * z + half).ceil() + 1.;
+        let (left, top) = ((x - reach).floor(), (y - reach).floor());
+        let (x, y) = (part(x - left, 4.), part(y - top, 4.));
+        let side = 2. * reach + 1.;
+        let logical = |device: f32| px(device / scale);
+        let bounds = Bounds::new(
+            point(logical(left), logical(top)),
+            size(logical(side), logical(side)),
+        );
+        let points = points.map(|(dx, dy): (f32, f32)| (x + dx * z, y + dy * z));
+        let key = format!("tip {tip:?} {z} {half} {x} {y}");
+        let still = TransformationMatrix::unit();
+        let mut draw = |mask: Size<DevicePixels>, _: Size<f32>| {
+            let [wide, high] = [mask.width, mask.height].map(|side| i32::from(side) as usize);
+            let fine = wide as f32 / side;
+            let covers = |at: usize| {
+                let own = [at % wide, at / wide].map(|at| (at as f32 + 0.5) / fine);
+                let near = points.windows(2).map(|ends| away(own, ends[0], ends[1]));
+                let near = near.fold(f32::MAX, f32::min);
+                (((half - near) * fine + 0.5).clamp(0., 1.) * 255.) as u8
+            };
+            (0..wide * high).map(covers).collect()
+        };
+        let _ = window.paint_mask(bounds, key.into(), still, None, pen.color, &mut draw);
+    }
+}
+
+/// How far `at` is from the line between `from` and `to`.
+fn away([x, y]: [f32; 2], from: (f32, f32), to: (f32, f32)) -> f32 {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let along = ((x - from.0) * dx + (y - from.1) * dy) / (dx * dx + dy * dy).max(f32::EPSILON);
+    let along = along.clamp(0., 1.);
+    (x - from.0 - dx * along).hypot(y - from.1 - dy * along)
 }
 
 /// The display's pixels from `from` to `to`, in runs that something there covers as much of: the first

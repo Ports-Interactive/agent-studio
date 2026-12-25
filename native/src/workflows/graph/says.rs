@@ -316,8 +316,12 @@ pub fn starts(node: &Node, names: &dyn Names) -> String {
             format!("When {account} has room again")
         }
         TriggerKind::Watch => {
-            let line = js::first_line(&start.watch.script).trim();
-            let line = if line.is_empty() { "a command" } else { line };
+            let script = &start.watch.script;
+            let line = match only_command(script) {
+                Some(line) => line,
+                None if script.trim().is_empty() => "a command",
+                None => "its script",
+            };
             format!("When {line} prints something new")
         }
     };
@@ -326,6 +330,15 @@ pub fn starts(node: &Node, names: &dyn Names) -> String {
         Some(hours) => format!("{says}, {}", hours_label(&hours)),
         None => says,
     }
+}
+
+/// The command a script is, or none where it is more than that.
+fn only_command(script: &str) -> Option<&str> {
+    let comment = |line: &str| line.starts_with('#') || line.starts_with("//");
+    let lines = script.lines().map(str::trim);
+    let mut lines = lines.filter(|line| !line.is_empty() && !comment(line));
+    let only = lines.next()?;
+    lines.next().is_none().then_some(only)
 }
 
 fn chat_event(event: &str) -> &'static str {
@@ -687,7 +700,11 @@ impl Part {
             Self::Missing(asks) => el("p.w-text").child(el("em").child(*asks)),
             Self::Plain(text) => el("p").child(text.clone()),
             Self::Test(bits) => el("p.w-test").children(drawn(bits)),
-            Self::Code(code) => el("pre.w-code").child(code.clone()),
+            // Each of its lines ends with the card's edge.
+            Self::Code(code) => {
+                let lines = code.lines().map(|line| el("span").child(line.to_owned()));
+                el("pre.w-code").children(lines)
+            }
             Self::Small(text) => el("small").child(text.clone()),
             Self::Pills(all) => {
                 el("span.w-pills").children(all.iter().map(|own| el("i").child(own.clone())))

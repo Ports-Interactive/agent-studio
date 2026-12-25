@@ -5,7 +5,7 @@ use super::{actions, marks, state::board, watch::watch};
 use crate::{
     format::{self, Millis},
     kit::{El, el, icon},
-    model::{HasModel, Message, Place, Row, Status, background::RunKind, limits},
+    model::{HasModel, Message, Place, Row, Status, Workspace, background::RunKind, limits},
     reservations::{self, MarkKind},
     usage, work, workflows,
 };
@@ -33,12 +33,16 @@ pub struct Light {
     pub why: SharedString,
     /// The same in a few words, for a line that tells it.
     pub brief: SharedString,
-    /// A message of another chat waits in it.
-    pub mail: bool,
+    /// Who wrote the message of another chat that waits in it.
+    pub mail: Option<SharedString>,
 }
 
 impl Light {
-    fn new(state: Option<State>, why: impl Into<SharedString>, mail: bool) -> Self {
+    fn new(
+        state: Option<State>,
+        why: impl Into<SharedString>,
+        mail: Option<SharedString>,
+    ) -> Self {
         let why = why.into();
         let brief = why.clone();
         Self {
@@ -51,7 +55,7 @@ impl Light {
 
     /// Of something that works, whatever it is.
     pub fn works() -> Self {
-        Self::new(Some(State::Works), "Working", false)
+        Self::new(Some(State::Works), "Working", None)
     }
 
     fn in_short(self, brief: impl Into<SharedString>) -> Self {
@@ -69,8 +73,8 @@ impl Light {
     }
 
     pub fn draw(&self) -> Option<El> {
-        if self.mail && !self.needs() {
-            let own = el("span.letter").title("A message from another chat");
+        if let Some(mail) = self.mail.as_ref().filter(|_| !self.needs()) {
+            let own = el("span.letter").title(mail.clone());
             return Some(own.child(icon("mail", 14.)));
         }
         let own = el("i.light").title(self.why.clone());
@@ -124,6 +128,19 @@ pub fn says(
     does.or_else(|| Some(light.brief.clone()).filter(|says| !says.is_empty()))
 }
 
+/// Who wrote the messages a chat has yet to read (`unreadNote`).
+fn written(unread: &[reservations::Message], workspace: &Workspace) -> Option<SharedString> {
+    let from = |own: &reservations::Message| workspace.row(&own.from).map(|row| row.title.clone());
+    match unread {
+        [] => None,
+        [one] => {
+            let from = from(one).unwrap_or("another chat".into());
+            Some(format!("Message from {from}").into())
+        }
+        several => Some(format!("{} messages from other chats", several.len()).into()),
+    }
+}
+
 /// The light of the chat `id`: of a comparison, that of the run that speaks for it.
 pub fn of(id: &SharedString, cx: &mut App) -> Light {
     let board = board(cx);
@@ -131,7 +148,7 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
     let model = cx.model().clone();
     let workspace = model.workspace.read(cx);
     let Some(row) = workspace.row(id).cloned() else {
-        return Light::new(None, "", false);
+        return Light::new(None, "", None);
     };
     let now = cx.now();
     let board = board.borrow();
@@ -146,10 +163,10 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
         .compared
         .voice(&row, |id| workspace.row(id), now)
         .clone();
-    let mail = board.mail.get(id).is_some_and(|mail| !mail.is_empty());
+    let mail = board.mail.get(id).and_then(|mail| written(mail, workspace));
     drop(board);
     let unread = watch.read(cx).is_unread(id);
-    let lit = |state: State, why: String| Light::new(Some(state), why, mail);
+    let lit = |state: State, why: String| Light::new(Some(state), why, mail.clone());
     let reply = voice.running();
     if reply.is_some_and(Message::awaits_answer) {
         return lit(State::Asks, "Waits for you".into());
@@ -209,6 +226,10 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
     if let Some(mark) = marks.first() {
         return lit(State::Works, mark.title.to_string());
     }
+    // What its last Monitor reported begins a turn of its agent's own in a moment.
+    if runs.iter().any(|run| work::monitors(run, cx).acting) {
+        return lit(State::Works, "Acting on its monitor".into());
+    }
     if unread {
         let failed = voice.last().filter(|last| last.status == Status::Error);
         let Some(failed) = failed else {
@@ -238,7 +259,7 @@ pub fn of_flow(id: &str, cx: &App) -> Light {
         Some(_) => (Some(State::Works), "Running"),
         None => (None, ""),
     };
-    Light::new(state, why, false)
+    Light::new(state, why, None)
 }
 
 /// The chats of Active in the order the list has them, whatever is folded there.

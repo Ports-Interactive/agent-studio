@@ -219,8 +219,8 @@ fn the_folders_of_every_computer_are_one_list(cx: &mut TestAppContext) {
     let (staged, cx) = open(workspace, "here", cx);
     assert_eq!(rows(cx), ["there", "here"]);
     let (src, studio) = (folder("/src", cx), folder(STUDIO, cx));
-    // One says which computer it is on, where that is not this one.
-    assert_eq!(label(&src, cx), "src Laptop");
+    // One says which computer it is on, where that is not this one, and whether it is there.
+    assert_eq!(label(&src, cx), "src Laptop, offline");
     assert_eq!(label(&studio, cx), "studio");
     move_to(&studio, &src, true, cx);
     assert_eq!(rows(cx), ["here", "there"]);

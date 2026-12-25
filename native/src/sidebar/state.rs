@@ -140,6 +140,11 @@ pub fn folder_key(section: &str, folder: &str) -> SharedString {
     format!("{section}/{folder}").into()
 }
 
+/// The key that what lies under the row of the chat `id` is folded by.
+pub fn under_key(id: &str) -> SharedString {
+    format!("under/{id}").into()
+}
+
 impl Lists {
     /// What the lists hold now, whatever changed a moment ago: for what is done, not for what is drawn.
     pub fn board(&mut self, cx: &App) -> Rc<RefCell<Board>> {
@@ -359,9 +364,10 @@ impl Lists {
         self.scope = place.scope;
         // Where it is as folders are listed, as sessions are, and as everything is by state or in one list.
         let whole = folder_key("past", &place.of);
+        let under = place.host.map(|host| under_key(&host)).unwrap_or_default();
         let others = ["pinned", "all"];
         self.folded.retain(|key| {
-            let own = [&place.section, &place.folder, &whole].contains(&key);
+            let own = [&place.section, &place.folder, &whole, &under].contains(&key);
             !own && !others.contains(&key.as_ref()) && !key.starts_with("doing/")
         });
         if place.scope == Scope::History {

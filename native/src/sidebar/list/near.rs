@@ -10,7 +10,7 @@ use crate::{
         headings::{self, Heading},
         lines::{Empty, Line},
         rows::{self, Drawing},
-        state::{Scope, folder_key, lists, section_key},
+        state::{folder_key, lists, section_key},
     },
     ui::{Pass, faded, kept},
 };
@@ -127,6 +127,7 @@ fn draw(
             let folded = lists(cx).read(cx).is_away(&own, at);
             let count = headings::count(&section).to_string();
             let heading = Heading::new(section.name.clone(), folded).note(count);
+            let heading = heading.detail(section.detail.clone());
             let heading = heading.draw(&key, &held, move |folded, cx| {
                 let own = own.clone();
                 lists(cx).update(cx, |lists, cx| lists.fold_day(&own, at, folded, cx));
@@ -141,8 +142,7 @@ fn draw(
             };
             let own = folder_key(&section_key(scope, &section), &folder.id);
             let folded = is_folded(&own, cx);
-            let begins = scope == Scope::Active;
-            let heading = headings::folder(&folder, folded, &of, None, begins, cx);
+            let heading = headings::folder(&folder, folded, &of, None, cx);
             // The click that ends a drag folds nothing.
             let (fold, dragged) = (headings::folds(own), list.clone());
             let heading = heading.draw(&key, &held, move |folded, cx| {
@@ -150,18 +150,20 @@ fn draw(
                     fold(folded, cx);
                 }
             });
-            let heading = match begins {
-                true => headings::moves(heading, &key, list),
-                false => heading,
-            };
-            headings::group(heading)
+            headings::group(headings::moves(heading, &key, list))
         }
         Line::Whole(at) => {
             let folder = shown.board.borrow().past[*at].clone();
             let own = folder_key("past", &folder.id);
             let count = Some(folder.chats.len());
-            let heading = headings::folder(&folder, is_folded(&own, cx), &of, count, false, cx);
-            headings::group(heading.draw(&key, &held, headings::folds(own)))
+            let heading = headings::folder(&folder, is_folded(&own, cx), &of, count, cx);
+            let (fold, dragged) = (headings::folds(own), list.clone());
+            let heading = heading.draw(&key, &held, move |folded, cx| {
+                if !dragged.read(cx).was_dragged() {
+                    fold(folded, cx);
+                }
+            });
+            headings::group(headings::moves(heading, &key, list))
         }
         Line::Draft(id) => rows::draft(id, &held, &of, cx),
         Line::Chat { id, .. } => rows::chat(id, &held, &of, window, cx),

@@ -95,15 +95,54 @@ pub fn tabs<T: Clone + PartialEq + 'static>(
     list: Vec<(T, SharedString, Option<SharedString>)>,
     choose: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> El {
+    let list = list.into_iter().map(|(of, name, more)| Tab {
+        of,
+        name,
+        more,
+        mark: None,
+    });
+    tabs_marked(label, value, list.collect(), choose)
+}
+
+/// One of the names of `tabs_marked`.
+pub struct Tab<T> {
+    pub of: T,
+    pub name: SharedString,
+    pub more: Option<SharedString>,
+    /// A dot after it, by its color, and what that says.
+    pub mark: Option<(&'static str, &'static str)>,
+}
+
+/// A small dot of `color` that says something.
+pub fn state_dot((color, says): (&'static str, &'static str)) -> El {
+    el("i.state-dot")
+        .style(format!("background:var({color})"))
+        .title(says)
+        .says(says)
+}
+
+/// As `tabs`, where something can be the matter with what one of them holds.
+pub fn tabs_marked<T: Clone + PartialEq + 'static>(
+    label: impl Into<SharedString>,
+    value: &T,
+    list: Vec<Tab<T>>,
+    choose: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> El {
     let choose = Rc::new(choose);
-    let entries = list.into_iter().map(|(own, name, more)| {
-        let (choose, to) = (choose.clone(), own.clone());
-        el("button")
-            .key(SharedString::from(format!("tab/{name}")))
+    let entries = list.into_iter().map(|own| {
+        let (choose, to) = (choose.clone(), own.of.clone());
+        let button = el("button")
+            .key(SharedString::from(format!("tab/{}", own.name)))
             .role("tab")
-            .selected(own == *value)
-            .child(name)
-            .children(more.map(|more| el("small").child(more)))
+            .selected(own.of == *value);
+        let button = match own.mark {
+            Some((_, says)) => button.says(format!("{}, {says}", own.name)),
+            None => button,
+        };
+        button
+            .child(own.name)
+            .children(own.more.map(|more| el("small").child(more)))
+            .children(own.mark.map(state_dot))
             .press(move |_, window, cx| choose(to.clone(), window, cx))
     });
     el("div.tabs").role("tablist").says(label).children(entries)

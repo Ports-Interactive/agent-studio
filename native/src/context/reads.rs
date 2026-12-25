@@ -11,7 +11,7 @@ use super::{
 use crate::{
     client::Host,
     composer, format,
-    kit::{self, Child, El, el, field, icon, item, menu},
+    kit::{self, Child, El, el, field, ib_of, icon, item, menu},
     model::{
         HasModel, Provider,
         sources::{Changed, Inventory, Kind, Selection, Source, Standing},
@@ -170,6 +170,12 @@ impl Reads {
     pub fn warnings(&self, cx: &App) -> Vec<Warning> {
         let inventory = self.inventory.as_ref();
         inventory.map_or(Vec::new(), |own| sizes::shown(own, &self.selection, cx))
+    }
+
+    /// The profile of the CLI that was read, and when.
+    pub fn from(&self) -> Option<(SharedString, format::Millis)> {
+        let own = self.inventory.as_ref()?;
+        (!own.profile.is_empty()).then(|| (own.profile.clone(), own.checked_at))
     }
 
     pub fn running(&self, cx: &App) -> bool {
@@ -360,6 +366,13 @@ impl Reads {
             )))
             .title(entry.path.clone())
             .child(named(entry.name.clone(), under));
+        let (path, local) = (entry.path.clone(), self.local(&entry.path, cx));
+        let more = ib_of("ellipsis", 14., "More")
+            .key(SharedString::from(format!("skill/{}/more", entry.path)))
+            .says(format!("More of {}", entry.name))
+            .press(move |press, window, cx| {
+                Self::file_menu(path.clone(), local.clone(), None, press, window, cx);
+            });
         let own = match self.selection.provider == Provider::Gemini {
             true => own,
             false => own.child(
@@ -377,6 +390,7 @@ impl Reads {
                     }),
             ),
         };
+        let own = own.child(more);
         let known = matches!(entry.status, Standing::Reported | Standing::Disabled);
         if self.selection.provider != Provider::Codex || !known {
             return own;

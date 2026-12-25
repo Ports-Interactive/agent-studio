@@ -38,7 +38,8 @@ mod top;
 mod watch;
 
 pub use actions::{
-    bring_back, can_archive, dismiss, end_snooze, go_on, open, pin, pinned, snoozed, stay,
+    bring_back, can_archive, dismiss, end_snooze, go_on, open, open_draft, pin, pinned, snoozed,
+    stay,
 };
 pub use deletion::{ask_to_delete, delete_chats};
 pub use lights::{

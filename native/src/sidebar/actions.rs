@@ -513,7 +513,7 @@ pub(super) fn new_chat_in(computer: SharedString, location: Option<Location>, cx
 }
 
 /// Opens the draft `id`, which was never sent, to go on writing it.
-pub(super) fn open_draft(id: &SharedString, cx: &mut App) {
+pub fn open_draft(id: &SharedString, cx: &mut App) {
     let Model { next, .. } = cx.model().clone();
     next.update(cx, |next, cx| next.open(id, cx));
     composer::focus(cx);

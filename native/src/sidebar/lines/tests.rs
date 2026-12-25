@@ -4,19 +4,6 @@ use crate::{
     workflows::Listed,
 };
 
-fn sizes() -> Sizes {
-    Sizes {
-        title: 28.,
-        card: 34.,
-        computer: 28.,
-        session: 28.,
-        folder: 30.,
-        row: 30.,
-        under: 26.,
-        empty: 110.,
-    }
-}
-
 fn section(id: &str, folders: &[(&str, &[&str])]) -> Section {
     let own = |text: &str| SharedString::from(text.to_owned());
     Section {
@@ -56,17 +43,43 @@ fn laid_with(
     open: Option<&str>,
     kept: &[&str],
 ) -> (Vec<Placed>, f32) {
-    let find = |id: &str| rows.iter().find(|row| row.id == id);
     let kept = kept.iter().map(|id| (*id).to_owned().into()).collect();
+    lay(board, lists, rows, open, &kept, &Arranged::default(), &|_| {
+        None
+    })
+}
+
+/// The same as the window is arranged by `own`, whose chats do what `state` says.
+fn arranged(
+    board: &Board,
+    lists: &Lists,
+    own: &Arranged,
+    state: &dyn Fn(&SharedString) -> Option<State>,
+) -> (Vec<Placed>, f32) {
+    lay(board, lists, &[], None, &HashSet::new(), own, state)
+}
+
+fn lay(
+    board: &Board,
+    lists: &Lists,
+    rows: &[Row],
+    open: Option<&str>,
+    kept: &HashSet<SharedString>,
+    own: &Arranged,
+    state: &dyn Fn(&SharedString) -> Option<State>,
+) -> (Vec<Placed>, f32) {
+    let find = |id: &str| rows.iter().find(|row| row.id == id);
     let whole = Laid {
         board,
         lists,
         find: &find,
-        sizes: &sizes(),
+        sizes: &Sizes::of(own),
+        own,
+        state,
         agents: true,
         runs: true,
         open,
-        kept: &kept,
+        kept,
         unread: &|row| row.id.starts_with("unread"),
         now: 0,
     }
@@ -85,18 +98,40 @@ fn at_rest(id: &str) -> Row {
     row(id, serde_json::json!({ "messages": [reply] }))
 }
 
+/// Active with these computers' folders, which stand in one list.
 fn board(sections: Vec<Section>) -> Board {
     let mut board = Board::default();
+    let places = sections.iter().enumerate().flat_map(|(at, section)| {
+        let folders = section.folders.iter().enumerate();
+        folders.map(move |(place, _)| (at, place))
+    });
+    board.folders = places.collect();
     board.groups.active.sections = sections;
     board
+}
+
+/// History with these days.
+fn past(sections: Vec<Section>) -> (Board, Lists) {
+    let mut board = Board::default();
+    board.groups.history.sections = sections;
+    board.past = whole(&board.groups.history);
+    let mut lists = Lists::default();
+    lists.show_silently(Scope::History);
+    (board, lists)
 }
 
 fn tops(lines: &[Placed]) -> Vec<f32> {
     lines.iter().map(|placed| placed.top).collect()
 }
 
+/// What each line is, as short as it can be said.
+fn said(lines: &[Placed], board: &Board, scope: Scope) -> Vec<String> {
+    let said = lines.iter().map(|placed| placed.line.key(board, scope));
+    said.map(|key| key.to_string()).collect()
+}
+
 #[test]
-fn margins_next_to_each_other_take_the_larger_room() {
+fn folders_stand_under_one_another_whichever_computer_they_are_on() {
     let board = board(vec![
         section("pc", &[("one", &["a", "b"]), ("two", &["c"])]),
         section("lap", &[("three", &[])]),
@@ -105,31 +140,151 @@ fn margins_next_to_each_other_take_the_larger_room() {
     assert_eq!(
         tops(&lines),
         [
-            4.,   // the computer
-            32.,  // its first folder
-            63.,  // a, after a margin of one
-            94.,  // b, after a gap of one
-            128., // the next folder, four under the chats of the one before
-            159., // c
-            203., // the next computer, fourteen under it all
-            231., // its folder
+            0.,   // the first folder
+            30.,  // a, right under its name
+            61.,  // b
+            102., // the next folder, ten under the chats of the one before
+            132., // c
+            173., // the folder of the other computer, as any other
         ]
     );
-    assert_eq!(height, 261. + 4. + 8.);
-    assert!(!lines[0].indented && lines[1].indented && lines[2].indented);
-    // A folder folded away leaves the next one two under it.
+    assert_eq!(height, 203. + 12.);
+    // A folder folded away leaves the next one as far under it.
     let mut lists = Lists::default();
     lists.fold_silently("active/pc/one");
     let (lines, _) = laid(&board, &lists, &[]);
-    assert_eq!(tops(&lines)[..3], [4., 32., 64.]);
-    lists.fold_silently("active/pc");
-    let (lines, _) = laid(&board, &lists, &[]);
-    assert_eq!(tops(&lines), [4., 46., 74.]);
+    assert_eq!(tops(&lines)[..3], [0., 40., 70.]);
 }
 
 #[test]
-fn cards_and_pinned_chats_come_above_the_computers() {
-    let mut board = board(vec![section("pc", &[])]);
+fn the_room_follows_how_the_window_is_arranged() {
+    let board = board(vec![section("pc", &[("one", &["a"]), ("two", &["b"])])]);
+    let with = |density, second| {
+        let mut own = Arranged {
+            density,
+            ..Arranged::default()
+        };
+        own.row.lines = if second { 2 } else { 1 };
+        tops(&arranged(&board, &Lists::default(), &own, &|_| None).0)
+    };
+    assert_eq!(with(Density::Normal, false), [0., 30., 71., 101.]);
+    assert_eq!(with(Density::Normal, true), [0., 30., 86., 116.]);
+    assert_eq!(with(Density::Compact, false), [0., 25., 58.5, 83.5]);
+    assert_eq!(with(Density::Roomy, false), [0., 36., 85.5, 121.5]);
+}
+
+#[test]
+fn chats_stand_by_what_they_do_or_in_one_list() {
+    let mut board = board(vec![
+        section("pc", &[("one", &["asks", "quiet", "done"])]),
+        section("lap", &[("two", &["works"])]),
+    ]);
+    let folders = &mut board.groups.active.sections[0].folders;
+    folders[0].drafts = ids(&["idea"]);
+    let does = |id: &SharedString| match id.as_ref() {
+        "asks" => Some(State::Asks),
+        "works" => Some(State::Works),
+        "done" => Some(State::Done),
+        _ => None,
+    };
+    let mut own = Arranged::default();
+    own.side.group = By::State;
+    let (lines, _) = arranged(&board, &Lists::default(), &own, &does);
+    assert_eq!(
+        said(&lines, &board, Scope::Active),
+        [
+            "doing:Some(Needs)",
+            "chat:asks",
+            "doing:Some(Works)",
+            "chat:works",
+            "doing:Some(Done)",
+            "chat:done",
+            // What was written and never sent is as quiet as can be.
+            "doing:None",
+            "draft:idea",
+            "chat:quiet",
+        ]
+    );
+    own.side.group = By::None;
+    let (lines, _) = arranged(&board, &Lists::default(), &own, &does);
+    assert_eq!(
+        said(&lines, &board, Scope::Active),
+        [
+            "all",
+            "draft:idea",
+            "chat:asks",
+            "chat:quiet",
+            "chat:done",
+            "chat:works"
+        ]
+    );
+    // Neither is an order the reader gives.
+    assert!(items_of(&lines, 2, &board.groups.active).is_none());
+}
+
+#[test]
+fn history_stands_by_day_and_folder() {
+    let days = || {
+        vec![
+            section("today", &[("one", &["a"]), ("two", &["b"])]),
+            section("yesterday", &[("one", &["c"])]),
+            section("before", &[("one", &["d"])]),
+        ]
+    };
+    let (board, mut lists) = past(days());
+    let mut own = Arranged::default();
+    let shown = |lists: &Lists, own: &Arranged| {
+        let (lines, _) = arranged(&board, lists, own, &|_| None);
+        (said(&lines, &board, Scope::History), tops(&lines))
+    };
+    assert_eq!(own.side.past, Past::Both);
+    let (lines, tops) = shown(&lists, &own);
+    assert_eq!(
+        lines,
+        [
+            "seek",
+            "section:history/today",
+            "folder:history/today/one",
+            "chat:a",
+            "folder:history/today/two",
+            "chat:b",
+            "section:history/yesterday",
+            "folder:history/yesterday/one",
+            "chat:c",
+            // Those before the last two are away until their reader opens them.
+            "section:history/before",
+        ]
+    );
+    assert_eq!(
+        tops,
+        [0., 40., 77., 107., 140., 170., 208., 245., 275., 313.]
+    );
+    // What a search finds shows wherever it is.
+    lists.search_silently("d");
+    assert_eq!(shown(&lists, &own).0.last().unwrap(), "chat:d");
+    lists.search_silently("");
+    // By day alone, and by folder alone, each with its chats of every day.
+    own.side.past = Past::Sessions;
+    let (lines, _) = shown(&lists, &own);
+    assert_eq!(lines[1..4], ["section:history/today", "chat:a", "chat:b"]);
+    own.side.past = Past::Folders;
+    let (lines, _) = shown(&lists, &own);
+    assert_eq!(
+        lines[1..],
+        [
+            "folder:one",
+            "chat:a",
+            "chat:c",
+            "chat:d",
+            "folder:two",
+            "chat:b"
+        ]
+    );
+}
+
+#[test]
+fn chats_that_are_back_and_pinned_ones_come_above_the_folders() {
+    let mut board = board(vec![section("pc", &[("one", &["a"])])]);
     board.due = vec!["x".into(), "y".into()];
     board.reset = vec!["z".into()];
     board.groups.active.pinned = vec![Pinned {
@@ -138,11 +293,11 @@ fn cards_and_pinned_chats_come_above_the_computers() {
         folder: "one".into(),
     }];
     let (lines, _) = laid(&board, &Lists::default(), &[]);
-    assert_eq!(
-        tops(&lines),
-        [4., 36., 74., 122., 154., 202., 230., 274.],
-        "{lines:?}"
-    );
+    // The box of those that are back: its heading, three rows with why, and six beneath.
+    assert_eq!(lines[0].height, 30. + 3. * 46. + 6.);
+    let after = lines[0].height + 10.;
+    let at = [0., after, after + 30., after + 71., after + 101.];
+    assert_eq!(tops(&lines), at, "{lines:?}");
 }
 
 fn ids(ids: &[&str]) -> Vec<SharedString> {
@@ -166,11 +321,10 @@ fn what_works_for_a_chat_lies_under_its_row() {
     let mut lists = Lists::default();
     let (lines, _) = laid(&board, &lists, &rows);
     assert_eq!(under(&lines), ["started:s", "started:t"]);
-    // A step under the row, one apart, and two beneath before the next row's gap.
-    assert_eq!(tops(&lines)[2..], [63., 94., 121., 150.]);
+    assert_eq!(tops(&lines)[1..], [30., 61., 89., 117.]);
     lists.fold_under_silently("chat:a");
     let (lines, _) = laid(&board, &lists, &rows);
-    assert_eq!(tops(&lines)[2..], [63., 94.]);
+    assert_eq!(tops(&lines)[1..], [30., 61.]);
 }
 
 #[test]
@@ -210,7 +364,7 @@ fn only_what_works_now_lies_under_a_row() {
     // With nothing at work, nothing lies there.
     let rows = [at_rest("a"), at_rest("works")];
     let whole = laid(&board, &Lists::default(), &rows).0;
-    assert_eq!((under(&whole).len(), whole.len()), (0, 3));
+    assert_eq!((under(&whole).len(), whole.len()), (0, 2));
 }
 
 #[test]
@@ -234,9 +388,6 @@ fn a_run_shows_its_chats_at_work_or_itself() {
         run("again", &["shield"]),
     ];
     board.places.by_chat.insert("a".into(), runs);
-    board.runs = ids(&["own"]);
-    let own = ids(&["shield", "reader"]);
-    board.places.by_run.insert("own".into(), own);
     let rows = [
         at_rest("a"),
         at_rest("sword"),
@@ -244,11 +395,7 @@ fn a_run_shows_its_chats_at_work_or_itself() {
         at_rest("reader"),
     ];
     let (lines, _) = laid(&board, &Lists::default(), &rows);
-    // Atop, a run has a row of its own, so its chats at work alone lie under it.
-    assert_eq!(
-        under(&lines),
-        ["worker:shield", "worker:shield", "waiting:review"]
-    );
+    assert_eq!(under(&lines), ["worker:shield", "waiting:review"]);
 }
 
 #[test]
@@ -263,19 +410,17 @@ fn an_item_moves_with_everything_under_it() {
     let group = &board.groups.active;
     let names =
         |items: &[Item]| -> Vec<String> { items.iter().map(|item| item.id.to_string()).collect() };
-    let (space, items, at) = items_of(&lines, 2, group).unwrap();
+    let (space, items, at) = items_of(&lines, 1, group).unwrap();
     assert_eq!((space, at), (Space::Chats, 0));
     assert_eq!(names(&items), ["a", "b"]);
-    assert_eq!((items[0].top, items[0].bottom), (63., 122.));
-    assert_eq!(items[1].top, 123.);
-    let (space, items, at) = items_of(&lines, 5, group).unwrap();
+    assert_eq!((items[0].top, items[0].bottom), (30., 89.));
+    assert_eq!(items[1].top, 89.);
+    // The folders are one list, whichever computer each is on.
+    let (space, items, at) = items_of(&lines, 4, group).unwrap();
     assert_eq!((space, at), (Space::Folders, 1));
-    assert_eq!(names(&items), ["one", "two"]);
-    assert_eq!(items[0].lines, 1..5);
-    let (space, items, at) = items_of(&lines, 7, group).unwrap();
-    assert_eq!((space, at), (Space::Computers, 1));
-    assert_eq!(names(&items), ["pc", "lap"]);
-    assert!(items_of(&lines, 3, group).is_none(), "a row under another");
+    assert_eq!(names(&items), ["one", "two", "three"]);
+    assert_eq!(items[0].lines, 0..4);
+    assert!(items_of(&lines, 2, group).is_none(), "a row under another");
 }
 
 #[test]

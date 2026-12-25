@@ -25,9 +25,9 @@ use crate::{
     ui::shows_focus,
 };
 use gpui_kit::{
-    App, Context, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseDownEvent,
-    ParentElement, Pixels, Point, Render, Role, ScrollHandle, SharedString, Styled, Subscription,
-    Window, base::input::InputState, canvas, div, point, prelude::*, px,
+    App, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseDownEvent,
+    Pixels, Point, Render, ScrollHandle, SharedString, Styled, Subscription,
+    Window, base::input::InputState, canvas, point, prelude::*, px,
 };
 use keeping::Keeping;
 use keyboard::Wanted;

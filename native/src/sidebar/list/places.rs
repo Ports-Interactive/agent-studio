@@ -490,7 +490,6 @@ pub(super) mod tests {
                 line,
                 top,
                 height,
-                indented: true,
             });
         }
         let height = lines.last().map_or(4., Placed::bottom) + 8.;

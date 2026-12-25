@@ -20,16 +20,19 @@ use crate::{
     model::HasModel,
 };
 use gpui_kit::{
-    App, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, Render,
+    App, Bounds, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    Pixels, Render,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Window, point, px,
 };
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 pub struct Studio {
     looks: Looks,
     scroll: ScrollHandle,
     /// What showed last, which begins at its top.
     shown: SharedString,
+    /// The choices of the part come into view next, from under the drawing it was chosen on.
+    to_part: Rc<Cell<bool>>,
     /// The rest of a theme's colors show too.
     pub(super) more: bool,
     /// The next keys that are pressed are to do this.
@@ -71,6 +74,7 @@ impl Studio {
             looks: Looks::new(cx),
             scroll: ScrollHandle::new(),
             shown: SharedString::default(),
+            to_part: Rc::default(),
             more: false,
             keying: None,
             moving: None,
@@ -136,7 +140,20 @@ impl Studio {
             .key("customize/restore")
             .class_if(first, "dim")
             .press(move |_, _, cx| restore(options, cx));
-        let mut all = vec![el("div.map-part").child(el("b").child(part.name)).child(back)];
+        let (waits, scroll, own) = (self.to_part.clone(), self.scroll.clone(), cx.weak_entity());
+        let comes = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+            if !waits.replace(false) {
+                return;
+            }
+            let (scroll, own) = (scroll.clone(), own.clone());
+            window.defer(cx, move |_, cx| {
+                let (at, view) = (scroll.offset(), scroll.bounds());
+                scroll.set_offset(point(at.x, at.y - (bounds.top() - view.top() - px(6.))));
+                let _ = own.update(cx, |_, cx| cx.notify());
+            });
+        };
+        let head = el("div.map-part").key("customize/part").lies(comes);
+        let mut all = vec![head.child(el("b").child(part.name)).child(back)];
         all.extend(self.options(options, window, cx));
         if !part.does.is_empty() {
             all.push(el("h4").child("What it does"));
@@ -219,8 +236,12 @@ impl Render for Studio {
             (true, false) => edit.tab.to_string(),
         });
         if shown != self.shown {
+            // On a phone the drawing goes along with the choices.
+            match phone && of_parts && self.shown.starts_with("parts/") {
+                true => self.to_part.set(true),
+                false => self.scroll.set_offset(point(px(0.), px(0.))),
+            }
             self.shown = shown;
-            self.scroll.set_offset(point(px(0.), px(0.)));
             self.stop_keying(cx);
         }
         let own = look::chosen(cx);

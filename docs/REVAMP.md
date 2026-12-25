@@ -98,6 +98,14 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 - `cx.own()` is the arrangement (`look/arranged.rs`): how a part looks and what it does goes by it
   (`own.chat.work`, `own.acts.follow`, …). `look::set("chat.width", "wide", cx)` changes one value,
   `look::change`, and `look::begin` with `look::drift` while something is dragged; all of it can be undone.
+- `look::chosen(cx)` is the reader's own arrangement, whatever `cx.own()` shows in its place while "Hold for the
+  original" is held. `look::learn` has it be as something else keeps it, which Undo does not take back, and
+  `look::on_change` hears of every change.
+- What the picker of Customize can choose is told by `customize::part(el, "row", customize::of(&id), on)`: which
+  part (`PARTS` in `customize/choices.rs`), which of several, and whether it is the one that shows. A bar whose
+  buttons its reader arranges is drawn by `customize::bar(Bar::Head, buttons, cx)`, each button under its name
+  in `customize/bars.rs`, or none where it has nothing to do. `customize::{Looks, keep_look, copy_look, paste}`
+  are the looks, for Settings as well.
 - The page's words stay: names, titles and messages are the user's own choice after five rounds. Where the
   app has something the page has not, it is written in the same bare way, or left out of sight where the
   page's table of places (`WHERE` in the artifact's `places.js`, copied below) says so.
@@ -206,9 +214,9 @@ area under [State](#state). Nothing is pushed.
 | The kit (`kit/`), the frame, the tabs, the keys, the field that finds everything | done, to be finished with the areas |
 | The sidebar | drawn as designed; its tests are being brought along |
 | Chat | to do |
-| Message box and new chat | done; a comparison waits for the time bar of the side panel and the head of the chat |
-| Side panel | drawn as designed: `panel/` holds the tabs and what opens inside, `panels/` the pages, files and sub-agents of each chat, `viewers/viewer.rs` one file as large as the window |
+| Message box and new chat | done |
+| Side panel | done: `panel/` holds the tabs and what opens inside, `panels/` the pages, files and sub-agents of each chat, `viewers/viewer.rs` one file as large as the window |
 | Usage, Settings, Now, the dialogs of accounts and computers | done, with their tests |
-| Customize | to do |
+| Customize | done |
 | Workflows and screens | to do |
 

@@ -182,7 +182,7 @@ fn limited(of: &Of, limit: &SharedString, card: El, cx: &mut App) -> El {
     let models = (idle && alone).then(|| {
         soft("Another model")
             .key(of.key("limit/model"))
-            .press(|press, window, cx| composer::pick_model(press, window, cx))
+            .press(composer::pick_model)
     });
     let (held, waits) = match &plan {
         Some(plan) if ours => (plan.held && plan.at <= now, !plan.held),

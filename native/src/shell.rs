@@ -172,17 +172,20 @@ impl Render for Shell {
                 .child(main)
                 .children(beside)
         });
+        // Beside the page, or over the foot of a narrow window, which it is no part of there.
+        let low = editing && fit.slim();
+        let studio = |shows: bool| shows.then(|| Child::Any(self.studio.clone().into_any_element()));
         let win = el("div.win")
             .key("win")
             .class_if(!shows_side, "no-side")
             .children(side)
             .children(tabbed.then(|| Child::Any(self.tabs.clone().into_any_element())))
             .children(sheet)
-            .children(editing.then(|| Child::Any(self.studio.clone().into_any_element())));
+            .children(studio(editing && !low));
         let page = kit::page(cx)
             .attr_if(tabbed, "data-tabs")
             .attr_if(editing, "data-editing")
-            .attr_if(editing && fit.slim(), "data-low")
+            .attr_if(low, "data-low")
             .attr_if(picking, "data-picking")
             .attr_if(phone, "data-phone");
         let page = match phone {
@@ -206,7 +209,8 @@ impl Render for Shell {
                     cx.stop_propagation();
                 }
             }))
-            .child(win);
+            .child(win)
+            .children(studio(low));
         let page = if editing { page.put(self.over.clone()) } else { page };
         let page = over.into_iter().fold(page, El::put);
         page.put(sidebar::peeks(cx))

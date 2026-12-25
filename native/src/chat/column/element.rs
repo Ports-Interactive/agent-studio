@@ -388,6 +388,7 @@ fn row_id(key: &SharedString) -> ElementId {
 /// It stays as it was drawn while it is the same piece in the same place, with the same marks: what is
 /// hovered in one, or comes to another, draws that alone. Where it `slides` it is moved so too, all of it
 /// drawn for that, out of sight as well.
+#[allow(clippy::too_many_arguments, reason = "all that a row is drawn by")]
 pub(super) fn row_content(
     at: At,
     piece: &Piece,

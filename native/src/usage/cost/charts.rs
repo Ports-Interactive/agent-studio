@@ -68,12 +68,15 @@ fn moves(key: &str) -> bool {
     ["left", "right", "up", "down", "home", "end"].contains(&key)
 }
 
+/// Takes the keyboard to a column or an hour of a chart, or to none.
+type Goes = Rc<dyn Fn(Option<usize>, &mut App)>;
+
 /// What reads a chart by the keyboard: the one it has come to, and where to go on to.
 #[derive(Clone)]
 pub struct Along {
     pub at: Option<usize>,
     pub focus: FocusHandle,
-    pub go: Rc<dyn Fn(Option<usize>, &mut App)>,
+    pub go: Goes,
 }
 
 impl Along {
@@ -205,10 +208,11 @@ pub fn columns<'a>(
     let said: Vec<String> = said.collect();
     let columns = chart.columns.iter().enumerate().map(|(at, column)| {
         let named = at % every == from_end;
+        // One without a name keeps the room of it, so that all stand on one line.
         let name = if named {
             column.mark.clone()
         } else {
-            "".into()
+            "\u{a0}".into()
         };
         let own = el("div")
             .title(said[at].clone())
@@ -272,7 +276,7 @@ pub fn week(view: &View, heat: &Heat, along: Along) -> El {
     grid.push(el("small"));
     for hour in 0..24 {
         let name = if hour % 6 == 0 {
-            hour.to_string()
+            words::hour_label(hour)
         } else {
             String::new()
         };

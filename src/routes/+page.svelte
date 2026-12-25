@@ -1026,6 +1026,8 @@
   const workShown = new Set<string>();
   const shownWork = new Map<string, string>();
   let workReading = 0;
+  // The chat that shows the relay's work since it was opened, which the page reads.
+  let workHere = $state.raw<string>();
   // The desktop window holds its chats light too, the work of their replies kept in this
   // computer's files (src/lib/kept-work.ts): whole only the chats on screen and those at work.
   // `chatsWithWork` then names the chats that may hold work here.
@@ -1149,6 +1151,13 @@
         settleWork();
       }, recent + 50);
   }
+  /**
+   * Whether a reply shows before the work it recorded arrived here, as right after its chat opened.
+   * Until then nothing tells where what it sent on the way stands (src/lib/shown-places.ts).
+   */
+  const awaitsWork = (message: Message) =>
+    isLightMessage(message) &&
+    (storeKeepsWork() ? keptWork.has(message.id) : holdsLightChats() && workHere !== activeId);
   /** Gives the open chat the work its replies recorded, and lets the others go back to light. */
   async function showWork() {
     if (storeKeepsWork()) return settleWork();
@@ -1162,7 +1171,10 @@
       if (reading !== workReading || activeId !== id) return;
       // One the relay lacks yet holds everything here; its work arrives once it moves there.
       if (whole) attachWork(whole);
-      else workShown.add(id);
+      else {
+        workShown.add(id);
+        workHere = id;
+      }
     } catch {
       // Tried again after the next sync.
     }
@@ -1193,6 +1205,7 @@
     }
     chatsWithWork.add(conversation.id);
     workShown.add(conversation.id);
+    workHere = conversation.id;
   }
   /** A chat no longer shown lets go of the work the relay keeps for it. */
   function lightenChat(id: string) {
@@ -1215,6 +1228,7 @@
       shownWork.delete(message.id);
     }
     workShown.delete(id);
+    if (workHere === id) workHere = undefined;
     if (!kept) chatsWithWork.delete(id);
   }
   /** A chat whose own recorded work arrives here, as a reply this window follows does. */
@@ -5296,6 +5310,7 @@
               chatsWithWork.clear();
               workShown.clear();
               shownWork.clear();
+              workHere = undefined;
               workReading++;
               // Another workspace's replies are history here, not news.
               finishedChats = {};
@@ -11376,6 +11391,7 @@
 
 {#snippet comparedMessage(chat: Conversation, m: Message)}<MessageView
     message={m}
+    awaitsWork={awaitsWork(m)}
     onHold={m.status === 'running' ? pcHold(pcNow, chat.id, pcChatTitle) : undefined}
     underWay={m.status === 'running' ? pcActive(pcNow, chat.id) : undefined}
     holdChats={holdChats && { ...holdChats, self: chat.id }}
@@ -12512,6 +12528,7 @@
                       <span title={day.date}>{day.name}</span>
                     </div>{/if}<MessageView
                     message={m}
+                    awaitsWork={awaitsWork(m)}
                     questionDrafts={m.runId ? questionDrafts[m.runId] : undefined}
                     idle={waitsForWork(m)}
                     onHold={m.status === 'running' ? activeHold : undefined}

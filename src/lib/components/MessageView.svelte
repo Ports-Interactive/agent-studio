@@ -122,8 +122,11 @@
     openPage,
     implementPlan,
     startedChats = [],
+    awaitsWork = false,
   }: {
     message: Message;
+    /** It shows before the work it recorded arrived here, as right after its chat opened. */
+    awaitsWork?: boolean;
     /** The chats this reply's agent started (src/lib/started-chats.ts). */
     startedChats?: readonly StartedCard[];
     /** Questions Claude is still writing in this reply, which this window heard. */
@@ -237,7 +240,9 @@
   const files = $derived(messageFiles(message));
   // Where the reply shows what its agent sent the user on the way (src/lib/shown-places.ts), taken
   // as text so that only a change of it, and not each event of the reply, draws anything anew.
-  const placesNow = $derived(JSON.stringify(workPlaces(message, text, !!limit)));
+  const placesNow = $derived(
+    JSON.stringify(workPlaces(message, text, { limited: !!limit, awaited: awaitsWork })),
+  );
   const places = $derived<WorkPlaces>(JSON.parse(placesNow));
   // Its branch on its way on a merge train, whose arrival pc_wait waits for too.
   const riding = $derived(

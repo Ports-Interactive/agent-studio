@@ -9,7 +9,9 @@
  *   last of its comments to do so, where the comment stands in the work;
  * - and where none does, below the call that sent it, so the work goes on under it. Once the reply
  *   ended this folds away with its work, unless the answer, or a message to the user, was the next
- *   thing the agent wrote: then it follows that.
+ *   thing the agent wrote: then it follows that. An image Codex drew follows the answer then in any
+ *   case, as its own app has it in the conversation: its agent is told of no marker for one, and it
+ *   may be what the user asked for.
  *
  * An answer that shows nothing leaves the last comment that placed something in sight, as a message
  * to the user (`report`): a reply often ends with a short word on what it reported in full before,
@@ -35,6 +37,8 @@ export type WorkPlaces = {
   stands: Stand[];
   /** What follows each message to the user that no text of the reply places, by the message's id. */
   messages: [id: string, keys: string[]][];
+  /** What shows only with the reply's work, which is yet to arrive on this device. */
+  awaited?: string[];
   /** The comment that shows as a message to the user, though its agent sent it as none. */
   report?: string;
 };
@@ -45,15 +49,29 @@ type Text = { at: number; id: string; told: boolean; text: string };
 
 /**
  * The places of what `message` shows, whose answer reads `answer`. A reply a usage limit stopped
- * (`limited`) keeps its work in sight.
+ * (`limited`) keeps its work in sight. One that shows before its work arrived on this device
+ * (`awaited`), as a chat does that a phone opens, has no calls yet to tell where what it sent
+ * stands: what its answer places shows, and the rest comes with that work.
  */
-export function workPlaces(message: Message, answer: string, limited = false): WorkPlaces {
+export function workPlaces(
+  message: Message,
+  answer: string,
+  { limited = false, awaited = false } = {},
+): WorkPlaces {
   const files = messageFiles(message);
   const visuals = message.visualizations ?? [];
   if (!files.length && !visuals.length) return nothing;
   const running = message.status === 'running';
   // The answer of a structured reply is its JSON, which everything the reply showed follows.
   if (!running && message.settings?.outputSchema) return nothing;
+  const left = new Set([...visuals.map(visualKey), ...files.map(filesKey)]);
+  const take = (text: string) => markersIn(text).filter((key) => left.delete(key));
+  if (awaited) {
+    take(answer);
+    // An image Codex drew follows the answer of a reply that ended, wherever it was drawn.
+    const later = [...left].filter((key) => running || !key.startsWith('files:generated-'));
+    return { ...nothing, awaited: later };
+  }
   const { blocks } = message;
   const { comments, shows } = landmarksOf(message);
   const messages = new Set(message.interim?.map(({ id }) => id));
@@ -68,8 +86,6 @@ export function workPlaces(message: Message, answer: string, limited = false): W
     if (text && text !== own) texts.push({ at, id, told: messages.has(id), text: block.text });
   }
 
-  const left = new Set([...visuals.map(visualKey), ...files.map(filesKey)]);
-  const take = (text: string) => markersIn(text).filter((key) => left.delete(key));
   const places: WorkPlaces = { comments: [], stands: [], messages: [] };
   for (const { told, text } of texts) if (told) take(text);
   const answered = take(answer).length > 0;
@@ -78,27 +94,37 @@ export function workPlaces(message: Message, answer: string, limited = false): W
     if (keys.length) places.comments.unshift([texts[i].id, keys]);
   }
 
+  // Images Codex drew, which stay with the answer.
+  let drawn = 0;
   const standing = new Map<number, string>();
   const following = new Map<string, string[]>();
   for (const [key, at] of left.size ? callsOf(blocks, shows, visuals.map(visualKey), files) : []) {
     if (!left.has(key)) continue;
     const next = texts.find((text) => text.at > at);
+    const drew = callAt(blocks, at)?.operation === 'generateImage';
     if (next?.told) following.set(next.id, [...(following.get(next.id) ?? []), key]);
-    else if (next || running) standing.set(at, key);
-    else continue;
+    else if (running || (next && !drew)) standing.set(at, key);
+    else {
+      if (drew) drawn++;
+      continue;
+    }
     left.delete(key);
   }
   places.messages = [...following];
   places.stands = standsOf(blocks, shows, standing);
 
-  if (!running && !limited && !answered && !left.size && !messages.size)
+  if (!running && !limited && !answered && left.size === drawn && !messages.size)
     places.report = places.comments.pop()?.[0];
   return places;
 }
 
-/** The keys of what stands in the work, which the answer leaves out. */
-export const keysInWork = ({ comments, stands }: WorkPlaces) =>
-  new Set([...comments.flatMap(([, keys]) => keys), ...stands.flatMap(({ keys }) => keys)]);
+/** The keys of what stands in the work, or comes with it, which the answer leaves out. */
+export const keysInWork = ({ comments, stands, awaited = [] }: WorkPlaces) =>
+  new Set([
+    ...comments.flatMap(([, keys]) => keys),
+    ...stands.flatMap(({ keys }) => keys),
+    ...awaited,
+  ]);
 
 const callAt = (blocks: ContentBlock[], at: number): ToolActivity | undefined => {
   const block = blocks[at];
@@ -130,7 +156,10 @@ function callsOf(
     const key = named.get(tool.id) ?? named.get(tool.id.slice(tool.id.lastIndexOf(':') + 1));
     if (key) found.set(key, at);
     else if (tool.status === 'running' || tool.status === 'complete')
-      (tool.name.endsWith('visualize') ? drew : sent).push({ at, done: tool.status === 'complete' });
+      (tool.name.endsWith('visualize') ? drew : sent).push({
+        at,
+        done: tool.status === 'complete',
+      });
   }
   const pair = (keys: string[], calls: Call[]) => {
     const done = calls.filter((call) => call.done);

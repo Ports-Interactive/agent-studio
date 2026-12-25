@@ -1,5 +1,26 @@
 # Verification — 2026-09-08
 
+## What an agent sends on the way stands where it sent it — 2026-12-24
+
+The user wrote, with a picture of a reply of three hours that had two comparisons at its end, below the card of what it waited for: "I noticed some images showing at the bottom even thought the chat didn't finished yet, sometimes I even feel they send some of these by mistake because some of them are grouped at the end with no text there (but it's just a suspicion)".
+
+- Both are so. The user's saved chats hold 4,398 groups of files in 2,252 replies (read in place, copies of conflicts left out):
+  - Whatever an agent sent stood at the end of the reply until its answer placed it, below work that went on. One group in seven stood there while its agent wrote more. Of the 1,547 whose times are recorded, 118 did for over 10 minutes and 26 for over an hour, 7.4 hours at most. The two of the picture were sent 2 h 18 min and 2 h 43 min into a reply of 4 h 17 min, and no text ever placed them.
+  - The answer placed 4,315. Another 41 had their marker in a comment written on the way, which the app read nowhere, so they ended below the answer, away from their words. Codex drew 10 itself, for which its agent is told of no marker. The other 32 had none at all, and 27 of those are comparisons.
+  - For 19 of these 32 the agent opened a picture with its own viewer within three calls of sending them, as it did for 49 of those that an answer placed (1%): it compared them for itself. The guidance began "To compare images or 3D models side by side, call compare_files" and never said for whom.
+- Change: docs/CAPABILITIES.md, [What an agent sends on the way](CAPABILITIES.md#files-on-the-way). `src/lib/shown-places.ts` tells where each thing stands, and `src/lib/shown-hosts.ts` keeps it drawn once as it moves. The guidance and both tools' descriptions name the user first and say that only they see the files.
+- The reply of the picture, played again from its record on the page before and after: before, its end is that of the picture; now each comparison stands under the sentence that explains it, and the end shows the work. Seen in Edge, and in WebKit at the width of a phone.
+- Found on the way:
+  - A picture that had not come near the view yet stayed on "Loading image…" for good once a text had taken it from its first place. Svelte 5.57 runs no effect of what was mounted within an effect whose own place went in the same update. They are mounted outside of every effect.
+  - A phone shows a chat before its work arrived, and a 1.x window does so where it had left that to its file: what no text of the answer places comes with that work now, since it showed at the end first and went from there.
+  - A list for each comment, to divide those that place something, took 2 ms more of every event with 300 of them. `performance.spec.ts:537` noticed it, and only those that are divided have one now.
+- Cost of an event, as time of the page's thread, before and after at the same moment, three times, in development mode, for a reply of 1,522 calls and texts with 11 groups of files: 49.4 and 49.9 ms on average, and 43.5 and 44.6 for each word of a comment that places one.
+- The new words, tried on three moments of real chats at which an agent had compared pictures for itself, four times each with Opus: with the old ones it showed the user files in 4 of 12, with the new ones in 2 of 12, all of them placed in the answer. That is too few to prove anything.
+- Tests: `shown-places.test.ts` (the rule; the native window of 2.0 has the same cases), `tests/shown-places.spec.ts` in Edge and WebKit, of which 4 of the first 5 fail on the code before, and one test each in `viewer-light-chats.spec.ts` (the built Viewer on a real relay) and `light-desktop.spec.ts`, which fail without their part.
+- Checks: `npm run check`; 1,750 unit tests; all 858 browser tests in Edge and WebKit, of which five ran out of time beside other chats' builds and passed alone, and one is that above, and on the final code again the 157 of the views concerned; 422 tests of the core's providers, Clippy with warnings denied and `cargo fmt --check`.
+- Mine to choose, and not confirmed by the user: what no text places folds away with Work history once the reply ended; of several comments that mark one thing the last has it; where the answer shows nothing, the last comment that did stays in sight; images Codex drew stay with the answer.
+- Not exercised: the installed app, a real phone, and agents at work with the new guidance.
+
 ## A VPS that follows the betas — 2026-12-24
 
 The user asked why the Viewer and the VPS have no betas, and then: "I would like to start using the 2.0 on my mobile (viewer), the relay/server is used only by me anyways". Asked whether to publish the next beta with it, they answered "Not yet".

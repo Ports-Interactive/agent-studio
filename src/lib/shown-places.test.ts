@@ -67,7 +67,7 @@ const reply = (blocks: ContentBlock[], extra: Partial<Message> = {}): Message =>
 const text = (message: Message) =>
   message.blocks.flatMap((block) => (block.type === 'markdown' ? [block.text] : [])).join('\n');
 const placesOf = (message: Message, limited = false) =>
-  workPlaces(message, text(message), limited);
+  workPlaces(message, text(message), { limited });
 const below = (message: Message) =>
   placesOf(message).stands.map(({ after, keys }) => [after, ...keys]);
 const mark = (id: string) => `<!-- files:${id} -->`;
@@ -154,11 +154,33 @@ describe('where a reply shows what its agent sent on the way', () => {
   });
 
   it('shows with the answer what no recorded call sent', () => {
-    // As another device follows a reply whose earlier calls it does not have, and light chats.
+    // As another device follows a reply whose earlier calls it does not have.
     const message = reply([answer('Done.')], { status: 'complete', sentFiles: [group('a')] });
     expect(placesOf(message)).toEqual({ comments: [], stands: [], messages: [] });
     expect(placesOf(reply([run('1')], { sentFiles: [group('a')] })).stands).toEqual([]);
     expect(placesOf(reply([send('a')]))).toEqual({ comments: [], stands: [], messages: [] });
+  });
+
+  it('keeps back what the answer does not place until the work arrives that tells where it stands', () => {
+    const sentFiles = [group('a'), group('b'), group('generated-ig_1')];
+    const light = reply([answer(`The two:\n\n${mark('a')}`)], { status: 'complete', sentFiles });
+    const awaited = (message: Message) => workPlaces(message, text(message), { awaited: true });
+    expect(awaited(light)).toEqual({
+      comments: [],
+      stands: [],
+      messages: [],
+      awaited: ['files:b'],
+    });
+    expect(keysInWork(awaited(light))).toEqual(new Set(['files:b']));
+    // A reply that runs has it all in its work, as far as anything tells yet.
+    expect(awaited(reply([], { sentFiles })).awaited).toEqual([
+      'files:a',
+      'files:b',
+      'files:generated-ig_1',
+    ]);
+    expect(awaited(reply([])).awaited).toBeUndefined();
+    const json = { settings: { outputSchema: '{}' } as unknown as Message['settings'] };
+    expect(awaited({ ...light, ...json }).awaited).toBeUndefined();
   });
 
   it('keeps the last report in sight where the answer shows nothing', () => {
@@ -260,6 +282,13 @@ describe('where a reply shows what its agent sent on the way', () => {
       ['codex:thread:ig_1', 'files:generated-ig_1'],
       ['codex:thread:exec-7', 'files:pair'],
     ]);
+    // Its agent cannot place what it drew, which the answer has once the reply ended.
+    message.blocks.push(said('p1', 'Saving it to the folder.'), run('3'), answer('Saved.'));
+    message.status = 'complete';
+    expect(below(message)).toEqual([['codex:thread:exec-7', 'files:pair']]);
+    // That stands for no word of the answer's: the last report stays in sight all the same.
+    message.blocks.splice(4, 1, said('p1', `The two:\n\n${mark('pair')}`));
+    expect(placesOf(message)).toEqual({ comments: [], stands: [], messages: [], report: 'p1' });
   });
 
   it('leaves a structured reply its files after the JSON', () => {

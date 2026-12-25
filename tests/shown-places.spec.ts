@@ -37,15 +37,14 @@ const command = (id: string, line: string, status = 'complete') =>
     command: line,
   });
 /** The agent shows a comparison of two pictures, or one alone, as its CLI reports it. */
-async function send(page: Page, id: string, pictures = 2) {
+function sent(runId: string, id: string, pictures = 2): unknown[] {
   const name = `mcp__agent_studio__${pictures > 1 ? 'compare_files' : 'send_files'}`;
-  await emit(page, call(id, name, 1, 'running'));
-  await emit(page, {
+  const group = {
     kind: 'sentfiles',
     sentFiles: {
       id,
       revision: 1,
-      runId: await runId(page),
+      runId,
       toolId: `toolu_${id}`,
       caption: `The ${id}`,
       ...(pictures > 1 ? { compare: true } : {}),
@@ -58,8 +57,11 @@ async function send(page: Page, id: string, pictures = 2) {
         height: 64,
       })),
     },
-  });
-  await emit(page, call(id, name, 2, 'complete'));
+  };
+  return [call(id, name, 1, 'running'), group, call(id, name, 2, 'complete')];
+}
+async function send(page: Page, id: string, pictures = 2) {
+  for (const event of sent(await runId(page), id, pictures)) await emit(page, event);
 }
 const say = (page: Page, id: string, revision: number, text: string) =>
   emit(page, { kind: 'progress', id, revision, text });
@@ -94,7 +96,9 @@ async function start(page: Page) {
 }
 const reply = (page: Page) => page.getByTestId('message').last();
 const shown = (page: Page, id: string) =>
-  reply(page).locator('.sent-files').filter({ hasText: `The ${id}` });
+  reply(page)
+    .locator('.sent-files')
+    .filter({ hasText: `The ${id}` });
 const top = async (locator: Locator) => (await locator.boundingBox())!.y;
 /** That these follow one another down the page. */
 async function expectInOrder(...parts: Locator[]) {
@@ -208,6 +212,30 @@ test('a picture keeps what its reader does with it as the reply takes it from pl
   await expect(viewer).toHaveCount(0);
   await expect(shown(page, 'oak').getByRole('radio', { name: 'Free' })).toBeChecked();
   await expectInOrder(reply(page).getByText('Both of them'), shown(page, 'oak'));
+});
+
+test('a picture far above loads once a text brings it into view @webkit', async ({ page }) => {
+  await start(page);
+  const run = await runId(page);
+  // Far above the end by the time the chat is drawn, so that nothing of them is read yet.
+  const steps = Array.from({ length: 60 }, (_, step) => ({
+    kind: 'progress',
+    id: `p${step}`,
+    revision: 1,
+    text: `Step ${step} takes a line of its own to tell.`,
+  }));
+  await page.evaluate(
+    (events) => events.forEach((event) => (window as any).emitCapability(event)),
+    [...sent(run, 'oak'), ...sent(run, 'sky', 1), ...steps],
+  );
+  await expect(reply(page).getByText('Step 59')).toBeInViewport();
+  await expect(shown(page, 'oak')).toBeAttached();
+  await page.waitForTimeout(300);
+  await expect(reply(page).locator('.sent-files img')).toHaveCount(0);
+  await say(page, 'last', 1, `Both:\n\n${mark('oak')}\n\n${mark('sky')}`);
+  await expectInOrder(reply(page).getByText('Both:'), shown(page, 'oak'), shown(page, 'sky'));
+  await expect(shown(page, 'oak').locator('img')).toHaveCount(2);
+  await expect(shown(page, 'sky').locator('img')).toHaveCount(1);
 });
 
 test('one that folds away with the work while it is open stays open until its reader closes it', async ({

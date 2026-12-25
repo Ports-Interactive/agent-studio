@@ -161,11 +161,6 @@
     owner ? undefined : replyStatus === 'running' ? 'writing' : 'cards',
   );
   const groups = $derived(groupActivityEntries(entries));
-  /** A comment, divided where it shows something. */
-  const commentParts = (id: string, text: string): ReplyPart[] =>
-    shows?.parts.get(id) ?? [
-      { key: 'text:start', type: 'text', html: renderMarkdown(text, artifactCards) },
-    ];
   // While the reply runs, each call shows what it is doing in a row of its own until it folds
   // into its group's summary.
   const live = $derived(replyStatus === 'running' && !settled);
@@ -710,13 +705,23 @@
       {:else}
         {@const entry = group.entry}
         {#if entry.progress}
-          {#each commentParts(entry.progress.id, entry.text) as part (part.key)}
-            {#if part.type === 'text'}
-              {@const html = part.html}
-              <!-- Sanitized markdown; nested links provide keyboard interaction. -->
-              {@render growing(html, 'prose progress-message', progressLink)}
-            {:else}{@render shownPart(part)}{/if}
-          {/each}
+          <!-- One that shows something is divided there. Its words up to that are drawn as any other
+               comment's: they stay as they are once it divides, and no comment has a list of its own,
+               which took 2 ms of each event with 300 of them. -->
+          {@const divided = shows?.parts.get(entry.progress.id)}
+          {@const html = divided
+            ? divided[0].type === 'text' && divided[0].html
+            : renderMarkdown(entry.text, artifactCards)}
+          <!-- Sanitized markdown; nested links provide keyboard interaction. -->
+          {#if html !== false}{@render growing(html, 'prose progress-message', progressLink)}{/if}
+          {#if divided}
+            {#each divided.slice(html === false ? 0 : 1) as part (part.key)}
+              {#if part.type === 'text'}
+                {@const html = part.html}
+                {@render growing(html, 'prose progress-message', progressLink)}
+              {:else}{@render shownPart(part)}{/if}
+            {/each}
+          {/if}
         {:else}<p class="timeline-note">{entry.text}</p>{/if}
       {/if}
     {/each}
@@ -1121,6 +1126,9 @@
   .shown-entry {
     min-width: 0;
     margin: 4px 0 -8px;
+  }
+  .shown-entry + .shown-entry {
+    margin-top: 0;
   }
   /* Reasoning reads as quieter prose beside a brain mark, aligned with tool group labels. */
   .reasoning-entry {

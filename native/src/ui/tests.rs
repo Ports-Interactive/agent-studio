@@ -1,80 +1,26 @@
 //! What the controls do with the keyboard and the pointer, in a window that is never shown.
 use super::*;
 use crate::{
+    kit,
     look::colors::Rgb,
-    testing::{Stage, choose_all, click, focused, keys, place, reads, settle, stage, told, wheel},
+    testing::{
+        Stage, button, choose_all, click, focused, keys, place, reads, settle, stage, told, wheel,
+    },
 };
 use gpui_kit::{
     AnyView, AppContext, Context, Entity, InteractiveElement, Modifiers, MouseButton,
     ParentElement, Render, Role, ScrollHandle, TestAppContext, VisualTestContext, accesskit,
-    base::input::InputState, point,
+    base::input::InputState, div, point,
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 type Said = Rc<RefCell<Vec<String>>>;
 
 #[gpui_kit::test]
-fn a_picker_opens_steps_and_chooses_from_the_keyboard(cx: &mut TestAppContext) {
-    let said = Said::default();
-    let tell = said.clone();
-    let value = Rc::new(RefCell::new(SharedString::from("graphite")));
-    let shown = value.clone();
-    let options = Rc::new(vec![
-        Choice::new("graphite", "Graphite"),
-        Choice::new("midnight", "Midnight"),
-        Choice::new("forest", "Forest"),
-    ]);
-    let (_, cx) = stage(cx, move |_, cx| {
-        let (tell, value, view) = (tell.clone(), value.clone(), cx.entity());
-        picker("theme", "Theme", options.clone(), shown.borrow().clone())
-            .on_change(move |id, _, cx| {
-                tell.borrow_mut().push(id.to_string());
-                *value.borrow_mut() = id.clone();
-                view.update(cx, |_, cx| cx.notify());
-            })
-            .into_any_element()
-    });
-    keys("tab down", cx);
-    assert!(
-        place("theme/popover", cx).is_some(),
-        "an arrow opens the list"
-    );
-    keys("down down down enter", cx);
-    assert_eq!(*said.borrow(), ["forest"], "it stops at the last option");
-    assert!(place("theme/popover", cx).is_none());
-    // Letters go to the name they begin.
-    keys("enter m enter", cx);
-    assert_eq!(*said.borrow(), ["forest", "midnight"]);
-    keys("enter escape", cx);
-    assert!(place("theme/popover", cx).is_none());
-    // The pointer opens it, chooses, and closes it from the trigger or beside it.
-    click("theme", cx);
-    click("theme/options/graphite", cx);
-    assert_eq!(said.borrow().last().unwrap(), "graphite");
-    click("theme", cx);
-    assert!(place("theme/popover", cx).is_some());
-    click("theme", cx);
-    assert!(
-        place("theme/popover", cx).is_none(),
-        "its trigger closes it"
-    );
-    click("theme", cx);
-    cx.simulate_click(point(px(880.), px(680.)), Modifiers::default());
-    settle(cx);
-    assert!(
-        place("theme/popover", cx).is_none(),
-        "a press beside it closes it"
-    );
-}
-
-#[gpui_kit::test]
-fn an_icon_says_its_name_once_the_pointer_rests_on_it(cx: &mut TestAppContext) {
+fn a_hint_comes_once_the_pointer_rests(cx: &mut TestAppContext) {
     let (_, cx) = stage(cx, |_, _| {
-        let gear = Button::icon("gear", icon("settings", 17.), "Settings");
-        div()
-            .child(gear)
-            .child(Button::new("save", "Save"))
-            .into_any_element()
+        let gear = div().id("gear").size(px(30.)).hint("Settings");
+        measured("gear", gear).into_any_element()
     });
     let rest = |name: &str, for_ms: u64, cx: &mut gpui_kit::VisualTestContext| {
         let at = place(name, cx).unwrap().center();
@@ -87,7 +33,6 @@ fn an_icon_says_its_name_once_the_pointer_rests_on_it(cx: &mut TestAppContext) {
     let hint = rest("gear", 300, cx).expect("its name");
     let gear = place("gear", cx).unwrap();
     assert!(hint.top() > gear.center().y + px(16.), "below the pointer");
-    assert!(rest("save", 900, cx).is_none(), "a label is not said twice");
 }
 
 /// Its words stand on one line while they have room, and break only once they are wider than a hint gets.
@@ -148,57 +93,6 @@ impl<T: Clone + 'static> Shared<T> {
 }
 
 #[gpui_kit::test]
-fn a_dialog_keeps_the_keyboard_and_closes_as_asked(cx: &mut TestAppContext) {
-    let open = Shared::new(true);
-    let saved = Shared::new(0);
-    let shown = (open.clone(), saved.clone());
-    let (_, cx) = stage(cx, move |_, cx| {
-        let view = cx.entity();
-        let (open, saved) = shown.clone();
-        let is_open = open.get();
-        let reopen = (open.clone(), view.clone());
-        div()
-            .child(
-                Button::new("open", "Open")
-                    .on_click(move |_, _, cx| reopen.0.set(&reopen.1, true, cx)),
-            )
-            .children(is_open.then(|| {
-                let closed = view.clone();
-                dialog("rename", "Rename")
-                    .on_close(move |_, cx| open.set(&closed, false, cx))
-                    .child(Button::new("save", "Save").on_click(move |_, _, cx| {
-                        let count = saved.get() + 1;
-                        saved.set(&view, count, cx);
-                    }))
-            }))
-            .into_any_element()
-    });
-    assert!(place("rename", cx).is_some());
-    // Tab goes to its close button, to Save, and around again: never to what lies under it.
-    keys("tab", cx);
-    assert_eq!(focused(cx).as_deref(), Some("rename/close"));
-    keys("tab", cx);
-    assert_eq!(focused(cx).as_deref(), Some("save"));
-    keys("enter", cx);
-    assert_eq!((saved.get(), open.get()), (1, true));
-    keys("tab tab enter", cx);
-    assert_eq!((saved.get(), open.get()), (2, true));
-    // A press beside it changes nothing; Escape and its button close it.
-    cx.simulate_click(point(px(5.), px(690.)), Modifiers::default());
-    settle(cx);
-    assert!(open.get());
-    keys("escape", cx);
-    assert!(!open.get());
-    click("open", cx);
-    assert!(open.get());
-    click("rename/close", cx);
-    assert!(!open.get());
-    // Focus is back on what opened it.
-    keys("enter", cx);
-    assert!(open.get());
-}
-
-#[gpui_kit::test]
 fn what_a_dialog_covers_lets_go_of_the_pointer(cx: &mut TestAppContext) {
     let open = Shared::new(false);
     let shown = open.clone();
@@ -208,8 +102,11 @@ fn what_a_dialog_covers_lets_go_of_the_pointer(cx: &mut TestAppContext) {
         let held = Held::new("under", None, true, window, cx);
         *seen.0.borrow_mut() = held.hovered();
         let under = div().id("under").touches(&held.touch).size(px(80.));
-        let covered = shown.get().then(|| dialog("over", "Over"));
-        div().child(under).children(covered).into_any_element()
+        let covered = shown
+            .get()
+            .then(|| kit::dialog("over", "Over").draw(window, cx));
+        let page = kit::page(cx).put(under).children(covered);
+        page.into_any_element()
     });
     cx.simulate_mouse_move(point(px(20.), px(20.)), None, Modifiers::default());
     settle(cx);
@@ -239,7 +136,7 @@ fn a_menu_acts_and_gives_focus_back(cx: &mut TestAppContext) {
             Item::new("remove", "Delete", "trash", act("delete")),
         ];
         div()
-            .child(Button::new("more", "More").on_click(move |_, window, cx| {
+            .child(button("more", "More").press(move |_, window, cx| {
                 let menu = Menu::open(point(px(40.), px(60.)), window, cx);
                 let menu = cx.new(|_| menu);
                 opens.0.set(&opens.1, Some(menu), cx);
@@ -312,11 +209,11 @@ fn a_disabled_control_does_nothing(cx: &mut TestAppContext) {
         let (off, on) = (tells("off"), tells("on"));
         div()
             .child(
-                Button::new("off", "Off")
+                button("off", "Off")
                     .disabled(true)
-                    .on_click(move |_, _, _| off()),
+                    .press(move |_, _, _| off()),
             )
-            .child(Button::new("on", "On").on_click(move |_, _, _| on()))
+            .child(button("on", "On").press(move |_, _, _| on()))
             .into_any_element()
     });
     click("off", cx);
@@ -455,8 +352,8 @@ fn a_press_or_the_wheel_ends_the_middle_buttons_scrolling(cx: &mut TestAppContex
     let tell = said.clone();
     let (_, cx) = stage(cx, move |_, _| {
         let tell = tell.clone();
-        let button = Button::new("on", "On")
-            .on_click(move |_, _, _| tell.borrow_mut().push("pressed".into()));
+        let button =
+            button("on", "On").press(move |_, _, _| tell.borrow_mut().push("pressed".into()));
         let code = div().flex_none().w(px(900.)).h(px(20.));
         let content = div()
             .h(px(1000.))
@@ -552,7 +449,7 @@ fn assistive_technology_presses_a_control_out_of_sight(cx: &mut TestAppContext) 
         let tells = |name: &'static str| {
             let tell = tell.clone();
             let press = move || tell.borrow_mut().push(name.into());
-            Button::new(name, name).on_click(move |_, _, _| press())
+            button(name, name).press(move |_, _, _| press())
         };
         let content = div()
             .h(px(1000.))
@@ -589,8 +486,8 @@ fn tab_comes_to_a_box_so_that_its_keys_scroll_it(cx: &mut TestAppContext) {
     let tell = said.clone();
     let (_, cx) = stage(cx, move |_, _| {
         let tell = tell.clone();
-        let within = Button::new("within", "Within")
-            .on_click(move |_, _, _| tell.borrow_mut().push("within".into()));
+        let within = button("within", "Within")
+            .press(move |_, _, _| tell.borrow_mut().push("within".into()));
         let output = scroll_box("output")
             .track(&whole)
             .stop(Role::Region, "Output text", Some("All of it".into()))
@@ -598,7 +495,7 @@ fn tab_comes_to_a_box_so_that_its_keys_scroll_it(cx: &mut TestAppContext) {
             .h(px(200.))
             .child(div().h(px(1000.)).child(within));
         div()
-            .child(Button::new("before", "Before"))
+            .child(button("before", "Before"))
             .child(output)
             .into_any_element()
     });
@@ -628,7 +525,7 @@ fn what_has_the_keyboard_within_a_box_keeps_its_keys(cx: &mut TestAppContext) {
     let (_, cx) = stage(cx, move |window, cx| {
         let tell = tell.clone();
         let state = state.get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx)));
-        let go = Button::new("go", "Go").on_click(move |_, _, _| {
+        let go = button("go", "Go").press(move |_, _, _| {
             tell.borrow_mut().push("go".into());
         });
         let content = div()
@@ -662,7 +559,7 @@ fn a_kept_view_is_still_told(cx: &mut TestAppContext) {
     impl Render for Kept {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             self.0.set(self.0.get() + 1);
-            Button::new("kept", "Kept")
+            button("kept", "Kept")
         }
     }
     let (drawn, count) = (
@@ -676,9 +573,9 @@ fn a_kept_view_is_still_told(cx: &mut TestAppContext) {
         let size = gpui_kit::StyleRefinement::default().w(px(100.)).h(px(40.));
         div()
             .flex()
-            .child(Button::new("before", format!("Before {}", counts.get())))
+            .child(button("before", format!("Before {}", counts.get())))
             .child(AnyView::from(kept.clone()).cached(size))
-            .child(Button::new("after", "After"))
+            .child(button("after", "After"))
             .into_any_element()
     });
     let names = |lines: Vec<String>| -> Vec<String> {
@@ -817,13 +714,13 @@ fn what_is_in_a_kept_part_goes_on_where_it_was(cx: &mut TestAppContext) {
                     (),
                     move |_, _| {
                         inners.set(inners.get() + 1);
-                        Button::new("within", "Within").into_any_element()
+                        button("within", "Within").into_any_element()
                     },
                     window,
                     cx,
                 );
-                let press = Button::new("press", format!("Pressed {known}"));
-                let press = press.on_click(move |_, _, cx| {
+                let press = button("press", format!("Pressed {known}"));
+                let press = press.press(move |_, _, cx| {
                     presses.update(cx, |presses, cx| {
                         *presses += 1;
                         cx.notify();

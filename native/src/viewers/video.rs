@@ -3,22 +3,20 @@
 //! on this computer streams as it plays; another computer's is read whole, once the reader asks to
 //! play it.
 use super::{
-    card::{Figures, Tone, file_card, note, own_keys, retry},
-    room::shaped,
+    card::{Act, fails, own_keys, round, waits},
     shelf::Kept,
     shown,
 };
 use crate::{
     client::Host,
     format,
+    kit::{El, el, ib_of, icon},
     look::HasLook,
-    motion::fading,
-    ui::{Held, TextStyles, Touchable, icon, measured, ringed},
     web::{Content, Lent, PageEvent, Phase, Source, WebPage, file_address, web_view},
 };
 use gpui_kit::{
-    AnyElement, App, Context, Corners, Entity, EventEmitter, IntoElement, ParentElement, Pixels,
-    SharedString, Size, Styled, Window, base, div, prelude::*, px, size,
+    App, Context, Corners, Entity, EventEmitter, InteractiveElement as _, Pixels, SharedString,
+    Size, Window, px, size,
 };
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -232,13 +230,8 @@ pub fn played_as(kind: &str) -> &str {
     }
 }
 
-/// The player, or what stands in its place until it is there.
-fn player(
-    video: &Entity<Video>,
-    corners: impl Into<Corners<Pixels>>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+/// `room` with the player, or what stands in its place until it is there.
+fn player(video: &Entity<Video>, room: El, cx: &mut App) -> El {
     video.update(cx, |video, cx| video.near(cx));
     let look = cx.look();
     let state = video.read(cx);
@@ -250,87 +243,41 @@ fn player(
             _ => None,
         })
         .or_else(|| state.error.clone());
-    let corners = corners.into();
-    let room = div()
-        .size_full()
-        .relative()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_tl(corners.top_left)
-        .rounded_tr(corners.top_right)
-        .rounded_br(corners.bottom_right)
-        .rounded_bl(corners.bottom_left)
-        .bg(look.viewer_scrim);
     if let Some(reason) = failed {
         let id = state.kept.element("retry-video");
         let video = video.clone();
-        let again = retry(id, move |window, cx| {
+        return room.child(fails(reason, id, move |window, cx| {
             video.update(cx, |video, cx| video.retry(window, cx));
-        });
-        let failed = note(state.kept.element("video-note"), reason)
-            .failed(again)
-            .tone(Tone::Viewer);
-        return room.child(failed).into_any_element();
+        }));
     }
     if let Some(page) = page {
+        let shown = web_view(&page)
+            .named(state.name().clone())
+            .rounded(Corners::all(round(cx)))
+            .on(look.viewer_scrim);
         return room
             .on_key_down(own_keys)
-            .child(
-                web_view(&page)
-                    .named(state.name().clone())
-                    .rounded(corners)
-                    .on(look.viewer_scrim),
-            )
-            .into_any_element();
+            .child(el("div.film-in").put(shown));
     }
     if state.reading {
-        let id = state.kept.element("video-note");
-        let reads = note(id, "Loading video…").tone(Tone::Viewer);
-        return room.child(reads).into_any_element();
+        return room.child(waits("Loading"));
     }
-    let size = format::bytes(state.kept.file.bytes);
-    room.child(start(video, size, window, cx))
-        .into_any_element()
-}
-
-/// The button that asks for another computer's video, which may be large.
-fn start(
-    video: &Entity<Video>,
-    size: String,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement {
-    let look = cx.look();
-    let id = video.read(cx).kept.element("play-video");
-    let held = Held::new(id, None, true, window, cx);
-    let background = match held.hovered() {
-        true => look.viewer_control_hover,
-        false => look.viewer_control,
-    };
-    let background = fading(&held.id, "background", background, window, cx);
-    let height = look.control_px(40.);
+    // Another computer's, which may be large, comes once its reader asks for it.
+    let (id, size) = (
+        state.kept.element("play-video"),
+        format::bytes(state.kept.file.bytes),
+    );
     let video = video.clone();
-    let button = base::Button::new(held.id.clone())
-        .track_focus(&held.focus)
-        .touches(&held.touch)
-        .accessibility_label(format!("Play video, {size}"))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .h(height)
-        .px(px(18.))
-        .border_1()
-        .border_color(look.viewer_border)
-        .rounded_full()
-        .bg(background)
-        .text_color(look.viewer_text)
-        .sized(look.text_sm, &look)
-        .cursor_pointer()
-        .on_click(move |_, _, cx| video.update(cx, |video, cx| video.play(cx)))
-        .child(icon("play", 18.).color(look.viewer_text))
-        .child(div().figures(&look).child(format!("Play video, {size}")));
-    ringed(button, &held, height / 2.)
+    let start = el("button.go.round")
+        .key(id)
+        .says(format!("Play video, {size}"))
+        .child(icon("play", 16.))
+        .press(move |_, _, cx| video.update(cx, |video, cx| video.play(cx)));
+    room.child(
+        el("div.film-start")
+            .child(start)
+            .child(el("small").child(size)),
+    )
 }
 
 thread_local! {
@@ -344,35 +291,35 @@ fn room_height(picture: Option<(u32, u32)>, view: Pixels) -> impl Fn(Pixels) -> 
     move |width| (width / aspect).min(view * 0.7).min(px(560.))
 }
 
-/// The card of a video in the chat.
-pub fn card(
-    video: &Entity<Video>,
-    expand: impl Fn(&mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let look = cx.look();
+/// The card of a video in the chat, as wide as that and as high as its picture asks for.
+pub fn card(video: &Entity<Video>, expand: Act, window: &mut Window, cx: &mut App) -> El {
     let state = video.read(cx);
     let id = state.kept.element("video");
-    let place = format!("video-picture/{}", state.kept.key());
-    let (name, detail, large) = (state.name().clone(), state.detail(), state.large);
-    let height = room_height(state.size(), window.viewport_size().height);
-    let height = move |width: Pixels| {
-        WIDE.set(width.as_f32());
-        height(width)
-    };
-    let shows = match large {
-        // The viewer has it: its place stays, so that nothing moves.
-        true => div()
-            .size_full()
-            .rounded(look.radius_xs)
-            .bg(look.viewer_scrim)
-            .into_any_element(),
-        false => player(video, look.radius_xs, window, cx),
-    };
-    file_card(id, "film", name, detail, expand)
-        .child(measured(place, shaped(height, shows)))
-        .into_any_element()
+    let size = format::bytes(state.kept.file.bytes);
+    let says = SharedString::from(format!("{}, {size}", state.name()));
+    let detail = state.detail();
+    let (picture, large) = (state.size().unwrap_or((16, 9)), state.large);
+    let most = (window.viewport_size().height.as_f32() * 0.7).min(560.);
+    let film = el("div.film")
+        .key(SharedString::from(format!(
+            "video-picture/{}",
+            state.kept.key()
+        )))
+        .style(format!(
+            "aspect-ratio:{}/{};max-height:{most}px",
+            picture.0, picture.1
+        ))
+        .lies(|bounds, _, _| WIDE.set(bounds.size.width.as_f32()));
+    // The viewer has it while it is large: its place stays, so that nothing moves.
+    let film = if large { film } else { player(video, film, cx) };
+    let line = el("div.file-line")
+        .child(el("small").title(detail).child(says))
+        .child(
+            ib_of("maximize-2", 14., "As large as the window")
+                .key(crate::ui::part(&id, "expand"))
+                .press(move |_, window, cx| expand(window, cx)),
+        );
+    el("div.shows").key(id.clone()).child(film).child(line)
 }
 
 /// How large a picture shows whole in `room`, in whole pixels.
@@ -383,17 +330,10 @@ fn fitted(picture: (u32, u32), room: Size<Pixels>) -> Size<Pixels> {
 }
 
 /// A video at full size, as large as `room` allows.
-pub fn large(
-    video: &Entity<Video>,
-    room: Size<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let look = cx.look();
+pub fn large(video: &Entity<Video>, room: Size<Pixels>, cx: &mut App) -> El {
     let state = video.read(cx);
     let id = state.kept.element("video-large");
-    let plays = state.page.is_some();
-    let size = match state.size().filter(|_| plays) {
+    let size = match state.size().filter(|_| state.page.is_some()) {
         Some(picture) => fitted(picture, room),
         // Without a player there is a box for its button, 16 by 9.
         None => {
@@ -401,22 +341,12 @@ pub fn large(
             size(width, (width / 16. * 9.).min(room.height))
         }
     };
-    let radius = if plays {
-        look.radius_md
-    } else {
-        look.radius_xs
-    };
-    let shown = player(video, radius, window, cx);
-    div()
-        .id(id)
+    let [width, height] = [size.width, size.height].map(|side| side.as_f32());
+    let film = el("div.film")
+        .key(id)
         .occlude()
-        .flex_none()
-        .w(size.width)
-        .h(size.height)
-        .rounded(radius)
-        .when(plays, |this| this.shadow(look.shadow_xl.clone()))
-        .child(shown)
-        .into_any_element()
+        .style(format!("flex:none;width:{width}px;height:{height}px"));
+    player(video, film, cx)
 }
 
 #[cfg(test)]

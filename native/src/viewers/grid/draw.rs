@@ -5,7 +5,7 @@ use super::{
     layout::{Cell, Layout, length},
 };
 use crate::{
-    look::Tokens,
+    look::{HasLook, Tokens},
     viewers::{corners::hair, table::Table, tables},
 };
 use gpui_kit::{
@@ -15,7 +15,7 @@ use gpui_kit::{
 use std::{collections::HashMap, rc::Rc};
 
 /// How much room a cell keeps at either side of its text.
-const PADDING: f32 = 8.;
+const PADDING: f32 = 11.;
 
 /// The text of the cells the last frame drew, as it was set, and what that went by.
 #[derive(Default)]
@@ -30,7 +30,6 @@ pub(super) struct Drawing<'a> {
     /// How far past the view is scrolled.
     pub past: [f64; 2],
     pub bounds: Bounds<Pixels>,
-    pub preview: bool,
     pub look: Rc<Tokens>,
 }
 
@@ -74,11 +73,7 @@ impl Drawing<'_> {
             lines.of = Some((look.clone(), layout.widths.clone()));
         }
         let mut before = std::mem::take(&mut lines.held);
-        let text_size = if self.preview {
-            look.text_xs
-        } else {
-            look.text_sm
-        };
+        let text_size = px(cx.own().text - 1.);
         let set = |weight: f32, size: Pixels, color: Hsla| Set {
             font: Font {
                 features: look.interface.with(&[("tnum", 1)]),
@@ -87,11 +82,11 @@ impl Drawing<'_> {
             size,
             color,
         };
-        let (plain, bold) = (
+        let (plain, head) = (
             set(400., text_size, look.text),
-            set(600., text_size, look.text),
+            set(500., text_size, look.text_muted),
         );
-        let number = set(400., look.text_2xs, look.text_muted);
+        let number = set(400., text_size - px(1.), look.text_faint);
         let masked =
             |bounds: Bounds<Pixels>, window: &mut Window, draw: &mut dyn FnMut(&mut Window)| {
                 window.with_content_mask(Some(ContentMask { bounds }), draw);
@@ -109,7 +104,7 @@ impl Drawing<'_> {
             if is_chosen {
                 window.paint_quad(fill(drawn, look.selection));
             }
-            bordered(drawn, look.border, look.border, window);
+            bordered(drawn, look.border, window);
             let line = before.remove(&cell).or_else(|| {
                 let text = text_of(cell, cx)?;
                 Some(shaped(
@@ -140,8 +135,8 @@ impl Drawing<'_> {
         let numbered = |at: usize, top: f64, window: &mut Window, cx: &mut App| {
             let place = Bounds::new(point(edge.x, px(top as f32)), size(gutter, row));
             let drawn = snapped(place, window);
-            window.paint_quad(fill(drawn, look.surface_2));
-            bordered(drawn, look.border_strong, look.border, window);
+            window.paint_quad(fill(drawn, look.surface_1));
+            bordered(drawn, look.border, window);
             let text = SharedString::from((layout.first_row + at).to_string());
             let line = shaped(&text, &number, gutter, window);
             written(&line, place, true, window, cx);
@@ -153,11 +148,11 @@ impl Drawing<'_> {
         });
         // The first row stays above the others as the sheet's header.
         let right = (layout.wide() - across).min(wide).max(layout.gutter);
-        let head = Bounds::new(edge, size(px(right as f32), row));
-        window.paint_quad(fill(head, look.surface_2));
+        let top = Bounds::new(edge, size(px(right as f32), row));
+        window.paint_quad(fill(top, look.surface_1));
         masked(beside, window, &mut |window| {
             for column in columns.clone() {
-                cell((0, column), &bold, window, cx);
+                cell((0, column), &head, window, cx);
             }
         });
         numbered(0, origin.y, window, cx);
@@ -172,14 +167,11 @@ fn snapped(at: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
     Bounds::from_corners(at.origin.map(snap), at.bottom_right().map(snap))
 }
 
-/// `border-right` and `border-bottom` of a cell, which meet without lying over one another.
-fn bordered(at: Bounds<Pixels>, right: Hsla, bottom: Hsla, window: &mut Window) {
-    let hair = hair(window);
-    let (far, low) = (at.right() - hair, at.bottom() - hair);
-    let down = Bounds::from_corners(point(far, at.top()), at.bottom_right());
-    let across = Bounds::from_corners(point(at.left(), low), point(far, at.bottom()));
-    window.paint_quad(fill(down, right));
-    window.paint_quad(fill(across, bottom));
+/// `border-bottom` of a cell.
+fn bordered(at: Bounds<Pixels>, color: Hsla, window: &mut Window) {
+    let low = at.bottom() - hair(window);
+    let across = Bounds::from_corners(point(at.left(), low), at.bottom_right());
+    window.paint_quad(fill(across, color));
 }
 
 /// The text of a cell in one line, cut short with an ellipsis where it has no room.

@@ -16,6 +16,7 @@ use crate::{
     look::{HasLook, arranged::Work},
     model::Tool,
     ui::made_of,
+    viewers,
     work::{lane::Lane, timeline::tool_at},
 };
 use gpui_kit::{App, SharedString};
@@ -213,9 +214,13 @@ fn grouped(
     nodes
 }
 
-/// The card that the call at `at` made, in place of its line.
+/// The card of what the call at `at` made or makes, in place of its line.
 fn card_of(lane: &Lane, at: usize, cards: &mut Cards, cx: &App) -> Option<Vec<Node>> {
-    cards.take(tool_at(lane.message(cx)?, at)?)
+    let tool = tool_at(lane.message(cx)?, at)?;
+    // What it sends the user, until that is there.
+    let coming = viewers::coming(&lane.of, tool);
+    let coming = coming.map(|piece| vec![card(piece, false).into()]);
+    coming.or_else(|| cards.take(tool))
 }
 
 /// What the calls of the stand at `stand` sent the user.

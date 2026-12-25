@@ -31,13 +31,13 @@ fn images(of: &Of, ids: Option<&[SharedString]>, cx: &App) -> Vec<Image> {
 }
 
 /// Words of the user's in their bubble, or as they are marked otherwise, with their images over them.
-fn bubble(of: &Of, id: SharedString, text: &SharedString, images: &[Image], cx: &mut App) -> El {
+fn bubble(id: SharedString, text: &SharedString, images: &[Image], cx: &mut App) -> El {
     let plain = cx.own().chat.mine == Mine::Plain;
-    let held = viewers::attached(of, images, cx);
+    let held = viewers::attached(images, cx);
     el("div.mine")
         .key(format!("{id}/bubble"))
         .class(if plain { "plain" } else { "bubble" })
-        .children(held.map(|held| el("div.mine-files").put(held)))
+        .children(held)
         .children((!text.is_empty()).then(|| el("p").put(selectable(id, text.clone()))))
 }
 
@@ -57,7 +57,7 @@ pub fn mine(of: &Of, cx: &App) -> Option<Leaf> {
             Some(sent) => format!("You, {sent}"),
             None => "You".into(),
         };
-        let words = bubble(of, of.key("mine/words"), &text, &images, cx);
+        let words = bubble(of.key("mine/words"), &text, &images, cx);
         let copied = text.clone();
         let copies = ib("copy", "Copy")
             .key(of.key("mine/copy"))
@@ -104,7 +104,7 @@ pub fn steered(of: &Of, part: &Part, cx: &App) -> Option<Leaf> {
             row.role("group")
                 .says(name)
                 .child(by)
-                .child(bubble(&own, words, &text, &images, cx))
+                .child(bubble(words, &text, &images, cx))
         },
     );
     Some(row.told_whole().says(move |_| Said::one(said.clone())))

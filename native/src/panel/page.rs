@@ -276,7 +276,10 @@ pub fn view(
         Viewer::Artifact(own) => made(chat, at, &own, stands, cx),
         Viewer::Page(own) => published(chat, at, &own, stands, window, cx),
         Viewer::File(own) => {
-            let own = own.read(cx).view.clone();
+            let (own, small) = (own.read(cx).view.clone(), own.read(cx).small);
+            if small {
+                return Some(el("div.shown").put(own));
+            }
             let whole = gpui_kit::div().flex_1().min_h(px(0.)).child(own);
             el("div.pageview").put(whole)
         }
@@ -288,6 +291,7 @@ pub fn inside(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<Ins
     let sides = SidePanels::of(cx);
     let viewer = sides.update(cx, |sides, cx| sides.viewer(&of.id, at, cx))?;
     let name = viewer.title(cx);
+    let small = matches!(&viewer, Viewer::File(own) if own.read(cx).small);
     let own = view(&of.id, at, Where::Beside, window, cx)?;
     let mut children: Vec<Child> = vec![own.into()];
     if let (
@@ -313,15 +317,15 @@ pub fn inside(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<Ins
             .child(icon("maximize-2", 14.))
             .child("Open large")
             .press(move |_, _, cx| viewers::open_file(&id, &message, &group, place, cx));
-        let acts = el("div.acts")
-            .style("padding:10px 14px 14px;margin:0")
-            .child(large)
-            .child(saves);
-        children.push(acts.into());
+        let mut acts = el("div.acts");
+        if !small {
+            acts = acts.style("padding:10px 14px 14px;margin:0");
+        }
+        children.push(acts.child(large).child(saves).into());
     }
     Some(Inside {
         name,
-        bare: true,
+        bare: !small,
         children,
     })
 }

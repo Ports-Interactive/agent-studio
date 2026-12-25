@@ -17,6 +17,7 @@ use crate::{
     model::{Block, HasModel, Message, StepStatus, Tool},
     reservations::{self, LiveSign},
     ui::made_of,
+    viewers,
     work::{
         self, action,
         lane::Lane,
@@ -107,9 +108,13 @@ fn does(of: &Of, lane: &Lane, answers: bool, cx: &mut App) -> Option<Does> {
         let message = of.read(cx)?;
         let told = Told::of(lane, message, call, cx)?;
         let started = told.tool.start_ms.map(|at| at as i64);
+        let (verb, what) = match viewers::sending(&told.tool) {
+            Some(files) => ("Sending".into(), Some(files)),
+            None => (told.verb(), told.what()),
+        };
         return Some(Does {
-            verb: told.verb(),
-            what: told.what(),
+            verb,
+            what,
             since: began.zip(started).map(|(began, at)| began + at),
             call: Some(call),
             ..Does::default()
@@ -158,7 +163,12 @@ pub fn head(
             _ => false,
         })
     };
-    if does.call.is_some_and(shows) {
+    // One that has a card of what it makes tells of itself below that.
+    let has_card = |call: usize| {
+        let tool = lane.message(cx).and_then(|message| tool_at(message, call));
+        tool.is_some_and(viewers::is_coming)
+    };
+    if does.call.filter(|call| !has_card(*call)).is_some_and(shows) {
         return None;
     }
     // What it thinks is told where that shows, as far as it has come.

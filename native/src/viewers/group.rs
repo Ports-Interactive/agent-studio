@@ -1,37 +1,28 @@
-//! The files of a reply as pieces of the chat (SentFilesView.svelte), where a marker of its answer
-//! places them or after it. Each is a piece of its own, as is each row of a gallery, so that a reply
-//! with a hundred images costs what shows of it.
+//! The files of a reply as pieces of the chat (docs/REVAMP.md, Chat), where a marker of its answer places
+//! them or after it: pictures in rows, and every other file by itself. Each is a piece of its own, as
+//! are so many rows of pictures, so that a reply with a hundred of them costs what shows of it.
 use super::{
-    card::named,
     compare_card, document,
     file::{File, comparison_key},
-    image::{Pictured, Row, Side, Tile, gallery_row, thumbnail, widest, widest_gallery},
-    model_card, picture, player,
+    image::{Pictured, thumb},
+    model_card, player,
     shelf::{Kept, found, held},
-    shown::{self, Run, Shown, Together, aspect, gallery_rows, is_comparison, placed},
+    shown::{self, Run, Shown, Together, is_comparison, pane_label, placed},
     surface::Stands,
     table_card, video, viewer,
 };
 use crate::{
     chat::{Of, Piece},
-    format,
-    look::HasLook,
+    kit::{El, el, icon},
     model::{FileKind, SentFiles},
-    ui::{TextStyles, icon, measured, part, spoken},
+    ui::made_of,
     work,
 };
-use gpui_kit::{
-    AnyElement, App, AppContext as _, ElementId, Entity, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, prelude::*, px,
-};
-use std::{
-    hash::{DefaultHasher, Hash, Hasher},
-    rc::Rc,
-};
+use gpui_kit::{App, AppContext as _, ElementId, Entity, IntoElement as _, SharedString, Window};
+use std::rc::Rc;
 
-/// Between the files of one group, and after its last.
-const GAP: f32 = 8.;
-const AFTER: f32 = 14.;
+/// How many pictures a piece has: whole rows of them, whichever up to six stand beside one another.
+const PICTURES: usize = 60;
 
 /// Files that stand together: those of one call, or images of several placed side by side.
 pub struct Set {
@@ -163,27 +154,20 @@ pub fn pieces(of: &Of, id: &str, cx: &mut App) -> Vec<Piece> {
             parts.run(run, cx);
         }
     }
-    // Images of several calls keep each call's caption under its own tile.
-    if let [group] = &set.groups[..]
-        && let Some(caption) = group.caption.clone()
-    {
-        parts.caption(caption);
-    }
-    parts.ended()
+    // Images of several calls are each called by what its own call says of it.
+    let caption = match &set.groups[..] {
+        [group] => group.caption.clone(),
+        _ => None,
+    };
+    parts.ended(caption)
 }
+
+type Draw = Box<dyn Fn(&mut Window, &mut App) -> El>;
 
 struct Parts<'a> {
     of: &'a Of,
     set: Rc<Set>,
-    /// Each with the room it leaves above itself where another stands there.
-    pieces: Vec<(Piece, f32)>,
-}
-
-/// What a piece was made of, as a number.
-fn version(of: impl Hash) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    of.hash(&mut hasher);
-    hasher.finish()
+    pieces: Vec<(SharedString, u64, Draw)>,
 }
 
 impl Parts<'_> {
@@ -191,134 +175,81 @@ impl Parts<'_> {
         &mut self,
         name: impl std::fmt::Display,
         version: u64,
-        above: f32,
-        draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+        draw: impl Fn(&mut Window, &mut App) -> El + 'static,
     ) {
         let key = self.of.key(format!("files/{name}"));
-        let piece = Piece::new(key, version, move |window, cx| {
-            let drawn = draw(window, cx);
-            div().w_full().min_w(px(0.)).child(drawn).into_any_element()
-        });
-        self.pieces.push((piece, above));
+        self.pieces.push((key, version, Box::new(draw)));
     }
 
-    fn ended(self) -> Vec<Piece> {
+    /// The pieces, the last with what the agent said of them all.
+    fn ended(self, mut caption: Option<SharedString>) -> Vec<Piece> {
         let count = self.pieces.len();
         let pieces = self.pieces.into_iter().enumerate();
-        pieces
-            .map(|(at, (mut piece, above))| {
-                let above = if at == 0 { 0. } else { above };
-                let below = if at + 1 == count { AFTER } else { 0. };
-                piece.version = version((piece.version, at == 0, at + 1 == count));
-                piece.margins(above, below)
+        let piece = pieces.map(|(at, (key, version, draw))| {
+            let said = match at + 1 == count {
+                true => caption.take(),
+                false => None,
+            };
+            let version = made_of((version, &said));
+            let own = key.clone();
+            Piece::new(key, version, move |window, cx| {
+                let shown = draw(window, cx);
+                let said = said.clone().map(|said| {
+                    let key = SharedString::from(format!("{own}/caption"));
+                    el("p.said").key(key).child(said)
+                });
+                el("div.shows")
+                    .child(shown)
+                    .children(said)
+                    .into_any_element()
             })
-            .collect()
+        });
+        piece.collect()
     }
 
     fn comparison(&mut self) {
         let group = self.set.groups[0].clone();
         let key = comparison_key(&group);
         let of = self.of.clone();
-        self.push(key.clone(), version(&key), GAP, move |window, cx| {
+        self.push(key.clone(), made_of(&key), move |window, cx| {
             let File::Comparison(comparison) = File::compared(&of, &group, cx) else {
-                return div().into_any_element();
+                return el("div");
             };
             let expand = opens(&of, key.clone());
-            compare_card::card(&comparison, expand, window, cx)
+            compare_card::card(&comparison, Rc::new(expand), window, cx)
         });
     }
 
     fn run(&mut self, run: &Run, cx: &App) {
         match run {
-            Run::Images(images) if images.len() == 1 => self.image(&images[0], cx),
-            Run::Images(images) => self.gallery(images, cx),
+            Run::Images(images) => self.pictures(images, cx),
             Run::One(FileKind::Unknown, shown) => self.unknown(shown),
             Run::One(_, shown) => self.file(shown, cx),
         }
     }
 
-    fn image(&mut self, shown: &Shown, cx: &App) {
-        let kept = Kept::of_shown(self.of, shown, cx);
-        let (image, key) = (Pictured::of(&kept), kept.key());
-        let (of, name) = (self.of.clone(), key.clone());
-        let version = version((&key, standing_image(&image, cx)));
-        self.push(&key, version, GAP, move |_, _| {
-            let id = ElementId::from(of.key(&name));
-            let open = opens(&of, name.clone());
-            div()
-                .flex()
-                .min_w(px(0.))
-                .child(thumbnail(id, image.clone(), open))
-                .into_any_element()
-        });
-    }
-
-    fn gallery(&mut self, images: &[Shown], cx: &App) {
-        let aspects: Vec<f64> = images.iter().map(|shown| aspect(shown.file())).collect();
-        let rows = gallery_rows(&aspects);
-        let widths: Vec<f32> = rows
-            .iter()
-            .map(|row| widest(&aspects[row.clone()]))
-            .collect();
-        let whole = widest_gallery(&widths);
-        // Images of several calls say each call's own line under its tile.
+    /// Pictures side by side, each with what it is called.
+    fn pictures(&mut self, images: &[Shown], cx: &App) {
         let several = self.set.groups.len() > 1;
-        let captioned = several && self.set.groups.iter().any(|group| group.caption.is_some());
-        let first = Kept::of_shown(self.of, &images[0], cx).key();
-        let count = rows.len();
-        for (at, row) in rows.into_iter().enumerate() {
-            let tiles: Vec<_> = row
-                .clone()
-                .map(|image| {
-                    let shown = &images[image];
-                    let kept = Kept::of_shown(self.of, shown, cx);
-                    let caption =
-                        captioned.then(|| shown.group.caption.clone().unwrap_or_default());
-                    (Pictured::of(&kept), kept.key(), aspects[image], caption)
-                })
-                .collect();
-            let (of, name) = (self.of.clone(), format!("{first}/row {at}"));
-            let widest = widths[at];
-            let shape: Vec<_> = tiles.iter().map(|tile| (tile.1.clone(), &tile.3)).collect();
-            let version = version((shape, count));
-            let (key, gallery) = (name.clone(), first.clone());
-            let total = images.len();
-            let above = if at == 0 { GAP } else { 0. };
-            self.push(name, version, above, move |_, cx| {
-                let tiles = tiles.iter().cloned();
-                let row = Row {
-                    tiles: tiles
-                        .map(|(image, key, aspect, caption)| Tile {
-                            image,
-                            aspect: aspect as f32,
-                            caption,
-                            open: Rc::new(opens(&of, key)),
-                        })
-                        .collect(),
-                    widest,
-                };
-                let lit = held::<Lit>(
-                    &of.chat_id,
-                    &of.key(format!("{gallery}/lit")),
-                    |cx| cx.new(|_| Lit::default()),
-                    cx,
-                );
-                let side = Side {
-                    first: at == 0,
-                    last: at + 1 == count,
-                    hovered: lit.read(cx).0.is_some(),
-                };
-                let id = ElementId::from(of.key(&key));
-                let label = format!("{total} images");
-                gallery_row(id.clone(), row, whole, side, cx)
-                    .id(id)
-                    .role(gpui_kit::Role::Group)
-                    .aria_label(label)
-                    .on_hover(move |over, _, cx| {
-                        let over = *over;
-                        lit.update(cx, |lit, cx| lit.moved(at, over, cx));
-                    })
-                    .into_any_element()
+        for images in images.chunks(PICTURES) {
+            let tiles = images.iter().map(|shown| {
+                let kept = Kept::of_shown(self.of, shown, cx);
+                let said = shown.group.caption.clone().filter(|_| several);
+                let name = said.unwrap_or_else(|| pane_label(shown.file()).clone());
+                (Pictured::of(&kept), kept.key(), name)
+            });
+            let tiles: Vec<_> = tiles.collect();
+            let names: Vec<_> = tiles.iter().map(|(_, key, name)| (key, name)).collect();
+            let (key, version) = (tiles[0].1.clone(), made_of(names));
+            let of = self.of.clone();
+            self.push(key, version, move |_, cx| {
+                let shown = tiles.iter().map(|(image, key, name)| {
+                    let id = ElementId::from(of.key(key));
+                    let open = Rc::new(opens(&of, key.clone()));
+                    thumb(id, image, Some(name.clone()), open, cx)
+                });
+                let shown: Vec<El> = shown.collect();
+                el("div.pics-row").children(shown)
             });
         }
     }
@@ -327,20 +258,20 @@ impl Parts<'_> {
     fn file(&mut self, shown: &Shown, cx: &App) {
         let kept = Kept::of_shown(self.of, shown, cx);
         let key = kept.key();
-        let version = version((&key, standing(&self.of.chat_id, &key, cx)));
+        let version = made_of((&key, standing(&self.of.chat_id, &key, cx)));
         let (of, shown, name) = (self.of.clone(), shown.clone(), key.clone());
-        self.push(&key, version, GAP, move |window, cx| {
+        self.push(&key, version, move |window, cx| {
             let Some(file) = File::of(&of, &shown, Stands::Over, cx) else {
-                return div().into_any_element();
+                return el("div");
             };
-            let open = opens(&of, name.clone());
+            let open = Rc::new(opens(&of, name.clone()));
             match &file {
                 File::Model(model) => model_card::card(model, open, window, cx),
-                File::Table(table) => table_card::card(table, open, cx),
+                File::Table(table) => table_card::card(table, open, window, cx),
                 File::Document(document) => document::card(document, open, cx),
                 File::Video(video) => video::card(video, open, window, cx),
                 File::Sound(sound) => player::card(sound, open, window, cx),
-                File::Image(_) | File::Comparison(_) => div().into_any_element(),
+                File::Image(_) | File::Comparison(_) => el("div"),
             }
         });
     }
@@ -349,75 +280,15 @@ impl Parts<'_> {
     fn unknown(&mut self, shown: &Shown) {
         let file = shown.file().clone();
         let name = format!("unknown/{}/{}", shown.group.id, file.index);
-        let id = ElementId::from(self.of.key(&name));
-        self.push(name, version(&file.name), GAP, move |_, cx| {
-            let (look, needs) = (cx.look(), "Needs a newer Agent Studio");
-            let size = format::bytes(file.bytes);
-            let named = named(
-                part(&id, "name"),
-                icon("file", 13.),
-                file.name.clone(),
-                320.,
-                &look,
-            );
-            let row = div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_x(px(10.))
-                .gap_y(px(4.))
-                .min_w(px(0.))
-                .px(px(10.))
-                .py(px(8.))
-                .border_1()
-                .border_color(look.border)
-                .rounded(look.radius_sm)
-                .bg(look.surface_1)
-                .text_color(look.text_muted)
-                .sized(look.text_2xs, &look)
-                .child(named)
-                .child(
-                    div()
-                        .text_color(look.text_faint)
-                        .child(spoken(part(&id, "needs"), needs).child(needs)),
-                )
-                .child(div().flex_1())
-                .child(spoken(part(&id, "size"), size.clone()).child(size));
-            measured("unknown", row).into_any_element()
+        let key = self.of.key(&name);
+        self.push(name, made_of(&file.name), move |_, _| {
+            el("div.card")
+                .key(key.clone())
+                .title(crate::format::bytes(file.bytes))
+                .child(icon("file", 16.))
+                .child(el("b").child(file.name.clone()))
+                .child(el("small").child("Needs a newer Agent Studio"))
         });
-    }
-
-    fn caption(&mut self, caption: SharedString) {
-        let name = format!("{}/caption", self.set.ids[0]);
-        let id = ElementId::from(self.of.key(&name));
-        self.push(name, version(&caption), GAP, move |_, cx| {
-            let look = cx.look();
-            let words = spoken(id.clone(), caption.clone())
-                .text_color(look.text_muted)
-                .text_size(look.text_xs)
-                .leading(1.5)
-                .child(caption.clone());
-            measured("caption", words).into_any_element()
-        });
-    }
-}
-
-/// Which row of a gallery the pointer is over: the whole gallery answers it.
-#[derive(Default)]
-struct Lit(Option<usize>);
-
-impl Lit {
-    fn moved(&mut self, row: usize, over: bool, cx: &mut gpui_kit::Context<Self>) {
-        // It leaves one row as it comes to the next, in either order.
-        let next = match (over, self.0) {
-            (true, _) => Some(row),
-            (false, now) if now == Some(row) => None,
-            (false, now) => now,
-        };
-        if next != self.0 {
-            self.0 = next;
-            cx.notify();
-        }
     }
 }
 
@@ -427,24 +298,13 @@ fn opens(of: &Of, key: SharedString) -> impl Fn(&mut Window, &mut App) + Clone +
     move |_, cx| viewer::open(&of, &key, cx)
 }
 
-/// What of an image changes how high it stands: whether it came, and as large as was said.
-fn standing_image(image: &Pictured, cx: &App) -> (bool, Option<(u32, u32)>) {
-    let kept = picture::known(&image.source, cx);
-    kept.map_or((false, None), |kept| {
-        let kept = kept.read(cx);
-        let failed = kept.error().is_some() && kept.picture().is_none();
-        (failed, kept.size())
-    })
-}
-
 /// What of a file changes how high its card is, once there is one.
 fn standing(chat: &SharedString, key: &SharedString, cx: &App) -> u64 {
-    use super::{document::Document, model::Model, sound::Sound, table::Table, video::Video};
+    use super::{model::Model, sound::Sound, table::Table, video::Video};
     fn of<T: 'static>(held: Option<Entity<T>>, cx: &App, of: impl Fn(&T) -> u64) -> Option<u64> {
         held.map(|held| 1 + of(held.read(cx)))
     }
     of(found(chat, key, cx), cx, Table::standing)
-        .or_else(|| of(found(chat, key, cx), cx, Document::standing))
         .or_else(|| of(found(chat, key, cx), cx, Model::standing))
         .or_else(|| of(found(chat, key, cx), cx, Video::standing))
         .or_else(|| of(found(chat, key, cx), cx, Sound::standing))

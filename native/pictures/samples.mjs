@@ -1,7 +1,7 @@
 // The files both sides of the web scenes show (samples/*.html and what is made here): a small 3D
 // model, and a video that Edge records of a canvas, so that no binary file lives in the repository.
 import { chromium } from '@playwright/test';
-import { access, copyFile, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { triangleGlb } from '../../tests/model-fixture.ts';
@@ -22,8 +22,9 @@ export async function makeSamples() {
     ['film.webm', 9000, true],
   ]) {
     const video = join(samples, name);
-    const is = await access(video).then(
-      () => true,
+    // A browser with much to do at its side can end a recording before its first picture.
+    const is = await stat(video).then(
+      ({ size }) => size > 1000,
       () => false,
     );
     if (!is) await writeFile(video, Buffer.from(await recorded(lasts, sounds), 'base64'));

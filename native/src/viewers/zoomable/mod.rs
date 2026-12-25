@@ -6,20 +6,18 @@ mod pointer;
 use super::{
     corners::cover_corners,
     picture::{Area, Check, Drawing, Kept, Need, Showing, paint_check},
-    picture_menu,
     zoom::{self, Inset, Point, Shared, Size, Stage, View, Zoom},
 };
 use crate::{
+    kit::el,
     look::HasLook,
     motion::{EASE, eased},
-    ui::{Menu, menu},
     wheel::LINE,
 };
 use gpui_kit::{
-    AppContext as _, Bounds, Context, Corners, CursorStyle, Entity, EventEmitter, FocusHandle,
-    HitboxBehavior, IntoElement, KeyDownEvent, MouseDownEvent, ParentElement, PinchEvent, Pixels,
-    Render, Role, ScrollDelta, ScrollEvent, SharedString, Styled, Window, canvas, div, prelude::*,
-    px,
+    Bounds, Context, Corners, CursorStyle, Entity, EventEmitter, FocusHandle, HitboxBehavior,
+    IntoElement, KeyDownEvent, MouseDownEvent, PinchEvent, Pixels, Render, ScrollDelta,
+    ScrollEvent, SharedString, Styled, Window, canvas, prelude::*,
 };
 use pointer::hears;
 use std::time::{Duration, Instant};
@@ -100,7 +98,6 @@ pub struct Zoomable {
     pub steps: bool,
     focus: FocusHandle,
     showing: Entity<Showing>,
-    menu: Option<Entity<Menu>>,
 }
 
 impl EventEmitter<Told> for Zoomable {}
@@ -142,7 +139,6 @@ impl Zoomable {
             steps: false,
             focus: cx.focus_handle().tab_stop(place != Place::Alone),
             showing,
-            menu: None,
         }
     }
 
@@ -487,13 +483,9 @@ impl Zoomable {
         }
     }
 
-    fn open_menu(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let at = self.local(event.position);
-        if self.kept.read(cx).picture().is_some() && self.view.is_on(at, self.image) {
-            let open = Menu::open(event.position, window, cx);
-            self.menu = Some(cx.new(|_| open));
-            cx.notify();
-        }
+    /// Whether `event` is on the picture, whose menu that opens.
+    fn is_on(&self, event: &MouseDownEvent) -> bool {
+        self.view.is_on(self.local(event.position), self.image)
     }
 }
 
@@ -540,39 +532,25 @@ impl Render for Zoomable {
                     drawing.paint(window, cx);
                 }
                 if let Some(around) = around {
-                    cover_corners(bounds, cx.look().radius_xs, around, window, cx);
+                    cover_corners(bounds, super::card::round(cx), around, window, cx);
                 }
                 hears(&own, hitbox, window, cx);
             },
         )
         .size_full();
         let focus = self.focus.clone();
-        let closes = cx.entity();
-        let open = self.menu.clone().map(|open| {
-            let items = picture_menu::items(&self.kept, &self.name);
-            menu(("picture-menu", cx.entity_id()), "Picture", &open, items, {
-                move |_, cx| {
-                    closes.update(cx, |this, cx| {
-                        this.menu = None;
-                        cx.notify();
-                    });
-                }
-            })
-        });
-        let ring = super::card::ring_within(&focus, px(0.), window, cx);
-        div()
-            .id(("zoomable", cx.entity_id()))
-            .role(Role::Image)
-            .aria_label(self.label.clone())
-            .size_full()
-            .relative()
-            .when(is_pane, |this| {
+        let own = el("div.zooms")
+            .key(("zoomable", cx.entity_id()))
+            .role("img")
+            .says(self.label.clone());
+        let own = match is_pane {
+            true => {
                 let enter = if self.place == Place::Inline {
                     "Enter "
                 } else {
                     ""
                 };
-                this.track_focus(&focus)
+                own.focused_by(&focus.tab_stop(true))
                     .aria_keyshortcuts(format!(
                         "{enter}+ - 0 1 ArrowLeft ArrowRight ArrowUp ArrowDown"
                     ))
@@ -581,9 +559,9 @@ impl Render for Zoomable {
                             cx.stop_propagation();
                         }
                     }))
-            })
-            .child(drawn)
-            .children(ring.filter(|_| is_pane))
-            .children(open)
+            }
+            false => own,
+        };
+        own.put(drawn)
     }
 }

@@ -2,14 +2,14 @@
 //! what stood before it. An element is worked out once for each way it can stand and taken from there
 //! with every frame.
 use crate::{
-    computed::{Computed, Face, Setting, compute},
+    computed::{Computed, Face, Paint, Setting, compute, within as length_in},
     css::{Asks, Declaration, Sheet},
     draw::Drawn,
     names::Name,
     select::{Among, Beside, Combinator, Seen, Sign, States},
     value::Own,
 };
-use gpui_kit::{App, Font, Global, Window, px};
+use gpui_kit::{App, Font, Global, Hsla, Pixels, Window, px};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::{
@@ -177,6 +177,31 @@ impl Placed {
 
     pub fn states(&self) -> States {
         self.states
+    }
+
+    /// The color it lies on: that of the nearest one around it that is filled with one color alone.
+    pub fn ground(&self) -> Option<Hsla> {
+        let mut around = self.parent.as_ref();
+        while let Some(own) = around {
+            let plain = own
+                .computed()
+                .layers
+                .iter()
+                .find_map(|layer| match layer.paint {
+                    Paint::Plain(color) if color.a >= 1. => Some(color),
+                    _ => None,
+                });
+            if plain.is_some() {
+                return plain;
+            }
+            around = own.parent.as_ref();
+        }
+        None
+    }
+
+    /// How round its corners are, where it lies in a box `high`.
+    pub fn round(&self, high: Pixels) -> Pixels {
+        length_in(self.computed().radii[0], high)
     }
 
     /// The same for all that stand alike.

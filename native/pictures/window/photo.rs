@@ -155,8 +155,8 @@ pub async fn a_photo_shows(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -
         cx.set_global(Shows(true));
         cx.refresh_windows();
     });
-    // An eighth of it for the chat, half of it for the window, and all of its own pixels.
-    let (small, waited) = watched(shows(&stage, 3, cx), &here).await;
+    // A sixteenth of it for the chat, half of it for the window, and all of its own pixels.
+    let (small, waited) = watched(shows(&stage, 4, cx), &here).await;
     let small = small?;
     let mut longest = waited;
 

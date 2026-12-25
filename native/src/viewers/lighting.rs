@@ -3,11 +3,10 @@
 //! devices keep, whatever is chosen here.
 use super::{model::Model, shelf};
 use crate::{
+    kit::{Child, el, item},
     model::HasModel,
-    ui::{Choice, Picker, icon, picker},
 };
-use gpui_kit::{App, ElementId, SharedString};
-use std::rc::Rc;
+use gpui_kit::App;
 
 /// What the device keeps it under.
 const KEPT: &str = "agent-studio.model-lighting";
@@ -34,15 +33,13 @@ fn choose(lighting: &str, cx: &mut App) {
     }
 }
 
-pub fn lighting_picker(id: impl Into<ElementId>, cx: &App) -> Picker {
-    let options = LIGHTINGS.map(|(id, name)| Choice::new(id, name));
-    picker(
-        id,
-        "Lighting",
-        Rc::new(options.to_vec()),
-        SharedString::from(chosen(cx)),
-    )
-    .icon(icon("sun", 13.))
-    .small()
-    .on_change(|lighting, _, cx| choose(lighting, cx))
+/// The lights as entries of a menu.
+pub fn entries(cx: &App) -> Vec<Child> {
+    let now = chosen(cx);
+    let lights = LIGHTINGS.map(|(id, name)| {
+        let own = item(name).on(id == now);
+        Child::from(own.press(move |_, cx| choose(id, cx)))
+    });
+    let head = Child::from(el("h5").child("Light"));
+    [head].into_iter().chain(lights).collect()
 }

@@ -199,7 +199,7 @@ pub fn open(name: &str, cx: &mut App) -> Option<Entity<Scene>> {
         "swatches" => {
             let state = cx.new(web::Swatches::new);
             cx.set_global(web::Shown(state.clone()));
-            Box::new(move |_, cx| web::draw_swatches(&state, cx))
+            Box::new(move |window, cx| web::draw_swatches(&state, window, cx))
         }
         "stack" => {
             let state = cx.new(web::Stack::new);

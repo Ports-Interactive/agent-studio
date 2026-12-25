@@ -100,7 +100,7 @@ async fn the_frame_follows_the_look(
 }
 
 /// Colors look the same in a page and beside it, whatever the display's own profile makes of them,
-/// and in a still of the page.
+/// also dimmed.
 async fn colors_match(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Result<()> {
     // So high that the dialog lies below the swatches.
     let stage = Stage::open("swatches", [800., 900.], scale, cx).await?;
@@ -126,7 +126,7 @@ async fn colors_match(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp) -> Res
         off <= 3,
         "under a dialog a color is {off} away from the page's"
     );
-    say("ok - and so does a still of the page, blurred under a dialog");
+    say("ok - and so they do under a dialog");
     stage.close(cx).await;
     Ok(())
 }

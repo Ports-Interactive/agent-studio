@@ -1,23 +1,21 @@
-//! A table's rows and columns (TableGrid.svelte): its first rows in the chat, or a whole sheet, of
-//! which only what is in view is read and drawn, so one of any size scrolls at once. Its first row
-//! stays above the others as its header, and the rows are numbered as the file numbers them.
+//! A table's rows and columns (TableGrid.svelte): a whole sheet, of which only what is in view is read
+//! and drawn, so one of any size scrolls at once. Its first row stays above the others as its header,
+//! and the rows are numbered as the file numbers them.
 mod draw;
 mod layout;
 mod pointer;
 
-use super::{
-    card::{own_keys, ring_within},
-    table::Table,
-};
+use super::{card::own_keys, table::Table};
 use crate::{
-    look::HasLook,
-    ui::{Hinted, Item, Menu, menu, opaque, part, scroll_area},
+    kit::{el, item, menu_here},
+    look::{HasLook, Tokens},
+    ui::{part, scroll_area},
 };
 use draw::{Drawing, Lines};
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, ElementId, Entity, FocusHandle, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, Pixels, Point, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, Styled, Window, base::ScrollbarHandle, canvas, div, prelude::*, px,
+    StatefulInteractiveElement, Styled, Window, base::ScrollbarHandle, canvas, div, prelude::*,
 };
 use layout::{Cell, Layout, Scrolled, length};
 use pointer::{hears, hovers};
@@ -34,7 +32,6 @@ struct State {
     pressed: Option<Cell>,
     /// The cell under the pointer, and where it is, for one that is cut short.
     over: Option<(SharedString, Bounds<Pixels>)>,
-    menu: Option<Entity<Menu>>,
     lines: Rc<RefCell<Lines>>,
 }
 
@@ -47,7 +44,6 @@ impl State {
             chooses: None,
             pressed: None,
             over: None,
-            menu: None,
             lines: Rc::default(),
         }
     }
@@ -66,7 +62,6 @@ impl State {
 pub struct Grid {
     id: ElementId,
     table: Entity<Table>,
-    preview: bool,
 }
 
 /// The sheet `table` shows, whole.
@@ -74,46 +69,41 @@ pub fn grid(id: impl Into<ElementId>, table: &Entity<Table>) -> Grid {
     Grid {
         id: id.into(),
         table: table.clone(),
-        preview: false,
     }
 }
 
-impl Grid {
-    /// Its first rows alone, as a card in the chat shows them.
-    pub fn preview(mut self) -> Self {
-        self.preview = true;
-        self
-    }
+/// How wide the sheet `table` shows is, and how high, with all its columns and rows.
+pub fn wide(table: &Table, look: &Tokens) -> f64 {
+    Layout::of(table, look).map_or(0., |layout| layout.wide())
+}
+
+pub fn high(table: &Table, look: &Tokens) -> f64 {
+    Layout::of(table, look).map_or(0., |layout| layout.high())
 }
 
 impl RenderOnce for Grid {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let look = cx.look();
-        let preview = self.preview;
         let sheet = self.table.read(cx).sheet;
         // Each sheet starts at its own first cell.
         let of = part(&self.id, format!("sheet {sheet}"));
         let state = window.use_keyed_state(of, cx, |_, cx| State::new(cx));
         let table = self.table.read(cx);
-        let Some(layout) = Layout::of(table, preview, &look).map(Rc::new) else {
+        let Some(layout) = Layout::of(table, &look).map(Rc::new) else {
             return div().into_any_element();
         };
         let name = table.shown().map(|sheet| sheet.name.clone());
-        let (scrolled, focus, over, menu_of) = {
+        let (scrolled, focus, over) = {
             let state = state.read(cx);
-            (
-                state.scrolled.clone(),
-                state.focus.clone(),
-                state.over.clone(),
-                state.menu.clone(),
-            )
+            let (scrolled, over) = (state.scrolled.clone(), state.over.clone());
+            (scrolled, state.focus.clone(), over)
         };
         let (rows, columns) = (layout.rows, layout.columns);
         let drawn = {
-            let (table, state, layout) = (self.table.clone(), state.clone(), layout.clone());
-            let shape = layout.clone();
+            let (table, state, shape) = (self.table.clone(), state.clone(), layout.clone());
             canvas(
                 move |bounds, window, cx| {
+                    let shape = shape.over(length(bounds.size.width));
                     let past = scrolled_in(&state, bounds, &shape, cx);
                     let wanted = shape.in_view(past, bounds.size);
                     let read = table.read(cx);
@@ -124,20 +114,17 @@ impl RenderOnce for Grid {
                             table.update(cx, |table, cx| table.need(wanted, cx));
                         });
                     }
-                    (table, state, past)
+                    (table, state, past, shape)
                 },
-                move |bounds, (table, state, past), window, cx| {
+                move |bounds, (table, state, past, layout), window, cx| {
                     let drawing = Drawing {
                         layout: &layout,
                         past,
                         bounds,
-                        preview,
                         look: cx.look(),
                     };
                     drawing.paint(&table, &state, window, cx);
-                    if !preview {
-                        hears(&state, &layout, bounds, window, cx);
-                    }
+                    hears(&state, (&table, &layout), bounds, window, cx);
                     hovers(&table, &state, &layout, bounds, window);
                 },
             )
@@ -147,21 +134,20 @@ impl RenderOnce for Grid {
         let over = over.map(|(text, at)| {
             let view = scrolled.viewport_bounds();
             let from = at.origin - view.origin;
-            let hint = ElementId::from((self.id.clone(), text.clone()));
-            div()
-                .id(hint)
-                .absolute()
-                .left(from.x)
-                .top(from.y)
-                .w(at.size.width)
-                .h(at.size.height)
-                .hint(text)
+            let [left, top, wide, high] =
+                [from.x, from.y, at.size.width, at.size.height].map(|side| side.as_f32());
+            el("i.sheet-over")
+                .key(ElementId::from((self.id.clone(), text.clone())))
+                .style(format!(
+                    "left:{left}px;top:{top}px;width:{wide}px;height:{high}px"
+                ))
+                .title(text)
         });
         let read = a11y_rows(&self.table, &layout, &scrolled, cx);
         let focus = focus.tab_stop(true);
         let content = div()
             .id((self.id.clone(), "table"))
-            .when(!preview, |this| this.track_focus(&focus))
+            .track_focus(&focus)
             .role(Role::Table)
             .when_some(name, |this, name| this.aria_label(name))
             .aria_row_count(rows)
@@ -182,50 +168,16 @@ impl RenderOnce for Grid {
         let area = scroll_area((self.id.clone(), "scroll"), &scrolled, content);
         let keyed = state.clone();
         let (copied, held) = (self.table.clone(), layout.clone());
-        let area = match preview {
-            // The chat scrolls on over it, and its table opens with a click.
-            true => {
-                let bar = if layout.wide() > length(scrolled.viewport_bounds().size.width) + 0.5 {
-                    10.
-                } else {
-                    0.
-                };
-                let area = area.sideways().w_full();
-                area.h(px(layout.high() as f32 + bar)).into_any_element()
-            }
-            false => {
-                let area = area.keys_from(&focus).size_full();
-                let room = scrolled.viewport_bounds().size;
-                let whole = [layout.wide(), layout.high()];
-                let scrolls = [room.width, room.height]
-                    .iter()
-                    .zip(whole)
-                    .any(|(room, whole)| whole > length(*room) + 0.5);
-                // Once it scrolls it is a layer of its own, on its own ground.
-                match scrolls {
-                    true => opaque(area).into_any_element(),
-                    false => area.into_any_element(),
+        let area = area.keys_from(&focus).size_full();
+        el("div.sheet-in")
+            .key((self.id.clone(), "grid"))
+            .on_key_down(move |event, window, cx| {
+                if key(&keyed, &copied, &held, event, cx) {
+                    cx.stop_propagation();
                 }
-            }
-        };
-        div()
-            .id((self.id.clone(), "grid"))
-            .relative()
-            .flex_1()
-            .min_h(px(0.))
-            .w_full()
-            .bg(look.surface_1)
-            .when(!preview, |this| {
-                this.on_key_down(move |event, window, cx| {
-                    if key(&keyed, &copied, &held, event, cx) {
-                        cx.stop_propagation();
-                    }
-                    own_keys(event, window, cx);
-                })
+                own_keys(event, window, cx);
             })
-            .child(area)
-            .children(ring_within(&focus, px(0.), window, cx).filter(|_| !preview))
-            .children(menu_of.map(|open| copy_menu(&self.id, &open, &state, &self.table)))
+            .put(area)
             .into_any_element()
     }
 }
@@ -301,20 +253,24 @@ fn copy(state: &Entity<State>, table: &Entity<Table>, cx: &mut App) -> bool {
     true
 }
 
-fn copy_menu(
-    id: &ElementId,
-    open: &Entity<Menu>,
+/// What can be done with the cells chosen, at `at`.
+fn open_menu(
     state: &Entity<State>,
     table: &Entity<Table>,
-) -> impl IntoElement + use<> {
-    let (copied, closes, table) = (state.clone(), state.clone(), table.clone());
-    let items = vec![Item::new("copy", "Copy", "copy", move |_, cx| {
-        copy(&copied, &table, cx);
-    })];
-    menu(part(id, "menu"), "Table", open, items, move |_, cx| {
-        closes.update(cx, |state, cx| {
-            state.menu = None;
-            cx.notify();
-        });
-    })
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (state, table) = (state.clone(), table.clone());
+    menu_here("table", at).label("Table").open(
+        move |_, _| {
+            let (state, table) = (state.clone(), table.clone());
+            let copies = item("Copy").icon("copy").press(move |_, cx| {
+                copy(&state, &table, cx);
+            });
+            vec![copies.into()]
+        },
+        window,
+        cx,
+    );
 }

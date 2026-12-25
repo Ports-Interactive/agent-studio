@@ -18,12 +18,10 @@ use super::{
 };
 use crate::{
     chat::Of,
+    kit::{El, el},
     model::{FileKind, SentFiles},
 };
-use gpui_kit::{
-    AnyElement, App, AppContext as _, Entity, Pixels, SharedString, Size, Window, div, prelude::*,
-    px,
-};
+use gpui_kit::{App, AppContext as _, Entity, Pixels, SharedString, Size, Window};
 use std::rc::Rc;
 
 #[derive(Clone)]
@@ -139,26 +137,21 @@ impl File {
         room: Size<Pixels>,
         window: &mut Window,
         cx: &mut App,
-    ) -> AnyElement {
-        let middle = |shown: AnyElement| {
-            div()
-                .flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .min_h(px(0.))
-                .child(shown)
-                .into_any_element()
-        };
+    ) -> El {
         match self {
-            Self::Image(_) => div().into_any_element(),
-            Self::Model(model) => model_card::large(model, stands, window, cx),
-            Self::Comparison(comparison) => compare_card::large(comparison, stands, window, cx),
-            Self::Table(table) => table_card::large(table, stands, window, cx),
+            Self::Image(_) => el("div"),
+            Self::Model(model) => model_card::large(model, window, cx),
+            Self::Comparison(comparison) => compare_card::large(comparison, window, cx),
+            Self::Table(table) => table_card::large(table, stands, cx),
             Self::Document(document) => document::large(document, stands, cx),
-            Self::Video(video) => middle(video::large(video, room, window, cx)),
-            Self::Sound(sound) => middle(player::large(sound, window, cx)),
+            Self::Video(video) => video::large(video, room, cx),
+            Self::Sound(sound) => player::large(sound, window, cx),
         }
+    }
+
+    /// Whether it stands as large as it asks for, rather than over all of its room.
+    pub fn is_small(&self) -> bool {
+        matches!(self, Self::Model(_) | Self::Sound(_) | Self::Video(_))
     }
 }
 

@@ -244,8 +244,8 @@ impl Element for Stack {
 mod tests {
     use super::*;
     use crate::{
-        testing::{focused, keys, place, settle, stage},
-        ui::{Button, measured, scroll_box},
+        testing::{button, focused, keys, place, settle, stage},
+        ui::{measured, scroll_box},
     };
     use gpui_kit::{ScrollHandle, TestAppContext, prelude::*};
     use std::cell::Cell;
@@ -276,7 +276,7 @@ mod tests {
                 Piece::new(format!("piece-{at}"), 0, move |_, _| {
                     counts.set(counts.get() + 1);
                     let row = div().w_full().h(height(at));
-                    let row = row.when(at == 1, |row| row.child(Button::new("open", "Open")));
+                    let row = row.when(at == 1, |row| row.child(button("open", "Open")));
                     measured(format!("piece-{at}"), row).into_any_element()
                 })
             };

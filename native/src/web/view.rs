@@ -4,7 +4,8 @@ use super::page::{Phase, Place, WebPage};
 use crate::{
     look::HasLook,
     pictures::picture,
-    ui::{TextStyles, aloud, spinner},
+    ui::{TextStyles, aloud},
+    viewers,
 };
 use gpui_kit::{
     App, Corners, Entity, Hsla, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels,
@@ -17,6 +18,7 @@ pub struct WebView {
     name: Option<SharedString>,
     corners: Corners<Pixels>,
     surface: Option<Hsla>,
+    uncovered: bool,
 }
 
 pub fn web_view(page: &Entity<WebPage>) -> WebView {
@@ -25,6 +27,7 @@ pub fn web_view(page: &Entity<WebPage>) -> WebView {
         name: None,
         corners: Corners::default(),
         surface: None,
+        uncovered: false,
     }
 }
 
@@ -38,6 +41,12 @@ impl WebView {
     /// Rounds it, as `overflow: hidden` and a radius do.
     pub fn rounded(mut self, corners: impl Into<Corners<Pixels>>) -> Self {
         self.corners = corners.into();
+        self
+    }
+
+    /// Nothing stands for it while it comes, or once it cannot: what holds it says so itself.
+    pub fn uncovered(mut self) -> Self {
+        self.uncovered = true;
         self
     }
 
@@ -68,7 +77,7 @@ impl RenderOnce for WebView {
             view.set_corner_radii(self.corners);
         }
         // Over a live view too, which may still hold what it showed another page.
-        let waiting = still.is_none() && phase != Phase::Shown;
+        let waiting = !self.uncovered && still.is_none() && phase != Phase::Shown;
         let takes_presses = page.takes_presses();
         let corners = self.corners;
         let (shown, pressed) = (self.page.clone(), self.page.clone());
@@ -140,10 +149,7 @@ impl RenderOnce for WebView {
                                 this.child(aloud(reason)).into_any_element()
                             }
                             _ if sizes_itself => this.into_any_element(),
-                            _ => {
-                                let waits = spinner(16., look.text_faint, cx);
-                                this.child(waits).into_any_element()
-                            }
+                            _ => this.child(viewers::waits("Loading")).into_any_element(),
                         }),
                 )
             })

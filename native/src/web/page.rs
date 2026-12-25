@@ -10,6 +10,7 @@ use crate::{
     frame::keys,
     look::{self, Arranged, HasLook, appearance, arranged::Motion, themes::Theme, vars},
     pictures::Picture,
+    ui,
     window::{ReloadWindow, ZoomIn, ZoomOut, ZoomReset},
 };
 use futures::{StreamExt, channel::mpsc};
@@ -570,7 +571,8 @@ impl WebPage {
         let Some(Pressed { at, when, left }) = self.pressed.take() else {
             return;
         };
-        if now.saturating_duration_since(when) >= PRESSED || self.is_blurred(window) {
+        if now.saturating_duration_since(when) >= PRESSED || ui::is_covered(&self.entry, window, cx)
+        {
             return;
         }
         if !left && self.has_focus(window, cx) {
@@ -861,7 +863,7 @@ impl WebPage {
     }
 
     /// Lets a still take the live view's place while something the window drew over it blurs what
-    /// lies beneath, as a dialog does, and gives the place back after.
+    /// lies beneath, and gives the place back after.
     pub(super) fn look_behind(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_blurred(window) {
             if std::mem::take(&mut self.covered) {

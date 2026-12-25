@@ -1,14 +1,17 @@
 //! An image a call returned, as its result shows it in the chat (ToolResultImage.svelte). The viewer
 //! steps through the images of one call alone, which it learns from those on screen.
 use super::{
-    image::{Pictured, thumbnail},
+    image::{Pictured, thumb},
     picture::Source,
     viewer,
 };
 use gpui_kit::{
     AnyElement, App, Context, ElementId, Global, IntoElement, RenderOnce, SharedString, Window,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
 
 /// An image that a call returned, and the computer that ran it keeps.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -40,7 +43,6 @@ impl ResultImage {
             name: self.name.clone(),
             size: self.size,
             bytes: self.bytes,
-            index: self.index,
         }
     }
 }
@@ -98,7 +100,8 @@ impl RenderOnce for Returned {
         let known = image.clone();
         window.use_keyed_state((self.id.clone(), "drawn"), cx, |_, cx| Here::new(known, cx));
         let opened = image.clone();
-        thumbnail(self.id, image.pictured(), move |_, cx| open(&opened, cx))
+        let open = Rc::new(move |_: &mut Window, cx: &mut App| open(&opened, cx));
+        thumb(self.id, &image.pictured(), None, open, cx)
     }
 }
 

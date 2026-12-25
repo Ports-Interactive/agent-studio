@@ -19,7 +19,7 @@ export const draws = async () => {
   for (const [name, own] of Object.entries(RESULTS)) {
     if (own.kind !== 'picture' || own.chart) continue;
     render(html`<${Drawn} id=${name} />`, box);
-    const svg = box.querySelector('svg'), [width, height] = own.size.split(' × ').map((side) => +side * 0.8);
+    const svg = box.querySelector('svg'), [width, height] = own.size.split(' × ').map((side) => Math.round(+side * 0.8));
     svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     svg.setAttribute('width', width);
     svg.setAttribute('height', height);
@@ -40,7 +40,7 @@ const MEDIA = { table: 'text/csv', document: 'text/markdown', model: 'model/gltf
 
 /** Adds that to the workspace. `of` tells what the rest of the world knows: ids, times and models. */
 export function madeOf(world, { id, iso, now, timeOf, MODEL }) {
-  const images = [], files = [], tables = [];
+  const images = [], files = [], tables = [], documents = [];
   const projects = new Map(world.PROJECTS.map((own) => [own.id, own]));
   /** A changed file with as many lines as the page says it has. */
   const patch = (own) => {
@@ -73,6 +73,7 @@ export function madeOf(world, { id, iso, now, timeOf, MODEL }) {
         const lengths = own.rows[0].map((_, at) => Math.max(...own.rows.map((row) => row[at].length)));
         tables.push([{ toolId: `sent-${name}` }, { sheets: [{ name: 'Table', rows: own.rows.length, columns: lengths.length, firstRow: 1 }], lengths, rows: own.rows }]);
       }
+      if (own.text) documents.push([{ toolId: `sent-${name}` }, { text, bytes, complete: true }]);
       if (text) files.push([{ toolId: `sent-${name}` }, { mediaType, data: Buffer.from(text).toString('base64'), bytes }]);
       group(name, [{ index: 0, name: own.name.replace('.xlsx', '.csv'), mediaType, bytes }]);
     }
@@ -89,7 +90,7 @@ export function madeOf(world, { id, iso, now, timeOf, MODEL }) {
     }));
     if (chat.changes.length) message.fileChanges = { revision: 1, edits };
     // What it made. What the chat has of no reply is of the last that ended.
-    const namesOf = (own) => own.parts.filter((part) => part.k === 'made').flatMap((part) => part.ids);
+    const namesOf = (own) => own.parts.filter((part) => part.k === 'made' && !(part.lines >= 0)).flatMap((part) => part.ids);
     const told = replies.flatMap(namesOf), ended = replies.findLast((own) => own.end);
     const names = [...namesOf(entry), ...(entry === ended ? chat.made.filter((name) => !told.includes(name)) : [])];
     const pages = names.filter((name) => world.RESULTS[name]?.kind === 'page');
@@ -175,7 +176,7 @@ export function madeOf(world, { id, iso, now, timeOf, MODEL }) {
       ] },
       manage_plugins: { plugins: world.PLUGINS.map(([name, version, enabled]) => ({ id: name, name, version, enabled, scope: '' })), details: [], message: '' },
       read_tool_output_image: { $by: images }, read_tool_output_file: { $by: files },
-      read_tool_output_table: { $by: tables },
+      read_tool_output_table: { $by: tables }, read_tool_output_document: { $by: documents },
       read_context: { provider: 'claude', model: 'opus', checkedAt: now - 60e3, execution: 'Windows', folder: '', profile: '', entries: inventory() },
     };
   };

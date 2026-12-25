@@ -81,6 +81,18 @@ export function replyOf(entry, chat, at, running, { id, iso, now, settings, root
     // The calls that asked, started a chat or published a page, where their cards stand.
     const by = { ask: ['AskUserQuestion', part.done], approve: ['ExitPlanMode', part.done], chat: ['mcp__agent_studio__chat_start', true] }[part.k];
     if (by) blocks.push({ type: 'activity', text: by[0], tool: { id: `claude:${part.id}`, revision: 1, category: 'tool', name: by[0], status: by[1] ? 'complete' : 'running', facts: [], sources: [], agents: [] } });
+    // What was made stands where the page has it, if something is said after it.
+    const says = !running && index > last && entry.parts.slice(index + 1).some((own) => own.k === 'say');
+    if (part.k === 'made' && !(part.lines >= 0) && says) {
+      const drawn = entry.parts.filter((own) => own.k === 'made').flatMap((own) => own.ids).find((name) => world.DRAWN[name]);
+      const groups = part.ids.filter((name) => (world.DRAWN[name] ? name === drawn : ['table', 'document', 'model', 'sound'].includes(world.RESULTS[name]?.kind)));
+      for (const name of groups) blocks.push({ type: 'markdown', text: `<!-- files:${id(`group ${name}`)} -->` });
+    }
+    // What is still being made has a call alone.
+    if (part.k === 'made' && part.lines >= 0) {
+      const files = part.ids.map((name) => `C:\\shots\\${name}.png`);
+      blocks.push({ type: 'activity', text: '', tool: { id: `claude:${part.id}`, revision: 1, category: 'tool', name: 'mcp__agent_studio__send_files', status: 'running', input: JSON.stringify({ files }), facts: [], sources: [], agents: [] } });
+    }
     if (part.k !== 'work') return;
     for (const call of part.calls) {
       if (call.t === 'think') blocks.push({ type: 'reasoning', id: call.id, revision: 1, text: call.text ?? '' });

@@ -34,7 +34,7 @@ fn work_history_opens_and_is_found_as_it_was_left(cx: &mut TestAppContext) {
     let mut shown = ended(cx);
     shown.app.answers("read_tool_output", |_| Ok(output("clean")));
     assert_eq!(shown.entries(), ["history"]);
-    assert!(shown.reads("The source is fine."));
+    shown.is_read("The source is fine.");
     assert!(!shown.reads("I will read the source."));
     shown.click(&part("history"));
     let all = ["history", "progress:plan", "call:one", "call:git", "collapse"];
@@ -53,7 +53,7 @@ fn an_answer_alone_has_no_history(cx: &mut TestAppContext) {
     let blocks = vec![answer("Forty-two.")];
     let mut shown = open(vec![asked("ask"), reply("complete", blocks, json!({}))], cx);
     assert!(shown.entries().is_empty());
-    assert!(shown.reads("Forty-two."));
+    shown.is_read("Forty-two.");
 }
 
 #[gpui_kit::test]
@@ -70,7 +70,7 @@ fn a_result_that_cannot_be_read_says_why_and_is_asked_for_again(cx: &mut TestApp
         .app
         .answers("read_tool_output", |_| Ok(output("found")));
     shown.click(&part("in/git/retry"));
-    assert!(shown.reads("found"));
+    shown.is_read("found");
     assert!(!shown.reads(gone));
 }
 
@@ -88,7 +88,7 @@ fn a_page_that_cannot_be_opened_is_told(cx: &mut TestAppContext) {
         })));
     });
     shown.click(&part("history"));
-    assert!(shown.reads("Tides"));
+    shown.is_read("Tides");
     let toast = |shown: &mut Shown| {
         shown.cx.update(|_, cx| crate::kit::over(cx).read(cx).toast().is_some())
     };

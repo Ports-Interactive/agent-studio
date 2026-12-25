@@ -388,8 +388,11 @@ mod tests {
 
     fn look(cx: &mut gpui_kit::TestAppContext) -> Rc<Tokens> {
         let staged = serde_json::json!({ "conversations": [] });
-        cx.update(|cx| crate::model::Model::stage(staged, 0, cx));
-        cx.update(|cx| cx.look())
+        cx.update(|cx| {
+            crate::model::Model::stage(staged, 0, cx);
+            crate::look::init(&Default::default(), None, cx);
+            cx.look()
+        })
     }
 
     #[gpui_kit::test]

@@ -552,7 +552,7 @@ fn a_chat_that_could_not_be_read_is_read_again(cx: &mut TestAppContext) {
         Ok(json!({ "chats": [{ "id": "chat-39", "file": "f", "chat": last, "kept": [] }] }))
     });
     click("read-again", shown.cx);
-    assert!(shown.row("chat-39-a2/heading").is_some());
+    assert!(shown.row("chat-39-a2/who").is_some());
 }
 
 /// Keys that scroll do so with the keyboard nowhere too, and a field keeps those that are its own.

@@ -42,10 +42,10 @@ fn edited(cx: &mut TestAppContext) -> Shown<'_> {
 #[gpui_kit::test]
 fn the_line_says_what_the_reply_took_and_changed(cx: &mut TestAppContext) {
     let mut shown = edited(cx);
-    assert!(shown.reads("1m 5s"));
-    assert!(shown.reads("6 files +6 −6"));
+    shown.is_read("1m 5s");
+    shown.is_read("6 files +6 −6");
     assert!(shown.reads("1 memory"), "a memory is no file of the project");
-    assert!(shown.reads("Plan 2/2"));
+    shown.is_read("Plan 2/2");
     assert!(shown.reads("1 file +1 −1"), "that of the reply before");
     for part in ["time", "files", "memories", "plan", "copy", "fork", "undo"] {
         assert!(shown.has(&format!("{REPLY}/after/{part}")), "{part}");
@@ -57,7 +57,7 @@ fn the_line_says_what_the_reply_took_and_changed(cx: &mut TestAppContext) {
 fn a_reply_offers_what_can_be_done_with_it_now(cx: &mut TestAppContext) {
     let failed = reply("cancelled", vec![answer("I began.")], json!({}));
     let mut shown = open(vec![asked("ask"), failed], cx);
-    assert!(shown.reads("Stopped"));
+    shown.is_read("Stopped");
     assert!(shown.has(&format!("{REPLY}/after/fork")));
     assert!(shown.has(&format!("{REPLY}/after/retry")), "the last one was stopped");
     assert!(!shown.has(&format!("{REPLY}/after/undo")), "it edited nothing");
@@ -69,7 +69,7 @@ fn a_reply_that_failed_shows_its_work_and_offers_to_try_again(cx: &mut TestAppCo
     let more = json!({ "error": "The CLI ended." });
     let mut shown = open(vec![asked("ask"), reply("error", blocks.clone(), more.clone())], cx);
     assert_eq!(shown.entries(), ["call:a"], "it stays as it was read");
-    assert!(shown.reads("The CLI ended."));
+    shown.is_read("The CLI ended.");
     assert!(shown.has(&format!("{REPLY}/retry")));
     assert!(!shown.has(&format!("{REPLY}/after")));
     drop(shown);
@@ -89,8 +89,8 @@ fn what_stopped_an_earlier_reply_is_a_line(cx: &mut TestAppContext) {
         cx,
     );
     assert_eq!(shown.entries(), ["history"]);
-    assert!(shown.reads("Weekly limit reached on"));
-    assert!(shown.reads("Went on."));
+    shown.is_read("Weekly limit reached on");
+    shown.is_read("Went on.");
 }
 
 #[gpui_kit::test]

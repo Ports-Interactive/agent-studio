@@ -274,6 +274,13 @@ impl Shown<'_> {
         self.lines().iter().any(|line| line.contains(text))
     }
 
+    #[track_caller]
+    fn is_read(&mut self, text: &str) {
+        let lines = self.lines();
+        let is = lines.iter().any(|line| line.contains(text));
+        assert!(is, "nothing reads {text}: {lines:#?}");
+    }
+
     /// Everything assistive technology reads, a line each.
     fn lines(&mut self) -> Vec<String> {
         testing::reads(self.cx)

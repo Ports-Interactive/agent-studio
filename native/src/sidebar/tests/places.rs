@@ -9,8 +9,8 @@ use serde_json::Map;
 use std::{collections::BTreeMap, time::Duration};
 
 /// How high a sub-chat's row is with the room above it, and what is beneath the last of them.
-const UNDER: f32 = 27.;
-const AFTER_UNDER: f32 = 2.;
+const UNDER: f32 = 28.;
+const AFTER_UNDER: f32 = 0.;
 /// How high a chat's row is with the room above it.
 const ROW: f32 = 31.;
 
@@ -50,9 +50,9 @@ fn says_agents(names: &[&str], staged: &Staged) {
 
 /// The room between the tabs and the foot, in which the list shows.
 fn view(cx: &mut VisualTestContext) -> Bounds<Pixels> {
-    let (above, below) = (place("scopes", cx).unwrap(), place("tools", cx).unwrap());
+    let (above, below) = (place("lists", cx).unwrap(), place("tools", cx).unwrap());
     Bounds::from_corners(
-        point(above.left(), above.bottom() + px(8.)),
+        point(above.left(), above.bottom()),
         point(above.right(), below.top()),
     )
 }

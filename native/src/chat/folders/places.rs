@@ -144,7 +144,7 @@ pub fn places(cx: &mut App) -> El {
                 .says(name)
                 .title(title)
                 .ticked(chosen.as_deref() == Some(folder.key().as_str()))
-                .press(move |_, window, cx| choose(own.clone(), window, cx))
+                .press(move |_, _, cx| choose(own.clone(), cx))
         })
         .collect();
     if fleet.computer_views().iter().any(|view| fleet.standalone_at(&view.id).is_some()) {
@@ -182,7 +182,7 @@ fn others(rest: &[Location], press: &Press, window: &mut Window, cx: &mut App) {
                 .before(icon_of(folder, 16., cx))
                 .note(elsewhere(folder, &fleet, cx))
                 .title(folder.path.clone())
-                .press(move |window, cx| choose(own.clone(), window, cx))
+                .press(move |_, cx| choose(own.clone(), cx))
         });
         let folders: Vec<_> = folders.collect();
         let list = kit::scrolled("places", el("div.menu-list").children(folders), window, cx);
@@ -195,12 +195,11 @@ fn others(rest: &[Location], press: &Press, window: &mut Window, cx: &mut App) {
 
 /// Has the new chat work in `folder`, which is looked for first on the computer that has it: one that
 /// is gone, or cannot be read, says so and changes nothing.
-fn choose(folder: Location, window: &mut Window, cx: &mut App) {
+fn choose(folder: Location, cx: &mut App) {
     let model = cx.model().clone();
     let next = model.next.clone();
     // Writing goes on where it was.
     composer::focus(cx);
-    let _ = &window;
     if next.read(cx).location(cx).is_some_and(|now| now.key() == folder.key()) {
         return;
     }
@@ -250,7 +249,7 @@ pub fn choose_standalone(computer: &str, cx: &mut App) {
 
 /// Chooses the project at the place `at` of those shown, as Alt with a digit does. Answers whether
 /// there is one.
-pub fn choose_place(at: usize, window: &mut Window, cx: &mut App) -> bool {
+pub fn choose_place(at: usize, cx: &mut App) -> bool {
     follow(cx);
     let places = cx.global::<Places>();
     if places.choosing.is_some() {
@@ -258,7 +257,7 @@ pub fn choose_place(at: usize, window: &mut Window, cx: &mut App) -> bool {
     }
     let shown = places.folders.len().min(MOST);
     match places.folders.get(at).filter(|_| at < shown).cloned() {
-        Some(folder) => choose(folder, window, cx),
+        Some(folder) => choose(folder, cx),
         None if at == shown => {
             let computer = cx.model().next.read(cx).computer(cx);
             choose_standalone(&computer, cx);

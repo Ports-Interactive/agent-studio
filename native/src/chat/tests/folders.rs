@@ -1,4 +1,4 @@
-//! Choose a folder, from the toolbar and from elsewhere.
+//! The projects over the box of a new chat, and Choose a folder, from them and from elsewhere.
 use super::*;
 use crate::chat::{FolderAsk, ask_for_folder};
 use gpui_kit::Task;
@@ -30,12 +30,11 @@ fn folders(asked: &Value) -> Result<Value, String> {
     }))
 }
 
-/// Opens Choose a folder from the Folder picker of a new chat.
+/// Opens Choose a folder from the projects of a new chat.
 fn browse(cx: &mut TestAppContext) -> Shown<'_> {
     let shown = open(pictured(), Place::NewChat, cx);
     shown.app.answers("list_folders", folders);
-    click("folder", shown.cx);
-    click("folder/options/browse", shown.cx);
+    click("place/browse", shown.cx);
     assert!(place("folders", shown.cx).is_some(), "the dialog");
     shown
 }
@@ -51,6 +50,57 @@ fn row(path: &str) -> String {
     format!("folders/folder/{path}")
 }
 
+/// A folder is looked at on its computer before a new chat works in it.
+#[gpui_kit::test]
+fn a_new_chat_works_in_the_project_that_is_pressed(cx: &mut TestAppContext) {
+    let mut shown = open(pictured(), Place::NewChat, cx);
+    assert_eq!(shown.next().1, r"C:\Projects\atlas");
+    shown.app.answers("list_folders", |asked| {
+        Ok(json!({ "path": asked["path"], "entries": [] }))
+    });
+    click(r"place/C:\Projects\garden-planner", shown.cx);
+    assert_eq!(shown.next().1, r"C:\Projects\garden-planner");
+    // One that is gone says so and changes nothing.
+    shown
+        .app
+        .answers("list_folders", |_| Err("The folder does not exist.".into()));
+    click(r"place/C:\Projects\atlas", shown.cx);
+    assert_eq!(shown.next().1, r"C:\Projects\garden-planner");
+    let told = shown.cx.update(|_, cx| {
+        let over = crate::kit::over(cx);
+        over.read(cx).toast().map(|toast| toast.text.clone())
+    });
+    assert_eq!(told.as_deref(), Some("The folder does not exist."));
+    click("place/none", shown.cx);
+    assert_eq!(shown.next().1, "");
+}
+
+/// Alt with a digit chooses the project at that place, and one after the last no folder, while the
+/// projects stay where they are.
+#[gpui_kit::test]
+fn projects_are_chosen_by_their_places(cx: &mut TestAppContext) {
+    let mut shown = open(pictured(), Place::NewChat, cx);
+    shown.app.answers("list_folders", |asked| {
+        Ok(json!({ "path": asked["path"], "entries": [] }))
+    });
+    let lies = |shown: &mut Shown| shown.place(r"place/C:\Projects\garden-planner");
+    let (second, count) = (lies(&mut shown), places("place/", shown.cx).len());
+    let choose = |at: usize, shown: &mut Shown| {
+        let chosen = shown.cx.update(|_, cx| crate::chat::choose_place(at, cx));
+        settle(shown.cx);
+        chosen
+    };
+    assert!(choose(1, &mut shown));
+    assert_eq!(shown.next().1, r"C:\Projects\garden-planner");
+    assert_eq!(lies(&mut shown), second, "it stays where it was");
+    assert!(choose(0, &mut shown));
+    assert_eq!(shown.next().1, r"C:\Projects\atlas");
+    // After the folders come No folder, and Browse, which has no place of its own.
+    assert!(choose(count - 2, &mut shown));
+    assert_eq!(shown.next().1, "");
+    assert!(!choose(count - 1, &mut shown));
+}
+
 #[gpui_kit::test]
 fn the_folder_dialog_goes_by_the_keyboard(cx: &mut TestAppContext) {
     let mut shown = browse(cx);
@@ -63,15 +113,11 @@ fn the_folder_dialog_goes_by_the_keyboard(cx: &mut TestAppContext) {
     // Alt and Up go to the folder above, from anywhere.
     keys("alt-up", shown.cx);
     assert!(shown.place(&row(r"C:\Projects\archive")).is_some());
-    keys("down", shown.cx);
-    assert_eq!(focused(shown.cx).unwrap(), row(r"C:\Projects\archive"));
-    keys("down down down", shown.cx);
-    assert_eq!(
-        focused(shown.cx).unwrap(),
-        row(r"C:\Projects\tools"),
-        "the last stays"
-    );
-    keys("home up", shown.cx);
+    keys("down down enter", shown.cx);
+    assert_eq!(asked(&shown), r"C:\Projects\atlas");
+    keys("alt-up down down down down enter", shown.cx);
+    assert_eq!(asked(&shown), r"C:\Projects\tools", "the last stays");
+    keys("alt-up down end home up", shown.cx);
     assert!(
         shown.cx.update(|window, _| typing(window)),
         "back in the filter"
@@ -95,7 +141,6 @@ fn the_folder_dialog_goes_by_the_keyboard(cx: &mut TestAppContext) {
     settle(shown.cx);
     keys("enter", shown.cx);
     assert_eq!(asked(&shown), r"C:\Projects\tools");
-    assert!(shown.place("folders/path").is_none());
     click("folders/use", shown.cx);
     assert!(shown.place("folders").is_none());
     assert_eq!(shown.next().1, r"C:\Projects\tools");
@@ -115,12 +160,17 @@ fn the_folder_dialog_opens_a_pasted_path_and_says_what_fails(cx: &mut TestAppCon
     settle(shown.cx);
     click("folders/jump", shown.cx);
     assert!(shown.place(&row(r"C:\Projects\atlas")).is_some());
+    // The way back leads to any folder on it.
+    click(r"folders/crumb/C:\", shown.cx);
+    assert!(shown.place(&row(r"C:\Users")).is_some());
     // A drive that is not there says so, and the rest goes on.
-    click(r"folders/place/D:\", shown.cx);
+    click("folders/places", shown.cx);
+    click(r"menu/D:\", shown.cx);
     assert!(shown.place("folders/error").is_some());
     click("folders/use", shown.cx);
     assert!(shown.place("folders").is_some(), "there is nothing to use");
-    click("folders/home", shown.cx);
+    click("folders/places", shown.cx);
+    click("menu/Home", shown.cx);
     assert!(shown.place("folders/error").is_none());
     assert!(shown.place(&row(r"C:\Users\dev\Desktop")).is_some());
     keys("escape", shown.cx);

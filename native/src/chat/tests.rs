@@ -2,6 +2,7 @@
 //! its dialogs choose.
 mod ahead;
 mod drops;
+mod engine;
 mod find;
 mod folders;
 mod offers;

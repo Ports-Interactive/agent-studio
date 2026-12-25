@@ -1,7 +1,9 @@
 //! What one does with the composer, over an app a test plays: writing in it and leaving what is
 //! written, its lists, sending, steering and stopping, images and templates. Ported from 1.x's
 //! browser tests.
+mod acts;
 mod drafts;
+mod engine;
 mod images;
 mod lists;
 mod sending;

@@ -294,11 +294,13 @@ impl Grid {
         };
         let cost = numbers.map(|numbers| numbers.cost()).unwrap_or_default();
         let cost = el("dd").title(tokens.unwrap_or_default()).child(cost);
-        let files = numbers.map(|numbers| numbers.files()).unwrap_or_default();
+        let (files, added, removed) = numbers.map(|numbers| numbers.files()).unwrap_or_default();
+        let lines = (added + removed > 0).then(|| el("b.add").child(format!("+{added}")));
+        let files = el("dd").title(format!("+{added} −{removed}")).child(files.to_string()).children(lines);
         let list = el("dl.compare-facts")
             .child(fact("Time", el("dd").child(took)))
             .child(fact("Cost", cost))
-            .child(fact("Files", el("dd").child(files)));
+            .child(fact("Files", files));
         Some(list)
     }
 

@@ -40,7 +40,7 @@
 .as .composer .d-note { display: flex; align-items: center; gap: 10px; } .as .send.stopping, .as .engine[disabled], .as .steer[disabled], .as .ib[disabled], .as .places [disabled], .as .run-chip [disabled], .as .choices [disabled], .as .quiet[disabled] { opacity: 0.5; }
 .as .offers .none { padding: 7px 10px; } .as .thumbs .drawn { display: grid; place-items: center; background: var(--surface-2); color: var(--text-muted); } .as .queue > li > .ic { color: var(--text-muted); }
 .as .runs .switch { min-height: 30px; margin-left: 6px; color: var(--text-muted); font-size: var(--fs-s); } .as .f-list .line.on { background: var(--hover); }
-.as .composer textarea { overflow: visible; } .as .f-list { display: block; overflow: hidden; } .as .menu > .menu-find { display: block; width: auto; }
+.as .composer textarea { overflow: visible; } .as .f-list { display: block; overflow: hidden; } .as .f-list .name > span { min-height: calc(var(--fs) * 1.5); } .as .menu > .menu-find { display: block; width: auto; }
 .as .field:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .as .engine > span:not(.print, .lvl) { overflow: hidden; text-overflow: ellipsis; } .as .engine { flex: 0 1 auto; min-width: 58px; }
 .as .compare-asked .short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } .as .compare-asked :is(small, .link) { margin-left: 8px; } .as .compare-in .acts { color: var(--text-muted); font: 400 var(--fs-s) / 1.5 var(--ui); }

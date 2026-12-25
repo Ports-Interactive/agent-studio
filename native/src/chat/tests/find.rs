@@ -139,7 +139,7 @@ impl Shown<'_> {
     fn count(&mut self) -> Option<String> {
         let lines = reads(self.cx).into_iter();
         let mut counts = lines.filter_map(|line| Some(line.strip_prefix("Status ")?.to_owned()));
-        counts.find(|count| count.contains(" of "))
+        counts.find(|count| count.starts_with(|first: char| first.is_ascii_digit()))
     }
 
     fn matched(&mut self) -> (SharedString, Hit) {
@@ -289,7 +289,8 @@ fn f3_goes_on_with_the_last_words_once_the_bar_is_closed(cx: &mut TestAppContext
 fn a_dialog_over_the_chat_keeps_the_keys_to_itself(cx: &mut TestAppContext) {
     let workspace = json!({ "conversations": [long("one", 2)] });
     let mut shown = open(workspace, Place::Chat("one".into()), cx);
-    click("instructions", shown.cx);
+    shown.cx.update(|window, cx| crate::chat::show_instructions(window, cx));
+    settle(shown.cx);
     keys("ctrl-f f3", shown.cx);
     assert!(shown.finder().is_none());
     keys("escape ctrl-f", shown.cx);
@@ -406,6 +407,9 @@ fn escape_leaves_the_match_chosen_and_gives_the_keyboard_back(cx: &mut TestAppCo
 fn the_bar_opens_on_what_is_chosen_or_the_last_words(cx: &mut TestAppContext) {
     let workspace = json!({ "conversations": [long("one", 12), long("two", 3)] });
     let mut shown = open(workspace, Place::Chat("one".into()), cx);
+    // Its last answer alone is in sight.
+    shown.cx.simulate_resize(size(px(1200.), px(480.)));
+    settle(shown.cx);
     // From what is in sight on, which is the chat's end.
     shown.look_for("answer 1");
     assert_eq!(shown.count().as_deref(), Some("3 of 3"));

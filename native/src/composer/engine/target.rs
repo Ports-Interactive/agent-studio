@@ -17,6 +17,32 @@ pub enum Target {
     Run(SharedString),
 }
 
+/// What a new chat with `provider` goes with here, by the account of it that is used the least.
+fn begun_with(provider: Provider, cx: &App) -> ChatSettings {
+    let index = cx.model().workspace.read(cx).settings();
+    let mut own = settings_for(&index.preferences, provider, &index.auto_compact_defaults);
+    let offered = super::offers::accounts(provider, None, cx);
+    let kept = |id: &SharedString| {
+        offered.iter().any(|offer| offer.connection.as_ref() == Some(id))
+    };
+    let connection = own.connection_id.take().filter(kept);
+    own.connection_id = connection.or_else(|| offered.first()?.connection.clone());
+    let location = cx.model().next.read(cx).location(cx);
+    let least = location.and_then(|location| balance::least(&own, &location, cx));
+    own.connection_id = least.or(own.connection_id);
+    own
+}
+
+/// What a chat with another agent than `provider` would go with, where one can answer here.
+pub fn beside(provider: Provider, cx: &App) -> Option<ChatSettings> {
+    let agents = super::offers::agents(cx).into_iter();
+    let other = agents.filter(|agent| *agent != provider).find(|agent| {
+        let mut offers = super::offers::accounts(*agent, None, cx).into_iter();
+        offers.any(|offer| !offer.signs_in && !offer.missing)
+    });
+    other.map(|other| begun_with(other, cx))
+}
+
 impl Target {
     pub fn settings(&self, cx: &App) -> Option<ChatSettings> {
         match self {
@@ -75,26 +101,16 @@ impl Target {
                 }
             }
             Self::Run(_) => {
-                let index = cx.model().workspace.read(cx).settings();
-                let own = settings_for(&index.preferences, provider, &index.auto_compact_defaults);
-                let offered = super::offers::accounts(provider, None, cx);
-                let kept = |id: &SharedString| {
-                    offered.iter().any(|offer| offer.connection.as_ref() == Some(id))
-                };
-                let connection = own.connection_id.clone().filter(kept);
-                let first = || offered.first()?.connection.clone();
-                let connection = connection.or_else(first);
+                let own = begun_with(provider, cx);
                 self.change(
                     |settings| {
                         *settings = ChatSettings {
-                            connection_id: connection,
                             instructions: settings.instructions.clone(),
                             ..own
                         };
                     },
                     cx,
                 );
-                self.choose_least(cx);
             }
         }
     }

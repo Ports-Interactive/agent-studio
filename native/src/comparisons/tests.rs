@@ -46,7 +46,8 @@ fn open<'a>(folder: &str, chats: Vec<Value>, cx: &'a mut TestAppContext) -> Open
         "conversations": chats,
         "accounts": {
             "statuses": { "c1": status, "c2": { "installed": true, "auth": "login" } },
-            "models": { "c1": [{ "id": "opus", "name": "Opus 5.6" }] },
+            "models": { "c1": [{ "id": "opus", "name": "Opus 5.6", "fastMode": true,
+                "reasoningLevels": ["low", "high"] }] },
         },
     });
     let staged = cx.update(|cx| {
@@ -375,6 +376,33 @@ fn a_comparison_that_cannot_start_keeps_what_was_chosen(cx: &mut TestAppContext)
     app.does(toggle);
     assert!(!app.shows("compare-runs") && app.shows("start/branch"));
     assert_eq!(app.trouble(), None);
+}
+
+/// Each run has the menu of who answers for itself, and the next message keeps what it had.
+#[gpui_kit::test]
+fn who_answers_a_run_is_chosen_by_its_chip(cx: &mut TestAppContext) {
+    let mut app = open(STUDIO, vec![], cx);
+    app.does(toggle);
+    let settings = |app: &mut Opened| -> Vec<ChatSettings> {
+        app.cx.update(|_, cx| {
+            let draft = Comparing::draft(cx).unwrap();
+            draft.choices.iter().map(|choice| choice.settings.clone()).collect()
+        })
+    };
+    let id = app.cx.update(|_, cx| Comparing::draft(cx).unwrap().choices[1].id.clone());
+    let before = settings(&mut app);
+    app.click(&format!("run/{id}/open"));
+    app.click("level/high");
+    app.click("fast");
+    keys("escape", app.cx);
+    let after = settings(&mut app);
+    assert_eq!(after[0], before[0]);
+    assert_eq!((&*after[1].reasoning, after[1].fast_mode), ("high", Some(true)));
+    let next = app.cx.update(|_, cx| cx.model().next.read(cx).settings(cx));
+    assert_ne!(&*next.reasoning, "high");
+    // With one run left there is nothing to compare.
+    app.click(&format!("run/{id}/remove"));
+    assert_eq!(settings(&mut app).len(), 1);
 }
 
 #[gpui_kit::test]

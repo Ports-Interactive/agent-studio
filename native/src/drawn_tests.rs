@@ -385,7 +385,7 @@ fn what_a_reply_writes_draws_its_message_alone(cx: &mut TestAppContext) {
     let counts = counts();
     assert_eq!(
         counts.keys().cloned().collect::<BTreeSet<_>>(),
-        are(&["messages", "row", "chat/usage"])
+        are(&["messages", "row"])
     );
     assert!(
         counts["row"] <= 4,

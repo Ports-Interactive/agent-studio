@@ -324,7 +324,7 @@ fn a_task_whose_runs_cannot_be_saved_stays_a_new_chat(cx: &mut TestAppContext) {
     let answers = |app: &Staged| {
         app.answers("create_comparison_worktrees", |_| {
             let tree = json!({ "path": "C:\\data\\run", "branch": "b" });
-            Ok(json!({ "snapshot": "abc", "worktrees": [tree, tree] }))
+            Ok(json!({ "snapshot": "abc", "worktrees": [tree, tree, tree] }))
         });
         app.answers("remove_comparison_worktrees", |_| Ok(Value::Null));
         app.answers("manage_repository", |_| Ok(json!({ "repository": true })));
@@ -347,7 +347,7 @@ fn a_task_whose_runs_cannot_be_saved_stays_a_new_chat(cx: &mut TestAppContext) {
     stand.click("send");
     settle(stand.cx);
     let sent = stand.sent();
-    assert_eq!(sent.len(), 2);
+    assert_eq!(sent.len(), 3);
     for sent in sent {
         let id = sent["conversationId"].as_str().unwrap();
         assert_eq!(kept(&stand, id), ["Fix the parser"]);

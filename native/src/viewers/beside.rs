@@ -9,15 +9,14 @@ use super::{
     zoom::Inset,
     zoomable::{Place, Zoomable},
 };
-use crate::{chat::Of, look::HasLook};
+use crate::{chat::Of, kit::el};
 use gpui_kit::{
-    App, AppContext as _, Bounds, Context, Entity, IntoElement, ParentElement, Pixels, Render,
-    Styled, Window, canvas, div,
+    App, AppContext as _, Bounds, Context, Entity, IntoElement, Pixels, Render, Styled as _,
+    Window, canvas,
 };
 
-/// The room an image keeps clear in the panel: at its sides, and over its controls.
+/// The room an image keeps clear in the panel.
 const SIDE: f64 = 16.;
-const BAR: f64 = 72.;
 
 pub struct FileBeside {
     file: File,
@@ -44,6 +43,11 @@ impl FileBeside {
         Some(cx.new(|cx| Self::new(file, cx)))
     }
 
+    /// Whether it is as high as it asks for, rather than as the room it is given.
+    pub fn is_small(&self) -> bool {
+        self.file.is_small()
+    }
+
     fn new(file: File, cx: &mut Context<Self>) -> Self {
         let picture = match &file {
             File::Image(image) => {
@@ -55,7 +59,7 @@ impl FileBeside {
                     picture.keep_clear(Inset {
                         top: SIDE,
                         right: SIDE,
-                        bottom: BAR,
+                        bottom: SIDE,
                         left: SIDE,
                     });
                     picture
@@ -73,37 +77,28 @@ impl FileBeside {
 
 impl Render for FileBeside {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = cx.look();
         let own = cx.entity();
         let shown = match self.picture.clone() {
-            Some(picture) => viewed(&picture, window, cx),
+            Some(picture) => viewed(&picture, cx),
             None => {
                 let file = self.file.clone();
                 file.large(Stands::Beside, self.room.size, window, cx)
             }
         };
-        div()
-            .size_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .bg(look.code_bg)
-            .child(
-                canvas(
-                    move |bounds, _, cx| {
-                        own.update(cx, |this, cx| {
-                            if this.room != bounds {
-                                this.room = bounds;
-                                cx.notify();
-                            }
-                        });
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
+        let room = canvas(
+            move |bounds, _, cx| {
+                own.update(cx, |this, cx| {
+                    if this.room != bounds {
+                        this.room = bounds;
+                        cx.notify();
+                    }
+                });
+            },
+            |_, _, _, _| {},
+        );
+        el("div.beside-in")
+            .class_if(!self.file.is_small(), "whole")
+            .put(room.absolute().inset_0())
             .child(shown)
     }
 }

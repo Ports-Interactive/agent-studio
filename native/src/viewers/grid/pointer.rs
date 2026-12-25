@@ -2,11 +2,12 @@
 use super::{
     State,
     layout::{Layout, length},
+    open_menu,
 };
-use crate::{ui::Menu, viewers::table::Table};
+use crate::viewers::table::Table;
 use gpui_kit::{
-    App, AppContext as _, Bounds, DispatchPhase, Entity, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, point,
+    App, Bounds, DispatchPhase, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Window, point,
 };
 use std::rc::Rc;
 
@@ -16,7 +17,7 @@ const SHORT: usize = 12;
 /// Follows the pointer as it chooses cells.
 pub(super) fn hears(
     state: &Entity<State>,
-    layout: &Rc<Layout>,
+    (table, layout): (&Entity<Table>, &Rc<Layout>),
     bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -32,7 +33,7 @@ pub(super) fn hears(
             layout.cell_at(within(at, bounds), past)
         }
     };
-    let (pressed, at) = (state.clone(), cell.clone());
+    let (pressed, at, copied) = (state.clone(), cell.clone(), table.clone());
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         if phase != DispatchPhase::Bubble || !bounds.contains(&event.position) {
             return;
@@ -62,15 +63,13 @@ pub(super) fn hears(
                 let inside = chosen.is_some_and(|(rows, columns)| {
                     rows.contains(&cell.0) && columns.contains(&cell.1)
                 });
-                let open = Menu::open(event.position, window, cx);
-                let open = cx.new(|_| open);
-                pressed.update(cx, |state, cx| {
-                    if !inside {
+                if !inside {
+                    pressed.update(cx, |state, cx| {
                         state.chosen = Some([cell, cell]);
-                    }
-                    state.menu = Some(open);
-                    cx.notify();
-                });
+                        cx.notify();
+                    });
+                }
+                open_menu(&pressed, &copied, event.position, window, cx);
             }
             _ => return,
         }

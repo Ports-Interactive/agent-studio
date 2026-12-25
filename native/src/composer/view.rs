@@ -18,7 +18,8 @@ use super::{
 use crate::{
     kit,
     model::{
-        self, Chat, ChatSettings, Goal, HasModel, Place, Start, accounts::ModelInfo,
+        self, Chat, ChatSettings, Goal, HasModel, Place, Start,
+        accounts::ModelInfo,
         next::ScratchesChanged,
         settings::{QueuedMessage, list_of},
     },

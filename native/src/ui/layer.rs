@@ -19,15 +19,6 @@ pub fn layered(child: impl IntoElement) -> Layered {
     }
 }
 
-/// `child`, a bar that stays where it is over what scrolls beneath it: its layer is opaque, and text
-/// on it has colored edges again.
-pub fn opaque(child: impl IntoElement) -> Layered {
-    Layered {
-        opaque: true,
-        ..layered(child)
-    }
-}
-
 pub struct Layered {
     child: AnyElement,
     opaque: bool,

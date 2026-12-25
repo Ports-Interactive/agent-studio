@@ -33,7 +33,12 @@ fn folders(cx: &App) -> Vec<Location> {
     let views = index.fleet.computer_views();
     let mut all: Vec<Location> = Vec::new();
     for view in &views {
-        all.extend(known(&index.fleet, &index.preferences, workspace.rows(), &view.id));
+        all.extend(known(
+            &index.fleet,
+            &index.preferences,
+            workspace.rows(),
+            &view.id,
+        ));
     }
     all.retain(Location::has_folder);
     let mut seen = HashSet::new();
@@ -42,7 +47,10 @@ fn folders(cx: &App) -> Vec<Location> {
     let recent: Vec<String> = recent.iter().map(Location::key).collect();
     let place = |folder: &Location| {
         let key = folder.key();
-        recent.iter().position(|known| *known == key).unwrap_or(usize::MAX)
+        recent
+            .iter()
+            .position(|known| *known == key)
+            .unwrap_or(usize::MAX)
     };
     all.sort_by_key(place);
     all
@@ -51,14 +59,21 @@ fn folders(cx: &App) -> Vec<Location> {
 /// Has the projects of the new chat shown worked out, once for each.
 fn follow(cx: &mut App) {
     let next = cx.model().next.read(cx);
-    let scratch = next.scratch().map(|scratch| scratch.id.clone()).unwrap_or_default();
+    let scratch = next
+        .scratch()
+        .map(|scratch| scratch.id.clone())
+        .unwrap_or_default();
     let chosen = next.location(cx).filter(Location::has_folder);
     if !cx.has_global::<Places>() || cx.global::<Places>().scratch != scratch {
         let folders = folders(cx);
         // Those of a workspace that is still read are looked for again.
         let ready = cx.model().workspace.read(cx).is_ready();
         cx.set_global(Places {
-            scratch: if ready { scratch } else { SharedString::default() },
+            scratch: if ready {
+                scratch
+            } else {
+                SharedString::default()
+            },
             folders,
             choosing: None,
         });
@@ -85,17 +100,28 @@ fn follow(cx: &mut App) {
 /// What the computer of `folder` is called where that is not this one, and whether it answers.
 fn elsewhere(folder: &Location, fleet: &Fleet, cx: &App) -> SharedString {
     let model = cx.model();
-    let here = model.workspace.read(cx).installation().map(|own| own.id.clone());
+    let here = model
+        .workspace
+        .read(cx)
+        .installation()
+        .map(|own| own.id.clone());
     let own = fleet.computer_of(folder);
     let views = fleet.computer_views();
     let Some(view) = views.iter().find(|view| view.id == own) else {
         return SharedString::default();
     };
-    if view.environments.iter().any(|place| Some(&place.id) == here.as_ref()) {
+    if view
+        .environments
+        .iter()
+        .any(|place| Some(&place.id) == here.as_ref())
+    {
         return SharedString::default();
     }
     let accounts = model.accounts.read(cx);
-    let answers = view.environments.iter().any(|place| accounts.is_online(&place.id, cx));
+    let answers = view
+        .environments
+        .iter()
+        .any(|place| accounts.is_online(&place.id, cx));
     match answers {
         true => view.name.clone(),
         false => format!("{}, offline", view.name).into(),
@@ -104,9 +130,10 @@ fn elsewhere(folder: &Location, fleet: &Fleet, cx: &App) -> SharedString {
 
 fn icon_of(folder: &Location, size: f32, cx: &App) -> El {
     let settings = cx.model().workspace.read(cx).settings();
-    let own = settings.folder_icons.iter().find(|icon| {
-        icon.environment_id == folder.environment_id && icon.path == folder.path
-    });
+    let own = settings
+        .folder_icons
+        .iter()
+        .find(|icon| icon.environment_id == folder.environment_id && icon.path == folder.path);
     folder_icon(own.map(|own| &own.icon), size)
 }
 
@@ -147,17 +174,36 @@ pub fn places(cx: &mut App) -> El {
                 .press(move |_, _, cx| choose(own.clone(), cx))
         })
         .collect();
-    if fleet.computer_views().iter().any(|view| fleet.standalone_at(&view.id).is_some()) {
+    if fleet
+        .computer_views()
+        .iter()
+        .any(|view| fleet.standalone_at(&view.id).is_some())
+    {
         let mark = icon("message-circle", 20.);
         let alone = now.as_ref().is_some_and(|now| !now.has_folder());
-        let own = tile("place/none".into(), mark, "No folder".into(), SharedString::default());
-        tiles.push(own.role("radio").says("No folder").ticked(alone).press(move |_, _, cx| {
-            choose_standalone(&computer, cx);
-        }));
+        let own = tile(
+            "place/none".into(),
+            mark,
+            "No folder".into(),
+            SharedString::default(),
+        );
+        tiles.push(
+            own.role("radio")
+                .says("No folder")
+                .ticked(alone)
+                .press(move |_, _, cx| {
+                    choose_standalone(&computer, cx);
+                }),
+        );
     }
     let rest: Vec<Location> = folders.into_iter().skip(MOST).collect();
     let mark = icon("folder", 20.);
-    let any = tile("place/browse".into(), mark, "Browse".into(), SharedString::default());
+    let any = tile(
+        "place/browse".into(),
+        mark,
+        "Browse".into(),
+        SharedString::default(),
+    );
     tiles.push(any.press(move |press, window, cx| match rest.is_empty() {
         true => browse(window, cx),
         false => others(&rest, press, window, cx),
@@ -190,7 +236,10 @@ fn others(rest: &[Location], press: &Press, window: &mut Window, cx: &mut App) {
         let all: Vec<Child> = vec![list.into(), el("hr").into(), any.into()];
         all
     };
-    menu("places", press).label("Projects").ends().open(holds, window, cx);
+    menu("places", press)
+        .label("Projects")
+        .ends()
+        .open(holds, window, cx);
 }
 
 /// Has the new chat work in `folder`, which is looked for first on the computer that has it: one that
@@ -200,11 +249,18 @@ fn choose(folder: Location, cx: &mut App) {
     let next = model.next.clone();
     // Writing goes on where it was.
     composer::focus(cx);
-    if next.read(cx).location(cx).is_some_and(|now| now.key() == folder.key()) {
+    if next
+        .read(cx)
+        .location(cx)
+        .is_some_and(|now| now.key() == folder.key())
+    {
         return;
     }
     let scratch = next.read(cx).scratch().map(|scratch| scratch.id.clone());
-    let host = model.workspace.read(cx).host_of_environment(&folder.environment_id);
+    let host = model
+        .workspace
+        .read(cx)
+        .host_of_environment(&folder.environment_id);
     let asked = model.client.at::<Listing>(
         &host,
         "list_folders",
@@ -273,13 +329,22 @@ pub fn computer_choice(cx: &App) -> Option<El> {
     if next.location(cx).is_some_and(|now| now.has_folder()) {
         return None;
     }
-    let views = cx.model().workspace.read(cx).settings().fleet.computer_views();
+    let views = cx
+        .model()
+        .workspace
+        .read(cx)
+        .settings()
+        .fleet
+        .computer_views();
     if views.len() < 2 {
         return None;
     }
     let accounts = cx.model().accounts.read(cx);
     let list = views.into_iter().map(|view| {
-        let answers = view.environments.iter().any(|place| accounts.is_online(&place.id, cx));
+        let answers = view
+            .environments
+            .iter()
+            .any(|place| accounts.is_online(&place.id, cx));
         let own = Choice::new(view.id, view.name);
         if answers { own } else { own.note("Offline") }
     });

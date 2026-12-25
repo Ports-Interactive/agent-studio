@@ -594,6 +594,7 @@
   let usageExpanded = $state(false);
   let preparingCommand = false;
   import { separateMemory, summarizeFileChanges } from '$lib/file-changes';
+  import { allUndone, keptEdits, markUndone, type UndoneMark } from '$lib/undone-edits';
   import MessageView from '$lib/components/MessageView.svelte';
   import ArtifactViewer from '$lib/components/ArtifactViewer.svelte';
   import SubagentPanel from '$lib/components/SubagentPanel.svelte';
@@ -3436,7 +3437,9 @@
   // A chat from another day, or continued on one, shows where each of its days begins.
   const dayStarts = $derived(chatDays(active?.messages ?? [], today));
   const chatChanges = $derived(
-    separateMemory(summarizeFileChanges((active?.messages ?? []).filter((m) => !m.filesUndone))),
+    separateMemory(
+      summarizeFileChanges((active?.messages ?? []).filter((m) => !allUndone(m)).map(keptEdits)),
+    ),
   );
   // The model and reasoning the next message changes from the running reply's; another account
   // is named apart (`accountSwitchPending`).
@@ -6295,7 +6298,7 @@
     const target =
       runId ??
       active.messages.findLast(
-        (m) => m.role === 'assistant' && m.fileChanges?.edits.length && !m.filesUndone,
+        (m) => m.role === 'assistant' && m.fileChanges?.edits.length && !allUndone(m),
       )?.runId;
     if (!target) {
       historyError = 'There are no recorded file edits to undo.';
@@ -6462,15 +6465,16 @@
     // Undo reads this conversation from the saved file, so it must be there as shown.
     await persistChat(conversationId);
   }
-  async function markFilesUndone(conversationId: string, runId: string, session: number) {
+  async function markFilesUndone(conversationId: string, marks: UndoneMark[], session: number) {
     if (session !== workspaceSession) return;
     const conversation = workspace.conversations.find((c) => c.id === conversationId);
-    const message = conversation?.messages.find((m) => m.runId === runId);
-    if (!conversation || !message) return;
-    if (!message.filesUndone) {
-      message.filesUndone = true;
-      conversation.historyRevision = (conversation.historyRevision ?? 0) + 1;
+    if (!conversation) return;
+    let marked = false;
+    for (const mark of marks) {
+      const message = conversation.messages.find((m) => m.runId === mark.runId);
+      if (message) marked = markUndone(message, mark) || marked;
     }
+    if (marked) conversation.historyRevision = (conversation.historyRevision ?? 0) + 1;
     conversation.updatedAt = new Date().toISOString();
     await persistChat(conversation.id);
   }
@@ -13631,7 +13635,7 @@
           if (historyAction === action) historyAction = undefined;
         }}
         prepare={() => prepareUndo(conversationId, action.session)}
-        applied={() => markFilesUndone(conversationId, runId, action.session)}
+        applied={(marks) => markFilesUndone(conversationId, marks, action.session)}
       />
     {/if}
   {/key}

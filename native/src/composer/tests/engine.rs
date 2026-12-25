@@ -25,9 +25,15 @@ fn two_accounts(chats: Vec<Value>) -> Value {
     let mut workspace = workspace(chats);
     let fleet = &mut workspace["fleet"];
     let mut add = |list: &str, item: Value| fleet[list].as_array_mut().unwrap().push(item);
-    add("accounts", json!({ "id": "work", "name": "Lab", "provider": "claude", "purpose": "work" }));
-    add("connections", json!({ "id": HOME, "environmentId": HERE, "accountId": "work",
-        "profile": "isolated" }));
+    add(
+        "accounts",
+        json!({ "id": "work", "name": "Lab", "provider": "claude", "purpose": "work" }),
+    );
+    add(
+        "connections",
+        json!({ "id": HOME, "environmentId": HERE, "accountId": "work",
+        "profile": "isolated" }),
+    );
     let accounts = &mut workspace["accounts"];
     accounts["statuses"][HOME] = json!({ "id": "claude", "installed": true, "auth": "ready" });
     accounts["usage"] = json!({ CLAUDE: used([40., 90., 20.]), HOME: used([10., 12., 5.]) });
@@ -38,7 +44,8 @@ fn two_accounts(chats: Vec<Value>) -> Value {
 
 impl Stand<'_> {
     fn next(&mut self) -> ChatSettings {
-        self.cx.update(|_, cx| cx.model().next.read(cx).settings(cx))
+        self.cx
+            .update(|_, cx| cx.model().next.read(cx).settings(cx))
     }
 
     fn lies(&mut self, name: &str) -> Bounds<Pixels> {
@@ -65,7 +72,10 @@ fn who_answers_is_chosen_in_one_menu_that_stays(cx: &mut TestAppContext) {
     assert_eq!(stand.next().fast_mode, Some(true));
     // Each agent has its own back.
     stand.click("tab/Codex");
-    assert_eq!((&*stand.next().model, &*stand.next().reasoning), ("astra", "high"));
+    assert_eq!(
+        (&*stand.next().model, &*stand.next().reasoning),
+        ("astra", "high")
+    );
     assert!(stand.shows("engine-menu"));
     stand.press("escape");
     assert!(!stand.shows("engine-menu"));
@@ -80,10 +90,19 @@ fn nothing_in_the_menu_moves_from_one_agent_to_the_next(cx: &mut TestAppContext)
     // A step is as wide as its name asks for, and stands where it does in every other way.
     let parts = ["engine-menu", "agents", "models", "reasoning", "fast"];
     let lie = |stand: &mut Stand| {
-        (parts.map(|part| stand.lies(part)), stand.lies("level/high").top())
+        (
+            parts.map(|part| stand.lies(part)),
+            stand.lies("level/high").top(),
+        )
     };
     let first = lie(&mut stand);
-    for press in ["menu/Lab", "level/high", "tab/Codex", "model/astra", "tab/Claude"] {
+    for press in [
+        "menu/Lab",
+        "level/high",
+        "tab/Codex",
+        "model/astra",
+        "tab/Claude",
+    ] {
         stand.click(press);
         assert_eq!(lie(&mut stand), first, "after {press}");
     }
@@ -105,11 +124,16 @@ fn the_steps_go_by_the_keys_and_under_the_pointer(cx: &mut TestAppContext) {
     assert_eq!(level(&mut stand), "");
     // Held down, the pointer goes along them as over a slider.
     let none = Modifiers::default();
-    let (from, to) = (stand.lies("level/low").center(), stand.lies("level/high").center());
+    let (from, to) = (
+        stand.lies("level/low").center(),
+        stand.lies("level/high").center(),
+    );
     stand.cx.simulate_mouse_down(from, MouseButton::Left, none);
     settle(stand.cx);
     assert_eq!(level(&mut stand), "low");
-    stand.cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
+    stand
+        .cx
+        .simulate_mouse_move(to, Some(MouseButton::Left), none);
     settle(stand.cx);
     assert_eq!(level(&mut stand), "high");
     stand.cx.simulate_mouse_up(to, MouseButton::Left, none);
@@ -126,7 +150,11 @@ fn persistent_is_the_last_step_where_a_model_has_it(cx: &mut TestAppContext) {
     stand.click("level/persistent");
     assert_eq!(stand.next().persistent, Some(true));
     let read = reads(stand.cx);
-    assert!(read.iter().any(|line| line.contains("Persistent reasoning")), "{read:#?}");
+    assert!(
+        read.iter()
+            .any(|line| line.contains("Persistent reasoning")),
+        "{read:#?}"
+    );
     // A model that has it not ends it.
     stand.click("model/");
     assert!(!stand.next().persists() && !stand.shows("level/persistent"));
@@ -142,7 +170,11 @@ fn the_least_used_account_answers_until_another_is_chosen(cx: &mut TestAppContex
     assert_eq!(stand.next().connection_id.as_deref(), Some(HOME));
     let follows = |stand: &mut Stand| {
         stand.cx.update(|_, cx| {
-            cx.model().next.read(cx).scratch().is_some_and(|scratch| scratch.balanced)
+            cx.model()
+                .next
+                .read(cx)
+                .scratch()
+                .is_some_and(|scratch| scratch.balanced)
         })
     };
     assert!(follows(&mut stand));
@@ -196,7 +228,9 @@ fn the_limits_show_as_their_user_has_them_and_lead_to_the_rest(cx: &mut TestAppC
     assert_eq!(stand.place(), Place::Usage);
     stand.chat(ONE);
     stand.click("limits");
-    let panel = stand.cx.update(|_, cx| cx.model().frame.read(cx).panel(ONE, cx));
+    let panel = stand
+        .cx
+        .update(|_, cx| cx.model().frame.read(cx).panel(ONE, cx));
     assert!(panel.open);
     assert_eq!(panel.at.map(|at| at.kind), Some("limits"));
 }
@@ -211,7 +245,9 @@ fn the_limits_have_their_room_before_they_are_known(cx: &mut TestAppContext) {
     let empty = stand.lies("composer");
     // Its reading comes.
     let key = crate::model::accounts::UsageKey::of(&stand.next());
-    stand.app.answers("read_usage", |_| Ok(used([40., 90., 20.])));
+    stand
+        .app
+        .answers("read_usage", |_| Ok(used([40., 90., 20.])));
     stand.cx.update(|_, cx| {
         let accounts = cx.model().accounts.clone();
         accounts.update(cx, |accounts, cx| accounts.read_usage(&key, true, cx));

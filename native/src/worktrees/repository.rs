@@ -177,7 +177,11 @@ pub fn begin(
     name: &str,
     cx: &App,
 ) -> BoxFuture<'static, Result<(), String>> {
-    let begun = ask::<Value>(environment, json!({ "op": "branch", "path": path, "name": name }), cx);
+    let begun = ask::<Value>(
+        environment,
+        json!({ "op": "branch", "path": path, "name": name }),
+        cx,
+    );
     Box::pin(async move { begun.await.map(|_| ()) })
 }
 

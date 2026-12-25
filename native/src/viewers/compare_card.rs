@@ -1,28 +1,23 @@
-//! A comparison as the window shows it (CompareView.svelte, ComparePane.svelte): its panes side by
-//! side, each with its name, over a bar of the controls they share.
+//! A comparison as the window shows it (docs/REVAMP.md, Chat): its files side by side in the box a visual
+//! has, with what is done with all of them at once in its head, and each with its name below it.
 use super::{
-    card::{Act, Figures, action, note, retry, worked_with},
+    card::{Act, fails, round, waits, worked_with, works},
     compare::{Comparison, Pane, Where, acts},
-    corners::corners,
     file::comparison_key,
-    lighting::lighting_picker,
+    lighting,
     model::Model,
     model_card::{clips, play_button, stage},
     room::{filling, panes},
     shown::{chat_columns, pane_aspect, pane_label, viewer_columns},
-    surface::{Stands, radius, surface},
     zoomable::Zoomable,
 };
 use crate::{
-    look::{HasLook, Tokens},
-    motion::fading,
-    ui::{
-        Held, Hinted, TextStyles, Touchable, aloud, icon, measured, name_of, part, ringed, touch,
-    },
+    kit::{El, Press, el, ib_of, icon, menu, tabs},
+    ui::part,
 };
 use gpui_kit::{
-    AnyElement, App, Axis, Corners, Div, ElementId, Entity, IntoElement, ParentElement, Pixels,
-    Role, SharedString, Styled, Window, base, div, prelude::*, px,
+    AnyElement, App, Corners, ElementId, Entity, InteractiveElement as _, IntoElement as _,
+    SharedString, Window, px,
 };
 
 /// A step of a comparison's zoom buttons.
@@ -30,19 +25,14 @@ const LARGER: f64 = 1.25;
 const SMALLER: f64 = 0.8;
 /// A comparison this narrow, as beside a wide panel, holds two panes to a row.
 const NARROW: f32 = 520.;
-/// Between the panes, and between a pane's stage and its caption.
-const GAP: f32 = 4.;
-const UNDER: f32 = 2.;
+/// Between the panes, and how much the line under each takes.
+const GAP: f32 = 8.;
+const UNDER: f32 = 28.;
 
 /// The id of the `part` of what shows a comparison.
 fn element(comparison: &Comparison, part: &str) -> ElementId {
     let key = comparison_key(&comparison.group);
     ElementId::from(SharedString::from(format!("{part}/{key}")))
-}
-
-/// How high the line under a pane is.
-fn caption_height(look: &Tokens) -> Pixels {
-    look.line(look.text_xs).max(px(22.))
 }
 
 /// The panes as they stand in `place`.
@@ -59,188 +49,95 @@ fn drawn(
     let state = comparison.read(cx);
     let key = element(state, "pane");
     let empty = place == Where::Chat && state.is_large();
-    let shown: Vec<(SharedString, SharedString, SharedString, Shows)> = state
-        .panes
-        .iter()
-        .zip(&state.group.files)
-        .map(|(pane, file)| {
-            let (detail, shows) = match pane {
-                Pane::Image { image, views } => {
-                    (image.label(), Shows::Image(views[place as usize].clone()))
-                }
-                Pane::Model(model) => (model.read(cx).detail(), Shows::Model(model.clone())),
-            };
-            (pane_label(file).clone(), file.name.clone(), detail, shows)
-        })
-        .collect();
-    shown
-        .into_iter()
-        .enumerate()
-        .map(|(at, (label, name, detail, shows))| {
-            let id = part(&key, format!("{place:?} {at}"));
-            let look = cx.look();
-            let corners = match place {
-                Where::Chat => Corners::all(look.radius_xs),
-                Where::Viewer => Corners::default(),
-            };
-            let (view, extra) = match shows {
-                Shows::Image(view) => (image(&view, cx), Vec::new()),
-                Shows::Model(model) => {
-                    let extra = clips(&model, &id, Some(&label), cx);
-                    let shown = match empty {
-                        // The viewer has it: its place stays, so that nothing moves.
-                        true => super::ground::ground(corners).into_any_element(),
-                        false => stage(&model, corners, window, cx),
-                    };
-                    (shown, extra)
-                }
-            };
-            let title = format!("{name}, {detail}");
-            let name = name_of(&id);
-            let caption = caption(
-                part(&id, "caption"),
-                label,
-                detail,
-                title,
-                extra,
-                place,
-                &look,
-            );
-            let pane = div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .gap(px(UNDER))
-                .min_w(px(0.))
-                .when(place == Where::Viewer, |this| {
-                    this.pb(px(4.)).bg(look.surface_overlay)
-                })
-                .child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_1()
-                        .flex_col()
-                        .min_h(px(0.))
-                        .w_full()
-                        .overflow_hidden()
-                        .rounded(corners.top_left)
-                        .bg(look.code_bg)
-                        .child(view),
-                )
-                .child(caption);
-            measured(name, pane).into_any_element()
-        })
-        .collect()
+    let panes = state.panes.iter().zip(&state.group.files);
+    let shown = panes.map(|(pane, file)| {
+        let (detail, shows) = match pane {
+            Pane::Image { image, views } => {
+                (image.label(), Shows::Image(views[place as usize].clone()))
+            }
+            Pane::Model(model) => (model.read(cx).detail(), Shows::Model(model.clone())),
+        };
+        (pane_label(file).clone(), file.name.clone(), detail, shows)
+    });
+    let shown: Vec<_> = shown.collect();
+    let shown = shown.into_iter().enumerate();
+    let corners = Corners::all(round(cx));
+    let panes = shown.map(|(at, (label, name, detail, shows))| {
+        let id = part(&key, format!("{place:?} {at}"));
+        let view = el("div.cmp-stage");
+        let (view, plays) = match shows {
+            Shows::Image(shown) => (image(view, &shown, cx), None),
+            // The viewer has a model while it is large: its place stays, so that nothing moves.
+            Shows::Model(model) => {
+                let shown = (!empty).then(|| stage(&model, corners, window, cx));
+                (view.children(shown), chooses(&model, &id, &label, cx))
+            }
+        };
+        let says = el("div.cmp-says")
+            .title(format!("{name}, {detail}"))
+            .child(el("span").child(label))
+            // The details give way first where a pane is narrow.
+            .child(el("small").child(detail))
+            .children(plays);
+        let pane = el("div.cmp-pane").key(id).child(view).child(says);
+        pane.into_any_element()
+    });
+    panes.collect()
 }
 
-/// An image of a comparison, or why it is not there.
-fn image(view: &Entity<Zoomable>, cx: &App) -> AnyElement {
+/// Which of a model's animations plays, where it has several.
+fn chooses(model: &Entity<Model>, id: &ElementId, label: &str, cx: &App) -> Option<El> {
+    let state = model.read(cx);
+    let name = state
+        .clips()
+        .get(state.clip())
+        .filter(|_| state.clips().len() > 1)?;
+    let model = model.clone();
+    let button = el("button.soft")
+        .key(part(id, "clip"))
+        .says(format!("Animation of {label}: {name}"))
+        .child(name.clone())
+        .child(icon("chevron-down", 12.));
+    Some(button.press(move |press, window, cx| {
+        let model = model.clone();
+        let menu = menu("pick", press).ends().label("Animation");
+        menu.open(move |_, cx| clips(&model, cx), window, cx);
+    }))
+}
+
+/// `stage` with an image of a comparison, or why it is not there.
+fn image(stage: El, view: &Entity<Zoomable>, cx: &App) -> El {
     let state = view.read(cx).kept();
     let kept = state.read(cx);
-    match kept.error().filter(|_| kept.picture().is_none()) {
-        Some(error) => {
+    match (kept.picture().is_some(), kept.error()) {
+        (false, Some(error)) => {
             let again = state.clone();
-            let again = retry(("retry-image", view.entity_id()), move |_, cx| {
+            let id = ("retry-image", view.entity_id());
+            stage.child(fails(error.clone(), id, move |_, cx| {
                 again.update(cx, |kept, cx| kept.retry(cx));
-            });
-            note(("note", view.entity_id()), error.clone())
-                .icon(icon("image-off", 14.))
-                .failed(again)
-                .padding(8.)
-                .into_any_element()
+            }))
         }
-        None => {
-            let reads = kept.picture().is_none();
-            div()
-                .size_full()
-                .relative()
-                .child(view.clone())
-                .when(reads, |this| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .child(note(("note", view.entity_id()), "Loading image…").padding(8.)),
-                    )
-                })
-                .into_any_element()
-        }
+        (read, _) => stage
+            .child(el("div.cmp-in").put(view.clone()))
+            .children((!read).then(|| waits("Loading"))),
     }
 }
 
-/// The line under a pane: its name, what it is, and which of a model's animations plays.
-fn caption(
-    id: ElementId,
-    label: SharedString,
-    detail: SharedString,
-    title: String,
-    extra: Vec<AnyElement>,
-    place: Where,
-    look: &Tokens,
-) -> impl IntoElement {
-    let extra = (!extra.is_empty()).then(|| div().flex_none().ml_auto().flex().children(extra));
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(6.))
-        .h(caption_height(look))
-        .min_w(px(0.))
-        .px(px(match place {
-            Where::Chat => 2.,
-            Where::Viewer => 10.,
-        }))
-        .hint(title)
-        .child(
-            div()
-                .one_line()
-                .text_color(look.text_secondary)
-                .sized(look.text_xs, look)
-                .child(aloud(label)),
-        )
-        // The details give way first where a pane is narrow.
-        .child(
-            div()
-                .one_line()
-                .flex_shrink(100.)
-                .figures(look)
-                .child(aloud(detail)),
-        )
-        .children(extra)
-}
-
 /// The card of a comparison in the chat. The wheel zooms its panes while the reader works with it.
-pub fn card(
-    comparison: &Entity<Comparison>,
-    expand: impl Fn(&mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let look = cx.look();
+pub fn card(comparison: &Entity<Comparison>, expand: Act, window: &mut Window, cx: &mut App) -> El {
     let state = comparison.read(cx);
     let id = element(state, "comparison");
     let (focus, name) = (state.focus.clone(), state.name());
     let (count, aspect) = (state.panes.len(), pane_aspect(&state.group.files) as f32);
-    let touched = touch(&id, window, cx);
-    let hovered = touched.read(cx).hovered;
-    let works = focus.contains_focused(window, cx);
+    let works = works(&id, &focus, window, cx);
     comparison.update(cx, |comparison, cx| comparison.engage(works, cx));
-    let border = match (works, hovered) {
-        (true, _) => look.focus_ring,
-        (_, true) => look.border_hover,
-        _ => look.border,
-    };
     let columns = chat_columns(count);
-    // Its rows share what the chat's toolbar, its composer and the comparison's own bar leave of the
+    // Its rows share what the chat's head, its message box and the comparison's own head leave of the
     // window, so that a grid of four fits on screen whole.
     let view = window.viewport_size().height;
     let most = ((view - px(380.)) / columns.rows as f32)
         .min((view * 0.65).min(px(520.)))
         .max(px(140.));
-    let under = caption_height(&look) + px(UNDER);
     let shown = drawn(comparison, Where::Chat, window, cx);
     let grid = panes(
         shown,
@@ -249,177 +146,91 @@ pub fn card(
             true => columns.narrow,
             false => columns.wide,
         },
-        move |width| (width / aspect).min(most) + under,
+        move |width| (width / aspect).min(most) + px(UNDER),
     );
-    worked_with(div().id(id), &focus)
-        .role(Role::Group)
-        .aria_label(format!("Comparison of {name}"))
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .w_full()
-        .min_w(px(0.))
-        .p(px(4.))
-        .border_1()
-        .border_color(border)
-        .rounded(look.radius_sm)
-        .bg(look.surface_1)
-        .text_color(look.text_muted)
-        .sized(look.text_2xs, &look)
-        .child(grid)
-        .child(bar(
-            comparison,
-            Where::Chat,
-            Some(std::rc::Rc::new(expand)),
-            window,
-            cx,
-        ))
-        // Over the models' pages, which hide the pointer from what lies behind them.
-        .touches(&touched)
-        .into_any_element()
+    let head = el("header")
+        .child(el("h4").title(name.clone()).child(name.clone()))
+        .children(modes(comparison, cx))
+        .child(controls(comparison, Where::Chat, Some(expand), cx).class("v-acts"));
+    worked_with(el("figure.visual.compared").key(id), &focus)
+        .class_if(works, "works")
+        .role("group")
+        .says(format!("Comparison of {name}"))
+        .child(head)
+        .put(grid)
 }
 
 /// Every pane at full size: side by side, or one over another where there is more height than width.
-pub fn large(
-    comparison: &Entity<Comparison>,
-    stands: Stands,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let look = cx.look();
+pub fn large(comparison: &Entity<Comparison>, window: &mut Window, cx: &mut App) -> El {
     let count = comparison.read(cx).panes.len();
     let shown = drawn(comparison, Where::Viewer, window, cx);
-    let grid = filling(shown, look.border, move |room| {
+    let grid = filling(shown, px(GAP), move |room| {
         viewer_columns(count, room.height >= room.width)
     });
-    let (round, around) = (radius(stands, &look), look.viewer_scrim);
-    surface(stands, look.surface_overlay, &look)
-        .text_color(look.text_muted)
-        .sized(look.text_2xs, &look)
-        .child(div().flex_1().min_h(px(0.)).child(grid))
-        .child(
-            bar(comparison, Where::Viewer, None, window, cx)
-                .px(px(10.))
-                .py(px(6.))
-                .border_t_1()
-                .border_color(look.border),
-        )
-        .when(round > px(0.), |this| this.child(corners(round, around)))
-        .into_any_element()
+    let bar = el("div.cmp-bar")
+        .children(modes(comparison, cx))
+        .child(controls(comparison, Where::Viewer, None, cx));
+    el("div.cmp-large")
+        .occlude()
+        .child(el("div.cmp-all").put(grid))
+        .child(bar)
 }
 
-/// The controls every pane shares.
-fn bar(
-    comparison: &Entity<Comparison>,
-    place: Where,
-    expand: Option<Act>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Div {
-    let look = cx.look();
+/// Whether the panes move together, where several show the same kind of file.
+fn modes(comparison: &Entity<Comparison>, cx: &App) -> Option<El> {
+    let state = comparison.read(cx);
+    let (can, synced) = (state.can_sync(), state.is_synced());
+    let own = comparison.clone();
+    let modes = vec![(false, "Free".into(), None), (true, "Synced".into(), None)];
+    can.then(|| {
+        let choose = move |synced, _: &mut Window, cx: &mut App| {
+            own.update(cx, |this, cx| this.sync(synced, cx));
+        };
+        tabs("Views", &synced, modes, choose).class("small")
+    })
+}
+
+/// What is done with every pane at once.
+fn controls(comparison: &Entity<Comparison>, place: Where, expand: Option<Act>, cx: &App) -> El {
     let state = comparison.read(cx);
     let id = part(&element(state, "compare-bar"), format!("{place:?}"));
-    let (can_sync, plays) = (state.can_sync(), state.plays(cx));
-    let has_models = state.models().next().is_some();
-    let modes = can_sync.then(|| modes(comparison, part(&id, "modes"), window, cx));
-    let plays = plays.map(|playing| {
-        let toggle = acts(comparison, move |this, cx| this.play(!playing, cx));
-        play_button(part(&id, "play"), playing, "animations")
-            .on_click(move |window, cx| toggle(window, cx))
-    });
     let act = |name: &'static str, glyph: &'static str, act: Act| {
-        action(part(&id, name), icon(glyph, 13.), name).on_click(move |window, cx| act(window, cx))
+        ib_of(glyph, 14., name)
+            .key(part(&id, name))
+            .press(move |_: &Press, window, cx| act(window, cx))
     };
-    let expand = expand.map(|expand| act("Expand comparison", "maximize-2", expand));
-    div()
-        .flex()
-        .flex_none()
-        .flex_wrap()
-        .items_center()
-        .gap(px(4.))
-        .min_w(px(0.))
-        .text_color(look.text_muted)
-        .children(modes)
+    let plays = state.plays(cx).map(|playing| {
+        let toggle = acts(comparison, move |this, cx| this.play(!playing, cx));
+        play_button(playing, "animations")
+            .key(part(&id, "play"))
+            .press(move |_, window, cx| toggle(window, cx))
+    });
+    let lights = state.models().next().map(|_| {
+        ib_of("sun", 14., "Light")
+            .key(part(&id, "light"))
+            .press(|press, window, cx| {
+                let menu = menu("pick", press).ends().label("Light");
+                menu.open(|_, cx| lighting::entries(cx), window, cx);
+            })
+    });
+    el("span")
+        .style("display:flex")
         .children(plays)
-        .child(div().flex_1())
-        .when(has_models, |this| {
-            this.child(lighting_picker(part(&id, "lighting"), cx))
-        })
+        .children(lights)
         .child(act(
-            "Zoom in",
-            "zoom-in",
-            acts(comparison, move |this, cx| this.zoom(place, LARGER, cx)),
+            "Smaller",
+            "minus",
+            acts(comparison, move |this, cx| this.zoom(place, SMALLER, cx)),
         ))
         .child(act(
-            "Zoom out",
-            "zoom-out",
-            acts(comparison, move |this, cx| this.zoom(place, SMALLER, cx)),
+            "Larger",
+            "plus",
+            acts(comparison, move |this, cx| this.zoom(place, LARGER, cx)),
         ))
         .child(act(
             "Reset views",
             "rotate-ccw",
             acts(comparison, move |this, cx| this.reset(place, cx)),
         ))
-        .children(expand)
-}
-
-/// Free or Synced, chosen with the arrows as in any group of radio buttons.
-fn modes(
-    comparison: &Entity<Comparison>,
-    id: ElementId,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let look = cx.look();
-    let synced = comparison.read(cx).is_synced();
-    let options = [(false, "Free", "unlink-2"), (true, "Synced", "link-2")];
-    let shown: Vec<AnyElement> = options
-        .into_iter()
-        .enumerate()
-        .map(|(at, (mode, name, glyph))| {
-            let held = Held::new(part(&id, name), None, true, window, cx);
-            let chosen = mode == synced;
-            let color = match chosen || held.hovered() {
-                true => look.text,
-                false => look.text_muted,
-            };
-            let color = fading(&held.id, "color", color, window, cx);
-            let background = match chosen {
-                true => look.accent_soft,
-                false => look.accent_soft.opacity(0.),
-            };
-            let background = fading(&held.id, "background", background, window, cx);
-            let choose = acts(comparison, move |this, cx| this.sync(mode, cx));
-            let option = base::Radio::new(held.id.clone())
-                .checked(chosen)
-                .set_position(at + 1, options.len())
-                .track_focus(&held.focus)
-                .accessibility_label(name)
-                .on_change(move |_, _, window, cx| choose(window, cx))
-                .touches(&held.touch)
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .h(look.control_px(20.))
-                .px(px(7.))
-                .rounded(look.radius_xs)
-                .bg(background)
-                .text_color(color)
-                .sized(look.text_xs, &look)
-                .cursor_pointer()
-                .child(icon(glyph, 13.).color(color))
-                .child(name);
-            ringed(option, &held, look.radius_xs).into_any_element()
-        })
-        .collect();
-    base::RadioGroup::new(id)
-        .axis(Axis::Horizontal)
-        .aria_label("Views")
-        .flex()
-        .p(px(1.))
-        .border_1()
-        .border_color(look.border)
-        .rounded(look.radius_sm)
-        .children(shown)
-        .into_any_element()
+        .children(expand.map(|expand| act("As large as the window", "maximize-2", expand)))
 }

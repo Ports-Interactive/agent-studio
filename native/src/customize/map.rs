@@ -42,7 +42,12 @@ impl Pen {
 
     /// Lines of text, `gap` from one to the next.
     fn lines(&mut self, x: f32, y: f32, wide: f32, count: usize, gap: f32) {
-        for (at, share) in [1., 0.84, 0.93, 0.6].into_iter().cycle().take(count).enumerate() {
+        for (at, share) in [1., 0.84, 0.93, 0.6]
+            .into_iter()
+            .cycle()
+            .take(count)
+            .enumerate()
+        {
             self.line(x, y + at as f32 * gap, wide * share, "line");
         }
     }
@@ -56,7 +61,10 @@ pub(super) fn map(own: &Arranged) -> Map {
         SideKind::Hidden => 10.,
     };
     let left = own.side.at == Edge::Left;
-    let (at, main) = (if left { 0. } else { WIDE - side }, if left { side } else { 0. });
+    let (at, main) = (
+        if left { 0. } else { WIDE - side },
+        if left { side } else { 0. },
+    );
     let wide = WIDE - side;
     let low = own.panel.at == PanelAt::Bottom;
     let (panel_wide, panel_high) = if low { (wide, 50.) } else { (84., HIGH - 20.) };
@@ -92,11 +100,20 @@ pub(super) fn map(own: &Arranged) -> Map {
         false => pen.block([panel_x, 20., 0.8, HIGH - 24.], "rim", 0.),
     }
     for (at, (x, wide)) in [(0., 13.), (20., 17.), (44., 15.)].into_iter().enumerate() {
-        pen.line(panel_x + 8. + x, panel_y + 7., wide, if at == 0 { "text" } else { "line" });
+        pen.line(
+            panel_x + 8. + x,
+            panel_y + 7.,
+            wide,
+            if at == 0 { "text" } else { "line" },
+        );
     }
     if low {
         for at in 0..4 {
-            pen.block([panel_x + 8. + at as f32 * 45., panel_y + 16., 41., 24.], "box", 3.);
+            pen.block(
+                [panel_x + 8. + at as f32 * 45., panel_y + 16., 41., 24.],
+                "box",
+                3.,
+            );
         }
     } else {
         for at in 0..4 {
@@ -117,8 +134,14 @@ pub(super) fn map(own: &Arranged) -> Map {
             ("tabs", [main, 0., wide, 20.]),
             ("header", [main, 20., chat, 19.]),
             ("messages", [main, 39., chat, chat_high - 39. - 52.]),
-            ("composer", [main, chat_high - 52., chat, if low { 52. } else { 48. }]),
-            ("panel", [panel_x, panel_y, panel_wide - 4., panel_high - 4.]),
+            (
+                "composer",
+                [main, chat_high - 52., chat, if low { 52. } else { 48. }],
+            ),
+            (
+                "panel",
+                [panel_x, panel_y, panel_wide - 4., panel_high - 4.],
+            ),
         ],
     }
 }
@@ -128,22 +151,39 @@ fn list(pen: &mut Pen, at: f32, wide: f32) {
     pen.block([at + 7., 7., wide - 14., 9.], "box", 3.);
     pen.block([at + 9., 24., 5., 5.], "text", 1.2);
     pen.line(at + 18., 25.3, 15., "text");
-    for (n, kind) in ["need", "bad", "acc", "acc", "line"].into_iter().enumerate() {
+    for (n, kind) in ["need", "bad", "acc", "acc", "line"]
+        .into_iter()
+        .enumerate()
+    {
         pen.block([at + wide - 34. + n as f32 * 5., 23.5, 2.6, 6.], kind, 1.);
     }
-    for (n, (x, wide)) in [(0., 14.), (19., 17.), (41., 16.), (62., 14.)].into_iter().enumerate() {
+    for (n, (x, wide)) in [(0., 14.), (19., 17.), (41., 16.), (62., 14.)]
+        .into_iter()
+        .enumerate()
+    {
         pen.line(at + 8. + x, 38., wide, if n == 0 { "text" } else { "line" });
     }
     pen.block([at + 4., 46., wide - 8., 13.], "box", 3.);
-    let kinds = ["acc", "info", "need", "text", "info", "acc", "bad", "need", "info"];
+    let kinds = [
+        "acc", "info", "need", "text", "info", "acc", "bad", "need", "info",
+    ];
     let names = [48., 40., 52., 34., 46., 50., 38., 44., 30.];
     for (n, (kind, wide)) in kinds.into_iter().zip(names).enumerate() {
         let down = n as f32 * 13.4;
         pen.block([at + 9., 49.2 + down, 6.6, 6.6], kind, 1.6);
-        pen.line(at + 20., 51.3 + down, wide, if n == 0 { "text" } else { "line" });
+        pen.line(
+            at + 20.,
+            51.3 + down,
+            wide,
+            if n == 0 { "text" } else { "line" },
+        );
     }
     for (n, high) in [4., 7., 5.].into_iter().enumerate() {
-        pen.block([at + 9. + n as f32 * 4.2, HIGH - 5. - high, 2.6, high], "line", 0.8);
+        pen.block(
+            [at + 9. + n as f32 * 4.2, HIGH - 5. - high, 2.6, high],
+            "line",
+            0.8,
+        );
     }
     pen.block([at + wide - 16., HIGH - 12., 7., 7.], "line", 2.);
 }
@@ -265,10 +305,16 @@ mod tests {
         let usual = of(json!({}));
         assert_eq!(place(&usual, "sidebar"), [0., 0., 92., HIGH]);
         assert_eq!(place(&usual, "panel")[0], WIDE - 84.);
-        let turned = of(json!({ "side": { "at": "right", "kind": "rail" }, "panel": { "at": "bottom" } }));
+        let turned =
+            of(json!({ "side": { "at": "right", "kind": "rail" }, "panel": { "at": "bottom" } }));
         assert_eq!(place(&turned, "sidebar"), [WIDE - 24., 0., 24., HIGH]);
         assert_eq!(place(&turned, "composer")[0], 0.);
         assert_eq!(place(&turned, "panel"), [0., HIGH - 50., WIDE - 28., 46.]);
-        assert!(!turned.svg.contains("m-none") && of(json!({ "top": { "tabs": false } })).svg.contains("m-none"));
+        assert!(
+            !turned.svg.contains("m-none")
+                && of(json!({ "top": { "tabs": false } }))
+                    .svg
+                    .contains("m-none")
+        );
     }
 }

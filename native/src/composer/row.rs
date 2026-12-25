@@ -38,9 +38,15 @@ impl Composer {
 
     pub(super) fn row(&self, window: &mut Window, cx: &mut Context<Self>) -> El {
         let pieces = cx.own().tools.clone();
-        let tools = pieces.iter().map(|piece| (piece.clone(), self.piece(piece, cx))).collect();
+        let tools = pieces
+            .iter()
+            .map(|piece| (piece.clone(), self.piece(piece, cx)))
+            .collect();
         let bar = customize::bar(Bar::Tools, tools, cx);
-        let begins = self.standing.as_ref().is_some_and(|standing| standing.begins_flow());
+        let begins = self
+            .standing
+            .as_ref()
+            .is_some_and(|standing| standing.begins_flow());
         let driver = begins.then(|| workflows::driver(window, cx)).flatten();
         el("div.tools")
             .key("composer-row")
@@ -67,9 +73,11 @@ impl Composer {
         Some(match own {
             "plus" => {
                 let composer = cx.entity();
-                button.attr("aria-haspopup", "menu").press(move |press, window, cx| {
-                    super::plus::open(&composer, press, window, cx);
-                })
+                button
+                    .attr("aria-haspopup", "menu")
+                    .press(move |press, window, cx| {
+                        super::plus::open(&composer, press, window, cx);
+                    })
             }
             "mode" => {
                 let on = settings.is_some_and(|settings| settings.plans());
@@ -80,10 +88,16 @@ impl Composer {
                     return None;
                 }
                 let on = settings.is_some_and(|settings| settings.fast());
-                let hint = self.model().map(super::commands::fast_hint).unwrap_or_default();
-                state(button.title(hint).says(name), on).press(self.presses(cx, move |it, _, cx| {
-                    it.change(|settings| settings.fast_mode = Some(!on), cx);
-                }))
+                let hint = self
+                    .model()
+                    .map(super::commands::fast_hint)
+                    .unwrap_or_default();
+                state(button.title(hint).says(name), on).press(self.presses(
+                    cx,
+                    move |it, _, cx| {
+                        it.change(|settings| settings.fast_mode = Some(!on), cx);
+                    },
+                ))
             }
             "attach" => button.press(|_, window, cx| super::pictures::open(window, cx)),
             "templates" => button.press(|_, window, cx| super::templates::open(window, cx)),

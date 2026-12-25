@@ -1224,12 +1224,6 @@ pub fn scroll_area(
 }
 
 impl ScrollArea {
-    /// Scrolls sideways alone: a turn of the wheel goes on to what holds it.
-    pub fn sideways(mut self) -> Self {
-        self.axes = [true, false];
-        self
-    }
-
     /// The keys scroll it while the content has the keyboard as `focus`.
     pub fn keys_from(mut self, focus: &FocusHandle) -> Self {
         self.within = Some(focus.clone());

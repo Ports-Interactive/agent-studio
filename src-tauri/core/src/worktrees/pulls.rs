@@ -853,7 +853,11 @@ mod tests {
         let path = folder.path().to_string_lossy().into_owned();
         let git = |args: &'static [&'static str]| {
             let path = path.clone();
-            async move { super::super::git(&Place::Here, &path, args, &[], None).await.unwrap() }
+            async move {
+                super::super::git(&Place::Here, &path, args, &[], None)
+                    .await
+                    .unwrap()
+            }
         };
         git(&["init", "--quiet", "--initial-branch=wind"]).await;
         git(&["remote", "add", "origin", "git@github.com:tide/pool.git"]).await;

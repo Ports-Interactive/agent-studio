@@ -301,9 +301,13 @@ fn a_fast_turn_of_the_wheel_goes_as_far_as_it_turned(cx: &mut TestAppContext) {
     };
     let workspace = json!({ "conversations": [tall("up"), tall("down")] });
     let mut shown = open(workspace, Place::Chat("up".into()), cx);
-    let near = |rows: &[(SharedString, f64)]| -> Vec<(SharedString, i64)> {
-        let whole = rows.iter().map(|(key, y)| (key.clone(), y.round() as i64));
-        whole.collect()
+    // The same rows, each within a pixel of where the others have it.
+    let alike = |some: &[(SharedString, f64)], others: &[(SharedString, f64)]| {
+        let close = |(one, other): (&(SharedString, f64), &(SharedString, f64))| {
+            one.0 == other.0 && (one.1 - other.1).abs() < 1.
+        };
+        let all = some.len() == others.len() && some.iter().zip(others).all(close);
+        assert!(all, "{some:#?}\n{others:#?}");
     };
     turn("chat", -20., shown.cx);
     let fast = shown.rows();
@@ -313,7 +317,7 @@ fn a_fast_turn_of_the_wheel_goes_as_far_as_it_turned(cx: &mut TestAppContext) {
     for _ in 0..20 {
         turn("chat", -1., shown.cx);
     }
-    assert_eq!(near(&fast), near(&shown.rows()));
+    alike(&fast, &shown.rows());
 
     shown.go(Place::Chat("down".into()));
     let from_beginning = |shown: &mut Shown| {
@@ -333,7 +337,7 @@ fn a_fast_turn_of_the_wheel_goes_as_far_as_it_turned(cx: &mut TestAppContext) {
     for _ in 0..20 {
         turn("chat", 1., shown.cx);
     }
-    assert_eq!(near(&fast), near(&shown.rows()));
+    alike(&fast, &shown.rows());
 }
 
 /// What is chosen goes across messages, those far out of sight among them, and copies in the order it
@@ -531,6 +535,43 @@ fn a_started_chat_and_the_one_that_started_it_lead_to_each_other(cx: &mut TestAp
     assert_eq!(place(&mut shown), Place::Chat(id(212).into()));
     click("of-chat", shown.cx);
     assert_eq!(place(&mut shown), Place::Chat(id(211).into()));
+}
+
+/// Of many chats that a reply started the first that are done show, and the rest once asked for.
+#[gpui_kit::test]
+fn many_started_chats_fold_once_they_are_done(cx: &mut TestAppContext) {
+    let reply = json!({ "runId": "asked", "durationMs": 1000 });
+    let one = json!({ "id": "one", "title": "one",
+        "settings": { "provider": "claude", "model": "opus" },
+        "createdAt": "2026-12-22T09:00:00.000Z", "updatedAt": "2026-12-22T09:00:00.000Z",
+        "messages": [message("q", "user", "Look at each", json!({})),
+            message("a", "assistant", "All looked at.", reply)] });
+    let helper = |at: usize| {
+        let mut own = long(&format!("helper-{at}"), 1);
+        own["createdAt"] = json!(format!("2026-12-22T09:0{at}:00.000Z"));
+        own["startedBy"] = json!({ "chatId": "one", "runId": "asked" });
+        own
+    };
+    let chats = std::iter::once(one).chain((0..8).map(helper));
+    let workspace = json!({ "conversations": chats.collect::<Vec<_>>() });
+    let mut shown = open(workspace, Place::Chat("one".into()), cx);
+    let cards = |shown: &mut Shown<'_>| {
+        let name = |at: usize| format!("a/started/helper-{at}");
+        (0..8).filter(|at| shown.place(&name(*at)).is_some()).collect::<Vec<_>>()
+    };
+    assert_eq!(cards(&mut shown), [0, 1, 2, 3]);
+    let says = |cx: &mut VisualTestContext| {
+        let all = reads(cx);
+        all.into_iter().find(|line| line.starts_with("Button Show")).unwrap()
+    };
+    assert_eq!(says(shown.cx), "Button Show 4 more");
+    click("a/started", shown.cx);
+    assert_eq!(cards(&mut shown), (0..8).collect::<Vec<_>>());
+    assert_eq!(says(shown.cx), "Button Show less");
+    // They came below what was read, which stays where it is.
+    shown.wheel(4000.);
+    click("a/started", shown.cx);
+    assert_eq!(cards(&mut shown), [0, 1, 2, 3]);
 }
 
 /// A chat the app cannot read says why, and is read again when asked.

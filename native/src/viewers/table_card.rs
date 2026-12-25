@@ -1,186 +1,182 @@
-//! A table a reply shows (TableView.svelte): its first rows in a card, and at full size every sheet
+//! A table a reply shows (TableView.svelte): its first rows in the chat, and at full size every sheet
 //! of it.
 use super::{
-    card::{file_card, note, retry},
-    corners::corners,
-    grid::grid,
-    surface::{Stands, radius, surface},
+    card::{Act, fails, waits},
+    grid::{grid, high, wide},
+    surface::Stands,
     table::Table,
 };
 use crate::{
+    kit::{El, el, many, sideways, tabs},
     look::HasLook,
-    ui::{Held, TextStyles, Touchable, measured, name_of, part, ringed, scroll_area},
+    ui::part,
 };
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, IntoElement, ParentElement, Role, ScrollHandle,
-    SharedString, Styled, Window, div, prelude::*, px,
+    App, Entity, FontWeight, InteractiveElement as _, SharedString, TextRun, Window, px,
 };
 
+/// How many of its rows the chat shows, its header with them.
+const ROWS: usize = 5;
+/// How wide a column is there at most, and all that are there: further than any chat goes.
+const WIDEST: f32 = 320.;
+const ALL: f32 = 4000.;
+/// The room a cell keeps at either side of its text.
+const PADDING: f32 = 11.;
+
 /// What stands in a table's place until its first rows came.
-fn waiting(table: &Entity<Table>, cx: &App) -> AnyElement {
-    let id = table.read(cx).kept.element("table-note");
-    match table.read(cx).error.clone() {
+fn waiting(table: &Entity<Table>, cx: &App) -> El {
+    let state = table.read(cx);
+    match state.error.clone() {
         Some(error) => {
             let again = table.clone();
-            let again = retry(table.read(cx).kept.element("retry-table"), move |_, cx| {
+            fails(error, state.kept.element("retry-table"), move |_, cx| {
                 again.update(cx, |table, cx| table.retry(cx));
-            });
-            note(id, error).failed(again).into_any_element()
+            })
         }
-        None => note(id, "Loading table…").into_any_element(),
+        None => waits("Loading"),
+    }
+}
+
+/// Has its first rows read, as it is drawn, which is as it nears the screen.
+fn near(table: &Entity<Table>, cx: &mut App) {
+    table.update(cx, |table, cx| {
+        if table.shown().is_none() && table.error.is_none() {
+            table.need(0..1, cx);
+        }
+    });
+}
+
+/// How wide each column is for what its first rows hold, as far as any chat shows them.
+fn widths(rows: &[&Vec<SharedString>], window: &Window, cx: &App) -> Vec<f32> {
+    let look = cx.look();
+    let size = px(cx.own().text - 1.);
+    let wide = |text: &SharedString, head: bool| {
+        let line = SharedString::from(text.lines().next().unwrap_or_default().to_owned());
+        let weight = FontWeight(if head { 500. } else { 400. });
+        let run = TextRun {
+            len: line.len(),
+            font: gpui_kit::Font {
+                features: look.interface.with(&[("tnum", 1)]),
+                ..look.interface.font(weight)
+            },
+            color: look.text,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let texts = window.text_system();
+        texts.shape_line(line, size, &[run], None).width().as_f32()
+    };
+    let columns = rows.iter().map(|row| row.len()).max().unwrap_or(0);
+    let mut widths = Vec::new();
+    let mut whole = 0.;
+    for column in 0..columns {
+        let cells = rows.iter().enumerate();
+        let cells = cells.filter_map(|(at, row)| Some(wide(row.get(column)?, at == 0)));
+        let own = (cells.fold(0., f32::max).ceil() + 2. * PADDING).min(WIDEST);
+        whole += own;
+        if whole > ALL {
+            break;
+        }
+        widths.push(own);
+    }
+    widths
+}
+
+/// The first rows of the sheet it shows, whose columns share the width there is by what they hold.
+fn first_rows(table: &Table, window: &Window, cx: &App) -> El {
+    let rows: Vec<_> = (0..ROWS).map_while(|at| table.row(at)).collect();
+    let widths = widths(&rows, window, cx);
+    let tracks: Vec<String> = widths
+        .iter()
+        .map(|wide| format!("minmax({wide}px, {wide}fr)"))
+        .collect();
+    let whole: f32 = widths.iter().sum();
+    let shape = format!(
+        "grid-template-columns:{};min-width:{whole}px",
+        tracks.join(" ")
+    );
+    let rows = rows.into_iter().enumerate().map(|(at, row)| {
+        let cells = (0..widths.len()).map(|column| {
+            let text = row.get(column).and_then(|cell| cell.lines().next());
+            el("span").child(text.unwrap_or_default().to_owned())
+        });
+        el("div.tr")
+            .class_if(at == 0, "th")
+            .style(&shape)
+            .children(cells.collect::<Vec<_>>())
+    });
+    el("div.sheet-table").children(rows.collect::<Vec<_>>())
+}
+
+/// How many rows it has below its header, or how many sheets.
+fn size(table: &Table) -> String {
+    match (table.sheets.len(), table.shown()) {
+        (0 | 1, Some(sheet)) => many(sheet.rows.saturating_sub(1), "row", "rows"),
+        (count, _) => many(count, "sheet", "sheets"),
     }
 }
 
 /// The card of a table in the chat, whose first rows open all of it.
-pub fn card(
-    table: &Entity<Table>,
-    open: impl Fn(&mut Window, &mut App) + Clone + 'static,
-    cx: &mut App,
-) -> AnyElement {
-    let look = cx.look();
-    // Asked for as the card is drawn, which is as it nears the screen.
-    table.update(cx, |table, cx| {
-        if table.shown().is_none() && table.error.is_none() {
-            table.need(0..1, cx);
-        }
-    });
+pub fn card(table: &Entity<Table>, open: Act, window: &mut Window, cx: &mut App) -> El {
+    near(table, cx);
     let state = table.read(cx);
     let (name, detail) = (state.name().clone(), state.detail());
     let id = state.kept.element("table");
-    let rows = match state.shown() {
-        Some(_) => grid(part(&id, "rows"), table).preview().into_any_element(),
-        None => waiting(table, cx),
-    };
-    let expand = open.clone();
-    let preview = div()
-        .id(part(&id, "preview"))
-        .relative()
-        .flex()
-        .flex_col()
-        .min_w(px(0.))
-        .min_h(px(60.))
-        .overflow_hidden()
-        .cursor_pointer()
-        .on_click(move |_, window, cx| open(window, cx))
+    if state.shown().is_none() {
+        let place = el("div.sheet-table").child(waiting(table, cx));
+        let small = el("small").child(name);
+        return el("div.card-table").key(id).child(place).child(small);
+    }
+    let says = format!("{name}, {}", size(state));
+    // Read aloud as it shows: what it is, then its rows.
+    let read = (0..ROWS).map_while(|at| Some(state.row(at)?.join(", ")));
+    let read: Vec<String> = [format!("Open {says}")].into_iter().chain(read).collect();
+    let rows = first_rows(state, window, cx);
+    let rows = sideways(part(&id, "rows"), rows, window, cx);
+    el("button.card-table")
+        .key(id)
+        .title(detail)
+        .says(read.join(". "))
         .child(rows)
-        .child(corners(look.radius_xs, look.surface_1));
-    let place = name_of(&part(&id, "preview"));
-    file_card(id, "sheet", name, detail, move |window, cx| {
-        expand(window, cx)
-    })
-    .child(measured(place, preview))
-    .into_any_element()
+        .child(el("small").child(says))
+        .press(move |_, window, cx| open(window, cx))
 }
 
-/// A whole table, with a tab for each of its sheets.
-pub fn large(
-    table: &Entity<Table>,
-    stands: Stands,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let look = cx.look();
-    table.update(cx, |table, cx| {
-        if table.shown().is_none() && table.error.is_none() {
-            table.need(0..1, cx);
-        }
-    });
+/// A whole table, with a tab for each of its sheets: no larger than what is in it over the window, and
+/// over all of its room in the panel.
+pub fn large(table: &Entity<Table>, stands: Stands, cx: &mut App) -> El {
+    near(table, cx);
     let state = table.read(cx);
     let id = state.kept.element("table-page");
-    let rows = match state.shown() {
-        Some(_) => grid(part(&id, "rows"), table).into_any_element(),
-        None => waiting(table, cx),
-    };
-    let several = state.sheets.len() > 1;
-    let tabs = several.then(|| sheets(table, part(&id, "sheets"), window, cx));
-    let round = radius(stands, &look);
-    surface(stands, look.surface_1, &look)
-        .children(tabs)
-        .child(rows)
-        .when(round > px(0.), |this| {
-            this.child(corners(round, look.viewer_scrim))
-        })
-        .into_any_element()
-}
-
-/// The tabs of a table's sheets.
-fn sheets(table: &Entity<Table>, id: ElementId, window: &mut Window, cx: &mut App) -> AnyElement {
-    let look = cx.look();
-    let state = table.read(cx);
-    let (names, shown) = (
-        state.sheets.iter().map(|sheet| sheet.name.clone()),
-        state.sheet,
-    );
-    let names: Vec<_> = names.collect();
-    let scroll = window.use_keyed_state(part(&id, "scroll"), cx, |_, _| ScrollHandle::new());
-    let scroll = scroll.read(cx).clone();
-    let tabs: Vec<AnyElement> = names
-        .into_iter()
-        .enumerate()
-        .map(|(at, name)| {
-            let table = table.clone();
-            let id = part(&id, format!("sheet {at}"));
-            let choose = move |cx: &mut App| table.update(cx, |table, cx| table.select(at, cx));
-            tab(id, name, shown == at, choose, window, cx)
-        })
+    let shown = state.shown().is_some();
+    let names = state.sheets.iter().enumerate();
+    let names: Vec<_> = names
+        .map(|(at, sheet)| (at, sheet.name.clone(), None))
         .collect();
-    let row = div()
-        .id(part(&id, "row"))
-        .role(Role::TabList)
-        .aria_label("Sheets")
-        .flex()
-        .gap(px(2.))
-        .pt(px(6.))
-        .px(px(8.))
-        .children(tabs);
-    div()
-        .flex_none()
-        .border_b_1()
-        .border_color(look.border)
-        .bg(look.surface_overlay)
-        .child(scroll_area(part(&id, "area"), &scroll, row).sideways())
-        .into_any_element()
-}
-
-fn tab(
-    id: ElementId,
-    name: SharedString,
-    chosen: bool,
-    choose: impl Fn(&mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let look = cx.look();
-    let held = Held::new(id, None, true, window, cx);
-    let color = match chosen || held.hovered() {
-        true => look.text,
-        false => look.text_muted,
+    let sheets = (names.len() > 1).then(|| {
+        let table = table.clone();
+        let choose = move |at, _: &mut Window, cx: &mut App| {
+            table.update(cx, |table, cx| table.select(at, cx));
+        };
+        tabs("Sheets", &state.sheet, names, choose).class("small")
+    });
+    let whole = el("div.sheet-all").key(id.clone()).occlude();
+    let whole = match stands {
+        // As in the design, but where the sheet has more to show than fits that.
+        Stands::Over if shown => {
+            let look = cx.look();
+            let tabs = if sheets.is_some() { 36. } else { 0. };
+            let (wide, high) = (wide(state, &look), high(state, &look) + tabs);
+            whole.style(format!(
+                "width:min(100%, max(980px, {wide}px));height:{high}px"
+            ))
+        }
+        Stands::Over => whole.style("width:min(100%, 980px)"),
+        Stands::Beside => whole.style("width:100%;height:100%;border-radius:0"),
     };
-    let tab = div()
-        .id(held.id.clone())
-        .touches(&held.touch)
-        .track_focus(&held.focus.clone().tab_stop(true))
-        .role(Role::Tab)
-        .aria_label(name.clone())
-        .aria_selected(chosen)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .max_w(look.text_px(240.))
-        .h(look.control_px(28.))
-        .px(px(12.))
-        .border_1()
-        .border_b_0()
-        .rounded_t(look.radius_sm)
-        .text_color(color)
-        .sized(look.text_xs, &look)
-        .cursor_pointer()
-        .map(|this| match chosen {
-            true => this.border_color(look.border).bg(look.surface_1),
-            false => this.border_color(look.border.opacity(0.)),
-        })
-        .on_click(move |_, _, cx| choose(cx))
-        .child(div().one_line().child(name));
-    ringed(tab, &held, look.radius_sm).into_any_element()
+    match shown {
+        true => whole.children(sheets).put(grid(part(&id, "rows"), table)),
+        false => whole.child(waiting(table, cx).style("min-height:154px")),
+    }
 }

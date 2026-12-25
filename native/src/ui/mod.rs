@@ -3,8 +3,7 @@
 //! and moves as the 1.x component or class it names does; native/pictures sets the two side by
 //! side.
 mod browser_box;
-mod button;
-mod choice_slider;
+mod choice;
 mod code_lines;
 mod color_picker;
 mod dialog;
@@ -15,14 +14,11 @@ mod field_menu;
 mod held;
 mod hint;
 mod icon;
-mod isolated;
 mod kept;
 mod layer;
 mod marks;
 mod menu;
 mod model_mark;
-mod picker;
-mod popover;
 mod ring;
 mod rows;
 mod scroll;
@@ -39,13 +35,12 @@ mod tracks;
 use crate::look::{HasLook, Tokens};
 pub use crate::text::selectable;
 pub use browser_box::{BrowserBox, browser_gray};
-pub use button::{Button, DISABLED};
-pub use choice_slider::slider_width;
+pub use choice::Choice;
 pub use code_lines::{
     Code, Line, Lines, Numbers, Set, code_leading, code_lines, longest, syntax_color,
 };
 pub use color_picker::color_body;
-pub use dialog::dialog;
+pub use dialog::is_covered;
 pub(crate) use dialog::{Standing, stands_with};
 pub use edited::{TakesText, drop_text, told_disabled};
 pub use fade::faded;
@@ -53,23 +48,20 @@ pub(crate) use field::colors as editor_colors;
 pub use field::{field, hanging, typing};
 pub use field_menu::opens as field_menu;
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, Div, Element, ElementId, FontWeight, Global,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, SharedString, Styled, Text,
-    Window, div, px, relative,
+    AnyElement, App, Bounds, Element, ElementId, FontWeight, Global, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, Pixels, SharedString, Styled, Text, Window, px,
+    relative,
 };
 pub use held::{Held, part};
 pub use hint::{Hinted, hint_view};
-pub use icon::{Icon, icon};
-pub use isolated::isolated;
+pub use icon::icon;
 #[cfg(any(test, feature = "checks"))]
 pub use kept::drawn;
 pub use kept::{counts_on_the_model, draws, kept, kept_but_for, made_of, sliding_but_for};
-pub use layer::{layered, opaque};
-pub use marks::{account_color, account_mark, glyph_font, provider_color, provider_glyph, spinner};
+pub use layer::layered;
+pub use marks::{account_color, glyph_font, provider_color, provider_glyph};
 pub use menu::{Item, Menu, asks_menu, menu, pointed};
-pub use model_mark::{MarkShape, ModelMark, model_mark};
-pub use picker::{Choice, Picker, picker};
-pub use popover::{Room, popover, popover_surface};
+pub use model_mark::ModelMark;
 pub use ring::{ringed, shows_focus};
 pub use rows::{Rows, rows};
 pub use scroll::{
@@ -78,11 +70,11 @@ pub use scroll::{
 };
 pub(crate) use scroll::{bring_into_view, of_text as scrolls_text};
 pub use slider::value_slider;
-pub use spoken::{spoken, spoken_state};
+pub use spoken::spoken;
 use std::collections::BTreeMap;
 pub use suggestions::Offered;
 pub use title_bar::{Drags, MACOS_BUTTONS};
-pub use touch::{Touch, Touchable, Touching, at_scale, scaled, touch};
+pub use touch::{Touch, Touchable, Touching, touch};
 pub use tracks::container_width_of;
 
 /// Text as the sheet sets it.
@@ -100,48 +92,13 @@ pub trait TextStyles: Styled + Sized {
         self.text_size(size).line_height(look.line(size))
     }
 
-    /// Text of `size` in lines `times` as high, cut as a browser cuts them (`code_leading`).
-    fn lined(self, size: Pixels, times: f32, look: &Tokens) -> Self {
-        self.text_size(size)
-            .line_height(code_leading(size, times, look.scale))
-    }
-
-    /// Letters `em` further apart, or closer together below zero.
-    fn letter_spacing(self, em: f32, look: &Tokens) -> Self {
-        self.font_features(look.interface.spaced(em))
-    }
-
-    fn weight(self, weight: f32) -> Self {
-        self.font_weight(FontWeight(weight))
-    }
-
     /// Lines `times` as high as their text.
     fn leading(self, times: f32) -> Self {
         self.line_height(relative(times))
     }
-
-    /// Text in one line, cut short with an ellipsis where it has no room.
-    fn one_line(self) -> Self {
-        self.min_w(px(0.))
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-    }
 }
 
 impl<E: Styled + Sized> TextStyles for E {}
-
-/// What `inset` shadows draw in a box with a border of a pixel: CSS has them start inside the
-/// border, where GPUI has them start beneath it. The box must be placed relatively.
-pub fn shine(shadows: &[BoxShadow], radius: Pixels) -> Option<Div> {
-    (!shadows.is_empty()).then(|| {
-        div()
-            .absolute()
-            .inset_0()
-            .rounded((radius - px(1.)).max(px(0.)))
-            .shadow(shadows.to_vec())
-    })
-}
 
 /// Text that assistive technology reads too, as it reads all of a page's. GPUI tells it only of
 /// text with an id, which here is what it says: a control says its own words by its label instead.
@@ -249,6 +206,5 @@ pub fn init(cx: &mut App) {
     crate::text::init(cx);
     scroll::pan::init(cx);
     field_menu::init(cx);
-    picker::bind_keys(cx);
     crate::kit::init(cx);
 }

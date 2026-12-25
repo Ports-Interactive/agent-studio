@@ -66,10 +66,6 @@ impl Held {
     pub fn hovered(&self) -> bool {
         self.now.hovered
     }
-
-    pub fn pressed(&self) -> bool {
-        self.now.pressed && self.now.hovered
-    }
 }
 
 /// The id of a part of `id`.

@@ -200,7 +200,11 @@ impl Render for ComparisonDialog {
             }
             () => None,
         };
-        let says = says.map(|says| el(if apply { "p.none" } else { "p" }).key("says").child(says));
+        let says = says.map(|says| {
+            el(if apply { "p.none" } else { "p" })
+                .key("says")
+                .child(says)
+        });
         let files = self.files.iter().map(|file| {
             let path = el("span").title(file.path.clone()).child(file.path.clone());
             el("div.line")
@@ -218,7 +222,9 @@ impl Render for ComparisonDialog {
             .press(move |_, _, cx| {
                 let _ = own.update(cx, |dialog, cx| dialog.confirm(cx));
             });
-        let whole = dialog(DIALOG, title).busy(self.busy).on_close(|_, cx| close(cx));
+        let whole = dialog(DIALOG, title)
+            .busy(self.busy)
+            .on_close(|_, cx| close(cx));
         let whole = if apply { whole } else { whole.size("small") };
         whole
             .children(says)

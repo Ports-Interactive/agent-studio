@@ -12,6 +12,7 @@ import { answersOf, outside, catalogOf, clisOf, earlier, usageOf, versionOf } fr
 import { draws, made, madeOf } from './made.mjs';
 import { flowsOf } from './flows.mjs';
 import { extras, replyOf } from './replies.mjs';
+import { kinds } from './kinds.mjs';
 
 /** The page's clock stands at 11:58 of this day as it opens. */
 const NOW = '2026-12-24T11:58:00-03:00';
@@ -214,9 +215,17 @@ try {
   const page = await browser.newPage();
   await page.goto(`${served.address}test.html`);
   await page.waitForFunction("typeof drawn !== 'undefined' && typeof startOver !== 'undefined' && document.querySelector('.as')");
-  const world = await page.evaluate(`(() => { S.pace = 0; startOver(true); return { ...(${read})(), EXTRAS: (${extras})(), ...JSON.parse(JSON.stringify((${made})())) }; })()`);
+  const all = `({ ...(${read})(), EXTRAS: (${extras})(), ...JSON.parse(JSON.stringify((${made})())) })`;
+  const world = await page.evaluate(`(() => { S.pace = 0; startOver(true); return ${all}; })()`);
   world.DRAWN = await page.evaluate(`(${draws})()`);
-  await writeFile(out, `${JSON.stringify(workspace(world), null, 1)}\n`);
+  const own = workspace(world);
+  // The chats of each kind stand beside the others, for the places that ask for them, with what they sent.
+  const more = { ...(await page.evaluate(`(() => { (${kinds})(); return ${all}; })()`)), DRAWN: world.DRAWN };
+  const beside = workspace(more), known = new Set(own.conversations.map((one) => one.id));
+  own.kinds = beside.conversations.filter((one) => !known.has(one.id));
+  own.names.kinds = Object.fromEntries(more.CHATS.filter((one) => !known.has(id(one.id))).map((one) => [one.id, id(one.id)]));
+  for (const name of ['read_tool_output_image', 'read_tool_output_file', 'read_tool_output_table', 'read_tool_output_document']) own.answers[name] = beside.answers[name];
+  await writeFile(out, `${JSON.stringify(own, null, 1)}\n`);
   console.log(`${world.CHATS.length} chats, ${world.SESSIONS.length} sessions in ${out}`);
 } finally {
   await browser.close();

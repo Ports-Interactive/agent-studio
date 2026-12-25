@@ -6,8 +6,8 @@ use crate::{
 use gpui_kit::{Bounds, Pixels, Point, Size, base::ScrollbarHandle, point, px, size};
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
-/// How many rows a card in the chat shows below the first one.
-const PREVIEW: usize = 8;
+/// How high a row is.
+const ROW: f32 = 31.;
 /// How many of the first rows tell how wide the columns are, where nothing else does.
 const SAMPLE: usize = 64;
 
@@ -75,9 +75,8 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    pub fn of(table: &Table, preview: bool, look: &Tokens) -> Option<Self> {
+    pub fn of(table: &Table, look: &Tokens) -> Option<Self> {
         let sheet = table.shown()?;
-        let row = if preview { 26. } else { 28. };
         let read: Vec<Vec<String>> = match table.lengths() {
             [] => (0..sheet.rows.min(SAMPLE))
                 .filter_map(|at| table.row(at))
@@ -94,16 +93,32 @@ impl Layout {
         let first_row = sheet.first_row.max(1);
         let digits = (first_row + sheet.rows).to_string().len();
         Some(Self {
-            rows: match preview {
-                true => sheet.rows.min(PREVIEW + 1),
-                false => sheet.rows,
-            },
+            rows: sheet.rows,
             columns: sheet.columns,
             first_row,
-            row: f64::from((row * look.control_scale).round()),
+            row: f64::from((ROW * look.control_scale).round()),
             widths: Rc::new(widths),
             offsets,
             gutter: f64::from((digits as f32 * 7.5 * scale + 18.).max(36.)),
+        })
+    }
+
+    /// The same, whose columns share what they leave of a room so `wide`.
+    pub fn over(self: &Rc<Self>, wide: f64) -> Rc<Self> {
+        let own = self.wide() - self.gutter;
+        let room = wide - self.gutter;
+        if own <= 0. || room <= own {
+            return self.clone();
+        }
+        let grown = room / own;
+        let widths = self
+            .widths
+            .iter()
+            .map(|wide| (f64::from(*wide) * grown) as f32);
+        Rc::new(Self {
+            widths: Rc::new(widths.collect()),
+            offsets: self.offsets.iter().map(|at| at * grown).collect(),
+            ..**self
         })
     }
 

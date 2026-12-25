@@ -15,6 +15,7 @@ pub(crate) mod reply;
 pub mod schema;
 pub mod settings;
 mod store;
+pub mod undone;
 pub mod window;
 
 #[cfg(test)]

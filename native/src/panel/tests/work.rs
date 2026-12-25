@@ -247,6 +247,37 @@ fn what_changed_is_of_one_reply_or_of_the_chat(cx: &mut TestAppContext) {
     assert!(desk.is_shown("file/src/tide.ts") && desk.is_shown("file/src/wind.ts"));
 }
 
+/// A file whose edits are undone is told so, counts for nothing, and is there to open no more.
+#[gpui_kit::test]
+fn undone_files_are_told_and_counted_apart(cx: &mut TestAppContext) {
+    let mut messages = worked();
+    messages[1]["undoneEdits"] = json!({ "revision": 1, "files": ["src\\wind.ts"] });
+    let mut desk = open(messages, cx);
+    desk.is_seen("+2");
+    desk.click("tab/Changes");
+    let told = |desk: &mut Desk, file: &str| {
+        let read = crate::testing::reads(desk.cx);
+        let lines = read
+            .into_iter()
+            .filter(|line| line.contains(&format!("Button {file}")));
+        lines.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        told(&mut desk, "wind.ts"),
+        ["Button wind.ts, New, Undone, +2"]
+    );
+    assert_eq!(told(&mut desk, "readme.md"), ["Button readme.md, +1"]);
+    assert!(desk.is_shown("file/readme.md/whole") && !desk.is_shown("file/src/wind.ts/whole"));
+    desk.is_seen("+1");
+    assert!(desk.is_shown("changes/undo"));
+    desk.click("tab/Whole chat");
+    assert_eq!(
+        told(&mut desk, "wind.ts"),
+        ["Button wind.ts, New, Undone, +2"]
+    );
+    assert!(desk.is_shown("file/src/tide.ts/whole"));
+}
+
 #[gpui_kit::test]
 fn edits_are_undone_and_a_pull_request_asked_for(cx: &mut TestAppContext) {
     let mut desk = open(worked(), cx);
@@ -352,6 +383,34 @@ fn the_time_of_a_reply_leads_to_the_ones_beside_it(cx: &mut TestAppContext) {
         .cx
         .update(|_, cx| cx.model().nav.read(cx).place().clone());
     assert_eq!(place, Place::Usage);
+}
+
+/// What Codex's replies cost is worked out from their credits, as the report of costs has it, and a chat
+/// that nothing is known of says nothing.
+#[gpui_kit::test]
+fn the_cost_of_a_codex_chat_comes_of_its_credits(cx: &mut TestAppContext) {
+    let settings = json!({ "provider": "codex", "model": "gpt-6.3-astra", "connectionId": "own",
+        "reasoning": "", "instructions": "" });
+    let of = |usage: Value| {
+        let own = json!({ "settings": settings.clone(), "usage": usage });
+        let mut own = chat("first", "First", json!([reply("one", own)]));
+        own["settings"] = settings.clone();
+        workspace(vec![own], json!({}))
+    };
+    let costs = |desk: &mut Desk| {
+        let seen = desk.sees();
+        seen.into_iter().filter(|line| line.contains('$')).collect::<Vec<_>>()
+    };
+    let nothing = || -> Rc<Main> { Rc::new(|_, _, _| Vec::new()) };
+    let spent = of(json!({ "scope": "reply", "replyCredits": 50 }));
+    let mut desk = open_with(spent, "first", |_| {}, nothing(), cx);
+    desk.is_seen("~$2.00");
+    desk.click("tile/time");
+    desk.is_told("where its time went");
+    let told = costs(&mut desk);
+    assert!(told.iter().all(|line| line.contains("~$2.00")), "{told:#?}");
+    let mut desk = open_with(of(json!({})), "first", |_| {}, nothing(), cx);
+    assert_eq!(costs(&mut desk), Vec::<String>::new());
 }
 
 /// A tab comes back where it was scrolled to, and another begins at its own top.

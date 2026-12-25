@@ -1,11 +1,8 @@
 //! What a control shows of being pointed at, pressed and focused, as CSS's `:hover`, `:active` and
 //! `:focus-visible` have it.
-use super::Pass;
-use crate::{look::HasLook, motion::moving};
 use gpui_kit::{
-    AnyElement, App, Bounds, DispatchPhase, Element, ElementId, Entity, GlobalElementId,
-    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseMoveEvent,
-    ParentElement, Pixels, Point, StatefulInteractiveElement, Styled, Window, canvas,
+    App, DispatchPhase, ElementId, Entity, HitboxBehavior, MouseButton, MouseMoveEvent,
+    ParentElement, StatefulInteractiveElement, Styled, Window, canvas,
 };
 
 /// What the pointer does to a control.
@@ -90,107 +87,3 @@ pub trait Touchable: StatefulInteractiveElement + ParentElement + Sized {
 }
 
 impl<E: StatefulInteractiveElement + ParentElement> Touchable for E {}
-
-/// `child` drawn `scale` times its size about its middle, in the same place and as large to the
-/// pointer: how a compact button gives while it is pressed, over `--duration-fast`.
-pub fn scaled(
-    id: &ElementId,
-    scale: f32,
-    child: impl IntoElement,
-    window: &mut Window,
-    cx: &mut App,
-) -> Scaled {
-    let look = cx.look();
-    let still = cx.reduce_motion();
-    let scale = if still { 1.0 } else { scale };
-    Scaled {
-        scale: moving(
-            id,
-            "scale",
-            scale,
-            look.duration_fast,
-            look.ease_out,
-            window,
-            cx,
-        ),
-        child: child.into_any_element(),
-    }
-}
-
-/// `child` drawn `scale` times its size now, for what works its scale out by itself.
-pub fn at_scale(scale: f32, child: impl IntoElement) -> Scaled {
-    Scaled {
-        scale,
-        child: child.into_any_element(),
-    }
-}
-
-pub struct Scaled {
-    scale: f32,
-    child: AnyElement,
-}
-
-impl Scaled {
-    /// How far it is moved while it is scaled: to the device pixel nearest to its corner, from which
-    /// a browser draws all of an element it transforms.
-    fn nudge(&self, bounds: Bounds<Pixels>, window: &Window) -> Point<Pixels> {
-        match (self.scale - 1.0).abs() < 1e-4 {
-            true => Point::default(),
-            false => window.pixel_snap_point(bounds.origin) - bounds.origin,
-        }
-    }
-}
-
-impl Element for Scaled {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Pass {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let nudge = self.nudge(bounds, window);
-        window.with_element_offset(nudge, |window| self.child.prepaint(window, cx));
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if (self.scale - 1.0).abs() < 1e-4 {
-            return self.child.paint(window, cx);
-        }
-        let middle = bounds.center() + self.nudge(bounds, window);
-        let child = &mut self.child;
-        window.with_scale(middle, self.scale, |window| child.paint(window, cx));
-    }
-}

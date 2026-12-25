@@ -9,7 +9,7 @@ use crate::{
     format::{self, Millis},
     model::{HasModel, Place, Provider, new_id, settings::Fleet},
     sidebar,
-    ui::{Choice, Rows, provider_color, provider_glyph},
+    ui::{Choice, Rows},
 };
 use agent_studio_core::relay_sync::schema::conversation_problem;
 use gpui_kit::{
@@ -278,10 +278,7 @@ impl ImportDialog {
                 let place = place.map_or(String::new(), |name| format!(" · {name}"));
                 let provider = chat.provider;
                 let detail = format!("{}{place} · {}", provider.name(), counted(count));
-                let choice = Choice::new(key, account_name(chat, fleet))
-                    .detail(detail)
-                    .mark(provider_glyph(provider), provider_color(provider));
-                (provider, choice)
+                (provider, Choice::new(key, account_name(chat, fleet)).detail(detail))
             })
             .collect();
         choices.sort_by(|(one, a), (other, b)| {

@@ -13,7 +13,12 @@ fn asking(settings: Value, more: Value) -> Value {
     ] });
     let more = more.as_object().cloned().unwrap_or_default();
     request.as_object_mut().unwrap().extend(more);
-    chat(ONE, "Asks", settings, json!({ "status": "running", "questions": [request] }))
+    chat(
+        ONE,
+        "Asks",
+        settings,
+        json!({ "status": "running", "questions": [request] }),
+    )
 }
 
 fn at(id: &str) -> Place {
@@ -39,7 +44,8 @@ impl Stand<'_> {
     }
 
     fn says(&mut self) -> &'static str {
-        self.composer.read_with(self.cx, |composer, cx| composer.placeholder(cx))
+        self.composer
+            .read_with(self.cx, |composer, cx| composer.placeholder(cx))
     }
 }
 
@@ -66,7 +72,9 @@ fn digits_choose_and_enter_sends_what_was_chosen(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn digits_are_written_where_its_user_has_it_so(cx: &mut TestAppContext) {
     let mut stand = open_asked(asking(claude(), json!({})), cx);
-    stand.cx.update(|_, cx| look::set("do.digits", json!(false), cx));
+    stand
+        .cx
+        .update(|_, cx| look::set("do.digits", json!(false), cx));
     stand.press("2");
     assert_eq!(stand.text(), "2");
 }
@@ -81,9 +89,17 @@ fn words_answer_what_has_no_answer(cx: &mut TestAppContext) {
     assert_eq!(stand.button(), ("Send", true));
     assert!(!stand.shows("steer"), "they go nowhere else");
     stand.press("enter");
-    assert_eq!(stand.answered(), [json!([["Coast"], ["As large as the page"]])]);
-    assert_eq!((stand.button(), stand.text()), (("Send", false), "As large as the page".into()));
-    stand.app.release("answer_question", Err("The laptop is offline.".into()));
+    assert_eq!(
+        stand.answered(),
+        [json!([["Coast"], ["As large as the page"]])]
+    );
+    assert_eq!(
+        (stand.button(), stand.text()),
+        (("Send", false), "As large as the page".into())
+    );
+    stand
+        .app
+        .release("answer_question", Err("The laptop is offline.".into()));
     settle(stand.cx);
     assert_eq!(stand.text(), "As large as the page", "nothing is lost");
     stand.app.lets_go("answer_question");
@@ -94,7 +110,10 @@ fn words_answer_what_has_no_answer(cx: &mut TestAppContext) {
     // It is answered: what is written next waits for the reply again.
     stand.types("And the phone");
     stand.press("enter");
-    assert_eq!((stand.answered().len(), stand.queued()), (2, vec!["And the phone".to_owned()]));
+    assert_eq!(
+        (stand.answered().len(), stand.queued()),
+        (2, vec!["And the phone".to_owned()])
+    );
 }
 
 #[gpui_kit::test]
@@ -117,7 +136,10 @@ fn a_question_that_stops_nothing_leaves_the_box_as_it_is(cx: &mut TestAppContext
     stand.press("1");
     assert_eq!(stand.text(), "1");
     stand.press("enter");
-    assert_eq!((stand.queued(), stand.answered().len()), (vec!["1".to_owned()], 0));
+    assert_eq!(
+        (stand.queued(), stand.answered().len()),
+        (vec!["1".to_owned()], 0)
+    );
 }
 
 #[gpui_kit::test]
@@ -129,6 +151,9 @@ fn words_say_what_should_change_of_a_plan(cx: &mut TestAppContext) {
     assert!(stand.answered().is_empty(), "Enter alone decides nothing");
     stand.types("Draw the coast first");
     stand.press("enter");
-    assert_eq!(stand.answered(), [json!([["Decline", "Draw the coast first"]])]);
+    assert_eq!(
+        stand.answered(),
+        [json!([["Decline", "Draw the coast first"]])]
+    );
     assert_eq!(stand.text(), "");
 }

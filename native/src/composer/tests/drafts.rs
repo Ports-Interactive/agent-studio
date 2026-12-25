@@ -60,7 +60,9 @@ fn a_new_chat_takes_the_keyboard_where_its_user_has_it_so(cx: &mut TestAppContex
     stand.new_chat();
     stand.types("a");
     assert_eq!(stand.text(), "a");
-    stand.cx.update(|_, cx| crate::look::set("do.plus", json!(false), cx));
+    stand
+        .cx
+        .update(|_, cx| crate::look::set("do.plus", json!(false), cx));
     stand.click("fast");
     stand.new_chat();
     stand.types("b");
@@ -317,7 +319,9 @@ fn the_text_grows_with_what_is_written_and_then_scrolls(cx: &mut TestAppContext)
     stand.new_chat();
     assert!(height(&mut stand) >= three);
     stand.chat(ONE);
-    stand.cx.update(|_, cx| crate::look::set("composer", json!("tall"), cx));
+    stand
+        .cx
+        .update(|_, cx| crate::look::set("composer", json!("tall"), cx));
     settle(stand.cx);
     assert_eq!(height(&mut stand), three);
 }

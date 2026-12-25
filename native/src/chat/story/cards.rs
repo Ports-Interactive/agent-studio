@@ -116,7 +116,7 @@ impl Cards {
             };
             (kind, card(piece, !runs).into())
         });
-        let started = started::cards(of, cx).into_iter();
+        let started = started::cards(of, !runs, cx).into_iter();
         let started = started.map(|own| (Kind::Chat, placed(own, !runs).into()));
         let calls_one = |tool: &Tool| Kind::of(tool) == Some(Kind::Flow);
         let flows = of.read(cx).is_some_and(|message| message.tools().any(calls_one));

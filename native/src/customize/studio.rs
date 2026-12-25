@@ -7,10 +7,7 @@ use super::{
     parts, pick,
 };
 use crate::{
-    frame::{
-        Edit,
-        keys::Does,
-    },
+    frame::{Edit, keys::Does},
     kit::{El, el, go, ib, ib_of, icon, scrolled_by, soft, tabs},
     look::{
         self,
@@ -20,9 +17,9 @@ use crate::{
     model::HasModel,
 };
 use gpui_kit::{
-    App, Bounds, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    Pixels, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Window, point, px,
+    App, Bounds, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Window, point, px,
 };
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
@@ -50,7 +47,9 @@ pub struct Studio {
 /// Whether every choice of `options` is as the design has it.
 fn are_first(options: &[Choice], own: &Arranged) -> bool {
     let (own, first) = (own.value(), Arranged::default().value());
-    options.iter().all(|choice| at(&own, choice.path) == at(&first, choice.path))
+    options
+        .iter()
+        .all(|choice| at(&own, choice.path) == at(&first, choice.path))
 }
 
 /// Has all of `options` be as the design has it.
@@ -69,7 +68,10 @@ impl Studio {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let frame = cx.model().frame.clone();
         cx.observe(&frame, |_, _, cx| cx.notify()).detach();
-        let places = choices::PARTS.iter().map(|part| (part.id, cx.focus_handle())).collect();
+        let places = choices::PARTS
+            .iter()
+            .map(|part| (part.id, cx.focus_handle()))
+            .collect();
         Self {
             looks: Looks::new(cx),
             scroll: ScrollHandle::new(),
@@ -87,14 +89,21 @@ impl Studio {
 
     fn head(&self, edit: &Edit, cx: &mut Context<Self>) -> El {
         let picking = cx.model().frame.read(cx).picking;
-        let list = vec![(true, "Look".into(), None), (false, "Behavior".into(), None)];
+        let list = vec![
+            (true, "Look".into(), None),
+            (false, "Behavior".into(), None),
+        ];
         let halves = tabs("Customize", &edit.look, list, |look, _, cx| {
             turn(cx, move |edit| edit.look = look);
         });
         let (undoes, _) = look::steps(cx);
         let picks = ib(
             "square-mouse-pointer",
-            if picking { "Stop picking" } else { "Pick a part in the window" },
+            if picking {
+                "Stop picking"
+            } else {
+                "Pick a part in the window"
+            },
         );
         el("header.head")
             .child(halves.class("halves"))
@@ -129,7 +138,9 @@ impl Studio {
     ) -> Vec<El> {
         let own = look::chosen(cx);
         let options = options.iter().filter(|choice| choice.shows(&own));
-        options.flat_map(|choice| self.choice(choice, None, window, cx)).collect()
+        options
+            .flat_map(|choice| self.choice(choice, None, window, cx))
+            .collect()
     }
 
     fn part(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Vec<El> {
@@ -200,9 +211,12 @@ impl Studio {
             })
             .child(icon("eye", 14.))
             .child("Hold for the original");
-        let reset = soft("Reset").class("small").key("customize/reset").press(|_, _, cx| {
-            look::change(cx, |own| *own = Arranged::default());
-        });
+        let reset = soft("Reset")
+            .class("small")
+            .key("customize/reset")
+            .press(|_, _, cx| {
+                look::change(cx, |own| *own = Arranged::default());
+            });
         el("footer").child(first).child(el("span.gap")).child(reset)
     }
 }
@@ -222,7 +236,10 @@ fn turn(cx: &mut App, change: impl FnOnce(&mut Edit)) {
 
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let whole = el("aside.studio").key("studio").role("region").says("Customize");
+        let whole = el("aside.studio")
+            .key("studio")
+            .role("region")
+            .says("Customize");
         let Some(edit) = cx.model().frame.read(cx).edit.clone() else {
             return whole;
         };
@@ -245,9 +262,8 @@ impl Render for Studio {
             self.stop_keying(cx);
         }
         let own = look::chosen(cx);
-        let map = of_parts.then(|| {
-            el("div.map-box").child(map::draw(&own, part, &self.places, cx))
-        });
+        let map =
+            of_parts.then(|| el("div.map-box").child(map::draw(&own, part, &self.places, cx)));
         let (over, within) = if phone { (None, map) } else { (map, None) };
         let children = match (edit.look, &*edit.tab) {
             (false, _) => self.behavior(window, cx),
@@ -265,7 +281,10 @@ impl Render for Studio {
                 turn(cx, move |edit| edit.tab = tab.into());
             }))
         });
-        let body = el("div.scroll.panel-in").key("customize/body").children(within).children(children);
+        let body = el("div.scroll.panel-in")
+            .key("customize/body")
+            .children(within)
+            .children(children);
         let body = scrolled_by("customize/scroll", &self.scroll, body, window, cx);
         let whole = whole
             .child(self.head(&edit, cx))
@@ -276,7 +295,11 @@ impl Render for Studio {
             .on_key_down(|event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
                 let held = key.modifiers;
-                let main = if cfg!(target_os = "macos") { held.platform } else { held.control };
+                let main = if cfg!(target_os = "macos") {
+                    held.platform
+                } else {
+                    held.control
+                };
                 match key.key.as_str() {
                     "escape" if cx.model().frame.read(cx).picking => pick(false, cx),
                     "escape" => super::close(cx),

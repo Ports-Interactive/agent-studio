@@ -34,7 +34,8 @@ iframe {
   position: relative;
   height: 100%;
   outline: none;
-  background: radial-gradient(120% 90% at 50% 0%, var(--hover), transparent 70%), var(--code-bg);
+  /* The gradient goes on under the bar below it, which the window draws. */
+  background: radial-gradient(circle at 50% 42%, var(--surface-3), var(--surface-1)) 0 0 / 100% calc(100% + 36px);
   overflow: hidden;
 }
 .model-canvas {

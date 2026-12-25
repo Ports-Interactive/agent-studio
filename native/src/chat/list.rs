@@ -606,6 +606,8 @@ impl Messages for Shown {
             return 0;
         };
         message.changes.hash(&mut hash);
+        // How its reader has a chat shown.
+        cx.own().chat.hash(&mut hash);
         // Its day, and what it ran otherwise than the reply before.
         let before = at.checked_sub(1).map(|before| &chat.messages[before].id);
         before.hash(&mut hash);

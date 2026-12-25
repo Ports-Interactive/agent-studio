@@ -1,14 +1,16 @@
 //! A window that is never shown, for the tests of what it holds: what a test draws in it, and the
 //! keyboard, the pointer and the clock.
 use crate::{
+    kit::{El, el},
     look,
     model::HasModel,
     ui::{self, Measures},
 };
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Bounds, Context, Entity, IntoElement, KeyUpEvent,
-    Keystroke, Modifiers, OperatingSystem, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent,
-    Styled, TestAppContext, VisualTestContext, Window, base::Root, div, point, px, size,
+    AnyElement, AnyView, App, AppContext, Bounds, Context, ElementId, Entity, IntoElement,
+    KeyUpEvent, Keystroke, Modifiers, OperatingSystem, ParentElement, Pixels, Render, ScrollDelta,
+    ScrollEvent, SharedString, Styled, TestAppContext, VisualTestContext, Window, base::Root, div,
+    point, px, size,
 };
 use std::{collections::BTreeMap, time::Duration};
 
@@ -45,6 +47,11 @@ pub fn stage(
     (view.unwrap(), cx)
 }
 
+/// A button that is found, and pressed, by `id`.
+pub fn button(id: impl Into<ElementId>, name: impl Into<SharedString>) -> El {
+    el("button").key(id).tab(true).child(name.into())
+}
+
 /// Has a window without the shell, which says when a place can be seen, show each as it goes there.
 pub fn shows_at_once(cx: &mut App) {
     let nav = cx.model().nav.clone();
@@ -58,9 +65,8 @@ pub fn stage_over(cx: &mut TestAppContext) -> &mut VisualTestContext {
         let nav = cx.model().nav.read(cx);
         let over: Vec<_> = nav.over().map(|(_, view)| view.clone()).collect();
         let page = crate::kit::page(cx);
-        over.into_iter()
-            .fold(page, |page, view| page.put(view))
-            .into_any_element()
+        let page = over.into_iter().fold(page, |page, view| page.put(view));
+        page.put(crate::kit::over(cx)).into_any_element()
     });
     cx.simulate_resize(size(px(1200.), px(1000.)));
     settle(cx);
@@ -154,7 +160,7 @@ pub fn shapes(window: &Window) -> Vec<String> {
 }
 
 /// What the window shows once nothing more comes of what was done but with time.
-fn drawn(cx: &mut VisualTestContext) -> Vec<String> {
+pub fn drawn(cx: &mut VisualTestContext) -> Vec<String> {
     // Some things are known only once a frame laid them out, and come with the one after it.
     const FRAMES: usize = 6;
     comes_to_rest(cx);

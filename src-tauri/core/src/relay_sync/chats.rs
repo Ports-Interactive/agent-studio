@@ -7,7 +7,7 @@ use super::json::{
     get, get_in, id, list, message_text, messages, number_or, object, precedes, put, same,
     same_opt, text, truthy,
 };
-use super::reply;
+use super::{reply, undone};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -165,9 +165,7 @@ fn merged_step(a: &Value, b: &Value, left_later: bool, selected: Value) -> Value
     if reply::holds(a, b, "tookOver") {
         put(&mut merged, "tookOver", pick("tookOver"));
     }
-    if reply::holds(a, b, "filesUndone") {
-        merged.insert("filesUndone".into(), Value::Bool(true));
-    }
+    undone::merge(a, b, &mut merged);
     if reply::holds(a, b, "proposedPlans") {
         merged.insert(
             "proposedPlans".into(),
@@ -512,6 +510,7 @@ fn retain(selected: Cow<'_, Value>, other: Option<&Value>) -> Value {
                 && list(previous, "proposedPlans").is_empty()
                 && !keeps("fileChanges")
                 && !keeps("filesUndone")
+                && !keeps("undoneEdits")
                 && !keeps("accountUsage")
                 && !keeps("usageLimit")
                 && !keeps("rerouted")
@@ -565,9 +564,7 @@ fn retained(message: &Value, previous: &Value) -> Value {
             reply::compactions(get(a, "compactions"), get(b, "compactions")),
         );
     }
-    if reply::holds(a, b, "filesUndone") {
-        merged.insert("filesUndone".into(), Value::Bool(true));
-    }
+    undone::merge(a, b, &mut merged);
     let reasoning: Vec<Value> = list(b, "blocks")
         .iter()
         .filter(|block| text(block, "type") == Some("reasoning"))

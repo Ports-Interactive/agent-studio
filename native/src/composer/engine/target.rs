@@ -23,7 +23,9 @@ fn begun_with(provider: Provider, cx: &App) -> ChatSettings {
     let mut own = settings_for(&index.preferences, provider, &index.auto_compact_defaults);
     let offered = super::offers::accounts(provider, None, cx);
     let kept = |id: &SharedString| {
-        offered.iter().any(|offer| offer.connection.as_ref() == Some(id))
+        offered
+            .iter()
+            .any(|offer| offer.connection.as_ref() == Some(id))
     };
     let connection = own.connection_id.take().filter(kept);
     own.connection_id = connection.or_else(|| offered.first()?.connection.clone());
@@ -172,7 +174,9 @@ impl Target {
         let models = Self::models(&settings, cx);
         let chosen = models.iter().find(|model| model.id == id);
         let preferences = &cx.model().workspace.read(cx).settings().preferences;
-        let levels = preferences.reasoning_by_provider.get(settings.provider.id());
+        let levels = preferences
+            .reasoning_by_provider
+            .get(settings.provider.id());
         let remembered = levels.and_then(|levels| levels.get(id)).cloned();
         let usual = chosen.map(|model| model.default_reasoning.clone());
         let persists = chosen.is_some_and(|model| model.persistent);

@@ -8,7 +8,7 @@ use crate::{
     work::timeline::{Places, answer},
 };
 use gpui_kit::SharedString;
-use std::{borrow::Cow, ops::Range, rc::Rc};
+use std::{borrow::Cow, rc::Rc};
 
 pub fn kind(file: &SentFile) -> FileKind {
     file_kind(&file.media_type)
@@ -52,12 +52,7 @@ pub fn runs(groups: &[Rc<SentFiles>]) -> Vec<Run> {
     runs
 }
 
-/// A gallery image's width over its height. One whose size was not reported takes a common shape, and
-/// extreme strips are drawn whole inside a less extreme tile.
-pub fn aspect(file: &SentFile) -> f64 {
-    shape(file).clamp(0.3, 4.)
-}
-
+/// A picture's width over its height, or a common shape for one whose size was not reported.
 fn shape(file: &SentFile) -> f64 {
     match (file.width, file.height) {
         (Some(width), Some(height)) if width > 0 && height > 0 => {
@@ -65,41 +60,6 @@ fn shape(file: &SentFile) -> f64 {
         }
         _ => 4. / 3.,
     }
-}
-
-/// How wide a gallery's rows are for their height.
-const ROW: f64 = 4.;
-
-/// Splits a gallery into rows that each fill its width at one height, choosing among every split the
-/// one whose rows come closest to `ROW`. Widths never enter, so nothing is measured and nothing moves
-/// as the images load.
-pub fn gallery_rows(aspects: &[f64]) -> Vec<Range<usize>> {
-    // The best split of the first `end` images, from the best splits of fewer: its cost, and where
-    // its last row starts.
-    let mut best = vec![(0., 0)];
-    for end in 1..=aspects.len() {
-        let (mut cost, mut start) = (f64::INFINITY, 0);
-        let mut aspect = 0.;
-        for from in (0..end).rev() {
-            aspect += aspects[from];
-            let strays = (ROW / aspect - 1.).powi(2);
-            let next = best[from].0 + strays;
-            // Of two equal splits, the one with fewer images in its earlier rows wins.
-            if next <= cost + 1e-9 {
-                (cost, start) = (next, from);
-            }
-        }
-        best.push((cost, start));
-    }
-    let mut rows = Vec::new();
-    let mut end = aspects.len();
-    while end > 0 {
-        let start = best[end].1;
-        rows.push(start..end);
-        end = start;
-    }
-    rows.reverse();
-    rows
 }
 
 /// A comparison shows its images and models side by side, which needs two of them.
@@ -517,37 +477,6 @@ mod tests {
             .iter()
             .map(|shown| format!("{}:{}", shown.group.id, shown.file().index));
         assert_eq!(named.collect::<Vec<_>>(), ["renders:2", "more:0"]);
-        // A size that was not reported takes a common shape, and extreme strips are bounded.
-        assert_eq!(aspect(&plain(0)), 4. / 3.);
-        assert_eq!(aspect(&sized(1440, 900)), 1.6);
-        assert_eq!(aspect(&sized(10_000, 10)), 4.);
-        assert_eq!(aspect(&sized(10, 10_000)), 0.3);
-    }
-
-    #[test]
-    fn a_gallery_splits_into_balanced_rows_that_need_no_measuring() {
-        // How many images each row has.
-        let rows = |aspects: &[f64]| -> Vec<usize> {
-            let rows = gallery_rows(aspects);
-            let mut next = 0;
-            for row in &rows {
-                assert_eq!(std::mem::replace(&mut next, row.end), row.start);
-            }
-            rows.iter().map(ExactSizeIterator::len).collect()
-        };
-        let screens = |count: usize| rows(&vec![1.6; count]);
-        assert!(gallery_rows(&[]).is_empty());
-        assert_eq!(screens(1), [1]);
-        // Two or three screenshots share a row.
-        assert_eq!(screens(2), [2]);
-        assert_eq!(screens(3), [3]);
-        // More form rows of two or three, never a lone image at the end.
-        assert_eq!(screens(4), [2, 2]);
-        assert_eq!(screens(5), [2, 3]);
-        assert_eq!(screens(8), [2, 3, 3]);
-        // Portraits and panoramas of one render share a row by their shapes.
-        assert_eq!(rows(&[0.97, 2., 0.8, 1.]), [4]);
-        assert_eq!(rows(&[2.37, 1.5, 3.56, 3.56]), [2, 1, 1]);
     }
 
     #[test]

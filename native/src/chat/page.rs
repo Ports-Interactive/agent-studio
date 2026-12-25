@@ -281,12 +281,13 @@ impl ChatPage {
     }
 }
 
-/// The messages have the whole width: their column takes its own by the sheet.
+/// The messages have the whole width: their column takes its own by the sheet. Its end stands a little
+/// above what is under them.
 const LIES: Lies = Lies {
     widest: px(1e5),
     aside: px(0.),
     above: px(0.),
-    below: px(0.),
+    below: px(10.),
 };
 
 impl Render for ChatPage {

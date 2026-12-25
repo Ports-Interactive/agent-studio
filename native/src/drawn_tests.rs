@@ -4,15 +4,13 @@
 use crate::{
     format, frame,
     identity::VERSION,
+    kit::el,
     look::{self, HasLook},
     model::{HasModel, Model, Place, Reading, staged::Staged},
     settings::Played,
     shell::Shell,
-    testing::{place, settle, shapes, stage},
-    ui::{
-        self, Button, Measures, drawn, icon, kept, made_of, measured, scroll_box, sliding_but_for,
-        spinner,
-    },
+    testing::{button, place, settle, shapes, stage},
+    ui::{self, Measures, drawn, icon, kept, made_of, measured, scroll_box, sliding_but_for},
 };
 use gpui_kit::{
     App, AppContext as _, IntoElement as _, Modifiers, ParentElement as _, PathBuilder,
@@ -175,10 +173,11 @@ fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
                 let page = [holds, "usage", "tabs"].contains(&name) || AROUND.contains(&name);
                 page || name.starts_with("sidebar/")
             };
-            // The one that tells how long chats have worked goes on by the second.
+            // Those that come into sight are drawn then, two of a page's at most, and the one that
+            // tells how long chats have worked goes on by the second.
             let parts: Vec<_> = drew
                 .iter()
-                .filter(|own| !around(own.0) && *own.1 > 1)
+                .filter(|own| !around(own.0) && *own.1 > 2)
                 .collect();
             assert!(parts.is_empty(), "{page} by {by}: {drew:?}");
         }
@@ -483,8 +482,8 @@ fn a_part_that_slides_is_as_drawn_where_it_lies(cx: &mut TestAppContext) {
                 let long = div()
                     .w(px(500.))
                     .child("It goes on beyond its box ".repeat(6));
-                let button = Button::new(("press", at), format!("Press {at}"))
-                    .on_click(move |_, _, _| presses.set(at + 1));
+                let named = button(("press", at), format!("Press {at}"));
+                let button = named.press(move |_, _, _| presses.set(at + 1));
                 div()
                     .my(px(6.))
                     .p(px(10.))
@@ -495,7 +494,7 @@ fn a_part_that_slides_is_as_drawn_where_it_lies(cx: &mut TestAppContext) {
                     .overflow_hidden()
                     .child(div().w(px(180.)).overflow_hidden().child(long))
                     .child(icon("refresh-cw", 15.))
-                    .child(spinner(12., look.text, cx))
+                    .child(el("i.light.work"))
                     .child(div().size(px(40.)).child(pen.size_full()))
                     .child(measured(format!("button {at}"), button))
                     .into_any_element()

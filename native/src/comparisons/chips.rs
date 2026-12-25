@@ -9,16 +9,26 @@ use gpui_kit::{App, SharedString};
 pub(super) fn chips(cx: &mut App) -> Option<El> {
     let draft = Comparing::draft(cx)?.clone();
     let off = Comparing::is_preparing(cx);
-    let runs: Vec<El> = draft.choices.iter().map(|choice| run(choice, off, cx)).collect();
+    let runs: Vec<El> = draft
+        .choices
+        .iter()
+        .map(|choice| run(choice, off, cx))
+        .collect();
     let adds = el("button.run-chip.add")
         .key("compare-add")
         .disabled(off)
         .child(icon("plus", 14.))
         .child("Add")
         .press(|_, _, cx| Comparing::add(cx));
-    let one = switch("One at a time", None, draft.one_at_a_time, !off, |on, _, cx| {
-        Comparing::sequence(on, cx);
-    });
+    let one = switch(
+        "One at a time",
+        None,
+        draft.one_at_a_time,
+        !off,
+        |on, _, cx| {
+            Comparing::sequence(on, cx);
+        },
+    );
     Some(
         el("div.runs")
             .key("compare-runs")

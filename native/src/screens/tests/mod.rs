@@ -7,8 +7,7 @@ use super::{shelves::Shelves, *};
 use crate::{
     kit,
     model::{HasModel, Letter, Model, Place, staged::Staged, user_message},
-    testing::{click, disabled, focused, keys, place, reads, settle, stage},
-    ui::Button,
+    testing::{button, click, disabled, focused, keys, place, reads, settle, stage},
     web::{
         Told,
         tests::{Browsing, Opened},
@@ -83,9 +82,7 @@ fn open(screens: Vec<Value>, cx: &mut TestAppContext) -> Window_<'_> {
             Place::Screen { environment, id } => {
                 page(environment, id, window, cx).into_any_element()
             }
-            _ => div()
-                .child(Button::new("write", "Write"))
-                .into_any_element(),
+            _ => button("write", "Write").into_any_element(),
         };
         let over: Vec<_> = nav.read(cx).over().map(|(_, view)| view.clone()).collect();
         let search = cx.global::<Search>().0.clone();

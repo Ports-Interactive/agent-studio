@@ -109,7 +109,8 @@ impl Studio {
         let list = moving.map_or_else(|| now.clone(), |moving| moving.list.clone());
         let held = moving.map(|moving| moving.held);
         let all = all(of);
-        let key = |id: &str, part: &str| SharedString::from(format!("order/{}/{id}{part}", path(of)));
+        let key =
+            |id: &str, part: &str| SharedString::from(format!("order/{}/{id}{part}", path(of)));
         let face = |id: &'static str| all.iter().find(|own| own.0 == id).copied();
         let last = list.len() < 2 && of != Ordered::Tiles;
         let check = |id: &'static str, name: &'static str, on: bool, off: bool| {
@@ -135,17 +136,18 @@ impl Studio {
             };
             let (own, lies) = (cx.weak_entity(), self.lies.clone());
             let order = list.clone();
-            let holds = move |_: &gpui_kit::MouseDownEvent, _: &mut gpui_kit::Window, cx: &mut App| {
-                let moving = Moving {
-                    of,
-                    held: id,
-                    list: order.clone(),
+            let holds =
+                move |_: &gpui_kit::MouseDownEvent, _: &mut gpui_kit::Window, cx: &mut App| {
+                    let moving = Moving {
+                        of,
+                        held: id,
+                        list: order.clone(),
+                    };
+                    let _ = own.update(cx, |own, cx| {
+                        own.moving = Some(moving);
+                        cx.notify();
+                    });
                 };
-                let _ = own.update(cx, |own, cx| {
-                    own.moving = Some(moving);
-                    cx.notify();
-                });
-            };
             let order = list.clone();
             let steps = move |event: &KeyDownEvent, _: &mut gpui_kit::Window, cx: &mut App| {
                 let to = match event.keystroke.key.as_str() {

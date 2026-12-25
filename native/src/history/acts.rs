@@ -1,6 +1,10 @@
 //! Changing what a chat holds, each time in the chat as it is saved, which the window then shows. One
 //! change of a chat is under way at a time, whoever asked for it.
-use super::{forks, rewinds, tell};
+use super::{
+    forks,
+    rewinds::{self, Marked},
+    tell,
+};
 use crate::{
     chat,
     client::Client,
@@ -190,13 +194,12 @@ pub fn undo_rewind(chat: &SharedString, cx: &mut App) -> Done {
     })
 }
 
-/// Marks the files the reply of `run` edited as taken back, in the chat as it is saved, which the app
-/// has done already for one that runs here.
-pub fn mark_undone(chat: &SharedString, run: &SharedString, cx: &mut App) -> Done {
+/// Marks what is undone in the chat as it is saved, which the app has done already for one that runs here.
+pub fn mark_undone(chat: &SharedString, marks: Vec<Marked>, cx: &mut App) -> Done {
     let workspace = cx.model().workspace.clone();
-    let (chat, run) = (chat.clone(), run.clone());
+    let chat = chat.clone();
     cx.spawn(async move |cx| {
-        let edit = move |saved: &mut Value, now: &str| rewinds::mark_undone(saved, &run, now);
+        let edit = move |saved: &mut Value, now: &str| rewinds::mark_undone(saved, &marks, now);
         edited(&workspace, &chat, edit, cx).await?;
         workspace.update(cx, |workspace, _| workspace.read_again(&chat));
         Ok(())

@@ -66,7 +66,12 @@ struct Piece {
     of: &'static [Bar],
 }
 
-const fn piece(id: &'static str, name: &'static str, icon: &'static str, of: &'static [Bar]) -> Piece {
+const fn piece(
+    id: &'static str,
+    name: &'static str,
+    icon: &'static str,
+    of: &'static [Bar],
+) -> Piece {
     Piece { id, name, icon, of }
 }
 
@@ -100,7 +105,12 @@ const PIECES: [Piece; 27] = [
     piece("accounts", "Accounts", "plug", FOOT),
     piece("settings", "Settings", "settings", FOOT),
     piece("power", "Shut down when chats finish", "power", FOOT),
-    piece("customize", "Customize", "paintbrush", &[Bar::Foot, Bar::Head]),
+    piece(
+        "customize",
+        "Customize",
+        "paintbrush",
+        &[Bar::Foot, Bar::Head],
+    ),
     piece("gap", "Space", "minus", FOOT),
 ];
 
@@ -116,8 +126,12 @@ pub(super) fn called(id: &str) -> (&'static str, &'static str) {
 /// The buttons that `bar` could have and has not.
 pub(super) fn missing(bar: Bar, own: &Arranged) -> Vec<&'static str> {
     let has = bar.pieces(own);
-    let fits = PIECES.iter().filter(|piece| piece.of.contains(&bar) && piece.id != "gap");
-    fits.map(|piece| piece.id).filter(|id| !has.iter().any(|own| own == id)).collect()
+    let fits = PIECES
+        .iter()
+        .filter(|piece| piece.of.contains(&bar) && piece.id != "gap");
+    fits.map(|piece| piece.id)
+        .filter(|id| !has.iter().any(|own| own == id))
+        .collect()
 }
 
 // ---------- one that is dragged ----------
@@ -187,13 +201,16 @@ fn place_at(piece: &str, at: Point<Pixels>) -> Option<(Bar, Option<String>)> {
             && at.y <= own.bottom() + px(26.)
     };
     let bar = BARS.with_borrow(|bars| {
-        let bar = bars.iter().find(|(bar, own)| fits.contains(bar) && there(own));
+        let bar = bars
+            .iter()
+            .find(|(bar, own)| fits.contains(bar) && there(own));
         bar.map(|own| own.0)
     })?;
     let next = LIE.with_borrow(|all| {
         let after = |own: &&Lie| own.0 == bar && own.1 != piece && own.2.center().x >= at.x;
         let all = all.iter().filter(after);
-        let next = all.min_by(|one, other| one.2.left().as_f32().total_cmp(&other.2.left().as_f32()));
+        let next =
+            all.min_by(|one, other| one.2.left().as_f32().total_cmp(&other.2.left().as_f32()));
         next.map(|own| own.1.clone())
     });
     Some((bar, next))
@@ -220,7 +237,10 @@ pub(super) fn drop_it(cx: &mut App) {
         cx.notify();
         held.0.take()
     });
-    let Some(Drag { piece, from, to, .. }) = own.filter(|own| own.moved) else {
+    let Some(Drag {
+        piece, from, to, ..
+    }) = own.filter(|own| own.moved)
+    else {
         return;
     };
     match to {
@@ -265,15 +285,18 @@ pub fn bar(of: Bar, pieces: Vec<(String, Option<El>)>, cx: &mut App) -> El {
     }
     LIE.with_borrow_mut(|all| all.retain(|own| own.0 != of));
     let drag = held(cx).read(cx).0.clone().filter(|drag| drag.moved);
-    let to = drag.as_ref().and_then(|drag| drag.to.clone()).filter(|(bar, _)| *bar == of);
+    let to = drag
+        .as_ref()
+        .and_then(|drag| drag.to.clone())
+        .filter(|(bar, _)| *bar == of);
     let mut drawn: Vec<El> = Vec::new();
     let mut dropped = false;
     for (id, own) in pieces {
         // A button that has nothing to do in this chat has its place all the same.
         let own = match own {
-            None if id == "pr" => {
-                el("span.pr-chip").child(icon("git-pull-request", 14.)).child("#")
-            }
+            None if id == "pr" => el("span.pr-chip")
+                .child(icon("git-pull-request", 14.))
+                .child("#"),
             None => continue,
             Some(own) => own,
         };
@@ -285,7 +308,10 @@ pub fn bar(of: Bar, pieces: Vec<(String, Option<El>)>, cx: &mut App) -> El {
         if drag.as_ref().is_some_and(|drag| drag.piece == id) {
             continue;
         }
-        if to.as_ref().is_some_and(|(_, before)| before.as_deref() == Some(id.as_str())) {
+        if to
+            .as_ref()
+            .is_some_and(|(_, before)| before.as_deref() == Some(id.as_str()))
+        {
             drawn.push(el("i.drop").key("drop"));
             dropped = true;
         }

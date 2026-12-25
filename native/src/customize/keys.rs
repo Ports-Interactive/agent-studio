@@ -66,7 +66,9 @@ impl Studio {
         let now = |does: Does| own.keys.get(does.id()).map_or(does.first(), String::as_str);
         let rows = Does::ALL.map(|does| {
             let waits = self.keying == Some(does);
-            let also = Does::ALL.into_iter().find(|other| *other != does && now(*other) == now(does));
+            let also = Does::ALL
+                .into_iter()
+                .find(|other| *other != does && now(*other) == now(does));
             let also = also.map(|other| el("small.warn").child(format!(" also {}", other.name())));
             let key = |part: &str| SharedString::from(format!("key/{}{part}", does.id()));
             let back = (own.keys.contains_key(does.id()) && !waits).then(|| {
@@ -75,7 +77,11 @@ impl Studio {
                     .press(move |_, _, cx| give(does, None, cx))
             });
             let studio = cx.weak_entity();
-            let says = if waits { "Press keys\u{2026}".into() } else { keys::of(does, cx) };
+            let says = if waits {
+                "Press keys\u{2026}".into()
+            } else {
+                keys::of(does, cx)
+            };
             let elsewhere = waits.then(|| self.hears_elsewhere(cx));
             let cap = el("button.key-cap")
                 .key(key(""))
@@ -86,7 +92,10 @@ impl Studio {
                     let _ = studio.update(cx, |studio, cx| studio.waits_for(does, cx));
                 });
             let cap = elsewhere.into_iter().fold(cap, El::still);
-            el("div.order").child(el("span").child(does.name()).children(also)).children(back).child(cap)
+            el("div.order")
+                .child(el("span").child(does.name()).children(also))
+                .children(back)
+                .child(cap)
         });
         choice("Keys").class("keys-list").children(rows)
     }

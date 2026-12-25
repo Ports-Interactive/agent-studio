@@ -1,8 +1,9 @@
 //! The chats and the runs of workflows a reply's agent started, as cards under what it said: each opens
-//! what it stands for and says how that stands meanwhile.
+//! what it stands for and says how that stands meanwhile. Of many that are done the first show, and the
+//! rest once asked for.
 use super::tree::{Leaf, leaf};
 use crate::{
-    chat::{Of, notes::open_chat},
+    chat::{Of, notes::open_chat, recall},
     format,
     kit::{El, el, icon, print, time},
     model::{HasModel, Message, Row, started::{Standing, standing}},
@@ -43,16 +44,49 @@ fn started_by(of: &Of, cx: &App) -> Vec<SharedString> {
     started.into_iter().map(|row| row.id.clone()).collect()
 }
 
-/// A card for each chat the reply started.
-pub fn cards(of: &Of, cx: &App) -> Vec<Leaf> {
-    let own = started_by(of, cx).into_iter().map(|id| {
+/// How many chats that are done show until the rest are asked for, once a reply is over.
+const FEW: usize = 4;
+
+/// A card for each chat the reply started, those that are done beyond the first few of them behind a
+/// button once it is `over`.
+pub fn cards(of: &Of, over: bool, cx: &mut App) -> Vec<Leaf> {
+    let mut all = started_by(of, cx);
+    let done: Vec<SharedString> = {
+        let workspace = cx.model().workspace.read(cx);
+        let done = |id: &&SharedString| {
+            let row = workspace.row(id);
+            row.is_some_and(|row| matches!(standing(row), Standing::Complete | Standing::Idle))
+        };
+        all.iter().filter(done).skip(FEW).cloned().collect()
+    };
+    // One alone takes no less room behind a button.
+    let folds = over && done.len() > 1;
+    let key = of.key("started");
+    let open = folds && recall::is_open(&of.chat_id, &key, cx);
+    if folds && !open {
+        all.retain(|id| !done.contains(id));
+    }
+    let more = folds.then(|| {
+        let (chat, name, count) = (of.chat_id.clone(), key.clone(), done.len());
+        let version = made_of((open, count));
+        leaf(key, version, || el("div.more-cards"), move |line, _, _| {
+            let says = match open {
+                true => "Show less".into(),
+                false => format!("Show {count} more"),
+            };
+            let (chat, name) = (chat.clone(), name.clone());
+            let button = el("button.quiet").key(name.clone()).expanded(open).child(says);
+            line.child(button.press(move |_, _, cx| recall::set_open(&chat, &name, !open, cx)))
+        })
+    });
+    let own = all.into_iter().map(|id| {
         let key = of.key(format_args!("started/{id}"));
         let name = key.clone();
         leaf(key, made_of(&id), || el("button.card"), move |card, window, cx| {
             draw(&id, card.key(name.clone()), window, cx)
         })
     });
-    own.collect()
+    own.collect::<Vec<_>>().into_iter().chain(more).collect()
 }
 
 /// The runs the reply `of` started, the oldest first: those that began while it ran, which its chat has

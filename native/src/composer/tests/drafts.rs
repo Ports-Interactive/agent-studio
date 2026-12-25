@@ -231,7 +231,7 @@ fn it_stays_as_well_where_the_chat_s_page_opens_the_new_chat(cx: &mut TestAppCon
     stand.chat(TWO);
     stand.fill("Another");
     deletes(&mut stand, TWO, true);
-    assert_eq!(stand.text(), "");
+    assert_eq!(stand.place(), Place::Now, "no chat is left");
     assert_eq!(stand.saved(), ["Half a thought"]);
 }
 

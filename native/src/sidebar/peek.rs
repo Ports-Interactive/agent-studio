@@ -105,16 +105,12 @@ impl Peeks {
         }
     }
 
-    fn draw(chat: &SharedString, cx: &mut App) -> Option<El> {
+    fn draw(chat: &SharedString, window: &mut Window, cx: &mut App) -> Option<El> {
         let model = cx.model().clone();
         let row = model.workspace.read(cx).row(chat)?.clone();
         let light = lights::of(chat, cx);
         let used = used(&row, &row, cx);
-        let does = crate::work::doing_now(chat, cx);
-        let does = does.unwrap_or_else(|| match light.why.is_empty() {
-            true => "Quiet".into(),
-            false => light.why.clone(),
-        });
+        let does = lights::says(chat, &light, window, cx).unwrap_or("Quiet".into());
         let since = row.running().and_then(|reply| crate::format::parse(&reply.created_at));
         let since = since.map(|began| time((cx.clock() - began) as f64 / 1000.));
         let now = el("p.peek-now")
@@ -165,11 +161,11 @@ impl Peeks {
 }
 
 impl Render for Peeks {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let right = cx.own().side.at == look::arranged::Edge::Right;
         let whole = el("div").key("peek-place").style("position:absolute;inset:0");
         let shown = self.shows.clone();
-        let Some((own, row)) = shown.and_then(|(chat, row)| Some((Self::draw(&chat, cx)?, row)))
+        let Some((own, row)) = shown.and_then(|(chat, row)| Some((Self::draw(&chat, window, cx)?, row)))
         else {
             return whole;
         };

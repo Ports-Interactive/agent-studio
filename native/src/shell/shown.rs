@@ -196,9 +196,10 @@ impl Shown {
     /// What the window has to say above what it shows: what is wrong until it no longer is, and what was
     /// told until that is put away.
     fn banners(&self, cx: &mut Context<Self>) -> Vec<El> {
-        let line = |says: SharedString, bad: bool| {
+        let line = |key: &'static str, says: SharedString, bad: bool| {
             let mark = icon(if bad { "circle-alert" } else { "info" }, 15.);
             el("div.told")
+                .key(key)
                 .class_if(bad, "bad")
                 .role(if bad { "alert" } else { "status" })
                 .says(says.clone())
@@ -215,15 +216,18 @@ impl Shown {
                 move |_, _, cx| again.update(cx, |workspace, cx| workspace.open(cx)),
             );
             let said = format!("Could not load your workspace. {error}");
-            banners.push(line(said.into(), true).child(again));
+            banners.push(line("told/failed", said.into(), true).child(again));
         }
-        banners.extend(workspace.trouble.clone().map(|trouble| line(trouble, true)));
-        if let Some(told) = model.nav.read(cx).notice().cloned() {
+        let trouble = workspace.trouble.clone();
+        banners.extend(trouble.clone().map(|trouble| line("told/trouble", trouble, true)));
+        // What is still wrong is not told twice.
+        let told = model.nav.read(cx).notice().cloned();
+        if let Some(told) = told.filter(|told| Some(told) != trouble.as_ref()) {
             let nav = model.nav.clone();
             let away = ib("x", "Dismiss")
                 .key("dismiss-notice")
                 .press(move |_, _, cx| nav.update(cx, |nav, cx| nav.dismiss(cx)));
-            banners.push(line(told, false).child(away));
+            banners.push(line("told/notice", told, false).child(away));
         }
         banners
     }

@@ -18,6 +18,8 @@ use crate::{
     ui::account_color,
 };
 use gpui_kit::{App, Context, IntoElement, Render, SharedString, Task, Window};
+use serde::de::IgnoredAny;
+use serde_json::json;
 use std::time::Duration;
 
 /// How often WSL is asked what runs while the page shows.
@@ -158,6 +160,9 @@ impl Matrix {
                 .press(|_, cx| Self::refresh(cx))
                 .into(),
         );
+        if let Some(power) = Self::power(&standing, view) {
+            entries.push(power);
+        }
         if view.environments.is_empty() {
             let (page, id) = (page.clone(), view.id.clone());
             entries.push(el("hr").into());
@@ -172,6 +177,71 @@ impl Matrix {
             );
         }
         entries
+    }
+
+    /// What starts a WSL distribution or ends it, where Windows says which it does.
+    fn power(standing: &Standing, view: &ComputerView) -> Option<Child> {
+        let place = view.environments.first().filter(|_| view.wsl)?;
+        let runs = match standing.state(view).0 {
+            "WSL running" => true,
+            "WSL stopped" => false,
+            _ => return None,
+        };
+        let name = place.distribution.clone().unwrap_or_else(|| view.name.clone());
+        let does = if runs { "Stop" } else { "Start" };
+        let id = place.id.clone();
+        let entry = item(format!("{does} {name}")).icon("power");
+        let entry = entry.press(move |window, cx| match runs {
+            true => Self::stop_distribution(&id, &name, window, cx),
+            false => Self::set_running(&id, &name, true, cx),
+        });
+        Some(entry.into())
+    }
+
+    /// Asks before all that runs in the distribution `name` ends.
+    fn stop_distribution(id: &SharedString, name: &SharedString, window: &mut Window, cx: &mut App) {
+        let rows = cx.model().workspace.read(cx).rows();
+        let there = rows.filter(|row| {
+            let on = row.location.as_ref().map(|location| location.execution());
+            on == Some(id) && row.running().is_some()
+        });
+        let there: Vec<SharedString> = there.map(|row| row.id.clone()).collect();
+        let text = match there.len() {
+            0 => "It starts again with the next message.".to_owned(),
+            1 => "A reply stops with it.".to_owned(),
+            count => format!("{count} replies stop with it."),
+        };
+        let (id, stops) = (id.clone(), name.clone());
+        kit::sure(format!("Stop {name}?"), "Stop").danger().text(text).ask(
+            move |_, cx| {
+                let replies = cx.model().replies.clone();
+                for chat in &there {
+                    replies.update(cx, |replies, cx| replies.stop(chat, cx)).detach();
+                }
+                Self::set_running(&id, &stops, false, cx);
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Has Windows start the distribution `name`, or end it.
+    fn set_running(id: &SharedString, name: &SharedString, running: bool, cx: &mut App) {
+        let model = cx.model().clone();
+        let asked = json!({ "environmentId": id, "running": running });
+        let asked = model.client.call::<IgnoredAny>("set_wsl_running", asked);
+        let says = match running {
+            true => format!("{name} runs."),
+            false => format!("{name} has stopped."),
+        };
+        cx.spawn(async move |cx| {
+            let did = asked.await;
+            // How it stands now is Windows' to say, whatever came of it.
+            let looked = cx.update(|cx| model.clis.update(cx, |clis, cx| clis.refreshed(cx)));
+            looked.await;
+            cx.update(|cx| kit::tell(did.err().unwrap_or(says), cx));
+        })
+        .detach();
     }
 
     fn head(computers: &[ComputerView], cx: &Context<Self>) -> El {

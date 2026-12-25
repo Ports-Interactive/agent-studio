@@ -82,7 +82,7 @@ fn parts_of(id: &str, window: &mut Window, cx: &mut App) -> Vec<Part> {
             ("cli-updates", cli_updates::CliUpdates::new(cx).into()),
         ],
         "data" => vec![
-            ("sync", connections::sync(cx)),
+            ("sync", connections::sync(window, cx)),
             (
                 "workspace-data",
                 workspace_data::WorkspaceData::new(cx).into(),

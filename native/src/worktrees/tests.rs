@@ -645,8 +645,8 @@ fn a_chat_s_branch_stands_in_its_head_and_is_changed_there(cx: &mut TestAppConte
     answers(&app.staged, on("main"));
     app.click("switch");
     assert_eq!(app.calls("switch")[0]["branch"], "main");
-    assert!(!app.shows("branch"));
     // A worktree always says so, and another branch can be begun in it.
+    assert!(app.shows("branch"));
     shows("tree", &mut app);
     app.click("branch");
     app.cx.simulate_input("night colors");

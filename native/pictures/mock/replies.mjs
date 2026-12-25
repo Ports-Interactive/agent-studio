@@ -129,6 +129,8 @@ export function replyOf(entry, chat, at, running, { id, iso, now, settings, root
     runs.push(kinds.indexOf(KINDS[family] ?? 'other'), Math.round((to - Math.max(from, until)) * 1000));
     until = to;
   }
+  /** When a limit resets, later on the day the page stands at, which is 11:58 of a Thursday. */
+  const back = (text) => { const [, hour, minute] = /(\d+):(\d+)/.exec(text ?? '') ?? [0, 14, 0]; return now + (hour * 60 + +minute - 718) * 60e3; };
   const steps = entry.end?.steps ?? (running ? chat.steps : null);
   const STATE = { done: 'complete', now: 'running' };
   return {
@@ -138,7 +140,7 @@ export function replyOf(entry, chat, at, running, { id, iso, now, settings, root
     ...(entry.end?.cost ? { usage: { costUsd: entry.end.cost, scope: 'reply', input: 1200, output: 2400 } } : {}),
     ...(questions.length ? { questions } : {}), ...(steering.length ? { steering, steeringPlaces: places } : {}), ...(compactions.length ? { compactions } : {}),
     ...(edits.length ? { fileChanges: { revision: 1, edits } } : {}),
-    ...(failed ? { error: failed.text } : {}), ...(limited ? { usageLimit: { revision: 1, text: "You've hit your weekly limit" }, autoContinue: { at: iso(now + 3.4 * 3600e3), changedAt: iso(at) } } : {}),
+    ...(failed ? { error: failed.text } : {}), ...(limited ? { usageLimit: { revision: 1, text: `You've hit your ${limited.name} limit` }, autoContinue: { at: iso(back(limited.back)), changedAt: iso(at) } } : {}),
     ...(steps ? { plan: { revision: 1, steps: steps.map(([title, state], index) => ({ id: `step ${index}`, title, status: STATE[state] ?? 'pending' })) } } : {}),
     ...(line.length || chapters.length ? { timeSpent: { version: 1, revision: 1, runId: id(`run ${entry.id}`), spent: {}, ...(runs.length ? { timeline: { kinds, runs } } : {}), steps: chapters } } : {}),
   };

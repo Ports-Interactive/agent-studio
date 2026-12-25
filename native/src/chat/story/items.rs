@@ -33,7 +33,7 @@ impl Sort {
     pub fn of(tool: &Tool) -> Self {
         let runs = || match tool.command.as_deref().map(command::kind) {
             Some(Mark::Test) => Self::Test,
-            Some(Mark::Build) => Self::Build,
+            Some(Mark::Build) if tool.command.as_deref().is_some_and(command::makes) => Self::Build,
             _ => Self::Run,
         };
         match Kind::of(tool) {
@@ -72,9 +72,11 @@ impl Sort {
             Self::Build => "hammer",
             Self::Agents => "bot",
             Self::Run | Self::Other => match visual(tool, None, false).mark {
-                Mark::Terminal | Mark::Script => "terminal",
                 Mark::Message => "mail",
+                Mark::PullRequest => Mark::PullRequest.icon(),
                 Mark::Git => "git-graph",
+                // Every other command is one.
+                _ if self == Self::Run => "terminal",
                 mark => mark.icon(),
             },
         }
@@ -92,7 +94,7 @@ pub enum What {
     Looks(Rc<[usize]>),
     /// A call, or the changes of one file one after another.
     Step(Rc<[usize]>),
-    /// Calls one after another, summed up in a line.
+    /// Calls one after another, and the thoughts between them where those fold, summed up in a line.
     Group(Rc<[usize]>),
     /// Where the context was compacted, by its place in the message.
     Compaction(usize),
@@ -163,7 +165,7 @@ pub fn items(message: &Message, part: &Part, shows: Shows, thoughts: Thoughts) -
                     let Some(tool) = tool_at(message, *at) else {
                         continue;
                     };
-                    if reads && (keeps_plan(tool) || is_shown(tool)) {
+                    if keeps_plan(tool) || is_shown(tool) {
                         continue;
                     }
                     call(message, *at, tool, reads, &mut items, &mut open);
@@ -171,7 +173,25 @@ pub fn items(message: &Message, part: &Part, shows: Shows, thoughts: Thoughts) -
                 continue;
             }
             Entry::Reasoning(_) if thoughts == Thoughts::Hidden => continue,
-            // Summed up, what it thought goes with the calls around it.
+            // Summed up, what it thought is one more of its steps.
+            Entry::Reasoning(at) if !reads && thoughts == Thoughts::Grouped => {
+                let begun = open.is_empty();
+                open.push(*at);
+                let what = What::Group(open.as_slice().into());
+                match items.last_mut().filter(|_| !begun) {
+                    Some(item) => {
+                        item.stamp = made_of((item.stamp, at, group.stamp));
+                        item.what = what;
+                    }
+                    None => items.push(Item {
+                        key: group.key.clone(),
+                        what,
+                        stamp: group.stamp,
+                        from: items.last().and_then(|item| item.from),
+                    }),
+                }
+                continue;
+            }
             Entry::Reasoning(at) => (What::Thought(*at), group.stamp),
             Entry::Comment(at) | Entry::Said(at) => (What::Said(*at), group.stamp),
             Entry::Note(at) => (What::Note(*at), group.stamp),
@@ -315,8 +335,13 @@ pub fn words(message: &Message, at: usize) -> SharedString {
     }
 }
 
-/// What some calls came to, in a line (`sumOf`): Read 3 files, searched and ran 2 commands.
-pub fn summed(message: &Message, calls: &[usize]) -> String {
+/// What some calls came to, in a line (`sumOf`): Read 3 files, searched and ran 2 commands. `failed` is
+/// asked how many tests of a call did, where that is known.
+pub fn summed(
+    message: &Message,
+    calls: &[usize],
+    failed: impl Fn(&Tool) -> Option<usize>,
+) -> String {
     let tools: Vec<(Sort, &Tool)> = calls
         .iter()
         .filter_map(|at| tool_at(message, *at))
@@ -355,9 +380,10 @@ pub fn summed(message: &Message, calls: &[usize]) -> String {
         count => said.push(format!("ran {}", many(count, "command"))),
     }
     if let Some((_, last)) = of(&[Sort::Test]).last() {
-        said.push(match last.status {
-            ActivityStatus::Error => "tested, which failed".into(),
-            _ => "tested".into(),
+        said.push(match failed(last).filter(|failed| *failed > 0) {
+            Some(failed) => format!("tested, {failed} failed"),
+            None if last.status == ActivityStatus::Error => "tested, which failed".into(),
+            None => "tested".into(),
         });
     }
     if of(&[Sort::Agents]).next().is_some() {
@@ -448,11 +474,15 @@ mod tests {
             told(&read),
             ["looks 2", "thought", "looks 1", "step 2", "step 1", "step 1", "step 1"]
         );
-        // Summed up, all calls between two texts are one.
+        // Summed up, all calls between two texts are one, but for what keeps the plan.
         assert_eq!(
             told(&shown(&message, Shows::Steps)),
-            ["group 2", "thought", "group 7"]
+            ["group 2", "thought", "group 6"]
         );
+        // A thought that folds is one of them.
+        let timeline = Timeline::of(&message);
+        let folded = items(&message, &timeline.parts[0], Shows::Steps, Thoughts::Grouped);
+        assert_eq!(told(&folded), ["group 9"]);
     }
 
     #[test]
@@ -479,9 +509,9 @@ mod tests {
         let message = work();
         let timeline = Timeline::of(&message);
         assert_eq!(
-            summed(&message, &timeline.calls),
+            summed(&message, &timeline.calls, |_| None),
             "Read 2 files, edited 2 files, ran 1 command and tested"
         );
-        assert_eq!(summed(&message, &[]), "Thought");
+        assert_eq!(summed(&message, &[], |_| None), "Thought");
     }
 }

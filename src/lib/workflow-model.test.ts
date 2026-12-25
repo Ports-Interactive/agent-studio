@@ -139,6 +139,20 @@ describe('workflow model', () => {
         timezone: 'America/Sao_Paulo',
       },
     ]);
+    // A list tells its next start, which its hours may put off.
+    definition.graph.nodes[0].config = {
+      ...definition.graph.nodes[0].config,
+      hours: { days: [1, 2], timezone: 'UTC' },
+    };
+    const held = summarize({
+      id: crypto.randomUUID(),
+      kind: 'definition',
+      revision: 4,
+      updatedAt: 'now',
+      body: definition,
+    });
+    const hours = { days: [1, 2], from: '08:00', to: '20:00', timezone: 'UTC' };
+    expect(held.schedules[0].hours).toEqual(hours);
   });
 
   it("starts runs by itself unless paused, and only within its trigger's days and hours", () => {

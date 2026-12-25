@@ -12,9 +12,9 @@ use crate::{
     kit::{El, el, icon, many, nums, time},
     look::{
         HasLook,
-        arranged::{Live, Work as Shows},
+        arranged::{Live, Thoughts, Work as Shows},
     },
-    model::{HasModel, StepStatus, Tool},
+    model::{Block, HasModel, Message, StepStatus, Tool},
     reservations::{self, LiveSign},
     ui::made_of,
     viewers,
@@ -26,7 +26,7 @@ use crate::{
         timeline::tool_at,
     },
 };
-use gpui_kit::{App, SharedString, Window};
+use gpui_kit::{App, SharedString};
 use std::rc::Rc;
 
 /// What the reply does now, in a few words.
@@ -43,9 +43,11 @@ struct Does {
     call: Option<usize>,
 }
 
-/// The call the reply is at, by its block.
+/// The call the reply is at, by its block. Those that help it work beside it: one that goes on meanwhile
+/// is at something else.
 fn running(lane: &Lane, cx: &App) -> Option<usize> {
     let message = lane.message(cx)?;
+    let last = message.blocks.len().saturating_sub(1);
     let work = lane.work.borrow();
     let mut calls = work.timeline.calls.iter().rev().take(64);
     let runs = |at: &&usize| {
@@ -53,17 +55,38 @@ fn running(lane: &Lane, cx: &App) -> Option<usize> {
         tool.is_some_and(|tool| {
             tool.parent_id.is_none()
                 && tool.waiting != Some(true)
+                && (tool.agents.is_empty() || **at == last)
                 && lane.outcome(message, tool, cx) == Outcome::Running
         })
     };
     calls.find(runs).copied()
 }
 
-fn does(of: &Of, lane: &Lane, answers: bool, cx: &mut App) -> Option<Does> {
-    let message = of.read(cx)?;
-    if !message.is_running() || message.held_for_answer() || message.is_compacting() {
+/// Whether something at the end of the reply says what it does.
+fn says(message: &Message) -> bool {
+    message.is_running() && !message.held_for_answer() && !message.is_compacting()
+}
+
+/// What the reply is thinking, by its block.
+fn thinking(message: &Message) -> Option<(usize, &SharedString)> {
+    match message.blocks.last()? {
+        Block::Reasoning(own) => Some((message.blocks.len() - 1, &own.text)),
+        _ => None,
+    }
+}
+
+/// The step the end of a running reply tells, where its work is summed up: the call it is at, or what it
+/// thinks.
+pub fn told(lane: &Lane, cx: &App) -> Option<usize> {
+    let message = lane.message(cx).filter(|message| says(message))?;
+    if lane.agent.is_some() || message.rests().is_some() || message.background_wait.is_some() {
         return None;
     }
+    running(lane, cx).or_else(|| Some(thinking(message)?.0))
+}
+
+fn does(of: &Of, lane: &Lane, answers: bool, cx: &mut App) -> Option<Does> {
+    let message = of.read(cx).filter(|message| says(message))?;
     let began = format::parse(&message.created_at);
     if let Some((until, _)) = message.rests() {
         return Some(Does {
@@ -125,13 +148,12 @@ pub fn head(
     answers: bool,
     cx: &mut App,
 ) -> Option<Leaf> {
-    let does = does(of, lane, answers, cx)?;
+    let mut does = does(of, lane, answers, cx)?;
     let own = cx.own();
     if own.chat.work != Shows::Read {
-        return Some(match own.chat.live {
-            Live::Card => card(of, lane, does, cx),
-            Live::Line => as_line(of, does),
-        });
+        // It says how long the reply takes.
+        does.since = of.read(cx).and_then(|message| format::parse(&message.created_at));
+        return Some(card(of, lane, does, own.chat.live == Live::Line, cx));
     }
     let mut items = stretches.iter().rev().flat_map(|own| own.items.iter().rev());
     let shows = |call: usize| {
@@ -147,6 +169,15 @@ pub fn head(
         tool.is_some_and(viewers::is_coming)
     };
     if does.call.filter(|call| !has_card(*call)).is_some_and(shows) {
+        return None;
+    }
+    // What it thinks is told where that shows, as far as it has come.
+    let last = stretches.iter().rev().find_map(|own| own.items.last());
+    if let Some(What::Thought(at)) = last.map(|item| &item.what)
+        && does.call.is_none()
+        && does.waits.is_none()
+        && of.read(cx).and_then(thinking).is_some_and(|(own, _)| own == *at)
+    {
         return None;
     }
     let version = made_of((&does.verb, &does.what, does.since, does.waits));
@@ -183,15 +214,6 @@ fn passed(since: Option<i64>, cx: &mut App) -> Option<El> {
     Some(el("time").child(time(passed)))
 }
 
-/// One line of it, without a look inside.
-fn as_line(of: &Of, does: Does) -> Leaf {
-    let version = made_of((&does.verb, &does.what, does.since));
-    let draw = move |own: El, _: &mut Window, cx: &mut App| {
-        own.child(el("div.live-in").child(step(&does, None, cx)))
-    };
-    leaf(of.key("now"), version, || apart(el("section.live.as-line")), draw).told_whole()
-}
-
 fn step(does: &Does, changed: Option<(usize, usize)>, cx: &mut App) -> El {
     el("div.step")
         .child(match does.waits {
@@ -222,9 +244,10 @@ fn beside(of: &Of, cx: &mut App) -> Option<String> {
 /// How many of its last calls are looked through for something to see.
 const BEFORE: usize = 12;
 
-/// What there is to see of what it does: of its call, else the steps of its plan around the one it is
-/// at, else what it saw last. True where that is over.
-fn look(does: &Does, lane: &Rc<Lane>, steps: &[Step], cx: &mut App) -> Option<(El, bool)> {
+/// What there is to see of what it does: of its call, else what it thinks where that is said nowhere else,
+/// else the steps of its plan around the one it is at, else what it saw last.
+fn look(does: &Does, lane: &Rc<Lane>, steps: &[Step], cx: &mut App) -> Option<El> {
+    let frame = |own: El| el("div.look-in").child(own);
     let told = |at: usize, cx: &mut App| {
         let message = lane.message(cx)?;
         let told = Told::of(lane, message, at, cx)?;
@@ -232,10 +255,18 @@ fn look(does: &Does, lane: &Rc<Lane>, steps: &[Step], cx: &mut App) -> Option<(E
     };
     let own = match does.call {
         Some(at) => told(at, cx),
-        None => glance::plan(steps),
+        None => {
+            let folded = cx.own().chat.thoughts != Thoughts::Plain;
+            let message = lane.message(cx).filter(|_| folded);
+            let text = message.and_then(|message| Some(thinking(message)?.1.trim_start()));
+            if let Some(text) = text.filter(|text| !text.is_empty()) {
+                return Some(frame(glance::thought(text)).class("ends"));
+            }
+            glance::plan(steps)
+        }
     };
     if let Some(own) = own {
-        return Some((own, false));
+        return Some(frame(own));
     }
     let before: Vec<usize> = {
         let work = lane.work.borrow();
@@ -243,20 +274,24 @@ fn look(does: &Does, lane: &Rc<Lane>, steps: &[Step], cx: &mut App) -> Option<(E
         calls.filter(|at| Some(*at) != does.call).take(BEFORE).collect()
     };
     let last = before.into_iter().find_map(|at| told(at, cx))?;
-    Some((last, true))
+    Some(frame(last).class("past"))
 }
 
-/// Said once, and moving: the step with a look inside it, the plan, and who helps.
-fn card(of: &Of, lane: &Rc<Lane>, does: Does, cx: &mut App) -> Leaf {
+/// Said once, and moving: the step with a look inside it unless that is to be one `line`, the plan, and who
+/// helps.
+fn card(of: &Of, lane: &Rc<Lane>, does: Does, line: bool, cx: &mut App) -> Leaf {
     let changes = of.read(cx).map_or(0, |message| message.changes);
     let generation = work::generation(&of.message, cx);
     let more = beside(of, cx);
     let version = made_of((&does.verb, &does.what, does.since, changes, generation, &more));
     let (of, lane) = (of.clone(), lane.clone());
-    leaf(of.key("now"), version, || apart(el("section.live")), move |own, _, cx| {
+    let sign: fn() -> El = match line {
+        true => || apart(el("section.live.as-line")),
+        false => || apart(el("section.live")),
+    };
+    leaf(of.key("now"), version, sign, move |own, _, cx| {
         let steps = of.read(cx).and_then(plan::steps).unwrap_or_default();
-        let look = look(&does, &lane, &steps, cx);
-        let look = look.map(|(look, past)| el("div.look-in").class_if(past, "past").child(look));
+        let look = if line { None } else { look(&does, &lane, &steps, cx) };
         let plan = (!steps.is_empty() || more.is_some()).then(|| {
             let class = |status: StepStatus| match status {
                 StepStatus::Complete => "done",

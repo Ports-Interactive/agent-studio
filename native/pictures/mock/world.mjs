@@ -77,7 +77,10 @@ function workspace(world) {
   /** The reply that started a chat, or wrote to it. */
   const starts = (chat) => {
     const from = world.CHATS.find((own) => own.id === chat.under);
-    const by = from?.log.findLast((own) => own.k === 'reply');
+    // The card of it stands with the reply that did: one that ended a while ago did in the first of them.
+    const replies = from?.log.filter((own) => own.k === 'reply') ?? [];
+    const told = replies.find((own) => own.parts.some((part) => part.with === chat.id));
+    const by = told ?? (chat.run ? replies.at(-1) : (replies.find((own) => own.end) ?? replies.at(-1)));
     return by ? { startedBy: { chatId: id(from.id), runId: id(`run ${by.id}`) } } : {};
   };
   const conversations = [];
@@ -168,7 +171,7 @@ function workspace(world) {
       entries: names.map((name) => ({ name: name.replace('*', ''), path: separated(`${path}/${name.replace('*', '')}`, on), hidden: name[0] === '.', repository: name.endsWith('*') })),
       places: on === 'win' ? [{ kind: 'home', name: 'Home', path: 'C:\\Users\\me' }, { kind: 'drive', name: 'C:', path: 'C:' }, { kind: 'drive', name: 'D:', path: 'D:' }] : [{ kind: 'home', name: 'Home', path: '/home/me' }, { kind: 'root', name: '/', path: '/' }],
     }]))])),
-    repositories: Object.fromEntries(world.PROJECTS.filter((own) => own.path).map((own) => [own.path, { repository: true, current: 'main', commit: '4f1c2aa', default: 'main', branches: (world.BRANCHES[own.id] ?? ['main']).map((name) => ({ name: name.replace('origin/', ''), ...(name.startsWith('origin/') ? { remote: 'origin' } : {}) })) }])),
+    repositories: Object.fromEntries(world.PROJECTS.filter((own) => own.path).map((own) => [own.path, { repository: true, current: world.CHATS.find((chat) => chat.p === own.id && chat.in === 'chats' && chat.branch && chat.branch !== 'main')?.branch ?? 'main', commit: '4f1c2aa', default: 'main', branches: (world.BRANCHES[own.id] ?? ['main']).map((name) => ({ name: name.replace('origin/', ''), ...(name.startsWith('origin/') ? { remote: 'origin' } : {}) })) }])),
     commands: world.SKILLS.filter(([, , , on]) => on).map(([name, , description]) => ({ name, description })),
     mentions: Object.values(world.FILES).flat().map((path) => ({ kind: 'file', name: path, path, token: `@${path}` })),
   };
@@ -196,7 +199,7 @@ function workspace(world) {
     inputTemplates: world.TEMPLATES.map((own) => ({ id: id(own.id), name: own.name, body: own.text })),
     told,
     accounts: { clis: ['claude', 'codex', 'gemini'].map((own) => ({ id: own, installed: true, version: versionOf(own), auth: 'ready', detail: 'Signed in', location: 'Windows' })), statuses, models: Object.fromEntries(connections.map((own) => [own.id, catalogOf(world, accounts.find((one) => id(one.id) === own.accountId).agent, MODEL, LEVEL)])), usage: usageOf(accounts.map((own) => ({ ...own, key: id(own.id) })), connections, now), presence: [{ environmentId: id('vps'), online: true, connections: connections.filter((own) => own.environmentId === id('vps')).map((own) => ({ connectionId: own.id, ...statuses[own.id] })), features: ['signIn', 'usage'], queues: true, repositories: true }], ...clisOf(id) },
-    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], read_tool_output: { $by: 'toolId', ...outputs }, ...answersOf(world, now, id), ...outside(world, now, id, { connection, location, on: (own) => (projects.get(own.p) ?? projects.get('')).on }), ...panel.answers(conversations), ...flows.answers },
+    answers: { load_drafts: { version: 1, drafts: world.DRAFTS.map((own) => ({ key: `scratch:${id(own.id)}`, text: own.text, updatedAt: now - 7200e3, scratch: { computerId: location(own.p)?.computerId ?? id('pc'), location: location(own.p), settings: settings(own), createdAt: now - 7200e3 } })) }, installed_fonts: [{ family: 'Consolas', mono: true }], read_tool_output: { $by: 'toolId', ...outputs }, ...answersOf(world, now, id), ...outside(world, now, id, { connection, location, on: (own) => (projects.get(own.p) ?? projects.get('')).on }), ...panel.answers(conversations), ...flows.answers },
     // The chats that ended while their reader looked elsewhere.
     unread: world.CHATS.filter((own) => own.in === 'chats' && (own.state === 'done' || own.log.at(-1)?.parts?.some((part) => part.k === 'fail' && !part.done))).map((own) => id(own.id)),
     feed: world.FEED.map((own) => ({ at: iso(now + own.at * 1000), icon: own.icon, chat: id(own.c), says: own.text })),

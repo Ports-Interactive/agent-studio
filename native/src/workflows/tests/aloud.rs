@@ -5,7 +5,10 @@ use crate::testing::{dead, silent_from};
 /// Everything in sight is read aloud, and what can be pressed says that it can.
 #[track_caller]
 fn all_is_told(when: &str, shown: &mut Shown) {
-    let page = shown.place("workflow-page").expect("a workflow shows").left();
+    let page = shown
+        .place("workflow-page")
+        .expect("a workflow shows")
+        .left();
     // A day's first letter and a model's mark are told by their names, and the room for an answer by its own.
     let mut silent = silent_from(page, shown.cx);
     silent.retain(|text| text.trim().chars().count() > 1 && text != "Or in your own words");
@@ -44,7 +47,9 @@ fn each_kind_of_start_is_read_aloud(cx: &mut TestAppContext) {
     let nodes = shown.definition("Every trigger").graph.nodes.clone();
     for node in nodes {
         let id = SharedString::from(node.id.clone());
-        shown.cx.update(|window, cx| super::super::page::choose(&id, window, cx));
+        shown
+            .cx
+            .update(|window, cx| super::super::page::choose(&id, window, cx));
         settle(shown.cx);
         if !shown.beside("Notes") {
             shown.presses("More");
@@ -53,18 +58,36 @@ fn each_kind_of_start_is_read_aloud(cx: &mut TestAppContext) {
     }
 }
 
+/// The page of the run `name` is read aloud. A window for each: what is asked is written in one at a time.
+#[track_caller]
+fn is_told(name: &str, cx: &mut TestAppContext) {
+    let mut shown = show(name, cx);
+    shown.stretch();
+    all_is_told(name, &mut shown);
+}
+
 #[gpui_kit::test]
-fn runs_and_what_they_did_are_read_aloud(cx: &mut TestAppContext) {
-    for name in [
-        "Ship a change, completed",
-        "Ship a change, failed",
-        "Check a change, running",
-        "Make the sound effects, running",
-    ] {
-        let mut shown = show(name, cx);
-        shown.stretch();
-        all_is_told(name, &mut shown);
-    }
+fn a_run_that_came_to_its_end_is_read_aloud(cx: &mut TestAppContext) {
+    is_told("Ship a change, completed", cx);
+}
+
+#[gpui_kit::test]
+fn a_run_that_failed_is_read_aloud(cx: &mut TestAppContext) {
+    is_told("Ship a change, failed", cx);
+}
+
+#[gpui_kit::test]
+fn a_run_that_waits_for_its_user_is_read_aloud(cx: &mut TestAppContext) {
+    is_told("Check a change, running", cx);
+}
+
+#[gpui_kit::test]
+fn a_run_with_a_goal_is_read_aloud(cx: &mut TestAppContext) {
+    is_told("Make the sound effects, running", cx);
+}
+
+#[gpui_kit::test]
+fn the_list_of_runs_is_read_aloud(cx: &mut TestAppContext) {
     let mut shown = show("Ship a change", cx);
     shown.presses("Runs");
     all_is_told("the list of runs", &mut shown);

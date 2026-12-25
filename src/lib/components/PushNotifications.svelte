@@ -214,6 +214,7 @@
       {#if error}<button class="text-button" disabled={busy} onclick={refresh}>Check again</button
         >{/if}
     </div>
+    {#if enabled && status?.muted}<p role="status">Turned off on a computer.</p>{/if}
     {#if status?.unavailable || status?.deliveryFailed}<p role="status">
         Delivery temporarily unavailable; alerts will be retried.
       </p>{/if}

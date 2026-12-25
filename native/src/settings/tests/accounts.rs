@@ -2,7 +2,10 @@
 //! tests/account-balance.spec.ts changes them.
 use super::*;
 use crate::{
-    model::{Place, next::Start},
+    model::{
+        ChatSettings, Place,
+        next::{Picked, Start},
+    },
     settings::{include, takes_new_chats},
 };
 
@@ -77,6 +80,24 @@ fn new_chats_begin_with_a_model_on_the_account_last_used_or_the_least_used(
         preference("balanceExcludedConnections", cx),
         Some(json!(["two"]))
     );
+    // Or on one alone, whichever is used last.
+    let account = |cx: &mut VisualTestContext| {
+        next.read_with(cx, |next, _| next.scratches()[0].settings.connection_id.clone())
+    };
+    choose("balance", "Work", cx);
+    assert_eq!(preference("startByProvider", cx), Some(json!({ "claude": "two" })));
+    assert_eq!(account(cx).as_deref(), Some("two"), "the new chat that is open takes it at once");
+    next.update(cx, |next, cx| {
+        let settings = next.scratches()[0].settings.clone();
+        let other = ChatSettings { connection_id: Some("one".into()), ..settings };
+        next.change(other, Some(Picked::Agent), cx);
+        next.start(Start::default(), cx);
+    });
+    model.nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
+    settle(cx);
+    assert_eq!(account(cx).as_deref(), Some("two"));
+    choose("balance", "The account used last", cx);
+    assert_eq!(preference("startByProvider", cx), Some(json!({})));
     choose("balance", "The least used account", cx);
     click("balanced", cx);
     let place = cx.update(|_, cx| cx.model().nav.read(cx).place().clone());

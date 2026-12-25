@@ -20,12 +20,14 @@ use gpui_kit::{
 };
 
 /// What the chat does now in words, or where it is.
-fn does(id: &SharedString, light: &lights::Light, cx: &mut App) -> Option<SharedString> {
-    if let Some(does) = crate::work::doing_now(id, cx) {
+fn does(
+    id: &SharedString,
+    light: &lights::Light,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<SharedString> {
+    if let Some(does) = lights::says(id, light, window, cx) {
         return Some(does);
-    }
-    if !light.why.is_empty() {
-        return Some(light.why.clone());
     }
     let row = cx.model().workspace.read(cx).row(id)?;
     let location = row.location.as_ref().filter(|own| own.has_folder());
@@ -52,7 +54,6 @@ pub(in crate::sidebar) fn chat(
     window: &mut Window,
     cx: &mut App,
 ) -> El {
-    let _ = window;
     let model = cx.model().clone();
     let Some(row) = model.workspace.read(cx).row(id).cloned() else {
         return el("div.row");
@@ -85,7 +86,7 @@ pub(in crate::sidebar) fn chat(
         Some(_) => Some(icon("columns-3", 16.)),
         None => own.row.print.then(|| print_of(&used, 17., own.row.account)),
     };
-    let under = two.then(|| does(id, &light, cx)).flatten();
+    let under = two.then(|| does(id, &light, window, cx)).flatten();
     let steps = plan.filter(|_| own.row.plan && reply.is_some());
     let time = match own.row.time && running {
         true => reply.and_then(|reply| runs(began(reply), cx)),

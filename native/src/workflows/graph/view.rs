@@ -18,7 +18,11 @@ pub struct View {
 
 impl Default for View {
     fn default() -> Self {
-        Self { x: 0., y: 0., z: 1. }
+        Self {
+            x: 0.,
+            y: 0.,
+            z: 1.,
+        }
     }
 }
 
@@ -87,7 +91,12 @@ mod tests {
 
     #[test]
     fn a_graph_opens_whole_or_at_a_size_that_reads() {
-        let small = Around { left: -116., top: 0., right: 116., foot: 300. };
+        let small = Around {
+            left: -116.,
+            top: 0.,
+            right: 116.,
+            foot: 300.,
+        };
         let view = View::whole(&small, (900., 700.));
         assert_eq!((view.x, view.y, view.z), (450., 96., 1.));
         // One too high begins at its top.
@@ -100,7 +109,11 @@ mod tests {
 
     #[test]
     fn it_never_leaves_its_canvas() {
-        let view = View { x: 5000., y: -9000., z: 1. };
+        let view = View {
+            x: 5000.,
+            y: -9000.,
+            z: 1.,
+        };
         let held = view.held(&ALL, (900., 700.));
         // Its own left edge no further in than the canvas has room for all of it.
         assert_eq!(held.x, 900. - PAD - 434.);
@@ -110,7 +123,11 @@ mod tests {
 
     #[test]
     fn what_lies_under_the_pointer_stays_there() {
-        let view = View { x: 40., y: -20., z: 0.8 };
+        let view = View {
+            x: 40.,
+            y: -20.,
+            z: 0.8,
+        };
         let pointer = (300., 200.);
         let zoomed = view.zoomed(1.5, pointer);
         let (before, after) = (view.graph(pointer), zoomed.graph(pointer));

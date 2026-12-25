@@ -272,7 +272,9 @@ fn assist(chat: &SharedString, name: &str, cx: &mut App) -> Made {
         .map(|row| row.title.trim().to_owned())
         .unwrap_or_default();
     let mut names = [name.trim(), &*title].into_iter();
-    let name = names.find(|name| !name.is_empty()).unwrap_or("New workflow");
+    let name = names
+        .find(|name| !name.is_empty())
+        .unwrap_or("New workflow");
     let now = format::iso(cx.now());
     let mut definition = new_definition(name, user(cx), &now);
     definition.assistant = Some(Assistant {

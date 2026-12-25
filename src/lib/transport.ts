@@ -1911,6 +1911,8 @@ export type PushStatus = {
   unavailable: boolean;
   deliveryFailed: boolean;
   lastSent?: number;
+  /** One of the user's computers holds every device's alerts back (Settings, Alerts). */
+  muted?: boolean;
 };
 export async function pushSettings(): Promise<PushStatus> {
   return relayApi('GET', 'v1/push');

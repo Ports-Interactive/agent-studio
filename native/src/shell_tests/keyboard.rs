@@ -140,41 +140,55 @@ fn the_keyboard_goes_through_the_window_as_it_reads(cx: &mut TestAppContext) {
     let (_, cx) = open(chats_of(chats, json!({})), Place::Chat("one".into()), cx);
     let way = walk(cx).into_iter().flatten().collect::<Vec<_>>();
     let expected = [
-        "Button Back to conversation",
-        "Tab Agent",
-        "Button New conversation",
-        "SearchInput Search conversations",
-        "Tab Active 1",
+        "Button Now",
+        "Button Search or run Ctrl K",
+        "Button New chat (Ctrl N)",
+        "Button Now, 0 needs you, 0 working, 0 waiting, 0 finished",
+        "Tab Chats",
+        "Button atlas",
+        "Button New chat in atlas",
         "Button One",
         "Button Move One to history",
-        "Button Cost report",
-        "Button Connections",
+        "Button Usage",
         "Button Settings",
-        "Splitter Resize sidebar",
+        "Splitter Width of the sidebar",
+        "Tab One",
+        "Button Close",
+        "Button New chat (Ctrl N)",
         "Button Minimize window",
         "Button Maximize window",
         "Button Close window",
-        "Button Move to history",
-        "Button Chat instructions",
+        "Button atlas",
+        "Button One",
+        "Button Move to history (Alt H)",
+        "Button More",
+        "Button Side panel (Ctrl B)",
+        "Button Copy",
         "Button Rewind here",
+        "Button 1s",
+        "Button Copy",
         "Button Fork from here",
+        "Button 1s",
+        "Button Go to a moment of this reply",
         "MultilineTextInput Message",
-        "ComboBox Mode",
-        "ComboBox Model",
-        "ComboBox Reasoning",
+        "Button Add",
+        "Button Personal, Opus, Default reasoning",
+        "Splitter Width of the side panel",
+        "Tab Work",
+        "Tab Changes",
+        "Tab Results",
+        "Tab Details",
+        "Button Close",
+        "Button Context – Not measured yet",
+        "Button Limits – Not reported",
+        "Button Time 1s No cost told",
+        "Button Changes 0 No file yet",
     ];
-    println!("{way:#?}");
-    let mut on = way.iter();
-    for next in expected {
-        assert!(
-            on.any(|control| control == next),
-            "{next} is not where it belongs: {way:#?}"
-        );
-    }
-    // And back.
-    testing::click("message", cx);
+    assert_eq!(way, expected);
+    // It came back to the first, and goes back to the last from there. In the message box the same key
+    // has the agent plan first.
     keys("shift-tab", cx);
-    assert_eq!(super::on(cx).as_deref(), Some("Button Fork from here"));
+    assert_eq!(super::on(cx).as_deref(), expected.last().copied());
 }
 
 /// Every control of a window can be used or says that it cannot, as Send of a message that has yet to be

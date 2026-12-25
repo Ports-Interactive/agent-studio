@@ -11,6 +11,8 @@ mod agent;
 pub mod changes;
 pub mod command;
 pub mod compaction;
+mod doing;
+mod ends;
 mod footer;
 mod kept;
 pub mod lane;
@@ -30,6 +32,8 @@ pub mod visual;
 
 pub use agent::agent_part;
 pub use changes::{Edited, edited};
+pub use doing::doing_now;
+pub use ends::{can_end, end};
 pub use footer::{Aside, Parted, agents, asides, edited_by, edited_in};
 pub use kept::{gone_through, let_go, work as worked_out};
 pub use marks::drawing;
@@ -40,7 +44,7 @@ pub use links::{failing, open as open_link};
 
 use crate::{
     chat::Of,
-    model::{ActivityStatus, Block, HasModel, Message, Tool, background::RunKind, limits::limit_of},
+    model::{ActivityStatus, Agent, Block, HasModel, Message, Tool, background::RunKind, limits::limit_of},
 };
 use gpui_kit::{App, SharedString};
 use timeline::Timeline;
@@ -82,15 +86,28 @@ pub fn doing(tool: &Tool) -> SharedString {
     words.join(" ").into()
 }
 
-/// What the running reply of the chat `chat` does now, in a few words, and nothing while none runs: as far
-/// as the lists tell, which hold a reply without its calls (`does` reads those of a chat held whole).
-pub fn doing_now(chat: &str, cx: &App) -> Option<SharedString> {
-    let workspace = cx.model().workspace.read(cx);
-    Some(does(workspace.row(chat)?.running()?))
+/// What the sub-agent `agent` of `message` does now, by its latest call, or by what it said last.
+pub fn agent_does(message: &Message, agent: &Agent) -> Option<SharedString> {
+    let own = |tool: &&Tool| tool.parent_id.as_ref() == Some(&agent.id);
+    let does = message.tools().rev().find(own).map(doing);
+    does.filter(|does| !does.is_empty()).or_else(|| {
+        let mut said = agent.messages.iter().flatten().rev();
+        said.find_map(|own| first_line(&own.text))
+    })
 }
 
-/// What the running reply `reply` does now, in a few words.
+/// The first line of a text that says something, without the marks of its Markdown.
+pub fn first_line(text: &str) -> Option<SharedString> {
+    let lines = text.lines().map(|line| line.trim().trim_start_matches(['#', '*', '-', '>', ' ']));
+    let line = lines.map(|line| line.replace(['`', '*'], "")).find(|line| !line.is_empty())?;
+    Some(line.into())
+}
+
+/// What the running reply `reply` does now, in a few words, or what it asks.
 pub fn does(reply: &Message) -> SharedString {
+    if let Some(asks) = reply.asks() {
+        return asks;
+    }
     let last = reply.blocks.iter().rev().find_map(|block| match block {
         Block::Activity(own) => {
             let tool = own.tool.as_ref()?;

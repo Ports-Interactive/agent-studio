@@ -13,8 +13,8 @@ use crate::{
     },
 };
 use agent_studio_core::workflows::model::{
-    Activation, ConfirmConfig, Definition, Graph, Issue, MessageRef, Node, Position, Run, RunStatus,
-    Stage, WaitFor, config,
+    Activation, ConfirmConfig, Definition, Graph, Issue, MessageRef, Node, Position, Run,
+    RunStatus, Stage, WaitFor, config,
 };
 use gpui_kit::SharedString;
 use std::collections::{HashMap, HashSet};
@@ -50,7 +50,10 @@ pub fn ways(node: &Node, fails: bool) -> Vec<(&'static str, SharedString)> {
 
 /// The steps something leaves where they fail.
 fn failing(graph: &Graph) -> HashSet<&str> {
-    let edges = graph.edges.iter().filter(|edge| edge.source_port == "error");
+    let edges = graph
+        .edges
+        .iter()
+        .filter(|edge| edge.source_port == "error");
     edges.map(|edge| edge.source.as_str()).collect()
 }
 
@@ -106,7 +109,9 @@ pub fn definition_cards(
         let issue = issues.find(|issue| issue.blocking && issue.node_id.as_ref() == Some(&node.id));
         Card {
             says: says::says(node, &telling),
-            issue: issue.map(|issue| shared(&issue.message)).unwrap_or_default(),
+            issue: issue
+                .map(|issue| shared(&issue.message))
+                .unwrap_or_default(),
             ..card(node, own, by)
         }
     });
@@ -119,7 +124,10 @@ pub fn definition_cards(
 
 /// Whether a Command step's job waits at its computer's reservations gate before it starts.
 pub fn gated(activation: &Activation) -> bool {
-    let waits = activation.wait.as_ref().is_some_and(|wait| !wait.is_empty());
+    let waits = activation
+        .wait
+        .as_ref()
+        .is_some_and(|wait| !wait.is_empty());
     activation.status == Stage::Running && activation.job.is_some() && waits
 }
 
@@ -176,7 +184,9 @@ fn current<'a>(steps: &[&'a Activation]) -> Option<(Status, &'a Activation)> {
     ];
     ORDER.into_iter().find_map(|status| {
         let mut steps = steps.iter().rev();
-        steps.find(|step| activation_status(step) == status).map(|step| (status, *step))
+        steps
+            .find(|step| activation_status(step) == status)
+            .map(|step| (status, *step))
     })
 }
 
@@ -203,10 +213,17 @@ pub fn run_cards(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Cards {
         names,
         was: None,
     };
-    let away = if flows_sideways(graph) { HashMap::new() } else { aside(graph) };
+    let away = if flows_sideways(graph) {
+        HashMap::new()
+    } else {
+        aside(graph)
+    };
     let leaves = failing(graph);
     let cards = graph.nodes.iter().map(|node| {
-        let steps = by_node.get(node.id.as_str()).map(Vec::as_slice).unwrap_or_default();
+        let steps = by_node
+            .get(node.id.as_str())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         let by = away.get(&node.id).copied().unwrap_or_default();
         let mut card = card(node, leaves.contains(node.id.as_str()), by);
         let Some((status, step)) = current(steps) else {
@@ -214,7 +231,9 @@ pub fn run_cards(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Cards {
             return card;
         };
         card.status = match status {
-            Status::Running | Status::Queued | Status::Waiting if run.status == RunStatus::Paused => {
+            Status::Running | Status::Queued | Status::Waiting
+                if run.status == RunStatus::Paused =>
+            {
                 Status::Held
             }
             status => status,
@@ -223,7 +242,9 @@ pub fn run_cards(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Cards {
         card.says = came.flatten().unwrap_or_else(|| says::says(node, &filled));
         if status.goes_on() {
             let chat = step.conversation_id.as_deref();
-            let wait = said(&step.wait).filter(|_| status != Status::Attention).map(Part::Small);
+            let wait = said(&step.wait)
+                .filter(|_| status != Status::Attention)
+                .map(Part::Small);
             card.says.extend(says::doing(chat, chats).or(wait));
             let began = step.started_at.as_ref().unwrap_or(&step.created_at);
             card.began = format::parse(began);
@@ -272,7 +293,10 @@ pub fn run_cards(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Cards {
         }
         // A step several lines lead to names one of them alone.
         let left = steps(&edge.source).iter().any(|step| {
-            let port = step.output.as_ref().and_then(|output| output.port.as_deref());
+            let port = step
+                .output
+                .as_ref()
+                .and_then(|output| output.port.as_deref());
             step.status == Stage::Done && port.unwrap_or("out") == edge.source_port
         });
         match left && !steps(&edge.target).is_empty() {
@@ -290,11 +314,17 @@ pub fn run_cards(run: &Run, chats: &dyn Chats, names: &dyn Names) -> Cards {
 /// Whether steps were laid out from left to right, as before graphs flowed downwards (2026-10-19):
 /// most connections run sideways rather than down.
 pub fn flows_sideways(graph: &Graph) -> bool {
-    let places: HashMap<&str, Position> =
-        graph.nodes.iter().map(|node| (node.id.as_str(), node.position)).collect();
+    let places: HashMap<&str, Position> = graph
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node.position))
+        .collect();
     let (mut sideways, mut down) = (0, 0);
     for edge in graph.edges.iter().filter(|edge| edge.source != edge.target) {
-        let ends = (places.get(edge.source.as_str()), places.get(edge.target.as_str()));
+        let ends = (
+            places.get(edge.source.as_str()),
+            places.get(edge.target.as_str()),
+        );
         let (Some(from), Some(to)) = ends else {
             continue;
         };
@@ -357,7 +387,9 @@ pub mod tests {
 
     pub fn link<'a>(graph: &'a Cards, id: &str) -> &'a Link {
         let mut links = graph.links.iter();
-        links.find(|link| link.id == id).unwrap_or_else(|| panic!("no connection {id}"))
+        links
+            .find(|link| link.id == id)
+            .unwrap_or_else(|| panic!("no connection {id}"))
     }
 
     fn text(card: &Card) -> String {
@@ -405,9 +437,15 @@ pub mod tests {
         let issues = graph_issues(&definition.graph);
         let graph = definition_cards(&definition, &issues, &HashSet::new(), &Nameless);
         assert_eq!(text(find(&graph, "start")), "Asks: What to change, into");
-        assert_eq!(text(find(&graph, "draft")), "[What to change]\nKeep it small. / opus");
+        assert_eq!(
+            text(find(&graph, "draft")),
+            "[What to change]\nKeep it small. / opus"
+        );
         assert_eq!(text(find(&graph, "passed")), "[Its answer] is 0");
-        assert_eq!(text(find(&graph, "mend")), "To a step / (What should it say?)");
+        assert_eq!(
+            text(find(&graph, "mend")),
+            "To a step / (What should it say?)"
+        );
         assert_eq!(text(find(&graph, "morning")), "Every weekday at 7:00");
         // A way for a failure shows once something leaves by it.
         assert_eq!(find(&graph, "draft").ways.len(), 2);
@@ -446,9 +484,15 @@ pub mod tests {
         }));
         let graph = run_cards(&run, &Talking, &Nameless);
         let start = find(&graph, "start");
-        assert_eq!((start.status, text(start).as_str()), (Status::Done, "The toolbar"));
+        assert_eq!(
+            (start.status, text(start).as_str()),
+            (Status::Done, "The toolbar")
+        );
         let draft = find(&graph, "draft");
-        assert_eq!((draft.status, draft.count.as_ref()), (Status::Running, "2×"));
+        assert_eq!(
+            (draft.status, draft.count.as_ref()),
+            (Status::Running, "2×")
+        );
         assert!(text(draft).ends_with("Editing main.rs") && draft.began.is_some());
         assert_eq!(find(&graph, "each").count, "1/3");
         // It waits at its computer's reservations gate.
@@ -469,8 +513,13 @@ pub mod tests {
             whole
         };
         let done = |second: u32, node: &str, output: serde_json::Value| {
-            activation(second, node, "done", json!({ "output": output,
-                "endedAt": "2026-12-22T10:01:00.000Z" }))
+            activation(
+                second,
+                node,
+                "done",
+                json!({ "output": output,
+                "endedAt": "2026-12-22T10:01:00.000Z" }),
+            )
         };
         let run = run(json!({
             "status": "completed", "endedAt": AT,
@@ -493,7 +542,11 @@ pub mod tests {
         assert_eq!(find(&graph, "draft").took, Some(59_000));
         assert_eq!(text(find(&graph, "check")), "two\n0 errors");
         assert_eq!(text(find(&graph, "passed")), "one contains 0 errors");
-        let ways: Vec<Option<bool>> = find(&graph, "passed").ways.iter().map(|way| way.took).collect();
+        let ways: Vec<Option<bool>> = find(&graph, "passed")
+            .ways
+            .iter()
+            .map(|way| way.took)
+            .collect();
         assert_eq!(ways, [Some(true), Some(false)]);
         // What the run never reached stands back.
         assert_eq!(find(&graph, "end").status, Status::Idle);

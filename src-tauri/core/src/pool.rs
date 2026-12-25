@@ -602,6 +602,23 @@ impl Pool {
         }
         parked.remove(conversation)
     }
+    /// Whether the conversation's process is parked now.
+    pub fn holds(&self, conversation: &str) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|parked| parked.contains_key(conversation))
+    }
+    /// Writes `line` to the conversation's parked process. False where none is, or a reply claims it.
+    pub async fn tell(&self, conversation: &str, line: &str) -> bool {
+        let lent = match self.0.lock() {
+            Ok(parked) => parked.get(conversation).map(|process| process.lent.clone()),
+            Err(_) => None,
+        };
+        match lent {
+            Some(lent) => lent.write(line).await,
+            None => false,
+        }
+    }
     pub fn len(&self) -> usize {
         self.0.lock().map(|parked| parked.len()).unwrap_or(0)
     }

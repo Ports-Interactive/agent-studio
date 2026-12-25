@@ -15,24 +15,25 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
+/// Adds a step of a kind.
+type Adds = Rc<dyn Fn(&'static Kind, &mut Window, &mut App)>;
+
 /// The kinds of steps of a family that are called by what is sought.
 fn found(family: Family, sought: &str) -> Vec<&'static Kind> {
-    let kinds = KINDS.iter().filter(|kind| kind.listed && kind.family == family);
-    kinds.filter(|kind| kind.label.to_lowercase().contains(sought)).collect()
+    let kinds = KINDS
+        .iter()
+        .filter(|kind| kind.listed && kind.family == family);
+    kinds
+        .filter(|kind| kind.label.to_lowercase().contains(sought))
+        .collect()
 }
 
 /// Opens the steps one can add at `place`, by their families.
-pub fn steps(
-    editor: &Entity<Editor>,
-    place: Place,
-    at: MenuAt,
-    window: &mut Window,
-    cx: &mut App,
-) {
+pub fn steps(editor: &Entity<Editor>, place: Place, at: MenuAt, window: &mut Window, cx: &mut App) {
     let finds = cx.new(|cx| InputState::new(window, cx).placeholder("Add a step"));
     let begins = finds.focus_handle(cx);
     let editor = editor.clone();
-    let adds: Rc<dyn Fn(&'static Kind, &mut Window, &mut App)> = {
+    let adds: Adds = {
         let place = place.clone();
         Rc::new(move |kind, window, cx| {
             let id = editor.read(cx).id().clone();
@@ -43,7 +44,9 @@ pub fn steps(
     };
     // Nothing leads to a start.
     let on_line = place.line.is_some() || place.from.is_some();
-    let families = Family::ALL.into_iter().filter(move |own| *own != Family::Start || !on_line);
+    let families = Family::ALL
+        .into_iter()
+        .filter(move |own| *own != Family::Start || !on_line);
     let families: Vec<Family> = families.collect();
     let holds = move |window: &mut Window, cx: &mut App| -> Vec<Child> {
         let sought = finds.read(cx).value().trim().to_lowercase();
@@ -68,8 +71,12 @@ pub fn steps(
             let heading = el("h5").child(family.name());
             sections.push(section.child(heading).child(el("div").children(entries)));
         }
-        let none = sections.is_empty().then(|| el("p.none").child("Nothing found."));
-        let list = el("div.menu-list.w-kinds").children(sections).children(none);
+        let none = sections
+            .is_empty()
+            .then(|| el("p.none").child("Nothing found."));
+        let list = el("div.menu-list.w-kinds")
+            .children(sections)
+            .children(none);
         let adds = adds.clone();
         let find = finder(&finds, "Find a step", move |window, cx| {
             if let Some(kind) = first {
@@ -80,7 +87,9 @@ pub fn steps(
         vec![find.into(), scrolled("steps", list, window, cx).into()]
     };
 
-    at.label("Add a step").first(&begins).open(holds, window, cx);
+    at.label("Add a step")
+        .first(&begins)
+        .open(holds, window, cx);
 }
 
 /// Deletes steps, and says so with a way back.
@@ -126,28 +135,37 @@ pub fn of_step(
         let (copies, copied) = (editor.clone(), id.clone());
         let (deletes, gone) = (editor.clone(), id.clone());
         let of = flow.clone();
-        let settings = item("Settings").icon("sliders-horizontal").press(move |window, cx| {
-            opens.update(cx, |editor, cx| editor.select(Some(chosen.clone()), cx));
-            going::show_tab(&of, crate::workflows::Tab::Step, cx);
-            going::show_beside(true, window, cx);
-        });
-        let tries = can_try(&node).then(|| {
-            item("Try it").icon("play").off(trying).press(move |window, cx| {
-                let editor = tries.read(cx).editor().cloned();
-                if let Some(editor) = editor {
-                    editor.update(cx, |editor, cx| editor.select(Some(tried.clone()), cx));
-                }
-                going::show_tab(&flow, crate::workflows::Tab::Step, cx);
+        let settings = item("Settings")
+            .icon("sliders-horizontal")
+            .press(move |window, cx| {
+                opens.update(cx, |editor, cx| editor.select(Some(chosen.clone()), cx));
+                going::show_tab(&of, crate::workflows::Tab::Step, cx);
                 going::show_beside(true, window, cx);
-                tries.update(cx, |side, cx| side.try_step(&tried, cx));
-            })
+            });
+        let tries = can_try(&node).then(|| {
+            item("Try it")
+                .icon("play")
+                .off(trying)
+                .press(move |window, cx| {
+                    let editor = tries.read(cx).editor().cloned();
+                    if let Some(editor) = editor {
+                        editor.update(cx, |editor, cx| editor.select(Some(tried.clone()), cx));
+                    }
+                    going::show_tab(&flow, crate::workflows::Tab::Step, cx);
+                    going::show_beside(true, window, cx);
+                    tries.update(cx, |side, cx| side.try_step(&tried, cx));
+                })
         });
         let copy = item("Duplicate").icon("copy").press(move |_, cx| {
             copies.update(cx, |editor, cx| editor.duplicate(&copied, cx));
         });
-        let delete = item("Delete").icon("trash").danger().off(keeps).press(move |_, cx| {
-            remove(&deletes, std::slice::from_ref(&gone), cx);
-        });
+        let delete = item("Delete")
+            .icon("trash")
+            .danger()
+            .off(keeps)
+            .press(move |_, cx| {
+                remove(&deletes, std::slice::from_ref(&gone), cx);
+            });
         let mut all: Vec<Child> = vec![settings.into()];
         all.extend(tries.map(Into::into));
         all.extend([copy.into(), el("hr").into(), delete.into()]);
@@ -172,7 +190,10 @@ pub fn of_line(
             item("Add a step here")
                 .icon("plus")
                 .press(move |window, cx| {
-                    let place = Place { line: Some(line.clone()), from: None };
+                    let place = Place {
+                        line: Some(line.clone()),
+                        from: None,
+                    };
                     steps(&adds, place, menu_here("steps", at), window, cx);
                 })
                 .into(),
@@ -185,7 +206,9 @@ pub fn of_line(
                 .into(),
         ]
     };
-    menu_here("flowline", at).label("Line").open(holds, window, cx);
+    menu_here("flowline", at)
+        .label("Line")
+        .open(holds, window, cx);
 }
 
 /// Opens where the card `card` of the run `run` leads.
@@ -212,20 +235,24 @@ pub fn of_card(
                 })
                 .into(),
         ];
-        all.extend(opens.clone().map(|opens| match opens {
-            Opens::Chat(chat) => item("Its chat")
-                .icon("message-circle")
-                .off(cx.model().workspace.read(cx).row(&chat).is_none())
-                .press(move |_, cx| going::open_chat(&chat, cx))
-                .into(),
-            Opens::Run(run) => item("Its run")
-                .icon("workflow")
-                .press(move |_, cx| going::open(&run, cx))
-                .into(),
+        all.extend(opens.clone().map(|opens| {
+            match opens {
+                Opens::Chat(chat) => item("Its chat")
+                    .icon("message-circle")
+                    .off(cx.model().workspace.read(cx).row(&chat).is_none())
+                    .press(move |_, cx| going::open_chat(&chat, cx))
+                    .into(),
+                Opens::Run(run) => item("Its run")
+                    .icon("workflow")
+                    .press(move |_, cx| going::open(&run, cx))
+                    .into(),
+            }
         }));
         all
     };
-    menu_here("flownode", at).label("Step").open(holds, window, cx);
+    menu_here("flownode", at)
+        .label("Step")
+        .open(holds, window, cx);
 }
 
 #[cfg(test)]
@@ -235,9 +262,15 @@ mod tests {
     #[test]
     fn a_step_is_found_by_its_name_in_its_family() {
         let named = |family, sought: &str| -> Vec<&str> {
-            found(family, sought).into_iter().map(|kind| kind.label).collect()
+            found(family, sought)
+                .into_iter()
+                .map(|kind| kind.label)
+                .collect()
         };
-        assert_eq!(named(Family::Agents, ""), ["Agent", "Message", "Read a chat"]);
+        assert_eq!(
+            named(Family::Agents, ""),
+            ["Agent", "Message", "Read a chat"]
+        );
         assert_eq!(named(Family::Order, "wait"), ["Wait for all", "Wait"]);
         // What a screen's step can be is chosen in it, not here.
         assert_eq!(named(Family::Computer, "screen"), ["Screen"]);

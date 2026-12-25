@@ -2651,6 +2651,42 @@ async fn a_build_waits_for_a_slot_and_takes_the_one_its_turn_brings() {
     assert!(broker.snapshot().slots.is_empty());
 }
 
+/// Its user has a build that waits start at once, out of its turn and beside whatever runs, but not
+/// while a measurement holds the computer.
+#[tokio::test]
+async fn a_build_that_waits_starts_once_its_user_asks() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(eight_cores);
+    broker.run_started("run-ui", "ui");
+    let (build, _) = command("build", "cargo build --release");
+    broker.tool("run-ui", &build);
+    for (run, chat) in [("run-art", "art"), ("run-bench", "bench")] {
+        broker.run_started(run, chat);
+        assert!(broker.gate(chat, "cargo build", None, "pc_wait").is_some());
+    }
+    let slot = |chat: &str| {
+        let slots = broker.snapshot().slots;
+        slots.into_iter().find(|slot| slot.conversation_id == chat)
+    };
+    let (_, tell) = heard();
+    let waiting = {
+        let broker = broker.clone();
+        tokio::spawn(async move { broker.wait("bench", &CancellationToken::new(), &tell).await })
+    };
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(!waiting.is_finished());
+    let last = slot("bench").unwrap().id;
+    broker.run_now(&last).unwrap();
+    assert!(slot("bench").unwrap().granted);
+    let came = tokio::time::timeout(Duration::from_secs(5), waiting);
+    let came = came.await.unwrap().unwrap().unwrap();
+    assert!(came.starts_with("A build slot is free for you"), "{came}");
+    assert!(broker.gate("bench", "cargo build", None, "pc_wait").is_none());
+    // The one before it waits on, and what is gone cannot be asked for.
+    assert!(!slot("art").unwrap().granted);
+    assert_eq!(broker.run_now(&last).unwrap_err(), "It no longer waits.");
+}
+
 #[tokio::test]
 async fn a_build_beside_others_needs_free_memory_and_time_for_the_last_to_grow() {
     let (build, _) = command("build", "cargo build");

@@ -59,8 +59,18 @@ pub const KINDS: [Kind; 18] = [
     kind_of("end", "End", "flag", Family::Order),
     kind_of("command", "Command", "terminal", Family::Computer),
     kind_of("screen", "Screen", "layout-dashboard", Family::Computer),
-    unlisted(kind_of("screenAction", "Screen", "layout-dashboard", Family::Computer)),
-    unlisted(kind_of("screenData", "Screen", "layout-dashboard", Family::Computer)),
+    unlisted(kind_of(
+        "screenAction",
+        "Screen",
+        "layout-dashboard",
+        Family::Computer,
+    )),
+    unlisted(kind_of(
+        "screenData",
+        "Screen",
+        "layout-dashboard",
+        Family::Computer,
+    )),
     kind_of("workflow", "Workflow", "workflow", Family::Computer),
     kind_of("start", "Start", "play", Family::Start),
 ];

@@ -26,7 +26,6 @@ mod words;
 pub use begin::{Binding, Convertible, address, convert, from_chat, place, runs_on};
 pub use flows::{Flows, Look, Parts, Tab};
 pub use going::{choose_kind, new_chat, open, open_chat, start_preset};
-pub use page::{MenuAt, MenuItem, OpenedMenu, menu};
 pub use preferences::{WorkflowAgent, agent, highest, remember};
 pub use presets::Preset;
 pub use words::run_time;
@@ -66,6 +65,26 @@ pub struct Listed {
     pub background: bool,
 }
 
+impl Listed {
+    /// Whether a run goes on, or waits for its user or for itself.
+    pub fn is_on(&self) -> bool {
+        self.asks || matches!(self.status.as_ref(), "running" | "paused")
+    }
+
+    /// How a run stands, in a few words: what it does now, or what came of it.
+    pub fn says(&self) -> SharedString {
+        match self.status.as_ref() {
+            _ if self.asks => "Waits for you".into(),
+            "running" if !self.detail.is_empty() => self.detail.replace(['`', '*'], "").into(),
+            "running" => "Running".into(),
+            "paused" => "Paused".into(),
+            "completed" => "Completed".into(),
+            "failed" => "Failed".into(),
+            _ => "Stopped".into(),
+        }
+    }
+}
+
 /// The workflows, the newest first.
 pub fn listed(cx: &App) -> Vec<Listed> {
     cx.model().flows.read(cx).listed().to_vec()
@@ -86,6 +105,37 @@ pub fn all_runs(cx: &App) -> Vec<Listed> {
     let flows = cx.model().flows.read(cx);
     let runs = flows.summaries().filter(|summary| summary.is_run());
     runs.map(|run| flows.row(run, Some(run))).collect()
+}
+
+/// When the workflow `id` next starts a run by itself, as one says it: today 19:00. None where no clock
+/// starts it, or while it is paused.
+pub fn next_start(id: &str, cx: &App) -> Option<String> {
+    let flows = cx.model().flows.read(cx);
+    let mut all = flows.summaries().filter(|summary| !summary.is_run());
+    let own = all.find(|summary| summary.id == id)?;
+    let now = cx.now();
+    let clocks = own.schedules.iter().filter(|_| own.automatic != Some(false));
+    let next = clocks.filter_map(|clock| {
+        let times = beside::next_times(&[clock.schedule()], clock.hours.as_ref(), now, 1);
+        times.first().copied()
+    });
+    Some(beside::next_says(next.min()?, now))
+}
+
+/// The run `id`, as the store holds it now.
+pub fn run(id: &str, cx: &App) -> Option<Listed> {
+    let flows = cx.model().flows.read(cx);
+    let mut runs = flows.summaries().filter(|summary| summary.is_run());
+    let run = runs.find(|summary| summary.id == id)?;
+    Some(flows.row(run, Some(run)))
+}
+
+/// The runs the agent of the chat `chat` started, the first one first, for the cards they have there.
+pub fn started_by(chat: &str, cx: &App) -> Vec<Listed> {
+    let mut runs = all_runs(cx);
+    runs.retain(|run| run.caller.as_deref() == Some(chat));
+    runs.sort_by_key(|run| run.began);
+    runs
 }
 
 /// Whether the agent of the chat `chat` ever started a run.
@@ -215,11 +265,10 @@ pub fn driver(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
         .child(icon("server", 14.))
         .child(el("span").child(says))
         .press(|press, window, cx| {
-            kit::menu("driver", press).label("Where it runs").above().open(
-                |_, cx| drivers(cx),
-                window,
-                cx,
-            );
+            kit::menu("driver", press)
+                .label("Where it runs")
+                .above()
+                .open(|_, cx| drivers(cx), window, cx);
         });
     Some(button.into_any_element())
 }
@@ -238,7 +287,10 @@ fn drivers(cx: &mut App) -> Vec<Child> {
     let mut all: Vec<Child> = vec![el("h5").child("Runs on").into()];
     all.extend(known.iter().map(|own| {
         let to = pickers::moved(&now, &own.id, &known);
-        let entry = item(own.name.clone()).on(own.id == now.preferred).note(note(own)).stays();
+        let entry = item(own.name.clone())
+            .on(own.id == now.preferred)
+            .note(note(own))
+            .stays();
         Child::from(entry.press(puts(to)))
     }));
     let others: Vec<_> = known.iter().filter(|own| own.id != now.preferred).collect();

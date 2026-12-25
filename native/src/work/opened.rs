@@ -5,7 +5,6 @@
 //!
 //! Whatever opens or closes here, or arrives for something that is open, moves the message's
 //! generation: the chat asks for its pieces again once that or `Message::changes` moved.
-use super::rows;
 use crate::{
     chat::Of,
     model::{Model, Told},
@@ -37,9 +36,6 @@ struct Left {
     shows: HashMap<SharedString, (SharedString, Instant)>,
 }
 
-/// What a footer shows of the work that goes on in the background.
-pub const BACKGROUND: &str = "background";
-
 #[derive(Default)]
 pub struct Opened {
     messages: HashMap<SharedString, Left>,
@@ -58,7 +54,7 @@ pub fn opened(cx: &mut App) -> Entity<Opened> {
     let opened = cx.new(|_| Opened::default());
     cx.set_global(Kept(opened.clone()));
     if let Some(model) = cx.try_global::<Model>() {
-        let (workspace, background) = (model.workspace.clone(), model.background.clone());
+        let workspace = model.workspace.clone();
         let kept = opened.clone();
         cx.subscribe(&workspace, move |_, told, cx| {
             if let Told::Removed(chats) = told {
@@ -67,21 +63,6 @@ pub fn opened(cx: &mut App) -> Entity<Opened> {
                     messages.retain(|_, left| !chats.contains(&left.chat));
                 });
             }
-        })
-        .detach();
-        // The panel of what goes on in the background comes and goes with that.
-        let kept = opened.clone();
-        cx.observe(&background, move |_, cx| {
-            kept.update(cx, |opened, cx| {
-                let shows = |left: &&mut Left| {
-                    let mut shows = left.shows.values();
-                    shows.any(|(shows, _)| shows == BACKGROUND)
-                };
-                for left in opened.messages.values_mut().filter(shows) {
-                    left.generation += 1;
-                }
-                cx.notify();
-            });
         })
         .detach();
     }
@@ -144,25 +125,6 @@ pub fn shows_since(message: &str, part: &str, cx: &App) -> Option<Instant> {
     Some(*since)
 }
 
-/// Closes the rows of running replies' calls in `chat`, which shows no longer: unlike all else that is
-/// open they are not found as they were left, for the calls have folded by then.
-pub fn let_go(chat: &str, cx: &mut App) {
-    let Some(Kept(opened)) = cx.try_global::<Kept>().cloned() else {
-        return;
-    };
-    opened.update(cx, |opened, _| {
-        let own = opened.messages.values_mut();
-        for left in own.filter(|left| left.chat == chat) {
-            let count = |left: &Left| left.open.values().map(HashMap::len).sum::<usize>();
-            let before = count(left);
-            for names in left.open.values_mut() {
-                names.retain(|name, _| !name.starts_with(rows::OPENS));
-            }
-            left.generation += u64::from(count(left) != before);
-        }
-    });
-}
-
 fn change(of: &Of, cx: &mut App, change: impl FnOnce(&mut Left)) {
     let (chat, message) = (of.chat_id.clone(), of.message.clone());
     opened(cx).update(cx, |opened, cx| {
@@ -211,19 +173,16 @@ pub fn open_everything(of: &Of, cx: &mut App) {
         timeline.parts.iter().map(part).collect::<Vec<_>>()
     });
     let calls: Vec<SharedString> = of.read(cx).map_or(Vec::new(), |message| {
-        let names = |tool: &crate::model::Tool| [rows::call_name(tool), rows::live_name(tool)];
-        message.tools().flat_map(names).collect()
+        let names = |tool: &crate::model::Tool| format!("tool:{}", tool.id).into();
+        message.tools().map(names).collect()
     });
     for (part, groups) in shown.unwrap_or_default() {
-        for view in ["live", "history"] {
-            let place = format!("{part}/{view}").into();
-            let names = groups.iter().chain(&calls).cloned();
-            for name in names.chain(["history".into()]) {
-                set_open(of, &place, &name, true, cx);
-            }
+        let place = format!("{part}/read").into();
+        let names = groups.iter().chain(&calls).cloned();
+        for name in names.chain(["history".into()]) {
+            set_open(of, &place, &name, true, cx);
         }
     }
-    show(of, &"footer".into(), Some("files".into()), cx);
 }
 
 #[cfg(test)]

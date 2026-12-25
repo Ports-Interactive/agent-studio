@@ -37,9 +37,9 @@ fn press_send(stand: &mut Stand, clicks: usize) {
 #[gpui_kit::test]
 fn a_new_chat_s_first_message_makes_the_chat(cx: &mut TestAppContext) {
     let mut stand = open(workspace(vec![]), Place::NewChat, cx);
-    assert_eq!(stand.button(), ("Send message", false));
+    assert_eq!(stand.button(), ("Send", false));
     stand.fill("Fix the login redirect");
-    assert_eq!(stand.button(), ("Send message", true));
+    assert_eq!(stand.button(), ("Send", true));
     stand.press("enter");
     let chat = chat_of(stand.place());
     assert_eq!(stand.text(), "");
@@ -88,7 +88,7 @@ fn an_account_that_cannot_answer_takes_nothing_and_says_why(cx: &mut TestAppCont
     let mut stand = open(workspace, Place::NewChat, cx);
     assert!(stand.shows("setup-hint"));
     stand.fill("Hello");
-    assert_eq!(stand.button(), ("Send message", false));
+    assert_eq!(stand.button(), ("Send", false));
     stand.press("enter");
     assert_eq!((stand.sent().len(), stand.text()), (0, "Hello".into()));
 }
@@ -97,7 +97,7 @@ fn an_account_that_cannot_answer_takes_nothing_and_says_why(cx: &mut TestAppCont
 fn messages_typed_during_a_reply_wait_for_it_in_order(cx: &mut TestAppContext) {
     let mut stand = open(workspace(vec![running(ONE, codex())]), at(ONE), cx);
     stand.fill("Follow-up while running");
-    assert_eq!(stand.button(), ("Queue message", true));
+    assert_eq!(stand.button(), ("Send", true));
     stand.click("send");
     assert_eq!(stand.text(), "");
     stand.fill("Second follow-up");
@@ -130,7 +130,7 @@ fn a_queued_message_comes_back_ahead_of_the_draft(cx: &mut TestAppContext) {
     assert_eq!(stand.text(), "Queued text\n\nDraft in progress");
     assert!(stand.queued().is_empty());
     assert_eq!(stand.app.asked("hold_queued")[0]["ids"], json!([queued]));
-    assert_eq!(stand.button(), ("Queue message", true));
+    assert_eq!(stand.button(), ("Send", true));
 }
 
 #[gpui_kit::test]
@@ -191,14 +191,14 @@ fn a_steer_that_failed_keeps_its_text_and_a_late_one_the_next(cx: &mut TestAppCo
     stand.fill("New correction");
     stand.click("steer");
     // What the composer holds is on its way, so its button stops the reply.
-    assert_eq!(stand.button(), ("Stop response", true));
+    assert_eq!(stand.button(), ("Stop", true));
     // Another message written meanwhile waits for the steer.
     stand.fill("Keep this draft");
-    assert_eq!(stand.button(), ("Queue message", false));
+    assert_eq!(stand.button(), ("Send", false));
     stand.app.release("steer_run", Ok(Value::Null));
     settle(stand.cx);
     assert_eq!(stand.text(), "Keep this draft");
-    assert_eq!(stand.button(), ("Queue message", true));
+    assert_eq!(stand.button(), ("Send", true));
 }
 
 #[gpui_kit::test]
@@ -351,18 +351,18 @@ fn a_computer_that_is_offline_takes_no_message(cx: &mut TestAppContext) {
     let mut stand = open(workspace, at(ONE), cx);
     assert!(stand.shows("setup-hint"));
     stand.fill("Anybody there?");
-    assert_eq!(stand.button(), ("Send message", false));
+    assert_eq!(stand.button(), ("Send", false));
 }
 
 #[gpui_kit::test]
 fn the_send_button_stops_a_reply_until_there_is_something_to_send(cx: &mut TestAppContext) {
     let mut stand = open(workspace(vec![running(ONE, codex())]), at(ONE), cx);
-    assert_eq!(stand.button(), ("Stop response", true));
+    assert_eq!(stand.button(), ("Stop", true));
     stand.fill("Then the signup flow");
-    assert_eq!(stand.button(), ("Queue message", true));
+    assert_eq!(stand.button(), ("Send", true));
     // Spaces are nothing to send, and Enter alone stops nothing.
     stand.fill("  ");
-    assert_eq!(stand.button().0, "Stop response");
+    assert_eq!(stand.button().0, "Stop");
     stand.press("enter");
     assert!(stand.app.asked("cancel_run").is_empty());
     stand.fill("");
@@ -375,16 +375,16 @@ fn the_send_button_stops_a_reply_until_there_is_something_to_send(cx: &mut TestA
         .answers("cancel_run", move |_| Err(failure.to_owned()));
     stand.click("send");
     assert_eq!(stand.told().as_deref(), Some(failure));
-    assert_eq!(stand.button(), ("Stop response", true));
+    assert_eq!(stand.button(), ("Stop", true));
     stand.app.holds("cancel_run");
     stand.click("send");
-    assert_eq!(stand.button(), ("Stopping…", false));
+    assert_eq!(stand.button(), ("Stop", false));
     // What is written meanwhile stays, to send once the reply ended.
     stand.fill("Start with the tests");
-    assert_eq!(stand.button(), ("Stopping…", false));
+    assert_eq!(stand.button(), ("Stop", false));
     stand.app.release("cancel_run", Ok(Value::Null));
     stand.ends(ONE, "cancelled");
-    assert_eq!(stand.button(), ("Send message", true));
+    assert_eq!(stand.button(), ("Send", true));
     assert_eq!(stand.text(), "Start with the tests");
 }
 
@@ -404,20 +404,20 @@ fn a_stop_is_for_the_reply_another_computer_runs_and_not_the_next(cx: &mut TestA
     let answers = |app: &Staged| app.answers("live_runs", |_| Ok(json!([])));
     let mut stand = open_with(with_laptop(vec![away]), at(ONE), answers, cx);
     stand.click("send");
-    assert_eq!(stand.button(), ("Stopping…", false));
+    assert_eq!(stand.button(), ("Stop", false));
     let run = format!("run-{ONE}");
     assert_eq!(stand.app.asked("cancel_asked"), [json!({ "id": run })]);
     stand.app.records(&run, json!({ "status": "cancelled" }));
     tells_of(&mut stand, ONE);
-    assert_eq!(stand.button().0, "Send message");
+    assert_eq!(stand.button().0, "Send");
     // The laptop answers the next message, as one queued there, and takes what is meant for it.
     stand
         .app
         .records(&run, json!({ "status": "running", "runId": "next" }));
     tells_of(&mut stand, ONE);
-    assert_eq!(stand.button(), ("Stop response", true));
+    assert_eq!(stand.button(), ("Stop", true));
     stand.fill("And the tests");
-    assert_eq!(stand.button(), ("Queue message", true));
+    assert_eq!(stand.button(), ("Send", true));
     stand.fill("");
     stand.click("send");
     assert_eq!(
@@ -432,7 +432,7 @@ fn stop_ends_a_reply_nothing_runs_any_more(cx: &mut TestAppContext) {
     let answers = |app: &Staged| app.answers("live_runs", |_| Ok(json!([])));
     let left = workspace(vec![running(ONE, codex())]);
     let mut stand = open_with(left, at(ONE), answers, cx);
-    assert_eq!(stand.button(), ("Stop response", true));
+    assert_eq!(stand.button(), ("Stop", true));
     let failure = "The relay did not answer.";
     stand
         .app
@@ -441,7 +441,7 @@ fn stop_ends_a_reply_nothing_runs_any_more(cx: &mut TestAppContext) {
     assert_eq!(stand.told().as_deref(), Some(failure));
     assert_eq!(
         stand.button(),
-        ("Stop response", true),
+        ("Stop", true),
         "it can be asked again"
     );
     stand
@@ -456,7 +456,7 @@ fn stop_ends_a_reply_nothing_runs_any_more(cx: &mut TestAppContext) {
     );
     stand.app.records(&run, json!({ "status": "cancelled" }));
     tells_of(&mut stand, ONE);
-    assert_eq!(stand.button().0, "Send message");
+    assert_eq!(stand.button().0, "Send");
 }
 
 #[gpui_kit::test]
@@ -466,10 +466,10 @@ fn a_double_click_on_the_send_button_does_one_thing(cx: &mut TestAppContext) {
     stand.fill("Fix the login redirect");
     press_send(&mut stand, 1);
     // The button is Stop under the same pointer by now, and does not answer yet.
-    assert_eq!(stand.button(), ("Stop response", false));
+    assert_eq!(stand.button(), ("Stop", false));
     press_send(&mut stand, 2);
     settle(stand.cx);
-    assert_eq!(stand.button(), ("Stop response", true));
+    assert_eq!(stand.button(), ("Stop", true));
     assert_eq!(stand.sent().len(), 1);
     assert!(stand.app.asked("cancel_run").is_empty());
     // The other way round: the arrow does not answer the second half of a click on Stop.
@@ -486,7 +486,7 @@ fn what_is_sent_to_a_persistent_reply_reaches_it(cx: &mut TestAppContext) {
     let mut stand = open(workspace(vec![running(ONE, persistent)]), at(ONE), cx);
     assert!(!stand.shows("steer"), "it needs no button of its own");
     stand.fill("Also check the parser");
-    assert_eq!(stand.button(), ("Send message", true));
+    assert_eq!(stand.button(), ("Send", true));
     stand.press("enter");
     let steered = stand.app.asked("steer_run");
     assert_eq!(steered[0]["input"]["text"], "Also check the parser");
@@ -582,18 +582,10 @@ fn the_keyboard_reaches_every_tool(cx: &mut TestAppContext) {
         stand.press("tab");
         reached.extend(focused(stand.cx));
     }
-    let tools = [
-        "mode",
-        "fast",
-        "compare",
-        "attach",
-        "templates",
-        "model",
-        "reasoning",
-    ];
+    let tools = ["plus", "mode", "fast", "attach", "templates", "compare", "engine"];
     assert_eq!(reached, tools);
     // The button that sends is passed over while there is nothing to send.
-    for _ in 0..6 {
+    for _ in 0..5 {
         stand.press("shift-tab");
     }
     assert_eq!(focused(stand.cx).as_deref(), Some("mode"));
@@ -603,8 +595,9 @@ fn the_keyboard_reaches_every_tool(cx: &mut TestAppContext) {
         .cx
         .update(|_, cx| cx.model().next.read(cx).settings(cx));
     assert!(settings.fast());
-    stand.press("shift-tab");
-    stand.press("shift-tab");
+    for _ in 0..3 {
+        stand.press("shift-tab");
+    }
     stand.types("Back in the text");
     assert_eq!(stand.text(), "Back in the text");
     for _ in 0..8 {
@@ -620,30 +613,27 @@ fn what_stands_beside_the_send_button_stays_beside_it(cx: &mut TestAppContext) {
     let mut settings = codex();
     settings["model"] = "a-model-whose-name-is-longer-than-most".into();
     settings["reasoning"] = "high".into();
-    let stand = open(workspace(vec![running(ONE, settings)]), at(ONE), cx);
-    let wide = place("reasoning", stand.cx).unwrap().size.width;
-    // Side by side with the tools, then on a line of their own, where the longer name gives way.
-    let widths = [(700., false, true), (460., true, true), (320., true, false)];
-    for (width, line_of_its_own, whole) in widths {
+    let mut stand = open(workspace(vec![running(ONE, settings)]), at(ONE), cx);
+    stand.fill("Look at the tests too");
+    // In one line with the tools, where the name of the model gives way.
+    let mut widest = px(10_000.);
+    for width in [700., 560., 460.] {
         let size = gpui_kit::size(px(width), px(600.));
         stand.cx.simulate_resize(size);
         settle(stand.cx);
         let at = |name: &str, cx: &mut VisualTestContext| place(name, cx).unwrap();
-        let (tools, model) = (at("attach", stand.cx), at("model", stand.cx));
-        let (reasoning, send) = (at("reasoning", stand.cx), at("send", stand.cx));
-        assert_eq!(model.center().y, send.center().y, "{width}");
-        assert_eq!(reasoning.center().y, send.center().y, "{width}");
-        assert!(model.right() <= reasoning.left() && reasoning.right() <= send.left());
-        assert_eq!(send.top() > tools.bottom(), line_of_its_own, "{width}");
-        assert_eq!(reasoning.size.width, wide, "{width}");
-        assert_eq!(model.size.width >= px(200.), whole, "{width} {model:?}");
-        // The button ends the composer's row whatever the width.
+        let (tools, engine) = (at("attach", stand.cx), at("engine", stand.cx));
+        let (steer, send) = (at("steer", stand.cx), at("send", stand.cx));
+        for own in [tools, engine, steer] {
+            assert_eq!(own.center().y, send.center().y, "{width}");
+        }
+        assert!(tools.right() <= engine.left(), "{width}");
+        assert!(engine.right() <= steer.left() && steer.right() <= send.left(), "{width}");
+        assert!(engine.size.width <= widest, "{width}");
+        widest = engine.size.width;
+        // The button ends the row whatever the width.
         let composer = at("composer", stand.cx);
-        assert!(
-            (composer.right() - send.right() - px(11.)).abs() < px(1.5),
-            "{width}"
-        );
-        assert!(at("steer", stand.cx).size.width >= px(32.));
+        assert!((composer.right() - send.right() - px(9.)).abs() < px(1.5), "{width}");
     }
 }
 
@@ -653,8 +643,7 @@ fn a_message_goes_with_what_is_chosen_beside_it(cx: &mut TestAppContext) {
     let mut stand = open(workspace(vec![idle]), at(ONE), cx);
     stand.click("fast");
     stand.click("mode");
-    stand.press("down");
-    stand.press("enter");
+    assert!(stand.shows("chip/plan"));
     stand.fill("Plan it");
     stand.click("send");
     let settings = &stand.sent()[0]["settings"];

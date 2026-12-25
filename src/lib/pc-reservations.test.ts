@@ -494,6 +494,7 @@ describe('where each chat stands, for its row in the sidebar and its running rep
           since: 3,
           label: 'Rebuild the candidate `Build.ps1 -Candidate`',
         },
+        { conversationId: 'gamer', weight: 'light', bytes: 2 * GB, since: 5 },
       ],
       builds: {
         running: [
@@ -522,7 +523,11 @@ describe('where each chat stands, for its row in the sidebar and its running rep
       kind: 'room',
       reason: 'It needs 8.0 GB of free memory to start',
       workHeading: 'Memory held by',
-      work: [{ conversationId: 'stamina', bytes: 12 * GB, since: 3 }],
+      // What another agent of its own chat runs holds memory too.
+      work: [
+        { conversationId: 'stamina', bytes: 12 * GB, since: 3 },
+        { conversationId: 'gamer', label: 'A build of a few files', bytes: 2 * GB, since: 5 },
+      ],
       facts: [
         { label: 'Waiting to run', value: '`Run-Game.ps1`' },
         { label: 'Place', value: '1 ahead' },

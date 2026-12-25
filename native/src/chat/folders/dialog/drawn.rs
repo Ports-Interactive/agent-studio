@@ -1,512 +1,236 @@
-//! How the dialog is drawn: where one is, the ways to elsewhere, and what can be done.
+//! How the dialog is drawn: which computer, the way to the folder that is open, a field to find by or
+//! to paste a path in, what the folder holds, and what can be done.
 use super::{
     super::{NAME, paths, recent_in},
-    FolderDialog, close,
-    plain::Plain,
+    FolderDialog, Line, close,
 };
 use crate::{
-    look::{HasLook, Tokens},
-    ui::{
-        Button, Choice, Hinted, Kind, TextStyles, Width, checkbox, dialog, dialog_actions, editing,
-        field, field_box, glowing, icon, measured, picker, scroll_box, spoken, spoken_heading,
+    kit::{
+        Child, El, Press, cancel, dialog, el, field, go, ib_of, icon, item, menu, sideways,
+        switch, tabs,
     },
+    model::HasModel,
+    ui::scroll_list,
 };
 use gpui_kit::{
-    AnyElement, Context, ElementId, Focusable, InteractiveElement, IntoElement, ParentElement,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled, Window,
-    base::input::InputAccessibility, div, px,
+    AnyElement, App, Context, Focusable as _, InteractiveElement as _, IntoElement, Render,
+    SharedString, Styled as _, Window, list,
 };
-use std::rc::Rc;
 
 impl FolderDialog {
-    /// A button that opens the folder at `path`.
-    pub(super) fn opens(
-        &self,
-        id: impl Into<SharedString>,
+    /// Opens the folder at `path` as something is pressed.
+    fn opens(
         path: SharedString,
         cx: &Context<Self>,
-    ) -> Plain {
-        let load = cx.processor(|this: &mut Self, path: SharedString, window, cx| {
-            this.load(path, window, cx);
-        });
-        Plain {
-            id: format!("folders/{}", id.into()).into(),
-            name: SharedString::default(),
-            hint: Some(path.clone()),
-            usable: !self.busy(),
-            colors: [[gpui_kit::transparent_black(); 2]; 2],
-            radius: px(0.),
-            lies: Box::new(|button, _| button),
-            on_click: Rc::new(move |window, cx| load(path.clone(), window, cx)),
+    ) -> impl Fn(&mut Window, &mut App) + Clone + 'static {
+        let own = cx.weak_entity();
+        move |window, cx| {
+            let _ = own.update(cx, |own, cx| {
+                if !own.busy() {
+                    own.load(path.clone(), window, cx);
+                }
+            });
         }
     }
 
-    /// The computer, and which of its environments.
-    fn scope(&self, look: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
-        let environments = self.ask.environments.iter();
-        let environments =
-            environments.map(|place| Choice::new(place.id.clone(), place.name.clone()));
-        let choose = cx.processor(|this: &mut Self, id: SharedString, window, cx| {
-            this.choose_environment(id, window, cx);
+    /// Which computer's folders show, and whether those that are hidden do.
+    fn scope(&self, cx: &mut Context<Self>) -> El {
+        let fleet = &cx.model().workspace.read(cx).settings().fleet;
+        let views = fleet.computer_views();
+        let list = self.ask.environments.iter().map(|place| {
+            // One is called what its computer is, unless that has several.
+            let holds = |view: &&crate::model::settings::ComputerView| {
+                view.environments.iter().any(|own| own.id == place.id)
+            };
+            let view = views.iter().find(holds).filter(|view| view.environments.len() == 1);
+            let name = view.map_or(&place.name, |view| &view.name).clone();
+            (place.id.clone(), name, None)
         });
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(6.))
-            .mt(px(-8.))
-            .sized(look.text_sm, look)
-            .text_color(look.text_muted)
-            .child(
-                spoken("folders/computer", format!("On {}", self.ask.computer))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child("On")
-                    .child(
-                        div()
-                            .weight(500.)
-                            .text_color(look.text)
-                            .child(self.ask.computer.clone()),
-                    ),
-            )
-            .child(
-                picker(
-                    "folders/environment",
-                    "Folder environment",
-                    Rc::new(environments.collect()),
-                    self.environment.clone(),
-                )
-                .icon(icon("hard-drive", 14.))
-                .disabled(self.saving.is_some() || self.ask.environments.is_empty())
-                .on_change(move |id, window, cx| choose(id.clone(), window, cx)),
-            )
-    }
-
-    fn place(
-        &self,
-        mark: &'static str,
-        name: SharedString,
-        path: SharedString,
-        look: &Tokens,
-        cx: &Context<Self>,
-    ) -> Plain {
-        let open = self.listing.as_ref().map(|listing| &listing.path);
-        let active = !path.is_empty() && open == Some(&path);
-        let (background, color) = match active {
-            true => ([look.selected; 2], [look.text; 2]),
-            false => (
-                [look.hover.opacity(0.), look.hover],
-                [look.text_secondary, look.text],
-            ),
-        };
-        let marked = if active {
-            look.accent_strong
-        } else {
-            look.text_muted
-        };
-        Plain {
-            name: name.clone(),
-            colors: [background, color],
-            radius: look.radius_md,
-            lies: Box::new(move |button, look| {
-                button
-                    .w_full()
-                    .gap(px(8.))
-                    .px(px(8.))
-                    .py(px(6.))
-                    .border_1()
-                    .border_color(gpui_kit::transparent_black())
-                    .sized(look.text_base, look)
-                    .child(icon(mark, 14.).color(marked))
-                    .child(div().one_line().child(name))
-            }),
-            ..self.opens(format!("place/{path}"), path, cx)
-        }
-    }
-
-    /// Where one goes to most: the folders chosen last, and the computer's own places.
-    fn quick_access(&self, look: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
-        let heading = |mark: Option<&'static str>, name: &'static str| {
-            spoken_heading(name)
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .pt(px(6.))
-                .px(px(8.))
-                .pb(px(4.))
-                .text_color(look.text_faint)
-                .sized(look.text_xs, look)
-                .weight(500.)
-                .children(mark.map(|mark| icon(mark, 11.).color(look.text_faint)))
-                .child(name)
-        };
-        let group = |places: Vec<Plain>| {
-            let places = div().flex().flex_col().gap(px(1.)).children(places);
-            places.mb(px(10.))
-        };
-        let recent = self.environment();
-        let recent = recent.map(|place| recent_in(&self.recent, place));
-        let recent: Vec<Plain> = recent
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(name, path)| Plain {
-                id: format!("folders/recent/{path}").into(),
-                ..self.place("folder", name, path, look, cx)
+        let list: Vec<_> = list.collect();
+        let computers = (list.len() > 1).then(|| {
+            let own = cx.weak_entity();
+            tabs("Computer", &self.environment, list, move |id, window, cx| {
+                let _ = own.update(cx, |own, cx| own.choose_environment(id, window, cx));
             })
-            .collect();
-        let home = self.home().cloned();
-        let hint = home.clone().unwrap_or("Home folder".into());
-        let load = cx.processor(|this: &mut Self, (), window, cx| {
-            this.load(SharedString::default(), window, cx);
+            .key("folders/computers")
         });
-        let home = Plain {
-            id: "folders/home".into(),
-            hint: Some(hint),
-            usable: !self.busy() && !self.environment.is_empty(),
-            on_click: Rc::new(move |window, cx| load((), window, cx)),
-            ..self.place("house", "Home".into(), home.unwrap_or_default(), look, cx)
+        let own = cx.weak_entity();
+        let hidden = switch("Hidden", None, self.hidden, true, move |on, _, cx| {
+            let _ = own.update(cx, |own, cx| own.show_hidden(on, cx));
+        });
+        el("div.f-top")
+            .child(computers.unwrap_or_else(|| el("span")))
+            .child(hidden.key("folders/hidden"))
+    }
+
+    /// The way to the folder, each on it to open, and the places one goes to most.
+    fn way(&self, window: &mut Window, cx: &mut Context<Self>) -> El {
+        let parent = self.parent();
+        let up = ib_of("arrow-up", 15., "One up")
+            .key("folders/parent")
+            .class_if(parent.is_none(), "dim")
+            .disabled(parent.is_none());
+        let up = up.press_if(parent.map(|parent| {
+            let opens = Self::opens(parent, cx);
+            move |_: &Press, window: &mut Window, cx: &mut App| opens(window, cx)
+        }));
+        let segments = paths::segments(&self.path);
+        let count = segments.len();
+        let mut crumbs: Vec<El> = Vec::with_capacity(count * 2);
+        for (at, segment) in segments.into_iter().enumerate() {
+            let path = SharedString::from(segment.path);
+            let opens = Self::opens(path.clone(), cx);
+            crumbs.push(
+                el("button")
+                    .key(SharedString::from(format!("folders/crumb/{path}")))
+                    .title(path)
+                    .child(segment.name)
+                    .press(move |_, window, cx| opens(window, cx)),
+            );
+            if at + 1 < count {
+                crumbs.push(icon("chevron-right", 12.));
+            }
+        }
+        let own = cx.weak_entity();
+        let places = ib_of("hard-drive", 15., "Places").key("folders/places").press(
+            move |press, window, cx| {
+                let own = own.clone();
+                let holds = move |_: &mut Window, cx: &mut App| {
+                    let held = own.update(cx, |own, cx| own.places(cx));
+                    held.unwrap_or_default()
+                };
+                menu("places", press).label("Places").ends().open(holds, window, cx);
+            },
+        );
+        let path = el("div.f-path").role("navigation").says("Folder").child(up).children(crumbs);
+        sideways("folders/way", path.child(el("span.gap")).child(places), window, cx)
+    }
+
+    /// The folders chosen last, and the computer's own places.
+    fn places(&mut self, cx: &mut Context<Self>) -> Vec<Child> {
+        let mut all: Vec<Child> = Vec::new();
+        let entry = |name: SharedString, glyph: &str, path: SharedString| {
+            let opens = Self::opens(path.clone(), cx);
+            let own = item(name).icon(glyph).press(move |window, cx| opens(window, cx));
+            if path.is_empty() { own } else { own.title(path) }
         };
-        let places = self.places.get(&self.environment);
-        let others = places.into_iter().flatten();
-        let others = others.filter(|place| place.kind != "home").map(|place| {
-            let mark = match place.kind.as_ref() {
+        let recent = self.environment().map(|place| recent_in(&self.recent, place));
+        let recent = recent.unwrap_or_default();
+        if !recent.is_empty() {
+            all.push(el("h5").child("Recent").into());
+            all.extend(recent.into_iter().map(|(name, path)| entry(name, "folder", path).into()));
+        }
+        all.push(el("h5").child("Places").into());
+        all.push(entry("Home".into(), "house", SharedString::default()).into());
+        let places = self.places.get(&self.environment).into_iter().flatten();
+        for place in places.filter(|place| place.kind != "home") {
+            let glyph = match place.kind.as_ref() {
                 "folder" => "folder-open",
                 _ => "hard-drive",
             };
-            self.place(mark, place.name.clone(), place.path.clone(), look, cx)
-        });
-        let places: Vec<Plain> = std::iter::once(home).chain(others).collect();
-        let recents = (!recent.is_empty()).then(|| {
-            div()
-                .child(heading(Some("clock"), "Recent"))
-                .child(group(recent))
-        });
-        div()
-            .id("folders/places")
-            .role(Role::Complementary)
-            .aria_label("Quick access")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(look.text_px(188.))
-            .min_h(px(0.))
-            .child(
-                scroll_box("folders/places/scroll")
-                    .flex_1()
-                    .min_h(px(0.))
-                    .border_r_1()
-                    .border_color(look.border)
-                    .child(
-                        div()
-                            .pr(px(10.))
-                            .children(recents)
-                            .child(heading(None, "Places"))
-                            .child(group(places)),
-                    ),
-            )
+            all.push(entry(place.name.clone(), glyph, place.path.clone()).into());
+        }
+        all
     }
 
-    /// The way to the folder, each on it to open.
-    fn crumbs(&self, look: &Tokens, cx: &Context<Self>) -> impl IntoElement {
-        let segments = paths::segments(&self.path);
-        let count = segments.len();
-        let current = |name: SharedString| {
-            spoken("folders/current", name.clone())
-                .max_w(look.text_px(240.))
-                .px(px(6.))
-                .py(px(3.))
-                .one_line()
-                .child(name)
+    fn folder(&self, at: usize, place: usize, window: &Window, cx: &mut Context<Self>) -> El {
+        let entries = self.listing.as_ref().map(|listing| &listing.entries);
+        let Some(entry) = entries.and_then(|entries| entries.get(place)) else {
+            return el("span");
         };
-        let mut crumbs: Vec<AnyElement> = Vec::with_capacity(count * 2);
-        for (at, segment) in segments.into_iter().enumerate() {
-            let (name, path) = (SharedString::from(segment.name), segment.path);
-            if at + 1 == count {
-                let last = current(name).hint(path).text_color(look.text).weight(600.);
-                crumbs.push(last.into_any_element());
-                continue;
+        let glyph = if entry.repository { "folder-git-2" } else { "folder" };
+        let opens = Self::opens(entry.path.clone(), cx);
+        // The keyboard goes along them as over one list.
+        let on = at == self.at && self.list.is_focused(window);
+        el("button.line")
+            .key(SharedString::from(format!("folders/folder/{}", entry.path)))
+            .role("option")
+            .selected(on)
+            .class_if(on, "on")
+            .tab(false)
+            .title(entry.path.clone())
+            .says(entry.name.clone())
+            .child(icon(glyph, 16.))
+            .child(el("span.name").child(el("span").child(entry.name.clone())))
+            .children(entry.repository.then(|| el("small").child("git")))
+            .child(icon("chevron-right", 13.))
+            .press(move |_, window, cx| opens(window, cx))
+    }
+
+    fn line(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let line = match self.lines.get(at) {
+            Some(Line::Folder(place)) => self.folder(at, *place, window, cx),
+            Some(Line::Jump(path)) => {
+                let opens = Self::opens(path.clone(), cx);
+                el("button.line")
+                    .key("folders/jump")
+                    .child(icon("folder-open", 16.))
+                    .child(el("span.name").child(el("span").child(format!("Open {path}"))))
+                    .child(icon("chevron-right", 13.))
+                    .press(move |_, window, cx| opens(window, cx))
             }
-            let crumb = Plain {
-                name: name.clone(),
-                colors: [
-                    [look.hover.opacity(0.), look.hover],
-                    [look.text_muted, look.text],
-                ],
-                radius: look.radius_sm,
-                lies: Box::new(move |button, look| {
-                    button
-                        .max_w(look.text_px(240.))
-                        .px(px(6.))
-                        .py(px(3.))
-                        .sized(look.text_base, look)
-                        .child(div().one_line().child(name))
-                }),
-                ..self.opens(format!("crumb/{path}"), path.into(), cx)
-            };
-            crumbs.push(crumb.into_any_element());
-            let line = icon("chevron-right", 12.).color(look.text_faint);
-            crumbs.push(line.into_any_element());
-        }
-        if count == 0 {
-            let says = match self.loading.is_some() {
-                true => "Opening…",
-                false => "No folder",
-            };
-            let none = current(says.into()).text_color(look.text_muted);
-            crumbs.push(none.into_any_element());
-        }
-        div()
-            .id("folders/crumbs")
-            .role(Role::Navigation)
-            .aria_label("Current folder")
-            .flex()
-            .flex_1()
-            .flex_wrap()
-            .items_center()
-            .min_w(px(0.))
-            .gap(px(1.))
-            .p(px(2.))
-            .sized(look.text_base, look)
-            .children(crumbs)
+            Some(Line::Says(words)) => {
+                el("p.none").key("folders/says").child(words.clone())
+            }
+            Some(Line::Loads) => el("p.none").key("folders/says").child("Looks…"),
+            None => el("span"),
+        };
+        line.into_any_element()
     }
 
-    fn location_bar(&self, look: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
-        let small = |id: &'static str, mark: &'static str, size: f32, name: &'static str| {
-            Button::icon(id, icon(mark, size), name).side(look.control_sm)
-        };
-        let up = small("folders/parent", "arrow-up", 15., "Parent folder")
-            .hint("Parent folder (Backspace in the list)")
-            .disabled(self.parent().is_none())
-            .on_click(cx.listener(|this, _, window, cx| {
-                if let Some(parent) = this.parent() {
-                    this.load(parent, window, cx);
-                }
-            }));
-        let bar = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(4.))
-            .min_h(px(38.))
-            .px(px(3.))
-            .py(px(2.))
-            .border_1()
-            .border_color(look.border_strong)
-            .rounded(look.radius_lg)
-            .bg(look.input_bg)
-            .child(up);
-        if !self.editing {
-            let edit = small("folders/edit", "pencil", 14., "Edit path")
-                .hint("Edit path (Ctrl+L)")
-                .disabled(self.busy())
-                .on_click(cx.listener(|this, _, window, cx| this.edit_path(window, cx)));
-            return bar.child(self.crumbs(look, cx)).child(edit);
-        }
-        let empty = self.typed.read(cx).value().trim().is_empty();
-        let go = Button::new("folders/go", "Go")
-            .slim()
-            .disabled(self.busy() || empty)
-            .on_click(cx.listener(|this, _, window, cx| this.submit_path(window, cx)));
-        let stop = self.listing.is_some().then(|| {
-            small("folders/stop", "x", 15., "Stop editing path")
-                .disabled(self.saving.is_some())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.editing = false;
-                    cx.notify();
-                }))
-        });
-        let path = field("folders/path", "Folder path", &self.typed)
-            .slim(look.text_sm)
-            .disabled(self.saving.is_some());
-        let form = div()
-            .flex()
-            .flex_1()
-            .min_w(px(0.))
-            .items_center()
-            .gap(px(6.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .font_family(look.code.family.clone())
-                    .capture_key_down(cx.listener(Self::path_key))
-                    .child(path),
-            )
-            .child(go)
-            .children(stop);
-        bar.child(form)
-    }
-
-    fn filter_bar(
-        &self,
-        look: &Tokens,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let id = ElementId::from("folders/filter");
-        let focus = self.filter.focus_handle(cx);
-        let focused = focus.is_focused(window);
-        self.filter.update(cx, |filter, _| {
-            let named = InputAccessibility::new(Some(Role::TextInput));
-            filter.set_accessibility(named.with_label(Some("Filter folders".into())));
-        });
-        let (whole, glow) = field_box(&id, focused, false, window, cx);
-        let faint = if focused {
-            look.text_muted
-        } else {
-            look.text_faint
-        };
-        let clear = (!self.query.is_empty()).then(|| {
-            Button::icon("folders/clear", icon("x", 13.), "Clear filter")
-                .side(look.control_px(26.))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.filter
-                        .update(cx, |filter, cx| filter.set_value("", window, cx));
-                    this.filter.focus_handle(cx).focus(window, cx);
-                }))
-        });
-        let whole = whole
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .w_full()
-            .min_h(look.control_lg)
-            .pl(px(10.))
-            .pr(px(4.))
-            .leading(1.45)
-            .weight(500.)
-            .cursor_text()
-            .on_click(move |_, window, cx| focus.focus(window, cx))
-            .child(icon("search", 14.).color(faint))
-            .child(editing(&self.filter, look.text_base, cx).py(px(6.)))
-            .children(clear);
-        let show = cx.processor(|this: &mut Self, hidden: bool, _, cx| {
-            this.show_hidden(hidden, cx);
-        });
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(12.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .capture_key_down(cx.listener(Self::filter_key))
-                    .child(glowing(&id, whole, glow, look.radius_md)),
-            )
-            .child(
-                checkbox("folders/hidden", "Show hidden", self.hidden)
-                    .small()
-                    .disabled(self.saving.is_some())
-                    .on_change(move |hidden, window, cx| show(hidden, window, cx)),
-            )
+    fn entries(&self, cx: &mut Context<Self>) -> El {
+        let has_folders = self.first(&self.lines).is_some();
+        let rows = list(
+            self.rows.clone(),
+            cx.processor(move |this, at: usize, window, cx| this.line(at, window, cx)),
+        );
+        let rows = scroll_list("folders/entries", &self.rows, rows.size_full()).size_full();
+        el("div.f-list")
+            .key("folders/list")
+            .role("listbox")
+            .says("Folders")
+            .track_focus(&self.list.clone().tab_stop(has_folders))
+            .on_key_down(cx.listener(Self::list_key))
+            .put(rows)
     }
 }
 
 impl Render for FolderDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = cx.look();
         let saving = self.saving.is_some();
-        let shown = self.environment().map(|place| place.name.clone());
-        let error = self.error.clone().map(|error| {
-            let error = div()
-                .id("folders/error")
-                .role(Role::Alert)
-                .aria_label(error.clone())
-                .flex_none()
-                .px(px(12.))
-                .py(px(9.))
-                .rounded(look.radius_md)
-                .border_1()
-                .border_color(look.danger_border)
-                .bg(look.danger_soft)
-                .text_color(look.danger)
-                .text_size(look.text_sm)
-                .leading(look.leading_normal)
-                .child(error);
-            measured("folders/error", error)
-        });
         let status = self.listing.as_ref().map(|listing| {
             let holds = paths::described(&listing.entries);
             match listing.truncated {
-                true => format!("{holds} · first 1,000 shown"),
+                true => format!("{holds}, the first 1,000 shown"),
                 false => holds,
             }
         });
-        let main = div()
-            .id("folders/main")
-            .role(Role::Region)
-            .aria_label(format!(
-                "Folders in {}",
-                shown.unwrap_or("the selected environment".into())
-            ))
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w(px(0.))
-            .min_h(px(0.))
-            .gap(px(8.))
-            .child(self.location_bar(&look, cx))
-            .child(self.filter_bar(&look, window, cx))
-            .children(error)
-            .child(self.entries(&look, window, cx))
-            .child(
-                spoken("folders/status", status.clone().unwrap_or_default())
-                    .flex_none()
-                    .min_h(px(16.))
-                    .text_size(look.text_xs)
-                    .leading(look.leading_normal)
-                    .text_color(look.text_muted)
-                    .children(status),
-            );
-        let body = div()
-            .flex()
-            .flex_1()
-            .min_h(px(0.))
-            .gap(px(14.))
-            .child(self.quick_access(&look, cx))
-            .child(main);
-        let actions = dialog_actions(cx)
-            .flex_none()
-            .items_center()
-            .mt(px(2.))
-            .child(
-                Button::new("folders/cancel", "Cancel")
-                    .disabled(saving)
-                    .on_click(|_, _, cx| close(cx)),
-            )
-            .child(
-                Button::new(
-                    "folders/use",
-                    if saving {
-                        "Selecting…"
-                    } else {
-                        "Use this folder"
-                    },
-                )
-                .kind(Kind::Primary)
-                .disabled(self.usable().is_none())
-                .on_click(cx.listener(Self::accept)),
-            );
-        dialog(NAME, "Choose a folder")
-            .width(Width::Wide)
+        let error = self.error.clone();
+        let error = error.map(|error| el("p.error").key("folders/error").role("alert").child(error));
+        let find = field(&self.filter, "Filter, or paste a path").key("folders/filter");
+        let own = cx.weak_entity();
+        let uses = go("Use this folder")
+            .key("folders/use")
+            .disabled(self.usable().is_none())
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |own, cx| own.accept(cx));
+            });
+        let body: Vec<El> = [self.scope(cx), self.way(window, cx)]
+            .into_iter()
+            .chain([find.capture_key_down(cx.listener(Self::filter_key))])
+            .chain(error)
+            .chain([self.entries(cx)])
+            .collect();
+        let whole = dialog(NAME, "Choose a folder")
             .busy(saving)
             .first(&self.filter.focus_handle(cx))
             .on_close(|_, cx| close(cx))
-            .child(
-                div()
-                    .id("folders/content")
-                    .on_key_down(cx.listener(Self::key))
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .gap(px(12.))
-                    .child(self.scope(&look, cx))
-                    .child(body)
-                    .child(actions),
-            )
+            .children(body)
+            .foot(el("small").key("folders/status").children(status))
+            .foot(el("span.gap"))
+            .foot(cancel("Cancel", |_, cx| close(cx)).disabled(saving))
+            .foot(uses)
+            .draw(window, cx);
+        whole.on_key_down(cx.listener(Self::key))
     }
 }

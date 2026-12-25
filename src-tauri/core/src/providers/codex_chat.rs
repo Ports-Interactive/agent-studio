@@ -86,6 +86,7 @@ const HELD_BACK: &[&str] = &[
     "chat_read",
     "chat_stop",
     "chat_accounts",
+    crate::time_report::tool::NAME,
     // Loaded in a chat that begins in Persistent mode, whose agent calls it before every rest.
     UP_NEXT,
 ];
@@ -106,7 +107,7 @@ const HELD_BACK_WORKFLOW: &[&str] = &[
 const HELD_BACK_UNLESS_ASSISTANT: &[&str] = &["workflow_read", "workflow_save"];
 /// The namespace of the tools held back, as Claude Code names Agent Studio's MCP server.
 pub const NAMESPACE: &str = "agent_studio";
-const NAMESPACE_DESCRIPTION: &str = "Agent Studio's tools for showing the user a page as an artifact, comparing images and 3D models side by side, saving and opening screens, calling the MCP servers of this computer's other places, reserving this computer for performance measurements and coordinating with the other chats on it, starting chats with other agents, models and accounts, building and running workflows, and telling the user what comes next while you sleep in Persistent mode.";
+const NAMESPACE_DESCRIPTION: &str = "Agent Studio's tools for showing the user a page as an artifact, comparing images and 3D models side by side, saving and opening screens, calling the MCP servers of this computer's other places, reserving this computer for performance measurements and coordinating with the other chats on it, starting chats with other agents, models and accounts, building and running workflows, reading where the time of a chat went, and telling the user what comes next while you sleep in Persistent mode.";
 
 /// The namespace of Agent Studio's waits, which a Codex that takes the flag offers outside code
 /// mode (`codex_gate::direct_waits_flag`): its model calls them as tools of their own, and its
@@ -1706,7 +1707,7 @@ mod tests {
             "{held}"
         );
         assert!(held.contains(
-            "dynamic_start, chat_start, chat_read, chat_stop and chat_accounts wait in your tool search, under agent_studio"
+            "dynamic_start, time_report, chat_start, chat_read, chat_stop and chat_accounts wait in your tool search, under agent_studio"
         ));
         assert!(held.contains("workflow_read, workflow_save, "));
         assert!(held.contains("read the description of the one you need"));

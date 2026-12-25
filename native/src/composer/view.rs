@@ -1,8 +1,9 @@
 //! The composer as the window holds it: the text being written with what goes with it, kept as the
 //! draft of its chat (drafts/), and everything that moves with the chat it is in. How it is drawn
-//! is in area.rs, above.rs and row.rs, what changes the text in writing.rs, and what sending does in
-//! sending.rs.
+//! is in area.rs, above.rs, row.rs, engine/, offers.rs and limits.rs, what changes the text in
+//! writing.rs, and what sending does in sending.rs.
 use super::{
+    asked::{Answering, Asks},
     assist::Assist,
     balance::{self, Balance},
     drafts::{
@@ -14,13 +15,18 @@ use super::{
     standing::{self, Standing},
     steer::Steers,
 };
-use crate::model::{
-    self, Chat, ChatSettings, Goal, HasModel, Place, Start, accounts::ModelInfo,
-    next::ScratchesChanged, settings::list_of,
+use crate::{
+    kit,
+    model::{
+        self, Chat, ChatSettings, Goal, HasModel, Place, Start, accounts::ModelInfo,
+        next::ScratchesChanged,
+        settings::{QueuedMessage, list_of},
+    },
+    usage::{self, Share},
 };
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Global, SharedString,
-    Subscription, Task, WeakEntity, Window,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, Pixels, ScrollHandle,
+    SharedString, Subscription, Task, WeakEntity, Window,
     base::input::{InputEvent, TextareaState},
 };
 use std::{cell::Cell, collections::HashSet, rc::Rc, time::Duration};
@@ -36,11 +42,10 @@ pub(super) struct Stops {
     pub(super) answers: bool,
 }
 
-/// The pickers a command opens.
+/// Where the button of who answers lies, whose menu a command opens.
 #[derive(Clone, Default)]
 pub(super) struct Opens {
-    pub model: Rc<Cell<bool>>,
-    pub reasoning: Rc<Cell<bool>>,
+    pub engine: Rc<Cell<Bounds<Pixels>>>,
 }
 
 pub struct Composer {
@@ -60,6 +65,8 @@ pub struct Composer {
     chat: Option<Entity<Chat>>,
     follows_chat: Option<Subscription>,
     pub(super) goal: Option<Goal>,
+    /// How much of its context the chat uses.
+    pub(super) context: Option<Share>,
     pub(super) models: Vec<ModelInfo>,
     pub(super) steers: Steers,
     balance: Balance,
@@ -78,18 +85,23 @@ pub struct Composer {
     pub(super) taking: HashSet<SharedString>,
     pub(super) stops: Stops,
     pub(super) opens: Opens,
-    /// The Reasoning slider is open, over the box, and has the keyboard.
-    pub(super) slides: bool,
-    /// Holds the keyboard while any part of its box does.
-    pub(super) uses: FocusHandle,
+    /// Where its text lies.
+    pub(super) lies: Rc<Cell<Bounds<Pixels>>>,
+    /// How far on what completes the text is scrolled.
+    pub(super) offered: ScrollHandle,
+    /// A queued message that comes back with the next frame.
+    pub(super) takes_back: Option<QueuedMessage>,
+    /// The queued message that is on its way to the running reply.
+    pub(super) steering_queued: Option<SharedString>,
+    /// What its running reply waits for, and the words that go as an answer to that.
+    pub(super) asks: Option<Asks>,
+    pub(super) answering: Option<Answering>,
 }
 
 /// The composer the window shows, for what the rest of the window asks of it.
 #[derive(Default)]
 pub(super) struct Shown {
     pub composer: Option<(AnyWindowHandle, WeakEntity<Composer>)>,
-    /// The Agent picker's list is open.
-    pub picking: bool,
 }
 
 impl Global for Shown {}
@@ -204,6 +216,7 @@ impl Composer {
             chat: None,
             follows_chat: None,
             goal: None,
+            context: None,
             models: Vec::new(),
             steers: Steers::default(),
             balance: Balance::default(),
@@ -216,8 +229,12 @@ impl Composer {
             taking: HashSet::new(),
             stops: Stops::default(),
             opens: Opens::default(),
-            slides: false,
-            uses: cx.focus_handle().tab_stop(false),
+            lies: Rc::default(),
+            offered: ScrollHandle::new(),
+            takes_back: None,
+            steering_queued: None,
+            asks: None,
+            answering: None,
         };
         composer.follow(window, cx);
         composer
@@ -249,6 +266,7 @@ impl Composer {
     /// The accounts were used while the window was left, here or elsewhere: a new chat nothing is
     /// written in compares them again.
     fn comes_back(&mut self, cx: &mut Context<Self>) {
+        crate::worktrees::look_again(cx);
         if self.content.is_empty() {
             self.balance.read_again();
             self.weigh(cx);
@@ -279,14 +297,14 @@ impl Composer {
                     .update(cx, |workspace, cx| workspace.hold(chat, cx))
             });
             let observed = chat.as_ref();
-            let observed = observed.map(|chat| cx.observe(chat, |it, _, cx| it.read_goal(cx)));
+            let observed = observed.map(|chat| cx.observe(chat, |it, _, cx| it.read_chat(cx)));
             (self.follows_chat, self.chat) = (observed, chat);
-            self.read_goal(cx);
         }
         let another = self.key.as_ref() != Some(&standing.key);
         let moved = !another && self.content.scope != standing.scope;
         let scope = standing.scope.clone();
         self.standing = Some(standing);
+        self.read_chat(cx);
         if another {
             self.switch(window, cx);
         } else if moved {
@@ -299,12 +317,18 @@ impl Composer {
         cx.notify();
     }
 
-    /// Its chat says something new many times a second while a reply runs, most of it not here.
-    fn read_goal(&mut self, cx: &mut Context<Self>) {
-        let chat = self.chat.as_ref().map(|chat| chat.read(cx));
+    /// Its chat says something new many times a second while a reply runs, and the box is drawn again
+    /// only for what of it shows here.
+    fn read_chat(&mut self, cx: &mut Context<Self>) {
+        let chat = self.chat.clone();
+        self.read_asked(chat.as_ref(), cx);
+        let chat = chat.as_ref().map(|chat| chat.read(cx));
         let goal = chat.and_then(|chat| standing::goal(chat)).cloned();
-        if goal != self.goal {
-            self.goal = goal;
+        let of = self.standing.as_ref();
+        let of = of.and_then(|own| Some((own.chat.clone()?, own.settings.clone())));
+        let context = of.and_then(|(chat, settings)| usage::context_of(&chat, &settings, cx));
+        if (&goal, &context) != (&self.goal, &self.context) {
+            (self.goal, self.context) = (goal, context);
             cx.notify();
         }
     }
@@ -439,8 +463,10 @@ impl Composer {
 
     /// The new chat's account follows the accounts' limits, where Settings has it so.
     pub(super) fn weigh(&mut self, cx: &mut Context<Self>) {
+        // The accounts stay as they are under the pointer, whatever their usage does.
+        let menu = kit::open_menu(cx);
         let draft = balance::Draft {
-            picking: shown(cx).picking,
+            picking: menu.is_some_and(|menu| menu.read(cx).kind() == super::engine::MENU),
             filled: !self.content.is_empty(),
             mentions: !self.content.mentions.is_empty() || !self.content.stale.is_empty(),
         };

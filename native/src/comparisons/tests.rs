@@ -4,12 +4,11 @@ use super::*;
 use crate::{
     chat::ChatPage,
     model::{ChatSettings, Model, Start, Status, staged::Staged},
-    testing::{click, keys, place, reads, settle, stage},
-    worktrees,
+    testing::{click, keys, place, settle, stage},
 };
 use gpui_kit::{
-    Bounds, Entity, Modifiers, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
-    point,
+    Bounds, Entity, IntoElement as _, Modifiers, ParentElement as _, Pixels, ScrollDelta,
+    ScrollEvent, Styled as _, TestAppContext, VisualTestContext, div, point, px,
 };
 use serde_json::{Value, json};
 use std::{cell::RefCell, rc::Rc};
@@ -47,7 +46,8 @@ fn open<'a>(folder: &str, chats: Vec<Value>, cx: &'a mut TestAppContext) -> Open
         "conversations": chats,
         "accounts": {
             "statuses": { "c1": status, "c2": { "installed": true, "auth": "login" } },
-            "models": { "c1": [{ "id": "opus", "name": "Opus 5.6" }] },
+            "models": { "c1": [{ "id": "opus", "name": "Opus 5.6", "fastMode": true,
+                "reasoningLevels": ["low", "high"] }] },
         },
     });
     let staged = cx.update(|cx| {
@@ -83,23 +83,10 @@ fn open<'a>(folder: &str, chats: Vec<Value>, cx: &'a mut TestAppContext) -> Open
         let page = page.get_or_insert_with(|| cx.new(|cx| ChatPage::new(window, cx)));
         let over = cx.model().nav.read(cx).over();
         let over: Vec<AnyView> = over.map(|(_, view)| view.clone()).collect();
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .children(chips(window, cx))
-            .children(notice(window, cx))
-            .children(worktrees::tool(window, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .child(page.clone()),
-            )
-            .children(over)
-            .into_any_element()
+        let whole = crate::kit::page(cx).put(
+            div().flex().flex_col().size_full().child(page.clone()),
+        );
+        over.into_iter().fold(whole, |whole, over| whole.put(over)).into_any_element()
     });
     Opened { staged, cx }
 }
@@ -173,10 +160,14 @@ fn text(value: &Value) -> SharedString {
 #[gpui_kit::test]
 fn the_same_task_runs_twice_side_by_side_in_worktrees_of_their_own(cx: &mut TestAppContext) {
     let mut app = open(STUDIO, vec![], cx);
-    assert!(app.shows("branch"));
-    // It starts with the model and reasoning chosen, once; Add runs them once more.
+    assert!(app.shows("start/branch"));
+    // It starts with who answers and another beside that, here the same: there is one model alone.
     app.does(toggle);
-    assert!(app.shows("compare-runs") && !app.shows("branch"));
+    assert!(app.shows("compare-runs") && !app.shows("start/branch"));
+    app.does(|cx| {
+        let first = Comparing::draft(cx).unwrap().choices[0].id.clone();
+        Comparing::remove(&first, cx);
+    });
     assert_eq!(app.sends("Fix the parser"), Some(false));
     assert_eq!(app.trouble().as_deref(), Some("Add another run."));
     app.click("compare-add");
@@ -264,7 +255,7 @@ fn the_same_task_runs_twice_side_by_side_in_worktrees_of_their_own(cx: &mut Test
     });
     app.click("apply");
     app.click("confirm");
-    assert!(!app.shows("comparison"));
+    assert!(!app.shows("comparison-dialog"));
     let id = made[0]["comparisonId"].clone();
     let applied = |apply: bool| json!({ "comparisonId": id, "run": 1, "apply": apply });
     let asked = app.staged.asked("comparison_changes");
@@ -288,14 +279,14 @@ fn the_same_task_runs_twice_side_by_side_in_worktrees_of_their_own(cx: &mut Test
     app.cx.update(|_, cx| {
         assert_eq!(on_screen_with(&first, cx), runs[..1]);
     });
-    app.click("of-comparison/open");
+    app.click("of-comparison");
     assert!(!app.shows("of-comparison") && app.shows("run-0-header"));
     app.click("run-1/open");
     assert_eq!(app.shown(), Place::Chat(second.clone()));
     assert!(app.shows("of-comparison") && !app.shows("run-0-header"));
 
     // Its worktrees are removed once the CLIs in them were let go of.
-    app.click("of-comparison/open");
+    app.click("of-comparison");
     app.click("remove-worktrees");
     app.click("confirm");
     assert_eq!(app.staged.asked("release_conversation").len(), 2);
@@ -314,10 +305,7 @@ fn standalone_runs_go_one_after_another_and_a_waiting_one_starts_when_asked(
     let mut app = open("", vec![], cx);
     app.does(toggle);
     app.click("compare-add");
-    app.click("compare-add");
-    // Enter leaves its checkbox alone, as in a page.
-    app.click("one-at-a-time/box");
-    keys("enter", app.cx);
+    app.click("one-at-a-time");
     let turns = app
         .cx
         .update(|_, cx| Comparing::draft(cx).unwrap().one_at_a_time);
@@ -370,16 +358,13 @@ fn a_comparison_that_cannot_start_keeps_what_was_chosen(cx: &mut TestAppContext)
     assert!(app.shows("compare-runs"));
     // An account that is not signed in cannot run one, which says so before anything is made.
     app.does(|cx| {
-        let next = cx.model().next.clone();
-        next.update(cx, |next, cx| {
-            let settings = ChatSettings {
-                connection_id: Some("c2".into()),
-                ..next.settings(cx)
-            };
-            next.change(settings, None, cx);
-        });
+        let first = Comparing::draft(cx).unwrap().choices[0].clone();
+        let settings = ChatSettings {
+            connection_id: Some("c2".into()),
+            ..first.settings
+        };
+        change_run(&first.id, settings, cx);
     });
-    app.click("compare-add");
     assert_eq!(app.sends("Fix the parser"), Some(false));
     let trouble = app.trouble().unwrap();
     assert!(
@@ -389,15 +374,41 @@ fn a_comparison_that_cannot_start_keeps_what_was_chosen(cx: &mut TestAppContext)
     assert_eq!(app.staged.asked("create_comparison_worktrees").len(), 1);
     // Turned off, the new chat is like any other again.
     app.does(toggle);
-    assert!(!app.shows("compare-runs") && app.shows("branch"));
+    assert!(!app.shows("compare-runs") && app.shows("start/branch"));
     assert_eq!(app.trouble(), None);
+}
+
+/// Each run has the menu of who answers for itself, and the next message keeps what it had.
+#[gpui_kit::test]
+fn who_answers_a_run_is_chosen_by_its_chip(cx: &mut TestAppContext) {
+    let mut app = open(STUDIO, vec![], cx);
+    app.does(toggle);
+    let settings = |app: &mut Opened| -> Vec<ChatSettings> {
+        app.cx.update(|_, cx| {
+            let draft = Comparing::draft(cx).unwrap();
+            draft.choices.iter().map(|choice| choice.settings.clone()).collect()
+        })
+    };
+    let id = app.cx.update(|_, cx| Comparing::draft(cx).unwrap().choices[1].id.clone());
+    let before = settings(&mut app);
+    app.click(&format!("run/{id}/open"));
+    app.click("level/high");
+    app.click("fast");
+    keys("escape", app.cx);
+    let after = settings(&mut app);
+    assert_eq!(after[0], before[0]);
+    assert_eq!((&*after[1].reasoning, after[1].fast_mode), ("high", Some(true)));
+    let next = app.cx.update(|_, cx| cx.model().next.read(cx).settings(cx));
+    assert_ne!(&*next.reasoning, "high");
+    // With one run left there is nothing to compare.
+    app.click(&format!("run/{id}/remove"));
+    assert_eq!(settings(&mut app).len(), 1);
 }
 
 #[gpui_kit::test]
 fn a_task_left_while_its_runs_are_prepared_starts_out_of_sight(cx: &mut TestAppContext) {
     let mut app = open(STUDIO, vec![], cx);
     app.does(toggle);
-    app.click("compare-add");
     app.staged.holds("create_comparison_worktrees");
     app.sends("Fix the parser");
     assert!(app.cx.update(|_, cx| preparing(cx)));
@@ -420,7 +431,6 @@ fn a_task_left_while_its_runs_are_prepared_starts_out_of_sight(cx: &mut TestAppC
 fn a_comparison_goes_with_its_runs_and_its_worktrees(cx: &mut TestAppContext) {
     let mut app = open(STUDIO, vec![], cx);
     app.does(toggle);
-    app.click("compare-add");
     app.sends("Fix the parser");
     for ask in app.sent() {
         app.staged.ends(ask["runId"].as_str().unwrap(), "cancelled");
@@ -491,9 +501,9 @@ fn shows(app: &mut Opened, runs: &[&str]) {
 
 #[gpui_kit::test]
 fn a_run_is_named_over_its_messages_however_far_they_are_scrolled(cx: &mut TestAppContext) {
-    let chats = ["a", "b", "c"].map(|id| old(id, 12, "complete"));
+    let chats = ["a", "b", "c", "d"].map(|id| old(id, 12, "complete"));
     let mut app = open(STUDIO, chats.into(), cx);
-    shows(&mut app, &["a", "b", "c"]);
+    shows(&mut app, &["a", "b", "c", "d"]);
     let of = |name: &str, app: &mut Opened| -> Bounds<Pixels> {
         place(name, app.cx).unwrap_or_else(|| panic!("there is no {name}"))
     };
@@ -510,28 +520,13 @@ fn a_run_is_named_over_its_messages_however_far_they_are_scrolled(cx: &mut TestA
     let (heading, column) = (of("run-0-header", &mut app), of("run-0", &mut app));
     scroll([0., -400.], &mut app);
     assert_eq!(of("run-0-header", &mut app), heading);
-    assert!(of("run-0", &mut app).top() < column.top() - px(100.));
-    // Three of them are wider than the window: their headings go sideways with them.
+    assert_eq!(of("run-0", &mut app), column);
+    // Four of them are wider than the window: their headings go sideways with them.
     scroll([-150., 0.], &mut app);
     let aside = of("run-0-header", &mut app);
     assert_eq!(aside.top(), heading.top());
     assert!(aside.left() < heading.left() - px(100.));
     assert_eq!(of("run-2-header", &mut app).top(), heading.top());
-}
-
-#[gpui_kit::test]
-fn what_a_chat_took_in_all_is_told_where_it_shows_alone(cx: &mut TestAppContext) {
-    let chats = vec![old("a", 1, "complete"), old("b", 1, "complete")];
-    let mut app = open(STUDIO, chats, cx);
-    shows(&mut app, &["a", "b"]);
-    let tells = |app: &mut Opened| {
-        let read = reads(app.cx);
-        ["Time not recorded", "Total time not recorded"]
-            .map(|says| read.iter().any(|line| line.contains(says)))
-    };
-    assert_eq!(tells(&mut app), [true, false]);
-    app.click("run-0/open");
-    assert_eq!(tells(&mut app), [true, true]);
 }
 
 #[gpui_kit::test]

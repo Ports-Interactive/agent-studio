@@ -341,9 +341,8 @@ fn for_room(now: &Snapshot, at: usize) -> Hold {
     }
     hold.reason = slot_reason(slot, &now.slots, now.builds.as_ref()).map(Into::into);
     hold.work = if memory {
-        let others = now.grants.iter();
-        let others = others.filter(|grant| grant.conversation_id != slot.conversation_id);
-        others
+        now.grants
+            .iter()
             .map(|grant| Held {
                 chat: Some(grant.conversation_id.clone()),
                 label: grant
@@ -466,9 +465,8 @@ pub fn slot_reason(slot: &Slot, slots: &[Slot], builds: Option<&Builds>) -> Opti
     let need = need.as_deref().unwrap_or("more");
     Some(match slot.why? {
         Why::Line => {
-            let before = slots
-                .iter()
-                .take_while(|other| other.conversation_id != slot.conversation_id);
+            let place = |of: &Slot| (of.id.clone(), of.conversation_id.clone());
+            let before = slots.iter().take_while(|other| place(other) != place(slot));
             let builds = before.filter(|other| other.weight == Weight::Build && !other.granted);
             let count = builds.count().max(1);
             format!(

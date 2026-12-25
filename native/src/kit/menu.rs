@@ -192,6 +192,8 @@ struct Building {
     places: Vec<FocusHandle>,
     /// Each entry's name, whether it can be used, and whether it is the chosen one.
     names: Vec<(SharedString, bool, bool)>,
+    /// What each does, and whether the menu stays open as it does.
+    acts: Vec<(Option<Act>, bool)>,
 }
 
 thread_local!(static BUILDING: RefCell<Option<Building>> = const { RefCell::new(None) });
@@ -305,11 +307,13 @@ impl From<Item> for Child {
             let building = building.as_mut()?;
             let own = (item.name.clone(), !item.off, item.on == Some(true));
             building.names.push(own);
+            building.acts.push((item.press.clone(), item.stays));
             building.places.get(building.names.len() - 1).cloned()
         });
         let own = el("button.item")
             .class_if(item.danger, "danger")
             .disabled(item.off);
+        let own = own.key(SharedString::from(format!("menu/{}", item.name)));
         let own = item.class.iter().fold(own, |own, class| own.class(class));
         let own = match item.on {
             None => own.role("menuitem"),
@@ -371,7 +375,7 @@ impl Menu {
         loop {
             BUILDING.set(Some(Building {
                 places: self.places.clone(),
-                names: Vec::new(),
+                ..Building::default()
             }));
             let holds = self.holds.clone();
             let children = holds(window, cx);
@@ -386,7 +390,7 @@ impl Menu {
 
     fn key(
         &mut self,
-        names: &[(SharedString, bool, bool)],
+        (names, acts): (&[(SharedString, bool, bool)], &[(Option<Act>, bool)]),
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -403,10 +407,26 @@ impl Menu {
         };
         let to = match key.key.as_str() {
             "escape" => {
-                close_menu(window, cx);
+                // It cannot be read while it hears the key.
+                window.defer(cx, close_menu);
                 return cx.stop_propagation();
             }
             _ if count == 0 => None,
+            // In the field to find by, Enter takes the first that was found.
+            "enter" if writes && at.is_none() => {
+                if let Some(first) = names.iter().position(|own| own.1) {
+                    let (act, stays) = acts[first].clone();
+                    window.defer(cx, move |window, cx| {
+                        if !stays {
+                            close_menu(window, cx);
+                        }
+                        if let Some(act) = act {
+                            act(window, cx);
+                        }
+                    });
+                }
+                return cx.stop_propagation();
+            }
             "down" => around(at.map_or(0, |at| at + 1), false).find(|at| names[*at].1),
             "up" => around(at.map_or(count - 1, |at| at + count - 1), true).find(|at| names[*at].1),
             "home" if !writes => around(0, false).find(|at| names[*at].1),
@@ -440,7 +460,7 @@ impl Render for Menu {
             let first = first.map_or(&self.focus, |at| &self.places[at]);
             self.now.first.as_ref().unwrap_or(first).focus(window, cx);
         }
-        let names = Rc::new(built.names);
+        let (names, acts) = (Rc::new(built.names), Rc::new(built.acts));
         let lies = self.lies.clone();
         let anchored = self.now.anchor.is_some();
         let (at, ends, above) = (self.now.at, self.now.ends, self.now.above);
@@ -470,7 +490,7 @@ impl Render for Menu {
             .track_focus(&self.focus)
             .occlude()
             .on_key_down(cx.listener(move |menu, event: &KeyDownEvent, window, cx| {
-                menu.key(&names, event, window, cx);
+                menu.key((&names, &acts), event, window, cx);
             }))
             .lies(move |bounds, _, _| lies.set(bounds))
             .still(outside)
@@ -479,7 +499,7 @@ impl Render for Menu {
             Some(wide) => own.style(format!("width:{}px", wide.as_f32())),
             None => own,
         };
-        let own = super::scrolled("menu-scroll", own, window, cx);
+        let own = super::scrolled("menu-scroll", own, window, cx).track_focus(&self.focus);
         el("div")
             .key("menu-place")
             .style("position:absolute;inset:0")

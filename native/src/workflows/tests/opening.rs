@@ -109,14 +109,14 @@ fn a_new_workflows_chat_changes_its_kind_and_starts_ready_made_ones(cx: &mut Tes
             .update(|_, cx| super::super::title_around(None, cx))
     };
     assert_eq!(title(&mut shown).unwrap(), "New workflow");
-    shown.click("welcome/dynamic");
+    shown.click("tab/Dynamic");
     assert_eq!(title(&mut shown).unwrap(), "New dynamic workflow");
     // The next one starts as the kind chosen last.
     let starts = shown
         .cx
         .update(|_, cx| super::super::preferences::starts_dynamic(cx));
     assert!(starts);
-    shown.click("welcome/static");
+    shown.click("tab/Static");
     shown.click("welcome/Review requests");
     // It is saved, and its graph shows in place of the new one's.
     let listed = shown.store.list(0).unwrap();
@@ -127,5 +127,5 @@ fn a_new_workflows_chat_changes_its_kind_and_starts_ready_made_ones(cx: &mut Tes
         .unwrap()
         .to_owned();
     assert!(!shown.ids.values().any(|known| *known == made));
-    assert!(shown.has("Workflow steps") && !shown.has("welcome/static"));
+    assert!(shown.has("Workflow steps") && !shown.has("welcome/kind"));
 }

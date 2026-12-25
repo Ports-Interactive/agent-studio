@@ -47,6 +47,7 @@ fn name(message: &Message, entry: &Entry) -> String {
         Entry::Compaction(at) => format!("compaction {}", message.compactions[*at].id),
         Entry::Comment(at) | Entry::Note(at) | Entry::Reasoning(at) => id(at),
         Entry::Said(_) => unreachable!("only a sub-agent's conversation has one"),
+        Entry::Shown(stand) => format!("shown {stand}"),
     }
 }
 
@@ -409,6 +410,7 @@ fn a_timeline_kept_up_is_the_one_worked_out_anew() {
             .wrapping_add(1_442_695);
         (state >> 33) % below
     };
+    let (mut stood, mut placed) = (0, 0);
     for trial in 0..60 {
         let mut reply = message(json!([]), json!({ "status": "running" }));
         let mut places = Places::default();
@@ -416,9 +418,20 @@ fn a_timeline_kept_up_is_the_one_worked_out_anew() {
         let mut anew = 0;
         for step in 0..120_u64 {
             let number = pick(step + 1);
-            let event = match pick(12) {
+            let event = match pick(15) {
                 0 => json!({ "kind": "progress", "id": format!("p{number}"),
                     "revision": step, "text": format!("Comment {}", pick(4)) }),
+                12 => json!({ "kind": "progress", "id": format!("p{number}"), "revision": step,
+                    "text": format!("Look:\n\n<!-- files:g{} -->\n\nThere.", pick(4)) }),
+                13 => tool(
+                    format!("claude:s{}", pick(8)),
+                    step,
+                    json!({ "name": "mcp__agent_studio__compare_files", "status": "complete" }),
+                ),
+                14 => json!({ "kind": "sentfiles", "sentFiles": { "id": format!("g{}", pick(4)),
+                    "revision": step + 1, "runId": "run", "toolId": format!("s{}", pick(8)),
+                    "files": [{ "index": 0, "name": "a.png", "mediaType": "image/png",
+                        "bytes": 1 }] } }),
                 1 => json!({ "kind": "reasoning", "id": format!("r{number}"),
                     "revision": step, "text": format!("Thought {step}") }),
                 2 => json!({ "kind": "activity", "text": (["Using Bash", "Restarted",
@@ -456,6 +469,9 @@ fn a_timeline_kept_up_is_the_one_worked_out_anew() {
                 parts(&reply, &fresh),
                 "trial {trial}, step {step}: {event}"
             );
+            assert_eq!(kept.places, fresh.places, "trial {trial}, step {step}");
+            stood += fresh.places.stands.len();
+            placed += fresh.places.comments.len();
             let shown = |timeline: &Timeline| -> Vec<Vec<usize>> {
                 let groups = timeline.parts.iter().flat_map(|part| &part.groups);
                 groups
@@ -471,6 +487,10 @@ fn a_timeline_kept_up_is_the_one_worked_out_anew() {
         }
         assert!(anew < 90, "most of what comes only adds to it: {anew}");
     }
+    assert!(
+        stood > 1000 && placed > 1000,
+        "files stood in the work: {stood}, {placed}"
+    );
 }
 
 #[test]

@@ -52,7 +52,7 @@ fn an_attached_image_goes_with_the_message(cx: &mut TestAppContext) {
     assert_eq!(names(&mut stand), ["one.png", "two.png"]);
     assert!(stand.shows("attached"));
     // An image alone is something to send, and a draft its new chat is known by.
-    assert_eq!(stand.button(), ("Send message", true));
+    assert_eq!(stand.button(), ("Send", true));
     assert_eq!(stand.scratches(), ["Image conversation"]);
     stand.click("send");
     let sent = &stand.sent()[0]["message"]["images"];
@@ -175,9 +175,9 @@ fn dropped_files_are_attached_and_the_field_has_the_keyboard(cx: &mut TestAppCon
     let mut stand = open(workspace(vec![]), Place::NewChat, cx);
     let dropped = paths[..2].to_vec();
     stand.composer.update_in(stand.cx, |composer, window, cx| {
-        assert_eq!(composer.takes_files(cx), "Drop images to attach");
+        assert_eq!(composer.takes_files(cx), "Drop images here");
         composer.drop_files(dropped, window, cx);
-        assert_eq!(composer.takes_files(cx), "Reading images…");
+        assert_eq!(composer.takes_files(cx), "Reads the images…");
     });
     settle(stand.cx);
     assert_eq!(names(&mut stand), ["one.png", "two.png"]);
@@ -197,4 +197,33 @@ fn files_are_chosen_from_a_dialog(cx: &mut TestAppContext) {
         .simulate_path_prompt_response(move |_| Some(chosen));
     settle(stand.cx);
     assert_eq!(names(&mut stand), ["one.png"]);
+}
+
+/// The pictures of the user's chats can be sent again, and the files of this computer are a press away.
+#[gpui_kit::test]
+fn pictures_of_other_chats_are_attached_again(cx: &mut TestAppContext) {
+    let picture = |name: &str| {
+        json!({ "id": name, "name": name, "mediaType": "image/png", "hash": hash(name.as_bytes()),
+            "bytes": 4 })
+    };
+    let mut sent = chat(ONE, "Pictures", codex(), json!({}));
+    sent["messages"][0]["images"] = json!([picture("bay.png"), picture("pier.png")]);
+    let mut stand = open_with(workspace(vec![sent]), Place::NewChat, keeps, cx);
+    stand.click("attach");
+    let tiles = crate::testing::places("images/", stand.cx).into_iter();
+    let tiles: Vec<String> = tiles.map(|(name, _)| name).collect();
+    // Beside the pictures are the files and the button that adds what was chosen.
+    let tiles = tiles.iter().filter(|name| !["images/files", "images/add", "images/close"].contains(&name.as_str()));
+    let tiles: Vec<&String> = tiles.collect();
+    assert_eq!(tiles.len(), 2, "{tiles:?}");
+    for tile in tiles {
+        stand.click(tile);
+    }
+    stand.click("images/add");
+    assert!(!stand.shows("images/add"));
+    let mut own = names(&mut stand);
+    own.sort();
+    assert_eq!(own, ["bay.png", "pier.png"]);
+    stand.types("These two");
+    assert_eq!(stand.text(), "These two");
 }

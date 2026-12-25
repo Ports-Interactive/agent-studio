@@ -152,6 +152,9 @@ pub enum Why {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Slot {
+    /// Its place in line, of which each agent of a chat has its own.
+    #[serde(default)]
+    pub id: SharedString,
     pub conversation_id: SharedString,
     pub label: SharedString,
     #[serde(default)]

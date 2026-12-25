@@ -7,10 +7,12 @@
 //! the conversation's own agent. `pc_wait` waits as long as the computer stays reserved, so every
 //! answer goes back through `Session::rx`, which the reply's loop writes to the CLI, and never
 //! holds up the loop meanwhile.
-use super::Broker;
+use super::{Asker, Broker, Refusal, Start};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -26,10 +28,21 @@ pub const NAMES: [&str; 7] = [STATUS, RESERVE, WAIT, RELEASE, LAND, STOP, MESSAG
 const GATE: &str = "studio-pc-gate";
 /// The hook callback that hands a chat the messages other chats sent it.
 const MESSAGES: &str = "studio-pc-messages";
-/// How long the CLI waits for the gate, which a running reply answers at once. Claude Code refuses
+/// The hook callback that says a sub-agent ended, whose build then waits for a slot no more.
+const AGENT_ENDED: &str = "studio-pc-agent-ended";
+/// The name Claude's agents call `pc_wait` by.
+const CLAUDE_WAIT: &str = "mcp__agent_studio__pc_wait";
+/// How long the gate holds a build, a game or a test run that only waits for a build slot or for
+/// room, before it refuses it (requested 2026-12-24: "I'm slightly concerned may "unfocus" the
+/// model"). Of a month's waits 81% ended sooner, and each had cost its agent a refusal to read, a
+/// `pc_wait` to call and the command to run again. A held call says nothing: it starts later. A
+/// longer wait is told, so that its agent works on something else meanwhile.
+const HOLD: Duration = Duration::from_secs(120);
+/// How long the CLI waits for the gate, which a running reply answers at once unless it holds the
+/// call (`HOLD`). Claude Code refuses
 /// the call once this passes, so a process parked between replies answers a turn of its own with
 /// no opinion from its output reader (`pool::Lent`), and the turn's commands go ahead.
-const GATE_TIMEOUT_SECONDS: u64 = 30;
+const GATE_TIMEOUT_SECONDS: u64 = 180;
 /// How long the CLI waits for messages after a call, which a running reply also answers at once.
 const MESSAGES_TIMEOUT_SECONDS: u64 = 10;
 
@@ -45,7 +58,7 @@ pub fn guidance_added() -> String {
 }
 
 const STATUS_DESCRIPTION: &str = "Show whether this computer is reserved for a performance measurement and by which chat, what other chats run on it now (commands and background work, and whether each finishes by itself), the programs chats left running outside their CLIs (editors, games, servers) with their program numbers, and the computer's busiest and largest programs with whose they are: a chat's, Agent Studio's, the system's, or the user's own (\"yours\"). Chats are named by title and id. Call it before pc_reserve.";
-const RESERVE_DESCRIPTION: &str = "Reserve this computer for a performance measurement (a benchmark, profiling or a timing run) so that no other chat's work disturbs it. Chats otherwise work side by side: reserve only to measure performance, never for an ordinary build, test or game run. Reserve late: build, cook, stage and prepare everything first, and call pc_status: if programs the user started (\"yours\") use much CPU or memory, ask the user with studio_ask_user whether to close them or measure anyway, before reserving, so that no chat waits on the answer. Reserve once for a whole series of measured runs (five on/off pairs are one reservation), so the wait for other chats' work is paid once. With scope: \"gpu\", reserve GPU work alone, for a measurement that reads only the GPU, such as frame times or a GPU capture: then only other chats' games, editors, browser tests and MCP tool calls of programs here keep your window closed or wait, and their builds and headless tests run on beside it. Your window opens at the first moment no other chat runs heavy work; until then other chats work on, and only after a few minutes without such a moment do their new commands and MCP tool calls wait, except light commands such as git status, while what they already run finishes first. Programs chats left running, such as an editor or a game, keep running: stop those of chats that are not replying with pc_stop, and ask a replying chat that still works with one to hand it over with chat_message and hand_over: true, which your window then waits for. Then call pc_wait, which returns once the window opens, or after 10 minutes of holding the others' new work with the window still closed, saying what it waits for, so you wait again or release; run the series at once (warm up, run several times), call pc_release right after the last run, and read logs, analyze and write up afterwards, since other chats wait until you release. Reservations take turns, and one ends by itself when this reply ends.\nWith name or landing, reserve a thing instead of the computer, one chat at a time, across your calls: name holds anything else, such as a shared folder or an editor that holds a project's assets, and landing: true holds the landing turn of the repository this chat's folder belongs to, every checkout and worktree of it alike. Take the landing turn once the full pipeline passed on your branch merged with a freshly fetched main branch, not before it: under the turn, fetch again and push at once if the main branch has not moved, or merge what came and run again the checks it could affect, then push; release it with pc_release and landing: true right after the push, so chats land one at a time and none waits through another's whole pipeline. When another chat holds it, call pc_wait: it returns once your turn comes. A turn holds nothing else: other chats' commands still run. While you hold it, Git's landing steps (add, commit, fetch, merge, pull and push) run even when another chat measures this computer. It outlives this reply by a few minutes, for this chat's next reply to take on (a message the user sends ends a reply), and when work this chat runs under it, such as a build or a test run, uses no CPU for 10 minutes you hear it may have stalled, and after 20 the turn goes to the next chat in line, if one waits.";
+const RESERVE_DESCRIPTION: &str = "Reserve this computer for a performance measurement (a benchmark, profiling or a timing run) so that no other chat's work disturbs it. Chats otherwise work side by side: reserve only to measure performance, never for an ordinary build, test or game run. Reserve late: build, cook, stage and prepare everything first, and call pc_status: if programs the user started (\"yours\") use much CPU or memory, ask the user with studio_ask_user whether to close them or measure anyway, before reserving, so that no chat waits on the answer. Reserve once for a whole series of measured runs (five on/off pairs are one reservation), so the wait for other chats' work is paid once. Frame times need the whole computer: the processor feeds the GPU, so a build beside a game delays its frames. With scope: \"gpu\", reserve GPU work alone, for a measurement that reads only the GPU's own clock, such as what a pass costs or a GPU capture: then only other chats' games, editors, browser tests and MCP tool calls of programs here keep your window closed or wait, and their builds and headless tests run on beside it. Your window opens at the first moment no other chat runs heavy work; until then other chats work on, and only after a few minutes without such a moment do their new builds, tests, games, long commands and MCP tool calls wait, and every new command but light ones such as git status once what they already ran has finished. Programs chats left running, such as an editor or a game, keep running: stop those of chats that are not replying with pc_stop, and ask a replying chat that still works with one to hand it over with chat_message and hand_over: true, which your window then waits for. Then call pc_wait, which returns once the window opens, or after 10 minutes of holding the others' new work with the window still closed, saying what it waits for, so you wait again or release; run the series at once (warm up, run several times), call pc_release right after the last run, and read logs, analyze and write up afterwards, since other chats wait until you release. Reservations take turns, and one ends by itself when this reply ends.\nWith name or landing, reserve a thing instead of the computer, one chat at a time, across your calls: name holds anything else, such as a shared folder or an editor that holds a project's assets, and landing: true holds the landing turn of the repository this chat's folder belongs to, every checkout and worktree of it alike. Take the landing turn once the full pipeline passed on your branch merged with a freshly fetched main branch, not before it: under the turn, fetch again and push at once if the main branch has not moved, or merge what came and run again the checks it could affect, then push; release it with pc_release and landing: true right after the push, so chats land one at a time and none waits through another's whole pipeline. When another chat holds it, call pc_wait: it returns once your turn comes. A turn holds nothing else: other chats' commands still run. While you hold it, Git's landing steps (add, commit, fetch, merge, pull and push) run even when another chat measures this computer. It outlives this reply by a few minutes, for this chat's next reply to take on (a message the user sends ends a reply), and when work this chat runs under it, such as a build or a test run, uses no CPU for 10 minutes you hear it may have stalled, and after 20 the turn goes to the next chat in line, if one waits.";
 const WAIT_DESCRIPTION: &str = "Wait for this computer, as long as it takes. When this chat holds a reservation, it returns once its window opens: no other chat runs busy work then, at most idle work, such as a watcher between its checks. While your reservation holds other chats' new work and its window has not opened, it also returns every 10 minutes with what the window still waits for: call pc_wait again to keep waiting, or pc_release if the measurement can wait, and the other chats go on. When a build of yours was refused because the builds running leave no room for it, it returns once a build slot is free for it, when this chat asked for a named reservation or a landing turn another chat holds, once its turn comes, and when this chat's branch is on a merge train (pc_land), once it landed or came back with the reason. Otherwise it returns once no other chat holds the computer: call it when a command or MCP tool call of yours was refused because another chat reserved the computer, then run it again. A message from another chat ends the wait early: read it, then call pc_wait again if you still must wait.";
 /// What Codex reads of `pc_wait` besides, in a thread whose `pc_wait` its code mode calls from a
 /// cell, which yields while the agent goes on working, and that ends the wait (`CodexWait`). A
@@ -81,7 +94,7 @@ pub fn tools() -> Vec<Value> {
             json!({
                 "purpose":{"type":"string","minLength":1,"description":"What you will measure, or do with what you reserve, in a few words, such as \"Benchmark of chunk meshing, Development build\" or \"Final pipeline and push\"."},
                 "minutes":{"type":"number","exclusiveMinimum":0,"description":"About how many minutes the measurement takes once its window opens."},
-                "scope":{"type":"string","enum":["computer","gpu"],"description":"What the measurement reserves: the whole computer (the default), or GPU work alone, beside which other chats' builds and headless tests run on."},
+                "scope":{"type":"string","enum":["computer","gpu"],"description":"What the measurement reserves: the whole computer (the default, and for frame times), or GPU work alone, for the GPU's own times, beside which other chats' builds and headless tests run on."},
                 "name":{"type":"string","minLength":1,"description":"Reserve this thing instead of the computer, such as a shared folder's path or \"Unreal editor of bluevox\"."},
                 "landing":{"type":"boolean","description":"Reserve the landing turn of this chat's repository instead of the computer."}
             }),
@@ -243,12 +256,118 @@ pub const GATED: &str = "^(Bash|PowerShell|Monitor|mcp__.+)$";
 pub fn hooks() -> Value {
     json!({
         "PreToolUse":[{"matcher":GATED,"hookCallbackIds":[GATE],"timeout":GATE_TIMEOUT_SECONDS}],
-        "PostToolUse":[{"hookCallbackIds":[MESSAGES],"timeout":MESSAGES_TIMEOUT_SECONDS}]
+        "PostToolUse":[{"hookCallbackIds":[MESSAGES],"timeout":MESSAGES_TIMEOUT_SECONDS}],
+        "SubagentStop":[{"hookCallbackIds":[AGENT_ENDED],"timeout":MESSAGES_TIMEOUT_SECONDS}]
     })
 }
 
 /// What a reply waits for in `pc_wait`, as `Broker::wait` tells it, for its time ledger.
 pub type Held = Arc<dyn Fn(Option<&'static str>) + Send + Sync>;
+
+/// The time Claude Code gives a command whose agent asks for none, in milliseconds.
+const UNASKED_MS: u64 = 120_000;
+
+/// Whether the agent that calls `tool` with `input` expects it to end soon (`Start::brief`): it waits
+/// for the call, and gave it no more than the time a command gets unasked. A Monitor watches on.
+fn brief(tool: &str, input: &Value) -> bool {
+    matches!(tool, "Bash" | "PowerShell")
+        && input["run_in_background"] != true
+        && input["timeout"].as_u64().is_none_or(|ms| ms <= UNASKED_MS)
+}
+
+/// A shell call the gate is asked about, which it may hold for longer than the hook that asks lasts.
+pub(super) struct Shell {
+    pub chat: String,
+    pub agent: Option<String>,
+    pub command: String,
+    pub folders: Vec<PathBuf>,
+    pub call: Option<String>,
+    /// The name its agent calls `pc_wait` by.
+    pub wait: &'static str,
+    pub brief: bool,
+}
+impl Shell {
+    fn asker(&self) -> Asker<'_> {
+        Asker {
+            chat: &self.chat,
+            agent: self.agent.as_deref(),
+        }
+    }
+    /// Asks the gate: why the call must wait, or None once it may start.
+    pub fn ask(&self, broker: &Broker) -> Option<Refusal> {
+        let folders: Vec<_> = self.folders.iter().map(PathBuf::as_path).collect();
+        broker.start(&Start {
+            asker: self.asker(),
+            command: &self.command,
+            folders: &folders,
+            call: self.call.as_deref(),
+            wait: self.wait,
+            brief: self.brief,
+        })
+    }
+    /// Holds the call the gate would turn back with `refusal` until a slot or room is kept for its
+    /// place in line, for as long as `most`, then asks again: None once it may start. Its reply's
+    /// time report counts it as on hold.
+    pub async fn held(&self, broker: &Broker, refusal: Refusal, most: Duration) -> Option<Refusal> {
+        let _on_hold = OnHold::new(broker, self.asker());
+        // A place that went with its chat's reply is asked for no more.
+        match refusal.place {
+            Some(place) if broker.room(place, most).await => self.ask(broker),
+            _ => Some(refusal),
+        }
+    }
+}
+/// The time a chat's own agent has a call held, for its reply's time report, until dropped.
+struct OnHold<'a> {
+    broker: &'a Broker,
+    asker: Asker<'a>,
+}
+impl<'a> OnHold<'a> {
+    fn new(broker: &'a Broker, asker: Asker<'a>) -> Self {
+        broker.on_hold(asker, Some("slot"));
+        Self { broker, asker }
+    }
+}
+impl Drop for OnHold<'_> {
+    fn drop(&mut self) {
+        self.broker.on_hold(self.asker, None);
+    }
+}
+
+/// A call of Claude's the gate holds: the hook it answers, why it would refuse the call, and how it
+/// ends before there is room: true to keep its place in line, false, or dropped, to give it up.
+struct Holding {
+    request: Value,
+    reason: String,
+    end: oneshot::Sender<bool>,
+}
+type Holdings = Arc<std::sync::Mutex<HashMap<String, Holding>>>;
+/// Claude's calls of these tools not answered yet, by their number, each with its answer when its
+/// reply ends first (`Session::let_go`); and how many there were.
+type Calls = Arc<std::sync::Mutex<(HashMap<u64, Value>, u64)>>;
+/// What an agent reads of a call its chat's reply ended before: a sub-agent's in the background, which
+/// goes on into the next.
+const REPLY_ENDED_FIRST: &str = "This call ended without its answer: this chat's reply ended while it ran. Make it again if you still need it.";
+
+/// The answer to a Claude SDK call of a tool, as `request` and the `id` of its message name it.
+fn call_answer(request: &Value, id: &Value, text: &str, error: bool) -> Value {
+    json!({"type":"control_response","response":{"subtype":"success","request_id":request,"response":{"mcp_response":{
+        "jsonrpc":"2.0","id":id,"result":{"isError":error,"content":[{"type":"text","text":text}]}
+    }}}})
+}
+
+/// The answer to one of Claude's hooks.
+fn hook_answer(request: &Value, output: Value) -> Value {
+    json!({"type":"control_response","response":{
+        "subtype":"success","request_id":request,"response":output
+    }})
+}
+/// What a hook answers to refuse its call, with why.
+fn deny(reason: &str) -> Value {
+    json!({"hookSpecificOutput":{
+        "hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":reason
+    }})
+}
 
 /// One reply's reservation tools, gate and messages.
 pub struct Session {
@@ -262,6 +381,14 @@ pub struct Session {
     /// (`named::working_checkout`).
     working: std::sync::Mutex<Option<std::path::PathBuf>>,
     held: Option<Held>,
+    /// The sub-agent that made a call of these tools, by the call: Claude Code asks the gate about it
+    /// first, naming that agent, and the call itself names none.
+    agents: std::sync::Mutex<HashMap<String, String>>,
+    /// The calls the gate holds, by the request of the hook each waits in.
+    holding: Holdings,
+    calls: Calls,
+    /// How long it holds one: `HOLD`, unless a test waits less.
+    hold: Duration,
     tx: mpsc::UnboundedSender<Value>,
     /// Answers to the reply's calls, to write to its CLI as they come.
     pub rx: mpsc::UnboundedReceiver<Value>,
@@ -275,8 +402,10 @@ pub struct Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        // A call still waiting ends with its reply, and it reads no more messages.
+        // A call still waiting ends with its reply, one the gate holds too, and it reads no more
+        // messages.
         self.cancel.cancel();
+        self.holdings().clear();
         self.broker.detach(&self.run_id);
     }
 }
@@ -292,6 +421,10 @@ impl Session {
             folder: None,
             working: std::sync::Mutex::new(None),
             held: None,
+            agents: std::sync::Mutex::default(),
+            holding: Arc::default(),
+            calls: Arc::default(),
+            hold: HOLD,
             tx,
             rx,
             cancel: CancellationToken::new(),
@@ -311,8 +444,9 @@ impl Session {
         self.folder = folder;
     }
 
-    /// Where the reply hears what it waits for in `pc_wait`.
+    /// Where the reply hears what it waits for, in `pc_wait` or at the gate.
     pub fn held(&mut self, held: Held) {
+        self.broker.hears(&self.run_id, held.clone());
         self.held = Some(held);
     }
 
@@ -337,102 +471,207 @@ impl Session {
     }
 
     /// The answer to one of Claude's hooks of these tools: the gate before a command, or the
-    /// messages after a call. None for any other line.
-    pub fn gate(&self, value: &Value) -> Option<Value> {
+    /// messages after a call. `Some(None)` when the gate holds the call, whose answer comes
+    /// through `rx`. None for any other line.
+    pub fn gate(&self, value: &Value) -> Option<Option<Value>> {
         let request = &value["request"];
         if value["type"] != "control_request" || request["subtype"] != "hook_callback" {
             return None;
         }
         let callback = request["callback_id"].as_str()?;
-        if callback != GATE && callback != MESSAGES {
+        if ![GATE, MESSAGES, AGENT_ENDED].contains(&callback) {
             return None;
         }
         let input = &request["input"];
         // A sub-agent's call names its agent: messages are for the chat's own.
-        let own = input["agent_id"].as_str().is_none_or(str::is_empty);
-        // Where the chat's own agent works now, which each hook tells: a worktree it entered.
-        if let Some(cwd) = input["cwd"]
+        let agent = input["agent_id"].as_str().filter(|id| !id.is_empty());
+        let cwd = input["cwd"]
             .as_str()
             .map(str::trim)
-            .filter(|cwd| own && !cwd.is_empty())
-        {
+            .filter(|cwd| !cwd.is_empty());
+        // Where the chat's own agent works now, which each hook tells: a worktree it entered.
+        if let Some(cwd) = cwd.filter(|_| agent.is_none()) {
             *self
                 .working
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cwd.into());
         }
-        let output = if callback == GATE {
-            let refusal = if input["hook_event_name"] == "PreToolUse" {
-                // The call's activity identity, as the tool decoder names a Claude call.
-                let call = input["tool_use_id"]
-                    .as_str()
-                    .or_else(|| request["tool_use_id"].as_str())
-                    .map(|id| format!("claude:{id}"));
-                let tool = input["tool_name"].as_str().unwrap_or_default();
-                let wait = "mcp__agent_studio__pc_wait";
-                match crate::protocol::activity::mcp_tool(tool) {
-                    Some((server, called)) => self.broker.gate_call(
-                        &self.conversation,
-                        server,
-                        called,
-                        call.as_deref(),
-                        wait,
-                    ),
-                    // Agent Studio's own tools, pc_wait among them, answer for themselves.
-                    None if tool.starts_with("mcp__") => None,
-                    None => {
-                        let command = input["tool_input"]["command"].as_str().unwrap_or_default();
-                        // Where it runs, whose repository sizes a build: the folder its agent
-                        // works in, a sub-agent's own worktree included, else the chat's.
-                        let cwd = input["cwd"]
-                            .as_str()
-                            .map(str::trim)
-                            .filter(|cwd| !cwd.is_empty())
-                            .map(std::path::Path::new);
-                        let folders: Vec<&std::path::Path> =
-                            cwd.into_iter().chain(self.folder.as_deref()).collect();
-                        self.broker.gate_in(
-                            &self.conversation,
-                            command,
-                            &folders,
-                            call.as_deref(),
-                            wait,
-                        )
-                    }
-                }
-            } else {
-                None
-            };
-            match refusal {
-                Some(mut reason) => {
-                    if let Some(messages) = own
-                        .then(|| self.broker.deliver(&self.conversation))
-                        .flatten()
-                    {
-                        reason.push_str("\n\n");
-                        reason.push_str(&messages);
-                    }
-                    json!({"hookSpecificOutput":{
-                        "hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":reason
-                    }})
-                }
-                // No opinion: the command runs as it would without the gate.
-                None => json!({}),
-            }
-        } else {
-            match own
-                .then(|| self.broker.deliver(&self.conversation))
-                .flatten()
-            {
+        let asker = Asker {
+            chat: &self.conversation,
+            agent,
+        };
+        let answer = |output: Value| Some(Some(hook_answer(&value["request_id"], output)));
+        if callback == MESSAGES {
+            return answer(match self.broker.deliver(asker) {
                 Some(messages) => json!({"hookSpecificOutput":{
                     "hookEventName":"PostToolUse","additionalContext":messages
                 }}),
                 None => json!({}),
+            });
+        }
+        if callback == AGENT_ENDED {
+            self.broker.agent_ended(asker);
+        }
+        if input["hook_event_name"] != "PreToolUse" {
+            return answer(json!({}));
+        }
+        let asked = input["tool_use_id"]
+            .as_str()
+            .or_else(|| request["tool_use_id"].as_str());
+        // The call's activity identity, as the tool decoder names a Claude call.
+        let call = asked.map(|id| format!("claude:{id}"));
+        let tool = input["tool_name"].as_str().unwrap_or_default();
+        let refusal = match crate::protocol::activity::mcp_tool(tool) {
+            Some((server, called)) => self
+                .broker
+                .gate_call(
+                    &self.conversation,
+                    server,
+                    called,
+                    call.as_deref(),
+                    CLAUDE_WAIT,
+                )
+                .map(|reason| Refusal {
+                    reason,
+                    place: None,
+                }),
+            // Agent Studio's own tools, pc_wait among them, answer for themselves.
+            None if tool.starts_with("mcp__") => {
+                if let (Some(id), Some(agent)) = (asked, agent) {
+                    self.agents().insert(id.into(), agent.into());
+                }
+                None
+            }
+            None => {
+                let shell = Shell {
+                    chat: self.conversation.clone(),
+                    agent: agent.map(String::from),
+                    command: input["tool_input"]["command"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .into(),
+                    // Where it runs, whose repository sizes a build: the folder its agent works
+                    // in, a sub-agent's own worktree included, else the chat's.
+                    folders: cwd
+                        .map(PathBuf::from)
+                        .into_iter()
+                        .chain(self.folder.clone())
+                        .collect(),
+                    call,
+                    wait: CLAUDE_WAIT,
+                    brief: brief(tool, &input["tool_input"]),
+                };
+                match shell.ask(&self.broker) {
+                    // All it waits for is a slot or room: it starts once there is some.
+                    Some(refusal) if refusal.place.is_some() => {
+                        self.hold_call(shell, refusal, value["request_id"].clone());
+                        return Some(None);
+                    }
+                    refusal => refusal,
+                }
             }
         };
-        Some(json!({"type":"control_response","response":{
-            "subtype":"success","request_id":value["request_id"],"response":output
-        }}))
+        answer(match refusal {
+            Some(refusal) => deny(&with_news(&self.broker, asker, refusal.reason)),
+            // No opinion: the command runs as it would without the gate.
+            None => json!({}),
+        })
+    }
+
+    /// `gate`, for a line it answers at once.
+    #[cfg(test)]
+    pub fn answers(&self, value: &Value) -> Option<Value> {
+        self.gate(value)
+            .map(|answer| answer.expect("an answer at once"))
+    }
+
+    /// Holds `shell`'s call, which the gate would turn back with `refusal`, and answers its hook,
+    /// `request`, once it may start or has waited `HOLD`.
+    fn hold_call(&self, shell: Shell, refusal: Refusal, request: Value) {
+        let (end, mut ends) = oneshot::channel();
+        let key = request.to_string();
+        let holding = Holding {
+            request: request.clone(),
+            reason: refusal.reason.clone(),
+            end,
+        };
+        let place = refusal.place;
+        self.holdings().insert(key.clone(), holding);
+        let (broker, holdings, tx) = (self.broker.clone(), self.holding.clone(), self.tx.clone());
+        let most = self.hold;
+        crate::runtime::spawn(async move {
+            let refusal = tokio::select! {
+                refusal = shell.held(&broker, refusal, most) => refusal,
+                // Its CLI gave it up, or its reply let go of it.
+                keeps = &mut ends => {
+                    if let Some(place) = place.filter(|_| !keeps.unwrap_or(false)) {
+                        broker.give_up(place, false);
+                    }
+                    return;
+                }
+            };
+            let output = match refusal {
+                Some(refusal) => deny(&with_news(&broker, shell.asker(), refusal.reason)),
+                None => json!({}),
+            };
+            // Answered while it still counts as held, or by who let go of it (`let_go`): once.
+            let mut holdings = holdings
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if holdings.remove(&key).is_some() {
+                let _ = tx.send(hook_answer(&request, output));
+            }
+        });
+    }
+
+    /// Reads a line of Claude's for the calls the gate holds: one it gave up, as when its turn was
+    /// stopped, leaves the line, and so does a sub-agent that was stopped or failed, of which no hook
+    /// tells (`AGENT_ENDED`), but the notification of its end does, by the same id.
+    pub fn observe(&self, value: &Value) {
+        if value["subtype"] == "task_notification" && value["type"] == "system" {
+            self.broker.agent_ended(Asker {
+                chat: &self.conversation,
+                agent: value["task_id"].as_str(),
+            });
+        }
+        if value["type"] == "control_cancel_request" {
+            let given_up = self.holdings().remove(&value["request_id"].to_string());
+            if let Some(holding) = given_up {
+                let _ = holding.end.send(false);
+            }
+        }
+    }
+
+    /// Refuses the calls the gate still holds and ends those of these tools under way, as this reply
+    /// ends while its CLI goes on: what a sub-agent runs in the background may have one waiting, which
+    /// nothing would answer after it. Until 2026-12-24 its `pc_wait` waited for good. The answers to
+    /// write to the CLI, with those that came for it and were not written yet.
+    pub fn let_go(&mut self) -> Vec<Value> {
+        let holding: Vec<Holding> = self.holdings().drain().map(|(_, held)| held).collect();
+        let refused = holding.into_iter().map(|held| {
+            let _ = held.end.send(true);
+            hook_answer(&held.request, deny(&held.reason))
+        });
+        let mut answers: Vec<Value> = refused.collect();
+        let mut calls = self
+            .calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        answers.extend(calls.0.drain().map(|(_, unanswered)| unanswered));
+        drop(calls);
+        answers.extend(std::iter::from_fn(|| self.rx.try_recv().ok()));
+        answers
+    }
+
+    fn agents(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
+        self.agents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    fn holdings(&self) -> std::sync::MutexGuard<'_, HashMap<String, Holding>> {
+        self.holding
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Takes a Claude SDK call of one of these tools, whose answer comes through `rx`. None for
@@ -449,16 +688,30 @@ impl Session {
         }
         let name = m["params"]["name"].as_str().filter(|n| NAMES.contains(n))?;
         let (request_id, id) = (value["request_id"].clone(), m["id"].clone());
-        self.spawn(
-            name,
-            m["params"]["arguments"].clone(),
-            None,
-            move |text, error| {
-                json!({"type":"control_response","response":{"subtype":"success","request_id":request_id,"response":{"mcp_response":{
-                    "jsonrpc":"2.0","id":id,"result":{"isError":error,"content":[{"type":"text","text":text}]}
-                }}}})
-            },
-        );
+        let agent = m["params"]["_meta"]["claudecode/toolUseId"]
+            .as_str()
+            .and_then(|call| self.agents().remove(call));
+        let (calls, tx) = (self.calls.clone(), self.tx.clone());
+        let number = {
+            let mut calls = calls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            calls.1 += 1;
+            let number = calls.1;
+            let unanswered = call_answer(&request_id, &id, REPLY_ENDED_FIRST, true);
+            calls.0.insert(number, unanswered);
+            number
+        };
+        let args = m["params"]["arguments"].clone();
+        self.spawn(name, args, agent, None, move |text, error| {
+            // Answered while it still counts as under way, or by who let go of it: once.
+            let mut calls = calls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if calls.0.remove(&number).is_some() {
+                let _ = tx.send(call_answer(&request_id, &id, &text, error));
+            }
+        });
         Some(())
     }
 
@@ -495,8 +748,13 @@ impl Session {
             );
             (request, ends)
         });
-        self.spawn(name, p["arguments"].clone(), early, move |text, error| {
-            json!({"id":id,"result":{"success":!error,"contentItems":[{"type":"inputText","text":text}]}})
+        let agent = self
+            .broker
+            .sub_agent(&self.conversation, p["threadId"].as_str())
+            .map(String::from);
+        let tx = self.tx.clone();
+        self.spawn(name, p["arguments"].clone(), agent, early, move |text, error| {
+            let _ = tx.send(json!({"id":id,"result":{"success":!error,"contentItems":[{"type":"inputText","text":text}]}}));
         });
         Some(())
     }
@@ -527,21 +785,23 @@ impl Session {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Runs a call of one of these tools, sending its answer through `rx`. `early`, a Codex wait's
+    /// Runs a call of one of these tools, made by the chat's own agent or its sub-agent `agent`,
+    /// whose answer `answer` sends through `rx`. `early`, a Codex wait's
     /// request id and what ends it before what it waits for comes, may end it first.
     fn spawn(
         &self,
         name: &str,
         args: Value,
+        agent: Option<String>,
         early: Option<(String, oneshot::Receiver<Early>)>,
-        answer: impl FnOnce(String, bool) -> Value + Send + 'static,
+        answer: impl FnOnce(String, bool) + Send + 'static,
     ) {
         let (broker, conversation, run_id) = (
             self.broker.clone(),
             self.conversation.clone(),
             self.run_id.clone(),
         );
-        let (tx, cancel, name) = (self.tx.clone(), self.cancel.clone(), name.to_string());
+        let (cancel, name) = (self.cancel.clone(), name.to_string());
         let context = Context {
             folder: self.folder.clone(),
             working: self
@@ -550,6 +810,7 @@ impl Session {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
             held: self.held.clone(),
+            agent,
         };
         let waits = self.codex_waits.clone();
         crate::runtime::spawn(async move {
@@ -569,11 +830,11 @@ impl Session {
                 // Dropping the wait ends it, and the chat waits no more.
                 early = ends => match early {
                     Early::GivenUp => return,
-                    Early::WentOn => with_messages(
-                        &broker,
-                        &conversation,
-                        Ok(format!("{WENT_ON} {}", broker.went_on_status(&conversation))),
-                    ),
+                    Early::WentOn => {
+                        let asker = context.asker(&conversation);
+                        let status = broker.went_on_status(asker);
+                        with_messages(&broker, asker, Ok(format!("{WENT_ON} {status}")))
+                    }
                 },
             };
             if let Some(request) = request {
@@ -586,7 +847,7 @@ impl Session {
                 Ok(text) => (text, false),
                 Err(error) => (error, true),
             };
-            let _ = tx.send(answer(text, error));
+            answer(text, error);
         });
     }
 }
@@ -612,15 +873,19 @@ impl Mail {
     /// Returns once a message waits for the chat.
     pub async fn arrives(&mut self) {
         while !self.broker.has_mail(&self.conversation) {
-            if self.changes.changed().await.is_err() {
-                return std::future::pending().await;
+            tokio::select! {
+                changed = self.changes.changed() => if changed.is_err() {
+                    return std::future::pending().await;
+                },
+                // What a sub-agent left unheard comes with time alone.
+                _ = tokio::time::sleep(super::UNHEARD) => {}
             }
         }
     }
 
     /// Takes the messages waiting for the chat, as text for its agent.
     pub fn take(&self) -> Option<String> {
-        self.broker.deliver(&self.conversation)
+        self.broker.deliver(self.conversation.as_str())
     }
 }
 
@@ -630,6 +895,16 @@ struct Context {
     /// Where the chat's own agent worked when it called (`Session::working`).
     working: Option<std::path::PathBuf>,
     held: Option<Held>,
+    /// The sub-agent that called; none for the chat's own agent.
+    agent: Option<String>,
+}
+impl Context {
+    fn asker<'a>(&'a self, chat: &'a str) -> Asker<'a> {
+        Asker {
+            chat,
+            agent: self.agent.as_deref(),
+        }
+    }
 }
 
 /// The fields each tool takes.
@@ -716,8 +991,15 @@ async fn act(
             if let Some((key, name, landing)) = named()? {
                 return with_messages(
                     broker,
-                    conversation,
-                    Ok(broker.take_turn(run_id, conversation, &key, &name, landing, purpose)),
+                    context.asker(conversation),
+                    Ok(broker.take_turn(
+                        run_id,
+                        context.asker(conversation),
+                        &key,
+                        &name,
+                        landing,
+                        purpose,
+                    )),
                 );
             }
             let minutes = args["minutes"]
@@ -732,7 +1014,8 @@ async fn act(
                     ))
                 }
             };
-            let text = broker.reserve_scoped(run_id, conversation, purpose, minutes, scope);
+            let asker = context.asker(conversation);
+            let text = broker.reserve_scoped(run_id, asker, purpose, minutes, scope);
             Ok(match broker.now().await {
                 Some(now) => format!(
                     "{text}{}\n{}",
@@ -744,9 +1027,10 @@ async fn act(
         }
         // A wait hands over the messages it ends on itself.
         WAIT => {
-            let held = context.held.clone();
+            // What a sub-agent waits for is its own time, not what the reply waits on.
+            let held = context.held.clone().filter(|_| context.agent.is_none());
             return broker
-                .wait(conversation, cancel, &move |reason| {
+                .wait(context.asker(conversation), cancel, &move |reason| {
                     if let Some(held) = &held {
                         held(reason);
                     }
@@ -768,15 +1052,21 @@ async fn act(
             Some((key, name, false)) => broker
                 .release_turns(conversation, Some(&key))
                 .ok_or_else(|| format!("This chat holds no turn at {name}, and waits for none.")),
-            None => match broker.hand_over(conversation).await {
-                Some(result) => result,
-                None => match broker.release(conversation) {
-                    Some(report) => Ok(report.text),
-                    None => broker
-                        .release_turns(conversation, None)
-                        .ok_or_else(|| "This chat holds no reservation.".into()),
-                },
-            },
+            None => {
+                // It closes what the chat left running even if its reply is stopped meanwhile: one
+                // cut short kept the window that waits for it closed for good.
+                let (over, chat) = (broker.clone(), conversation.to_string());
+                let over = crate::runtime::spawn(async move { over.hand_over(&chat).await });
+                match over.await.ok().flatten() {
+                    Some(result) => result,
+                    None => match broker.release(conversation) {
+                        Some(report) => Ok(report.text),
+                        None => broker
+                            .release_turns(conversation, None)
+                            .ok_or_else(|| "This chat holds no reservation.".into()),
+                    },
+                }
+            }
         },
         LAND => {
             let purpose = args["purpose"]
@@ -854,16 +1144,24 @@ async fn act(
         }
         _ => Err(format!("{name} is not a tool of this computer.")),
     };
-    with_messages(broker, conversation, result)
+    with_messages(broker, context.asker(conversation), result)
 }
 
-/// An answer with the messages waiting for this chat, which come with any answer.
+/// Why a call must wait, with the messages waiting for its agent.
+pub(super) fn with_news(broker: &Broker, asker: Asker, reason: String) -> String {
+    match broker.deliver(asker) {
+        Some(messages) => format!("{reason}\n\n{messages}"),
+        None => reason,
+    }
+}
+
+/// An answer with the messages waiting for its agent, which come with any answer.
 fn with_messages(
     broker: &Broker,
-    conversation: &str,
+    asker: Asker,
     result: Result<String, String>,
 ) -> Result<String, String> {
-    match (result, broker.deliver(conversation)) {
+    match (result, broker.deliver(asker)) {
         (Ok(text), Some(messages)) => Ok(format!("{text}\n\n{messages}")),
         (Err(text), Some(messages)) => Err(format!("{text}\n\n{messages}")),
         (result, None) => result,
@@ -873,6 +1171,7 @@ fn with_messages(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::activity::{ToolActivity, ToolDecoder};
 
     fn broker() -> Arc<Broker> {
         Broker::new(
@@ -944,7 +1243,7 @@ mod tests {
     async fn the_gate_refuses_other_chats_commands_while_one_holds_the_computer() {
         let broker = broker();
         let other = Session::new(broker.clone(), "other", "run-other");
-        let allowed = other.gate(&hook("cargo build")).unwrap();
+        let allowed = other.answers(&hook("cargo build")).unwrap();
         assert_eq!(allowed["response"]["request_id"], "hook-7");
         assert_eq!(allowed["response"]["response"], json!({}));
         broker.reserve(
@@ -953,7 +1252,7 @@ mod tests {
             "Benchmark of chunk meshing",
             Some(5.0),
         );
-        let refused = other.gate(&hook("cargo build")).unwrap();
+        let refused = other.answers(&hook("cargo build")).unwrap();
         let output = &refused["response"]["response"]["hookSpecificOutput"];
         assert_eq!(output["permissionDecision"], "deny");
         let reason = output["permissionDecisionReason"].as_str().unwrap();
@@ -961,18 +1260,331 @@ mod tests {
         assert!(reason.contains("mcp__agent_studio__pc_wait"), "{reason}");
         // Light commands, and the holder's own commands, still run.
         assert_eq!(
-            other.gate(&hook("git status")).unwrap()["response"]["response"],
+            other.answers(&hook("git status")).unwrap()["response"]["response"],
             json!({})
         );
         let holder = Session::new(broker.clone(), "bench", "run-bench");
         assert_eq!(
-            holder.gate(&hook("cargo build")).unwrap()["response"]["response"],
+            holder.answers(&hook("cargo build")).unwrap()["response"]["response"],
             json!({})
         );
         // Other callbacks are not these tools'.
         let mut other_callback = hook("cargo build");
         other_callback["request"]["callback_id"] = json!("studio-after-compaction-0");
-        assert!(other.gate(&other_callback).is_none());
+        assert!(other.answers(&other_callback).is_none());
+    }
+
+    /// What Claude Code asks the gate, in request `request`, about `agent`'s call `call` of the shell.
+    fn ask(request: &str, call: &str, agent: Option<&str>, input: Value) -> Value {
+        let mut hook = json!({"type":"control_request","request_id":request,"request":{"subtype":"hook_callback","callback_id":GATE,"input":{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":input,"tool_use_id":call},"tool_use_id":call}});
+        if let Some(agent) = agent {
+            hook["request"]["input"]["agent_id"] = json!(agent);
+        }
+        hook
+    }
+    /// A build of the chat "ui" that takes this computer's only slot, and the same once it ended.
+    fn busy_slot(broker: &Arc<Broker>) -> (ToolActivity, ToolActivity) {
+        broker.read_with(super::super::tests::eight_cores);
+        broker.run_started("run-ui", "ui");
+        let mut decoder = ToolDecoder::default();
+        let mut line = |value: Value| decoder.decode("claude", &value).pop().unwrap();
+        let build = line(
+            json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"cargo build"}}]}}),
+        );
+        let built = line(
+            json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","content":"done"}]}}),
+        );
+        broker.tool("run-ui", &build);
+        (build, built)
+    }
+    async fn next(session: &mut Session) -> Value {
+        tokio::time::timeout(Duration::from_secs(5), session.rx.recv())
+            .await
+            .expect("an answer")
+            .unwrap()
+    }
+    fn refusal(answer: &Value) -> &str {
+        answer["response"]["response"]["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no refusal: {answer}"))
+    }
+
+    /// Requested 2026-12-24: a build that waited 27 seconds in the median had its agent read a
+    /// refusal, call pc_wait and run it again.
+    #[tokio::test]
+    async fn a_build_that_waits_for_a_slot_is_held_and_starts_without_a_word() {
+        let broker = broker();
+        let (_, built) = busy_slot(&broker);
+        broker.run_started("run-other", "other");
+        let mut other = Session::new(broker.clone(), "other", "run-other");
+        let heard = Arc::new(std::sync::Mutex::new(vec![]));
+        let tell = heard.clone();
+        other.held(Arc::new(move |reason| tell.lock().unwrap().push(reason)));
+        other.show(Arc::new(|_| {}));
+        let held = other.gate(&ask("h1", "t1", None, json!({"command":"cargo test"})));
+        assert_eq!(held, Some(None));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(other.rx.try_recv().is_err());
+        // It waits in line, which the window shows, and its reply counts the time as on hold.
+        assert_eq!(broker.snapshot().slots[0].conversation_id, "other");
+        assert_eq!(*heard.lock().unwrap(), [Some("slot")]);
+        // Everything else answers meanwhile.
+        assert!(other
+            .answers(&ask("h2", "t2", Some("a"), json!({"command":"ls"})))
+            .is_some());
+        broker.tool("run-ui", &built);
+        let answer = next(&mut other).await;
+        assert_eq!(answer["response"]["request_id"], "h1");
+        assert_eq!(answer["response"]["response"], json!({}));
+        assert_eq!(*heard.lock().unwrap(), [Some("slot"), None]);
+        assert!(broker.snapshot().slots.is_empty());
+        assert_eq!(broker.snapshot().grants[0].conversation_id, "other");
+    }
+
+    #[tokio::test]
+    async fn a_build_held_as_long_as_the_gate_holds_one_is_refused_and_keeps_its_place() {
+        let broker = broker();
+        let (_, built) = busy_slot(&broker);
+        broker.run_started("run-other", "other");
+        let mut other = Session::new(broker.clone(), "other", "run-other");
+        other.hold = Duration::from_millis(40);
+        let build = json!({"command":"cargo test"});
+        assert_eq!(
+            other.gate(&ask("h1", "t1", Some("a1"), build.clone())),
+            Some(None)
+        );
+        let answer = next(&mut other).await;
+        let reason = refusal(&answer).to_string();
+        assert!(
+            reason.starts_with("This build did not run: 1 build runs on this computer now")
+                && reason.contains("Call mcp__agent_studio__pc_wait"),
+            "{reason}"
+        );
+        assert_eq!(broker.snapshot().slots.len(), 1);
+        // The sub-agent waits in its own place: Claude Code asks the gate about its pc_wait first,
+        // which names the agent, and the call names itself alone.
+        let mut wait = ask("h2", "t2", Some("a1"), json!({}));
+        wait["request"]["input"]["tool_name"] = json!("mcp__agent_studio__pc_wait");
+        assert!(other.answers(&wait).is_some());
+        let mut called = call(WAIT, json!({}));
+        called["request"]["message"]["params"]["_meta"] = json!({"claudecode/toolUseId":"t2"});
+        other.claude(&called).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(other.rx.try_recv().is_err());
+        // The chat's own agent has nothing to wait for.
+        other.claude(&call(WAIT, json!({}))).unwrap();
+        let (_, none) = text(&next(&mut other).await);
+        assert!(none.starts_with("The computer is not reserved"), "{none}");
+        broker.tool("run-ui", &built);
+        let (_, free) = text(&next(&mut other).await);
+        assert!(
+            free.starts_with("A build slot is free for you after"),
+            "{free}"
+        );
+        assert!(other.answers(&ask("h3", "t3", Some("a1"), build)).is_some());
+        assert!(broker.snapshot().slots.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_held_call_its_cli_gives_up_leaves_the_line_and_one_its_reply_leaves_is_refused() {
+        let broker = broker();
+        busy_slot(&broker);
+        broker.run_started("run-other", "other");
+        let mut other = Session::new(broker.clone(), "other", "run-other");
+        let build = json!({"command":"cargo test"});
+        let in_line = |count: usize| {
+            let broker = broker.clone();
+            async move { holds(|| broker.snapshot().slots.len(), count).await }
+        };
+        assert_eq!(
+            other.gate(&ask("h1", "t1", None, build.clone())),
+            Some(None)
+        );
+        in_line(1).await;
+        other.observe(&json!({"type":"control_cancel_request","request_id":"other"}));
+        in_line(1).await;
+        other.observe(&json!({"type":"control_cancel_request","request_id":"h1"}));
+        in_line(0).await;
+        assert!(other.rx.try_recv().is_err());
+        // The reply ends while a sub-agent it left in the background waits: that one hears why, and
+        // its place is there for the reply that goes on with it.
+        assert_eq!(
+            other.gate(&ask("h2", "t2", Some("a1"), build.clone())),
+            Some(None)
+        );
+        let let_go = other.let_go();
+        assert_eq!(let_go.len(), 1);
+        assert_eq!(let_go[0]["response"]["request_id"], "h2");
+        assert!(refusal(&let_go[0]).starts_with("This build did not run"));
+        assert!(other.let_go().is_empty());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        in_line(1).await;
+        assert!(other.rx.try_recv().is_err());
+        // One nobody let go of leaves with its reply.
+        assert_eq!(
+            other.gate(&ask("h3", "t3", None, build.clone())),
+            Some(None)
+        );
+        in_line(2).await;
+        drop(other);
+        in_line(1).await;
+        // One whose answer came as its reply ended has that one, and no second.
+        broker.run_started("run-late", "late");
+        let mut late = Session::new(broker.clone(), "late", "run-late");
+        late.hold = Duration::from_millis(5);
+        assert_eq!(late.gate(&ask("h4", "t4", None, build)), Some(None));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let answers = late.let_go();
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0]["response"]["request_id"], "h4");
+    }
+
+    /// A message the user sends takes over a reply whose sub-agents still work: one of them that
+    /// waited in pc_wait heard nothing any more, and waited for good.
+    #[tokio::test]
+    async fn a_sub_agent_s_wait_ends_with_an_answer_as_its_chat_s_reply_is_taken_over() {
+        let broker = broker();
+        busy_slot(&broker);
+        broker.run_started("run-other", "other");
+        let mut other = Session::new(broker.clone(), "other", "run-other");
+        other.hold = Duration::from_millis(5);
+        let build = json!({"command":"cargo test"});
+        assert_eq!(other.gate(&ask("h1", "t1", Some("a1"), build)), Some(None));
+        next(&mut other).await;
+        // Claude Code asks the gate about its pc_wait first, which names the agent.
+        let mut wait = ask("h2", "t2", Some("a1"), json!({}));
+        wait["request"]["input"]["tool_name"] = json!("mcp__agent_studio__pc_wait");
+        assert!(other.answers(&wait).is_some());
+        for (asked, name) in [("q1", "pc_wait"), ("q2", "pc_status")] {
+            let mut call = call(name, json!({}));
+            call["request_id"] = json!(asked);
+            call["request"]["message"]["params"]["_meta"] =
+                json!({"claudecode/toolUseId":if asked == "q1" { "t2" } else { "t3" }});
+            assert!(other.claude(&call).is_some());
+        }
+        // It reads the computer for a second and more.
+        let begun = std::time::Instant::now();
+        while other.calls.lock().unwrap().0.len() > 1 && begun.elapsed() < Duration::from_secs(20) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // The one that answered meanwhile has its own answer, and the wait what became of it.
+        let answers = other.let_go();
+        let mut texts: Vec<(String, String)> = answers
+            .iter()
+            .map(|a| {
+                let result = &a["response"]["response"]["mcp_response"]["result"];
+                let text = result["content"][0]["text"].as_str().unwrap();
+                let asked = a["response"]["request_id"].as_str().unwrap();
+                (asked.to_string(), text.to_string())
+            })
+            .collect();
+        texts.sort();
+        assert_eq!(texts.len(), 2, "{texts:?}");
+        assert_eq!(texts[0], ("q1".to_string(), REPLY_ENDED_FIRST.to_string()));
+        assert!(
+            texts[1].1.contains("The computer is not reserved"),
+            "{texts:?}"
+        );
+        assert!(other.let_go().is_empty());
+        drop(other);
+    }
+
+    /// Its place stood in the line until its chat's reply ended, before its chat's own next build.
+    #[tokio::test]
+    async fn a_sub_agent_that_ends_leaves_the_line() {
+        assert_eq!(
+            hooks()["SubagentStop"][0]["hookCallbackIds"][0],
+            AGENT_ENDED
+        );
+        let broker = broker();
+        busy_slot(&broker);
+        broker.run_started("run-other", "other");
+        let mut other = Session::new(broker.clone(), "other", "run-other");
+        other.hold = Duration::from_millis(5);
+        for (hook, agent) in [("h1", "a1"), ("h2", "a2")] {
+            let asks = ask(hook, hook, Some(agent), json!({"command":"cargo test"}));
+            assert_eq!(other.gate(&asks), Some(None));
+            next(&mut other).await;
+        }
+        assert_eq!(broker.snapshot().slots.len(), 2);
+        let ended = |agent: Value| {
+            json!({"type":"control_request","request_id":"h3","request":{
+                "subtype":"hook_callback","callback_id":AGENT_ENDED,
+                "input":{"hook_event_name":"SubagentStop","agent_id":agent}
+            }})
+        };
+        let answer = other.answers(&ended(json!("a1"))).unwrap();
+        assert_eq!(answer["response"]["response"], json!({}));
+        assert_eq!(broker.snapshot().slots.len(), 1);
+        assert_eq!(broker.lock().slots[0].agent.as_deref(), Some("a2"));
+        // One that names no agent ends nothing of its chat's.
+        assert!(other.answers(&ended(Value::Null)).is_some());
+        assert_eq!(broker.snapshot().slots.len(), 1);
+        // One stopped or failed has no hook of its end: Claude Code 2.1.358 tells it with a line.
+        let stopped = |task: &str| json!({"type":"system","subtype":"task_notification","task_id":task,"status":"stopped"});
+        other.observe(&stopped("be5xvle2h"));
+        assert_eq!(broker.snapshot().slots.len(), 1);
+        other.observe(&stopped("a2"));
+        assert!(broker.snapshot().slots.is_empty());
+    }
+
+    /// Stop while a hand-over closed the chat's programs left it closing for good, and the window
+    /// that waited for it never opened.
+    #[tokio::test]
+    async fn a_hand_over_ends_though_its_reply_was_stopped_meanwhile() {
+        let broker = broker();
+        broker.run_started("run-ui", "ui");
+        broker.run_started("run-bench", "bench");
+        broker.reserve("run-bench", "bench", "Frame timing", None);
+        broker
+            .message("bench", "ui", "Please hand over the editor.", true)
+            .unwrap();
+        let ui = Session::new(broker.clone(), "ui", "run-ui");
+        assert!(ui.claude(&call("pc_release", json!({}))).is_some());
+        let closing = || broker.lock().queue[0].asks[0].closing;
+        let begun = std::time::Instant::now();
+        while !closing() && begun.elapsed() < Duration::from_secs(5) {
+            tokio::task::yield_now().await;
+        }
+        drop(ui);
+        broker.run_ended("run-ui");
+        holds(
+            || broker.lock().queue[0].asks[0].ended.is_some() as usize,
+            1,
+        )
+        .await;
+        assert!(!closing());
+        assert_eq!(broker.snapshot().reservations[0].phase, "open");
+    }
+
+    #[test]
+    fn a_command_is_brief_unless_its_agent_gave_it_more_time_or_does_not_wait() {
+        for (tool, input, expected) in [
+            ("Bash", json!({"command":"node a.mjs"}), true),
+            (
+                "Bash",
+                json!({"command":"node a.mjs","timeout":120000}),
+                true,
+            ),
+            (
+                "PowerShell",
+                json!({"command":"node a.mjs","timeout":30000}),
+                true,
+            ),
+            (
+                "Bash",
+                json!({"command":"node a.mjs","timeout":600000}),
+                false,
+            ),
+            (
+                "Bash",
+                json!({"command":"node a.mjs","run_in_background":true}),
+                false,
+            ),
+            ("Monitor", json!({"command":"tail -f log"}), false),
+        ] {
+            assert_eq!(brief(tool, &input), expected, "{tool} {input}");
+        }
     }
 
     #[tokio::test]
@@ -987,11 +1599,11 @@ mod tests {
         };
         let editor = mcp("mcp__unreal-mcp__execute_python");
         assert_eq!(
-            other.gate(&editor).unwrap()["response"]["response"],
+            other.answers(&editor).unwrap()["response"]["response"],
             json!({})
         );
         broker.reserve("run-bench", "bench", "Frame timing", None);
-        let refused = other.gate(&editor).unwrap();
+        let refused = other.answers(&editor).unwrap();
         let output = &refused["response"]["response"]["hookSpecificOutput"];
         assert_eq!(output["permissionDecision"], "deny");
         let reason = output["permissionDecisionReason"].as_str().unwrap();
@@ -1004,14 +1616,14 @@ mod tests {
             "mcp__claude_ai_Linear__list_issues",
         ] {
             assert_eq!(
-                other.gate(&mcp(tool)).unwrap()["response"]["response"],
+                other.answers(&mcp(tool)).unwrap()["response"]["response"],
                 json!({}),
                 "{tool}"
             );
         }
         let holder = Session::new(broker.clone(), "bench", "run-bench");
         assert_eq!(
-            holder.gate(&editor).unwrap()["response"]["response"],
+            holder.answers(&editor).unwrap()["response"]["response"],
             json!({})
         );
     }
@@ -1043,7 +1655,7 @@ mod tests {
         reader.show(Arc::new(move |tool| seen.lock().unwrap().push(tool)));
         // Nothing to read: no opinion.
         assert_eq!(
-            reader.gate(&after(None)).unwrap()["response"]["response"],
+            reader.answers(&after(None)).unwrap()["response"]["response"],
             json!({})
         );
         let sent = broker
@@ -1055,10 +1667,10 @@ mod tests {
         );
         // A sub-agent's call leaves it for the chat's own agent.
         assert_eq!(
-            reader.gate(&after(Some("agent-1"))).unwrap()["response"]["response"],
+            reader.answers(&after(Some("agent-1"))).unwrap()["response"]["response"],
             json!({})
         );
-        let answer = reader.gate(&after(None)).unwrap();
+        let answer = reader.answers(&after(None)).unwrap();
         let output = &answer["response"]["response"]["hookSpecificOutput"];
         assert_eq!(output["hookEventName"], "PostToolUse");
         let context = output["additionalContext"].as_str().unwrap();
@@ -1075,7 +1687,7 @@ mod tests {
             Some("the chat \"Chunk benchmark\" (id bench)")
         );
         assert_eq!(
-            reader.gate(&after(None)).unwrap()["response"]["response"],
+            reader.answers(&after(None)).unwrap()["response"]["response"],
             json!({})
         );
         // A chat that is not replying cannot read one.

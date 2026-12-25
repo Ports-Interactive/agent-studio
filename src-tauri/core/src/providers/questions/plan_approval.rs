@@ -24,7 +24,12 @@ pub(super) fn response(value: &Value, answer: Option<&Answer>, error: Option<&st
         json!({"behavior":"allow","updatedInput":value["request"]["input"],
             "updatedPermissions":[{"type":"setMode","mode":if value["request"]["tool_name"] == "EnterPlanMode" {"plan"} else {"bypassPermissions"},"destination":"session"}]})
     } else {
-        json!({"behavior":"deny","message":error.unwrap_or("The user declined this plan-mode change. Do not implement the plan. Ask for feedback or continue planning.")})
+        let words = answer.filter(|_| error.is_none()).and_then(|a| {
+            let words = a.answers.first()?.values.get(1)?.trim();
+            Some(format!("The user sent this plan back. Do not implement it. Go on planning with what the user said about it:\n\n{words}"))
+        });
+        let message = error.map(String::from).or(words).unwrap_or_else(|| "The user declined this plan-mode change. Do not implement the plan. Ask for feedback or continue planning.".into());
+        json!({"behavior":"deny","message":message})
     };
     json!({"type":"control_response","response":{"subtype":"success","request_id":value["request_id"],"response":result}})
 }
@@ -312,6 +317,41 @@ mod tests {
                 .await
                 .is_err());
         }
+    }
+    #[tokio::test]
+    async fn a_plan_is_sent_back_with_what_should_change_of_it() {
+        let hub = Questions::default();
+        let mut s = hub.open("run", None, EventSink::new(|_| Ok(()))).unwrap();
+        let c = call("ExitPlanMode", json!({"plan":"Review me"}));
+        observed(&mut s, &c, false);
+        assert!(s.claude_plan(&c, true).unwrap().is_none());
+        let q = hub.0.lock().unwrap()["run"]
+            .entries
+            .values()
+            .next()
+            .unwrap()
+            .request
+            .clone();
+        let words = |value: &str, words: &str| {
+            let mut a = answer(&q, value);
+            a.answers[0].values.push(words.into());
+            a
+        };
+        // An approval says nothing more, and nothing is no word.
+        for refused in [words("Approve", "And tests"), words("Decline", " ")] {
+            assert!(hub.answer("run", None, refused).await.is_err());
+        }
+        let h = hub.clone();
+        let a = words("Decline", " Add tests first. ");
+        let pending = tokio::spawn(async move { h.answer("run", None, a).await });
+        let delivery = s.rx.recv().await.unwrap();
+        let wire = &delivery.payload["response"]["response"];
+        assert_eq!(wire["behavior"], "deny");
+        let message = wire["message"].as_str().unwrap();
+        assert!(message.contains("Do not implement it"), "{message}");
+        assert!(message.ends_with("\n\nAdd tests first."), "{message}");
+        s.delivered(delivery, Ok(()));
+        assert!(pending.await.unwrap().is_ok());
     }
     #[tokio::test]
     async fn withdrawal_and_stop_reject_queued_approval() {

@@ -472,3 +472,111 @@ test('the Viewer opens a chat again where the reader left it, once it has read i
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('what a reply showed on the way waits for the work that tells where it stands', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const directory = mkdtempSync(join(tmpdir(), 'studio-light-shown-'));
+  const token = 'synthetic-viewer-light-shown-owner-key';
+  const server = createRelay({ token, directory, webDirectory: resolve('build') });
+  // Chats read whole wait for this before they arrive.
+  let arrival: Promise<void> | undefined;
+  let arrive = () => {};
+  const hold = () => (arrival = new Promise<void>((done) => (arrive = done)));
+  const handleRequest = server.listeners('request')[0];
+  server.removeAllListeners('request');
+  server.on('request', (request, response) => {
+    const handle = () => handleRequest.call(server, request, response);
+    if (arrival && request.url === '/v1/state/chats') void arrival.then(handle);
+    else handle();
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const seeded = workspace();
+    const [build, running] = seeded.conversations.map((chat) => chat.messages[1]);
+    const call = (id: string, name: string, facts = {}) => ({
+      type: 'activity' as const,
+      text: name,
+      tool: {
+        id: `claude:toolu_${id}`,
+        revision: 1,
+        category: 'tool' as const,
+        name,
+        status: 'complete' as const,
+        facts: [],
+        sources: [],
+        agents: [],
+        ...facts,
+      },
+    });
+    const send = (id: string) => call(id, 'mcp__agent_studio__send_files');
+    const sent = (message: Message, id: string) => ({
+      id,
+      revision: 1,
+      runId: message.runId!,
+      toolId: `toolu_${id}`,
+      caption: `Sent as ${id}`,
+      files: [
+        { index: 0, name: `${id}.png`, mediaType: 'image/png', bytes: 90, width: 8, height: 6 },
+      ],
+    });
+    build.blocks = [
+      send('sketch'),
+      { type: 'activity', text: 'Both hold.', progress: { id: 'p1', revision: 1 } },
+      send('final'),
+      { type: 'markdown', text: 'The build passes again.\n\n<!-- files:final -->' },
+    ];
+    build.sentFiles = [sent(build, 'sketch'), sent(build, 'final')];
+    running.blocks = [send('first'), call('bake', 'Bash', { command })];
+    running.sentFiles = [sent(running, 'first')];
+    const seed = await fetch(`${url}/v1/state`, {
+      method: 'PUT',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'x-environment-id': crypto.randomUUID(),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ revision: 0, workspace: seeded }),
+    });
+    expect(seed.status).toBe(200);
+    await page.goto(url);
+    await signInPwa(page, token);
+    await page.getByRole('tab', { name: /^Active/ }).click();
+    const open = (title: string) => page.getByRole('button', { name: title, exact: true }).click();
+    const shown = (id: string) => page.getByText(`Sent as ${id}`, { exact: true });
+    const history = page.locator('summary[aria-label="Work history"]');
+
+    // What the answer places shows at once, and what was sent before it folds away with the work.
+    hold();
+    await open('Fix the build');
+    await expect(page.getByText('The build passes again.', { exact: true })).toBeVisible();
+    await expect(shown('final')).toBeVisible();
+    await expect(shown('sketch')).toHaveCount(0);
+    await expect(history).toHaveCount(0);
+    arrive();
+    await expect(history).toHaveCount(1);
+    await expect(shown('sketch')).toHaveCount(0);
+    await history.click();
+    await expect(shown('sketch')).toBeVisible();
+    await expect(shown('final')).toHaveCount(1);
+
+    // A reply that runs goes on under what it sent.
+    hold();
+    await open('Still running elsewhere');
+    await expect(page.getByText('Still running elsewhere, please.', { exact: true })).toBeVisible();
+    await expect(shown('first')).toHaveCount(0);
+    arrive();
+    await expect(shown('first')).toBeVisible();
+    const [picture, next] = await Promise.all([
+      shown('first').boundingBox(),
+      page.getByTitle(command, { exact: true }).boundingBox(),
+    ]);
+    expect(next!.y).toBeGreaterThan(picture!.y + picture!.height);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

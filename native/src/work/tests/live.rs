@@ -1,216 +1,188 @@
-//! A reply that runs: each of its calls says what it does in a row of its own, and folds into the count
-//! of its group as the agent goes on (tests/live-activity.spec.ts).
+//! The work of a reply as it runs: a line for each step with what came of it, what waits and what went
+//! wrong, and how what is done folds.
 use super::*;
-use crate::testing::keys;
+use crate::{
+    look,
+    testing::{focused, keys},
+};
 
 fn begun(cx: &mut TestAppContext) -> Shown<'_> {
     open(vec![asked("ask"), reply("running", vec![], json!({}))], cx)
 }
 
+/// What a computer answers of a call it ran.
+fn output(stdout: &str) -> Value {
+    json!({ "truncated": false, "images": [], "imagesOmitted": 0,
+        "stdout": { "text": stdout, "bytes": stdout.len(), "complete": true },
+        "stderr": { "text": "", "bytes": 0, "complete": true } })
+}
+
+fn returned(lines: u64) -> Value {
+    json!({ "status": "complete", "revision": 2,
+        "output": { "lines": lines, "bytes": 30, "exitCode": 0 } })
+}
+
 #[gpui_kit::test]
-fn calls_say_what_they_do_then_fold_into_their_group(cx: &mut TestAppContext) {
+fn each_step_is_a_line_and_files_read_together_share_one(cx: &mut TestAppContext) {
     let mut shown = begun(cx);
-    let image = |more| {
-        let look = json!({ "name": "View image", "operation": "image",
-            "path": "C:\\studio\\screens\\home.png" });
-        call("shot", with(look, more))
-    };
     shown.says(vec![
-        comment("plan", "I will look."),
-        tool(image(json!({}))),
+        comment("c", "I will look first."),
+        tool(read("one", "C:\\studio\\app.ts", done(1))),
+        tool(read("two", "C:\\studio\\b.ts", done(1))),
+        tool(command("git", "git status --short", json!({}))),
     ]);
-    assert_eq!(shown.rows(), ["Viewing screens/home.png Running"]);
-    // A finished call stays in view, marked done, until the agent takes its next step.
-    shown.says(vec![tool(image(done(2)))]);
-    assert_eq!(shown.rows(), ["Viewed screens/home.png Completed"]);
-    let test = |more| tool(command("tests", "npm test", more));
-    shown.says(vec![test(json!({}))]);
-    assert_eq!(shown.rows(), ["Viewed 1 image", "Running npm test Running"]);
-    let gives = json!({ "revision": 2, "elapsedMs": 12000,
-        "progress": { "kind": "output", "atElapsedMs": 11000 } });
-    shown.says(vec![test(gives)]);
+    assert_eq!(shown.entries(), ["progress:c", "call:one", "call:git"]);
+    shown.is_read("I will look first.");
+    shown.is_read("Read 2 files app.ts, b.ts");
+    shown.is_read("git status --short");
+    // It opens to the files, and each of those to what was read.
+    shown.click(&part("looks:one"));
+    assert!(shown.has(&part("tool:one")) && shown.has(&part("tool:two")));
+    // What comes joins it only right after.
+    shown.says(vec![tool(read("three", "C:\\studio\\c.ts", done(1)))]);
     assert_eq!(
-        shown.rows()[1],
-        "Running npm test Output received 12s Running"
+        shown.entries(),
+        ["progress:c", "call:one", "call:git", "call:three"]
     );
-    // Calls that run at once have a row each, and fold as each of them ends.
-    let reads = |name: &str, more| {
-        let path = format!("C:\\studio\\src\\{name}.ts");
-        tool(read(name, &path, more))
+}
+
+#[gpui_kit::test]
+fn a_command_shows_what_it_prints_once_it_ended(cx: &mut TestAppContext) {
+    let mut shown = begun(cx);
+    shown
+        .app
+        .answers("read_tool_output", |_| Ok(output(" M src/app.ts\n M src/b.ts")));
+    shown.says(vec![tool(command("git", "git status --short", json!({})))]);
+    assert!(shown.app.asked("read_tool_output").is_empty());
+    shown.says(vec![tool(command("git", "git status --short", returned(2)))]);
+    shown.is_read("M src/app.ts");
+    let asked = shown.app.asked("read_tool_output");
+    assert_eq!(asked.len(), 1, "once alone");
+    assert_eq!(
+        (&asked[0]["runId"], &asked[0]["toolId"], &asked[0]["connectionId"]),
+        (&json!(RUN), &json!("git"), &json!("c1"))
+    );
+}
+
+#[gpui_kit::test]
+fn tests_say_how_many_passed_and_which_failed(cx: &mut TestAppContext) {
+    let mut shown = begun(cx);
+    let printed = " ✓ rests\n × turns at the ebb 5ms\n   → expected 2 to be 3\n      Tests  1 failed | 1 passed (2)";
+    shown
+        .app
+        .answers("read_tool_output", move |_| Ok(output(printed)));
+    let ended = json!({ "status": "error", "revision": 2,
+        "output": { "lines": 4, "bytes": 90, "exitCode": 1 } });
+    shown.says(vec![tool(command("t", "npx vitest run tide", ended))]);
+    shown.is_read("turns at the ebb 5ms");
+    shown.is_read("expected 2 to be 3");
+    shown.is_read("1 failed");
+}
+
+#[gpui_kit::test]
+fn what_failed_or_was_stopped_says_so(cx: &mut TestAppContext) {
+    let mut shown = begun(cx);
+    let ended = |status: &str| json!({ "revision": 2, "status": status });
+    shown.says(vec![
+        tool(command("bad", "make all", ended("error"))),
+        tool(command("cut", "make some", ended("cancelled"))),
+    ]);
+    shown.is_read("make all failed");
+    shown.is_read("make some stopped");
+}
+
+#[gpui_kit::test]
+fn the_last_line_says_what_no_step_does(cx: &mut TestAppContext) {
+    let mut shown = begun(cx);
+    assert!(shown.reads("Thinking") || shown.reads("Starting"));
+    // A step that runs says it itself.
+    shown.says(vec![tool(command("git", "git fetch", json!({})))]);
+    assert!(!shown.has("reply/now"));
+    shown.says(vec![tool(command("git", "git fetch", done(2)))]);
+    assert!(shown.has("reply/now"));
+    shown.ends("complete");
+    assert!(!shown.has("reply/now"));
+}
+
+#[gpui_kit::test]
+fn what_is_new_comes_every_few_seconds_at_most(cx: &mut TestAppContext) {
+    let mut shown = begun(cx);
+    shown.cx.update(|_, cx| look::set("do.pace", "calm", cx));
+    let step = |id: &str| tool(command(id, &format!("make {id}"), done(1)));
+    shown.says(vec![step("a")]);
+    shown.passes(4);
+    let first = shown.entries();
+    assert_eq!(first, ["call:a"]);
+    shown.says(vec![step("b")]);
+    shown.says(vec![step("c")]);
+    let soon = shown.entries().len();
+    assert!(soon < 3, "they do not all come at once");
+    shown.passes(4);
+    shown.passes(4);
+    assert_eq!(shown.entries(), ["call:a", "call:b", "call:c"]);
+}
+
+#[gpui_kit::test]
+fn the_steps_of_a_plan_are_headings_that_fold_by_their_reader(cx: &mut TestAppContext) {
+    let blocks = vec![
+        block(command("a", "make a", with(done(1), json!({ "startMs": 1000, "elapsedMs": 2000 })))),
+        block(command("b", "make b", with(done(1), json!({ "startMs": 5000, "elapsedMs": 2000 })))),
+    ];
+    let steps = json!([{ "at": 0, "title": "Read the code" }, { "at": 4000, "title": "Fix it" }]);
+    let spent = json!({ "timeSpent": { "version": 1, "revision": 1, "runId": RUN, "spent": {},
+        "steps": steps } });
+    let mut shown = open(vec![asked("ask"), reply("running", blocks, spent)], cx);
+    let steps = |shown: &mut Shown| -> Vec<String> {
+        let own = shown.entries().into_iter();
+        own.map(|name| name.rsplit('/').next().unwrap_or_default().to_owned()).collect()
     };
-    shown.says(vec![reads("app", json!({})), reads("menu", json!({}))]);
-    assert_eq!(shown.rows().len(), 4);
-    shown.says(vec![reads("app", done(2))]);
-    assert_eq!(
-        shown.rows(),
-        [
-            "Viewed 1 image and read 1 file",
-            "Running npm test Output received 12s Running",
-            "Reading src/menu.ts Running"
-        ]
-    );
-    let ends = json!({ "revision": 3, "status": "complete", "elapsedMs": 14000 });
-    shown.says(vec![test(ends), reads("menu", done(2))]);
-    assert_eq!(
-        shown.rows(),
-        [
-            "Viewed 1 image, ran 1 command, and read 1 file",
-            "Read src/menu.ts Completed"
-        ]
-    );
-    // Going on folds the latest too.
-    shown.says(vec![comment("found", "The menu closes too early.")]);
-    let summed = "Viewed 1 image, ran 1 command, and read 2 files";
-    assert_eq!(shown.rows(), [summed]);
-    shown.click(&row("tools:shot"));
-    assert_eq!(
-        shown.rows(),
-        [
-            summed,
-            "View image, screens/home.png, Completed",
-            "npm test, 14s, Completed",
-            "Read, src/app.ts, Completed",
-            "Read, src/menu.ts, Completed"
-        ]
-    );
-    // Once the reply ended its work stands under one row, which begins closed.
+    // One that is done says what it came to as the chat opens; the one worked at stays open.
+    assert_eq!(steps(&mut shown), ["step-0", "step-1", "call:b"]);
+    shown.is_read("Read the code Ran 1 command");
+    shown.is_read("Fix it");
+    shown.click(&part("stretch:/step-0"));
+    assert_eq!(steps(&mut shown), ["step-0", "call:a", "step-1", "call:b"]);
+    assert!(!shown.reads("Ran 1 command"));
+    shown.click(&part("stretch:/step-0"));
+    assert_eq!(steps(&mut shown), ["step-0", "step-1", "call:b"]);
+}
+
+#[gpui_kit::test]
+fn an_opened_step_stays_open_as_the_reply_goes_on_and_ends(cx: &mut TestAppContext) {
+    let mut shown = begun(cx);
+    let more = |revision: u64| with(done(revision), json!({ "detail": "See what changed" }));
+    shown.says(vec![tool(command("git", "git diff", more(1)))]);
+    let name = part("tool:git");
+    keys("tab", shown.cx);
+    shown.click(&name);
+    let says = "Its output was not recorded.";
+    assert!(shown.reads(says), "{:#?}", shown.lines());
+    shown.says(vec![tool(command("git", "git diff", more(2)))]);
+    assert!(shown.reads(says));
     shown.says(vec![json!({ "kind": "text", "text": "Done." })]);
     shown.ends("complete");
-    assert_eq!(shown.rows(), ["Work history"]);
-    shown.click(&format!("{REPLY}/work//history"));
-    assert_eq!(
-        shown.rows(),
-        ["Work history", summed, "Collapse Work history"]
-    );
-}
-
-#[gpui_kit::test]
-fn an_opened_row_stays_until_its_reader_closes_it(cx: &mut TestAppContext) {
-    let mut shown = begun(cx);
-    let build = |more| tool(command("build", "npm run build\nnpm run lint", more));
-    shown.says(vec![build(json!({}))]);
-    assert_eq!(shown.rows(), ["Running npm run build … Running"]);
-    shown.click(&row("tool:build"));
-    assert!(shown.reads("Region Command"));
-    assert!(shown.reads("npm run lint"));
-    assert!(shown.reads("The output appears when the command finishes."));
-    shown.says(vec![
-        build(done(2)),
-        tool(read("next", "C:\\studio\\next.ts", json!({}))),
-    ]);
-    let rows = shown.rows();
-    assert_eq!(rows[0], "Ran npm run build … Completed");
-    assert_eq!(rows.last().unwrap(), "Reading next.ts Running");
-    assert!(shown.reads("Region Command"), "it is open still");
-    shown.click(&row("tool:build"));
-    assert_eq!(shown.rows(), ["Ran 1 command", "Reading next.ts Running"]);
-}
-
-/// What was open of a running reply's calls is closed for who comes back to it, but for the calls of
-/// its summary, which are found as they were left.
-#[gpui_kit::test]
-fn a_running_call_is_closed_for_who_comes_back(cx: &mut TestAppContext) {
-    let mut shown = begun(cx);
-    let first = |more| tool(command("first", "npm run lint", more));
-    let second = |more| tool(command("second", "npm run build", more));
-    shown.says(vec![first(json!({}))]);
-    shown.says(vec![first(done(2)), second(json!({}))]);
-    let rows = ["Ran 1 command", "Running npm run build Running"];
-    assert_eq!(shown.rows(), rows);
-    shown.click(&row("tool:second"));
-    assert!(shown.reads("Region Command"));
+    // The history folds, and shows it as it was left.
+    assert!(!shown.has(&name));
+    shown.click(&part("history"));
+    assert!(shown.reads(says));
     shown.go("other");
     shown.go(CHAT);
-    assert_eq!(shown.rows(), rows);
-    assert!(!shown.reads("Region Command"));
-    shown.click(&row("tools:first"));
-    shown.click(&row("tool:first"));
-    assert!(shown.reads("Region Command"));
-    shown.go("other");
-    shown.go(CHAT);
-    assert!(shown.reads("Region Command"));
+    assert!(shown.reads(says));
 }
 
 #[gpui_kit::test]
 fn a_call_held_back_says_so_then_times_itself_alone(cx: &mut TestAppContext) {
     let mut shown = begun(cx);
-    let draw = |more| tool(command("draw", "node sheet.mjs", more));
-    let look = |more| {
-        let sheet =
-            json!({ "name": "View image", "operation": "image", "path": "C:\\studio\\s2.jpg" });
-        tool(call("look", with(sheet, more)))
-    };
-    shown.says(vec![
-        draw(json!({ "elapsedMs": 9000 })),
-        look(json!({ "waiting": true, "elapsedMs": 9000 })),
-    ]);
-    assert_eq!(shown.rows()[1], "Waiting to view s2.jpg Waiting");
-    shown.click(&row("tool:look"));
-    assert!(shown.reads("Starts once earlier calls end."));
-    shown.says(vec![
-        draw(json!({ "revision": 2, "status": "complete", "elapsedMs": 275_000 })),
-        look(json!({ "revision": 2, "elapsedMs": 276_000, "waitMs": 274_800 })),
-    ]);
-    assert_eq!(shown.rows()[1], "Viewing s2.jpg 1s Running");
-    assert!(!shown.reads("Starts once earlier calls end."));
-    shown.says(vec![look(json!({ "revision": 3, "status": "complete",
-        "elapsedMs": 276_300, "waitMs": 274_800 }))]);
-    assert!(shown.reads("Waited for earlier calls"));
-    assert!(shown.reads("4m 34s"));
-}
-
-/// The app tells what a reply waits for on this computer, while the reply itself says nothing.
-#[gpui_kit::test]
-fn the_card_of_a_wait_takes_the_row_of_its_call_and_gives_it_back(cx: &mut TestAppContext) {
-    let mut shown = begun(cx);
-    let wait = json!({ "name": "Wait for the computer", "operation": "pcWait" });
-    shown.says(vec![tool(call("wait", wait))]);
-    let its_row = row("tool:wait");
-    assert!(shown.has(&its_row));
-    let reserved = json!({ "id": "pc-1", "conversationId": "other", "purpose": "Frame timing",
-        "phase": "draining", "askedAt": now(), "held": 1, "waitingFor": [] });
-    let waits = json!({ "conversationId": CHAT, "since": now() - 30_000,
-        "label": "Run the tests `npm test`" });
-    let state = json!({ "revision": 1, "reservations": [reserved], "waiting": [CHAT],
-        "waits": [waits] });
-    shown.hears("studio-pc", state);
-    assert!(shown.reads("Group Waiting for the computer"));
-    assert!(!shown.has(&its_row));
-    shown.hears("studio-pc", json!({ "revision": 2 }));
-    assert!(!shown.reads("Group Waiting for the computer"));
-    assert!(shown.has(&its_row));
+    let held = json!({ "waiting": true, "elapsedMs": 9000 });
+    shown.says(vec![tool(command("b", "make b", held))]);
+    shown.is_read("make b waits");
+    let ran = json!({ "revision": 2, "status": "complete", "elapsedMs": 9000, "waitMs": 6000 });
+    shown.says(vec![tool(command("b", "make b", ran))]);
+    shown.is_read("make b 3s");
 }
 
 #[gpui_kit::test]
-fn what_failed_or_was_stopped_says_so_as_it_folds(cx: &mut TestAppContext) {
-    let mut shown = begun(cx);
-    shown.says(vec![tool(command(
-        "lint",
-        "npm run lint",
-        json!({ "status": "error" }),
-    ))]);
-    // It names the call without claiming that it ran.
-    assert_eq!(shown.rows(), ["Command npm run lint Failed"]);
-    let web = json!({ "category": "search", "name": "Web search", "query": "svelte flip" });
-    shown.says(vec![tool(call("web", web))]);
-    assert_eq!(
-        shown.rows(),
-        [
-            "1 command failed",
-            "Searching the web for svelte flip Running"
-        ]
-    );
-    shown.ends("cancelled");
-    assert_eq!(shown.rows()[0], "Work history");
-    shown.click(&format!("{REPLY}/work//history"));
-    assert_eq!(
-        shown.rows()[1],
-        "1 command failed and 1 web search, Stopped"
-    );
-}
-
-#[gpui_kit::test]
-fn a_sub_agent_shows_its_latest_call_below_its_row(cx: &mut TestAppContext) {
+fn sub_agents_say_what_they_do_where_they_were_started(cx: &mut TestAppContext) {
     let mut shown = begun(cx);
     let agent = |status: &str, revision: u64| {
         let agents = json!([{ "id": "explore", "name": "Explore the auth flow", "status": status,
@@ -224,75 +196,47 @@ fn a_sub_agent_shows_its_latest_call_below_its_row(cx: &mut TestAppContext) {
         agent("running", 1),
         tool(read("within", "C:\\studio\\auth\\session.ts", child)),
     ]);
-    assert_eq!(shown.rows(), ["Working with Explore the auth flow Running"]);
-    let high = |shown: &mut Shown| {
-        let place = place(&row("tool:agents"), shown.cx).expect("its row");
-        place.size.height.as_f32()
-    };
-    let two_lines = high(&mut shown);
-    shown.click(&row("tool:agents"));
-    assert_eq!(
-        shown.rows()[1],
-        "Explore the auth flow, Find sessions, Running"
-    );
-    shown.click(&row("tool:agents"));
+    assert_eq!(shown.entries(), ["call:agents"], "its own steps are its own");
+    shown.is_read("Started 1 agent");
+    shown.is_read("Explore the auth flow");
+    shown.is_read("session.ts");
     shown.says(vec![agent("complete", 2)]);
-    assert_eq!(
-        shown.rows(),
-        ["Worked with Explore the auth flow Completed"]
-    );
-    assert!(
-        high(&mut shown) < two_lines - 10.,
-        "the line below it has gone"
-    );
+    assert!(!shown.reads("session.ts"));
 }
 
 #[gpui_kit::test]
-fn rows_open_from_the_keyboard_and_keep_it(cx: &mut TestAppContext) {
+fn steps_open_from_the_keyboard_and_keep_it(cx: &mut TestAppContext) {
     let mut shown = begun(cx);
-    shown.says(vec![
-        tool(read("one", "C:\\studio\\one.ts", done(1))),
-        tool(command("two", "npm test", json!({}))),
-    ]);
-    shown.click(&row("tools:one"));
-    assert_eq!(shown.rows().len(), 3);
+    let more = with(done(1), json!({ "detail": "See what changed" }));
+    shown.says(vec![tool(command("git", "git diff", more))]);
+    let name = part("tool:git");
+    for _ in 0..40 {
+        if focused(shown.cx).as_deref() == Some(&*name) {
+            break;
+        }
+        keys("tab", shown.cx);
+    }
+    assert_eq!(focused(shown.cx), Some(name.clone()));
     keys("enter", shown.cx);
-    assert_eq!(shown.rows(), ["Read 1 file", "Running npm test Running"]);
+    shown.is_read("Its output was not recorded.");
+    assert_eq!(focused(shown.cx), Some(name));
     keys("space", shown.cx);
-    assert_eq!(shown.rows()[1], "Read, one.ts, Completed");
-    keys("tab", shown.cx);
-    keys("enter", shown.cx);
-    assert!(shown.reads("Path"), "the call below it opened");
+    assert!(!shown.reads("Its output was not recorded."));
 }
 
-/// Rows that fold fade where they were for a moment, unless the system asks for less motion.
 #[gpui_kit::test]
-fn a_folded_row_fades_unless_less_motion_is_asked_for(cx: &mut TestAppContext) {
+fn summed_up_its_calls_are_lines_that_open_to_each(cx: &mut TestAppContext) {
     let mut shown = begun(cx);
-    let calls = |shown: &mut Shown, name: &str| {
-        shown.app.says(
-            RUN,
-            vec![
-                tool(read(name, &format!("C:\\studio\\{name}.ts"), done(1))),
-                tool(command(&format!("after-{name}"), "npm test", json!({}))),
-            ],
-        );
-        shown.cx.run_until_parked();
-    };
-    calls(&mut shown, "one");
-    settle(shown.cx);
-    // The next pair folds the command that ran; of the frame that follows, it is still drawn.
-    let ran = |more| tool(command("after-one", "npm test", more));
-    shown.app.says(RUN, vec![ran(done(2))]);
-    shown.cx.run_until_parked();
-    calls(&mut shown, "two");
-    assert!(shown.has(&row("tool:after-one")), "it fades where it was");
-    settle(shown.cx);
-    assert!(!shown.has(&row("tool:after-one")));
-    shown.cx.update(|_, cx| cx.set_reduce_motion(true));
-    let ran = |more| tool(command("after-two", "npm test", more));
-    shown.app.says(RUN, vec![ran(done(2))]);
-    shown.cx.run_until_parked();
-    calls(&mut shown, "three");
-    assert!(!shown.has(&row("tool:after-two")), "it folds at once");
+    shown.cx.update(|_, cx| look::set("chat.work", "steps", cx));
+    shown.says(vec![
+        tool(read("one", "C:\\studio\\app.ts", done(1))),
+        tool(command("git", "git status", done(1))),
+        comment("c", "Now the tests."),
+        tool(command("t", "npx vitest run", done(1))),
+    ]);
+    assert_eq!(shown.entries(), ["call:one", "progress:c", "call:t"]);
+    shown.is_read("Read 1 file and ran 1 command");
+    assert!(!shown.has(&part("tool:git")));
+    shown.click(&part("work:one"));
+    assert!(shown.has(&part("tool:one")) && shown.has(&part("tool:git")));
 }

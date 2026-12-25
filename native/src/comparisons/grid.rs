@@ -1,14 +1,13 @@
-//! ComparisonView.svelte: a comparison's runs side by side in the chat's place. The task stands once at
-//! the top, then a column per run: its model, how it stands, its time, tokens, cost and changed
-//! files beside Pick (grid/heading.rs), and the run's own messages as its chat shows them, live while
-//! it runs.
-mod heading;
+//! A comparison's runs side by side in the chat's place. The task stands once at the top, then a column
+//! per run: its model, its time, cost and changed files beside Pick, and the run's own messages as its
+//! chat shows them, live while it runs.
 
 use super::{
     dialog::{self, Doing},
+    draft::Comparing,
     list,
     names::{Named, named},
-    numbers::{Numbers, Standing, counted_of, stamp},
+    numbers::{Numbers, Standing, counted_of, spent, stamp},
     send,
     stack::{Kept, Stack},
 };
@@ -16,23 +15,21 @@ use crate::{
     chat,
     client::Host,
     format,
-    look::HasLook,
+    kit::{El, el, go, ib, many, print, scrolled, sideways, soft, time},
     model::{
-        Chat, HasModel, Provider, folder_name,
+        Chat, HasModel, Provider, Status, folder_name,
         names::reply_model_name,
         settings::{Comparison, ComparisonRun},
     },
-    ui::{Button, Kind, ModelMark, TextStyles, icon, layered, measured, scroll_box},
+    ui::ModelMark,
 };
 use gpui_kit::{
-    AnyElement, App, Context, Entity, IntoElement, ParentElement, Point, Render, Role,
-    ScrollHandle, SharedString, Styled, Subscription, Task, Window, div, prelude::*, px, relative,
+    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Subscription, Task,
+    Window,
 };
 use serde_json::Value;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-/// The least a run's column is wide.
-const COLUMN: f32 = 360.;
 /// A task longer than this, or of more lines, opens whole only when asked.
 const LONG: (usize, usize) = (240, 3);
 
@@ -50,7 +47,6 @@ pub(super) struct Grid {
     comparison: SharedString,
     runs: HashMap<SharedString, Run>,
     task_open: bool,
-    scroll: ScrollHandle,
     _hears: [Subscription; 2],
 }
 
@@ -78,7 +74,6 @@ impl Grid {
             comparison,
             runs: HashMap::new(),
             task_open: false,
-            scroll: ScrollHandle::new(),
             _hears: hears,
         };
         grid.follow(cx);
@@ -187,6 +182,8 @@ impl Grid {
                 }
                 None => Named {
                     label: "Deleted run".into(),
+                    model: "Deleted run".into(),
+                    level: SharedString::default(),
                     mark: ModelMark::of(Provider::Claude, ""),
                     account: None,
                 },
@@ -226,271 +223,197 @@ impl Grid {
         });
     }
 
-    /// What the runs are of, and what can be done with the one picked.
-    fn header(&self, comparison: &Comparison, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = cx.look();
-        // The window's title names the comparison; its heading is for assistive technology.
-        let lead = list::lead(comparison);
-        let title = lead.and_then(|lead| cx.model().workspace.read(cx).row(lead));
-        let title = title.map(|row| row.title.clone()).unwrap_or_default();
-        let folder = comparison.location.as_ref().filter(|it| it.has_folder());
-        let runs = format!("{} runs", comparison.runs.len());
-        let folder = folder.map(|folder| folder_name(&folder.path).to_owned());
-        let turns = comparison.one_at_a_time == Some(true);
-        let turns = turns.then(|| "One at a time".to_owned());
-        let said: Vec<String> = [Some(runs), folder, turns].into_iter().flatten().collect();
-        // Only the computer that made the worktrees can apply or remove them.
+    /// Whether this computer made the worktrees of the runs and has them still: it alone can apply what is
+    /// in them, or remove them.
+    fn stand(comparison: &Comparison, cx: &App) -> bool {
         let made_here = comparison.location.as_ref().is_some_and(|location| {
             let workspace = cx.model().workspace.read(cx);
             workspace.host_of_environment(&location.environment_id) == Host::Here
         });
-        let stand = comparison.isolation == "worktree" && comparison.removed.is_none() && made_here;
-        let opens = |doing: Doing, comparison: &Comparison| {
-            let comparison = comparison.clone();
-            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
-                dialog::open(doing, &comparison, cx)
-            }
-        };
+        comparison.isolation == "worktree" && comparison.removed.is_none() && made_here
+    }
+
+    /// What can be done with it as a whole, which stands in its head.
+    pub fn acts(comparison: &Comparison, cx: &App) -> Vec<El> {
         let applied = comparison.applied.is_some().then(|| {
-            let mark = icon("check", 14.).color(look.success);
-            div()
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .sized(look.text_sm, &look)
-                .text_color(look.success)
-                .child(mark)
-                .child("Applied")
+            el("small").key("applied").child("Applied")
         });
-        let apply = (stand && comparison.picked.is_some()).then(|| {
-            Button::new("apply", "Apply to folder").on_click(opens(Doing::Apply, comparison))
+        let whole = comparison.clone();
+        let removes = Self::stand(comparison, cx).then(|| {
+            ib("trash", "Remove the worktrees")
+                .key("remove-worktrees")
+                .press(move |_, _, cx| dialog::open(Doing::Remove, &whole, cx))
         });
-        let remove = stand.then(|| {
-            Button::icon("remove-worktrees", icon("trash", 16.), "Remove worktrees")
-                .on_click(opens(Doing::Remove, comparison))
-        });
-        let header = div()
-            .flex()
-            .flex_none()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_x(px(16.))
-            .gap_y(px(8.))
-            .px(px(14.))
-            .py(px(10.))
-            .border_b_1()
-            .border_color(look.border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .min_w(px(0.))
-                    .text_color(look.text_muted)
-                    .child(
-                        div()
-                            .id("comparison-title")
-                            .role(Role::Heading)
-                            .aria_label(title)
-                            .child(icon("columns-3", 16.).color(look.text_muted)),
-                    )
-                    .child(
-                        div()
-                            .sized(look.text_sm, &look)
-                            .whitespace_nowrap()
-                            .child(said.join(" · ")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .children(applied)
-                    .children(apply)
-                    .children(remove),
-            );
-        measured("comparison-header", header)
+        applied.into_iter().chain(removes).collect()
     }
 
     /// The task every run was sent, once.
-    fn task(&self, lead: Option<&Entity<Chat>>, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let look = cx.look();
-        let chat = lead?.read(cx);
-        let message = chat.messages.first()?;
-        let (text, images) = (message.text().trim().to_owned(), message.images.len());
-        if text.is_empty() && images == 0 {
-            return None;
-        }
-        let long = text.chars().count() > LONG.0 || text.lines().count() > LONG.1;
-        let shown = match images {
-            0 => text,
-            images => {
-                let between = if text.is_empty() { "" } else { " · " };
-                let noun = if images == 1 { "image" } else { "images" };
-                format!("{text}{between}{images} {noun}")
-            }
+    fn task(&self, lead: Option<&Entity<Chat>>, cx: &mut Context<Self>) -> El {
+        let line = el("p.compare-asked").key("comparison-task");
+        let message = lead.and_then(|lead| lead.read(cx).messages.first());
+        let Some(message) = message else {
+            return line;
         };
+        let (text, images) = (message.text().trim().to_owned(), message.images.len());
+        let long = text.chars().count() > LONG.0 || text.lines().count() > LONG.1;
+        let images = (images > 0).then(|| el("small").child(many(images, "image", "images")));
         let open = self.task_open;
+        let own = cx.weak_entity();
         let more = long.then(|| {
-            Button::new("task-more", if open { "Show less" } else { "Show all" })
-                .kind(Kind::Text)
+            el("button.link")
+                .key("task-more")
                 .expanded(open)
-                .on_click(cx.listener(move |grid, _, _, cx| {
-                    grid.task_open = !open;
-                    cx.notify();
-                }))
+                .child(if open { "Show less" } else { "Show all" })
+                .press(move |_, _, cx| {
+                    let _ = own.update(cx, |grid, cx| {
+                        grid.task_open = !open;
+                        cx.notify();
+                    });
+                })
         });
-        let task = div()
-            .flex()
-            .flex_none()
-            .items_start()
-            .gap(px(12.))
-            .px(px(14.))
-            .py(px(10.))
-            .border_b_1()
-            .border_color(look.border)
-            .bg(look.surface_1)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .text_size(look.text_sm)
-                    .leading(look.leading_normal)
-                    .text_color(look.text)
-                    .when(!open, |text| text.line_clamp(LONG.1).text_ellipsis())
-                    .child(shown),
-            )
-            .children(more);
-        Some(measured("comparison-task", task).into_any_element())
+        line.child(el("span").class_if(long && !open, "short").child(text))
+            .children(images)
+            .children(more)
     }
 
-    /// The column of the run at `at` of `count`, all of one width.
+    /// What a run took, cost and changed.
+    fn facts(&self, column: &Column, cx: &mut Context<Self>) -> Option<El> {
+        let chat = column.chat.as_ref()?;
+        let runs = chat.read(cx).running().is_some();
+        // Only what still runs is drawn again as time passes.
+        let now = if runs { cx.clock() } else { 0 };
+        let took = time(spent(&chat.read(cx).messages, now) / 1000.);
+        let numbers = self.runs.get(&column.run.conversation_id)?.numbers;
+        let tokens = numbers.map(|numbers| format!("{} tokens", numbers.tokens()));
+        let fact = |name: &'static str, value: El| {
+            el("div").child(el("dt").child(name)).child(value)
+        };
+        let cost = numbers.map(|numbers| numbers.cost()).unwrap_or_default();
+        let cost = el("dd").title(tokens.unwrap_or_default()).child(cost);
+        let (files, added, removed) = numbers.map(|numbers| numbers.files()).unwrap_or_default();
+        let lines = (added + removed > 0).then(|| el("b.add").child(format!("+{added}")));
+        let files = el("dd").title(format!("+{added} −{removed}")).child(files.to_string()).children(lines);
+        let list = el("dl.compare-facts")
+            .child(fact("Time", el("dd").child(took)))
+            .child(fact("Cost", cost))
+            .child(fact("Files", files));
+        Some(list)
+    }
+
+    /// The column of a run: what it is and came to, what it said, and what can be done with it.
     fn column(
         &mut self,
         at: usize,
-        count: usize,
         column: Column,
+        comparison: &Comparison,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let look = cx.look();
+    ) -> El {
         let id = column.run.conversation_id.clone();
+        let key = |part: &str| SharedString::from(format!("run-{at}{part}"));
         let standing = match &column.chat {
             Some(chat) => Standing::of(&chat.read(cx).messages),
             None => Standing::Waiting,
         };
-        let name = match column.repeat {
-            Some(repeat) => format!("{} #{repeat}", column.named.label),
-            None => column.named.label.to_string(),
+        let repeat = column.repeat.map(|repeat| format!("#{repeat}"));
+        let told = match standing {
+            // The light and the button to pick it say these.
+            Standing::Is(Status::Running | Status::Complete) => None,
+            other => Some(other.name().to_owned()),
         };
-        let header = self.run_header(at, &column, standing, window, cx);
-        // Its heading stays in view as the columns are scrolled, over what goes beneath it.
-        let stuck = (-self.scroll.offset().y).max(px(0.));
+        let level = Some(column.named.level.to_string()).filter(|level| !level.is_empty());
+        let level: Vec<String> = [level, repeat, told].into_iter().flatten().collect();
+        let account = column.named.account.as_ref();
+        let branch = column.run.branch.as_ref().filter(|_| comparison.removed.is_none());
+        let title = [account.map(|account| &account.name), branch];
+        let title: Vec<&str> = title.into_iter().flatten().map(|own| own.as_ref()).collect();
+        let name = el("span.name")
+            .title(title.join("\n"))
+            .child(el("span").child(column.named.model.clone()))
+            .child(el("small").child(level.join(", ")));
+        let picked = column.picked;
+        let running = standing == Standing::Is(Status::Running);
+        let choose = match running {
+            true => el("i.light.work").key(key("-running")),
+            false => {
+                let (grid, own) = (cx.weak_entity(), id.clone());
+                let button = if picked { go("Picked") } else { soft("Pick") };
+                button
+                    .class("small")
+                    .key(key("/pick"))
+                    .pressed(picked)
+                    .disabled(standing == Standing::Waiting)
+                    .press(move |_, _, cx| {
+                        let _ = grid.update(cx, |grid, cx| {
+                            grid.pick((!picked).then_some(&own), cx);
+                        });
+                    })
+            }
+        };
+        let header = el("header")
+            .key(key("-header"))
+            .child(print(&column.named.mark, 20., account.map(|account| account.color)))
+            .child(name)
+            .child(choose);
         let messages = self.messages(&id, cx);
-        let waits = (standing == Standing::Waiting).then(|| {
-            let start = column.chat.is_some().then(|| {
-                Button::new(SharedString::from(format!("run-{at}/start")), "Start now")
-                    .leading(icon("play", 14.))
-                    .gap(px(6.))
-                    .on_click(move |_, _, cx| send::start_waiting(&id, cx))
-            });
-            let waits = div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .py(px(16.))
-                .sized(look.text_sm, &look)
-                .text_color(look.text_muted)
-                .child("Waiting")
-                .children(start);
-            measured(format!("run-{at}-waiting"), waits)
+        let waits = (standing == Standing::Waiting && column.chat.is_some()).then(|| {
+            let own = id.clone();
+            let starts = soft("Start now")
+                .class("small")
+                .key(key("/start"))
+                .press(move |_, _, cx| send::start_waiting(&own, cx));
+            el("div.acts").key(key("-waiting")).child("Waits for the one before it.").child(starts)
         });
-        let drawn = div()
-            .id(SharedString::from(format!("run-{at}")))
-            .role(Role::Article)
-            .aria_label(name)
-            .flex()
-            // What is drawn last lies over the rest: the heading, which stands first.
-            .flex_col_reverse()
-            .flex_none()
-            .w(relative(1. / count as f32))
-            .when(at + 1 < count, |this| {
-                this.border_r_1().border_color(look.border)
-            })
-            .when(column.picked, |this| this.bg(look.accent_soft))
-            .child(
-                div()
-                    .flex_auto()
-                    .min_w(px(0.))
-                    .pt(px(4.))
-                    .px(px(14.))
-                    .pb(px(24.))
-                    .children(messages)
-                    .children(waits),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .relative()
-                    .top(stuck)
-                    .child(measured(format!("run-{at}-header"), header)),
-            );
-        measured(format!("run-{at}"), drawn).into_any_element()
+        let said = el("div.scroll.compare-in").key(key("-said"));
+        let said = match messages {
+            Some(messages) => said.put(messages),
+            None => said,
+        };
+        let said = scrolled(key("-scroll"), said.children(waits), window, cx);
+        let opens = column.chat.is_some().then(|| {
+            soft("Open chat")
+                .class("small")
+                .key(key("/open"))
+                .press(move |_, _, cx| Comparing::open_run(&id, cx))
+        });
+        let applies = (picked && Self::stand(comparison, cx)).then(|| {
+            let folder = comparison.location.as_ref();
+            let folder = folder.map(|folder| folder_name(&folder.path)).unwrap_or_default();
+            let whole = comparison.clone();
+            go(format!("Apply to {folder}"))
+                .class("small")
+                .key("apply")
+                .press(move |_, _, cx| dialog::open(Doing::Apply, &whole, cx))
+        });
+        el("section")
+            .key(key(""))
+            .role("article")
+            .says(column.named.label.clone())
+            .class_if(picked, "picked")
+            .child(header)
+            .children(self.facts(&column, cx))
+            .child(said)
+            .child(el("footer").children(opens).children(applies))
     }
 }
 
 impl Render for Grid {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let whole = div()
-            .id("comparison")
-            .role(Role::Region)
-            .aria_label("Comparison")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .size_full()
-            .min_w(px(0.))
-            .min_h(px(0.));
+        let whole = el("div.compare").key("comparison").role("region").says("Comparison");
         // It may be deleted while it shows, just before the window goes elsewhere.
-        let Some(mut comparison) = self.comparison(cx) else {
+        let Some(comparison) = self.comparison(cx) else {
             return whole;
         };
-        if comparison.removed.is_some() {
-            for run in &mut comparison.runs {
-                run.branch = None;
-            }
-        }
         let columns = self.columns(&comparison, cx);
         let lead = columns.first().and_then(|column| column.chat.clone());
-        let count = columns.len();
-        let drawn: Vec<AnyElement> = columns
+        let drawn: Vec<El> = columns
             .into_iter()
             .enumerate()
-            .map(|(at, column)| self.column(at, count, column, window, cx))
+            .map(|(at, column)| self.column(at, column, &comparison, window, cx))
             .collect();
-        let grid = div()
-            .flex()
-            .flex_none()
-            .w_full()
-            .min_w(px(COLUMN * count as f32))
-            .min_h_full()
-            .children(drawn);
-        let runs = scroll_box("comparison-runs")
-            .both_ways()
-            .track(&self.scroll)
-            .flex_1()
-            .min_h(px(0.))
-            .child(grid);
-        // What stands above them is on no layer, whether or not they are on one.
-        let scrolls = self.scroll.max_offset() != Point::default();
-        whole
-            .child(self.header(&comparison, cx))
-            .children(self.task(lead.as_ref(), cx))
-            .child(match scrolls {
-                true => layered(runs).into_any_element(),
-                false => runs.into_any_element(),
-            })
+        let task = self.task(lead.as_ref(), cx);
+        let columns = el("div.compare-cols").key("comparison-runs").children(drawn);
+        let columns = sideways("comparison-scroll", columns, window, cx);
+        whole.child(task).child(columns)
     }
 }

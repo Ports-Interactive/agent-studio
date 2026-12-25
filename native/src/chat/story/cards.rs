@@ -1,0 +1,139 @@
+//! The cards of a reply beside its words: what it asked, the pages and screens it made and the chats it
+//! started. While it runs each stands at the call it came of, and what waits for the user at its end.
+//! Once it ended what was asked stays in its work, and what it made follows its answer.
+use super::{
+    entry::{card, placed},
+    started,
+    tree::Node,
+};
+use crate::{
+    chat::Of,
+    model::{ActivityStatus, Tool, asks_the_user},
+    panels::{self, Made},
+    questions, reservations,
+    work::visual::publishes_artifact,
+};
+use gpui_kit::App;
+use std::collections::VecDeque;
+
+/// What a call makes that has a card of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Question,
+    Plan,
+    Chat,
+    /// A page on claude.ai.
+    Page,
+    Screen,
+}
+
+impl Kind {
+    fn of(tool: &Tool) -> Option<Self> {
+        if tool.parent_id.as_ref().is_some_and(|parent| !parent.is_empty()) {
+            return None;
+        }
+        let name = tool.name.strip_prefix("mcp__agent_studio__").unwrap_or(&tool.name);
+        Some(match name {
+            "studio_ask_user" => Self::Question,
+            name if asks_the_user(name) => Self::Question,
+            "EnterPlanMode" | "ExitPlanMode" => Self::Plan,
+            "chat_start" => Self::Chat,
+            "save_screen" => Self::Screen,
+            _ if publishes_artifact(tool) => Self::Page,
+            _ => return None,
+        })
+    }
+
+    fn asks(self) -> bool {
+        matches!(self, Self::Question | Self::Plan)
+    }
+}
+
+#[derive(Default)]
+pub struct Cards {
+    /// Those no call was met of yet, in their order. One with nothing in it stands at the end, as it
+    /// still waits.
+    by: Vec<(Kind, VecDeque<Vec<Node>>)>,
+    end: Vec<Node>,
+    /// Its agent still writes a question.
+    writes: bool,
+    /// What was asked folds with its work.
+    folds: bool,
+}
+
+impl Cards {
+    /// The cards of the reply `of`, which `runs` or stands as it did then, or whose work `shows` them
+    /// where it is over.
+    pub fn of(of: &Of, runs: bool, shows: bool, cx: &mut App) -> Self {
+        let mut cards = Self {
+            folds: !runs && shows,
+            ..Self::default()
+        };
+        let apart = !runs && !shows;
+        let mut waits = Vec::new();
+        for asked in questions::asked(of, cx) {
+            let kind = if asked.plan { Kind::Plan } else { Kind::Question };
+            let mut own = vec![card(asked.card, apart).into()];
+            if asked.waits {
+                waits.append(&mut own);
+            }
+            cards.add(kind, own);
+        }
+        let others = questions::others(of, cx);
+        cards.writes = others.iter().any(|piece| piece.key.contains("/draft/"));
+        let others = others.into_iter().map(|piece| card(piece, !runs).into());
+        let made = panels::cards(of, cx).into_iter().map(|(made, piece)| {
+            let kind = match made {
+                Made::Page => Kind::Page,
+                Made::Screen => Kind::Screen,
+            };
+            (kind, card(piece, !runs).into())
+        });
+        let started = started::cards(of, cx).into_iter();
+        let started = started.map(|own| (Kind::Chat, placed(own, !runs).into()));
+        let made: Vec<(Kind, Node)> = made.chain(started).collect();
+        if !runs {
+            cards.end.extend(others);
+            cards.end.extend(made.into_iter().map(|(_, own)| own));
+            return cards;
+        }
+        for (kind, own) in made {
+            cards.add(kind, vec![own]);
+        }
+        let holds = reservations::pieces(of, cx).into_iter();
+        cards.end.extend(holds.map(|piece| card(piece, false).into()));
+        cards.end.extend(others);
+        // What waits comes last, where a reader who follows the chat sees it.
+        cards.end.extend(waits);
+        cards
+    }
+
+    fn add(&mut self, kind: Kind, own: Vec<Node>) {
+        match self.by.iter_mut().find(|(known, _)| *known == kind) {
+            Some((_, known)) => known.push_back(own),
+            None => self.by.push((kind, VecDeque::from([own]))),
+        }
+    }
+
+    /// The card of the call `tool`, in place of its line: none where it has none.
+    pub fn take(&mut self, tool: &Tool) -> Option<Vec<Node>> {
+        let kind = Kind::of(tool)?;
+        let runs = tool.status == ActivityStatus::Running;
+        // What was asked and never answered is told by its card; a call that made nothing keeps its line.
+        if !runs && tool.status != ActivityStatus::Complete && !kind.asks() {
+            return None;
+        }
+        let own = self.by.iter_mut().find(|(known, _)| *known == kind);
+        let own = own.and_then(|(_, own)| own.pop_front());
+        // A question still being written stands at the end.
+        own.or((kind == Kind::Question && self.writes && runs).then(Vec::new))
+    }
+
+    /// Those no call was met of, then what waits.
+    pub fn rest(self) -> Vec<Node> {
+        let folds = self.folds;
+        let left = self.by.into_iter().filter(|(kind, _)| !(folds && kind.asks()));
+        let left = left.flat_map(|(_, own)| own).flatten();
+        left.chain(self.end).collect()
+    }
+}

@@ -4,25 +4,26 @@
 use super::{grid::Grid, list, names};
 use crate::{
     composer,
-    model::{ChatSettings, HasModel, Location, Place, new_id, next::ScratchesChanged},
+    model::{
+        ChatSettings, HasModel, Location, Place, accounts::ModelInfo, new_id,
+        next::ScratchesChanged,
+    },
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString};
 use std::collections::HashMap;
 
-/// An agent, account, model and reasoning, run `count` times.
+/// A run: an agent, account, model and reasoning.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Choice {
     pub id: SharedString,
     pub settings: ChatSettings,
-    pub count: usize,
 }
 
 impl Choice {
-    fn once(settings: ChatSettings) -> Self {
+    fn of(settings: ChatSettings) -> Self {
         Self {
             id: new_id(),
             settings,
-            count: 1,
         }
     }
 }
@@ -34,43 +35,38 @@ pub(super) struct Draft {
     pub one_at_a_time: bool,
 }
 
-/// Whether two are the same run (`sameRun`).
-fn same(one: &ChatSettings, other: &ChatSettings) -> bool {
-    one.provider == other.provider
-        && one.connection_id == other.connection_id
-        && one.model == other.model
-        && one.reasoning == other.reasoning
-        && one.persists() == other.persists()
-        && one.fast() == other.fast()
-}
-
 impl Draft {
-    /// Runs `settings` once more, beside the others or as one of them.
-    fn add(&mut self, settings: ChatSettings) {
-        let mut choices = self.choices.iter_mut();
-        match choices.find(|choice| same(&choice.settings, &settings)) {
-            Some(choice) => choice.count += 1,
-            None => self.choices.push(Choice::once(settings)),
-        }
-    }
-
-    /// Runs the choice `id` `count` times: at none it goes.
-    fn count(&mut self, id: &str, count: usize) {
-        if count == 0 {
-            self.choices.retain(|choice| choice.id != id);
-        } else if let Some(choice) = self.choices.iter_mut().find(|choice| choice.id == id) {
-            choice.count = count;
-        }
+    /// Another run beside the others, of `listed` a model none of them has yet, or else as the last.
+    fn add(&mut self, listed: &[ModelInfo], usual: impl Fn(&ModelInfo) -> SharedString) {
+        let Some(last) = self.choices.last().map(|choice| choice.settings.clone()) else {
+            return;
+        };
+        let has = |model: &&ModelInfo| {
+            let mut choices = self.choices.iter();
+            choices.any(|choice| {
+                choice.settings.provider == last.provider && choice.settings.model == model.id
+            })
+        };
+        let mut others = listed.iter().filter(|model| !model.id.is_empty() && !has(model));
+        let settings = match others.next() {
+            Some(model) => ChatSettings {
+                model: model.id.clone(),
+                reasoning: usual(model),
+                persistent: last.persistent.and(Some(false)),
+                ..last
+            },
+            None => last,
+        };
+        self.choices.push(Choice::of(settings));
     }
 
     pub fn total(&self) -> usize {
-        self.choices.iter().map(|choice| choice.count).sum()
+        self.choices.len()
     }
 
     /// What each run is sent with, in order.
     pub fn runs(&self) -> impl Iterator<Item = &ChatSettings> {
-        let choices = self.choices.iter();
-        choices.flat_map(|choice| std::iter::repeat_n(&choice.settings, choice.count))
+        self.choices.iter().map(|choice| &choice.settings)
     }
 }
 
@@ -179,21 +175,26 @@ impl Comparing {
         });
     }
 
-    /// Turns comparing on, with what the pickers hold once, or off again.
+    /// Turns comparing on, with who answers now, another model of the same agent and one of another, or
+    /// off again.
     pub fn toggle(cx: &mut App) {
         let Some(scratch) = Self::scratch(cx) else {
             return;
         };
         let settings = cx.model().next.read(cx).settings(cx);
+        let (listed, usual) = Self::listed(&settings, cx);
+        let other = composer::beside(settings.provider, cx);
         Self::of(cx).update(cx, |comparing, cx| {
             if comparing.preparing.is_some() {
                 return;
             }
             if comparing.drafts.remove(&scratch).is_none() {
-                let draft = Draft {
-                    choices: vec![Choice::once(settings)],
+                let mut draft = Draft {
+                    choices: vec![Choice::of(settings)],
                     one_at_a_time: false,
                 };
+                draft.add(&listed, usual);
+                draft.choices.extend(other.map(Choice::of));
                 comparing.drafts.insert(scratch, draft);
             }
             comparing.say(None, cx);
@@ -203,15 +204,57 @@ impl Comparing {
         next.update(cx, |_, cx| cx.notify());
     }
 
-    /// Adds what the pickers hold now, or runs it once more.
+    /// The models of the account `settings` go with, and the reasoning each was given last or has by
+    /// itself.
+    fn listed(
+        settings: &ChatSettings,
+        cx: &mut App,
+    ) -> (Vec<ModelInfo>, impl Fn(&ModelInfo) -> SharedString + use<>) {
+        let accounts = cx.model().accounts.clone();
+        let listed = accounts.update(cx, |accounts, cx| {
+            accounts.models(settings.provider, settings.connection_id.as_ref(), cx)
+        });
+        let preferences = &cx.model().workspace.read(cx).settings().preferences;
+        let levels = preferences.reasoning_by_provider.get(settings.provider.id()).cloned();
+        let usual = move |model: &ModelInfo| {
+            let remembered = levels.as_ref().and_then(|levels| levels.get(&*model.id));
+            remembered.unwrap_or(&model.default_reasoning).clone()
+        };
+        (listed, usual)
+    }
+
+    /// Adds a run.
     pub fn add(cx: &mut App) {
-        let settings = cx.model().next.read(cx).settings(cx);
-        Self::change(|draft| draft.add(settings), cx);
+        let last = Self::draft(cx).and_then(|draft| draft.choices.last());
+        let Some(last) = last.map(|choice| choice.settings.clone()) else {
+            return;
+        };
+        let (listed, usual) = Self::listed(&last, cx);
+        Self::change(|draft| draft.add(&listed, usual), cx);
         Self::of(cx).update(cx, |comparing, cx| comparing.say(None, cx));
     }
 
-    pub fn count(id: &SharedString, count: usize, cx: &mut App) {
-        Self::change(|draft| draft.count(id, count), cx);
+    /// Takes the run `id` out. Without any the new chat compares no more.
+    pub fn remove(id: &SharedString, cx: &mut App) {
+        Self::change(|draft| draft.choices.retain(|choice| choice.id != *id), cx);
+        if Self::draft(cx).is_some_and(|draft| draft.choices.is_empty()) {
+            Self::toggle(cx);
+        }
+    }
+
+    pub fn run(id: &str, cx: &App) -> Option<ChatSettings> {
+        let choices = &Self::draft(cx)?.choices;
+        let choice = choices.iter().find(|choice| choice.id == id)?;
+        Some(choice.settings.clone())
+    }
+
+    pub fn change_run(id: &str, settings: ChatSettings, cx: &mut App) {
+        let changes = |draft: &mut Draft| {
+            if let Some(choice) = draft.choices.iter_mut().find(|choice| choice.id == id) {
+                choice.settings = settings;
+            }
+        };
+        Self::change(changes, cx);
     }
 
     pub fn sequence(one_at_a_time: bool, cx: &mut App) {
@@ -291,28 +334,27 @@ mod tests {
     }
 
     #[test]
-    fn a_run_added_again_goes_once_more() {
-        let mut draft = Draft::default();
-        draft.add(settings("opus", "high"));
-        draft.add(settings("opus", "max"));
-        draft.add(settings("opus", "high"));
-        let counts: Vec<usize> = draft.choices.iter().map(|choice| choice.count).collect();
-        assert_eq!((counts, draft.total()), (vec![2, 1], 3));
-        let levels: Vec<&str> = draft.runs().map(|run| &*run.reasoning).collect();
-        assert_eq!(levels, ["high", "high", "max"]);
-        // Fast is another run, and turned off again it is the same.
-        let fast = |on| ChatSettings {
-            fast_mode: Some(on),
-            ..settings("opus", "high")
+    fn each_run_added_has_a_model_of_its_own_as_long_as_there_is_one() {
+        let model = |id: &str| ModelInfo {
+            id: id.to_owned().into(),
+            name: id.to_owned().into(),
+            default_reasoning: "low".into(),
+            ..ModelInfo::default()
         };
-        draft.add(fast(true));
-        draft.add(fast(false));
-        let counts: Vec<usize> = draft.choices.iter().map(|choice| choice.count).collect();
-        assert_eq!(counts, [3, 1, 1]);
-        // At none it goes.
-        let first = draft.choices[0].id.clone();
-        draft.count(&first, 0);
-        draft.count("gone", 4);
-        assert_eq!(draft.total(), 2);
+        let listed = [model(""), model("opus"), model("fable"), model("haiku")];
+        let usual = |model: &ModelInfo| model.default_reasoning.clone();
+        let mut draft = Draft {
+            choices: vec![Choice::of(settings("opus", "high"))],
+            one_at_a_time: false,
+        };
+        for _ in 0..3 {
+            draft.add(&listed, usual);
+        }
+        let runs: Vec<(&str, &str)> = draft
+            .runs()
+            .map(|run| (&*run.model, &*run.reasoning))
+            .collect();
+        let expected = [("opus", "high"), ("fable", "low"), ("haiku", "low"), ("haiku", "low")];
+        assert_eq!((runs.as_slice(), draft.total()), (expected.as_slice(), 4));
     }
 }

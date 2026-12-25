@@ -20,15 +20,11 @@ mod tests;
 
 use crate::{
     client::Host,
-    look::HasLook,
-    model::{HasModel, Image, Place},
-    ui::TextStyles,
+    kit::El,
+    model::{ChatSettings, HasModel, Image, Place},
 };
 use draft::Comparing;
-use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, IntoElement, ParentElement, Role, SharedString,
-    Styled, Task, Window, div, prelude::*, px,
-};
+use gpui_kit::{AnyView, App, AppContext as _, SharedString, Task, Window};
 use grid::Grid;
 
 /// The runs of the comparison the chat `chat` belongs to, side by side in the chat's place, or none
@@ -97,9 +93,25 @@ pub fn stands_beside(chat: &SharedString, cx: &App) -> bool {
     runs.is_some_and(|runs| runs.len() > 1 && runs.contains(chat))
 }
 
-/// The chips over the composer's text while a new chat compares.
-pub fn chips(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    chips::chips(window, cx)
+/// What can be done with the comparison of the chat `chat` as a whole, for its head.
+pub fn acts(chat: &str, cx: &App) -> Vec<El> {
+    let settings = cx.model().workspace.read(cx).settings();
+    let comparison = list::of(&settings.comparisons, chat);
+    comparison.map(|comparison| Grid::acts(comparison, cx)).unwrap_or_default()
+}
+
+/// The runs over the message's text while a new chat compares.
+pub fn chips(cx: &mut App) -> Option<El> {
+    chips::chips(cx)
+}
+
+/// What the run `id` of the new chat being written goes with.
+pub fn run(id: &str, cx: &App) -> Option<ChatSettings> {
+    Comparing::run(id, cx)
+}
+
+pub fn change_run(id: &str, settings: ChatSettings, cx: &mut App) {
+    Comparing::change_run(id, settings, cx);
 }
 
 /// Whether the new chat being written goes to several runs.
@@ -113,22 +125,13 @@ pub fn preparing(cx: &App) -> bool {
     Comparing::is_preparing(cx)
 }
 
-/// What the composer says above its tools of the new chat being written: its runs are being
-/// prepared, or why its task did not go.
-pub fn notice(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let look = cx.look();
-    let said = div()
-        .id("comparison-notice")
-        .mt(px(8.))
-        .text_size(look.text_sm)
-        .leading(look.leading_normal);
+/// What the message box says of the new chat being written: its runs are being prepared, or why its
+/// task did not go, which is an alert.
+pub fn notice(cx: &App) -> Option<(SharedString, bool)> {
     if Comparing::is_preparing(cx) {
-        let said = said.role(Role::Status).text_color(look.text_muted);
-        return Some(said.child("Preparing the runs…").into_any_element());
+        return Some(("Prepares the runs…".into(), false));
     }
-    let trouble = Comparing::trouble(cx)?;
-    let said = said.role(Role::Alert).text_color(look.warning);
-    Some(said.child(trouble).into_any_element())
+    Some((Comparing::trouble(cx)?, true))
 }
 
 /// Turns comparing on or off for the new chat being written.

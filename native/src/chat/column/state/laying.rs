@@ -1,8 +1,17 @@
 //! A frame of the column: which rows it shows, and where each lies.
 use super::{
-    super::{super::seen_end::AT_END, glide::Glide},
-    At, Blank, Column, Frame, Goes, Group, HAIR, LEAST, Laid, Place, Spot, Step, Touch,
+    super::{
+        super::seen_end::AT_END,
+        glide::{Glide, Rise},
+    },
+    At, BEGINS, Blank, Column, Follows, Frame, Goes, Group, HAIR, LEAST, Laid, Place, Spot, Step,
+    Touch,
 };
+use std::time::Duration;
+
+/// How long a page of a chat stays before it goes on by most of a view, and how much of that stays.
+const STAYS: Duration = Duration::from_secs(12);
+const KEEPS: f64 = 0.36;
 
 impl Column {
     /// Begins a frame.
@@ -12,6 +21,8 @@ impl Column {
             self.width = frame.width;
             self.forget_heights();
         }
+        // A message box that grows by a line takes the end along, and gives the room back.
+        self.was_high = self.view;
         self.view = frame.height;
         self.scale = frame.scale;
         self.now = Some(frame.now);
@@ -46,11 +57,22 @@ impl Column {
         };
         match all.and_then(|()| self.lay_out()) {
             Ok(laid) => {
+                // Too little stands above what is read for it to stay where it was: it comes up slowly.
+                if self.falls(&laid) {
+                    let now = self.now.expect("a frame began");
+                    self.rise = Some(Rise::new(-laid.shift, now));
+                    return self.step();
+                }
                 self.settle(laid);
                 Step::Done
             }
             Err(step) => step,
         }
+    }
+
+    fn falls(&self, laid: &Laid) -> bool {
+        let still = self.goes.is_none() && self.touch.is_none() && self.rise.is_none();
+        still && laid.shift < -3. && self.follows != Follows::AtOnce && self.brings
     }
 
     /// How far all of it is drawn from where it lies, so that it moves by whole pixels of the display
@@ -148,6 +170,10 @@ impl Column {
     fn from(&self, mut at: At, mut y: f64, blank: Blank) -> Result<Laid, Step> {
         self.ready(at.message)?;
         let mut shift = 0.;
+        // It may stand lower than its beginning while it comes up from there.
+        let now = self.now.expect("a frame began");
+        let low = self.rise.as_ref().and_then(|rise| rise.left(now));
+        let low = low.unwrap_or(0.);
         loop {
             // Up to the row at the top of the view,
             while y > HAIR {
@@ -158,9 +184,10 @@ impl Column {
                     }
                     None => {
                         // or to the column's beginning, no further down than it goes.
-                        if y > self.pads[0] {
-                            shift -= y - self.pads[0];
-                            y = self.pads[0];
+                        let most = self.pads[0] + low;
+                        if y > most {
+                            shift -= y - most;
+                            y = most;
                         }
                         break;
                     }
@@ -193,7 +220,7 @@ impl Column {
                 space: 0.,
                 following: false,
                 shift,
-                at_end: false,
+                ..Laid::default()
             };
             let begins = y >= self.pads[0] - HAIR && self.above(at)?.is_none();
             if gap <= HAIR || begins {
@@ -337,7 +364,7 @@ impl Column {
             }
         }
         if let Some(glide) = &self.glide {
-            return self.glided(glide, at, y);
+            return self.glided(glide, self.turn, at, y);
         }
         if self.following {
             return self.followed(at, y);
@@ -396,19 +423,58 @@ impl Column {
         Ok(Laid { following, ..laid })
     }
 
-    /// The chat follows its end. Blank space below it is filled first, and what a running reply folds
-    /// away leaves some, instead of pulling everything down.
-    fn followed(&self, at: At, y: f64) -> Result<Laid, Step> {
-        let Some(before) = self.end.filter(|_| self.space > 0. || self.live) else {
-            return self.at_its_end();
+    /// How far below the view the end of the column lies, laid out as `laid` from its first row.
+    fn left(&self, laid: &Laid) -> Result<f64, Step> {
+        let mut end = laid.end;
+        if end.is_none()
+            && let Some((last, top)) = laid.rows.last()
+        {
+            let (mut row, mut bottom) = (*last, top + self.known(*last)?);
+            while let Some(below) = self.below(row)? {
+                row = below;
+                bottom += self.known(row)?;
+            }
+            end = Some(bottom + self.pads[1]);
+        }
+        Ok(end.unwrap_or(0.) - self.view)
+    }
+
+    /// As far as it goes down by itself of the `left` that is left: a text longer than the view shows from
+    /// where it begins.
+    fn far(&self, left: f64, laid: &Laid) -> f64 {
+        let (Some(begins), Some((first, y))) = (self.last_text(), laid.rows.first()) else {
+            return left;
         };
+        let top = self.top_of(begins) - self.top_of(*first) + y;
+        let high = left + self.view - top;
+        match high > self.view - 60. {
+            true => left.min(top - BEGINS),
+            false => left,
+        }
+    }
+
+    /// The chat follows its end. Blank space below it is filled first, and what a running reply folds
+    /// away leaves some, instead of pulling everything down. What is new then moves it up slowly.
+    fn followed(&self, at: At, y: f64) -> Result<Laid, Step> {
+        // The message box took room from it, or gave some back.
+        let grew = self.view - self.was_high;
+        let room = match self.end {
+            _ if self.was_high <= 0. => 0.,
+            // As much as it covers of the end, or as there is above to come back.
+            Some(end) if grew < 0. => -(-grew).min((end - self.view).max(0.)),
+            _ => grew.clamp(0., self.past.max(0.)),
+        };
+        let y = y + room;
+        let before = self.end.unwrap_or(self.view);
         let laid = self.from(at, y, Blank::Any)?;
         let Some(end) = laid.end.filter(|end| *end <= self.view + HAIR) else {
-            return self.at_its_end();
+            return self.moves_on(at, y, laid);
         };
         let shorter = before - end;
+        let gap = self.view - end;
         let space = match shorter > HAIR {
-            true if self.live && self.brings => self.space + shorter,
+            // What folded or gave way leaves its room, whether its reply still runs or just ended.
+            true if self.brings => (self.space + shorter).max(gap.min(shorter + self.space)),
             // Something that turns out lower than it was, such as a field with its lines in it.
             true if self.live => self.space,
             true => 0.,
@@ -424,28 +490,70 @@ impl Column {
         })
     }
 
-    /// A message sent from the end is on its way there.
-    fn glided(&self, glide: &Glide, at: At, y: f64) -> Result<Laid, Step> {
-        let laid = self.from(at, y, Blank::UpTo(0.))?;
-        let mut end = laid.end;
-        if end.is_none()
-            && let Some((last, top)) = laid.rows.last()
-        {
-            let (mut row, mut bottom) = (*last, top + self.known(*last)?);
-            while let Some(below) = self.below(row)? {
-                row = below;
-                bottom += self.known(row)?;
-            }
-            end = Some(bottom + self.pads[1]);
-        }
-        let left = end.unwrap_or(0.) - self.view;
+    /// More came than there is room for below the view: the chat moves on as it follows.
+    fn moves_on(&self, at: At, y: f64, laid: Laid) -> Result<Laid, Step> {
         let now = self.now.expect("a frame began");
-        let Some(by) = glide.step(left, now) else {
-            return self.at_its_end();
+        let stays = Laid {
+            following: true,
+            ..laid.clone()
         };
-        let laid = self.from(at, y - by, Blank::UpTo(0.))?;
+        match self.follows {
+            Follows::AtOnce => self.at_its_end(),
+            Follows::Off if self.glide.is_none() => Ok(Laid {
+                following: false,
+                ..laid
+            }),
+            Follows::Page if self.glide.is_none() && self.live => {
+                let stands = self.stands.unwrap_or(now);
+                let turns = now.saturating_duration_since(stands) >= STAYS;
+                match turns {
+                    // By most of a view, and from there on once that was read.
+                    true => {
+                        let turn = Some(self.view * (1. - KEEPS));
+                        self.glided(&Glide::default(), turn, at, y)
+                    }
+                    false => Ok(stays),
+                }
+            }
+            _ => {
+                let glide = self.glide.unwrap_or_default();
+                self.glided(&glide, self.turn, at, y)
+            }
+        }
+    }
+
+    /// The chat is on its way to its end.
+    fn glided(
+        &self,
+        glide: &Glide,
+        turn: Option<f64>,
+        at: At,
+        y: f64,
+    ) -> Result<Laid, Step> {
+        if self.follows == Follows::AtOnce {
+            return self.at_its_end();
+        }
+        let laid = self.from(at, y, Blank::UpTo(self.space))?;
+        let left = self.left(&laid)?;
+        let left = match turn {
+            Some(turn) => left.min(turn),
+            None => self.far(left, &laid),
+        };
+        let now = self.now.expect("a frame began");
+        let step = glide.step(left.max(0.), self.view, now);
+        let Some(own) = step else {
+            // As good as there.
+            let laid = self.from(at, y - left.max(0.), Blank::UpTo(self.space))?;
+            return Ok(Laid {
+                following: true,
+                ..laid
+            });
+        };
+        let laid = self.from(at, y - own.by, Blank::UpTo(self.space))?;
         Ok(Laid {
             following: true,
+            step,
+            turn: turn.map(|turn| turn - own.by),
             ..laid
         })
     }
@@ -497,9 +605,16 @@ impl Column {
         if scrolls {
             self.pressed.clear();
         }
-        match &mut self.glide {
-            Some(glide) if !laid.at_end => glide.took(now),
-            _ => self.glide = None,
+        match laid.step.filter(|_| !laid.at_end) {
+            Some(step) => self.glide.get_or_insert_default().took(Some(step), now),
+            None => self.glide = None,
+        }
+        self.turn = laid.turn.filter(|left| *left > 0.6 && self.glide.is_some());
+        if self.rise.is_some_and(|rise| rise.left(now).is_none()) || scrolls {
+            self.rise = None;
+        }
+        if scrolls || self.past != before || self.stands.is_none() {
+            self.stands = Some(now);
         }
         self.anchor = laid.rows.first().copied();
         self.end = laid.end;

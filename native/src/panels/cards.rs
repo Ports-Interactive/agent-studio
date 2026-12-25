@@ -1,250 +1,81 @@
-//! The cards a reply opens its pages and screens by (MessageView.svelte, `.artifact-card` in
-//! styles.css): each fills what room there is, with a second part at its end that opens the same
-//! elsewhere.
+//! The cards a reply opens its pages and screens by (docs/REVAMP.md, Chat): what it made by its name, and
+//! what that is.
 use super::{Beside, SidePanels, found::Found, open, sides::Mode};
 use crate::{
     chat::{Of, Piece},
-    look::{HasLook, Tokens},
+    format,
+    kit::{El, Press, el, icon},
     model::{Block, HasModel, Message, Place, PublishedArtifact, ScreenCard},
-    motion::fading,
     text::{
-        artifacts::{Artifact, Fence, of_message},
+        artifacts::{Artifact, Fence, Language, of_message},
         marked::{Kind, lex},
     },
-    ui::{Held, Hinted, Icon, TextStyles, Touchable, icon, part, ringed, spinner},
+    ui::made_of,
 };
-use gpui_kit::{
-    AnyElement, App, Corners, Div, ElementId, IntoElement, ParentElement, Pixels, RenderOnce,
-    SharedString, Styled, Window, base, div, prelude::*, px,
-};
-use std::{
-    hash::{DefaultHasher, Hash, Hasher},
-    rc::Rc,
-};
+use gpui_kit::{AnyElement, App, ElementId, IntoElement, SharedString, Window};
+use std::rc::Rc;
 
-type OnClick = Rc<dyn Fn(&mut Window, &mut App)>;
-
-/// A button of a card: what it opens and how, or its end, an icon that opens it elsewhere.
-#[derive(IntoElement)]
-struct Opener {
-    id: ElementId,
-    icon: Icon,
-    /// What it opens, and how, in small letters at the end. The end of a card has neither.
-    title: Option<[SharedString; 2]>,
-    name: SharedString,
-    hint: Option<SharedString>,
-    /// Which of its sides end the card, the left one and the right one.
-    ends: [bool; 2],
-    on_click: OnClick,
+/// What a card opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Made {
+    /// A page, on claude.ai or of the reply's own text.
+    Page,
+    Screen,
 }
 
-impl Opener {
-    fn opens(
-        id: ElementId,
-        icon: Icon,
-        title: &SharedString,
-        how: impl Into<SharedString>,
-        on_click: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> Self {
-        let how = how.into();
-        Self {
-            id,
-            icon,
-            name: format!("{title} {how}").into(),
-            title: Some([title.clone(), how]),
-            hint: None,
-            ends: [true, true],
-            on_click: Rc::new(on_click),
-        }
-    }
-
-    /// The end of a card, which `name` tells and `hint` says once the pointer rests there.
-    fn end(
-        id: ElementId,
-        icon: Icon,
-        name: String,
-        hint: &'static str,
-        on_click: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> Self {
-        Self {
-            id,
-            icon,
-            name: name.into(),
-            title: None,
-            hint: Some(hint.into()),
-            ends: [false, true],
-            on_click: Rc::new(on_click),
-        }
-    }
-
-    /// Something else of the card follows it.
-    fn followed(mut self) -> Self {
-        self.ends[1] = false;
-        self
-    }
+/// The card of something called `title`, which is a `kind`.
+fn card_of(
+    key: impl Into<ElementId>,
+    sign: &str,
+    title: &SharedString,
+    kind: &'static str,
+    press: impl Fn(&Press, &mut Window, &mut App) + 'static,
+) -> El {
+    el("button.card")
+        .key(key)
+        .child(icon(sign, 16.))
+        .child(el("b").child(title.clone()))
+        .child(el("small").child(kind))
+        .press(press)
 }
 
-/// `.secondary`'s own text and room.
-fn face<E: Styled>(element: E, look: &Tokens) -> E {
-    element
-        .flex()
-        .items_center()
-        .gap(px(7.))
-        .min_h(look.control_md)
-        .px(px(13.))
-        .py(px(6.))
-        .border_1()
-        .text_size(look.text_base)
-        .weight(500.)
-        .leading(1.3)
-}
-
-/// What a card opens and how, side by side.
-fn named([title, how]: [SharedString; 2], look: &Tokens) -> [Div; 2] {
-    [
-        div().min_w(px(0.)).child(title),
-        div()
-            .flex_none()
-            .ml_auto()
-            .pl(px(8.))
-            .text_size(look.text_2xs)
-            .leading(1.3)
-            .whitespace_nowrap()
-            .text_color(look.text_muted)
-            .child(how),
-    ]
-}
-
-impl RenderOnce for Opener {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let look = cx.look();
-        let held = Held::new(self.id, None, true, window, cx);
-        let hovered = held.hovered();
-        let (ground, border) = match hovered {
-            true => (look.surface_3, look.border_hover),
-            false => (look.surface_2, look.border_strong),
-        };
-        let is_end = self.title.is_none();
-        let color = match is_end && !hovered {
-            true => look.text_muted,
-            false => look.text,
-        };
-        let ground = fading(&held.id, "background", ground, window, cx);
-        let border = fading(&held.id, "border", border, window, cx);
-        let color = fading(&held.id, "color", color, window, cx);
-        let radius = |ends: bool| if ends { look.radius_lg } else { px(0.) };
-        let [left, right] = self.ends.map(radius);
-        let corners = Corners {
-            top_left: left,
-            top_right: right,
-            bottom_right: right,
-            bottom_left: left,
-        };
-        let on_click = self.on_click;
-        let mark = self.icon.color(match is_end {
-            true => color,
-            false => look.accent_strong,
-        });
-        let button = face(base::Button::new(held.id.clone()), &look)
-            .track_focus(&held.focus)
-            .touches(&held.touch)
-            .accessibility_label(self.name)
-            .rounded_tl(corners.top_left)
-            .rounded_tr(corners.top_right)
-            .rounded_br(corners.bottom_right)
-            .rounded_bl(corners.bottom_left)
-            .bg(ground)
-            .border_color(border)
-            .text_color(color)
-            .cursor_pointer()
-            .map(|this| match is_end {
-                true => this.flex_none().justify_center().ml(px(-1.)).px(px(10.)),
-                false => this.flex_1().min_w(px(0.)).justify_start().text_left(),
-            })
-            .when_some(self.hint, |this, hint| this.hint(hint))
-            .on_click(move |_, window, cx| on_click(window, cx))
-            .child(mark)
-            .children(
-                self.title
-                    .map(|title| named(title, &look))
-                    .into_iter()
-                    .flatten(),
-            );
-        ringed(button, &held, look.radius_lg).corners(corners)
-    }
-}
-
-/// The parts of one card, side by side.
-fn whole(parts: impl IntoIterator<Item = Opener>) -> Div {
-    div()
-        .flex()
-        .min_w(px(0.))
-        .max_w_full()
-        .children(parts.into_iter().collect::<Vec<_>>())
-}
-
-/// Opens a page of a reply in the chat the window shows.
-fn opens(found: &Rc<Found>, mode: Mode) -> impl Fn(&mut Window, &mut App) + 'static {
-    let found = found.clone();
-    move |_, cx| {
+fn written(key: impl Into<ElementId>, found: Found) -> El {
+    let (sign, kind) = match found.artifact.language {
+        Language::Svg => ("image", "Drawing"),
+        _ => ("app-window", "Page"),
+    };
+    let title = found.artifact.title.clone();
+    let found = Rc::new(found);
+    card_of(key, sign, &title, kind, move |_, _, cx| {
         let Some(chat) = cx.model().nav.read(cx).chat().cloned() else {
             return;
         };
         let sides = SidePanels::of(cx);
         sides.update(cx, |sides, cx| {
-            sides.open_artifact(&chat, (*found).clone(), mode, cx);
+            sides.open_artifact(&chat, (*found).clone(), Mode::Panel, cx);
         });
-    }
+    })
 }
 
-fn card_of(id: ElementId, found: Found) -> Div {
-    let title = found.artifact.title.clone();
-    let how = format!("Open {}", found.artifact.language.name());
-    let found = Rc::new(found);
-    let large = opens(&found, Mode::Large);
-    let main = Opener::opens(
-        part(&id, "open"),
-        icon("panels-top-left", 16.),
-        &title,
-        how,
-        large,
-    );
-    let side = Opener::end(
-        part(&id, "side"),
-        icon("panel-right-open", 16.),
-        format!("Open {title} in side panel"),
-        "Open in side panel",
-        opens(&found, Mode::Panel),
-    );
-    whole([main.followed(), side])
-}
-
-/// The card of an artifact, as an answer shows one in place of its code: it opens it large, and from
-/// its end beside the chat the window shows.
+/// The card of an artifact, as an answer shows one in place of its code: it opens it beside the chat the
+/// window shows.
 pub fn artifact_card(id: impl Into<ElementId>, artifact: &Artifact, _: &App) -> AnyElement {
-    card_of(id.into(), Found::written(artifact.clone())).into_any_element()
+    written(id, Found::written(artifact.clone())).into_any_element()
 }
 
 /// The card an artifact becomes that its reply is still writing, with how far it got.
-pub fn writing_card(title: &SharedString, source: &str, cx: &App) -> AnyElement {
-    let look = cx.look();
+pub fn writing_card(title: &SharedString, source: &str, _: &App) -> AnyElement {
     let lines = match source {
         "" => 0,
         source => source.split('\n').count(),
     };
-    let count = crate::format::english(lines as f64, 0);
+    let count = format::english(lines as f64, 0);
     let lines = if lines == 1 { "line" } else { "lines" };
-    let row = face(div(), &look)
-        .flex_1()
-        .min_w(px(0.))
-        .border_color(look.border)
-        .rounded(look.radius_lg)
-        .text_color(look.text_muted)
-        .child(spinner(16., look.text_muted, cx));
-    let how = SharedString::from(format!("Writing · {count} {lines}"));
-    let [title, how] = named([title.clone(), how], &look);
-    let row = row.child(title).child(how);
-    whole([]).child(row).into_any_element()
+    el("div.card.busy")
+        .child(el("i.light.work"))
+        .child(el("b").child(title.clone()))
+        .child(el("small").child(format!("Writing, {count} {lines}")))
+        .into_any_element()
 }
 
 /// The card of a page the reply showed with its tool, at its marker in the answer.
@@ -253,69 +84,35 @@ pub fn card(of: &Of, id: &str, cx: &mut App) -> Option<Piece> {
     let revision = Found::shown(message, id)?.artifact.revision;
     let (of, id) = (of.clone(), SharedString::from(id.to_owned()));
     let key = of.key(format!("artifact/{id}"));
-    let card = Piece::new(key.clone(), revision.unwrap_or_default(), move |_, cx| {
+    Some(Piece::new(key.clone(), revision.unwrap_or_default(), move |_, cx| {
         let found = of.read(cx).and_then(|message| Found::shown(message, &id));
-        let card = found.map(|found| card_of(key.clone().into(), found));
-        div().children(card).into_any_element()
-    });
-    // Between paragraphs, as the card of a block of the answer's own is.
-    Some(card.margins(14., 14.))
+        let card = found.map(|found| written(key.clone(), found));
+        card.unwrap_or_else(|| el("div")).into_any_element()
+    }))
 }
 
 /// The claude.ai artifact a reply published or opened: it opens beside the chat, in the window's own
-/// claude.ai session, and from its end in the browser. Where the window shows no such pages, it
-/// opens in the browser alone.
-fn page_card(id: ElementId, of: &Of, page: &PublishedArtifact, in_window: bool) -> Div {
-    let mark = icon("app-window", 16.);
-    let url = page.url.clone();
-    let browses = move |_: &mut Window, cx: &mut App| cx.open_url(&url);
-    if !in_window {
-        return whole([Opener::opens(
-            id,
-            mark,
-            &page.title,
-            "Open on claude.ai",
-            browses,
-        )]);
-    }
+/// claude.ai session, or in the browser where the window shows no such pages.
+fn page_card(key: SharedString, of: &Of, page: &PublishedArtifact, in_window: bool) -> El {
     let (chat, message, opened) = (of.chat_id.clone(), of.message.clone(), page.clone());
-    let main = Opener::opens(
-        part(&id, "open"),
-        mark,
-        &page.title,
-        "claude.ai",
-        move |_, cx| {
+    card_of(key, "app-window", &page.title, "Page", move |_, _, cx| match in_window {
+        true => {
             let (message, page) = (message.clone(), opened.clone());
             open(&chat, Beside::Page { message, page }, cx);
-        },
-    );
-    let browser = Opener::end(
-        part(&id, "browser"),
-        icon("external-link", 15.),
-        format!("Open {} in browser", page.title),
-        "Open in browser",
-        browses,
-    );
-    whole([main.followed(), browser])
+        }
+        false => cx.open_url(&opened.url),
+    })
 }
 
-fn screen_card(id: ElementId, screen: &ScreenCard) -> Div {
+fn screen_card(key: SharedString, screen: &ScreenCard) -> El {
     let place = Place::Screen {
         environment: screen.environment_id.clone(),
         id: screen.id.clone(),
     };
-    let mut opener = Opener::opens(
-        part(&id, "open"),
-        icon("layout-dashboard", 16.),
-        &screen.title,
-        "Open screen",
-        move |_, cx| {
-            let nav = cx.model().nav.clone();
-            nav.update(cx, |nav, cx| nav.go(place.clone(), cx));
-        },
-    );
-    opener.hint = Some(format!("Open {}", screen.title).into());
-    whole([opener])
+    card_of(key, "layout-dashboard", &screen.title, "Screen", move |_, _, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.go(place.clone(), cx));
+    })
 }
 
 /// The artifacts that follow a reply's answer: those it shows as code, and those of its earlier
@@ -354,58 +151,54 @@ fn following(message: &Message) -> Vec<Artifact> {
     all
 }
 
-/// The cards of the pages and screens a reply made that its answer does not place itself, one after
-/// another in lines: the piece stands in the chat's own room above and below.
-pub fn pieces(of: &Of, cx: &mut App) -> Vec<Piece> {
+/// The cards of the pages and screens a reply made that its answer does not place itself.
+pub fn cards(of: &Of, cx: &mut App) -> Vec<(Made, Piece)> {
     let Some(message) = of.read(cx) else {
         return Vec::new();
     };
-    let artifacts = following(message);
+    // While it runs its work shows what it says on the way, with the pages in it.
+    let artifacts = match message.is_running() {
+        true => Vec::new(),
+        false => following(message),
+    };
     let (pages, screens) = (message.published_artifacts.clone(), message.screens.clone());
-    if artifacts.is_empty() && pages.is_empty() && screens.is_empty() {
-        return Vec::new();
+    let in_window = SidePanels::of(cx).read(cx).shows_sites;
+    let mut cards = Vec::new();
+    for page in pages {
+        let key = of.key(format_args!("page/{}", page.id));
+        let version = made_of((page.revision, &page.title, in_window));
+        let (name, of) = (key.clone(), of.clone());
+        cards.push((
+            Made::Page,
+            Piece::new(key, version, move |_, _| {
+                page_card(name.clone(), &of, &page, in_window).into_any_element()
+            }),
+        ));
     }
-    let mut made = DefaultHasher::new();
-    for page in &pages {
-        (&page.id, page.revision, &page.title).hash(&mut made);
+    for screen in screens {
+        let key = of.key(format_args!("screen/{}", screen.id));
+        let version = made_of((screen.revision, &screen.title));
+        let name = key.clone();
+        cards.push((
+            Made::Screen,
+            Piece::new(key, version, move |_, _| {
+                screen_card(name.clone(), &screen).into_any_element()
+            }),
+        ));
     }
-    for screen in &screens {
-        (&screen.id, screen.revision, &screen.title).hash(&mut made);
+    for artifact in artifacts {
+        let key = of.key(format_args!("written/{}", artifact.id));
+        let version = made_of((artifact.source.len(), &artifact.title));
+        let name = key.clone();
+        cards.push((
+            Made::Page,
+            Piece::new(key, version, move |_, _| {
+                written(name.clone(), Found::written(artifact.clone())).into_any_element()
+            }),
+        ));
     }
-    for artifact in &artifacts {
-        (&artifact.id, artifact.source.len(), &artifact.title).hash(&mut made);
-    }
-    let (of, artifacts) = (of.clone(), Rc::new(artifacts));
-    let key = of.key("pages");
-    let own = key.clone();
-    vec![Piece::new(key, made.finish(), move |_, cx| {
-        let in_window = SidePanels::of(cx).read(cx).shows_sites;
-        let group = |cards: Vec<Div>| {
-            let cards = cards.into_iter().map(|card| card.flex_auto());
-            let row = div().flex().flex_wrap().flex_auto().gap(GAP);
-            (cards.len() > 0).then(|| row.children(cards))
-        };
-        let named = |id: &SharedString| part(&own.clone().into(), id.clone());
-        let pages = pages.iter();
-        let pages = pages.map(|page| page_card(named(&page.id), &of, page, in_window));
-        let screens = screens.iter();
-        let screens = screens.map(|screen| screen_card(named(&screen.id), screen));
-        let artifacts = artifacts.iter();
-        let artifacts = artifacts
-            .map(|artifact| card_of(named(&artifact.id), Found::written(artifact.clone())));
-        let groups = [pages.collect(), screens.collect(), artifacts.collect()];
-        div()
-            .flex()
-            .flex_wrap()
-            .items_stretch()
-            .gap(GAP)
-            .children(groups.map(group).into_iter().flatten())
-            .into_any_element()
-    })]
+    cards
 }
-
-/// Between two cards.
-const GAP: Pixels = px(8.);
 
 #[cfg(test)]
 mod tests {

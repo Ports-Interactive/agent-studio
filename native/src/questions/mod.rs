@@ -1,7 +1,7 @@
 //! What a reply asks its user (docs/MIGRATION-2.0.md, ticket 10): questions, the forms of MCP servers,
-//! and the plans it proposes. Each stands under the reply's answer as a card of its own, and what the
-//! user began to answer stays in the window's memory while its chat is left
-//! (`model::recall`), until it is sent.
+//! and the plans it proposes. What waits stands at the end of the reply, and what was answered where it
+//! was asked (`chat::story`). What the user began to answer stays in the window's memory while its chat
+//! is left (`model::recall`), until it is sent. The message box answers what waits too (`waiting`).
 mod answers;
 mod card;
 mod elicitation;
@@ -13,19 +13,17 @@ mod tests;
 
 use crate::{
     chat::{Of, Piece},
-    look::HasLook,
+    kit::El,
     model::{
-        ActivityStatus, Elicitation, HasModel, Message, Question, QuestionAnswer, QuestionDraft,
-        QuestionItem, recall::recall,
+        ActivityStatus, Chat, Elicitation, HasModel, Message, Question, QuestionAnswer,
+        QuestionDraft, QuestionItem, recall::recall,
     },
 };
+use card::Live;
 use elicitation::ElicitationForm;
 use form::QuestionForm;
 use futures::{FutureExt, future::BoxFuture};
-use gpui_kit::{
-    AnyElement, App, BoxShadow, Entity, Hsla, IntoElement, Pixels, SharedString, Window, div,
-    point, px,
-};
+use gpui_kit::{App, Context, Entity, IntoElement, SharedString, Subscription, Window};
 use plans::Decision;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -48,9 +46,6 @@ pub struct Asker {
     /// Somebody still waits for the answer.
     pub running: bool,
     pub send: Option<Send>,
-    /// The size of the text around the card, on whose lines parts of it stand: a chat's own is
-    /// `text_md`.
-    pub around: Pixels,
 }
 
 impl Asker {
@@ -67,7 +62,6 @@ impl Asker {
             connection,
             running: message.is_running(),
             send: None,
-            around: cx.look().text_md,
         }
     }
 
@@ -116,17 +110,6 @@ fn name(kind: &str, id: &str) -> SharedString {
     format!("{kind}/{id}").into()
 }
 
-/// A shadow that only spreads around what casts it: `0 0 0 4px` in CSS.
-fn spread(color: Hsla, by: Pixels) -> BoxShadow {
-    BoxShadow {
-        color,
-        offset: point(px(0.), px(0.)),
-        blur_radius: px(0.),
-        spread_radius: by,
-        inset: false,
-    }
-}
-
 /// One number for everything `parts` says.
 fn version(parts: impl Hash) -> u64 {
     let mut hash = DefaultHasher::new();
@@ -134,21 +117,51 @@ fn version(parts: impl Hash) -> u64 {
     hash.finish()
 }
 
-/// The questions, forms and plans of a reply, under its answer.
-pub fn pieces(of: &Of, cx: &mut App) -> Vec<Piece> {
+/// A question of a reply, or its request about a plan.
+pub struct Asked {
+    pub card: Piece,
+    /// It waits for its user.
+    pub waits: bool,
+    /// It is about a plan.
+    pub plan: bool,
+}
+
+/// What the reply `of` asked its user, in that order.
+pub fn asked(of: &Of, cx: &mut App) -> Vec<Asked> {
     let Some(message) = of.read(cx).filter(|message| message.is_reply()) else {
         return Vec::new();
     };
-    let nothing = message.questions.is_empty()
-        && message.proposed_plans.is_empty()
-        && message.elicitations.is_empty()
-        && !message.is_running();
-    if nothing {
+    if message.questions.is_empty() {
+        return Vec::new();
+    }
+    let (asker, questions) = (Asker::of(of, message, cx), message.questions.clone());
+    let asked = questions.into_iter().map(|request| {
+        let plan = request.plan_approval.is_some();
+        let waits = asker.is_waited_for(&request);
+        let sent = |cx: &mut App| match plan {
+            true => decision(&asker, &request, cx).read(cx).is_sent(),
+            false => form_of(&asker, &request, cx).read(cx).sent().is_some(),
+        };
+        Asked {
+            waits: waits && !sent(cx),
+            plan,
+            card: question(of, &asker, request, cx),
+        }
+    });
+    asked.collect()
+}
+
+/// What else a reply asks: the questions its agent still writes, the plans it proposes and the forms of
+/// MCP servers.
+pub fn others(of: &Of, cx: &mut App) -> Vec<Piece> {
+    let Some(message) = of.read(cx).filter(|message| message.is_reply()) else {
+        return Vec::new();
+    };
+    let running = message.is_running();
+    if message.proposed_plans.is_empty() && message.elicitations.is_empty() && !running {
         return Vec::new();
     }
     let asker = Asker::of(of, message, cx);
-    let running = message.is_running();
-    let questions = message.questions.clone();
     let drafts = message.run_id.as_ref().filter(|_| running).map(|run| {
         let drafts = of.chat.read(cx).question_drafts.get(run);
         shown_drafts(drafts.map_or(&[][..], Vec::as_slice), message)
@@ -156,44 +169,31 @@ pub fn pieces(of: &Of, cx: &mut App) -> Vec<Piece> {
     let plans = message.proposed_plans.clone();
     let receipts = message.elicitations.clone();
     let mut pieces = Vec::new();
-    for request in questions {
-        pieces.extend(question(of, &asker, request, cx));
-    }
     for draft in drafts.into_iter().flatten() {
         let (request, changes) = (draft_request(&draft), draft.revision);
         let key = of.key(format_args!("draft/{}", draft.id));
-        let piece = Piece::new(key, changes, move |window, cx| {
-            card::draw_writing(&request, window, cx)
-        });
-        pieces.push(piece.margins(16., 16.));
+        pieces.push(Piece::new(key, changes, move |window, cx| {
+            card::draw_writing(&request, window, cx).into_any_element()
+        }));
     }
-    for plan in plans {
+    let (last, asks) = (plans.len(), plans::is_implementable(of, cx));
+    for (at, plan) in plans.into_iter().enumerate() {
+        let asks = asks && at + 1 == last;
         let key = of.key(format_args!("proposal/{}", plan.id));
-        let changes = version((plan.revision, plan.complete, running));
+        let changes = version((plan.revision, plan.complete, running, asks));
         let (of, said) = (of.clone(), plan.text.clone());
-        let piece = Piece::new(key, changes, move |_, cx| {
-            plans::proposed(&of, &plan, running, cx)
+        let piece = Piece::new(key, changes, move |_, _| {
+            plans::proposed(&of, &plan, running, asks).into_any_element()
         });
-        let piece = piece.says(move |cx| vec![plans::said(&said, cx)]);
-        pieces.push(piece.margins(14., 14.));
-    }
-    if plans::is_implementable(of, cx) {
-        let reply = of.clone();
-        let piece = Piece::new(of.key("implement"), 0, move |_, cx| {
-            plans::implement(&reply, cx)
-        });
-        pieces.push(piece.margins(14., 14.));
+        pieces.push(piece.says(move |cx| vec![plans::said(&said, cx)]));
     }
     for receipt in receipts {
         let form = elicitation_form(&asker, &receipt, cx);
         let changes = version((form.read(cx).changes(), receipt.revision, running));
-        let waits = running && receipt.status == "pending";
-        let room = if waits { 14. } else { 8. };
         let key = of.key(format_args!("elicitation/{}", receipt.id));
-        let piece = Piece::new(key, changes, move |window, cx| {
-            elicitation::draw(&form, window, cx)
-        });
-        pieces.push(piece.margins(room, room));
+        pieces.push(Piece::new(key, changes, move |window, cx| {
+            elicitation::draw(&form, window, cx).into_any_element()
+        }));
     }
     pieces
 }
@@ -203,71 +203,218 @@ pub fn offers_plan(of: &Of, cx: &App) -> bool {
     plans::is_implementable(of, cx)
 }
 
-/// A question of a reply that waits or no longer does, or its request about a plan, whatever became
-/// of that.
-fn question(of: &Of, asker: &Asker, request: Question, cx: &mut App) -> Option<Piece> {
-    let (changes, room) = match &request.plan_approval {
-        Some(_) => (decision(asker, &request, cx).read(cx).changes(), 14.),
-        None => {
-            let form = question_form(asker, &request, cx)?;
-            (form.read(cx).changes(), 16.)
+/// A question of a reply, or its request about a plan, whatever became of it.
+fn question(of: &Of, asker: &Asker, request: Question, cx: &mut App) -> Piece {
+    let (changes, plan) = match &request.plan_approval {
+        Some(approval) => {
+            let decision = decision(asker, &request, cx);
+            let shows = plans::shows(asker, &request, &decision, cx);
+            let plan = approval.text.clone().filter(|_| shows);
+            (decision.read(cx).changes(), plan)
         }
+        None if is_open(&request) => (form_of(asker, &request, cx).read(cx).changes(), None),
+        None => (0, None),
     };
     let state = (request.revision, &*request.status, asker.running);
     let changes = version((state, changes));
     let key = of.key(format_args!("question/{}", request.id));
     let asker = asker.clone();
-    let plan = request.plan_approval.as_ref();
-    let plan = plan.and_then(|approval| approval.text.clone());
     let draw = move |window: &mut Window, cx: &mut App| {
-        let drawn = ask(&asker, &request, window, cx);
-        drawn.unwrap_or_else(|| div().into_any_element())
+        ask(&asker, &request, window, cx).into_any_element()
     };
-    let piece = Piece::new(key, changes, draw).says(move |cx| {
+    Piece::new(key, changes, draw).says(move |cx| {
         let plan = plan.iter().map(|plan| plans::said(plan, cx));
         plan.collect()
-    });
-    Some(piece.margins(room, room))
+    })
 }
 
-/// The card of a question, or of a request about a plan, for whoever shows one elsewhere than under
-/// a reply: none once a question was answered, which its reply goes on from.
-pub fn ask(
-    asker: &Asker,
-    request: &Question,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<AnyElement> {
+/// The card of a question, or of a request about a plan, for whoever shows one elsewhere than under a
+/// reply.
+pub fn ask(asker: &Asker, request: &Question, window: &mut Window, cx: &mut App) -> El {
     if let Some(approval) = &request.plan_approval {
         let decision = decision(asker, request, cx);
-        return Some(plans::approval(
-            asker, request, approval, &decision, window, cx,
-        ));
+        return plans::approval(asker, request, approval, &decision, cx);
     }
-    let form = question_form(asker, request, cx)?;
-    Some(card::draw(asker, request, &form, window, cx))
+    match is_open(request) {
+        true => {
+            let form = form_of(asker, request, cx);
+            card::draw(asker, request, &form, window, cx)
+        }
+        false => card::over(request, None),
+    }
+}
+
+/// Whether nobody answered `request` yet, as far as its reply told.
+fn is_open(request: &Question) -> bool {
+    request.status == "pending"
 }
 
 /// The card of what an MCP server asks for, as `ask` is of a question.
-pub fn elicit(
-    asker: &Asker,
-    receipt: &Elicitation,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+pub fn elicit(asker: &Asker, receipt: &Elicitation, window: &mut Window, cx: &mut App) -> El {
     let form = elicitation_form(asker, receipt, cx);
     elicitation::draw(&form, window, cx)
 }
 
-/// How far the user is with `request`, or none where it was answered.
-fn question_form(asker: &Asker, request: &Question, cx: &mut App) -> Option<Entity<QuestionForm>> {
-    if request.status == "answered" {
-        return None;
+/// What waits for its user in a chat, which the message box answers too.
+pub struct Waiting {
+    /// Its agent does nothing until then.
+    pub blocks: bool,
+    what: Waits,
+}
+
+#[derive(Clone)]
+enum Waits {
+    Answer(Live),
+    Plan(Asker, SharedString, Entity<Decision>),
+}
+
+/// What the running reply of the chat `id` waits for, the latest of it.
+pub fn waiting(chat: &Entity<Chat>, id: &SharedString, cx: &mut App) -> Option<Waiting> {
+    let message = chat.read(cx).running()?;
+    let of = Of {
+        chat: chat.clone(),
+        chat_id: id.clone(),
+        message: message.id.clone(),
+        last: true,
+        read_only: false,
+    };
+    let (asker, requests) = (Asker::of(&of, message, cx), message.questions.clone());
+    let waits = |request: &&Question| asker.is_waited_for(request);
+    let request = requests.iter().rev().find(waits)?;
+    let blocks = request.nonblocking != Some(true);
+    let what = match &request.plan_approval {
+        Some(_) => {
+            let decision = decision(&asker, request, cx);
+            if decision.read(cx).is_sent() {
+                return None;
+            }
+            Waits::Plan(asker, request.id.clone(), decision)
+        }
+        None => {
+            let form = form_of(&asker, request, cx);
+            if form.read(cx).sent().is_some() {
+                return None;
+            }
+            let request = Rc::new(request.clone());
+            Waits::Answer(Live { asker, request, form })
+        }
+    };
+    Some(Waiting { blocks, what })
+}
+
+impl Waiting {
+    /// The request it is.
+    pub fn id(&self) -> &SharedString {
+        match &self.what {
+            Waits::Answer(live) => &live.request.id,
+            Waits::Plan(_, request, _) => request,
+        }
     }
+
+    /// Hears of everything that changes with it.
+    pub fn hears<V: 'static>(
+        &self,
+        cx: &mut Context<V>,
+        heard: impl Fn(&mut V, &mut Context<V>) + 'static,
+    ) -> Subscription {
+        match &self.what {
+            Waits::Answer(live) => cx.observe(&live.form, move |own, _, cx| heard(own, cx)),
+            Waits::Plan(_, _, decision) => cx.observe(decision, move |own, _, cx| heard(own, cx)),
+        }
+    }
+
+    /// Whether an answer is on its way.
+    pub fn is_sending(&self, cx: &App) -> bool {
+        match &self.what {
+            Waits::Answer(live) => live.form.read(cx).busy,
+            Waits::Plan(_, _, decision) => decision.read(cx).is_busy(),
+        }
+    }
+
+    /// Whether one arrived, which the reply has yet to say.
+    pub fn is_sent(&self, cx: &App) -> bool {
+        match &self.what {
+            Waits::Answer(live) => live.form.read(cx).sent().is_some(),
+            Waits::Plan(_, _, decision) => decision.read(cx).is_sent(),
+        }
+    }
+
+    pub fn is_plan(&self) -> bool {
+        matches!(self.what, Waits::Plan(..))
+    }
+
+    /// Whether the user writes what should change of the plan.
+    pub fn is_changing(&self, cx: &App) -> bool {
+        match &self.what {
+            Waits::Plan(_, _, decision) => decision.read(cx).is_changing(),
+            Waits::Answer(_) => false,
+        }
+    }
+
+    pub fn stop_changing(&self, cx: &mut App) {
+        if let Waits::Plan(_, _, decision) = &self.what {
+            decision.update(cx, |decision, cx| decision.change(false, cx));
+        }
+    }
+
+    /// Presses the option with the number `digit`, from 1 on, of the question that is next: false where
+    /// there is none.
+    pub fn digit(&self, digit: usize, window: &mut Window, cx: &mut App) -> bool {
+        let Waits::Answer(live) = &self.what else {
+            return false;
+        };
+        let at = live.form.read(cx).at;
+        let options = live.request.questions.get(at).map_or(0, |own| own.options.len());
+        let there = self.blocks && (1..=options).contains(&digit);
+        if there {
+            live.press(at, digit - 1, window, cx);
+        }
+        there
+    }
+
+    /// What Enter does in the message box with nothing in it: it sends the answers, or goes on to the
+    /// first question without one. False where it means nothing here.
+    pub fn enter(&self, cx: &mut App) -> bool {
+        match &self.what {
+            Waits::Answer(live) => {
+                let begun = live.form.read(cx).begun.clone();
+                if begun.answers_all(&live.request) {
+                    live.send(cx);
+                    return true;
+                }
+                live.form.update(cx, |form, cx| {
+                    form.goes_on(&live.request);
+                    form.changed(cx);
+                });
+                self.blocks
+            }
+            Waits::Plan(..) if !self.is_changing(cx) => false,
+            Waits::Plan(..) => {
+                self.says("", cx);
+                true
+            }
+        }
+    }
+
+    /// Answers with `words` written in the message box: they answer what has no answer yet, stand beside
+    /// the one the user is at, or say what should change of a plan.
+    pub fn says(&self, words: &str, cx: &mut App) {
+        match &self.what {
+            Waits::Answer(live) => live.form.update(cx, |form, cx| {
+                let answer = form.begun.with(&live.request, form.at, words.trim());
+                form.send(&live.asker, answer, cx);
+            }),
+            Waits::Plan(asker, request, decision) => decision.update(cx, |decision, cx| {
+                decision.send_back(asker, request, words, cx);
+            }),
+        }
+    }
+}
+
+/// How far the user is with `request`.
+fn form_of(asker: &Asker, request: &Question, cx: &mut App) -> Entity<QuestionForm> {
     let scope = name("question", &request.id);
-    let form = recall(&asker.chat, scope, cx, QuestionForm::new);
-    let sent = form.read(cx).is_sent();
-    (!sent).then_some(form)
+    recall(&asker.chat, scope, cx, |_| QuestionForm::default())
 }
 
 fn decision(asker: &Asker, request: &Question, cx: &mut App) -> Entity<Decision> {

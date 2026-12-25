@@ -2,16 +2,18 @@
 //! its dialogs choose.
 mod ahead;
 mod drops;
+mod engine;
 mod find;
 mod folders;
 mod offers;
-mod toolbar;
+mod page;
+mod who;
 
 use super::{ChatPage, column::Handle};
 use crate::{
     format::{self, Millis},
     model::{HasModel, Letter, Model, Place, staged::Staged, user_message},
-    testing::{choose_all, click, focused, keys, place, reads, settle, stage, turn, wheel},
+    testing::{choose_all, click, focused, keys, place, places, reads, settle, stage, turn, wheel},
     ui::typing,
 };
 use gpui_kit::{
@@ -92,11 +94,9 @@ fn open(workspace: Value, to: Place, cx: &mut TestAppContext) -> Shown<'_> {
         let over = cx.model().nav.read(cx).over();
         let over: Vec<_> = over.map(|(_, view)| view.clone()).collect();
         let chat = div().flex().flex_col().size_full().child(page);
-        div()
-            .size_full()
-            .child(chat)
-            .children(over)
-            .into_any_element()
+        let root = crate::kit::page(cx).put(chat);
+        let root = over.into_iter().fold(root, |root, view| root.put(view));
+        root.into_any_element()
     });
     settle(cx);
     let page = made.borrow().clone().expect("it was drawn");
@@ -200,7 +200,7 @@ fn a_bubble_is_as_wide_as_its_words(cx: &mut TestAppContext) {
     chat["messages"][0] = message("said", "user", "Which one?", json!({}));
     let workspace = json!({ "conversations": [chat] });
     let shown = open(workspace, Place::Chat("one".into()), cx);
-    let bubble = place("bubble", shown.cx).expect("the bubble").size;
+    let bubble = place("said/mine/words/bubble", shown.cx).expect("the bubble").size;
     assert!(bubble.width < px(140.), "{bubble:?}");
 }
 
@@ -209,7 +209,7 @@ fn a_chat_opens_at_its_end_and_goes_back_to_where_it_was_read(cx: &mut TestAppCo
     let workspace = json!({ "conversations": [long("one", 30), long("two", 30)] });
     let mut shown = open(workspace, Place::Chat("one".into()), cx);
     assert!(shown.column().with(|column| column.is_at_its_end()));
-    assert!(shown.row("one-a29/heading").is_some(), "{:?}", shown.rows());
+    assert!(shown.row("one-a29/who").is_some(), "{:?}", shown.rows());
     shown.wheel(-900.);
     let read = shown.rows()[0].clone();
     assert!(!shown.column().with(|column| column.is_at_its_end()));
@@ -395,7 +395,7 @@ fn jump_to_latest_goes_to_the_end_and_follows_it(cx: &mut TestAppContext) {
     assert!(shown.cx.update(|window, _| typing(window)));
 }
 
-/// A message sent from the end glides there, and one sent from above it leaves the reader alone.
+/// A message sent glides into view, from wherever its reader was.
 #[gpui_kit::test]
 fn a_message_sent_from_the_end_glides_into_view(cx: &mut TestAppContext) {
     let workspace = json!({ "conversations": [long("one", 30)] });
@@ -403,16 +403,21 @@ fn a_message_sent_from_the_end_glides_into_view(cx: &mut TestAppContext) {
     let run = shown.send("one", "Go on");
     let glides = shown.column().with(|column| column.is_moving());
     assert!(glides, "it is on its way");
-    settle(shown.cx);
+    // Slowly, so that it can be followed.
+    for _ in 0..8 {
+        settle(shown.cx);
+    }
     let ended = shown.column().with(|column| column.is_moving());
     assert!(!ended && shown.follows());
     shown.app.ends(&run, "complete");
     settle(shown.cx);
     shown.wheel(-900.);
-    let read = shown.rows();
+    assert!(!shown.follows());
     shown.send("one", "And on");
-    settle(shown.cx);
-    assert_eq!(shown.rows(), read);
+    for _ in 0..8 {
+        settle(shown.cx);
+    }
+    assert!(shown.follows());
 }
 
 /// A chat is read aloud in its order: whose each message is and when, its words, and how a reply ended
@@ -435,7 +440,6 @@ fn a_chat_is_read_to_who_cannot_see_it(cx: &mut TestAppContext) {
         "Label Which tests fail?".into(),
         format!("Heading Opus 5.6, {at}"),
         "Label Two of them.".into(),
-        "Status".into(),
         "Label The CLI ended.".into(),
     ] {
         assert!(left.any(|read| *read == line), "{line} in {read:#?}");
@@ -443,7 +447,7 @@ fn a_chat_is_read_to_who_cannot_see_it(cx: &mut TestAppContext) {
     shown.send("one", "Go on");
     settle(shown.cx);
     let read = reads(shown.cx);
-    assert!(read.iter().any(|line| line == "Label Responding"));
+    assert!(read.iter().any(|line| line.starts_with("Status Thinking")), "{read:#?}");
 }
 
 /// An alert opens its chat at its end, wherever that was read.
@@ -530,8 +534,7 @@ fn a_started_chat_and_the_one_that_started_it_lead_to_each_other(cx: &mut TestAp
         model.nav.read_with(shown.cx, |nav, _| nav.place().clone())
     }
     assert_eq!(place(&mut shown), Place::Chat(id(212).into()));
-    assert!(shown.place("of-chat").is_some());
-    click("of-chat/open", shown.cx);
+    click("of-chat", shown.cx);
     assert_eq!(place(&mut shown), Place::Chat(id(211).into()));
 }
 
@@ -552,7 +555,7 @@ fn a_chat_that_could_not_be_read_is_read_again(cx: &mut TestAppContext) {
         Ok(json!({ "chats": [{ "id": "chat-39", "file": "f", "chat": last, "kept": [] }] }))
     });
     click("read-again", shown.cx);
-    assert!(shown.row("chat-39-a2/heading").is_some());
+    assert!(shown.row("chat-39-a2/who").is_some());
 }
 
 /// Keys that scroll do so with the keyboard nowhere too, and a field keeps those that are its own.

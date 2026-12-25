@@ -218,5 +218,5 @@ area under [State](#state). Nothing is pushed.
 | Side panel | done: `panel/` holds the tabs and what opens inside, `panels/` the pages, files and sub-agents of each chat, `viewers/viewer.rs` one file as large as the window |
 | Usage, Settings, Now, the dialogs of accounts and computers | done, with their tests |
 | Customize | done |
-| Workflows and screens | to do |
+| Workflows and screens | done, with the kit of what agents make |
 

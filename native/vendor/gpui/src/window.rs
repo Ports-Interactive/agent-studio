@@ -6532,6 +6532,48 @@ impl Window {
         color: Hsla,
         cx: &App,
     ) -> Result<()> {
+        let renderer = &cx.svg_renderer;
+        self.paint_mask_with(
+            bounds,
+            path,
+            transformation,
+            animation,
+            color,
+            &mut |params| renderer.render_alpha_mask(params, data),
+        )
+    }
+
+    /// Paint a mask that `draw` makes, as [`Self::paint_svg`] paints one of an SVG. It is handed how
+    /// large the mask is, in pixels of its own, and how much of that the drawing takes from its top
+    /// left corner, and answers how much of each pixel is covered, row by row. It is asked once for
+    /// every `key` and size.
+    pub fn paint_mask(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        key: SharedString,
+        transformation: TransformationMatrix,
+        color: Hsla,
+        draw: &mut dyn FnMut(Size<DevicePixels>, Size<f32>) -> Vec<u8>,
+    ) -> Result<()> {
+        self.paint_mask_with(bounds, key, transformation, None, color, &mut |params| {
+            let whole = params.size.map(|side| i32::from(side) as f32);
+            let room = params.room.map_or(whole, |room| {
+                room.map(|side| side as f32 / 64. * SMOOTH_SVG_SCALE_FACTOR)
+            });
+            Ok(Some((params.size, draw(params.size, room))))
+        })
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn paint_mask_with(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        path: SharedString,
+        transformation: TransformationMatrix,
+        animation: Option<SpriteAnimation>,
+        color: Hsla,
+        draw: &mut dyn FnMut(&RenderSvgParams) -> Result<Option<(Size<DevicePixels>, Vec<u8>)>>,
+    ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
         let element_opacity = self.element_opacity();
@@ -6557,8 +6599,7 @@ impl Window {
         let Some(tile) =
             self.sprite_atlas
                 .get_or_insert_with(params.clone().into(), &mut || {
-                    let Some((size, bytes)) = cx.svg_renderer.render_alpha_mask(&params, data)?
-                    else {
+                    let Some((size, bytes)) = draw(&params)? else {
                         return Ok(None);
                     };
                     Ok(Some((size, Cow::Owned(bytes))))

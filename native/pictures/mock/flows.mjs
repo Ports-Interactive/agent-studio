@@ -90,7 +90,7 @@ export function flowsOf(world, { id, iso, now, timeOf, location, environment, se
     const keep = (name, kind, body, updatedAt, told = []) => {
       const read = kind === 'run' ? readRun(body) : readDefinition(body);
       if (!read) throw new Error(`the store does not read ${name}`);
-      const whole = { id: id(`flow ${name}`), kind, revision: 3, updatedAt, body };
+      const whole = { id: id(`flow ${name}`), kind, revision: 3, seq: told?.length ?? 0, updatedAt, body };
       docs.push({ ...whole, ...summarize(whole) });
       if (kind === 'run') events[whole.id] = told;
       return whole.id;

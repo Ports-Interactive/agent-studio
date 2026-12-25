@@ -128,6 +128,30 @@ it('suppresses viewed chat events across devices without replay, while other cha
   expect(JSON.parse(f.send.mock.calls[1][1]).kind).toBe('test');
   expect(readFileSync(join(f.directory, 'web-push.json'), 'utf8')).not.toContain('desktop:tab');
 });
+it('tells of nothing while a computer holds alerts back, nor later of what came meanwhile', async () => {
+  const f = fixture();
+  const waiting = workspace('complete');
+  f.service.changed(emptyShared(), waiting);
+  f.service.tell(false);
+  expect(f.service.tells()).toBe(false);
+  const muted = workspace('error');
+  f.service.changed(emptyShared(), muted);
+  await f.settle();
+  f.service.test('session');
+  await vi.waitFor(() => expect(f.send).toHaveBeenCalledTimes(1));
+  expect(JSON.parse(f.send.mock.calls[0][1]).kind).toBe('test');
+  // The relay started again still holds them back.
+  f.restart();
+  expect(f.service.status('session')).toMatchObject({ enabled: true, muted: true });
+  f.service.tell(true);
+  f.service.changed(emptyShared(), waiting);
+  f.service.changed(emptyShared(), muted);
+  await f.settle();
+  expect(f.send).toHaveBeenCalledTimes(1);
+  f.service.changed(emptyShared(), workspace('error'));
+  await f.settle();
+  await vi.waitFor(() => expect(f.send).toHaveBeenCalledTimes(2));
+});
 it('holds a chat alert for a computer to open it, while tests and prompt delivery are immediate', async () => {
   const f = fixture();
   const done = workspace('complete');

@@ -1,5 +1,8 @@
 //! The notes of a run: what its orchestrator keeps, and what the user writes for it.
-use super::{Side, parts::{adds, sect_with}};
+use super::{
+    Side,
+    parts::{adds, sect_with},
+};
 use crate::{
     kit::{El, area, cancel, danger, el, field, go, ib_of},
     model::HasModel,
@@ -8,8 +11,8 @@ use crate::{
 };
 use agent_studio_core::workflows::model::{Author, Mode, Note, Run};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, KeyDownEvent, SharedString, Window,
-    InteractiveElement as _,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, KeyDownEvent, SharedString,
+    Window,
     base::input::{InputState, TextareaState},
 };
 
@@ -91,14 +94,14 @@ impl Side {
 fn form(side: &Entity<Side>, run: &SharedString, editing: &Editing) -> El {
     let (saves, enters, away) = (side.clone(), side.clone(), side.clone());
     let (own, to) = (run.clone(), run.clone());
-    let title = field(&editing.title, "Title").key("note/title").on_key_down(
-        move |event: &KeyDownEvent, _, cx: &mut App| {
+    let title = field(&editing.title, "Title")
+        .key("note/title")
+        .on_key_down(move |event: &KeyDownEvent, _, cx: &mut App| {
             if event.keystroke.key == "enter" {
                 cx.stop_propagation();
                 enters.update(cx, |side, cx| side.save_note(&to, cx));
             }
-        },
-    );
+        });
     let shut = move |_: &mut Window, cx: &mut App| {
         away.update(cx, |side, cx| {
             side.editing = None;
@@ -106,9 +109,14 @@ fn form(side: &Entity<Side>, run: &SharedString, editing: &Editing) -> El {
         });
     };
     let acts = el("div.acts")
-        .child(go("Save").key("save").disabled(editing.busy).press(move |_, _, cx| {
-            saves.update(cx, |side, cx| side.save_note(&own, cx));
-        }))
+        .child(
+            go("Save")
+                .key("save")
+                .disabled(editing.busy)
+                .press(move |_, _, cx| {
+                    saves.update(cx, |side, cx| side.save_note(&own, cx));
+                }),
+        )
         .child(cancel("Cancel", shut).key("cancel"));
     el("div.w-note-form")
         .key("note-form")
@@ -120,7 +128,11 @@ fn form(side: &Entity<Side>, run: &SharedString, editing: &Editing) -> El {
 
 fn card(side: &Entity<Side>, run: &SharedString, note: &Note, cx: &App) -> El {
     let now = cx.now();
-    let name = if note.title.is_empty() { "Note" } else { &note.title };
+    let name = if note.title.is_empty() {
+        "Note"
+    } else {
+        &note.title
+    };
     let author = match note.author {
         Author::User => "You",
         Author::Orchestrator => "Its lead",
@@ -130,13 +142,14 @@ fn card(side: &Entity<Side>, run: &SharedString, note: &Note, cx: &App) -> El {
     let of = run.clone();
     let id = SharedString::from(format!("note/{}", note.id));
     let key = |does: &str| SharedString::from(format!("{id}/{does}"));
-    let edit = ib_of("pencil", 13., format!("Edit {name}")).key(key("edit")).press(
-        move |_, window, cx| {
+    let edit = ib_of("pencil", 13., format!("Edit {name}"))
+        .key(key("edit"))
+        .press(move |_, window, cx| {
             edits.update(cx, |side, cx| side.edit_note(Some(&own), window, cx));
-        },
-    );
-    let delete = ib_of("trash", 13., format!("Delete {name}")).key(key("delete")).press(
-        move |_, _, cx| {
+        });
+    let delete = ib_of("trash", 13., format!("Delete {name}"))
+        .key(key("delete"))
+        .press(move |_, _, cx| {
             let gone = Written {
                 id: Some(gone.id.clone()),
                 title: gone.title.clone(),
@@ -144,8 +157,7 @@ fn card(side: &Entity<Side>, run: &SharedString, note: &Note, cx: &App) -> El {
                 deleted: true,
             };
             deletes.update(cx, |side, cx| side.write_note(&of, gone, cx));
-        },
-    );
+        });
     let by = format!("{author}, {}", run_time(Some(&note.updated_at), now));
     let head = el("div.w-note-head")
         .child(el("b").child(name.to_owned()))
@@ -168,7 +180,10 @@ pub fn notes(side: &Entity<Side>, id: &SharedString, run: &Run, cx: &App) -> Opt
     if let Some(editing) = &side.read(cx).editing {
         return Some(whole.child(form(side, id, editing)));
     }
-    let cards: Vec<El> = kept.into_iter().map(|note| card(side, id, note, cx)).collect();
+    let cards: Vec<El> = kept
+        .into_iter()
+        .map(|note| card(side, id, note, cx))
+        .collect();
     let adds_ = side.clone();
     Some(whole.children(cards).child(adds("Note", move |window, cx| {
         adds_.update(cx, |side, cx| side.edit_note(None, window, cx));

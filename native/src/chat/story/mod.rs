@@ -296,7 +296,7 @@ fn trail(
     let head = live::head(of, lane, &stretches, answers, cx);
     let mut own_trail = match reads {
         true => around(|| el("div.trail")),
-        false => around(|| el("div.steps")),
+        false => around(|| el("div.by-steps")),
     };
     for stretch in stretches {
         own_trail.extend(stretch::entries(lane, stretch, &mut cards, cx));

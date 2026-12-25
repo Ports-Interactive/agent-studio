@@ -864,6 +864,39 @@ fn settings_changed_on_both_devices_are_taken_from_the_relay(cx: &mut TestAppCon
     page.is_read("last at");
 }
 
+/// The relay alone knows of the phones and browsers signed in to it, and whether they are told.
+#[gpui_kit::test]
+fn phones_and_browsers_are_listed_and_their_alerts_held_back(cx: &mut TestAppContext) {
+    const NOW: i64 = 1_797_951_600_000;
+    let answers = json!({
+        "relay_resume": "https://relay.example.com", "relay_sync": { "left": 0, "notice": "" },
+        "desktop_notification_settings": { "enabled": true, "sound": true },
+    });
+    let mut page = open(desktop(json!({ "answers": answers })), cx);
+    let devices = |alerts: bool| {
+        json!({ "status": 200, "body": { "alerts": alerts, "devices": [
+            { "id": "a", "kind": "phone", "name": "iPhone", "seen": NOW - 5000, "alerts": true },
+            { "id": "b", "kind": "computer", "name": "Browser on Windows",
+                "seen": NOW - 3 * 3_600_000, "alerts": false },
+        ] } })
+    };
+    page.staged.answers("relay_request", move |asked| {
+        Ok(devices(asked["body"]["on"] != false))
+    });
+    page.does(|cx| frame::go_setting("data", cx));
+    page.is_read("devices, last at");
+    page.is_read("iPhone");
+    page.is_read("3 h ago");
+    page.does(|cx| frame::go_setting("alerts", cx));
+    page.click("phone");
+    let asked = page.staged.asked("relay_request");
+    let last = asked.last().unwrap();
+    assert_eq!(
+        (&last["method"], &last["path"], &last["body"]),
+        (&json!("PUT"), &json!("v1/devices/alerts"), &json!({ "on": false }))
+    );
+}
+
 #[gpui_kit::test]
 fn a_computer_is_renamed_and_an_empty_one_forgotten(cx: &mut TestAppContext) {
     let computers = json!({ "fleet": { "computers": [
@@ -877,6 +910,40 @@ fn a_computer_is_renamed_and_an_empty_one_forgotten(cx: &mut TestAppContext) {
     page.click("computer/save");
     page.is_read("Workshop, This computer");
     assert_eq!(page.fleet()["computers"][0]["name"], "Workshop");
+}
+
+/// A distribution is stopped once that is confirmed, and started again at once.
+#[gpui_kit::test]
+fn a_distribution_is_stopped_and_started_from_its_menu(cx: &mut TestAppContext) {
+    let mut page = open(with_ubuntu(&["codex"]), cx);
+    page.is_read("WSL running");
+    let found = |running: bool| {
+        json!({ "distributions": [{ "id": "u", "name": "Ubuntu", "running": running }],
+            "warning": null })
+    };
+    page.staged.answers("discover_wsl", move |_| Ok(found(false)));
+    page.staged.answers("set_wsl_running", |_| Ok(Value::Null));
+    let asked = |page: &Page| -> Vec<Value> {
+        let all = page.staged.asked("set_wsl_running").into_iter();
+        all.map(|asked| asked["running"].clone()).collect()
+    };
+    page.choose("computer/u", "Stop Ubuntu");
+    assert!(asked(&page).is_empty(), "it asks first");
+    page.is_read("It starts again with the next message.");
+    page.click("sure/yes");
+    assert_eq!(asked(&page), [json!(false)]);
+    page.is_read("WSL stopped");
+    assert_eq!(told_now(page.cx).as_deref(), Some("Ubuntu has stopped."));
+    page.staged.answers("discover_wsl", move |_| Ok(found(true)));
+    page.choose("computer/u", "Start Ubuntu");
+    assert_eq!(asked(&page), [json!(false), json!(true)]);
+    page.is_read("WSL running");
+    page.staged.answers("set_wsl_running", |_| Err("Ubuntu did not start.".into()));
+    page.staged.answers("discover_wsl", move |_| Ok(found(false)));
+    page.choose("computer/u", "Stop Ubuntu");
+    page.click("sure/yes");
+    page.choose("computer/u", "Start Ubuntu");
+    assert_eq!(told_now(page.cx).as_deref(), Some("Ubuntu did not start."));
 }
 
 #[gpui_kit::test]

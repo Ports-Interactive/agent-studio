@@ -166,6 +166,22 @@ fn what_is_written_is_read_as_it_stands(cx: &mut TestAppContext) {
     assert_eq!(place("all", cx), before);
 }
 
+/// What would be cut in a row of a grid has that row be as high as it is.
+#[gpui_kit::test]
+fn a_row_of_a_grid_is_as_high_as_what_is_in_it(cx: &mut TestAppContext) {
+    let (_, cx) = window(
+        |_, _, _| {
+            let code = el("pre.w-code").key("code").child("one\ntwo\nthree");
+            let text = el("p.w-text").key("text").child("A line of its own.");
+            vec![el("div.w-in").style("width:300px").child(text).child(code).into()]
+        },
+        cx,
+    );
+    let (text, code) = (place("text", cx).unwrap(), place("code", cx).unwrap());
+    assert!(text.size.height > px(14.), "{text:?}");
+    assert!(code.size.height > px(50.) && code.top() > text.bottom(), "{code:?}");
+}
+
 #[gpui_kit::test]
 fn a_question_has_the_keyboard_until_it_is_answered(cx: &mut TestAppContext) {
     let (told, cx) = window(

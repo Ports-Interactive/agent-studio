@@ -33,7 +33,9 @@ fn drags(shown: &mut Shown, name: &str) -> Duration {
     for frame in 0..80 {
         by = point(px(0.), px(-(frame as f32) * 1.5));
         if frame == 40 {
-            shown.cx.update(|_, cx| cx.global_mut::<Measures>().0.clear());
+            shown
+                .cx
+                .update(|_, cx| cx.global_mut::<Measures>().0.clear());
         }
         let began = Instant::now();
         shown.cx.simulate_mouse_move(from + by, Some(held), none);
@@ -51,11 +53,16 @@ fn drags(shown: &mut Shown, name: &str) -> Duration {
     settle(shown.cx);
     // All that is in sight went along, as far as there is more of the graph to see.
     let after = cards(shown);
-    let went = before.iter().filter_map(|(name, was)| Some(after.get(name)?.origin - was.origin));
+    let went = before
+        .iter()
+        .filter_map(|(name, was)| Some(after.get(name)?.origin - was.origin));
     let went: Vec<_> = went.collect();
     assert!(!went.is_empty(), "a card stays in sight");
     let first = went[0];
-    assert!(went.iter().all(|own| (*own - first).magnitude() < 2.), "{went:?}");
+    assert!(
+        went.iter().all(|own| (*own - first).magnitude() < 2.),
+        "{went:?}"
+    );
     took.sort();
     took[took.len() / 2]
 }
@@ -74,7 +81,10 @@ fn with_steps(count: usize) -> Value {
         let step = |at: usize| {
             let (kind, config) = match at {
                 0 => ("start", json!({})),
-                _ => ("agent", json!({ "prompt": "Go on from {{previous.output}}." })),
+                _ => (
+                    "agent",
+                    json!({ "prompt": "Go on from {{previous.output}}." }),
+                ),
             };
             json!({
                 "id": format!("s{at}"), "key": format!("s{at}"), "type": kind,

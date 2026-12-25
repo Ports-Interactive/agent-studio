@@ -84,6 +84,12 @@ export const PLACES = {
   messages: 'customize("messages")',
   step: 'set({list:"flows"});go("flow",{flow:"ship",run:"",node:"n2"})',
   flowrun: 'set({list:"flows"});go("flow",{flow:"ship",run:"r9",node:""})',
+  goal: 'set({list:"flows"});go("flow",{flow:"issues",run:"",node:""})',
+  loop: 'set({list:"flows"});go("flow",{flow:"morning",run:"",node:"n3"})',
+  timed: 'set({list:"flows"});go("flow",{flow:"morning",run:"",node:"n1"})',
+  alarm: 'set({list:"flows"});go("flow",{flow:"alarm",run:"",node:"n5"})',
+  flowsteps: 'set({list:"flows"});S.shown["w-more"]=true;go("flow",{flow:"ship",run:"",node:"n3"})',
+  flowruns: 'set({list:"flows"});S.opts.wTab="runs";go("flow",{flow:"ship",run:"",node:""})',
 };
 
 const KINDS = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.webp': 'image/webp' };

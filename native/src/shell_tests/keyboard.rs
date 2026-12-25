@@ -185,13 +185,10 @@ fn the_keyboard_goes_through_the_window_as_it_reads(cx: &mut TestAppContext) {
         "Button Changes 0 No file yet",
     ];
     assert_eq!(way, expected);
-    // And back.
-    testing::click("message", cx);
+    // It came back to the first, and goes back to the last from there. In the message box the same key
+    // has the agent plan first.
     keys("shift-tab", cx);
-    assert_eq!(
-        super::on(cx).as_deref(),
-        Some("Button Go to a moment of this reply")
-    );
+    assert_eq!(super::on(cx).as_deref(), expected.last().copied());
 }
 
 /// Every control of a window can be used or says that it cannot, as Send of a message that has yet to be

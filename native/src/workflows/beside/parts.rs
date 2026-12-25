@@ -11,8 +11,8 @@ use crate::{
     },
 };
 use gpui_kit::{
-    App, ElementId, Entity, FocusHandle, Focusable as _, HighlightStyle, InteractiveElement as _, KeyDownEvent,
-    MouseButton, SharedString, Window,
+    App, ElementId, Entity, FocusHandle, Focusable as _, HighlightStyle, InteractiveElement as _,
+    KeyDownEvent, MouseButton, SharedString, Window,
     base::input::{InputMode, InputState, TextDecoration, TextareaMode, TextareaState},
 };
 use std::{cell::RefCell, rc::Rc};
@@ -37,7 +37,9 @@ pub fn writes_in(focus: FocusHandle) {
 /// A part of the panel under its name.
 pub fn sect(name: impl Into<SharedString>) -> El {
     let name = name.into();
-    el("section.w-sect").key(name.clone()).child(el("h4").role("heading").child(name))
+    el("section.w-sect")
+        .key(name.clone())
+        .child(el("h4").role("heading").child(name))
 }
 
 /// The same with something at the end of its name's line.
@@ -63,18 +65,25 @@ pub fn seg<T: Clone + PartialEq + 'static>(
     choose: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> El {
     let list = list.into_iter().map(|(own, name)| (own, name.into(), None));
-    tabs(label, value, list.collect(), choose).class("w-seg").key(label)
+    tabs(label, value, list.collect(), choose)
+        .class("w-seg")
+        .key(label)
 }
 
 /// A name over what it is of.
 pub fn named(name: impl Into<SharedString>, own: impl Into<Child>) -> El {
-    el("label.f").child(el("span").child(name.into())).child(own)
+    el("label.f")
+        .child(el("span").child(name.into()))
+        .child(own)
 }
+
+/// Takes a line of several away.
+pub type Drops = Rc<dyn Fn(&mut App)>;
 
 /// What one can add to and take away, a line each. `add` stands below them under `more`.
 pub fn rows(
     key: &'static str,
-    rows: Vec<(El, Rc<dyn Fn(&mut App)>)>,
+    rows: Vec<(El, Drops)>,
     more: &'static str,
     add: impl Fn(&mut Window, &mut App) + 'static,
 ) -> El {
@@ -83,7 +92,10 @@ pub fn rows(
         row.class("w-row").key(("row", at)).child(away)
     });
     let drawn: Vec<El> = drawn.collect();
-    el("div.w-rows").key(key).children(drawn).child(adds(more, add))
+    el("div.w-rows")
+        .key(key)
+        .children(drawn)
+        .child(adds(more, add))
 }
 
 /// What adds one more.
@@ -106,9 +118,8 @@ pub fn text_of(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<InputState> {
-    let make = |window: &mut Window, cx: &mut gpui_kit::Context<InputState>| {
-        InputState::new(window, cx)
-    };
+    let make =
+        |window: &mut Window, cx: &mut gpui_kit::Context<InputState>| InputState::new(window, cx);
     let (value, place) = (SharedString::from(value.to_owned()), place.into());
     follows::<InputMode>(&id.into(), &value, &place, hears, make, window, cx)
 }
@@ -124,7 +135,10 @@ pub fn line(
     cx: &mut App,
 ) -> El {
     let id = id.into();
-    let hears = Hears { typed: Some(Rc::new(typed) as Rc<Typed>), ..Hears::default() };
+    let hears = Hears {
+        typed: Some(Rc::new(typed) as Rc<Typed>),
+        ..Hears::default()
+    };
     field(&text_of(id.clone(), value, place, hears, window, cx), label).key(id)
 }
 
@@ -139,7 +153,10 @@ pub fn line_left(
     cx: &mut App,
 ) -> El {
     let id = id.into();
-    let hears = Hears { left: Some(Rc::new(left) as Rc<Typed>), ..Hears::default() };
+    let hears = Hears {
+        left: Some(Rc::new(left) as Rc<Typed>),
+        ..Hears::default()
+    };
     field(&text_of(id.clone(), value, place, hears, window, cx), label).key(id)
 }
 
@@ -155,7 +172,10 @@ pub fn lines(
     window: &mut Window,
     cx: &mut App,
 ) -> El {
-    let hears = Hears { typed: Some(Rc::new(typed) as Rc<Typed>), ..Hears::default() };
+    let hears = Hears {
+        typed: Some(Rc::new(typed) as Rc<Typed>),
+        ..Hears::default()
+    };
     let id = id.into();
     let state = writes(id.clone(), value, place, hears, window, cx);
     area(&state, label, rows).key(id)
@@ -204,15 +224,19 @@ pub fn num(
     let step = |glyph: &str, says: &'static str, to: f64| {
         let put = put.clone();
         let button = el("button").key(says).says(says).disabled(to == value);
-        button.child(icon(glyph, 12.)).press(move |_, _, cx| put(to, cx))
+        button
+            .child(icon(glyph, 12.))
+            .press(move |_, _, cx| put(to, cx))
     };
     let (typed, keys) = (put.clone(), put.clone());
     let hears = Hears {
-        typed: Some(Rc::new(move |text: &SharedString, _: &mut Window, cx: &mut App| {
-            if let Some(to) = typed_number(text).filter(|to| *to >= low) {
-                typed(to, cx);
-            }
-        }) as Rc<Typed>),
+        typed: Some(
+            Rc::new(move |text: &SharedString, _: &mut Window, cx: &mut App| {
+                if let Some(to) = typed_number(text).filter(|to| *to >= low) {
+                    typed(to, cx);
+                }
+            }) as Rc<Typed>,
+        ),
         ..Hears::default()
     };
     let state = text_of(id.clone(), &number(value), "", hears, window, cx);
@@ -286,7 +310,10 @@ pub fn clock(
             }
         }
     };
-    let hears = Hears { left: Some(Rc::new(left) as Rc<Typed>), ..Hears::default() };
+    let hears = Hears {
+        left: Some(Rc::new(left) as Rc<Typed>),
+        ..Hears::default()
+    };
     let state = text_of(id, value, "00:00", hears, window, cx);
     *kept.borrow_mut() = Some(state.clone());
     field(&state, label)
@@ -317,11 +344,7 @@ fn stepped(time: &str, by: i32) -> String {
 }
 
 /// The days of a week, those of `on` chosen. `put` hears them all as they change, in their order.
-pub fn days(
-    label: &'static str,
-    on: &[u8],
-    put: impl Fn(Vec<u8>, &mut App) + 'static,
-) -> El {
+pub fn days(label: &'static str, on: &[u8], put: impl Fn(Vec<u8>, &mut App) + 'static) -> El {
     let (own, put) = (Rc::new(on.to_vec()), Rc::new(put));
     let drawn = WEEK.into_iter().map(|day| {
         let name = WEEKDAYS[usize::from(day)];
@@ -343,7 +366,11 @@ pub fn days(
             })
     });
     let drawn: Vec<El> = drawn.collect();
-    el("div.days").key(label).role("group").says(label).children(drawn)
+    el("div.days")
+        .key(label)
+        .role("group")
+        .says(label)
+        .children(drawn)
 }
 
 /// Commands with their numbers and colors, as the history shows code.
@@ -359,23 +386,35 @@ pub fn script(
     window: &mut Window,
     cx: &mut App,
 ) -> El {
-    let hears = Hears { typed: Some(Rc::new(typed) as Rc<Typed>), ..Hears::default() };
+    let hears = Hears {
+        typed: Some(Rc::new(typed) as Rc<Typed>),
+        ..Hears::default()
+    };
     let state = writes(id, value, place, hears, window, cx);
     let look = cx.look();
     let (text, language) = (state.read(cx).value(), highlight::language(shell));
     let mut from = 0;
     let mut colors = Vec::new();
-    for run in language.map(|own| highlight::runs(own, &text)).unwrap_or_default() {
+    for run in language
+        .map(|own| highlight::runs(own, &text))
+        .unwrap_or_default()
+    {
         if let Some(color) = syntax_color(run.paint.color, &look) {
-            let style = HighlightStyle { color: Some(color), ..HighlightStyle::default() };
+            let style = HighlightStyle {
+                color: Some(color),
+                ..HighlightStyle::default()
+            };
             colors.push(TextDecoration::new(from..run.end, style));
         }
         from = run.end;
     }
     state.update(cx, |state, cx| state.set_decorations(colors, cx));
     let own = state.read(cx);
-    let highs = (0..text.split('\n').count())
-        .map(|line| own.display_map().visible_wrap_row_count_for_buffer_line(line).max(1));
+    let highs = (0..text.split('\n').count()).map(|line| {
+        own.display_map()
+            .visible_wrap_row_count_for_buffer_line(line)
+            .max(1)
+    });
     let numbers = highs.enumerate().map(|(line, high)| {
         let number = el("i").child((line + 1).to_string());
         el("div").own("--rows", high).child(number)
@@ -389,7 +428,14 @@ pub fn script(
             focuses.focus_handle(cx).focus(window, cx);
         })
         .child(el("div.w-numbers").children(numbers))
-        .child(el("div.w-lines").child(typed_area(&state, label).rows(rows).grows(gpui_kit::Pixels::MAX).tabs()))
+        .child(
+            el("div.w-lines").child(
+                typed_area(&state, label)
+                    .rows(rows)
+                    .grows(gpui_kit::Pixels::MAX)
+                    .tabs(),
+            ),
+        )
 }
 
 #[cfg(test)]

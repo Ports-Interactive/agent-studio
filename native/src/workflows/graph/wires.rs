@@ -7,7 +7,8 @@ use super::{
 };
 use crate::kit::{Computed, Ink, stands_as};
 use gpui_kit::{
-    App, Bounds, ContentMask, Corners, Edges, Hsla, PaintQuad, PathBuilder, Pixels, Window, fill, point, px, size,
+    App, Bounds, ContentMask, Corners, Edges, Hsla, PaintQuad, PathBuilder, Pixels, Window, fill,
+    point, px, size,
 };
 use std::rc::Rc;
 
@@ -51,7 +52,11 @@ pub struct Pens {
 impl Pens {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         let line = |sign: &'static str, window: &mut Window, cx: &mut App| {
-            Pen::of(&["div.w-canvas", "div.w-world", "svg", sign, "path"], window, cx)
+            Pen::of(
+                &["div.w-canvas", "div.w-world", "svg", sign, "path"],
+                window,
+                cx,
+            )
         };
         let alone = |sign: &'static str, window: &mut Window, cx: &mut App| {
             Pen::of(&["div.w-canvas", "div.w-world", "svg", sign], window, cx)
@@ -75,7 +80,11 @@ impl Pens {
             Went::Ahead => &self.ahead,
         };
         Pen {
-            dash: if home { self.home.clone() } else { pen.dash.clone() },
+            dash: if home {
+                self.home.clone()
+            } else {
+                pen.dash.clone()
+            },
             ..pen.clone()
         }
     }
@@ -200,11 +209,27 @@ impl Ground {
             return;
         }
         let logical = |device: f32| px(device / scale);
-        let place = point(logical(x.0), logical(y.0));
-        let extent = size(logical(x.1 - x.0), logical(y.1 - y.0));
-        if !self.clip.dilate(px(2.)).intersects(&Bounds::new(place, extent)) {
+        let shows = Bounds::new(
+            point(logical(x.0), logical(y.0)),
+            size(logical(x.1 - x.0), logical(y.1 - y.0)),
+        );
+        if !self.clip.dilate(px(2.)).intersects(&shows) {
             return;
         }
+        // A box is round by half its size at most: this is a quarter of one.
+        let extent = shows.size.map(|side| side * 2.);
+        let place = point(
+            if leftwards {
+                shows.left() - shows.size.width
+            } else {
+                shows.left()
+            },
+            if upwards {
+                shows.top() - shows.size.height
+            } else {
+                shows.top()
+            },
+        );
         let radius = (corner.0 - flat.0).abs().min((corner.1 - steep.1).abs()) + half;
         let (none, wide) = (px(0.), logical(2. * half * FINE));
         let round = logical(radius * FINE);
@@ -215,7 +240,8 @@ impl Ground {
         // and cut there to what of the canvas it may paint in.
         let own = window.pixel_snap_point(self.clip.origin + point(px(1.), px(1.)));
         let inside = |at: gpui_kit::Point<Pixels>| own + (at - place) * FINE;
-        let cut = Bounds::from_corners(inside(self.clip.origin), inside(self.clip.bottom_right()));
+        let shows = shows.intersect(&self.clip);
+        let cut = Bounds::from_corners(inside(shows.origin), inside(shows.bottom_right()));
         let draw = |window: &mut Window| {
             window.paint_quad(PaintQuad {
                 corner_radii: Corners {
@@ -307,7 +333,10 @@ mod tests {
     fn what_lies_between_pixels_covers_them_in_part() {
         let runs = |from, to| spans(from, to).collect::<Vec<_>>();
         assert_eq!(runs(1., 4.), [(1., 4., 1.)]);
-        assert_eq!(runs(1.25, 4.5), [(1., 2., 0.75), (2., 4., 1.), (4., 5., 0.5)]);
+        assert_eq!(
+            runs(1.25, 4.5),
+            [(1., 2., 0.75), (2., 4., 1.), (4., 5., 0.5)]
+        );
         assert_eq!(runs(1.25, 1.75), [(1., 2., 0.5)]);
         assert!(runs(2., 2.).is_empty());
     }

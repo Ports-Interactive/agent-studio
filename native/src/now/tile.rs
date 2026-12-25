@@ -6,10 +6,9 @@ use crate::{
     kit::{El, dot, el, icon, item, menu, print, rich, soft},
     look::HasLook,
     model::{
-        HasModel, Location, Place, Provider, Row, StepStatus, background::RunKind, folder_name,
-        limits,
+        HasModel, Location, Place, Provider, Row, StepStatus, folder_name, limits,
     },
-    questions, sidebar,
+    questions, reservations, sidebar,
     sidebar::{Light, LightState},
     ui::account_color,
     usage, workflows,
@@ -84,14 +83,6 @@ fn steps(row: &Row) -> Option<El> {
         Some(step) => segments.title(step.title.clone()),
         None => segments.says("Plan"),
     })
-}
-
-/// What the one Monitor of `chat` watches, as its agent called it.
-fn watched(chat: &str, cx: &App) -> Option<SharedString> {
-    let runs = &cx.model().background.read(cx).of(chat)?.runs;
-    let mut watches = runs.iter().filter(|run| run.kind == RunKind::Monitor);
-    let first = watches.next()?;
-    watches.next().is_none().then(|| first.label.clone())
 }
 
 /// The accounts a chat stopped at a limit can go on with.
@@ -209,20 +200,14 @@ impl Now {
     fn waits(row: &Row, light: &Light, cx: &mut App) -> Vec<El> {
         let now = cx.now();
         let until = limits::limited_until(row).filter(|until| *until > now);
-        // What it waits for in a few words, all of it on hover.
-        let does = match until {
-            Some(until) => format!("{}, back {}", limits::called(row), usage::at(until, now)),
-            None => match watched(&row.id, cx) {
-                Some(watched) => watched.to_string(),
-                None => light.why.split(": ").next().unwrap_or_default().to_owned(),
-            },
-        };
         let line = el("p.does")
             .title(light.why.clone())
             .children(light.draw())
-            .child(el("span").child(does));
+            .child(el("span").child(light.brief.clone()));
         if until.is_none() {
-            return vec![line];
+            let runs = reservations::run_it_now(&row.id, format!("now/run/{}", row.id), cx);
+            let runs = runs.map(|runs| el("div.acts").child(runs));
+            return [line].into_iter().chain(runs).collect();
         }
         let id = row.id.clone();
         let others = !other_accounts(row, cx).is_empty();

@@ -1,6 +1,9 @@
 //! What a card says of its step: what it is set to do, in words, with the values of other steps by
 //! their names; and in a run what came of it, in the same place.
-use super::{Chats, values::{self, Named}};
+use super::{
+    Chats,
+    values::{self, Named},
+};
 use crate::{
     kit::{Child, El, el, folder_icon, print, rich},
     model::Provider,
@@ -54,12 +57,15 @@ pub enum Part {
     Goal(SharedString),
 }
 
+/// Answers what the value at a path was in a run.
+pub type Was<'a> = &'a dyn Fn(&str) -> Option<String>;
+
 /// What the texts of a graph are told with.
 pub struct Telling<'a> {
     pub graph: &'a Graph,
     pub names: &'a dyn Names,
     /// In a run, what each value is by now.
-    pub was: Option<&'a dyn Fn(&str) -> Option<String>>,
+    pub was: Option<Was<'a>>,
 }
 
 /// More letters than a card's lines can show: of a longer text, no more is laid out.
@@ -111,7 +117,10 @@ pub fn choice_of(choice: &AgentChoice, names: &dyn Names) -> Who {
     Who {
         provider,
         model: names.model(provider, &choice.model),
-        folder: choice.location.as_ref().and_then(|place| names.folder(place)),
+        folder: choice
+            .location
+            .as_ref()
+            .and_then(|place| names.folder(place)),
     }
 }
 
@@ -146,7 +155,10 @@ pub const TESTS: [(&str, &str); 10] = [
 ];
 
 pub fn test_says(op: &str) -> &'static str {
-    TESTS.iter().find(|(own, _)| *own == op).map_or("is", |(_, says)| says)
+    TESTS
+        .iter()
+        .find(|(own, _)| *own == op)
+        .map_or("is", |(_, says)| says)
 }
 
 /// Whether a test looks at one value alone.
@@ -201,8 +213,15 @@ pub fn schedule_says(schedule: &Schedule) -> String {
     }
 }
 
-pub const DAYS: [&str; 7] =
-    ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+pub const DAYS: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
 
 /// What starts a workflow at the step `node`, in words.
 pub fn starts(node: &Node, names: &dyn Names) -> String {
@@ -245,7 +264,12 @@ pub fn starts(node: &Node, names: &dyn Names) -> String {
                 true => "does nothing you chose".to_owned(),
                 false => events.join(" or "),
             };
-            let folder = start.chat.path.rsplit(['/', '\\']).next().unwrap_or_default();
+            let folder = start
+                .chat
+                .path
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or_default();
             let place = match folder {
                 "" => String::new(),
                 folder => format!("in {folder} "),
@@ -256,13 +280,24 @@ pub fn starts(node: &Node, names: &dyn Names) -> String {
             let id = &start.workflow.workflow_id;
             let name = names.workflow(id).filter(|_| !id.is_empty());
             let name = name.map_or_else(|| "a workflow".into(), |name| format!("“{name}”"));
-            let ends = start.workflow.statuses.iter().map(|status| match status.as_str() {
-                "completed" => "finished",
-                "stopped" => "stopped",
-                _ => "failed",
-            });
+            let ends = start
+                .workflow
+                .statuses
+                .iter()
+                .map(|status| match status.as_str() {
+                    "completed" => "finished",
+                    "stopped" => "stopped",
+                    _ => "failed",
+                });
             let ends: Vec<&str> = ends.collect();
-            format!("When {name} has {}", if ends.is_empty() { "ended".into() } else { ends.join(" or ") })
+            format!(
+                "When {name} has {}",
+                if ends.is_empty() {
+                    "ended".into()
+                } else {
+                    ends.join(" or ")
+                }
+            )
         }
         TriggerKind::Webhook => "When its address is called".into(),
         TriggerKind::Computer => {
@@ -270,7 +305,10 @@ pub fn starts(node: &Node, names: &dyn Names) -> String {
                 "offline" => "goes away",
                 _ => "is there again",
             };
-            format!("When {} {goes}", computer(&own("computer", "environmentId")))
+            format!(
+                "When {} {goes}",
+                computer(&own("computer", "environmentId"))
+            )
         }
         TriggerKind::Usage => {
             let account = names.account(&own("usage", "connectionId"));
@@ -322,12 +360,18 @@ pub fn says(node: &Node, telling: &Telling) -> Vec<Part> {
         "start" => vec![Part::Plain(starts(node, names).into())],
         "agent" => {
             let own: AgentConfig = config(node, "agent");
-            vec![text(&own.prompt, "What should it do?"), Part::Who(choice_of(&own.choice, names))]
+            vec![
+                text(&own.prompt, "What should it do?"),
+                Part::Who(choice_of(&own.choice, names)),
+            ]
         }
         "message" => {
             let own: MessageConfig = config(node, "message");
             let to = format!("To {}", chat_of(&own.chat, telling));
-            vec![Part::Small(to.into()), text(&own.text, "What should it say?")]
+            vec![
+                Part::Small(to.into()),
+                text(&own.text, "What should it say?"),
+            ]
         }
         "read" => {
             let own: ReadConfig = config(node, "read");
@@ -336,11 +380,16 @@ pub fn says(node: &Node, telling: &Telling) -> Vec<Part> {
                 Reads::Messages => format!("The last {}", plural(own.count, "message")),
                 Reads::Chat => "The whole chat".to_owned(),
             };
-            vec![Part::Plain(format!("{what} from {}", chat_of(&own.chat, telling)).into())]
+            vec![Part::Plain(
+                format!("{what} from {}", chat_of(&own.chat, telling)).into(),
+            )]
         }
         "ask" => {
             let own: AskConfig = config(node, "ask");
-            let choices = own.choices.iter().filter(|choice| !choice.trim().is_empty());
+            let choices = own
+                .choices
+                .iter()
+                .filter(|choice| !choice.trim().is_empty());
             let choices: Vec<SharedString> = choices.map(|own| own.clone().into()).collect();
             let mut parts = vec![text(&own.question, "What do you want to know?")];
             if !choices.is_empty() {
@@ -384,7 +433,11 @@ pub fn says(node: &Node, telling: &Telling) -> Vec<Part> {
             }
             let mut line = vec![Bit::Text("In ".into())];
             line.extend(bits(own.items.trim(), telling));
-            let how = if own.parallel { ", all at once" } else { ", one by one" };
+            let how = if own.parallel {
+                ", all at once"
+            } else {
+                ", one by one"
+            };
             line.push(Bit::Text(how.into()));
             vec![Part::Test(line)]
         }
@@ -400,7 +453,10 @@ pub fn says(node: &Node, telling: &Telling) -> Vec<Part> {
         }
         "set" => {
             let values = node.config.get("values").and_then(Value::as_array);
-            let names = values.into_iter().flatten().filter_map(|value| value["name"].as_str());
+            let names = values
+                .into_iter()
+                .flatten()
+                .filter_map(|value| value["name"].as_str());
             let names: Vec<String> = names.map(values::spoken).collect();
             match names.is_empty() {
                 true => vec![Part::Missing("Which values?")],
@@ -414,8 +470,13 @@ pub fn says(node: &Node, telling: &Telling) -> Vec<Part> {
                 true => vec![Part::Missing("What should it run?")],
                 false => vec![Part::Code(lines.join("\n").into())],
             };
-            let place = own.location.as_ref().map(|place| place.environment_id.as_str());
-            let place = place.filter(|id| !names.is_here(id)).and_then(|id| names.computer(id));
+            let place = own
+                .location
+                .as_ref()
+                .map(|place| place.environment_id.as_str());
+            let place = place
+                .filter(|id| !names.is_here(id))
+                .and_then(|id| names.computer(id));
             parts.extend(place.map(|name| Part::Small(name.into())));
             parts
         }
@@ -433,7 +494,9 @@ pub fn says(node: &Node, telling: &Telling) -> Vec<Part> {
             let screen = screen.map_or_else(|| "a screen".into(), |name| format!("“{name}”"));
             match own.action.trim() {
                 "" => vec![Part::Plain(format!("Presses a button of {screen}").into())],
-                action => vec![Part::Plain(format!("Presses {} of {screen}", values::spoken(action)).into())],
+                action => vec![Part::Plain(
+                    format!("Presses {} of {screen}", values::spoken(action)).into(),
+                )],
             }
         }
         "screenData" => {
@@ -453,18 +516,32 @@ pub fn says(node: &Node, telling: &Telling) -> Vec<Part> {
             let own: WorkflowConfig = config(node, "workflow");
             if own.kind == "dynamic" {
                 let title = own.title.trim();
-                let goal = if title.is_empty() { own.goal.trim() } else { title };
-                return vec![text(goal, "What is its goal?"), Part::Who(choice_of(&own.choice, names))];
+                let goal = if title.is_empty() {
+                    own.goal.trim()
+                } else {
+                    title
+                };
+                return vec![
+                    text(goal, "What is its goal?"),
+                    Part::Who(choice_of(&own.choice, names)),
+                ];
             }
-            let name = names.workflow(&own.workflow_id).filter(|_| !own.workflow_id.is_empty());
+            let name = names
+                .workflow(&own.workflow_id)
+                .filter(|_| !own.workflow_id.is_empty());
             vec![name.map_or(Part::Missing("Which one?"), |name| Part::Plain(name.into()))]
         }
         "end" => {
             let own: EndConfig = config(node, "end");
             let failed = own.status == "failed";
-            vec![Part::Plain(if failed { "Failed" } else { "Completed" }.into())]
+            vec![Part::Plain(
+                if failed { "Failed" } else { "Completed" }.into(),
+            )]
         }
-        kind => vec![Part::Missing("Not known here"), Part::Small(kind.to_owned().into())],
+        kind => vec![
+            Part::Missing("Not known here"),
+            Part::Small(kind.to_owned().into()),
+        ],
     }
 }
 
@@ -477,15 +554,23 @@ pub fn came(
 ) -> Option<Vec<Part>> {
     let output = step.output.as_ref();
     let text = values.output(output);
-    let port = output.and_then(|output| output.port.as_deref()).unwrap_or_default();
+    let port = output
+        .and_then(|output| output.port.as_deref())
+        .unwrap_or_default();
     let shown = |text: &str| -> Option<Vec<Part>> {
         let text = text.trim();
-        let bits = vec![Bit::Text(js::head(text, SHOWN).replace("\n\n", "\n").into())];
+        let bits = vec![Bit::Text(
+            js::head(text, SHOWN).replace("\n\n", "\n").into(),
+        )];
         (!text.is_empty()).then(|| vec![Part::Text(bits)])
     };
     match node.kind.as_str() {
         "start" => {
-            let given = values.run.inputs.values().filter(|value| !value.trim().is_empty());
+            let given = values
+                .run
+                .inputs
+                .values()
+                .filter(|value| !value.trim().is_empty());
             let given: Vec<&str> = given.map(|value| value.trim()).collect();
             shown(&given.join(", "))
         }
@@ -502,10 +587,17 @@ pub fn came(
         "condition" => {
             let own: ConditionConfig = config(node, "condition");
             let render = |text: &str| {
-                let found = agent_studio_core::workflows::templates::render(text, |path| values.at(path));
+                let found =
+                    agent_studio_core::workflows::templates::render(text, |path| values.at(path));
                 js::first_line(found.trim_end()).to_owned()
             };
-            let or = |text: String| if text.is_empty() { "Nothing".to_owned() } else { text };
+            let or = |text: String| {
+                if text.is_empty() {
+                    "Nothing".to_owned()
+                } else {
+                    text
+                }
+            };
             let mut line = vec![
                 Bit::Was(or(render(&own.left)).into()),
                 Bit::Text(format!(" {} ", test_says(&own.op)).into()),
@@ -577,7 +669,10 @@ pub fn drawn(bits: &[Bit]) -> Vec<Child> {
 pub fn who(who: &Who) -> El {
     let mark = ModelMark::of(who.provider, &who.model);
     let folder = who.folder.iter().flat_map(|(chosen, name)| -> [Child; 2] {
-        [folder_icon(chosen.as_ref(), 13.).into(), el("span").child(name.clone()).into()]
+        [
+            folder_icon(chosen.as_ref(), 13.).into(),
+            el("span").child(name.clone()).into(),
+        ]
     });
     el("span.w-who")
         .child(print(&mark, 15., None))

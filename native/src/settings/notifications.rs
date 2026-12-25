@@ -1,7 +1,9 @@
-//! Whether this computer tells of chats, with the chime, and of which. The app keeps whether it does and
-//! shows a test as it shows any alert (the core's notifications.rs); of what it tells is this device's.
+//! Whether this computer tells of chats, with the chime, and of which, and whether the user's phones are
+//! told. The app keeps whether it does and shows a test as it shows any alert (the core's
+//! notifications.rs); of what it tells is this device's; and the relay tells the phones.
 use super::parts::{alert, first, looks_again, section, then};
 use crate::{
+    connections::devices::{self, Devices},
     kit::{El, el, soft, switch, tell},
     model::{HasModel, new_id},
 };
@@ -14,6 +16,8 @@ use std::time::Duration;
 
 /// How often the page asks again, since an alert that could not show says so there.
 const AGAIN: Duration = Duration::from_secs(5);
+/// And the relay for the phones.
+const PHONES: Duration = Duration::from_secs(60);
 /// Where this device keeps what it does not tell of.
 const KEPT: &str = "agent-studio.alerts";
 
@@ -82,23 +86,66 @@ pub(super) struct Notifications {
     error: Option<SharedString>,
     /// Moves on with each change, so that a reading begun before it is not taken.
     revision: u64,
-    _rounds: Task<()>,
+    /// The phones and browsers signed in to the relay, where that tells of them.
+    phones: Option<Devices>,
+    _rounds: [Task<()>; 2],
 }
 
 impl Notifications {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
-            let rounds = looks_again(AGAIN, Self::refresh, window, cx);
+            let rounds = [
+                looks_again(AGAIN, Self::refresh, window, cx),
+                looks_again(PHONES, Self::look, window, cx),
+            ];
             let read = Self::read(cx);
             first(cx, read, |card, read, _| card.take(0, read));
-            Self {
+            let mut own = Self {
                 settings: None,
                 busy: false,
                 error: None,
                 revision: 0,
+                phones: None,
                 _rounds: rounds,
-            }
+            };
+            own.look(cx);
+            own
         })
+    }
+
+    /// Asks the relay for the phones, and whether they are told.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        if !cx.model().link.read(cx).is_paired() {
+            self.phones = None;
+            return;
+        }
+        let read = devices::read(&cx.model().client);
+        then(cx, read, |card, read, _| {
+            if let Ok(phones) = read {
+                card.phones = phones;
+            }
+        });
+    }
+
+    /// Has the relay tell the phones that take alerts of chats, or none of them.
+    fn tell_phones(&mut self, on: bool, cx: &mut Context<Self>) {
+        let told = devices::tell(&cx.model().client, on);
+        then(cx, told, |card, told, _| match told {
+            Ok(phones) => card.phones = phones,
+            Err(error) => card.error = Some(error.into()),
+        });
+    }
+
+    /// The switch for the phones, once the relay told of them.
+    fn phones(&self, cx: &mut Context<Self>) -> Option<El> {
+        let phones = self.phones.as_ref()?;
+        let takes = phones.devices.iter().any(|device| device.alerts);
+        let note = (!takes).then(|| "None takes alerts yet".into());
+        let own = cx.weak_entity();
+        let set = move |on: bool, _: &mut Window, cx: &mut App| {
+            let _ = own.update(cx, |card, cx| card.tell_phones(on, cx));
+        };
+        Some(switch("Tell my phone", note, takes && phones.alerts, takes, set).key("phone"))
     }
 
     fn read(cx: &App) -> impl Future<Output = Result<Settings, String>> + use<> {
@@ -218,6 +265,7 @@ impl Render for Notifications {
                 switch("Tell me on this computer", None, enabled, !self.busy, tells).key("tells"),
             )
             .child(switch("Play the chime", None, sound, !self.busy, chimes).key("chime"))
+            .children(self.phones(cx))
             .children(Self::of_what(cx))
             .child(el("div.acts").child(test))
             .children(error.or(last_error).map(alert))

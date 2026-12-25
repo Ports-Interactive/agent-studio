@@ -171,6 +171,15 @@ pub fn margins(block: &Block, set: &Set, sheet: &Sheet) -> [Margin; 2] {
             within: Unit::ZERO,
         })
     };
+    if sheet.flat {
+        // Those of a card's rows.
+        return match block {
+            Block::Lines(LineKind::Bare, _) => own(0., 0.),
+            Block::Lines(LineKind::Paragraph, _) => own(0., 10.),
+            Block::Lines(LineKind::Heading(_), _) => own(14., 10.),
+            _ => own(10., 10.),
+        };
+    }
     match block {
         Block::Lines(LineKind::Bare, _) => own(0., 0.),
         Block::Lines(LineKind::Paragraph, _) => own(0., 12.),
@@ -217,7 +226,7 @@ pub fn outer(blocks: &[Block], set: &Set, sheet: &Sheet) -> [Margin; 2] {
 }
 
 fn item_margins(blocks: &[Block], set: &Set, sheet: &Sheet) -> [Unit; 2] {
-    let own = sheet.chat_px(5.);
+    let own = if sheet.flat { sheet.px(4.) } else { sheet.chat_px(5.) };
     outer(blocks, set, sheet).map(|margin| margin.whole().max(own))
 }
 
@@ -348,8 +357,16 @@ impl Layout<'_> {
 
     fn list(&mut self, list: &List, set: &Set, place: Place) -> Took {
         let sheet = self.sheet;
-        let x = place.x + sheet.chat_px(22.);
-        let beside = sheet.px(4.);
+        let (indent, beside) = match (sheet.flat, list.ordered) {
+            (false, _) => (sheet.chat_px(22.), sheet.px(4.)),
+            (true, false) => (sheet.px(17.), Unit::ZERO),
+            // Its numbers stand in a column of their own.
+            (true, true) => {
+                let last = list.start + list.items.len().saturating_sub(1) as i64;
+                (self.number(last, set).1, sheet.px(9.))
+            }
+        };
+        let x = place.x + indent;
         let mut took = Took::default();
         let mut margin = Unit::ZERO;
         for (number, item) in list.items.iter().enumerate() {
@@ -406,26 +423,7 @@ impl Layout<'_> {
         let (above, below) = reach(&sheet.chat, set.size * sheet.scale);
         let y = baseline - Unit::whole(above);
         if let Some(number) = number {
-            let mut font: Font = sheet.font(set, set.weight, false, false);
-            // Numbers are as wide as one another.
-            font.features = sheet.chat.with(&[("tnum", 1)]);
-            let text = format!("{number}. ");
-            let line = self.shaper.shape(&text, set.size, &[(text.len(), font)]);
-            let glyphs = line.runs.iter().flat_map(|run| {
-                run.glyphs.iter().map(|glyph| Glyph {
-                    id: glyph.id,
-                    font: run.font_id,
-                    is_emoji: glyph.is_emoji,
-                    at: glyph.index,
-                    x: glyph.position.x.as_f32() * sheet.scale,
-                    y: glyph.position.y.as_f32() * sheet.scale,
-                })
-            });
-            let what = What::Number {
-                glyphs: glyphs.collect(),
-                size: set.size,
-            };
-            let width = Unit::holding(line.width.as_f32() * sheet.scale);
+            let (what, width) = self.number(number, set);
             return self.add(x - width, y, Unit::whole(above + below), what);
         }
         let mark = match lists {
@@ -439,6 +437,34 @@ impl Layout<'_> {
         let x = x - Unit::whole(offset + 7);
         let y = y + Unit::whole(3 * (above - offset) / 2);
         self.add(x, y, Unit::whole(side), What::Mark(mark, side));
+    }
+
+    /// The number of an item, and how wide it is.
+    fn number(&self, number: i64, set: &Set) -> (What, Unit) {
+        let sheet = self.sheet;
+        let mut font: Font = sheet.font(set, set.weight, false, false);
+        // Numbers are as wide as one another.
+        font.features = sheet.chat.with(&[("tnum", 1)]);
+        let text = match sheet.flat {
+            true => number.to_string(),
+            false => format!("{number}. "),
+        };
+        let line = self.shaper.shape(&text, set.size, &[(text.len(), font)]);
+        let glyphs = line.runs.iter().flat_map(|run| {
+            run.glyphs.iter().map(|glyph| Glyph {
+                id: glyph.id,
+                font: run.font_id,
+                is_emoji: glyph.is_emoji,
+                at: glyph.index,
+                x: glyph.position.x.as_f32() * sheet.scale,
+                y: glyph.position.y.as_f32() * sheet.scale,
+            })
+        });
+        let what = What::Number {
+            glyphs: glyphs.collect(),
+            size: set.size,
+        };
+        (what, Unit::holding(line.width.as_f32() * sheet.scale))
     }
 
     fn code(&mut self, code: &Arc<Code>, place: Place) -> Took {

@@ -18,14 +18,18 @@ use gpui_kit::{App, Hsla, InteractiveElement as _, KeyDownEvent, SharedString, W
 use serde_json::{Value, json};
 
 /// The levels of reasoning, from the least to the most.
-const LEVELS: [&str; 8] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+const LEVELS: [&str; 8] = [
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+];
 /// Those that have a place whether or not a model has them.
 const USUAL: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// A model by its own name: the one the CLI chooses by itself is called what it stands for.
 fn plain_name(name: &SharedString) -> SharedString {
     let own = name.strip_prefix("CLI default").map(str::trim_start);
-    let own = own.and_then(|rest| rest.strip_prefix('·')).map(str::trim_start);
+    let own = own
+        .and_then(|rest| rest.strip_prefix('·'))
+        .map(str::trim_start);
     own.map_or_else(|| name.clone(), |own| own.to_owned().into())
 }
 
@@ -47,14 +51,22 @@ impl Engine {
         let provider = Provider::of(&step.text("provider")).unwrap_or(Provider::Claude);
         let account = step.text("connectionId");
         let place = place_of(step.config.get("location"));
-        let own = if account == WORKFLOW_ACCOUNT { "" } else { &*account };
+        let own = if account == WORKFLOW_ACCOUNT {
+            ""
+        } else {
+            &*account
+        };
         let models = pickers::models(provider, own, cx);
         let model = step.text("model");
         let can_persist = step.node.kind == "agent" && provider == Provider::Codex;
         let persists = can_persist && step.is_on("persistent");
-        let offered = models.iter().any(|known| known.id == model && known.persistent);
+        let offered = models
+            .iter()
+            .any(|known| known.id == model && known.persistent);
         Self {
-            environment: place.as_ref().map_or_else(|| pickers::here(cx), environment_of),
+            environment: place
+                .as_ref()
+                .map_or_else(|| pickers::here(cx), environment_of),
             provider,
             model,
             reasoning: step.text("reasoning"),
@@ -85,7 +97,10 @@ impl Engine {
     }
 
     fn has(&self, level: &str) -> bool {
-        let mut levels = self.chosen().into_iter().flat_map(|model| &model.reasoning_levels);
+        let mut levels = self
+            .chosen()
+            .into_iter()
+            .flat_map(|model| &model.reasoning_levels);
         self.reasoning == level || levels.any(|own| *own == *level)
     }
 }
@@ -166,13 +181,18 @@ fn level_mark(engine: &Engine) -> El {
     if engine.persists {
         return mark.child(icon("infinity", 15.));
     }
-    let own: Vec<&str> = LEVELS.into_iter().filter(|level| engine.has(level)).collect();
+    let own: Vec<&str> = LEVELS
+        .into_iter()
+        .filter(|level| engine.has(level))
+        .collect();
     let lit = own.iter().position(|level| **level == *engine.reasoning);
     let lit = lit.map_or(0, |at| at + 1);
     let most = own.len().saturating_sub(1).max(1) as f32;
     mark.children((0..own.len()).map(|at| {
         let high = 4. + at as f32 * 9. / most;
-        el("i").class_if(at < lit, "on").style(format!("height:{high}px"))
+        el("i")
+            .class_if(at < lit, "on")
+            .style(format!("height:{high}px"))
     }))
 }
 
@@ -184,7 +204,9 @@ pub fn engine(step: &Step, cx: &mut App) -> El {
     let pays: SharedString = match own.account.as_ref() {
         "" => "the account with the most room".into(),
         WORKFLOW_ACCOUNT => "the account of its chat".into(),
-        _ => known.as_ref().map_or("another account".into(), |(name, _)| name.clone()),
+        _ => known
+            .as_ref()
+            .map_or("another account".into(), |(name, _)| name.clone()),
     };
     let mark = ModelMark::of(own.provider, &name);
     let words = el("span.name")
@@ -204,9 +226,13 @@ pub fn engine(step: &Step, cx: &mut App) -> El {
             let holds = move |window: &mut Window, cx: &mut App| -> Vec<Child> {
                 // What the step is set to now, as each choice shows at once.
                 let step = Step::of(&of.side, &of.editor, &of.id, cx);
-                step.map(|step| choices(&step, window, cx).into()).into_iter().collect()
+                step.map(|step| choices(&step, window, cx).into())
+                    .into_iter()
+                    .collect()
             };
-            menu("engine", press).label("Who works").open(holds, window, cx);
+            menu("engine", press)
+                .label("Who works")
+                .open(holds, window, cx);
         })
 }
 
@@ -220,10 +246,15 @@ fn choices(step: &Step, window: &mut Window, cx: &mut App) -> El {
         .collect();
     let of = step.clone();
     let agents = (agents.len() > 1).then(|| {
-        let list = agents.iter().map(|agent| (*agent, agent.name().into(), None)).collect();
-        tabs("Agent", &own.provider, list, move |agent, _, cx| choose_provider(&of, agent, cx))
-            .class("evenly")
-            .key("agents")
+        let list = agents
+            .iter()
+            .map(|agent| (*agent, agent.name().into(), None))
+            .collect();
+        tabs("Agent", &own.provider, list, move |agent, _, cx| {
+            choose_provider(&of, agent, cx)
+        })
+        .class("evenly")
+        .key("agents")
     });
     el("div.engine-menu")
         .key("engine-menu")
@@ -232,7 +263,11 @@ fn choices(step: &Step, window: &mut Window, cx: &mut App) -> El {
         .child(models(step, &own))
         .child(
             el("div.level")
-                .child(el("span").child("Reasoning").child(el("b").child(own.level())))
+                .child(
+                    el("span")
+                        .child("Reasoning")
+                        .child(el("b").child(own.level())),
+                )
                 .child(stairs(step, &own)),
         )
 }
@@ -241,21 +276,33 @@ fn accounts(step: &Step, own: &Engine, window: &mut Window, cx: &mut App) -> El 
     let puts = |id: SharedString| {
         let step = step.clone();
         move |_: &mut Window, cx: &mut App| {
-            choose(&step, vec![("connectionId", Some(id.to_string().into()))], cx);
+            choose(
+                &step,
+                vec![("connectionId", Some(id.to_string().into()))],
+                cx,
+            );
         }
     };
     let entry = |id: &SharedString, name: SharedString, mark: El| {
-        item(name).before(mark).on(own.account == *id).stays().press(puts(id.clone()))
+        item(name)
+            .before(mark)
+            .on(own.account == *id)
+            .stays()
+            .press(puts(id.clone()))
     };
     let mut all: Vec<Child> = vec![
         entry(&"".into(), "Least used".into(), icon("sparkles", 14.)).into(),
-        entry(&WORKFLOW_ACCOUNT.into(), "The one of its chat".into(), icon("workflow", 14.)).into(),
+        entry(
+            &WORKFLOW_ACCOUNT.into(),
+            "The one of its chat".into(),
+            icon("workflow", 14.),
+        )
+        .into(),
     ];
     let known = pickers::accounts(own.provider, &own.environment, cx);
     let is_known = |id: &str| known.iter().any(|account| account.id == *id);
-    let elsewhere = !own.account.is_empty()
-        && own.account != WORKFLOW_ACCOUNT
-        && !is_known(&own.account);
+    let elsewhere =
+        !own.account.is_empty() && own.account != WORKFLOW_ACCOUNT && !is_known(&own.account);
     for own in &known {
         let color = account(&own.id, cx).map(|(_, color)| color);
         let mark = color.map_or_else(|| el("span"), |color| dot(color, None));
@@ -270,7 +317,9 @@ fn accounts(step: &Step, own: &Engine, window: &mut Window, cx: &mut App) -> El 
         all.push(entry(&own.account, name, mark).into());
     }
     let list = el("div.acc-list").children(all);
-    el("div.accounts").key("accounts").child(scrolled("accounts", list, window, cx))
+    el("div.accounts")
+        .key("accounts")
+        .child(scrolled("accounts", list, window, cx))
 }
 
 /// The models of the account, each by its print.
@@ -278,7 +327,11 @@ fn models(step: &Step, own: &Engine) -> El {
     let mut listed = own.models.clone();
     if own.chosen().is_none() {
         let id = own.model.clone();
-        listed.push(ModelInfo { name: id.clone(), id, ..ModelInfo::default() });
+        listed.push(ModelInfo {
+            name: id.clone(),
+            id,
+            ..ModelInfo::default()
+        });
     }
     let drawn = listed.into_iter().map(|model| {
         let plain = plain_name(&model.name);
@@ -301,14 +354,20 @@ fn models(step: &Step, own: &Engine) -> El {
             })
     });
     let drawn: Vec<El> = drawn.collect();
-    el("div.models").key("models").role("radiogroup").says("Model").children(drawn)
+    el("div.models")
+        .key("models")
+        .role("radiogroup")
+        .says("Model")
+        .children(drawn)
 }
 
 /// The steps of a model: Default, then each level from the least to the most, and Codex's Persistent
 /// mode at the end where that is offered. What it has not keeps its place, none in it.
 fn steps(own: &Engine) -> Vec<Option<&'static str>> {
     let mut all = vec![Some("")];
-    let levels = LEVELS.into_iter().filter(|level| own.has(level) || USUAL.contains(level));
+    let levels = LEVELS
+        .into_iter()
+        .filter(|level| own.has(level) || USUAL.contains(level));
     all.extend(levels.map(|level| own.has(level).then_some(level)));
     if own.can_persist {
         if all.last() == Some(&None) {
@@ -322,7 +381,11 @@ fn steps(own: &Engine) -> Vec<Option<&'static str>> {
 /// The steps of reasoning as stairs, each at its own place and as high for every model.
 fn stairs(step: &Step, own: &Engine) -> El {
     let steps = steps(own);
-    let now = if own.persists { PERSISTENT } else { &*own.reasoning };
+    let now = if own.persists {
+        PERSISTENT
+    } else {
+        &*own.reasoning
+    };
     let at = steps.iter().position(|level| *level == Some(now));
     let count = steps.len();
     let of = own.name();
@@ -356,7 +419,10 @@ fn stairs(step: &Step, own: &Engine) -> El {
             .child(el("span").child(name))
     });
     let drawn: Vec<El> = drawn.collect();
-    let (step, own) = (step.clone(), steps.iter().flatten().copied().collect::<Vec<_>>());
+    let (step, own) = (
+        step.clone(),
+        steps.iter().flatten().copied().collect::<Vec<_>>(),
+    );
     let now = own.iter().position(|level| *level == now).unwrap_or(0);
     el("div.stairs")
         .key("reasoning")
@@ -402,7 +468,17 @@ mod tests {
     #[test]
     fn every_model_has_the_same_places_from_the_least_to_the_most() {
         let own = steps(&engine(&["low", "high", "xhigh"], "", false));
-        assert_eq!(own, [Some(""), Some("low"), None, Some("high"), Some("xhigh"), None]);
+        assert_eq!(
+            own,
+            [
+                Some(""),
+                Some("low"),
+                None,
+                Some("high"),
+                Some("xhigh"),
+                None
+            ]
+        );
         // A level the model no longer lists stays while the step has it, and Persistent takes the
         // place of a last one that is not there.
         let own = steps(&engine(&["low", "medium", "high", "xhigh"], "medium", true));

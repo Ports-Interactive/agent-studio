@@ -69,6 +69,7 @@ pub(crate) fn asked_as(name: &str) -> Option<&'static str> {
         "read_project" => "project",
         "undo_files" => "undoFiles",
         "release_conversation" => "release",
+        "stop_background_work" => "stopWork",
         "sign_in" => "signIn",
         "sign_in_code" => "signInCode",
         _ => return None,

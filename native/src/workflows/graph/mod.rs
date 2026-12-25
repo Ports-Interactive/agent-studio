@@ -15,8 +15,8 @@ mod wires;
 
 pub use canvas::{Canvas, On, Shows, Told};
 pub use cards::{
-    activation_status, child_status, definition_cards, flows_sideways, gated, item_of, run_cards, took,
-    ways,
+    activation_status, child_status, definition_cards, flows_sideways, gated, item_of, run_cards,
+    took, ways,
 };
 pub use mission::{LEAD, agent_status, draft_cards, mission_cards, who_of};
 pub use says::{Part, TESTS, choice_of, is_alone, mark, started_by, starts, who};
@@ -39,7 +39,13 @@ pub enum Family {
 
 impl Family {
     /// The families as the menu of steps lists them.
-    pub const ALL: [Self; 5] = [Self::Agents, Self::You, Self::Order, Self::Computer, Self::Start];
+    pub const ALL: [Self; 5] = [
+        Self::Agents,
+        Self::You,
+        Self::Order,
+        Self::Computer,
+        Self::Start,
+    ];
 
     /// Its class in the sheets.
     pub fn class(self) -> &'static str {
@@ -85,12 +91,14 @@ pub enum Status {
     Stopped,
     /// Its run is paused.
     Held,
+    /// It is at work through others, and does nothing by itself.
+    Ready,
 }
 
 impl Status {
     pub fn text(self) -> &'static str {
         match self {
-            Self::Idle => "",
+            Self::Idle | Self::Ready => "",
             Self::Planned => "Planned",
             Self::Queued => "Queued",
             Self::Running => "Running",
@@ -106,7 +114,10 @@ impl Status {
 
     /// It goes on now.
     pub fn goes_on(self) -> bool {
-        matches!(self, Self::Queued | Self::Running | Self::Waiting | Self::Attention)
+        matches!(
+            self,
+            Self::Queued | Self::Running | Self::Waiting | Self::Attention
+        )
     }
 
     /// Its class on a card of a run.
@@ -118,6 +129,7 @@ impl Status {
             Self::Stopped | Self::Held => "held",
             Self::Done | Self::Skipped => "done",
             Self::Idle | Self::Planned => "ahead",
+            Self::Ready => "",
         }
     }
 }
@@ -257,7 +269,13 @@ pub fn places(
     let nodes = graph.nodes.iter().filter_map(|node| {
         let at = arranged.get(&node.id)?;
         let (x, y) = away(&node.id);
-        Some((node.id.clone(), Position { x: at.x + x, y: at.y + y }))
+        Some((
+            node.id.clone(),
+            Position {
+                x: at.x + x,
+                y: at.y + y,
+            },
+        ))
     });
     nodes.collect()
 }
@@ -297,7 +315,10 @@ mod tests {
         } }));
         let mut graph = made.graph;
         let put = |graph: &mut agent_studio_core::workflows::model::Graph, by: (f64, f64)| {
-            for (id, at) in places(&graph.clone(), |id| if id == "draft" { by } else { (0., 0.) }) {
+            for (id, at) in places(
+                &graph.clone(),
+                |id| if id == "draft" { by } else { (0., 0.) },
+            ) {
                 let mut nodes = graph.nodes.iter_mut();
                 nodes.find(|node| node.id == id).unwrap().position = at;
             }

@@ -386,6 +386,44 @@ pub async fn discover(environment_id: &str) -> Result<Discovery, String> {
     }
 }
 
+/// How long a distribution may take to start or to end: one starts its machine within seconds, and one
+/// that starts nothing never answers.
+#[cfg(windows)]
+const POWER_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Starts the distribution `name`, or ends it with all that runs in it, as its user asks from its menu:
+/// nothing else ever ends one.
+pub async fn set_running(name: &str, running: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let installed = list(&["--list", "--quiet"]).await?.unwrap_or_default();
+        let mut installed = installed.iter();
+        let name = installed
+            .find(|own| own.eq_ignore_ascii_case(name))
+            .ok_or("Windows has no such distribution any more.")?;
+        let mut command = tokio::process::Command::new("wsl.exe");
+        match running {
+            true => command.args(["--distribution", name, "--exec", "true"]),
+            false => command.args(["--terminate", name]),
+        };
+        command
+            .stdin(std::process::Stdio::null())
+            .creation_flags(0x08000000)
+            .kill_on_drop(true);
+        let did = tokio::time::timeout(POWER_WAIT, command.output()).await;
+        let does = if running { "start" } else { "stop" };
+        match did {
+            Ok(Ok(output)) if output.status.success() => Ok(()),
+            _ => Err(format!("{name} did not {does}.")),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (name, running);
+        Err("Only Windows runs distributions.".into())
+    }
+}
+
 /// Embedded shell scripts run inside Linux, so they must keep LF endings even when a Windows
 /// checkout rewrote the source files to CRLF before compilation; bash rejects `\r` with exit 2.
 pub(crate) fn embedded_script(source: &str) -> String {

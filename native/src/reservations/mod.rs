@@ -17,10 +17,12 @@ mod tests;
 pub mod words;
 
 use crate::{
+    kit::{self, El},
     model::{HasModel, reservations},
     screens, workflows,
 };
 use gpui_kit::{App, SharedString};
+use serde::de::IgnoredAny;
 use words::Job;
 
 pub use page::Kept;
@@ -73,6 +75,31 @@ pub fn waiting(cx: &App) -> usize {
     let slots = slots.map(|slot| slot.conversation_id.clone());
     let chats: std::collections::HashSet<_> = now.waiting.iter().cloned().chain(slots).collect();
     chats.len()
+}
+
+/// The button that has what the chat `chat` waits to build or run start at once, beside whatever runs:
+/// none where it waits for something else, or for a measurement to end.
+pub fn run_it_now(chat: &str, key: impl Into<SharedString>, cx: &App) -> Option<El> {
+    let now = cx.model().reservations.read(cx).now();
+    let measured = now.reservations.iter();
+    let mut measured = measured.filter(|own| own.phase == reservations::Phase::Open);
+    if measured.any(|own| own.scope == reservations::Scope::Computer && own.conversation_id != chat) {
+        return None;
+    }
+    let mut slots = now.slots.iter();
+    let slot = slots.find(|slot| slot.conversation_id == chat && !slot.granted)?;
+    let id = Some(slot.id.clone()).filter(|id| !id.is_empty())?;
+    let runs = move |_: &kit::Press, _: &mut gpui_kit::Window, cx: &mut App| {
+        let asked = serde_json::json!({ "id": id });
+        let asked = cx.model().client.call::<IgnoredAny>("pc_run_now", asked);
+        cx.spawn(async move |cx| {
+            if let Err(error) = asked.await {
+                cx.update(|cx| kit::tell(error, cx));
+            }
+        })
+        .detach();
+    };
+    Some(kit::soft("Run it now").key(key.into()).press(runs))
 }
 
 /// The messages between chats whose reader has not read them yet, the oldest first.

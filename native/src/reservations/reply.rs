@@ -148,6 +148,7 @@ fn waits(name: &SharedString, hold: &Hold, own: &SharedString, cx: &mut App) -> 
         )
         .children(since.map(|since| el("time").child(time(since))))
         .child(what_runs(name))
+        .children(super::run_it_now(own, format!("{name}/run"), cx))
 }
 
 /// What it holds that others wait for.

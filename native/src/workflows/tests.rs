@@ -103,7 +103,8 @@ fn open(workspace: Value, cx: &mut TestAppContext) -> Shown<'_> {
         let shell = shell.get_or_insert_with(|| cx.new(|cx| Shell::new(window, cx)));
         div().size_full().child(shell.clone()).into_any_element()
     });
-    cx.simulate_resize(size(px(1440.), px(860.)));
+    // High enough for a graph of a few steps, at the size it reads at.
+    cx.simulate_resize(size(px(1440.), px(1200.)));
     settle(cx);
     Shown {
         app,
@@ -201,8 +202,10 @@ impl Shown<'_> {
         let texts = self.cx.update(|window, _| window.drawn_texts()).into_iter();
         let is_in = |at: &Bounds<Pixels>| within.is_none_or(|own| own.contains(&at.center()));
         // What lies under others is drawn before them.
-        let own = texts.filter(|(own, at)| own.trim() == text && is_in(at));
-        own.last().map(|(_, at)| at.center())
+        let mut own = texts
+            .rev()
+            .filter(|(own, at)| own.trim() == text && is_in(at));
+        own.next().map(|(_, at)| at.center())
     }
 
     /// Whether the window shows `text`.

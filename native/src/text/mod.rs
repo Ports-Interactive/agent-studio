@@ -233,8 +233,7 @@ impl RenderOnce for Markdown {
             reads: None,
         });
         let sheet = match self.tone {
-            Tone::Card => Sheet::of_card(&look),
-            Tone::Panel => Sheet::of_panel(&look),
+            Tone::Card | Tone::Panel => Sheet::of_card(&look),
             tone => Sheet::new(&look, tone.size(&look)),
         };
         let (above, below) = match &self.block {

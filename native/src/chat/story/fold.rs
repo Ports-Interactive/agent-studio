@@ -44,6 +44,10 @@ pub fn set(lane: &Lane, name: &SharedString, open: bool, cx: &mut App) {
 
 /// How many entries of the stretch `key` are folded, of the `count` in it.
 pub fn folded(lane: &Lane, key: &SharedString, count: usize, cx: &App) -> usize {
+    // Summed up, there is nothing left to fold.
+    if cx.own().chat.work != Shows::Read {
+        return 0;
+    }
     if let Some(open) = lane.left(&name(key), cx) {
         return if open { 0 } else { count };
     }

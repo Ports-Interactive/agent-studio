@@ -312,7 +312,10 @@ mod tests {
     #[test]
     fn where_a_workflow_runs_is_said_in_a_few_words() {
         let drivers = [driver("pc"), driver("laptop"), driver("vps")];
-        assert_eq!(runs_where(&choice("pc", true, None), &drivers), "PC, then any");
+        assert_eq!(
+            runs_where(&choice("pc", true, None), &drivers),
+            "PC, then any"
+        );
         assert_eq!(runs_where(&choice("pc", false, None), &drivers), "PC only");
         assert_eq!(
             runs_where(&choice("pc", true, Some(&["vps"])), &drivers),

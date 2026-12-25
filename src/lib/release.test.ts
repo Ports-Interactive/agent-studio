@@ -129,8 +129,10 @@ describe('release versions', () => {
           /\[\[package\]\]\r?\nname = "(agent-studio[^"]*)"\r?\nversion = "([^"]+)"/g,
         ),
       ];
-      expect(members.map(([, name]) => name).sort()).toEqual(names);
-      for (const [, , version] of members) expect(version).toBe(next);
+      // The engine that draws the window by its stylesheets has no version.
+      const released = members.filter(([, , version]) => version !== '0.0.0');
+      expect(released.map(([, name]) => name).sort()).toEqual(names);
+      for (const [, , version] of released) expect(version).toBe(next);
     }
     // A partial bump is reported instead of guessed.
     writeFileSync(

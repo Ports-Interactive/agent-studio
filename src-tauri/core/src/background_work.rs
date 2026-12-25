@@ -17,6 +17,10 @@
 //! Idle compaction counts from it (src/lib/idle-compact.ts), since it compacted a chat 7 minutes
 //! after such a request, 47 minutes before the cache was due to lapse, in the middle of its
 //! agent's watch of a pull request (2026-12-14).
+mod stops;
+
+pub use stops::stop;
+
 use crate::pool::OutputObserver;
 use crate::protocol::activity::{status, ToolActivity, ToolDecoder};
 use crate::protocol::prompt_cache;
@@ -359,6 +363,7 @@ pub struct Watch {
     conversation: String,
     state: Mutex<State>,
     emit: Emit,
+    stops: stops::Stops,
     /// Itself, for the end of a wait (`expect_turn`).
     me: Weak<Watch>,
 }
@@ -369,6 +374,7 @@ impl Watch {
             conversation: conversation.into(),
             state: Mutex::new(State::default()),
             emit,
+            stops: stops::Stops::default(),
             me: me.clone(),
         })
     }
@@ -649,6 +655,13 @@ impl Watch {
     pub fn observe(&self, line: &str) {
         if line.contains("\"item/completed\"") && line.contains("\"commandExecution\"") {
             return self.codex_ended(line);
+        }
+        if line.contains(stops::PREFIX) {
+            if let Ok(value) = serde_json::from_str::<Value>(line) {
+                if value["type"] == "control_response" {
+                    return self.stops.answered(&value);
+                }
+            }
         }
         let task = line.contains("\"task_") || line.contains("\"background_tasks_changed\"");
         // The start or the end of a turn.
@@ -1007,6 +1020,10 @@ impl Registry {
         if let Some(earlier) = earlier.and_then(|watch| watch.upgrade()) {
             earlier.stayed();
         }
+    }
+    /// The watch of a chat whose process lives.
+    fn of(&self, conversation: &str) -> Option<Arc<Watch>> {
+        self.0.lock().ok()?.get(conversation)?.upgrade()
     }
     pub fn snapshots(&self) -> Vec<Snapshot> {
         let Ok(watches) = self.0.lock() else {

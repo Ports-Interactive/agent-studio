@@ -357,7 +357,7 @@ impl Page {
                         if Fit::of(window).phone()
                             && let Some((_, canvas, _)) = &self.canvas
                         {
-                            canvas.update(cx, |canvas, cx| canvas.to_top(card, cx));
+                            canvas.update(cx, |canvas, cx| canvas.raise(card, cx));
                         }
                     }
                     // A press beside the cards puts away what lies over them.

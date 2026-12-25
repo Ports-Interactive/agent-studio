@@ -7,6 +7,7 @@
 //! sign-in or an install here and leave.
 mod add;
 mod computer_dialog;
+pub mod devices;
 mod forms;
 mod letting_go;
 mod manage;
@@ -31,8 +32,8 @@ pub fn accounts(window: &mut Window, cx: &mut App) -> AnyView {
 }
 
 /// How the relay that joins the computers stands.
-pub fn sync(cx: &mut App) -> AnyView {
-    cx.new(sync::Sync::new).into()
+pub fn sync(window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| sync::Sync::new(window, cx)).into()
 }
 
 /// Opens what can be done about the account `account`, as seen on the computer `view`.

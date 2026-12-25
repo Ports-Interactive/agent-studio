@@ -921,6 +921,8 @@ export const summarySchema = z.object({
         days: z.array(z.number()),
         timezone: z.string(),
         since: z.string().optional(),
+        // The days and hours it starts runs on, where it has any: a list tells its next start.
+        hours: hoursSchema.optional(),
       }),
     )
     .default([]),
@@ -1053,6 +1055,7 @@ export function summarize(doc: WorkflowDoc): WorkflowSummary {
     for (const node of nodes) {
       if (node?.type !== 'start' || typeof node.id !== 'string') continue;
       const kind = triggerOf(node);
+      const hours = hoursSchema.safeParse(node.config?.hours).data;
       if (kind === 'schedule')
         for (const schedule of list(node.config?.schedules)) {
           const s = scheduleSchema.safeParse(schedule).data;
@@ -1067,6 +1070,7 @@ export function summarize(doc: WorkflowDoc): WorkflowSummary {
             days,
             timezone,
             ...(since ? { since } : {}),
+            ...(hours ? { hours } : {}),
           });
         }
       else if (

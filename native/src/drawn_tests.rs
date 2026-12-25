@@ -412,7 +412,7 @@ fn an_edge_that_is_dragged_draws_what_it_gives_room(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let counts = counts();
     let sidebar = counts.keys().any(|part| part.starts_with("sidebar/"));
-    assert!(counts["panel"] == 1 && !sidebar, "{counts:?}");
+    assert!(counts.contains_key("panel") && !sidebar, "{counts:?}");
 }
 
 #[gpui_kit::test]

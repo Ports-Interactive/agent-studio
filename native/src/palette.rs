@@ -207,9 +207,9 @@ fn chats(cx: &mut App) -> Vec<Found> {
                 composer::focus(cx);
             }
         };
-        let note = match light.brief.is_empty() || group != "Chats" {
-            true => folder.map(Into::into).unwrap_or_default(),
-            false => light.brief,
+        let note: SharedString = match light.stands() {
+            stands if group == "Chats" && !stands.is_empty() => stands.into(),
+            _ => folder.map(Into::into).unwrap_or_default(),
         };
         Found {
             mark: Mark::Print(used.mark, used.account),

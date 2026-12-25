@@ -61,6 +61,31 @@ fn a_chat_is_found_by_its_agent_its_account_and_where_it_is(cx: &mut TestAppCont
     );
 }
 
+/// The name of a chat keeps its room: why it failed or what it waits for is told where there is more.
+#[gpui_kit::test]
+fn beside_a_chat_stands_how_it_does_or_its_folder(cx: &mut TestAppContext) {
+    let mut server = chat("server", "13:00", json!({}));
+    let reply = &mut server["messages"][1];
+    reply["status"] = "error".into();
+    reply["error"] = "The server refused the key. Nothing was changed on it.".into();
+    let chats = vec![
+        chat("tide", "14:00", json!({})),
+        chat("quiet", "12:00", json!({})),
+        server,
+    ];
+    let (_, cx) = open(chats_of(chats, json!({})), Place::Chat("tide".into()), cx);
+    cx.update(|_, cx| {
+        let watch = crate::sidebar::pending_watch(cx);
+        watch.update(cx, |watch, cx| {
+            watch.holds_unread(vec!["server".into()], cx)
+        });
+    });
+    cx.update(super::toggle);
+    settle(cx);
+    assert_eq!(look_for("quiet", cx), &["Quiet atlas"]);
+    assert_eq!(look_for("server", cx)[0], "Server Failed");
+}
+
 #[gpui_kit::test]
 fn a_draft_is_found_and_goes_on(cx: &mut TestAppContext) {
     let (_, cx) = open(three(), Place::Chat("tide".into()), cx);

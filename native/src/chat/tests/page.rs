@@ -53,6 +53,36 @@ fn the_head_has_the_pieces_its_user_put_there(cx: &mut TestAppContext) {
     assert!(shown.place("find-close").is_some(), "the finder opened");
 }
 
+/// What was pressed with the right button is what one may customize; the button of the menu is no such part.
+#[gpui_kit::test]
+fn the_menu_of_the_head_customizes_what_was_pressed(cx: &mut TestAppContext) {
+    let mut shown = open(
+        json!({ "conversations": [long("one", 1)] }),
+        Place::Chat("one".into()),
+        cx,
+    );
+    let customizes = |shown: &mut Shown<'_>| {
+        let all = reads(shown.cx);
+        assert!(
+            all.iter().any(|line| line.starts_with("MenuItem Rename")),
+            "{all:#?}"
+        );
+        all.iter().any(|line| line == "MenuItem Customize this")
+    };
+    click("more", shown.cx);
+    settle(shown.cx);
+    assert!(!customizes(&mut shown));
+    keys("escape", shown.cx);
+    let head = shown.place("chat/head").unwrap().center();
+    let right = gpui_kit::MouseButton::Right;
+    shown
+        .cx
+        .simulate_mouse_down(head, right, Default::default());
+    shown.cx.simulate_mouse_up(head, right, Default::default());
+    settle(shown.cx);
+    assert!(customizes(&mut shown));
+}
+
 #[gpui_kit::test]
 fn a_limited_chat_says_when_it_goes_on_and_can_be_kept_from_it(cx: &mut TestAppContext) {
     let mut shown = open(pictured(), Place::Chat(id(204).into()), cx);

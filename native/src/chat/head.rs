@@ -438,7 +438,7 @@ fn piece(name: &str, row: &Row, window: &mut Window, cx: &mut App) -> Option<El>
             .press(move |press, window, cx| {
                 let id = id.clone();
                 menu("chat", press).ends().label("Chat").open(
-                    move |window, cx| sidebar::chat_menu(&id, None, Some("header"), window, cx),
+                    move |window, cx| sidebar::chat_menu(&id, None, None, window, cx),
                     window,
                     cx,
                 );

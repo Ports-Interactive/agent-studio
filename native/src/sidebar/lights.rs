@@ -59,6 +59,18 @@ impl Light {
         Self { brief, ..self }
     }
 
+    /// How its chat stands, in a word or two: nothing where it is quiet.
+    pub fn stands(&self) -> &'static str {
+        match self.state {
+            None => "",
+            Some(State::Asks) => "Needs you",
+            Some(State::Failed) => "Failed",
+            Some(State::Works) => "Working",
+            Some(State::Waits(_)) => "Waiting",
+            Some(State::Done) => "Finished",
+        }
+    }
+
     pub fn waits(&self) -> bool {
         matches!(self.state, Some(State::Waits(_)))
     }

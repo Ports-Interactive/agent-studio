@@ -195,6 +195,7 @@ const PLACES = {
   pr: [chat('tide'), ['click', 'pull/209']],
   map: [chat('tide'), ['click', 'tab/Changes'], ['click', 'changes/map']],
   'tile-time': [chat('tide'), ['click', 'tile/time']],
+  replies: [chat('tide'), ['click', 'tile/time'], ['click', 'time/replies']],
   'tile-context': [chat('tide'), ['click', 'tile/context']],
   'tile-limits': [chat('tide'), ['click', 'tile/limits']],
   agent: [chat('tide'), ['click', `crew/agent:${replies.at(-1).id}:${helper('Gaps in the wind')}`]],

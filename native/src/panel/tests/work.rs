@@ -442,3 +442,107 @@ fn each_tab_keeps_its_place(cx: &mut TestAppContext) {
     desk.goes_to("first");
     assert_eq!(top(&mut desk), Some(left));
 }
+
+/// Three replies of a chat, each to a question, the first with a plan its agent explained, which left a
+/// step undone, and with the time of its steps and of its notes.
+fn planned() -> Value {
+    let asks = |id: &str, text: &str| {
+        json!({ "id": id, "role": "user", "status": "complete",
+            "createdAt": "2026-12-22T11:00:00.000Z",
+            "blocks": [{ "type": "markdown", "text": text }] })
+    };
+    let note = |id: &str, text: &str| {
+        json!({ "type": "activity", "text": text, "progress": { "id": id, "revision": 1 } })
+    };
+    json!([
+        asks("a", "**Draw** the wind\n\nUnder the tide."),
+        reply("one", json!({
+            "createdAt": "2026-12-22T12:00:00.000Z", "durationMs": 120_000,
+            "blocks": [note("n1", "First the wind."), note("n2", "Then the tests."),
+                { "type": "markdown", "text": "Done." }],
+            "plan": { "revision": 1, "explanation": "The wind comes first.", "steps": [
+                { "id": "1", "title": "Draw the wind", "status": "complete" },
+                { "id": "2", "title": "Mend the tests", "status": "running" },
+                { "id": "3", "title": "Show it", "status": "error" },
+            ] },
+            "timeSpent": { "version": 1, "revision": 1, "runId": "run-one",
+                "spent": { "thinking": 80_000, "commands": 40_000 },
+                "timeline": { "kinds": ["thinking", "commands"], "runs": [0, 80_000, 1, 40_000] },
+                "steps": [{ "at": 0, "title": "Draw the wind" }, { "at": 70_000, "title": "Mend the tests" }],
+                "notes": [{ "at": 0, "id": "n1" }, { "at": 50_000, "id": "n2" }] },
+        })),
+        asks("b", "And the map?"),
+        reply("two", json!({ "durationMs": 60_000 })),
+        asks("c", "Thanks."),
+        reply("three", json!({ "durationMs": 30_000 })),
+    ])
+}
+
+fn copied(desk: &mut Desk) -> String {
+    let copied = desk.cx.read_from_clipboard();
+    copied.and_then(|own| own.text()).unwrap_or_default()
+}
+
+/// The foot of a reply shows its own plan, however old it is, with how its steps came out and what its
+/// agent wrote of it.
+#[gpui_kit::test]
+fn an_older_reply_shows_its_own_plan(cx: &mut TestAppContext) {
+    let mut desk = open(planned(), cx);
+    // The last two replies have none.
+    let tells = |desk: &mut Desk, text: &str| desk.sees().iter().any(|own| own.contains(text));
+    assert!(!tells(&mut desk, "Mend the tests"));
+    desk.cx.update(|_, cx| {
+        crate::frame::show_in_panel(Tab::Work, Some(At::of("plan", "one")), cx);
+    });
+    settle(desk.cx);
+    desk.is_seen("The wind comes first.");
+    for step in ["Draw the wind", "Not confirmed complete", "Failed"] {
+        desk.is_seen(step);
+    }
+    // What its mark tells is told aloud too.
+    desk.is_read("Draw the wind, Complete");
+    desk.is_told("the plan of a reply");
+    desk.click("panel/back");
+    assert_eq!(desk.at(), (Tab::Work, None));
+}
+
+/// Every reply is there to choose from, by what was asked, and each can be copied by itself.
+#[gpui_kit::test]
+fn the_replies_of_a_chat_are_listed_by_their_time(cx: &mut TestAppContext) {
+    let mut desk = open(planned(), cx);
+    desk.click("tile/time");
+    desk.is_seen("Reply 3 of 3");
+    desk.click("time/Before");
+    desk.is_seen("The chat up to here: 3m 00s");
+    desk.click("time/replies");
+    desk.is_read("Draw the wind, 2m 00s");
+    desk.is_read("And the map?, 1m 00s");
+    desk.is_told("the replies to choose from");
+    desk.click("time/reply/one");
+    desk.is_seen("Reply 1 of 3");
+    assert!(!desk.is_shown("time/reply/two"), "the list is closed again");
+    // Of the first reply that is no more than the reply itself.
+    assert!(!desk.sees().iter().any(|text| text.contains("up to here")));
+    desk.click("time/copy-reply");
+    let own = copied(&mut desk);
+    assert!(own.contains("This reply, 2m 0s"), "{own}");
+    let others = own.contains("And the map?");
+    assert!(own.contains("Mend the tests") && !others, "{own}");
+}
+
+/// Of a reply with a plan the time is told by its steps, or by what was said on the way.
+#[gpui_kit::test]
+fn the_steps_of_a_reply_are_told_by_its_plan_or_its_notes(cx: &mut TestAppContext) {
+    let mut desk = open(planned(), cx);
+    desk.cx.update(|_, cx| {
+        crate::frame::show_in_panel(Tab::Work, Some(At::of("time", "one")), cx);
+    });
+    settle(desk.cx);
+    desk.click("time/more/reply");
+    desk.click("tab/Notes");
+    desk.is_seen("First the wind.");
+    desk.is_told("the notes of a reply");
+    desk.click("tab/Plan");
+    let notes = desk.sees().iter().any(|text| text.contains("First the wind."));
+    assert!(!notes);
+}

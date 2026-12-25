@@ -15,13 +15,15 @@ pub use parts::trouble;
 pub use reads::{List, Reads};
 
 use crate::{
-    kit::{El, el},
+    format,
+    kit::{El, el, state_dot},
     model::{
         HasModel,
-        sources::{Inventory, Kind, Standing},
+        sources::{Inventory, Kind, Selection, Standing},
     },
 };
 use gpui_kit::{App, Entity, SharedString};
+use sizes::Warning;
 
 /// About how many tokens the instruction files and memories of an inventory take, those the agent reads
 /// only as it needs them left out.
@@ -54,23 +56,8 @@ pub fn lists(
     let entries = List::ALL.map(|list| {
         let own = known.map(|own| own.read(cx));
         let count = own.and_then(|own| own.count(list, cx));
-        let warns = own
-            .filter(|_| list == List::ALL[0])
-            .map(|own| own.warnings(cx));
-        let warns = warns.filter(|own| !own.is_empty()).map(|own| {
-            let cut = own.iter().any(|warning| warning.cut.is_some());
-            let color = if cut {
-                "background:var(--danger)"
-            } else {
-                "background:var(--warning)"
-            };
-            let title = if cut {
-                "Instruction files cut"
-            } else {
-                "Large instruction files"
-            };
-            el("i.state-dot").style(color).title(title).says(title)
-        });
+        let warns = own.filter(|_| list == List::ALL[0]);
+        let warns = warns.and_then(|own| mark(&own.warnings(cx))).map(state_dot);
         let count = count.map(|count| el("b").child(count.to_string()));
         let opens = opens.clone();
         el("button")
@@ -80,7 +67,39 @@ pub fn lists(
             .children(count)
             .press(move |_, _, cx| opens(list, cx))
     });
-    el("div.reads").children(entries)
+    let all = el("div.reads").children(entries);
+    // Which profile that is of, and when it was read.
+    let from = known
+        .and_then(|own| own.read(cx).from())
+        .map(|(profile, at)| {
+            let when = match format::start_of_day(at) == format::start_of_day(cx.now()) {
+                true => format::time(at, format::Look::Time),
+                false => format::day(at, cx.now()),
+            };
+            let own = crate::chat::path(el("span.path").title(profile.clone()), &profile);
+            el("p.read-from")
+                .says(format!("{profile}, read {when}"))
+                .child(own)
+                .child(el("time").child(when))
+        });
+    el("div").child(all).children(from)
+}
+
+/// How the instruction files stand that `warnings` are of: cut, or only large.
+fn mark(warnings: &[Warning]) -> Option<(&'static str, &'static str)> {
+    let cut = warnings.iter().any(|warning| warning.cut.is_some());
+    (!warnings.is_empty()).then_some(match cut {
+        true => ("--danger", "Instruction files cut"),
+        false => ("--warning", "Large instruction files"),
+    })
+}
+
+/// The same of the chat the window shows, by its files as they were last measured.
+pub fn warning(cx: &App) -> Option<(&'static str, &'static str)> {
+    let model = cx.model();
+    let selection = Selection::next(model.workspace.read(cx), model.next.read(cx), cx)?;
+    let measured = model.sources.read(cx).measured(&selection)?.clone();
+    mark(&sizes::shown(&measured, &selection, cx))
 }
 
 /// Whether a reply of the chat runs.

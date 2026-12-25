@@ -136,7 +136,7 @@ fn fill(of: &Of, line: El, cx: &mut App) -> El {
             .key(key("plan"))
             .title("Its plan")
             .child(format!("Plan {}/{}", plan.count, plan.total))
-            .press(show(Tab::Work, None))
+            .press(show(Tab::Work, Some("plan")))
     });
     let (chat, message) = (of.chat_id.clone(), of.message.clone());
     let copies = ib("copy", "Copy")

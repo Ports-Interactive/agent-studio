@@ -182,7 +182,7 @@ export function madeOf(world, { id, iso, now, timeOf, MODEL }) {
       manage_plugins: { plugins: world.PLUGINS.map(([name, version, enabled]) => ({ id: name, name, version, enabled, scope: '' })), details: [], message: '' },
       read_tool_output_image: { $by: images }, read_tool_output_file: { $by: files },
       read_tool_output_table: { $by: tables }, read_tool_output_document: { $by: documents },
-      read_context: { provider: 'claude', model: 'opus', checkedAt: now - 60e3, execution: 'Windows', folder: '', profile: '', entries: inventory() },
+      read_context: { provider: 'claude', model: 'opus', checkedAt: now - 60e3, execution: 'Windows', folder: '', profile: 'C:\\Users\\me\\.claude', entries: inventory() },
     };
   };
   return { reply, answers };

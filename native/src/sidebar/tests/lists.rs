@@ -120,6 +120,52 @@ fn groups_fold_away_and_begin_chats_where_they_are(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_folder_of_history_begins_a_chat_and_moves(cx: &mut TestAppContext) {
+    let away = |path: &str| json!({ "archived": true, "location": at_folder(path) });
+    let elsewhere = json!({ "archived": true,
+        "location": { "computerId": "lap", "environmentId": "mac", "path": "/home/me/tide" } });
+    let chats = vec![
+        chat("one", "One", "14:00", away(STUDIO)),
+        chat("two", "Two", "13:00", away(TOOLS)),
+        chat("three", "Three", "12:00", elsewhere),
+    ];
+    let mut workspace = workspace(chats, json!({}));
+    let fleet = &mut workspace["fleet"];
+    let laptop = json!({ "id": "lap", "name": "Laptop" });
+    fleet["computers"].as_array_mut().unwrap().push(laptop);
+    let mac = json!({ "id": "mac", "computerId": "lap", "name": "macOS", "platform": "macos" });
+    fleet["environments"].as_array_mut().unwrap().push(mac);
+    let (_, cx) = open(workspace, "", cx);
+    click("list/history", cx);
+    let folders = |cx: &mut VisualTestContext| {
+        let all = lines(cx).into_iter();
+        all.filter(|key| key.starts_with("folder:")).collect::<Vec<_>>()
+    };
+    let all = folders(cx);
+    assert_eq!(all.len(), 3);
+    // Where it is, in full as the pointer rests on it, and whether that computer answers.
+    let told = label(&all[2], cx);
+    assert!(told.contains("tide") && told.contains("Laptop, offline"), "{told}");
+    tab_to(&all[0], cx);
+    keys("alt-down", cx);
+    settle(cx);
+    let moved = folders(cx);
+    assert_eq!([&moved[0], &moved[1]], [&all[1], &all[0]]);
+    // The same order as folders alone, which begin a chat too.
+    cx.update(|_, cx| crate::look::set("side.past", "folders", cx));
+    settle(cx);
+    let alone = folders(cx);
+    assert!(alone[0].ends_with("tools") && alone[1].ends_with("studio"), "{alone:?}");
+    point_at(&alone[0], cx);
+    click(&format!("{}/new", alone[0]), cx);
+    let begun = cx.update(|_, cx| {
+        let next = cx.model().next.read(cx);
+        next.scratch().and_then(|own| own.location.clone())
+    });
+    assert_eq!(begun.unwrap().path, TOOLS);
+}
+
+#[gpui_kit::test]
 fn history_goes_by_the_session_a_chat_was_last_used_in(cx: &mut TestAppContext) {
     let away = || json!({ "archived": true });
     let chats = vec![

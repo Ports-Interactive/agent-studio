@@ -11,7 +11,7 @@ use crate::{
     look::arranged::{Arranged, Tab},
     model::{HasModel, Letter, Model, Place, Sent, staged::Staged, user_message},
     panels::{self, SidePanels},
-    testing::{click, dead, keys, place, reads, settle, shows_at_once, silent, stage},
+    testing::{choose, click, dead, keys, place, reads, settle, shows_at_once, silent, stage},
     web::tests::Browsing,
 };
 use gpui_kit::{

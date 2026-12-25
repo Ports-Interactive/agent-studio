@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    sidebar::groups::{Folder, Pinned, Section},
+    sidebar::{
+        groups::{Folder, Pinned, Section},
+        order::Order,
+    },
     workflows::Listed,
 };
 
@@ -114,7 +117,7 @@ fn board(sections: Vec<Section>) -> Board {
 fn past(sections: Vec<Section>) -> (Board, Lists) {
     let mut board = Board::default();
     board.groups.history.sections = sections;
-    board.past = whole(&board.groups.history);
+    board.past = whole(&board.groups.history, &Order::default());
     let mut lists = Lists::default();
     lists.show_silently(Scope::History);
     (board, lists)
@@ -219,7 +222,7 @@ fn chats_stand_by_what_they_do_or_in_one_list() {
         ]
     );
     // Neither is an order the reader gives.
-    assert!(items_of(&lines, 2, &board.groups.active).is_none());
+    assert!(items_of(&lines, 2, &board, Scope::Active).is_none());
 }
 
 #[test]
@@ -293,8 +296,8 @@ fn chats_that_are_back_and_pinned_ones_come_above_the_folders() {
         folder: "one".into(),
     }];
     let (lines, _) = laid(&board, &Lists::default(), &[]);
-    // The box of those that are back: its heading, three rows with why, and six beneath.
-    assert_eq!(lines[0].height, 30. + 3. * 46. + 6.);
+    // The box of those that are back: its heading, three rows, the last with why, and six beneath.
+    assert_eq!(lines[0].height, 30. + 2. * 31. + 46. + 6.);
     let after = lines[0].height + 10.;
     let at = [0., after, after + 30., after + 71., after + 101.];
     assert_eq!(tops(&lines), at, "{lines:?}");
@@ -403,20 +406,69 @@ fn an_item_moves_with_everything_under_it() {
     board.under.rows.insert("a".into(), vec!["s".into()]);
     let rows = [at_rest("a"), at_work("s")];
     let (lines, _) = laid(&board, &Lists::default(), &rows);
-    let group = &board.groups.active;
     let names =
         |items: &[Item]| -> Vec<String> { items.iter().map(|item| item.id.to_string()).collect() };
-    let (space, items, at) = items_of(&lines, 1, group).unwrap();
+    let (space, items, at) = items_of(&lines, 1, &board, Scope::Active).unwrap();
     assert_eq!((space, at), (Space::Chats, 0));
     assert_eq!(names(&items), ["a", "b"]);
     assert_eq!((items[0].top, items[0].bottom), (30., 89.));
     assert_eq!(items[1].top, 89.);
     // The folders are one list, whichever computer each is on.
-    let (space, items, at) = items_of(&lines, 4, group).unwrap();
+    let (space, items, at) = items_of(&lines, 4, &board, Scope::Active).unwrap();
     assert_eq!((space, at), (Space::Folders, 1));
     assert_eq!(names(&items), ["one", "two", "three"]);
     assert_eq!(items[0].lines, 0..4);
-    assert!(items_of(&lines, 2, group).is_none(), "a row under another");
+    let under = items_of(&lines, 2, &board, Scope::Active);
+    assert!(under.is_none(), "a row under another");
+    // What its reader folds away under a chat leaves the list.
+    let mut lists = Lists::default();
+    lists.fold_silently("under/a");
+    let (lines, _) = laid(&board, &lists, &rows);
+    let said = said(&lines, &board, Scope::Active);
+    assert_eq!(said[1..3], ["chat:a", "chat:b"]);
+}
+
+#[test]
+fn the_folders_and_chats_of_history_stand_where_their_reader_placed_them() {
+    let days = vec![
+        section("today", &[("one", &["a"]), ("two", &["b"])]),
+        section("yesterday", &[("one", &["c"]), ("three", &["d"])]),
+    ];
+    let (mut board, lists) = past(days);
+    let mut own = Arranged::default();
+    let ids = |items: &[Item]| -> Vec<String> {
+        items.iter().map(|item| item.id.to_string()).collect()
+    };
+    // Within its session, whose folders move among themselves.
+    let (lines, _) = arranged(&board, &lists, &own, &|_| None);
+    let at = lines.iter().position(|own| own.line == Line::Folder(1, 1)).unwrap();
+    let (space, items, at) = items_of(&lines, at, &board, Scope::History).unwrap();
+    assert_eq!((space, at, ids(&items)), (Space::Folders, 1, vec!["one".into(), "three".into()]));
+    // As folders alone they are one list, and so are the chats of each.
+    own.side.past = Past::Folders;
+    let ranks = |ids: &[(&str, &str)]| {
+        let own = |(id, rank): &(&str, &str)| (id.to_string().into(), rank.to_string().into());
+        ids.iter().map(own).collect()
+    };
+    let order = Order {
+        folders: ranks(&[("one", "b"), ("three", "a")]),
+        chats: ranks(&[("a", "b"), ("c", "a")]),
+        ..Order::default()
+    };
+    board.past = whole(&board.groups.history, &order);
+    let (lines, _) = arranged(&board, &lists, &own, &|_| None);
+    let of = |id: &str| {
+        let line = format!("folder:{id}");
+        let found = lines.iter().position(|own| own.line.key(&board, Scope::History) == line);
+        found.or_else(|| {
+            let line = format!("chat:{id}");
+            lines.iter().position(|own| own.line.key(&board, Scope::History) == line)
+        })
+    };
+    let (space, items, _) = items_of(&lines, of("one").unwrap(), &board, Scope::History).unwrap();
+    assert_eq!((space, ids(&items)), (Space::Folders, vec!["two".into(), "three".into(), "one".into()]));
+    let (space, items, at) = items_of(&lines, of("a").unwrap(), &board, Scope::History).unwrap();
+    assert_eq!((space, at, ids(&items)), (Space::Chats, 1, vec!["c".into(), "a".into()]));
 }
 
 #[test]

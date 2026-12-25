@@ -272,20 +272,24 @@ fn a_chat_that_nothing_wakes_has_finished_whatever_it_started() {
 #[gpui_kit::test]
 fn a_chat_a_monitor_keeps_at_work_finishes_as_it_ends(cx: &mut TestAppContext) {
     let (staged, cx) = one_at_work(cx);
-    let watches = |on: bool, cx: &mut VisualTestContext| {
+    let tells = |runs: bool, on: bool, cx: &mut VisualTestContext| {
         let run = json!({ "id": "m", "runId": "first-run", "kind": "monitor", "label": "Watch it",
             "elapsedMs": 1 });
-        let runs = if on { json!([run]) } else { json!([]) };
+        let runs = if runs { json!([run]) } else { json!([]) };
         let told = json!({ "kind": "snapshot", "conversationId": "first", "runs": runs,
             "monitored": on });
         tell(agent_studio_core::background_work::EVENT, told, cx);
         settle(cx);
     };
+    let watches = |on: bool, cx: &mut VisualTestContext| tells(on, on, cx);
     watches(true, cx);
     staged.ends("first-run", "complete");
     settle(cx);
     assert_eq!(label("chat:first", cx), "First task, a monitor watches");
     assert!(alerts(&staged).is_empty());
+    // What it reported begins another turn in a moment, for which the chat goes on.
+    tells(false, true, cx);
+    assert_eq!(label("chat:first", cx), "First task, acting on its monitor");
     watches(false, cx);
     assert_eq!(label("chat:first", cx), "First task, new reply");
     assert_eq!(alerts(&staged), [("complete".into(), "first".into())]);

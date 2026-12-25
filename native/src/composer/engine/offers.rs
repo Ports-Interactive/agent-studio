@@ -1,9 +1,9 @@
 //! Who can answer: the agents of the computer the next message works on, and the accounts of each, as far
 //! as they can be chosen there.
 use crate::{
-    client::Host,
+    composer::standing,
     look::HasLook,
-    model::{HasModel, Location, Provider, settings::Fleet},
+    model::{ChatSettings, HasModel, Location, Provider, Row, settings::Fleet},
     ui::account_color,
 };
 use gpui_kit::{App, Hsla, SharedString};
@@ -18,6 +18,8 @@ pub struct Offer {
     pub signs_in: bool,
     /// Its CLI is not there, or was not looked for yet.
     pub missing: bool,
+    /// Why nothing could go with it now.
+    pub wrong: Option<SharedString>,
 }
 
 /// The connections of `provider` where a chat at `location` runs, or on the computer `computer` where
@@ -45,29 +47,33 @@ fn connected(
     there.map(|connection| connection.id.clone()).collect()
 }
 
-/// The accounts of `provider` that can be chosen for the next message: those whose CLI is there, and
-/// `own`, the one a chat has already, whatever became of it. On this computer one can be chosen while
-/// it is still looked for.
-pub fn accounts(provider: Provider, own: Option<&SharedString>, cx: &App) -> Vec<Offer> {
+/// Those of `provider` at `location` of the computer `computer` that can be chosen: whose CLI is there, and
+/// `own`, the one a chat has already, whatever became of it. On this computer one can be chosen while it
+/// is still looked for. `saved`: the chat has messages already.
+fn offered(
+    provider: Provider,
+    own: Option<&SharedString>,
+    (location, computer): (Option<&Location>, &str),
+    saved: bool,
+    cx: &App,
+) -> Vec<Offer> {
     let model = cx.model();
     let (accounts, workspace) = (model.accounts.read(cx), model.workspace.read(cx));
     let settings = workspace.settings();
     let fleet = &settings.fleet;
-    let next = model.next.read(cx);
-    let there = connected(
-        fleet,
-        provider,
-        next.location(cx).as_ref(),
-        &next.computer(cx),
-    );
-    let can_choose = |id: &SharedString| match accounts.status(id, cx) {
-        Some(status) => status.installed,
-        None => workspace.host_of(Some(id)) == Host::Here,
-    };
+    let there = connected(fleet, provider, location, computer);
     let look = cx.look();
-    let mut offers: Vec<Offer> = there
+    let wrong = |id: &SharedString| {
+        let with = ChatSettings {
+            provider,
+            connection_id: Some(id.clone()),
+            ..ChatSettings::default()
+        };
+        standing::hint(&with, location, computer, saved, cx)?.wrong()
+    };
+    there
         .into_iter()
-        .filter(|id| own == Some(id) || can_choose(id))
+        .filter(|id| own == Some(id) || accounts.can_choose(id, cx))
         .map(|id| {
             let account = fleet.account_of(&id);
             let status = accounts.status(&id, cx);
@@ -78,20 +84,45 @@ pub fn accounts(provider: Provider, own: Option<&SharedString>, cx: &App) -> Vec
                 color,
                 signs_in: status.is_some_and(|status| status.needs_sign_in()),
                 missing: status.is_none_or(|status| !status.installed),
+                wrong: wrong(&id),
                 connection: Some(id),
             }
         })
-        .collect();
-    if offers.is_empty() && next.chat(cx).is_some() {
+        .collect()
+}
+
+/// The accounts of `provider` that can be chosen for the next message, `own` among them.
+pub fn accounts(provider: Provider, own: Option<&SharedString>, cx: &App) -> Vec<Offer> {
+    let next = cx.model().next.read(cx);
+    let (location, computer) = (next.location(cx), next.computer(cx));
+    let (saved, at) = (next.chat(cx).is_some(), (location.as_ref(), &*computer));
+    let mut offers = offered(provider, own, at, saved, cx);
+    if offers.is_empty() && saved {
         offers.push(Offer {
             connection: own.cloned(),
             name: provider.name().into(),
             color: None,
             signs_in: false,
             missing: false,
+            wrong: None,
         });
     }
     offers
+}
+
+/// The accounts the chat `row` can go on with, its own among them.
+pub fn of_chat(row: &Row, cx: &App) -> Vec<Offer> {
+    let workspace = cx.model().workspace.read(cx);
+    let fleet = &workspace.settings().fleet;
+    let Some(location) = row.listed_at(fleet, workspace.installation()) else {
+        return Vec::new();
+    };
+    let (own, computer) = (
+        row.settings.connection_id.as_ref(),
+        fleet.computer_of(&location),
+    );
+    let at = (Some(&location), &*computer);
+    offered(row.settings.provider, own, at, true, cx)
 }
 
 /// The agents a new chat can begin with here.

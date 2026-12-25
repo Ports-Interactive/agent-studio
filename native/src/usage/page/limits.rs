@@ -246,17 +246,6 @@ pub fn purses(cx: &mut App) -> Option<El> {
     })
 }
 
-/// How the account of `connection` stands in a few words: the limit that would stop it first.
-pub fn stands(provider: Provider, connection: &str, cx: &mut App) -> Option<SharedString> {
-    let rows = rows(None, cx);
-    let own = |row: &&Row| {
-        row.provider == provider && row.connections.iter().any(|own| own.as_ref() == connection)
-    };
-    let limit = rows.iter().find(own)?.tightest()?;
-    let used = limit.used()?.round();
-    Some(format!("{} {used}%", named(&limit.window, provider)).into())
-}
-
 /// The limits of an account by the best reading there is of it, a card each.
 pub fn limit_cards(account: &str, cx: &mut App) -> Vec<El> {
     let now = state::now(cx);

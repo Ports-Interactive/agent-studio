@@ -85,7 +85,7 @@ them behind its letters; one without any is drawn as ever.
 
 `WebPage` is one piece of it, `web_view` shows it under the name it is `named` for the keyboard, and
 the pool (`src/web/pool.rs`) keeps few of them live. WebView2 draws beneath the window, so the chat
-clips a page and menus lie over it; under a dialog and out of sight its last picture stands for it.
+clips a page and menus lie over it; out of sight its last picture stands for it, and under a dialog it goes on, dimmed.
 
 - WebView2's calls wait for the browser, a page's creation for 100 ms and more, so the views have a
   thread of their own (`webview2/thread.rs`). The window's thread only asks.

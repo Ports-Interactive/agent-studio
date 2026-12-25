@@ -75,6 +75,32 @@ fn where_it_runs_and_more_of_the_model(cx: &mut TestAppContext) {
     desk.is_told("a schema that is none");
 }
 
+/// While its model is busy one model after another is asked, until the chat waits.
+#[gpui_kit::test]
+fn a_busy_model_has_others_that_answer_after_it(cx: &mut TestAppContext) {
+    let mut desk = with(Vec::new(), cx);
+    desk.click("details/more");
+    let saved = |desk: &mut Desk| settings(desk, "first").fallback_model;
+    assert!(
+        place("fallback/1", desk.cx).is_none(),
+        "nobody is asked yet"
+    );
+    choose("fallback/0", "Sonnet", desk.cx);
+    assert_eq!(saved(&mut desk).as_deref(), Some("sonnet"));
+    choose("fallback/1", "Haiku", desk.cx);
+    choose("fallback/2", "Fable", desk.cx);
+    assert_eq!(saved(&mut desk).as_deref(), Some("sonnet,haiku,fable"));
+    // One asked already is no choice of another.
+    desk.click("fallback/1");
+    assert!(place("menu/Haiku", desk.cx).is_some() && place("menu/Sonnet", desk.cx).is_none());
+    keys("escape", desk.cx);
+    choose("fallback/1", "Wait", desk.cx);
+    assert_eq!(saved(&mut desk).as_deref(), Some("sonnet"));
+    choose("fallback/0", "Wait", desk.cx);
+    assert_eq!(saved(&mut desk), None);
+    assert!(place("fallback/1", desk.cx).is_none());
+}
+
 /// The account of the chat leads to the others it can go on with.
 #[gpui_kit::test]
 fn the_account_is_changed_from_where_it_runs(cx: &mut TestAppContext) {
@@ -109,9 +135,36 @@ fn what_the_model_reads_opens_as_lists(cx: &mut TestAppContext) {
         desk.is_told(list);
         desk.click("panel/back");
     }
+    // What a skill is at can be copied.
+    desk.click("reads/Skills");
+    desk.click(&format!("skill/{FOLDER}\\deploy/more"));
+    desk.click("menu/Copy the path");
+    let copied = desk.cx.read_from_clipboard().and_then(|own| own.text());
+    assert_eq!(copied, Some(format!("{FOLDER}\\deploy")));
+    desk.click("panel/back");
+    // Which profile that was read of, and when.
+    let when = crate::format::time(NOW, crate::format::Look::Time);
+    desk.is_read(&format!("C:\\profile, read {when}"));
     // The question of today's names leads here too.
     desk.click("tab/Work");
     desk.cx.update(|_, cx| crate::context::open(cx));
     settle(desk.cx);
     assert_eq!(desk.at(), (Tab::Details, None));
+}
+
+/// Instruction files too large to be read whole are told of on the tab that lists them and on the
+/// instrument they fill, before anybody opens either.
+#[gpui_kit::test]
+fn a_cut_instruction_file_marks_the_tab(cx: &mut TestAppContext) {
+    let mut large = entry("instructions", "CLAUDE.md", "reported");
+    for (name, count) in [("bytes", 60_000), ("chars", 60_000), ("lines", 900)] {
+        large[name] = count.into();
+    }
+    let mut desk = with(vec![large], cx);
+    desk.click("tab/Work");
+    desk.is_read("Details, Large instruction files");
+    desk.is_told("a tab with a mark");
+    desk.click("tab/Details");
+    desk.click("reads/Instructions");
+    desk.is_seen("Large, about");
 }

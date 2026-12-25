@@ -50,6 +50,12 @@ enum Mark {
 /// Does what was found, in a tab of its own where that is asked for.
 type Run = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Near {
+    Named,
+    Around,
+}
+
 /// Something that can be found.
 #[derive(Clone)]
 struct Found {
@@ -58,6 +64,8 @@ struct Found {
     note: SharedString,
     /// More words it is found by.
     words: &'static str,
+    /// What a chat is found by after everything of that name: its agent, its account and where it is.
+    around: String,
     keys: SharedString,
     mark: Mark,
     /// Listed only once something is looked for.
@@ -77,6 +85,7 @@ impl Found {
             name: name.into(),
             note: SharedString::default(),
             words: "",
+            around: String::new(),
             keys: SharedString::default(),
             mark: Mark::Icon(icon),
             deep: false,
@@ -99,10 +108,15 @@ impl Found {
         self
     }
 
-    fn holds(&self, words: &[&str]) -> bool {
-        let all = format!("{} {} {} {}", self.group, self.name, self.words, self.note);
-        let all = all.to_lowercase();
-        words.iter().all(|word| all.contains(word))
+    /// How near `words` are to it: in its name, or around it alone. None where one is in neither.
+    fn holds(&self, words: &[&str]) -> Option<Near> {
+        let own = format!("{} {} {} {}", self.group, self.name, self.words, self.note);
+        let own = own.to_lowercase();
+        if words.iter().all(|word| own.contains(word)) {
+            return Some(Near::Named);
+        }
+        let all = words.iter().all(|word| own.contains(word) || self.around.contains(word));
+        all.then_some(Near::Around)
     }
 }
 
@@ -167,13 +181,46 @@ fn chats(cx: &mut App) -> Vec<Found> {
         };
         Found {
             mark: Mark::Print(used.mark, used.account),
+            around: around(row, cx),
             ..Found::new(group, row.title.clone(), "message-square", run)
         }
         .note(note)
     };
     let mut all: Vec<Found> = active.iter().map(|row| found("Chats", row, cx)).collect();
+    let next = cx.model().next.read(cx);
+    let drafts = next.scratches().iter().filter(|draft| draft.filled);
+    let drafts = drafts.map(|draft| {
+        let id = draft.id.clone();
+        let opens = move |_: bool, _: &mut Window, cx: &mut App| sidebar::open_draft(&id, cx);
+        Found::new("Drafts", draft.title.clone(), "pencil", opens)
+    });
+    all.extend(drafts.collect::<Vec<_>>());
     all.extend(away.iter().map(|row| found("History", row, cx).deep()));
     all
+}
+
+/// What a chat is found by beside its name: the agent, the model and the account that answer in it, and
+/// the folder, the worktree and the computer it works in.
+fn around(row: &crate::model::Row, cx: &App) -> String {
+    let settings = cx.model().workspace.read(cx).settings();
+    let fleet = &settings.fleet;
+    let connection = row.settings.connection_id.as_ref();
+    let account = connection.and_then(|id| fleet.account_of(id));
+    let location = row.location.as_ref();
+    let computer = location.map(|own| fleet.computer_of(own));
+    let views = fleet.computer_views();
+    let computer = views.iter().find(|view| Some(&view.id) == computer.as_ref());
+    let worktree = row.worktree.as_ref();
+    let all = [
+        Some(row.settings.provider.name()),
+        Some(&*row.settings.model),
+        account.map(|own| &*own.name),
+        location.map(|own| &*own.path),
+        worktree.map(|own| &*own.folder),
+        computer.map(|own| &*own.name),
+    ];
+    let all: Vec<&str> = all.into_iter().flatten().collect();
+    all.join(" ").to_lowercase()
 }
 
 fn everything(cx: &mut App) -> Vec<Found> {
@@ -319,11 +366,16 @@ impl Palette {
         let written = self.field.read(cx).value().to_lowercase();
         let words: Vec<&str> = written.split_whitespace().collect();
         let fits = |own: &Found| match words.is_empty() {
-            true => !own.deep,
+            true => (!own.deep).then_some(Near::Named),
             false => own.holds(&words),
         };
         let all = self.all.iter().enumerate();
-        self.found = all.filter(|(_, own)| fits(own)).map(|(at, _)| at).collect();
+        let near: Vec<_> = all.filter_map(|(at, own)| Some((at, fits(own)?))).collect();
+        // What has the words in its name comes before the chats that have them around it.
+        let of = |near: &[(usize, Near)], how| -> Vec<usize> {
+            near.iter().filter(|own| own.1 == how).map(|own| own.0).collect()
+        };
+        self.found = [of(&near, Near::Named), of(&near, Near::Around)].concat();
         (self.at, self.drawn) = (0, AT_ONCE);
         self.scroll.set_offset(Default::default());
         cx.notify();
@@ -477,3 +529,6 @@ impl Render for Palette {
         el("div.veil").occlude().beneath(outside).child(panel)
     }
 }
+
+#[cfg(test)]
+mod tests;

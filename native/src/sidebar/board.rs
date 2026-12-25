@@ -292,7 +292,7 @@ impl Board {
         }
         arrange(&mut folders, &self.order.folders, |own| &own.0);
         self.folders = folders.into_iter().map(|own| own.1).collect();
-        self.past = lines::whole(&self.groups.history);
+        self.past = lines::whole(&self.groups.history, &self.order);
     }
 
     /// Where the lists show a chat: a comparison's row stands in the folder it was made in.
@@ -435,6 +435,8 @@ pub struct PlaceOf {
     pub section: SharedString,
     pub folder: SharedString,
     pub of: SharedString,
+    /// The chat under whose row it lies.
+    pub host: Option<SharedString>,
 }
 
 impl Board {
@@ -448,7 +450,8 @@ impl Board {
             return None;
         }
         // One listed under another's row shows there.
-        let row = workspace.row(self.under.hosts.get(&lead).unwrap_or(&lead))?;
+        let host = self.under.hosts.get(&lead);
+        let row = workspace.row(host.unwrap_or(&lead))?;
         let location = self.location(row, cx);
         let (scope, section) = if row.archived {
             let starts = sessions::timeline(&settings.app_sessions);
@@ -468,6 +471,7 @@ impl Board {
             folder: folder_key(&section, &of),
             section,
             of,
+            host: host.cloned(),
         })
     }
 }

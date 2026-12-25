@@ -2,12 +2,13 @@
 //! given, each a list that opens inside the panel (`context/`).
 use super::{Inside, Of, Pulls, Side};
 use crate::{
-    chat::open_chat,
+    chat::{fallbacks, open_chat},
+    composer,
     context::{List, Reads, lists, trouble},
     frame::At,
-    kit::{self, Child, Choice, El, Press, area, css, el, field, icon, item, menu, opt, pick},
+    kit::{Child, El, Press, area, css, el, field, icon, menu, opt},
     look::{HasLook, arranged::Tab},
-    model::{ChatSettings, HasModel, Provider, names, next::Picked},
+    model::{ChatSettings, HasModel, Provider, next::Picked},
     panels,
     ui::account_color,
     workflows, worktrees,
@@ -227,24 +228,13 @@ fn more(of: &Of, own: &ChatSettings, window: &mut Window, cx: &mut App) -> Vec<C
         }
     }
     if own.provider == Provider::Claude {
-        let model = cx.model();
-        let accounts = model.accounts.read(cx);
-        let listed = accounts.listed(own.provider, own.connection_id.as_ref());
-        let listed = listed.map_or(&[][..], Vec::as_slice);
-        let mut list = vec![Choice::new(SharedString::default(), "Wait")];
-        let others = listed.iter().filter(|model| model.id != own.model);
-        list.extend(others.map(|model| {
-            let name = names::selected_model_name(&model.id, listed);
-            Choice::new(model.id.clone(), name)
-        }));
-        let now = own.fallback_model.clone().unwrap_or_default();
-        let choice = pick("If the model is busy", now.clone(), list, |model, _, cx| {
+        let saved = own.fallback_model.clone().unwrap_or_default();
+        let choose = |models: SharedString, cx: &mut App| {
             change(cx, |own| {
-                own.fallback_model = Some(model).filter(|model| !model.is_empty());
+                own.fallback_model = Some(models).filter(|models| !models.is_empty());
             });
-        });
-        let choice = choice.unknown(now).off(runs).draw();
-        all.push(opt("If the model is busy", None, vec![choice.into()]).into());
+        };
+        all.extend(fallbacks(own, &saved, runs, choose, cx));
         let text = budget.read(cx).value().trim().to_owned();
         let wrong = !text.is_empty() && whole(&text).is_none();
         let line = field(&budget, "Tokens it may think").style("width:110px");
@@ -259,42 +249,20 @@ fn more(of: &Of, own: &ChatSettings, window: &mut Window, cx: &mut App) -> Vec<C
 
 /// The accounts the chat can go on with, as a menu.
 fn accounts(press: &Press, window: &mut Window, cx: &mut App) {
-    menu("accounts", press).ends().label("Account").open(
-        |_, cx| {
-            let model = cx.model().clone();
-            let look = cx.look();
-            let own = settings(cx).connection_id;
-            let list = model.next.read(cx).switchable(cx);
-            let list = if list.is_empty() {
-                own.clone().into_iter().collect()
-            } else {
-                list
+    let Some(chat) = cx.model().next.read(cx).chat(cx) else {
+        return;
+    };
+    let choose = |id: &SharedString, cx: &mut App| {
+        let next = cx.model().next.clone();
+        next.update(cx, |next, cx| {
+            let settings = ChatSettings {
+                connection_id: Some(id.clone()),
+                ..next.settings(cx)
             };
-            let of = model.workspace.read(cx).settings();
-            let entries = list.into_iter().filter_map(|id| {
-                let account = of.fleet.account_of(&id)?;
-                let color = account_color(of.account_color(&account.id), &look);
-                let on = own.as_ref() == Some(&id);
-                let entry = item(account.name.clone())
-                    .before(kit::dot(color, None))
-                    .on(on)
-                    .press(move |_, cx| {
-                        let next = cx.model().next.clone();
-                        next.update(cx, |next, cx| {
-                            let settings = ChatSettings {
-                                connection_id: Some(id.clone()),
-                                ..next.settings(cx)
-                            };
-                            next.change(settings, Some(Picked::Agent), cx);
-                        });
-                    });
-                Some(Child::from(entry))
-            });
-            entries.collect()
-        },
-        window,
-        cx,
-    );
+            next.change(settings, Some(Picked::Agent), cx);
+        });
+    };
+    composer::use_account(&chat, menu("accounts", press).ends(), choose, window, cx);
 }
 
 /// Where the chat runs.

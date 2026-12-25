@@ -6,10 +6,14 @@ mod offers;
 mod stairs;
 mod target;
 
-pub use accounts::payer;
+pub use accounts::{payer, use_account};
 pub use target::{Target, beside};
 
-use super::{commands, view::Composer};
+use super::{
+    commands,
+    standing::{self, Hint},
+    view::Composer,
+};
 use crate::{
     kit::{self, Child, El, MenuAt, el, icon, print, switch, tabs},
     look::{
@@ -17,7 +21,7 @@ use crate::{
         arranged::{self, Limits},
     },
     model::{
-        ChatSettings, HasModel, Provider,
+        ChatSettings, HasModel, Provider, Row,
         accounts::{ModelInfo, UsageKey, model_choices},
         names::selected_model_name,
     },
@@ -49,8 +53,28 @@ fn persistence(settings: &ChatSettings, model: Option<&ModelInfo>, drives: bool)
     )
 }
 
-/// What a button that shows who answers holds: the print, the name and the level.
-pub fn faces(settings: &ChatSettings, size: f32, cx: &mut App) -> (Vec<Child>, SharedString) {
+/// What is wrong with who answers where the next message goes, if anything is.
+pub fn wrong(settings: &ChatSettings, cx: &App) -> Option<SharedString> {
+    let next = cx.model().next.read(cx);
+    let (location, saved) = (next.location(cx), next.chat(cx).is_some());
+    standing::hint(settings, location.as_ref(), &next.computer(cx), saved, cx)?.wrong()
+}
+
+/// Whether the chat `row` could go on with another account.
+pub fn has_other_account(row: &Row, cx: &App) -> bool {
+    let own = &row.settings.connection_id;
+    let mut offers = offers::of_chat(row, cx).into_iter();
+    offers.any(|offer| offer.connection != *own)
+}
+
+/// What a button that shows who answers holds: the print, the name and the level, in whose place stands
+/// that something is `wrong`.
+pub fn faces(
+    settings: &ChatSettings,
+    wrong: Option<&SharedString>,
+    size: f32,
+    cx: &mut App,
+) -> (Vec<Child>, SharedString) {
     let models = Target::models(settings, cx);
     let model = models.iter().find(|model| model.id == settings.model);
     let name = plain_name(&selected_model_name(&settings.model, &models));
@@ -61,28 +85,31 @@ pub fn faces(settings: &ChatSettings, size: f32, cx: &mut App) -> (Vec<Child>, S
         .as_ref()
         .map(|(name, _)| format!("{name}, "))
         .unwrap_or_default();
-    let says = format!("{account}{name}, {level} reasoning");
+    let first = wrong.map(|wrong| format!("{wrong}, ")).unwrap_or_default();
+    let says = format!("{first}{account}{name}, {level} reasoning");
     let mark = print(
         &ModelMark::of(settings.provider, &name),
         size,
         payer.map(|(_, color)| color),
     );
-    let level = stairs::level_mark(settings, model, persists);
+    let level = match wrong {
+        Some(_) => icon("circle-alert", 15.).class("warn"),
+        None => stairs::level_mark(settings, model, persists),
+    };
     (
         vec![mark.into(), el("span").child(name).into(), level.into()],
         says.into(),
     )
 }
 
-/// Has the accounts that can be chosen looked at again, as their list opens.
-fn look_again(settings: &ChatSettings, cx: &mut App) {
-    let offers = offers::accounts(settings.provider, None, cx);
+/// Has the accounts of `provider` that can be chosen looked at again, as their list opens.
+fn look_again(provider: Provider, offers: &[offers::Offer], cx: &mut App) {
     let accounts = cx.model().accounts.clone();
     accounts.update(cx, |accounts, cx| {
-        for connection in offers.into_iter().filter_map(|offer| offer.connection) {
+        for connection in offers.iter().filter_map(|offer| offer.connection.clone()) {
             accounts.recheck(&connection, cx);
             let key = UsageKey {
-                provider: settings.provider,
+                provider,
                 connection: Some(connection),
                 ..UsageKey::default()
             };
@@ -91,11 +118,17 @@ fn look_again(settings: &ChatSettings, cx: &mut App) {
     });
 }
 
+/// As `look_again`, for the agent `target` goes with.
+fn look_at(target: &Target, cx: &mut App) {
+    if let Some(settings) = target.settings(cx) {
+        let offers = offers::accounts(settings.provider, None, cx);
+        look_again(settings.provider, &offers, cx);
+    }
+}
+
 /// Opens the menu of who answers for `target` where `at` says.
 pub fn open(target: Target, at: MenuAt, window: &mut Window, cx: &mut App) {
-    if let Some(settings) = target.settings(cx) {
-        look_again(&settings, cx);
-    }
+    look_at(&target, cx);
     let holds = move |window: &mut Window, cx: &mut App| vec![menu(&target, window, cx).into()];
     at.label("Who answers").above().open(holds, window, cx);
 }
@@ -215,14 +248,12 @@ fn menu(target: &Target, window: &mut Window, cx: &mut App) -> El {
         let target = target.clone();
         tabs("Agent", &settings.provider, list, move |agent, _, cx| {
             target.choose_agent(agent, cx);
-            if let Some(settings) = target.settings(cx) {
-                look_again(&settings, cx);
-            }
+            look_at(&target, cx);
         })
         .class("evenly")
         .key("agents")
     });
-    let accounts = accounts::accounts(target, &settings, fresh, window, cx);
+    let (accounts, wide) = accounts::accounts(target, &settings, fresh, window, cx);
     let offers_fast =
         settings.provider != Provider::Gemini && model.is_some_and(|model| model.fast_mode);
     let of = target.clone();
@@ -238,6 +269,7 @@ fn menu(target: &Target, window: &mut Window, cx: &mut App) -> El {
         None => fast,
     };
     whole
+        .class_if(wide, "wide")
         .children(tabs)
         .child(accounts)
         .child(models(target, &settings, &listed))
@@ -262,7 +294,9 @@ impl Composer {
     /// The button that says who answers, or the two of the model and of the reasoning.
     pub(super) fn engine(&self, cx: &mut Context<Self>) -> Vec<El> {
         let settings = self.engine_settings().unwrap_or_default();
-        let (mut faces, says) = faces(&settings, 17., cx);
+        let hint = self.standing.as_ref().and_then(|own| own.hint.as_ref());
+        let wrong = hint.and_then(Hint::wrong);
+        let (mut faces, says) = faces(&settings, wrong.as_ref(), 17., cx);
         let fast = settings.fast() && self.offers_fast();
         let lies = self.opens.engine.clone();
         let button = |key: &'static str| {
@@ -283,7 +317,7 @@ impl Composer {
                 .children(fast.then(|| icon("zap", 13.)));
             return vec![one.press(opens)];
         }
-        let mark = faces.pop();
+        let mark = faces.pop().filter(|_| wrong.is_some());
         let (_, persists) = persistence(&settings, self.model(), self.orchestrates(cx));
         let name = stairs::level_name(&settings, persists);
         let model = button("engine")
@@ -291,11 +325,12 @@ impl Composer {
             .lies(move |bounds, _, _| lies.set(bounds))
             .children(faces)
             .children(fast.then(|| icon("zap", 13.)))
+            .children(mark)
             .child(icon("chevron-down", 13.))
             .press(opens);
         let level = button("level")
             .says(format!("{name} reasoning"))
-            .children(mark)
+            .child(stairs::level_mark(&settings, self.model(), persists))
             .child(el("span").child(name))
             .child(icon("chevron-down", 13.))
             .press(|press, window, cx| {

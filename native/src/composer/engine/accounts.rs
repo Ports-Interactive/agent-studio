@@ -1,33 +1,58 @@
-//! The accounts of an agent, with what is used of each: its week, and Fable's own where that counts.
+//! The accounts of an agent, with what is used of each: its five hours where one of them has that limit,
+//! its week, and Fable's own where that counts.
 use super::{
-    offers::{Offer, accounts as offered},
+    offers::{self, Offer, accounts as offered},
     target::Target,
 };
 use crate::{
     chat,
-    kit::{Child, El, dot, el, icon, item, meter},
-    model::ChatSettings,
+    kit::{Child, El, MenuAt, dot, el, icon, item, meter},
+    model::{ChatSettings, HasModel, Provider},
     usage::{Share, Slot, limits_of},
 };
 use gpui_kit::{App, SharedString, Window};
+use std::rc::Rc;
 
 /// A column of the list, none for one that only keeps its room.
 type Column = Option<Slot>;
+type Chooses = Rc<dyn Fn(&Offer, &mut Window, &mut App)>;
 
-fn columns(settings: &ChatSettings, shares: &[Vec<Share>], keeps: bool) -> Vec<Column> {
-    let reports = |slot: Slot| {
-        shares
-            .iter()
-            .flatten()
-            .any(|share| share.slot == Some(slot))
+/// The limits the accounts of `provider` have a bar for.
+fn limits(provider: Provider, shares: &[Vec<Share>]) -> Vec<Slot> {
+    let mut all = shares.iter().flatten();
+    let short = all.any(|share| share.slot == Some(Slot::FiveHour));
+    let shows = |slot: &Slot| match slot {
+        Slot::FiveHour => short,
+        Slot::Weekly => true,
+        Slot::FableWeekly => provider == Provider::Claude,
     };
-    // Two columns for every agent of a new chat, so that nothing moves from one to the next.
-    match settings.provider {
-        crate::model::Provider::Claude => vec![Some(Slot::Weekly), Some(Slot::FableWeekly)],
-        _ if reports(Slot::FiveHour) => vec![Some(Slot::FiveHour), Some(Slot::Weekly)],
-        _ if keeps => vec![Some(Slot::Weekly), None],
-        _ => vec![Some(Slot::Weekly)],
+    Slot::ALL.into_iter().filter(shows).collect()
+}
+
+/// The columns of an agent whose accounts have `own`, in a list whose agents have `every` between them:
+/// each limit stands in one place whichever agent is chosen.
+fn columns(own: &[Slot], every: &[Slot]) -> Vec<Column> {
+    let there = Slot::ALL.into_iter().filter(|slot| every.contains(slot));
+    let shown = |slot: Slot| Some(slot).filter(|slot| own.contains(slot));
+    there.map(shown).collect()
+}
+
+/// Whether the menu that holds so many takes more room, so that names keep theirs.
+fn is_wide(columns: &[Column]) -> bool {
+    columns.len() > 2
+}
+
+fn with(settings: &ChatSettings, offer: &Offer) -> ChatSettings {
+    ChatSettings {
+        connection_id: offer.connection.clone(),
+        ..settings.clone()
     }
+}
+
+/// What is used of each of `offers`, as `settings` go with it.
+fn shares(offers: &[Offer], settings: &ChatSettings, cx: &mut App) -> Vec<Vec<Share>> {
+    let of = |offer: &Offer| limits_of(&with(settings, offer), true, cx);
+    offers.iter().map(of).collect()
 }
 
 /// How much of one limit is used, or when there is more again.
@@ -35,13 +60,7 @@ fn cell(column: Column, shares: &[Share]) -> El {
     let Some(slot) = column else {
         return el("span");
     };
-    // An account whose five hours are used up is out too, whatever is left of its week.
-    let short = shares
-        .iter()
-        .find(|own| own.slot == Some(Slot::FiveHour) && own.is_full());
-    let own = shares.iter().find(|own| own.slot == Some(slot));
-    let own = short.filter(|_| slot == Slot::Weekly).or(own);
-    let Some(share) = own else {
+    let Some(share) = shares.iter().find(|own| own.slot == Some(slot)) else {
         return el("span.none").child("–");
     };
     if share.is_full() {
@@ -54,16 +73,17 @@ fn cell(column: Column, shares: &[Share]) -> El {
     };
     el("span.acc-v")
         .attr("data-tone", share.tone.word())
-        .child(meter(used, None, share.tone))
+        .child(meter(used, share.even, share.tone))
         .child(el("b").child(share.percent()))
 }
 
-/// `full`: nothing is left of one of its limits that count for the model chosen.
+/// `full`: nothing is left of one of its limits that count for the model chosen. `stays`: the menu shows
+/// more than the accounts.
 fn row(
     offer: Offer,
-    (on, full): (bool, bool),
+    (on, full, stays): (bool, bool, bool),
     (shares, columns): (&[Share], &[Column]),
-    target: &Target,
+    choose: &Chooses,
 ) -> Child {
     let mut cells: Vec<Child> = match offer.signs_in {
         true => {
@@ -80,99 +100,61 @@ fn row(
         Some(color) => dot(color, None),
         None => el("span"),
     };
-    let mut whole: Vec<Child> = vec![mark.into(), el("span").child(offer.name.clone()).into()];
+    let name = el("span").child(offer.name.clone());
+    let name = match offer.wrong {
+        Some(_) => el("span.acc-name")
+            .child(name)
+            .child(icon("circle-alert", 14.).class("warn")),
+        None => name,
+    };
+    let mut whole: Vec<Child> = vec![mark.into(), name.into()];
     whole.append(&mut cells);
-    let says: Vec<&str> = shares.iter().map(|share| &*share.says).collect();
-    let entry = item(offer.name.clone())
-        .class("acc")
-        .on(on)
-        .stays()
-        .whole(whole);
+    let entry = item(offer.name.clone()).class("acc").on(on).whole(whole);
     let entry = if full { entry.class("is-full") } else { entry };
+    let entry = if stays { entry.stays() } else { entry };
+    let wrong = offer.wrong.clone();
+    let says = shares.iter().map(|share| share.says.clone());
+    let says: Vec<SharedString> = wrong.clone().into_iter().chain(says).collect();
     let entry = match says.is_empty() {
         true => entry,
         false => entry.title(says.join("\n")),
     };
-    let target = target.clone();
+    let choose = choose.clone();
     entry
-        .press(move |_: &mut Window, cx: &mut App| {
-            target.choose_account(offer.connection.clone(), cx);
-            // One to sign in to is chosen, and shown where its sign-in is.
-            if offer.signs_in {
-                chat::open_connections(offer.connection.clone(), cx);
-            }
-        })
+        .note(wrong.unwrap_or_default())
+        .press(move |window, cx| choose(&offer, window, cx))
         .into()
 }
 
-/// The accounts the next message can go with. `least`: also the one with the most room, whichever that
-/// is, as a new chat can.
-pub fn accounts(
-    target: &Target,
+/// The rows of `offers`, of which `chosen` is the one the next message goes with.
+fn rows(
+    offers: Vec<Offer>,
     settings: &ChatSettings,
-    least: bool,
+    (chosen, stays): (Option<&SharedString>, bool),
+    (shares, columns): (&[Vec<Share>], &[Column]),
+    choose: &Chooses,
     window: &mut Window,
     cx: &mut App,
 ) -> El {
-    let own = settings.connection_id.as_ref();
-    let offers = offered(settings.provider, own, cx);
-    let shares: Vec<Vec<Share>> = offers
-        .iter()
-        .map(|offer| {
-            let of = ChatSettings {
-                connection_id: offer.connection.clone(),
-                ..settings.clone()
-            };
-            limits_of(&of, true, cx)
-        })
-        .collect();
-    let columns = columns(settings, &shares, least);
+    let mut rows: Vec<Child> = Vec::new();
+    for (offer, shares) in offers.into_iter().zip(shares) {
+        let on = chosen.is_some_and(|chosen| offer.connection.as_ref() == Some(chosen));
+        let full = limits_of(&with(settings, &offer), false, cx);
+        let full = full.iter().any(Share::is_full);
+        rows.push(row(offer, (on, full, stays), (shares, columns), choose));
+    }
+    let list = el("div.acc-list").children(rows);
+    crate::kit::scrolled("accounts", list, window, cx)
+}
+
+/// The list under the names of its columns. `least`: as high for every agent.
+fn whole(columns: &[Column], least: bool, best: Option<Child>, list: El) -> El {
     let head = columns.iter().map(|column| {
         let name = column.map_or("", Slot::label);
-        el("small").child(name)
+        el("small")
+            .key(SharedString::from(format!("column/{name}")))
+            .child(name)
     });
-    let follows = target.is_least(cx);
-    let best = least.then(|| target.least(cx)).flatten();
-    let best = best.and_then(|id| {
-        let name = offers
-            .iter()
-            .find(|offer| offer.connection.as_ref() == Some(&id))?;
-        Some(name.name.clone())
-    });
-    // Its line has room for every agent once one of them has several accounts, so that nothing moves.
-    let several = |agent| offered(agent, None, cx).len() > 1;
-    let chooses = least && (follows || super::offers::agents(cx).into_iter().any(several));
-    let best = chooses.then(|| {
-        let of = target.clone();
-        let now = best.map(|name| el("small").child(format!(" now {name}")));
-        let words = el("span").child("Least used").children(now);
-        let whole: Vec<Child> = [icon("sparkles", 14.), words]
-            .into_iter()
-            .chain(columns.iter().map(|_| el("span")))
-            .map(Into::into)
-            .collect();
-        let entry = item("Least used")
-            .class("acc")
-            .on(follows)
-            .stays()
-            .whole(whole);
-        entry.press(move |_, cx| of.choose_least(cx))
-    });
-    let rows: Vec<Child> = offers
-        .into_iter()
-        .zip(&shares)
-        .map(|(offer, shares)| {
-            let on = !follows && offer.connection.as_ref() == own;
-            let of = ChatSettings {
-                connection_id: offer.connection.clone(),
-                ..settings.clone()
-            };
-            let full = limits_of(&of, false, cx).iter().any(Share::is_full);
-            row(offer, (on, full), (shares, &columns), target)
-        })
-        .collect();
-    let list = el("div.acc-list").children(rows);
-    let list = crate::kit::scrolled("accounts", list, window, cx);
     el("div.accounts")
         .class_if(least, "steady")
         .own("--n", columns.len())
@@ -186,7 +168,170 @@ pub fn accounts(
         .child(list)
 }
 
+/// The accounts the next message can go with, and whether the menu that holds them is a wide one.
+/// `least`: also the one with the most room, whichever that is, as a new chat can.
+pub fn accounts(
+    target: &Target,
+    settings: &ChatSettings,
+    least: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> (El, bool) {
+    let own = settings.connection_id.as_ref();
+    let offers = offered(settings.provider, own, cx);
+    let used = shares(&offers, settings, cx);
+    let shown = limits(settings.provider, &used);
+    // As many columns for every agent of a new chat, so that nothing moves from one to the next.
+    let mut every = shown.clone();
+    if least {
+        for agent in offers::agents(cx)
+            .into_iter()
+            .filter(|agent| *agent != settings.provider)
+        {
+            let settings = ChatSettings {
+                provider: agent,
+                model: SharedString::default(),
+                ..settings.clone()
+            };
+            let offers = offered(agent, None, cx);
+            every.extend(limits(agent, &shares(&offers, &settings, cx)));
+        }
+    }
+    let mut columns = columns(&shown, &every);
+    if least && columns.len() < 2 {
+        columns.push(None);
+    }
+    let follows = target.is_least(cx);
+    let best = least.then(|| target.least(cx)).flatten();
+    let best = best.and_then(|id| {
+        let name = offers
+            .iter()
+            .find(|offer| offer.connection.as_ref() == Some(&id))?;
+        Some(name.name.clone())
+    });
+    // Its line has room for every agent once one of them has several accounts, so that nothing moves.
+    let several = |agent| offered(agent, None, cx).len() > 1;
+    let chooses = least && (follows || offers::agents(cx).into_iter().any(several));
+    let best: Option<Child> = chooses.then(|| {
+        let of = target.clone();
+        let now = best.map(|name| el("small").child(format!(" now {name}")));
+        let words = el("span").child("Least used").children(now);
+        let whole: Vec<Child> = [icon("sparkles", 14.), words]
+            .into_iter()
+            .chain(columns.iter().map(|_| el("span")))
+            .map(Into::into)
+            .collect();
+        let entry = item("Least used")
+            .class("acc")
+            .on(follows)
+            .stays()
+            .whole(whole);
+        entry.press(move |_, cx| of.choose_least(cx)).into()
+    });
+    let of = target.clone();
+    let choose: Chooses = Rc::new(move |offer: &Offer, _: &mut Window, cx: &mut App| {
+        of.choose_account(offer.connection.clone(), cx);
+        // One to sign in to is chosen, and shown where its sign-in is.
+        if offer.signs_in {
+            chat::open_connections(offer.connection.clone(), cx);
+        }
+    });
+    let chosen = own.filter(|_| !follows);
+    let list = rows(
+        offers,
+        settings,
+        (chosen, true),
+        (&used, &columns),
+        &choose,
+        window,
+        cx,
+    );
+    (whole(&columns, least, best, list), is_wide(&columns))
+}
+
+/// Opens the accounts the chat `chat` can go on with, at `at`: those with the most room come first.
+/// `choose` is told which of the others was pressed.
+pub fn use_account(
+    chat: &SharedString,
+    at: MenuAt,
+    choose: impl Fn(&SharedString, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(chat) = cx.model().workspace.read(cx).row(chat).cloned() else {
+        return;
+    };
+    let (id, settings) = (chat.id.clone(), chat.settings.clone());
+    let offers = offers::of_chat(&chat, cx);
+    super::look_again(settings.provider, &offers, cx);
+    // They stay where they stood as it opened, whatever comes of their readings.
+    let mut order: Vec<(bool, f64, Option<SharedString>)> = Vec::new();
+    for offer in offers {
+        let used = limits_of(&with(&settings, &offer), false, cx);
+        let used = used
+            .iter()
+            .filter_map(|share| share.used)
+            .fold(0., f64::max);
+        order.push((offer.wrong.is_some(), used, offer.connection));
+    }
+    order.sort_by(|one, other| one.0.cmp(&other.0).then(one.1.total_cmp(&other.1)));
+    let choose = Rc::new(choose);
+    let holds = move |window: &mut Window, cx: &mut App| -> Vec<Child> {
+        let Some(chat) = cx.model().workspace.read(cx).row(&id).cloned() else {
+            return Vec::new();
+        };
+        let (settings, own) = (&chat.settings, chat.settings.connection_id.clone());
+        let mut offers = offers::of_chat(&chat, cx);
+        offers.sort_by_key(|offer| order.iter().position(|own| own.2 == offer.connection));
+        let used = shares(&offers, settings, cx);
+        let shown = limits(settings.provider, &used);
+        let columns = columns(&shown, &shown);
+        let (now, choose) = (own.clone(), choose.clone());
+        let choose: Chooses =
+            Rc::new(
+                move |offer: &Offer, _: &mut Window, cx: &mut App| match &offer.connection {
+                    Some(id) if offer.signs_in => chat::open_connections(Some(id.clone()), cx),
+                    Some(id) if now.as_ref() != Some(id) => choose(id, cx),
+                    _ => {}
+                },
+            );
+        let marks = (own.as_ref(), false);
+        let list = rows(
+            offers,
+            settings,
+            marks,
+            (&used, &columns),
+            &choose,
+            window,
+            cx,
+        );
+        let menu = el("div.engine-menu").class_if(is_wide(&columns), "wide");
+        vec![menu.child(whole(&columns, false, None, list)).into()]
+    };
+    at.label("Account").open(holds, window, cx);
+}
+
 /// The name of an account in one line, for what names who pays.
 pub fn payer(settings: &ChatSettings, cx: &App) -> Option<(SharedString, gpui_kit::Hsla)> {
-    super::offers::account_of(settings.connection_id.as_deref(), cx)
+    offers::account_of(settings.connection_id.as_deref(), cx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_limit_has_one_place_whichever_agent_is_chosen() {
+        use Slot::{FableWeekly, FiveHour, Weekly};
+        let every = [Weekly, FableWeekly, FiveHour, Weekly];
+        assert_eq!(
+            columns(&[Weekly, FableWeekly], &every),
+            [None, Some(Weekly), Some(FableWeekly)]
+        );
+        assert_eq!(
+            columns(&[FiveHour, Weekly], &every),
+            [Some(FiveHour), Some(Weekly), None]
+        );
+        assert_eq!(columns(&[Weekly], &[Weekly]), [Some(Weekly)]);
+    }
 }

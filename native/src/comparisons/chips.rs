@@ -41,7 +41,8 @@ pub(super) fn chips(cx: &mut App) -> Option<El> {
 }
 
 fn run(choice: &Choice, off: bool, cx: &mut App) -> El {
-    let (faces, says) = composer::faces(&choice.settings, 16., cx);
+    let wrong = composer::wrong(&choice.settings, cx);
+    let (faces, says) = composer::faces(&choice.settings, wrong.as_ref(), 16., cx);
     let (opens, removes) = (choice.id.clone(), choice.id.clone());
     let key = |part: &str| SharedString::from(format!("run/{}{part}", choice.id));
     el("span.run-chip")

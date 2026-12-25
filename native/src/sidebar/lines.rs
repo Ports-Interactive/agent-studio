@@ -4,8 +4,8 @@ use super::{
     board::Board,
     groups::{Folder, Group, Kind},
     lights::State,
-    order::Space,
-    state::{Lists, Mode, Scope, folder_key, section_key},
+    order::{Order, Space, arrange},
+    state::{Lists, Mode, Scope, folder_key, section_key, under_key},
     subchats::Working,
 };
 use crate::{
@@ -213,7 +213,11 @@ impl Sizes {
         let heading = self.row - 1.;
         match line {
             Line::Seek => SEEK.iter().sum(),
-            Line::Backs(chats) => heading + (self.row + SECOND) * chats.len() as f32 + BACKS[0],
+            Line::Backs(chats) => {
+                // One that was snoozed says no more than its name.
+                let rows = chats.iter().map(|(_, reset)| if *reset { SECOND } else { 0. });
+                heading + self.row * chats.len() as f32 + rows.sum::<f32>() + BACKS[0]
+            }
             Line::Section(_) => DAY + heading,
             Line::Pins | Line::Folder(..) | Line::Whole(_) | Line::Doing(_) | Line::All => heading,
             Line::Chat { .. } => self.chat,
@@ -542,12 +546,15 @@ impl Laid<'_> {
             id: id.clone(),
             pinned,
         });
-        laying.under(self.nested(id));
+        if !self.lists.is_folded(&under_key(id)) {
+            laying.under(self.nested(id));
+        }
     }
 }
 
-/// The folders of History, each with its chats of every session, in the order they came up.
-pub fn whole(group: &Group) -> Vec<Folder> {
+/// The folders of History, each with its chats of every session, as their reader placed them and in the
+/// order they came up.
+pub fn whole(group: &Group, order: &Order) -> Vec<Folder> {
     let mut all: Vec<Folder> = Vec::new();
     for folder in group.sections.iter().flat_map(|section| &section.folders) {
         match all.iter_mut().find(|known| known.id == folder.id) {
@@ -555,6 +562,10 @@ pub fn whole(group: &Group) -> Vec<Folder> {
             None => all.push(folder.clone()),
         }
     }
+    for folder in &mut all {
+        arrange(&mut folder.chats, &order.chats, |id| id);
+    }
+    arrange(&mut all, &order.folders, |folder| &folder.id);
     all
 }
 
@@ -568,19 +579,24 @@ pub struct Item {
 }
 
 /// The list the line `at` is an item of, if the reader can order it, with where it stands in it.
-pub fn items_of(lines: &[Placed], at: usize, group: &Group) -> Option<(Space, Vec<Item>, usize)> {
-    let line = &lines.get(at)?.line;
+pub fn items_of(
+    lines: &[Placed],
+    at: usize,
+    board: &Board,
+    scope: Scope,
+) -> Option<(Space, Vec<Item>, usize)> {
+    let (line, group) = (&lines.get(at)?.line, board.group_of(scope));
     // Where the list begins, what begins an item of it, and what is past its end.
     type Is = fn(&Line) -> bool;
     let is_section: Is = |line| matches!(line, Line::Section(_));
-    let is_folder: Is = |line| matches!(line, Line::Folder(..));
+    let is_folder: Is = |line| matches!(line, Line::Folder(..) | Line::Whole(_));
     let is_heading: Is = |line| {
         let whole = matches!(line, Line::Section(_) | Line::Folder(..) | Line::Whole(_));
         whole || matches!(line, Line::Doing(_) | Line::All)
     };
     let is_chat: Is = |line| matches!(line, Line::Chat { .. });
     let (space, begins, ends): (Space, Is, Is) = match line {
-        Line::Folder(..) => (Space::Folders, is_folder, is_section),
+        Line::Folder(..) | Line::Whole(_) => (Space::Folders, is_folder, is_section),
         Line::Chat {
             pinned: Some(_), ..
         } => (Space::Pinned, is_chat, is_heading),
@@ -602,6 +618,7 @@ pub fn items_of(lines: &[Placed], at: usize, group: &Group) -> Option<(Space, Ve
     }
     let id = |line: &Line| match line {
         Line::Folder(at, folder) => group.sections[*at].folders[*folder].id.clone(),
+        Line::Whole(at) => board.past[*at].id.clone(),
         Line::Chat { id, .. } => id.clone(),
         _ => SharedString::default(),
     };

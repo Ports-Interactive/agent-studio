@@ -51,6 +51,24 @@ fn a_chat_an_agent_started_lies_under_its_row(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn what_lies_under_a_chat_folds_away(cx: &mut TestAppContext) {
+    let (_, cx) = open(workspace(with_sub_chats(), json!({})), "other", cx);
+    ask_menu("chat:mine", cx);
+    click("menu/Sub-chats", cx);
+    assert_eq!(of_kind("started:", cx), [""; 0]);
+    assert_eq!(label("chat:mine", cx), "Fix the login, 1 folded below");
+    // One with nothing under it offers nothing of the kind.
+    ask_menu("chat:other", cx);
+    assert!(!has("menu/Sub-chats", cx));
+    crate::testing::keys("escape", cx);
+    // What is opened from elsewhere shows where it lies.
+    cx.update(|_, cx| go(Place::Chat("review".into()), cx));
+    settle(cx);
+    assert_eq!(of_kind("started:", cx), ["review"]);
+    assert_eq!(label("chat:mine", cx), "Fix the login");
+}
+
+#[gpui_kit::test]
 fn one_leaves_as_its_work_ends_but_for_what_its_reader_does_there(cx: &mut TestAppContext) {
     let mut chats = with_sub_chats();
     // Its user went on with it, whose answer is theirs to read.

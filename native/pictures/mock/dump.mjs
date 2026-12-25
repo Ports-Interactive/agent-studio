@@ -57,6 +57,7 @@ export const PLACES = {
   account: 'dialog("account",{a:"a1"})',
   engine: 'newStart();setTimeout(()=>mount.querySelector(".engine").click(),150)',
   who: 'openChat("forecast");setTimeout(()=>mount.querySelector(".engine").click(),150)',
+  other: 'openChat("tide");showTab("details");setTimeout(()=>[...mount.querySelectorAll(".panel dd .link")].at(-1).click(),200)',
   images: 'newStart();dialog("images")',
   undo: 'const c=chatOf("tide");c.run=null;S.shown={};showTab("changes");dialog("undo",{c:"tide"})',
   undone: 'const c=chatOf("tide");c.run=null;c.changes.at(-1).undone=true;showTab("changes");tell("1 file as before.",{name:"Bring back",run(){}});draw()',

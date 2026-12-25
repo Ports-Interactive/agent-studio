@@ -27,10 +27,13 @@ pub use pulls::{Pull, Pulls, State as PullState};
 pub use time::{Line, bar as time_bar, scale_of};
 
 use crate::{
-    composer, customize,
+    composer, context, customize,
     format::{self, Millis},
     frame::{self, At, Fit, Panel, window_keys},
-    kit::{Child, El, el, grip, grip_held, ib, item, menu_here, scrolled_by, sideways, tabs},
+    kit::{
+        self, Child, El, el, grip, grip_held, ib, item, menu_here, scrolled_by, sideways,
+        tabs_marked,
+    },
     look::{
         self, HasLook,
         arranged::{Arranged, PanelAt, Tab},
@@ -344,7 +347,7 @@ impl RenderOnce for Kept {
 fn but_words(id: &SharedString, cx: &mut App) -> Option<(EntityId, u64)> {
     let panel = cx.model().frame.read(cx).panel(id, cx);
     let shows_words = match &panel.at {
-        Some(at) => !matches!(at.kind, "time" | "context" | "limits"),
+        Some(at) => !matches!(at.kind, "time" | "context" | "limits" | "plan"),
         None => panel.tab == Tab::Results,
     };
     let chat = panels::whole(id, cx).filter(|_| !shows_words)?;
@@ -447,6 +450,14 @@ impl Side {
                 inside("Context", all)
             }
             "limits" => inside("Limits", usage_limits(&Shown::now(cx)?, window, cx)),
+            "plan" => {
+                let (name, children) = work::plan(of, &at.id, cx)?;
+                Inside {
+                    name,
+                    bare: false,
+                    children,
+                }
+            }
             "reads" => return details::inside(of, at, window, cx),
             "file" => return file::inside(of, at, window, cx),
             "pr" => {
@@ -487,13 +498,16 @@ impl Side {
             Some(own.1).filter(|count| *count > 0)
         };
         let own = cx.own();
-        let list = own.tabs.iter().map(|tab| {
-            let count = count(*tab).map(|count| count.to_string().into());
-            (*tab, name(*tab).into(), count)
+        let warns = context::warning(cx);
+        let list = own.tabs.iter().map(|tab| kit::Tab {
+            of: *tab,
+            name: name(*tab).into(),
+            more: count(*tab).map(|count| count.to_string().into()),
+            mark: warns.filter(|_| *tab == Tab::Details),
         });
         let list = list.collect();
         let id = of.id.clone();
-        tabs("Side panel", &now, list, move |tab, _, cx| {
+        tabs_marked("Side panel", &now, list, move |tab, _, cx| {
             panels::show(&id, tab, None, cx)
         })
     }

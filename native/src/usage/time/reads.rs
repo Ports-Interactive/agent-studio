@@ -54,6 +54,21 @@ impl Reads {
         })
     }
 
+    /// The report of the reply `of`, read at once, as for a copy of it.
+    pub fn read_now(&self, of: &SharedString, cx: &App) -> Rc<Report> {
+        if let Some((own, report)) = &self.one
+            && own == of
+        {
+            return report.clone();
+        }
+        let chat = self.chat.read(cx);
+        let folder = chat.location.as_ref();
+        let folder = folder.map(|location| location.path.as_ref());
+        let mut reader = Reader::new(folder, Some(of.clone()));
+        reader.read(&chat.messages, Duration::MAX);
+        Rc::new(reader.done())
+    }
+
     fn ended(chat: &Chat) -> usize {
         chat.messages
             .iter()

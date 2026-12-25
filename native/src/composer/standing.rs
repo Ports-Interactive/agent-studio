@@ -49,6 +49,31 @@ pub enum Hint {
     Unverified(Provider, Option<SharedString>),
 }
 
+impl Hint {
+    pub fn says(&self) -> SharedString {
+        match self {
+            Self::Offline(name) => format!("{name} is offline.").into(),
+            Self::NoEnvironment => "Nothing on this computer can run a chat.".into(),
+            Self::NoComputer => "Choose a computer.".into(),
+            Self::Disconnected => "The computer is offline, or the relay is.".into(),
+            Self::Gone => "This account is not there any more.".into(),
+            Self::Checking => "Looks for the agents of this computer…".into(),
+            Self::SetUp(provider, _) => format!("{} is not set up here.", provider.name()).into(),
+            Self::SignIn(name, _) => format!("{name} is signed out.").into(),
+            Self::Unverified(provider, _) => format!("{} does not answer.", provider.name()).into(),
+        }
+    }
+
+    /// What is wrong with who answers, in words that others follow.
+    pub fn wrong(&self) -> Option<SharedString> {
+        let is_wrong = !matches!(
+            self,
+            Self::NoEnvironment | Self::NoComputer | Self::Checking
+        );
+        is_wrong.then(|| self.says().trim_end_matches('.').to_owned().into())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Standing {
     pub key: Key,
@@ -144,7 +169,7 @@ fn status<'a>(settings: &ChatSettings, cx: &'a App) -> Option<&'a accounts::Prov
 
 /// What a message to `settings` at `location` waits for. `saved`: the chat has messages already,
 /// so it keeps its agent.
-fn hint(
+pub fn hint(
     settings: &ChatSettings,
     location: Option<&Location>,
     computer: &str,

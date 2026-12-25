@@ -3,12 +3,10 @@ use super::Now;
 use crate::{
     chat::{Of, Piece},
     composer, format, frame,
-    kit::{El, dot, el, icon, item, menu, print, rich, soft},
-    look::HasLook,
-    model::{HasModel, Location, Place, Provider, Row, StepStatus, folder_name, limits},
+    kit::{El, el, icon, menu, print, rich, soft},
+    model::{HasModel, Location, Place, Row, StepStatus, folder_name, limits},
     questions, reservations, sidebar,
     sidebar::{Light, LightState},
-    ui::account_color,
     usage, workflows,
 };
 use gpui_kit::{App, Context, SharedString, Window};
@@ -81,25 +79,6 @@ fn steps(row: &Row) -> Option<El> {
         Some(step) => segments.title(step.title.clone()),
         None => segments.says("Plan"),
     })
-}
-
-/// The accounts a chat stopped at a limit can go on with.
-fn other_accounts(row: &Row, cx: &App) -> Vec<(SharedString, SharedString)> {
-    let settings = cx.model().workspace.read(cx).settings();
-    let provider: Provider = row.settings.provider;
-    let Some(location) = &row.location else {
-        return Vec::new();
-    };
-    let accounts = cx.model().accounts.read(cx);
-    let own = settings.fleet.connections_at(location, Some(provider));
-    own.iter()
-        .filter(|own| row.settings.connection_id.as_ref() != Some(&own.id))
-        .filter(|own| accounts.can_choose(&own.id, cx))
-        .filter_map(|own| {
-            let account = settings.fleet.account(&own.account_id)?;
-            Some((own.id.clone(), account.name.clone()))
-        })
-        .collect()
 }
 
 /// Has the chat go on with the account of `connection`, from where its limit stopped it.
@@ -208,42 +187,16 @@ impl Now {
             return [line].into_iter().chain(runs).collect();
         }
         let id = row.id.clone();
-        let others = !other_accounts(row, cx).is_empty();
+        let others = composer::has_other_account(row, cx);
         let another = el("button.soft")
             .key(SharedString::from(format!("now/account/{id}")))
             .disabled(!others)
             .child("Use another account")
             .child(icon("chevron-down", 13.))
             .press(move |press, window, cx| {
-                let id = id.clone();
-                menu("accounts", press).label("Use another account").open(
-                    move |_, cx| {
-                        let Some(row) = cx.model().workspace.read(cx).row(&id).cloned() else {
-                            return Vec::new();
-                        };
-                        let look = cx.look();
-                        let entries = other_accounts(&row, cx).into_iter().map(|(own, name)| {
-                            let settings = cx.model().workspace.read(cx).settings();
-                            let account = settings.fleet.connection(&own);
-                            let account = account
-                                .map(|own| own.account_id.clone())
-                                .unwrap_or_default();
-                            let color = account_color(settings.account_color(&account), &look);
-                            let left = usage::stands(row.settings.provider, &own, cx);
-                            let (chat, to) = (id.clone(), own);
-                            let entry = item(name)
-                                .before(dot(color, Some(10.)))
-                                .press(move |_, cx| go_on_with(&chat, &to, cx));
-                            match left {
-                                Some(left) => entry.note(left).into(),
-                                None => entry.into(),
-                            }
-                        });
-                        entries.collect()
-                    },
-                    window,
-                    cx,
-                );
+                let chat = id.clone();
+                let choose = move |to: &SharedString, cx: &mut App| go_on_with(&chat, to, cx);
+                composer::use_account(&id, menu("accounts", press), choose, window, cx);
             });
         vec![line, el("div.acts").child(another)]
     }

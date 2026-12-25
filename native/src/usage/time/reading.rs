@@ -38,7 +38,7 @@ const WAITS: [&str; 11] = [
 ];
 
 /// A note's first line as a label, without the Markdown marks around it (`noteLabel`).
-fn note_label(note: &str) -> String {
+pub fn note_label(note: &str) -> String {
     let line = note.lines().map(str::trim).find(|line| !line.is_empty());
     let line = line.unwrap_or("");
     let marks = |mark: char| line.chars().take_while(|letter| *letter == mark).count();

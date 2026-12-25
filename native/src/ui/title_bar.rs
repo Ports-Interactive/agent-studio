@@ -1,6 +1,5 @@
-//! The window's own title bar (WindowTitlebar.svelte): the title of what it shows, the area that
-//! drags the window, and its buttons. Windows takes a press on them as its own caption's, which
-//! brings the snap layouts under the pointer; macOS keeps its own buttons at the other end.
+//! What of the window's head moves the window, and the room macOS's own buttons take there. Those of other
+//! systems are `frame::window_keys`.
 use gpui_kit::{ClickEvent, MouseButton, WindowControlArea, prelude::*};
 
 /// The room macOS's own buttons take at the window's top left.

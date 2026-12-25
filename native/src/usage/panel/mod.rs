@@ -1,5 +1,5 @@
 //! UsagePanel.svelte: how full the chat's context is and how much of each limit its account used: in the
-//! line under the composer (strip.rs), in the small instruments of the side panel (tiles.rs), and there,
+//! line under the composer, in the small instruments of the side panel (tiles.rs), and there,
 //! once one of these is pressed, all that is known of the context with its compaction (context.rs) and of
 //! the limits with the account's credits and the other accounts (limits.rs).
 mod context;

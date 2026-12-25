@@ -93,3 +93,5 @@
 .as .code-acts { position: absolute; top: 5px; right: 5px; display: flex; gap: 2px; border-radius: var(--r1); background: var(--code-bg); opacity: 0; transition: opacity 0.12s; }
 .as .codeblock:is(:hover, :focus-within) > .code-acts { opacity: 1; } .as .code-acts .ib { width: 26px; height: 26px; }
 .as.px .codeblock { border-radius: var(--soft-md) !important; border-shape: var(--round-md); box-shadow: inset 0 var(--p) 0 rgb(0 0 0 / 0.45), inset var(--p) 0 0 rgb(0 0 0 / 0.3), inset 0 calc(var(--p) * -1) 0 rgb(255 255 255 / 0.07); }
+/* A bar of nothing shows its track, as a meter does. */
+.as .split:empty { background: var(--meter-track); }

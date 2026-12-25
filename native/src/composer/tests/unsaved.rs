@@ -332,7 +332,6 @@ fn a_task_whose_runs_cannot_be_saved_stays_a_new_chat(cx: &mut TestAppContext) {
     let mut stand = open_with(workspace(vec![]), Place::NewChat, answers, cx);
     stand.fill("Fix the parser");
     stand.click("compare");
-    stand.click("compare-add");
     disk_fills(&stand.app);
     stand.click("send");
     settle(stand.cx);

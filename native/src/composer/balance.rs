@@ -5,7 +5,7 @@
 use crate::{
     format::{self, Millis},
     model::{
-        HasModel, Scratch,
+        ChatSettings, HasModel, Location, Scratch,
         accounts::{UsageKey, UsageSnapshot},
         balance, limits,
     },
@@ -47,20 +47,17 @@ struct Known {
     waiting: bool,
 }
 
-/// The accounts a new chat is balanced between: every one that can be chosen while their checks
-/// run, then those reported ready.
-fn candidates(scratch: &Scratch, cx: &App) -> Vec<Known> {
+/// The accounts a new chat of `settings` at `location` is balanced between: every one that can be
+/// chosen while their checks run, then those reported ready.
+fn candidates(settings: &ChatSettings, location: &Location, cx: &App) -> Vec<Known> {
     let model = cx.model();
     let (workspace, accounts) = (model.workspace.read(cx), model.accounts.read(cx));
     let (fleet, preferences) = (
         &workspace.settings().fleet,
         &workspace.settings().preferences,
     );
-    let Some(location) = scratch.location.as_ref() else {
-        return Vec::new();
-    };
     let left_out = balance::excluded(preferences, fleet);
-    let provider = scratch.settings.provider;
+    let provider = settings.provider;
     let there = fleet.connections_at(location, Some(provider)).into_iter();
     let takes_part = there.filter(|connection| balance::takes_part(&connection.id, &left_out, cx));
     let known = takes_part.map(|connection| {
@@ -114,6 +111,42 @@ fn activity(cx: &App) -> HashMap<SharedString, (u64, Millis)> {
     activity
 }
 
+/// Which of `known` has the most room for `settings`, where that is no other better than the one they
+/// go with by more than the tolerance while `settled`.
+fn most_room(
+    known: &[Known],
+    settings: &ChatSettings,
+    settled: bool,
+    cx: &App,
+) -> Option<SharedString> {
+    let activity = activity(cx);
+    let candidates: Vec<Candidate> = known
+        .iter()
+        .map(|known| {
+            let (running, last_used) = activity.get(&known.account).copied().unwrap_or((0, 0));
+            Candidate {
+                connection: known.connection.to_string(),
+                reading: known.snapshot.as_ref().map(limits::reading),
+                running,
+                last_used,
+            }
+        })
+        .collect();
+    let choice = balanced(
+        &candidates,
+        settings.provider.id(),
+        &settings.model,
+        format::now(),
+        settings.connection_id.as_deref().filter(|_| settled),
+    );
+    choice.map(|choice| choice.to_owned().into())
+}
+
+/// The account with the most room now for a chat of `settings` at `location`.
+pub fn least(settings: &ChatSettings, location: &Location, cx: &App) -> Option<SharedString> {
+    most_room(&candidates(settings, location, cx), settings, false, cx)
+}
+
 impl Balance {
     /// Moves the new chat being written to the account with the most room, where it may move, and
     /// has the accounts read whose readings that needs.
@@ -130,15 +163,17 @@ impl Balance {
         let at = (scratch.id.clone(), scratch.computer.clone());
         let before = self.at.replace(at.clone());
         let moved = before.is_some_and(|before| before.0 == at.0 && before.1 != at.1);
-        let preferences = &model.workspace.read(cx).settings().preferences;
-        let follows = scratch.balanced && preferences.balance_accounts == Some(true);
+        let follows = scratch.balanced;
         if moved || !follows {
             self.afresh(&scratch.id);
         }
         if !follows {
             return;
         }
-        let known = candidates(&scratch, cx);
+        let Some(location) = &scratch.location else {
+            return;
+        };
+        let known = candidates(&scratch.settings, location, cx);
         if known.is_empty() {
             return;
         }
@@ -182,35 +217,15 @@ impl Balance {
         if waiting && (settled || !first) && holds {
             return;
         }
-        let activity = activity(cx);
-        let candidates: Vec<Candidate> = known
-            .iter()
-            .map(|known| {
-                let (running, last_used) = activity.get(&known.account).copied().unwrap_or((0, 0));
-                Candidate {
-                    connection: known.connection.to_string(),
-                    reading: known.snapshot.as_ref().map(limits::reading),
-                    running,
-                    last_used,
-                }
-            })
-            .collect();
-        let choice = balanced(
-            &candidates,
-            scratch.settings.provider.id(),
-            &scratch.settings.model,
-            format::now(),
-            current.as_deref().filter(|_| settled),
-        );
+        let choice = most_room(&known, &scratch.settings, settled, cx);
         if waiting {
             self.chosen = scratch.id.clone();
         } else {
             self.settled.insert(scratch.id.clone());
         }
-        let Some(choice) = choice.filter(|choice| Some(*choice) != current.as_deref()) else {
+        let Some(choice) = choice.filter(|choice| Some(choice) != current.as_ref()) else {
             return;
         };
-        let choice = SharedString::from(choice.to_owned());
         model.next.update(cx, |next, cx| {
             let change = |scratch: &mut Scratch| scratch.settings.connection_id = Some(choice);
             next.change_scratch(&scratch.id, change, cx);

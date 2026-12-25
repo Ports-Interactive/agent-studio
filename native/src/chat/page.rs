@@ -8,23 +8,21 @@ use super::{
     head::{self, Naming},
     list::{MessageList, Moved, way_back},
     recall::Recalls,
-    toolbar::Pickers,
-    welcome::welcome,
+    start,
 };
 use crate::{
     comparisons,
     composer::{self, Composer},
     frame,
     kit::{El, el, icon, standing},
-    look::HasLook,
     model::{Chat, HasModel, Place, Start, Told, replies::Sends},
-    ui::{container_height, draws, scroll_box},
-    usage, workflows,
+    ui::draws,
+    workflows,
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalImages,
     ExternalPaths, ExternalText, Global, IntoElement, Keystroke, Render, ScrollHandle,
-    SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, prelude::*, px, relative,
+    SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 
 /// How the chat lies beside a workflow's graph, whose page gives it its place.
@@ -43,7 +41,6 @@ pub struct ChatPage {
     pub(super) messages: Option<Entity<MessageList>>,
     moved: Option<Subscription>,
     card: Option<Card>,
-    pub(super) pickers: Pickers,
     /// The name of the chat, while that is being changed.
     pub(super) naming: Option<Naming>,
     /// Something else has the chat's place.
@@ -51,7 +48,7 @@ pub struct ChatPage {
     /// Where the welcome of a new chat scrolled to.
     welcome: ScrollHandle,
     window: AnyWindowHandle,
-    _hears: [Subscription; 7],
+    _hears: [Subscription; 2],
 }
 
 /// The page the window shows its chats on.
@@ -69,12 +66,6 @@ impl ChatPage {
         find::bind_keys(cx);
         let model = cx.model().clone();
         let hears = [
-            // Its head is kept as it was drawn until the page hears of what it was drawn from.
-            cx.observe(&model.workspace, Self::forget_pickers),
-            cx.observe(&model.accounts, Self::forget_pickers),
-            cx.observe(&model.next, Self::forget_pickers),
-            cx.observe(&model.nav, Self::forget_pickers),
-            cx.observe(&model.frame, Self::forget_pickers),
             cx.subscribe(&model.replies, |page, _, sends: &Sends, cx| {
                 // What the user sends from the end comes into view as they look.
                 if let Some(messages) = &page.messages
@@ -101,18 +92,12 @@ impl ChatPage {
             messages: None,
             moved: None,
             card: None,
-            pickers: Pickers::default(),
             naming: None,
             filled: false,
             welcome: ScrollHandle::new(),
             window: window.window_handle(),
             _hears: hears,
         }
-    }
-
-    fn forget_pickers<T>(&mut self, _: Entity<T>, cx: &mut Context<Self>) {
-        self.pickers.forget();
-        cx.notify();
     }
 
     /// Whether a search of the chat shown came to its end, and what its bar says.
@@ -190,11 +175,6 @@ impl ChatPage {
         }
     }
 
-    pub(super) fn pick_account(&mut self, cx: &mut Context<Self>) {
-        self.pickers.agent.set(true);
-        cx.notify();
-    }
-
     /// What stands in the message box's place in a chat that takes nothing from the user: whose it is, or
     /// the way back to the chat that leads its workflow.
     fn owned(&self, chat: &Chat, cx: &App) -> El {
@@ -249,31 +229,6 @@ impl ChatPage {
         messages.filter(|messages| !messages.read(cx).is_empty(cx))
     }
 
-    /// What welcomes to a new chat, in the messages' place.
-    fn welcomes(&mut self, window: &mut Window, cx: &mut Context<Self>) -> El {
-        let look = cx.look();
-        let welcome = welcome(&self.offered(cx), window, cx);
-        let inside = scroll_box("welcome")
-            .track(&self.welcome)
-            .gutter()
-            .flex_1()
-            .min_h(px(0.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .justify_center()
-                    .w_full()
-                    .max_w(look.chat_width + px(80.))
-                    .mx_auto()
-                    .min_h(relative(1.))
-                    .px(px(28.))
-                    .child(welcome),
-            );
-        el("div.chat").put(div().flex().flex_col().size_full().child(inside))
-    }
-
     /// Takes the files and the pictures dragged over the chat, and says so.
     fn drops(&self, cx: &mut Context<Self>) -> El {
         const OVER: &str = "chat/drops";
@@ -309,37 +264,19 @@ impl ChatPage {
     /// account.
     fn below(
         &mut self,
-        chat: Option<&Entity<Chat>>,
+        chat: &Entity<Chat>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> El {
-        let read_only = chat.is_some_and(|chat| workflows::read_only(&chat.read(cx).id, cx));
         let column = el("div.col");
-        let (above, measures) = container_height(&"conversation".into(), window, cx);
-        let column = match chat.filter(|_| read_only) {
-            Some(chat) => {
-                let chat = chat.read(cx);
-                column.child(self.owned(chat, cx))
-            }
-            None => {
-                let strip = chat.and_then(|chat| super::strip::strip(chat, window, cx));
-                let wide = frame::page_wide(window, cx);
-                let width = px(frame::column_wide(wide, window, cx));
-                let details = usage::details(px(0.), above, window, cx);
-                let limits = usage::panel(window, cx);
-                let mut column = column
-                    .children(strip)
-                    .put(self.composer.clone().kept(width, standing(cx)));
-                if let Some(limits) = limits {
-                    column = column.put(limits);
-                }
-                if let Some(details) = details {
-                    column = column.put(details);
-                }
-                column
-            }
-        };
-        el("div.below").put(measures).child(column)
+        if workflows::read_only(&chat.read(cx).id, cx) {
+            let chat = chat.read(cx);
+            return el("div.below").child(column.child(self.owned(chat, cx)));
+        }
+        let strip = super::strip::strip(chat, window, cx);
+        let wide = frame::column_wide(frame::page_wide(window, cx), window, cx);
+        let below = composer::below(wide, window, cx);
+        el("div.below").child(column.children(strip).children(below))
     }
 }
 
@@ -366,8 +303,16 @@ impl Render for ChatPage {
         if let Some(grid) = compared {
             return view.put(grid);
         }
-        let chat = self.shown_chat(cx).cloned();
-        let head = chat.as_ref().filter(|_| self.card.is_none()).and_then(|chat| {
+        let Some(chat) = self.shown_chat(cx).cloned() else {
+            return match self.card {
+                Some(_) => {
+                    let wide = frame::page_wide(window, cx);
+                    view.child(start::begin(&self.composer, wide, &self.welcome, window, cx))
+                }
+                None => start::start(&self.composer, &self.welcome, window, cx),
+            };
+        };
+        let head = Some(&chat).filter(|_| self.card.is_none()).and_then(|chat| {
             let id = chat.read(cx).id.clone();
             let row = cx.model().workspace.read(cx).row(&id)?.clone();
             let naming = head::naming(&mut self.naming, &row, window, cx);
@@ -380,12 +325,13 @@ impl Render for ChatPage {
                 let own = el("div.chat.pages").key("messages/box");
                 own.put(messages.clone().cached_while(filling, standing(cx)))
             }
-            None => self.welcomes(window, cx),
+            // It is being read.
+            None => el("div.chat").key("messages/box"),
         };
         let finder = messages.as_ref().and_then(|list| list.read(cx).bar());
         let back = messages.as_ref().and_then(|list| way_back(list, cx));
-        let below = self.below(chat.as_ref(), window, cx);
-        let read_only = chat.is_some_and(|chat| workflows::read_only(&chat.read(cx).id, cx));
+        let below = self.below(&chat, window, cx);
+        let read_only = workflows::read_only(&chat.read(cx).id, cx);
         let takes = !read_only && self.composer.read(cx).takes_drops(cx);
         let drops = (takes && cx.has_active_drag()).then(|| self.drops(cx));
         let view = view.children(head);

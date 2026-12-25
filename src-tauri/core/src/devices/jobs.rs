@@ -66,6 +66,8 @@ fn holds(asked: &Asked) -> bool {
     !match asked.method.as_str() {
         "screens" | "signIn" | "signInCode" => true,
         "repository" => of("request", "op") == Some("branches"),
+        "project" => true,
+        "pulls" => matches!(of("request", "op"), Some("list" | "files")),
         "account" => of("input", "action") == Some("workspaceMessages"),
         method => method.starts_with("toolOutput"),
     }
@@ -354,7 +356,10 @@ fn written<T: Serialize>(answer: T) -> Result<Value, String> {
 /// Waits until the account or the environment a request names is this computer's, as the saved
 /// registry says, or refuses the request.
 async fn owned(app: &App, asked: &Asked) -> Result<(), String> {
-    let by_environment = matches!(asked.method.as_str(), "folders" | "screens" | "repository");
+    let by_environment = matches!(
+        asked.method.as_str(),
+        "folders" | "screens" | "repository" | "pulls" | "project"
+    );
     let (key, kind) = if by_environment {
         ("environmentId", "environments")
     } else {
@@ -729,6 +734,14 @@ async fn answer(app: &App, request: &Arc<Request>, asked: Asked) -> Result<Value
         "repository" => {
             let at: At<worktrees::chats::Request> = read(args)?;
             worktrees::chats::manage(app.clone(), at.environment_id, at.request).await
+        }
+        "pulls" => {
+            let at: At<worktrees::pulls::Request> = read(args)?;
+            worktrees::pulls::manage(app.clone(), at.environment_id, at.request).await
+        }
+        "project" => {
+            let at: At<worktrees::files::Request> = read(args)?;
+            worktrees::files::manage(app.clone(), at.environment_id, at.request).await
         }
         "signIn" => sign_in(app, request, read(args)?).await,
         "signInCode" => {

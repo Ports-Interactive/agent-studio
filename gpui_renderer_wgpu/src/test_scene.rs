@@ -79,7 +79,9 @@ pub(crate) fn scene(paints: &[Paint], layered: bool) -> Scene {
                     shape_bounds,
                     shape_corner_radii: Corners::default(),
                     inset: false.into(),
-                    pad: 0,
+                    cut: false.into(),
+                    cut_bounds: Bounds::default(),
+                    cut_corner_radii: Corners::default(),
                 });
             }
             Paint::Blur(blur) => scene.insert_primitive(blur),

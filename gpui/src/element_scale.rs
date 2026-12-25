@@ -91,6 +91,8 @@ impl ElementScale {
                 content_mask: self.mask(shadow.content_mask),
                 shape_bounds: self.bounds(shadow.shape_bounds),
                 shape_corner_radii: self.corners(shadow.shape_corner_radii),
+                cut_bounds: self.bounds(shadow.cut_bounds),
+                cut_corner_radii: self.corners(shadow.cut_corner_radii),
                 ..shadow
             }),
             Primitive::Quad(quad) => Primitive::Quad(Quad {

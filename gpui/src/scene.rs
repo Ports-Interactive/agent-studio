@@ -1263,7 +1263,11 @@ pub struct Shadow {
     pub shape_bounds: Bounds<ScaledPixels>,
     pub shape_corner_radii: Corners<ScaledPixels>,
     pub inset: PaddedBool32,
-    pub pad: u32, // align to 8 bytes
+    /// Whether nothing of a drop shadow is drawn in the box that casts it, as CSS has it: one that
+    /// can be seen through shows what lies beneath it, and not its shadow.
+    pub cut: PaddedBool32,
+    pub cut_bounds: Bounds<ScaledPixels>,
+    pub cut_corner_radii: Corners<ScaledPixels>,
 }
 
 impl From<Shadow> for Primitive {

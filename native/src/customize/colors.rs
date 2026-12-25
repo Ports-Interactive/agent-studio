@@ -82,7 +82,11 @@ fn of_mode(own: &Arranged, mode: Mode, name: &'static str, cx: &mut App) -> El {
             ib_of("x", 12., "Delete this theme")
                 .class("look-x")
                 .key(SharedString::from(format!("theme/{}/delete", theme.id)))
-                .press(move |_, _, cx| forget(&goes, cx))
+                .press(move |_, _, cx| {
+                    // It lies on the theme, which is not what is pressed.
+                    cx.stop_propagation();
+                    forget(&goes, cx);
+                })
         });
         el("span.look-box").child(button).children(away)
     };

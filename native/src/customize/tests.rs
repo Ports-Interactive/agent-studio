@@ -94,6 +94,27 @@ fn a_part_is_chosen_on_the_drawing_and_framed_in_the_window(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn in_a_narrow_window_it_lies_over_the_foot(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("composer", cx);
+    for (wide, share) in [(760., 0.5), (390., 0.57)] {
+        cx.simulate_resize(size(px(wide), px(800.)));
+        settle(cx);
+        let (studio, box_) = (place("studio", cx).unwrap(), place("composer", cx).unwrap());
+        assert_eq!((studio.size.width, studio.bottom()), (px(wide), px(800.)));
+        assert!((studio.size.height - px(800. * share)).abs() < px(1.), "{studio:?}");
+        assert!(box_.bottom() <= studio.top(), "the message box stays in sight: {box_:?}");
+    }
+    // On a phone what a part has to choose comes from under the drawing it was chosen on.
+    let head = |cx: &mut VisualTestContext| {
+        place("customize/part", cx).unwrap().top() - place("customize/body", cx).unwrap().top()
+    };
+    assert!(head(cx) > px(150.));
+    click("map/messages", cx);
+    assert_eq!(head(cx).round(), px(6.));
+}
+
+#[gpui_kit::test]
 fn a_press_picks_a_part_of_the_window_and_does_nothing_else(cx: &mut TestAppContext) {
     let cx = window(cx);
     customize("", cx);

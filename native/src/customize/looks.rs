@@ -128,7 +128,11 @@ impl Looks {
             ib_of("x", 12., "Delete this look")
                 .class("look-x")
                 .key(SharedString::from(format!("look/{id}/delete")))
-                .press(move |_, _, cx| forget_look(&id, cx))
+                .press(move |_, _, cx| {
+                    // It lies on the look, which is not what is pressed.
+                    cx.stop_propagation();
+                    forget_look(&id, cx);
+                })
         });
         (el("span.look-box").child(card).children(goes), chosen)
     }

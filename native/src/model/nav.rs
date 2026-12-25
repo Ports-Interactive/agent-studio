@@ -228,10 +228,18 @@ impl Nav {
     /// The place that shows is another now, as a new chat is with its first message: its tab is that
     /// one's, and stays.
     pub fn becomes(&mut self, place: Place, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.tab) {
+            tab.keeps = true;
+        }
+        self.turns(place, cx);
+    }
+
+    /// The place that shows has turned another face, as a workflow does with the chat that makes it: its
+    /// tab goes on as it is.
+    pub fn turns(&mut self, place: Place, cx: &mut Context<Self>) {
         self.tabs.retain(|tab| tab.id == self.tab || tab.place != place);
         if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.tab) {
             tab.place = place.clone();
-            tab.keeps = true;
         }
         self.go(place, cx);
     }

@@ -97,8 +97,8 @@ impl Block {
             None => "Capture time unknown".into(),
         };
         let model = self.model.as_ref();
-        let model = model.map_or(String::new(), |model| format!(" · {model}"));
-        format!("{version} · {captured}{model}")
+        let model = model.map_or(String::new(), |model| format!(", {model}"));
+        format!("{version}, {captured}{model}")
     }
 }
 
@@ -144,7 +144,7 @@ impl Prompt {
         match read {
             Ok(recorded) => {
                 let own = (!recorded.studio_guidance.is_empty()).then(|| Text {
-                    label: "Agent Studio additions · current app version".into(),
+                    label: "Agent Studio additions, current app version".into(),
                     recorded: None,
                     text: recorded.studio_guidance.clone(),
                     parts: parts(&recorded.studio_guidance),

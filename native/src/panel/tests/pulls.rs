@@ -20,8 +20,12 @@ fn pull(more: Value) -> Value {
 }
 
 fn with<'a>(listed: Value, cx: &'a mut TestAppContext) -> Desk<'a> {
-    let chats = vec![chat("first", "First", json!([reply("one", json!({}))]))];
-    let nothing: Rc<Main> = Rc::new(|_, _, _| Vec::new());
+    after(json!({}), listed, Rc::new(|_, _, _| Vec::new()), cx)
+}
+
+/// The chat whose reply has `more`, beside what `main` draws.
+fn after<'a>(more: Value, listed: Value, main: Rc<Main>, cx: &'a mut TestAppContext) -> Desk<'a> {
+    let chats = vec![chat("first", "First", json!([reply("one", more)]))];
     let answers = move |staged: &Staged| {
         staged.answers("manage_pulls", move |asked| {
             Ok(match asked["request"]["op"].as_str() {
@@ -33,7 +37,40 @@ fn with<'a>(listed: Value, cx: &'a mut TestAppContext) -> Desk<'a> {
             })
         });
     };
-    open_with(workspace(chats, json!({})), "first", answers, nothing, cx)
+    open_with(workspace(chats, json!({})), "first", answers, main, cx)
+}
+
+/// The reply that made one has its card, which says how it stands and opens it.
+#[gpui_kit::test]
+fn the_reply_that_made_one_has_its_card(cx: &mut TestAppContext) {
+    let runs = json!({ "type": "activity", "text": "Run", "tool": { "id": "t", "category": "command",
+        "name": "Bash", "status": "complete", "command": "gh pr create --fill",
+        "facts": [], "sources": [], "agents": [] } });
+    let says = json!({ "type": "markdown", "text": "The pull request is open." });
+    let main: Rc<Main> = Rc::new(|chat, window, cx| {
+        let of = crate::chat::Of {
+            chat: panels::whole(chat, cx).unwrap(),
+            chat_id: chat.clone(),
+            message: "one".into(),
+            last: true,
+            read_only: false,
+        };
+        let cards = panels::cards(&of, cx).into_iter();
+        cards.map(|(_, piece)| (piece.draw)(window, cx)).collect()
+    });
+    // The reply ran as this one was opened, and long after the other.
+    let listed = |minute: &str| {
+        let at = format!("2026-12-22T14:{minute}:30.000Z");
+        json!({ "branch": "wind", "pulls": [pull(json!({ "createdAt": at }))] })
+    };
+    let more = json!({ "blocks": [runs, says] });
+    let mut desk = after(more.clone(), listed("50"), main.clone(), cx);
+    let words = "Show the wind #214 +142 −18 Checks passed";
+    desk.is_read(words);
+    desk.click("one/pull/214");
+    assert_eq!(desk.at(), (Tab::Results, Some(At::of("pr", URL))));
+    let mut desk = after(more, listed("10"), main, cx);
+    assert!(!desk.is_shown("one/pull/214"));
 }
 
 fn asked(desk: &Desk, op: &str) -> Vec<Value> {

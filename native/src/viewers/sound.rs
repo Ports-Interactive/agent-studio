@@ -73,7 +73,7 @@ impl Sound {
         let length = self.length.map(super::media_time::text);
         let parts = [Some(format), length, Some(format::bytes(file.bytes))];
         let parts: Vec<String> = parts.into_iter().flatten().collect();
-        parts.join(" · ").into()
+        parts.join(", ").into()
     }
 
     pub fn page(&self) -> Option<&Entity<WebPage>> {

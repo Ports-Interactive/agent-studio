@@ -24,8 +24,9 @@ use super::{
 };
 use crate::{
     format::Millis,
+    look::{HasLook, arranged::Fable},
     model::{
-        Chat, ChatSettings, HasModel, Message, Reading,
+        Chat, ChatSettings, HasModel, Message, Provider, Reading,
         accounts::{UsageKey, UsageSnapshot},
     },
 };
@@ -110,9 +111,11 @@ impl Shown {
         let account = keys
             .of(settings.connection_id.as_ref(), settings.provider, None)
             .key;
+        // As the line under the message box has them.
+        let fable = settings.provider == Provider::Claude && cx.own().fable == Fable::Always;
         let shows = Limits {
             provider: settings.provider,
-            model: &settings.model,
+            model: if fable { "fable" } else { &settings.model },
             checking,
             expected: None,
         };

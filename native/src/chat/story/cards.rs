@@ -9,6 +9,7 @@ use super::{
 use crate::{
     chat::Of,
     model::{ActivityStatus, Tool, asks_the_user},
+    panel::pulls::makes_one,
     panels::{self, Made},
     questions, reservations,
     work::visual::publishes_artifact,
@@ -25,6 +26,8 @@ enum Kind {
     /// A page on claude.ai.
     Page,
     Screen,
+    /// A pull request.
+    Pull,
 }
 
 impl Kind {
@@ -40,6 +43,7 @@ impl Kind {
             "chat_start" => Self::Chat,
             "save_screen" => Self::Screen,
             _ if publishes_artifact(tool) => Self::Page,
+            _ if makes_one(tool) => Self::Pull,
             _ => return None,
         })
     }
@@ -86,6 +90,7 @@ impl Cards {
             let kind = match made {
                 Made::Page => Kind::Page,
                 Made::Screen => Kind::Screen,
+                Made::Pull => Kind::Pull,
             };
             (kind, card(piece, !runs).into())
         });

@@ -12,7 +12,6 @@ mod corners;
 mod document;
 mod drawings;
 mod file;
-mod glass;
 mod grid;
 mod ground;
 mod group;

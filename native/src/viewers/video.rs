@@ -75,7 +75,7 @@ impl Video {
         let size = size.map(|(width, height)| format!("{width} × {height}"));
         let parts = [Some(format), size, Some(format::bytes(file.bytes))];
         let parts: Vec<String> = parts.into_iter().flatten().collect();
-        parts.join(" · ").into()
+        parts.join(", ").into()
     }
 
     fn is_here(&self, cx: &App) -> bool {
@@ -314,7 +314,7 @@ fn start(
     let button = base::Button::new(held.id.clone())
         .track_focus(&held.focus)
         .touches(&held.touch)
-        .accessibility_label(format!("Play video · {size}"))
+        .accessibility_label(format!("Play video, {size}"))
         .flex()
         .items_center()
         .gap(px(8.))
@@ -329,7 +329,7 @@ fn start(
         .cursor_pointer()
         .on_click(move |_, _, cx| video.update(cx, |video, cx| video.play(cx)))
         .child(icon("play", 18.).color(look.viewer_text))
-        .child(div().figures(&look).child(format!("Play video · {size}")));
+        .child(div().figures(&look).child(format!("Play video, {size}")));
     ringed(button, &held, height / 2.)
 }
 

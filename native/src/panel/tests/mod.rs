@@ -467,7 +467,8 @@ fn the_words_of_a_reply_draw_none_of_its_work(cx: &mut TestAppContext) {
     }
     assert_eq!(drew(), 0);
     let runs = json!({ "kind": "tool", "tool": { "id": "t", "revision": 1, "category": "command",
-        "name": "Bash", "status": "running", "command": "npm test", "startMs": 10 } });
+        "name": "Bash", "status": "running", "command": "npm test", "startMs": 10,
+        "facts": [], "sources": [], "agents": [] } });
     desk.says(&run, vec![runs]);
     assert!(drew() > 0);
     desk.is_seen("npm test");

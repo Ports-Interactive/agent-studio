@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     look::Tokens,
-    viewers::{glass::hair, table::Table, tables},
+    viewers::{corners::hair, table::Table, tables},
 };
 use gpui_kit::{
     App, Bounds, ContentMask, Entity, Font, FontWeight, Hsla, Pixels, ShapedLine, SharedString,

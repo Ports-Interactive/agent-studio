@@ -75,7 +75,7 @@ impl Document {
     pub fn detail(&self) -> SharedString {
         let file = &self.kept.file;
         let format = shown::format_name(&file.media_type);
-        format!("{format} · {}", format::bytes(file.bytes)).into()
+        format!("{format}, {}", format::bytes(file.bytes)).into()
     }
 
     /// The text there is of `part`: of its beginning also the whole, once that was read.

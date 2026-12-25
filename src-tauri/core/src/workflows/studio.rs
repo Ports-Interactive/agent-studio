@@ -388,6 +388,10 @@ impl Studio {
     pub fn whole(&self, id: &str) -> Option<Arc<Value>> {
         self.chats.chat(&self.root, id)
     }
+    /// A saved chat without the work of its replies: what is followed with each look, or held for long.
+    pub fn light(&self, id: &str) -> Option<Arc<Value>> {
+        self.chats.light(&self.root, id)
+    }
     /// The ids of the saved chats, or none before their list could be read.
     pub fn saved_ids(&self) -> Option<std::collections::HashSet<String>> {
         self.chats.ids(&self.root)

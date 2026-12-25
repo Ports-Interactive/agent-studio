@@ -1359,7 +1359,7 @@ pub fn at_work_for_starters(app: &App) -> HashSet<String> {
         .iter()
         .filter(|head| head.started_by.is_some())
         .filter(|head| {
-            studio.whole(&head.id).is_some_and(|chat| {
+            studio.light(&head.id).is_some_and(|chat| {
                 starter_of(&chat)
                     .filter(|_| !apart(&chat))
                     .is_some_and(|starter| {
@@ -1397,7 +1397,7 @@ pub fn look(app: &App) {
     let started: Vec<Arc<Value>> = heads
         .iter()
         .filter(|head| head.started_by.is_some())
-        .filter_map(|head| studio.whole(&head.id))
+        .filter_map(|head| studio.light(&head.id))
         .collect();
     let by_id: HashMap<&str, &Arc<Listed>> =
         heads.iter().map(|head| (head.id.as_str(), head)).collect();
@@ -1436,11 +1436,13 @@ pub fn look(app: &App) {
         }
         awaiting.insert(starter.to_owned());
         let id = text(chat, "id").unwrap_or_default();
-        if !at_work(list(chat, "messages")) && lock(&chats.unheard).contains_key(id) {
-            ended
-                .entry(starter.to_owned())
-                .or_default()
-                .push(chat.clone());
+        if at_work(list(chat, "messages")) || !lock(&chats.unheard).contains_key(id) {
+            continue;
+        }
+        // Its starter reads all it did, as it stands now.
+        let whole = studio.whole(id);
+        if let Some(whole) = whole.filter(|chat| !at_work(list(chat, "messages"))) {
+            ended.entry(starter.to_owned()).or_default().push(whole);
         }
     }
     crate::devices::awaiting(app, awaiting.into_iter().collect());
@@ -1460,7 +1462,7 @@ fn may_wake(app: &App, studio: &Studio, head: &Listed) -> bool {
     if studio.chat_host(head).as_deref() != Some(&studio.here().environment) {
         return false;
     }
-    let Some(chat) = studio.whole(&head.id) else {
+    let Some(chat) = studio.light(&head.id) else {
         return false;
     };
     if chat.get("rewind").is_some_and(|rewind| !rewind.is_null()) {
@@ -1540,11 +1542,16 @@ fn settle_waits(app: &App) {
         .map(|wait| (wait.call.id.clone(), wait.chats.clone()))
         .collect();
     for (id, waited) in waits {
+        let works = |chat: Arc<Value>| at_work(list(&chat, "messages"));
+        let mut followed = waited.iter().filter_map(|chat| studio.light(chat));
+        if followed.any(works) {
+            continue;
+        }
         let read: Vec<Arc<Value>> = waited
             .iter()
             .filter_map(|chat| studio.whole(chat))
             .collect();
-        if read.iter().any(|chat| at_work(list(chat, "messages"))) {
+        if read.iter().cloned().any(works) {
             continue;
         }
         let wait = {

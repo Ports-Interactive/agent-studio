@@ -2,13 +2,17 @@
 //! for each save of it, and what the lists show of every chat, read once for each save of each.
 //! A window held all of them in memory; the app reads them from their files (chat_files.rs), which a
 //! save never writes over, so a file's name tells one save of a chat from the next.
+//!
+//! The first look of the app's life reads the copies kept of every chat without its work
+//! (light_chats.rs): the files themselves came to 2.2 GB on 2026-12-25, for which the window's list of
+//! workflows waited 57 seconds, and what is held of the chats agents started is a small part of them.
 use super::{
     chat::{self, Chat},
     host::Listed,
 };
 use crate::{
     chat_files::{Entry, Found, WORKSPACE},
-    light,
+    light, light_chats,
     relay_sync::json::text,
     sends::places::Place,
 };
@@ -41,17 +45,24 @@ struct Index {
     rest: Arc<Map<String, Value>>,
     /// What the lists show of each chat, by its file.
     heads: HashMap<String, Arc<Listed>>,
+    /// Chats read without the work of their replies, by id, with the file they came from.
+    light: HashMap<String, (String, Arc<Value>)>,
     /// Chats read whole, by id: the file they came from, and when they were last asked for.
     whole: HashMap<String, (String, Arc<Value>, Instant)>,
 }
 
 /// The saved chats, kept for the app's life.
 #[derive(Default)]
-pub struct Chats(Mutex<Index>);
+pub struct Chats {
+    index: Mutex<Index>,
+    /// Held by the one that reads the heads the index lacks, which others wait for rather than read
+    /// them too. Nobody waits for it to learn the settings or one chat.
+    reading: Mutex<()>,
+}
 
 impl Chats {
     fn lock(&self) -> MutexGuard<'_, Index> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.index.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The list as saved now.
@@ -103,31 +114,79 @@ impl Chats {
         Some(body)
     }
 
+    /// The chat of this id as saved, without the work of its replies and the pages they showed
+    /// (light.rs): who wrote to it, what it says and how it stands.
+    pub fn light(&self, root: &Path, id: &str) -> Option<Arc<Value>> {
+        let (entry, runs) = {
+            let index = self.index(root);
+            let entry = index.chats.iter().find(|entry| entry.id == id)?;
+            if let Some((file, body)) = index.light.get(id) {
+                if *file == entry.file {
+                    return Some(body.clone());
+                }
+            }
+            let head = index.heads.get(&entry.file);
+            (entry.clone(), head.is_none_or(|head| runs(head)))
+        };
+        let body: Value = if runs {
+            // Its reply saves it every few seconds, of which no copy is kept.
+            let saved = WORKSPACE.text(root, &entry).ok();
+            let saved = saved.or_else(|| WORKSPACE.find(root, id).ok().flatten())?;
+            serde_json::from_str(&light::listed(saved).text).ok()?
+        } else {
+            let light = light_chats::read(root, &entry).ok()?;
+            serde_json::from_str(&light.text).ok()?
+        };
+        let body = Arc::new(body);
+        let held = (entry.file, body.clone());
+        self.lock().light.insert(id.into(), held);
+        Some(body)
+    }
+
     /// What the lists show of every chat, in their order.
     pub fn heads(&self, root: &Path) -> Vec<Arc<Listed>> {
-        let mut index = self.index(root);
-        let entries = index.chats.clone();
-        let files: HashSet<&str> = entries.iter().map(|entry| entry.file.as_str()).collect();
-        index.heads.retain(|file, _| files.contains(file.as_str()));
-        let mut heads = Vec::with_capacity(entries.len());
-        for entry in &entries {
-            if let Some(head) = index.heads.get(&entry.file) {
-                heads.push(head.clone());
-                continue;
-            }
-            let Some(head) = WORKSPACE
-                .text(root, entry)
-                .ok()
-                .and_then(|saved| head(&saved))
-            else {
-                continue;
-            };
-            let head = Arc::new(head);
-            index.heads.insert(entry.file.clone(), head.clone());
-            heads.push(head);
-        }
-        heads
+        let _reading = self.reading.lock().unwrap_or_else(PoisonError::into_inner);
+        let (entries, unread, first) = {
+            let mut index = self.index(root);
+            let entries = index.chats.clone();
+            let files: HashSet<&str> = entries.iter().map(|entry| entry.file.as_str()).collect();
+            index.heads.retain(|file, _| files.contains(file.as_str()));
+            index
+                .light
+                .retain(|_, (file, _)| files.contains(file.as_str()));
+            let unread = entries
+                .iter()
+                .filter(|entry| !index.heads.contains_key(&entry.file));
+            let unread: Vec<Entry> = unread.cloned().collect();
+            (entries, unread, index.heads.is_empty())
+        };
+        let read = light::each(&unread, |entry| {
+            let head = read_head(root, entry, first)?;
+            Some((entry.file.clone(), Arc::new(head)))
+        });
+        let mut index = self.lock();
+        index.heads.extend(read.into_iter().flatten());
+        let heads = entries.iter().map(|entry| index.heads.get(&entry.file));
+        heads.flatten().cloned().collect()
     }
+}
+
+/// Whether the latest reply of a chat runs.
+fn runs(head: &Listed) -> bool {
+    head.last.as_ref().is_some_and(|reply| reply.running)
+}
+
+/// What the lists show of a saved chat, for the first look from the copy kept of it. A reply that
+/// runs asks the user by a call of its work, which only the chat itself has.
+fn read_head(root: &Path, chat: &Entry, first: bool) -> Option<Listed> {
+    if first {
+        let light = light_chats::read(root, chat).ok();
+        let known = light.and_then(|light| head(&light.text));
+        if let Some(known) = known.filter(|known| !runs(known)) {
+            return Some(known);
+        }
+    }
+    head(&WORKSPACE.text(root, chat).ok()?)
 }
 
 /// The fields of a chat beside its messages that the lists read.
@@ -222,7 +281,62 @@ pub fn chat(body: Arc<Value>, live: Option<Vec<chat::Request>>) -> Chat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{json, value::to_raw_value};
+
+    /// Saves these chats and no others.
+    fn save(root: &Path, chats: &[Value]) {
+        let texts = chats.iter().map(|chat| to_raw_value(chat).unwrap());
+        let texts: Vec<_> = texts.collect();
+        let saved = chats.iter().zip(&texts);
+        let saved = saved.map(|(chat, text)| (chat["id"].as_str().unwrap(), Some(&**text)));
+        let rest = json!({ "version": 3 }).as_object().unwrap().clone();
+        let (had, none) = (crate::parts::Chats::new(), HashSet::new());
+        let saved: Vec<_> = saved.collect();
+        WORKSPACE.save(root, &rest, &saved, &had, &none).unwrap();
+    }
+
+    #[test]
+    fn a_first_look_reads_the_copies_without_work_and_the_chat_of_a_reply_that_runs() {
+        const A: &str = "a0000000-0000-4000-8000-000000000000";
+        const B: &str = "b0000000-0000-4000-8000-000000000000";
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let chat = |id: &str, status: &str| {
+            json!({"id": id, "title": "Which map", "startedBy": {"chatId": "s"}, "messages": [
+                {"id": "u", "role": "user", "blocks": []},
+                {"id": "r", "role": "assistant", "status": status, "blocks": [
+                    {"type": "activity", "tool": {"id": "t", "name": "AskUserQuestion"}},
+                    {"type": "markdown", "text": "Which one?"},
+                ]},
+            ]})
+        };
+        save(root, &[chat(A, "complete"), chat(B, "running")]);
+        let chats = Chats::default();
+        let states = |chats: &Chats| -> Vec<String> {
+            let heads = chats.heads(root).into_iter();
+            heads.map(|head| head.state.state.clone()).collect()
+        };
+        // That a reply asks something, a call of it tells, which no copy without its work has.
+        assert_eq!(states(&chats), ["completed:r", "question:r:tool"]);
+        let blocks = |chat: &Value| chat["messages"][1]["blocks"].as_array().unwrap().len();
+        for id in [A, B] {
+            let light = chats.light(root, id).unwrap();
+            assert_eq!(
+                (blocks(&light), &light["startedBy"]["chatId"]),
+                (1, &json!("s"))
+            );
+        }
+        assert_eq!(blocks(&chats.chat(root, A).unwrap()), 2);
+        // One was deleted, and the reply of the other has ended.
+        save(root, &[chat(B, "complete")]);
+        assert_eq!(states(&chats), ["completed:r"]);
+        assert!(chats.light(root, A).is_none());
+        let light = chats.light(root, B).unwrap();
+        assert_eq!(
+            (blocks(&light), &light["messages"][1]["status"]),
+            (1, &json!("complete"))
+        );
+    }
 
     #[test]
     fn a_chat_s_head_is_read_without_its_messages() {

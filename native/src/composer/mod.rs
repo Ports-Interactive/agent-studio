@@ -254,7 +254,7 @@ pub fn pick_run(id: &SharedString, press: &Press, window: &mut Window, cx: &mut 
     engine::open(engine::Target::Run(id.clone()), at, window, cx);
 }
 
-pub use engine::{beside, faces, pick_model};
+pub use engine::{beside, faces, has_other_account, pick_model, use_account, wrong};
 
 /// Opens the menu of who answers the chat the window shows.
 pub fn pick_account(cx: &mut App) {

@@ -42,7 +42,7 @@ pub fn is_reported(cx: &mut App) -> bool {
 pub use estimate::records;
 pub use limits::Slot;
 pub use line::{Share, context_of, limits_of};
-pub use page::{at, limit_cards, purses, read_all, stands, while_shown, wide_in};
+pub use page::{at, limit_cards, purses, read_all, while_shown, wide_in};
 pub use reply::{Total, chat_cost, spend};
 
 use crate::model::{Message, Provider};

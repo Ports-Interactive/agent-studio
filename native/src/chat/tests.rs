@@ -13,7 +13,7 @@ use super::{ChatPage, column::Handle};
 use crate::{
     format::{self, Millis},
     model::{HasModel, Letter, Model, Place, staged::Staged, user_message},
-    testing::{choose_all, click, focused, keys, place, places, reads, settle, stage, turn, wheel},
+    testing::{choose, choose_all, click, focused, keys, place, places, reads, settle, stage, turn, wheel},
     ui::typing,
 };
 use gpui_kit::{

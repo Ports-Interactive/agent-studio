@@ -75,6 +75,32 @@ fn where_it_runs_and_more_of_the_model(cx: &mut TestAppContext) {
     desk.is_told("a schema that is none");
 }
 
+/// While its model is busy one model after another is asked, until the chat waits.
+#[gpui_kit::test]
+fn a_busy_model_has_others_that_answer_after_it(cx: &mut TestAppContext) {
+    let mut desk = with(Vec::new(), cx);
+    desk.click("details/more");
+    let saved = |desk: &mut Desk| settings(desk, "first").fallback_model;
+    assert!(
+        place("fallback/1", desk.cx).is_none(),
+        "nobody is asked yet"
+    );
+    choose("fallback/0", "Sonnet", desk.cx);
+    assert_eq!(saved(&mut desk).as_deref(), Some("sonnet"));
+    choose("fallback/1", "Haiku", desk.cx);
+    choose("fallback/2", "Fable", desk.cx);
+    assert_eq!(saved(&mut desk).as_deref(), Some("sonnet,haiku,fable"));
+    // One asked already is no choice of another.
+    desk.click("fallback/1");
+    assert!(place("menu/Haiku", desk.cx).is_some() && place("menu/Sonnet", desk.cx).is_none());
+    keys("escape", desk.cx);
+    choose("fallback/1", "Wait", desk.cx);
+    assert_eq!(saved(&mut desk).as_deref(), Some("sonnet"));
+    choose("fallback/0", "Wait", desk.cx);
+    assert_eq!(saved(&mut desk), None);
+    assert!(place("fallback/1", desk.cx).is_none());
+}
+
 /// The account of the chat leads to the others it can go on with.
 #[gpui_kit::test]
 fn the_account_is_changed_from_where_it_runs(cx: &mut TestAppContext) {

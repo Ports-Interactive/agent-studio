@@ -102,6 +102,12 @@ const toEnd = [['wheel', 'account/' + account('harbor.keeper.dev', 'claude'), 60
 const start = [chat('tide'), ['click', 'new-chat']];
 MORE.undo = { conversations: ended(), answers: { ...world.answers, undo_files: undoes([]) } };
 MORE.undone = { ...MORE.undo, conversations: ended({ undoneEdits: { revision: 1, files: ['src/lib/Wind.svelte'] } }) };
+/** The sample's accounts, with that of the chat `name` signed out. */
+const signedOut = (name) => {
+  const { connectionId } = world.conversations.find((one) => one.id === chat(name)).settings, { statuses } = world.accounts;
+  return { accounts: { ...world.accounts, statuses: { ...statuses, [connectionId]: { ...statuses[connectionId], auth: 'login' } } } };
+};
+MORE.out = signedOut('forecast');
 /** Where the window opens for a place of the page, and what is done there. */
 /** A file of a chat of kinds, opened large from its card. */
 const large = (name, of, tool, at = 0) => [world.names.kinds[of], ['click', `${name}/${kind(of).messages[1].runId}/${tool}/${kind(of).messages[1].laterSentFiles.find((own) => own.toolId === tool).files.length === 1 && name !== 'model-bar' ? 2 : 1}/${at}${{ 'model-bar': '/expand', sound: '/expand' }[name] ?? ''}`]];
@@ -144,6 +150,9 @@ const PLACES = {
   branch: [...start, ['click', 'start/branch']],
   compare: [...start, ['click', 'plus'], ['click', 'menu/Compare models']],
   who: [chat('forecast'), ['click', 'engine']],
+  out: [chat('forecast'), ['click', 'engine']],
+  other: [chat('tide'), ['click', 'tab/Details'], ['click', 'details/account']],
+  busy: [chat('forecast'), ['click', 'tab/Details'], ['click', 'details/more'], ['click', 'fallback/0'], ['click', 'menu/Sonnet 5.6']],
   runs: [compared[0].id],
   queue: [chat('tide'), ['click', 'message'], ['type', 'Take the wind of the station']],
   images: [...start, ['click', 'plus'], ['click', 'menu/Images']],

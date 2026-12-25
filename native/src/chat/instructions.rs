@@ -1,10 +1,11 @@
 //! What is added to the prompt of a new chat, the shape its answers take, and for Claude who answers
 //! while its model is busy and how much it may think: a dialog until the chat begins, whose side panel
 //! has them from then on (panel/details.rs).
+use super::fallbacks;
 use crate::{
     history,
-    kit::{Child, Choice, area, cancel, dialog, el, error, field, go, opt, pick},
-    model::{ChatSettings, HasModel, Provider, names},
+    kit::{Child, area, cancel, dialog, el, error, field, go, opt},
+    model::{ChatSettings, HasModel, Provider},
 };
 use agent_studio_core::structured_output;
 use gpui_kit::{
@@ -170,29 +171,17 @@ impl Instructions {
     /// Who answers while its model is busy, and how much it may think.
     fn claude(&self, cx: &mut Context<Self>) -> Vec<Child> {
         let settings = cx.model().next.read(cx).settings(cx);
-        let accounts = cx.model().accounts.read(cx);
-        let listed = accounts.listed(settings.provider, settings.connection_id.as_ref());
-        let listed = listed.map_or(&[][..], Vec::as_slice);
-        let mut list = vec![Choice::new(SharedString::default(), "Wait")];
-        let others = listed.iter().filter(|model| model.id != settings.model);
-        list.extend(others.map(|model| {
-            let name = names::selected_model_name(&model.id, listed);
-            Choice::new(model.id.clone(), name)
-        }));
         let own = cx.entity();
-        let busy = pick("If the model is busy", self.fallback.clone(), list, move |model, _, cx| {
+        let choose = move |models: SharedString, cx: &mut App| {
             own.update(cx, |this, cx| {
-                this.fallback = model;
+                this.fallback = models;
                 cx.notify();
             });
-        });
-        let busy = busy.unknown(self.fallback.clone()).draw().key("instructions/fallback");
+        };
+        let mut all = fallbacks(&settings, &self.fallback, false, choose, cx);
         let line = field(&self.budget, "Tokens it may think").key("instructions/budget");
         let line = line.style("width:110px");
-        let mut all: Vec<Child> = vec![
-            opt("If the model is busy", None, vec![busy.into()]).into(),
-            opt("Tokens it may think", None, vec![line.into()]).into(),
-        ];
+        all.push(opt("Tokens it may think", None, vec![line.into()]).into());
         all.extend(self.budget(cx).err().map(|why| error(why).into()));
         all
     }

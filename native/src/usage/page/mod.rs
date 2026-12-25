@@ -6,7 +6,7 @@ mod limits;
 mod tests;
 mod time;
 
-pub use limits::{at, limit_cards, purses, read_all, stands};
+pub use limits::{at, limit_cards, purses, read_all};
 
 use super::cost::page::CostPage;
 use crate::{

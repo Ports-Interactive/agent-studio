@@ -2,15 +2,16 @@
 //! what the rest shows, dollars or points of a limit, in all or as a rate; choosing an account or a model
 //! makes everything else about it.
 use super::{
+    charts::{self, Along, Which},
     choices::Choices,
     period::Split,
     rows::Row,
-    view::{Chart, Column, Given, Heat, Line, Says, Tile, View},
+    view::{Given, Tile, View},
     words,
 };
 use crate::{
     format::{self, Look},
-    kit::{Child, El, Tone, css, dot, el, meter, print, slides, tabs},
+    kit::{Child, El, Tone, dot, el, meter, print, slides, tabs},
     look::{HasLook, Tokens},
     model::{HasModel, Provider, nav::Awaited},
     ui::{ModelMark, draws},
@@ -20,12 +21,12 @@ use crate::{
     },
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, Pixels, Render, SharedString, Task, Window,
+    App, AppContext as _, Context, Entity, FocusHandle, IntoElement, Pixels, Render, SharedString,
+    Task, Window,
 };
 use std::rc::Rc;
 
-/// How high the highest column is, and how much room one takes with what is beside it at least.
-const HIGH: f64 = 150.;
+/// How much room a column over time takes with what is beside it at least.
 const COLUMN: f32 = 18.;
 
 pub struct CostPage {
@@ -41,6 +42,9 @@ pub struct CostPage {
     /// The page shows in a window that can be seen: the report is worked out again and again, which
     /// it is not for a page that is kept for when one comes back to it.
     looks: bool,
+    /// The charts as the keyboard comes to them, and which column or hour of one the arrows went to.
+    charts: [FocusHandle; 3],
+    at: Option<(Which, usize)>,
 }
 
 /// How many columns over time have room in `width`.
@@ -72,8 +76,18 @@ impl CostPage {
             .detach();
             cx.observe_window_visibility(window, |page, _, window, cx| page.follow(window, cx))
                 .detach();
+            let charts = [(); 3].map(|()| cx.focus_handle());
+            for chart in &charts {
+                cx.on_blur(chart, window, |page: &mut Self, _, cx| {
+                    page.at = None;
+                    cx.notify();
+                })
+                .detach();
+            }
             let mut page = Self {
                 usage,
+                charts,
+                at: None,
                 view: None,
                 making: None,
                 room,
@@ -223,43 +237,41 @@ impl CostPage {
             .child(amounts.class("small"))
     }
 
-    /// The columns over time, each in parts by who or what it was.
-    fn columns(chart: &Chart, look: &Tokens) -> El {
-        let most = chart.columns.iter().filter_map(|column| column.total);
-        let most = most.fold(0., f64::max).max(f64::MIN_POSITIVE);
-        // Each is named while the names have room beside one another.
-        let every = chart.columns.len().div_ceil(14).max(1);
-        let from_end = if chart.from_start {
-            0
-        } else {
-            (chart.columns.len() + every - 1) % every
-        };
-        let columns = chart.columns.iter().enumerate().map(|(at, column)| {
-            let parts = column_parts(column);
-            let bars = parts
-                .iter()
-                .filter(|(_, value)| *value > 0.)
-                .map(|(series, value)| {
-                    let color = css(chart.series[*series].color.color(look));
-                    el("i").style(format!(
-                        "height:{}px;background:{color}",
-                        value / most * HIGH
-                    ))
+    /// How the keyboard reads `which` of the charts.
+    fn along(&self, which: Which, cx: &Context<Self>) -> Along {
+        let page = cx.weak_entity();
+        let own = Which::ALL.iter().position(|one| *one == which);
+        Along {
+            at: self.at.filter(|at| at.0 == which).map(|at| at.1),
+            focus: self.charts[own.unwrap_or_default()].clone(),
+            go: Rc::new(move |at, cx| {
+                let _ = page.update(cx, |page, cx| {
+                    page.at = at.map(|at| (which, at));
+                    cx.notify();
                 });
-            let named = at % every == from_end;
-            el("div")
-                .title(column_says(chart, column, &parts))
-                .child(el("span").children(bars))
-                .child(el("small").child(if named {
-                    column.mark.clone()
-                } else {
-                    "".into()
-                }))
+            }),
+        }
+    }
+
+    /// The hours of the day, then those of each day of the week.
+    fn hours(&self, view: &View, look: &Tokens, cx: &Context<Self>) -> Vec<El> {
+        let Some((day, heat)) = &view.hours else {
+            return Vec::new();
+        };
+        let along = self.along(Which::Day, cx);
+        let day = charts::columns(
+            Which::Day,
+            day,
+            |hour| view.lines_at(hour, None),
+            along,
+            look,
+        );
+        let week = charts::week(view, heat, self.along(Which::Week, cx));
+        let compared = heat.both.then(|| {
+            el("p.none").child("Compared with what each account and model normally takes")
         });
-        el("div.columns")
-            .role("group")
-            .says(chart.label.clone())
-            .children(columns)
+        let all = [el("h4").child("By hour of the day"), day, week];
+        all.into_iter().chain(compared).collect()
     }
 
     fn list(view: &Rc<View>, split: Split, cx: &Context<Self>) -> Vec<El> {
@@ -316,75 +328,6 @@ impl CostPage {
         rows.iter().map(row).collect()
     }
 
-    /// The hours of the week, each as strong as what it took.
-    fn hours(view: &Rc<View>, day_chart: &Chart, heat: &Heat) -> Vec<El> {
-        let reach = |value: f64| match heat.both {
-            true => value.abs(),
-            false => value - heat.from,
-        };
-        let cells = heat.cells.iter().flatten().flatten();
-        let most = cells
-            .map(|value| reach(*value))
-            .fold(0., f64::max)
-            .max(f64::MIN_POSITIVE);
-        let mut grid: Vec<El> = Vec::new();
-        for (day, hours) in heat.cells.iter().enumerate() {
-            let named = words::weekday(day, Look::ShortWeekday);
-            let all = heat.says.whole(heat.days[day]);
-            let whole = format!("{}: {all}", words::weekday(day, Look::Weekday));
-            grid.push(el("small").title(whole).child(named));
-            for (hour, value) in hours.iter().enumerate() {
-                let at = format!(
-                    "{}, {}",
-                    words::weekday(day, Look::Weekday),
-                    words::hour_span(hour)
-                );
-                let mut says = vec![format!("{at}: {}", heat.says.whole(*value))];
-                says.extend(heat.notes[day][hour].clone());
-                says.extend(view.lines_at(hour, Some(day)).iter().map(line_says));
-                let strong = value.map_or(0., |value| reach(value) / most);
-                // As the least of a rate still is one.
-                let strong = match value {
-                    Some(_) if view.choices.rate && !heat.both => 0.12 + strong * 0.88,
-                    _ => strong,
-                };
-                let cell = el("i")
-                    .own("--v", format!("{strong:.2}"))
-                    .title(says.join("\n"));
-                grid.push(
-                    cell.class_if(heat.both && value.is_some_and(|value| value < 0.), "under"),
-                );
-            }
-        }
-        grid.push(el("small"));
-        for (hour, column) in day_chart.columns.iter().enumerate() {
-            let name = if hour % 6 == 0 {
-                hour.to_string()
-            } else {
-                String::new()
-            };
-            let mut says = vec![format!(
-                "{}: {}",
-                column.title,
-                day_chart.says.whole(column.total)
-            )];
-            says.extend(column.note.clone());
-            says.extend(view.lines_at(hour, None).iter().map(line_says));
-            grid.push(el("small.heat-h").title(says.join("\n")).child(name));
-        }
-        let compared = heat.both.then(|| {
-            el("p.none").child("Compared with what each account and model normally takes")
-        });
-        let heat = el("div.heat")
-            .role("group")
-            .says(heat.label.clone())
-            .children(grid);
-        [el("h4").child("By hour of the day"), heat]
-            .into_iter()
-            .chain(compared)
-            .collect()
-    }
-
     fn drawn(&mut self, _: &mut Window, cx: &mut Context<Self>) -> El {
         let column = el("div.narrow.wide-ish").child(periods(cx));
         let Some((_, view)) = self.view.as_ref() else {
@@ -406,10 +349,9 @@ impl CostPage {
             .into_iter()
             .chain(since)
             .map(|says| el("p.none").child(says));
-        let hours = view
-            .hours
-            .as_ref()
-            .map(|(chart, heat)| Self::hours(view, chart, heat));
+        let hours = self.hours(view, &look, cx);
+        let along = self.along(Which::Time, cx);
+        let columns = charts::columns(Which::Time, &view.time, |_| &[], along, &look);
         let named = |name: &'static str, rows: Vec<El>| -> Vec<Child> {
             let head = (!rows.is_empty()).then(|| el("h4").child(name));
             head.into_iter().chain(rows).map(Into::into).collect()
@@ -422,49 +364,12 @@ impl CostPage {
                     .children(view.tiles.iter().map(|tile| Self::figure(tile, cx))),
             )
             .child(Self::between(view, cx))
-            .child(Self::columns(&view.time, &look))
+            .child(columns)
             .children(named("By account", Self::list(view, Split::Account, cx)))
             .children(named("By model", Self::list(view, Split::Model, cx)))
-            .children(hours.into_iter().flatten())
+            .children(hours)
             .children(notes)
     }
-}
-
-/// What each series had of a column, by its place among them, in the order they are drawn: one alone has
-/// all of it.
-fn column_parts(column: &Column) -> Vec<(usize, f64)> {
-    match column.parts.is_empty() {
-        true => column.total.into_iter().map(|total| (0, total)).collect(),
-        false => column.parts.iter().copied().enumerate().collect(),
-    }
-}
-
-fn line_says(line: &Line) -> String {
-    format!("{} {}", line.name, line.value)
-}
-
-/// What a column says as the pointer rests on it: its time, all of it, and each part.
-fn column_says(chart: &Chart, column: &Column, parts: &[(usize, f64)]) -> String {
-    let Says::Amount(_) = chart.says else {
-        return format!("{}: {}", column.title, chart.says.whole(column.total));
-    };
-    let mut lines = vec![format!(
-        "{}: {}",
-        column.title,
-        chart.says.whole(column.total)
-    )];
-    lines.extend(column.note.clone());
-    if chart.series.len() > 1 {
-        let told = parts.iter().filter(|(_, value)| *value > 0.);
-        lines.extend(told.map(|(at, value)| {
-            format!(
-                "{} {}",
-                chart.series[*at].name,
-                chart.says.whole(Some(*value))
-            )
-        }));
-    }
-    lines.join("\n")
 }
 
 impl Render for CostPage {
@@ -472,7 +377,7 @@ impl Render for CostPage {
         draws("costs");
         let (wide, measures) = wide_in("usage/costs", window, cx);
         let view = self.view(room_in(column_in(wide)), cx);
-        let of = view.as_ref().map(|view| Rc::as_ptr(view).addr());
+        let of = (view.as_ref().map(|view| Rc::as_ptr(view).addr()), self.at);
         el("div").key("costs").put(measures).child(slides(
             "costs/all",
             "costs/part",

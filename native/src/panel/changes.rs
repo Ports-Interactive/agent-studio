@@ -65,7 +65,7 @@ fn newest_first(of: &Of, files: &[Changed], cx: &App) -> Vec<Changed> {
         }
     }
     let mut files = files.to_vec();
-    files.sort_by_key(|file| {
+    files.sort_by_cached_key(|file| {
         place
             .get(&path_key(&file.path))
             .copied()

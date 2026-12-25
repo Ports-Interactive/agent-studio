@@ -17,7 +17,7 @@ use crate::{
     },
     ui::account_color,
 };
-use gpui_kit::{App, Context, IntoElement, Render, SharedString, Task, Window};
+use gpui_kit::{App, ClipboardItem, Context, IntoElement, Render, SharedString, Task, Window};
 use serde::de::IgnoredAny;
 use serde_json::json;
 use std::time::Duration;
@@ -163,6 +163,11 @@ impl Matrix {
         if let Some(power) = Self::power(&standing, view) {
             entries.push(power);
         }
+        let clis = Self::clis(&standing, view);
+        if !clis.is_empty() {
+            entries.push(el("hr").into());
+            entries.extend(clis);
+        }
         if view.environments.is_empty() {
             let (page, id) = (page.clone(), view.id.clone());
             entries.push(el("hr").into());
@@ -179,6 +184,30 @@ impl Matrix {
         entries
     }
 
+    /// Where the CLI of each agent is on this computer or in its distribution, which a press copies.
+    fn clis(standing: &Standing, view: &ComputerView) -> Vec<Child> {
+        let here = view
+            .environments
+            .iter()
+            .filter(|place| standing.is_here(&place.id));
+        let known = here.filter_map(|place| standing.clis.inventory(&place.id));
+        let paths = known.flat_map(|known| {
+            AGENTS.into_iter().filter_map(|agent| {
+                let path = known.entry(agent)?.path.clone()?;
+                let entry = item(agent.name())
+                    .icon("terminal")
+                    .note(path.clone())
+                    .title(path.clone());
+                let entry = entry.press(move |_, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(path.to_string()));
+                    kit::tell("Copied.", cx);
+                });
+                Some(entry.into())
+            })
+        });
+        paths.collect()
+    }
+
     /// What starts a WSL distribution or ends it, where Windows says which it does.
     fn power(standing: &Standing, view: &ComputerView) -> Option<Child> {
         let place = view.environments.first().filter(|_| view.wsl)?;
@@ -187,7 +216,10 @@ impl Matrix {
             "WSL stopped" => false,
             _ => return None,
         };
-        let name = place.distribution.clone().unwrap_or_else(|| view.name.clone());
+        let name = place
+            .distribution
+            .clone()
+            .unwrap_or_else(|| view.name.clone());
         let does = if runs { "Stop" } else { "Start" };
         let id = place.id.clone();
         let entry = item(format!("{does} {name}")).icon("power");
@@ -199,7 +231,12 @@ impl Matrix {
     }
 
     /// Asks before all that runs in the distribution `name` ends.
-    fn stop_distribution(id: &SharedString, name: &SharedString, window: &mut Window, cx: &mut App) {
+    fn stop_distribution(
+        id: &SharedString,
+        name: &SharedString,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let rows = cx.model().workspace.read(cx).rows();
         let there = rows.filter(|row| {
             let on = row.location.as_ref().map(|location| location.execution());
@@ -212,17 +249,22 @@ impl Matrix {
             count => format!("{count} replies stop with it."),
         };
         let (id, stops) = (id.clone(), name.clone());
-        kit::sure(format!("Stop {name}?"), "Stop").danger().text(text).ask(
-            move |_, cx| {
-                let replies = cx.model().replies.clone();
-                for chat in &there {
-                    replies.update(cx, |replies, cx| replies.stop(chat, cx)).detach();
-                }
-                Self::set_running(&id, &stops, false, cx);
-            },
-            window,
-            cx,
-        );
+        kit::sure(format!("Stop {name}?"), "Stop")
+            .danger()
+            .text(text)
+            .ask(
+                move |_, cx| {
+                    let replies = cx.model().replies.clone();
+                    for chat in &there {
+                        replies
+                            .update(cx, |replies, cx| replies.stop(chat, cx))
+                            .detach();
+                    }
+                    Self::set_running(&id, &stops, false, cx);
+                },
+                window,
+                cx,
+            );
     }
 
     /// Has Windows start the distribution `name`, or end it.

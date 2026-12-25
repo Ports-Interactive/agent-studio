@@ -34,8 +34,9 @@ use crate::{
     kit::{self, Child, el, icon, item},
     model::{HasModel, Place, Scratch},
 };
-use agent_studio_core::workflows::model::DriverChoice;
+use agent_studio_core::workflows::model::{CommandKind, DriverChoice};
 use gpui_kit::{AnyElement, AnyView, App, Entity, IntoElement, SharedString, Window};
+use page::dialogs;
 use std::collections::HashMap;
 
 /// A workflow or a run of one, as the sidebar lists it.
@@ -140,6 +141,26 @@ pub fn started_by(chat: &str, cx: &App) -> Vec<Listed> {
     runs
 }
 
+/// Has a run that is held go on.
+pub fn resume(run: &SharedString, cx: &mut App) {
+    let flows = cx.model().flows.clone();
+    let done = flows.update(cx, |flows, cx| {
+        flows.command(run, CommandKind::Resume, None, None, cx)
+    });
+    cx.spawn(async move |cx| {
+        if let Err(error) = done.await {
+            cx.update(|cx| going::tell(error, cx));
+        }
+    })
+    .detach();
+}
+
+/// Asks before the run `run`, called `title`, and the replies it runs are stopped.
+pub fn ask_to_stop(run: &SharedString, title: &SharedString, window: &mut Window, cx: &mut App) {
+    let (run, title) = (run.clone(), title.clone());
+    dialogs::ask(run, title, dialogs::Doomed::Stops, None, window, cx);
+}
+
 /// The workflow or run the chat `chat` is shown in, whose list the sidebar then shows
 /// (`chatWorkflow`): the one whose assistant or orchestrator it is or, for a chat a run started, the
 /// run's saved workflow, else the run.
@@ -233,13 +254,13 @@ pub fn convertible(chat: &str, cx: &App) -> Option<Convertible> {
 /// Asks what the workflow the chat that shows is to be made one of is called, and which kind it is.
 pub fn make_of_shown(window: &mut Window, cx: &mut App) {
     if let Some(chat) = cx.model().nav.read(cx).chat().cloned() {
-        page::dialogs::make(Some(chat), window, cx);
+        dialogs::make(Some(chat), window, cx);
     }
 }
 
 /// Asks what a new workflow is to do, and has a chat make it.
 pub fn new(window: &mut Window, cx: &mut App) {
-    page::dialogs::make(None, window, cx);
+    dialogs::make(None, window, cx);
 }
 
 /// Which computer drives the new dynamic workflow being written, where the composer's other tools begin

@@ -143,7 +143,7 @@ fn the_keyboard_goes_through_the_window_as_it_reads(cx: &mut TestAppContext) {
         "Button Now",
         "Button Search or run Ctrl K",
         "Button New chat (Ctrl N)",
-        "Button Now, 0 needs you, 0 working, 0 waiting, 0 finished",
+        "Button Now, 0 need you, 0 working, 0 waiting, 0 finished",
         "Tab Chats",
         "Button atlas",
         "Button New chat in atlas",

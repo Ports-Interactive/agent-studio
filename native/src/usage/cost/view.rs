@@ -62,23 +62,22 @@ pub struct Column {
     pub note: Option<String>,
 }
 
-/// Columns side by side from one baseline (CostColumns.svelte).
+/// Columns side by side from one baseline (CostColumns.svelte, charts.rs).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chart {
     pub label: String,
     pub columns: Vec<Column>,
     pub series: Vec<Series>,
     pub says: Says,
+    /// How high the highest is, or all of them where amounts go both ways.
     pub height: f32,
-    /// Whether the columns carry their amounts where they fit.
-    pub labelled: bool,
     /// The first column keeps its name when there is no room for all, in place of the last.
     pub from_start: bool,
     /// What the baseline is called where amounts go both ways from it.
     pub middle: Option<&'static str>,
 }
 
-/// The hours of the week (CostHeatmap.svelte).
+/// The hours of the week (CostHeatmap.svelte, charts.rs).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Heat {
     pub label: String,
@@ -366,8 +365,7 @@ impl Making<'_> {
             columns,
             series: parted.map_or_else(one, |(_, series)| series),
             says: Says::Amount(self.measure),
-            height: 190.,
-            labelled: true,
+            height: 150.,
             from_start: unit == Unit::Hour,
             middle: None,
         }
@@ -448,8 +446,7 @@ impl Making<'_> {
                 color: Tint::ONE,
             }],
             says,
-            height: 110.,
-            labelled: false,
+            height: 90.,
             from_start: true,
             middle: is_normal.then_some("Normal"),
         };

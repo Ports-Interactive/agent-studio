@@ -3,14 +3,10 @@
 //! one that runs, else one a usage limit holds back.
 use crate::{
     format::Millis,
-    model::{
-        Message, Row, Status, limits,
-        settings::Comparison,
-        started::{self, Starters},
-    },
+    model::{Message, Row, Status, limits, settings::Comparison},
 };
 use gpui_kit::SharedString;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Which comparison each chat is a run of.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -75,19 +71,6 @@ impl Compared {
             .unwrap_or(chat)
     }
 
-    /// The rows of the chats `monitored` names. One whose reply failed needs its reader whatever
-    /// still runs (`monitoredRows`).
-    pub fn monitored_rows<'a>(
-        &self,
-        monitored: &HashSet<SharedString>,
-        find: impl Fn(&str) -> Option<&'a Row>,
-    ) -> HashSet<SharedString> {
-        let kept = monitored
-            .iter()
-            .filter(|chat| find(chat).is_some_and(|chat| !failed_last(chat)));
-        kept.map(|chat| self.row(chat)).collect()
-    }
-
     /// Whether the end of a run is told by its comparison's last one to end (`quietRun`): another
     /// still runs, has not started, or goes on by its Monitor.
     pub fn quiet<'a>(
@@ -116,65 +99,6 @@ impl Compared {
 pub fn failed_last(chat: &Row) -> bool {
     chat.latest_reply()
         .is_some_and(|reply| reply.status == Status::Error)
-}
-
-/// The replies that count a chat as at work: not a compaction run while it was idle, which leaves
-/// it waiting for its user.
-fn at_work(chat: &Row) -> impl Iterator<Item = &Message> {
-    chat.tail()
-        .filter(|message| message.is_reply() && message.is_running() && !message.idle_compact)
-}
-
-/// Whether a chat waits for its user to answer something of its running reply.
-pub fn asks_reader(chat: &Row) -> bool {
-    at_work(chat).any(Message::awaits_answer)
-}
-
-/// How many chats wait for their user (`listedPendingCount`): each row once. The chats its agent
-/// started never count, but for one that asks its user something, for which the row counts.
-/// `hidden` names the chats workflows started, and `monitored` those a Monitor, or a chat they
-/// started, keeps at work.
-pub fn pending<'a>(
-    chats: impl Iterator<Item = &'a Row> + Clone,
-    find: impl Fn(&str) -> Option<&'a Row> + Copy,
-    compared: &Compared,
-    hidden: &HashSet<SharedString>,
-    monitored: &HashSet<SharedString>,
-    now: Millis,
-) -> usize {
-    let monitored = compared.monitored_rows(monitored, find);
-    let heads = chats.clone().map(|chat| &**chat.head());
-    let starters = Starters::new(heads.clone());
-    let left = starters.with_theirs(hidden.clone());
-    let listed = |id: &str| !left.contains(id) && !compared.is_later_run(id) && find(id).is_some();
-    let under = started::under(
-        heads.filter(|head| listed(&head.id)),
-        &starters,
-        listed,
-        |_| false,
-        |id| compared.row(id),
-    );
-    let waits = |chat: &'a Row| {
-        if chat.archived {
-            return false;
-        }
-        let voice = compared.voice(chat, find, now);
-        let mut replies = at_work(voice);
-        if replies.any(|reply| !reply.awaits_answer()) {
-            return false;
-        }
-        let held = monitored.contains(&chat.id) || limits::at_limit(voice, now);
-        !held || asks_reader(voice)
-    };
-    let asks_below =
-        |id: &SharedString| find(id).is_some_and(|started| waits(started) && asks_reader(started));
-    chats
-        .filter(|chat| listed(&chat.id) && !under.hosts.contains_key(&chat.id))
-        .filter(|chat| {
-            let below = under.rows.get(&chat.id);
-            waits(chat) || below.is_some_and(|below| below.iter().any(asks_below))
-        })
-        .count()
 }
 
 #[cfg(test)]
@@ -273,71 +197,5 @@ mod tests {
             done("c"),
         ];
         assert!(!quiet(&failed, "c", "a"));
-    }
-
-    fn count(chats: &[Row], hidden: &[&str], monitored: &[&str]) -> usize {
-        let set = |ids: &[&str]| -> HashSet<SharedString> {
-            ids.iter().map(|id| (*id).to_owned().into()).collect()
-        };
-        let find = |id: &str| chats.iter().find(|chat| chat.id == id);
-        let compared = Compared::default();
-        pending(
-            chats.iter(),
-            find,
-            &compared,
-            &set(hidden),
-            &set(monitored),
-            0,
-        )
-    }
-
-    #[test]
-    fn a_chat_that_waits_for_its_user_counts() {
-        let done = |id: &str| chat(id, json!([user(), reply("complete")]));
-        assert_eq!(count(&[done("a"), done("b")], &[], &[]), 2);
-        assert_eq!(count(&[done("a"), done("b")], &["b"], &[]), 1);
-        assert_eq!(count(&[done("a"), done("b")], &[], &["b"]), 1);
-        let away = with("c", json!([reply("complete")]), json!({ "archived": true }));
-        assert_eq!(count(&[away], &[], &[]), 0);
-        assert_eq!(count(&[chat("a", json!([reply("running")]))], &[], &[]), 0);
-        assert_eq!(count(&[chat("a", json!([asking()]))], &[], &["a"]), 1);
-        assert_eq!(count(&[chat("a", json!([limited()]))], &[], &[]), 0);
-        // A compaction run while it was idle leaves it waiting.
-        let mut idle = reply("running");
-        idle["idleCompact"] = true.into();
-        let idle = chat("a", json!([reply("complete"), idle]));
-        assert_eq!(count(&[idle], &[], &[]), 1);
-        // One that failed needs its reader whatever its Monitors do.
-        let failed = chat("a", json!([reply("error")]));
-        assert_eq!(count(&[failed], &[], &["a"]), 1);
-    }
-
-    #[test]
-    fn the_chats_an_agent_started_count_only_while_they_ask() {
-        let asked = json!({ "id": "asked", "role": "user",
-            "senders": [{ "chatId": "a", "name": "A" }] });
-        let by = json!({ "startedBy": { "chatId": "a" } });
-        let started = |id: &str, end: Value| with(id, json!([asked, end]), by.clone());
-        let done = chat("a", json!([user(), reply("complete")]));
-        let busy = chat("a", json!([user(), reply("running")]));
-        let work = started("b", reply("complete"));
-        assert_eq!(count(&[done.clone(), work.clone()], &[], &[]), 1);
-        // At work, the chat waits for nobody, and neither does one that did its work.
-        assert_eq!(count(&[busy.clone(), work.clone()], &[], &[]), 0);
-        let asks = started("c", asking());
-        assert_eq!(
-            count(&[busy.clone(), work.clone(), asks.clone()], &[], &[]),
-            1
-        );
-        assert_eq!(count(&[done.clone(), work.clone(), asks], &[], &[]), 1);
-        // One that answered its user does not count, nor one whose starter failed.
-        let messages = json!([asked, reply("complete"), user(), reply("complete")]);
-        let answered = with("d", messages, by.clone());
-        assert_eq!(count(&[busy, answered.clone()], &[], &[]), 0);
-        let failed = chat("a", json!([user(), reply("error")]));
-        assert_eq!(count(&[failed, work, answered], &[], &[]), 1);
-        // What a workflow's agents started is the workflow's.
-        let work = started("b", reply("complete"));
-        assert_eq!(count(&[done, work], &["a"], &[]), 0);
     }
 }

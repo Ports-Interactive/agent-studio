@@ -458,8 +458,8 @@ pub struct Chat {
     pub question_drafts: HashMap<SharedString, Vec<QuestionDraft>>,
     /// Messages it shows that the app has yet to add to it.
     unsent: Vec<SharedString>,
-    /// How many of its messages' changes were words a reply wrote alone, and how often one reported
-    /// anything else.
+    /// How many of its messages' changes were words a reply wrote or calls it made, and how often one
+    /// reported anything else.
     words: u64,
     told: u64,
     /// What its replies used, by the mark of what that was read from.
@@ -611,10 +611,11 @@ impl Chat {
                 most = Applied::Changed;
                 self.told += 1;
             }
-            let writes = matches!(event, Event::Text(_) | Event::Reasoning(_));
+            // The entries of its work go by the calls that each tells of (`Item::stamp`).
+            let own = matches!(event, Event::Text(_) | Event::Reasoning(_) | Event::Tool(_));
             let before = message.changes;
             let applied = events::apply(message, places, event);
-            if writes {
+            if own {
                 self.words += message.changes - before;
             } else if applied != Applied::Nothing {
                 self.told += 1;
@@ -628,7 +629,8 @@ impl Chat {
         Some(most)
     }
 
-    /// A number that changes with anything of it but the words its reply writes, many times a second.
+    /// A number that changes with anything of it but the words its reply writes and the calls it makes, many
+    /// times a second.
     pub fn but_words(&self) -> u64 {
         let changes = self.messages.iter().map(|message| message.changes);
         let changes = changes.fold(0, u64::wrapping_add).wrapping_sub(self.words);

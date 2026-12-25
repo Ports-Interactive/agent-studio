@@ -180,10 +180,7 @@ impl Now {
             let shows = |what: &Standing| matches!(what, Standing::Needs | Standing::Works);
             lit.iter().any(|(what, own, _)| shows(what) && own == id)
         });
-        let asks: Vec<workflows::Listed> = workflows::running(cx)
-            .into_iter()
-            .filter(|run| run.asks)
-            .collect();
+        let runs = sidebar::runs(cx);
         let mut columns: Vec<El> = Vec::new();
         for what in COLUMNS {
             let (class, name) = column_of(what);
@@ -191,9 +188,8 @@ impl Now {
             for (_, id, light) in lit.iter().filter(|own| own.0 == what) {
                 tiles.extend(self.tile(id, light, window, cx));
             }
-            if what == Standing::Needs {
-                tiles.extend(asks.iter().map(|run| Self::flow(run, cx)));
-            }
+            let runs = runs.iter().filter(|own| own.0 == what);
+            tiles.extend(runs.map(|(_, run)| Self::flow(run, cx)));
             let light = crate::kit::el_of(&format!("i.light.{class}")).own("--left", "60%");
             let light = if what == Standing::Needs {
                 light.child("?")
@@ -282,7 +278,10 @@ impl Render for Now {
         draws("now");
         let own = cx.own().now.clone();
         let shutdown = sidebar::shutdown(cx);
-        let does = vec![el("span.gap"), Self::power(cx)];
+        let server = cx.model().workspace.read(cx).installation();
+        let server = server.and_then(|here| here.server) == Some(true);
+        let power = (!server).then(|| Self::power(cx));
+        let does = [el("span.gap")].into_iter().chain(power).collect();
         let head = frame::page_head("Now", Some("inbox"), does, window, cx);
         let (wide, measures) = usage::wide_in("now", window, cx);
         let shown = shutdown.read(cx).is_on();

@@ -70,6 +70,7 @@ pub(crate) fn role_of(role: &str) -> Role {
         "complementary" => Role::Complementary,
         "dialog" => Role::Dialog,
         "form" => Role::Form,
+        "grid" => Role::Grid,
         "group" => Role::Group,
         "heading" => Role::Heading,
         "img" => Role::Image,

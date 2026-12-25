@@ -2,7 +2,7 @@
 use crate::{
     format, frame,
     model::{HasModel, Model, Place},
-    testing::{click, reads, settle, silent, stage_page},
+    testing::{click, keys, place, reads, settle, silent, stage_page},
     usage,
 };
 use gpui_kit::{TestAppContext, VisualTestContext};
@@ -71,14 +71,18 @@ fn lines(cx: &mut VisualTestContext) -> Vec<String> {
     lines.collect()
 }
 
-#[gpui_kit::test]
-fn what_is_chosen_is_what_everything_tells(cx: &mut TestAppContext) {
+fn open(cx: &mut TestAppContext) -> &mut VisualTestContext {
     cx.update(|cx| {
         format::set_locale("en-US");
         Model::stage(workspace(), now(), cx);
         frame::go_usage("costs", cx);
     });
-    let cx = stage_page(cx, usage::page);
+    stage_page(cx, usage::page)
+}
+
+#[gpui_kit::test]
+fn what_is_chosen_is_what_everything_tells(cx: &mut TestAppContext) {
+    let cx = open(cx);
     let has = |cx: &mut VisualTestContext, line: &str| {
         let lines = lines(cx);
         assert!(
@@ -124,4 +128,65 @@ fn what_is_chosen_is_what_everything_tells(cx: &mut TestAppContext) {
         "{:?}",
         lines(cx)
     );
+}
+
+/// What is read aloud of the chart that is called `name`.
+fn chart(name: &str, cx: &mut VisualTestContext) -> String {
+    let lines = reads(cx);
+    let own = lines.iter().find(|line| line.contains(name));
+    own.unwrap_or_else(|| panic!("no {name} in {lines:#?}"))
+        .clone()
+}
+
+#[gpui_kit::test]
+fn the_arrow_keys_read_the_charts(cx: &mut TestAppContext) {
+    let cx = open(cx);
+    let (time, day, week) = (
+        "Estimated cost by day",
+        "Estimated cost by hour of the day",
+        "Estimated cost by day of the week and hour",
+    );
+    assert!(chart(time, cx).starts_with("Slider"));
+    // The last of them, today, then the one before it, where Main spent.
+    click("costs/over-time", cx);
+    keys("end", cx);
+    assert!(chart(time, cx).ends_with("$0"), "{}", chart(time, cx));
+    keys("left", cx);
+    let said = chart(time, cx);
+    assert!(said.contains("$60.00"), "{said}");
+    // It says so beside the column too, until it is left.
+    let beside = place("costs/said", cx).expect("what the column says");
+    assert!(beside.right() <= place("costs/over-time", cx).unwrap().right());
+    keys("escape", cx);
+    assert!(place("costs/said", cx).is_none());
+
+    // Both replies worked for two hours from the same time of day.
+    click("costs/by-hour", cx);
+    keys("home", cx);
+    let hours: Vec<String> = (0..24)
+        .map(|_| {
+            let said = chart(day, cx);
+            keys("right", cx);
+            said
+        })
+        .collect();
+    let spent = hours.iter().filter(|said| said.contains("$40.00")).count();
+    assert_eq!(spent, 2, "{hours:#?}");
+    let made_of = hours
+        .iter()
+        .any(|said| said.contains("Main $30.00") && said.contains("Other $10.00"));
+    assert!(made_of, "{hours:#?}");
+
+    // The hours of the week, from the first of Monday.
+    click("costs/by-week", cx);
+    keys("escape", cx);
+    keys("right", cx);
+    let first = chart(week, cx);
+    keys("right", cx);
+    let second = chart(week, cx);
+    keys("down", cx);
+    let below = chart(week, cx);
+    assert!(first.contains("Monday") && second.contains("Monday") && first != second);
+    assert!(below.contains("Tuesday"), "{below}");
+    assert_eq!(silent(cx), Vec::<String>::new());
 }

@@ -391,6 +391,58 @@ fn the_computer_is_turned_off_once_all_finish_where_that_is_asked(cx: &mut TestA
     assert!(on(cx));
     click("shut-down", cx);
     assert!(!on(cx));
+    // The field that finds everything does the same.
+    for turned in [true, false] {
+        crate::testing::keys("ctrl-k", cx);
+        cx.simulate_input("shut down");
+        settle(cx);
+        crate::testing::keys("enter", cx);
+        assert_eq!(on(cx), turned);
+    }
+}
+
+#[gpui_kit::test]
+fn a_run_stands_among_what_works_until_it_is_stopped(cx: &mut TestAppContext) {
+    let chats = vec![chat("rests", "An old one", "09:00", json!({}))];
+    let (staged, cx) = open(chats, json!({}), cx);
+    let run = |id: &str, status: &str, more: Value| {
+        let mut run = json!({ "id": id, "kind": "run", "revision": 1, "updatedAt": NOW,
+            "title": format!("Run {id}"), "mode": "dynamic", "status": status,
+            "createdAt": "2026-12-22T14:30:00.000Z" });
+        with(&mut run, more);
+        run
+    };
+    let docs = json!({ "revision": 1, "now": 0, "removed": [], "leases": {}, "store": "local",
+        "docs": [
+            run("asks", "running", json!({ "questions": 1, "detail": "Which one?" })),
+            run("works", "running", json!({ "detail": "Checks the letters" })),
+            run("held", "paused", json!({})),
+            run("over", "completed", json!({})),
+        ] });
+    staged.answers("workflow_store", move |_| Ok(docs.clone()));
+    cx.update(|_, cx| {
+        let told = json!({ "mode": "local", "revision": 1 });
+        cx.model()
+            .client
+            .clone()
+            .tell("studio-workflows", &told, cx);
+    });
+    settle(cx);
+    assert_eq!(column("needs", cx), ["asks"]);
+    assert_eq!(column("work", cx), ["works"]);
+    assert_eq!(column("wait", cx), ["held"]);
+    assert_eq!(column("done", cx), [""; 0], "what came of it is told below");
+    is_read("Checks the letters", cx);
+    is_read("Paused", cx);
+    assert!(place("now/resume/held", cx).is_some() && place("now/stop/held", cx).is_some());
+    assert_eq!(silent(cx), Vec::<String>::new());
+    assert_eq!(dead(cx), Vec::<String>::new());
+    // It is asked about before it is stopped, with the replies it runs.
+    click("now/stop/works", cx);
+    is_read("Stop this run?", cx);
+    click("ends/no", cx);
+    click("now/open/works", cx);
+    assert_eq!(shown(cx), Place::Workflow("works".into()));
 }
 
 /// The two at the top lead to where they are told in full, and go where Customize takes them away.

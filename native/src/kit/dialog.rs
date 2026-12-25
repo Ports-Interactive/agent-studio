@@ -18,7 +18,7 @@ type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Goes on to the next place for the keyboard within `focus`, or to the one before, and around at its
 /// end.
-pub(super) fn go_around(focus: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
+pub fn go_around(focus: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
     let mut seen: Vec<FocusHandle> = Vec::new();
     loop {
         match back {
@@ -32,6 +32,30 @@ pub(super) fn go_around(focus: &FocusHandle, back: bool, window: &mut Window, cx
             return;
         }
         seen.push(now);
+    }
+}
+
+/// Keeps Tab within `own`, whose place for the keyboard `focus` is: the window goes by the order of all
+/// that is drawn before a key is heard by what has the keyboard.
+pub fn holds_tab(own: El, focus: &FocusHandle, cx: &App) -> El {
+    let ways = [("root::Tab", false), ("root::TabPrev", true)].into_iter();
+    ways.fold(own, |own, (name, back)| match cx.build_action(name, None) {
+        Ok(action) => {
+            let focus = focus.clone();
+            own.on_boxed_action(&*action, move |_, window, cx| {
+                go_around(&focus, back, window, cx);
+            })
+        }
+        Err(_) => own,
+    })
+}
+
+/// Goes on to the next place for the keyboard, or `back` to the one before, as Tab does, for what takes
+/// that key itself.
+pub fn goes_on(back: bool, window: &mut Window, cx: &mut App) {
+    let name = if back { "root::TabPrev" } else { "root::Tab" };
+    if let Ok(tab) = cx.build_action(name, None) {
+        window.dispatch_action(tab, cx);
     }
 }
 
@@ -138,17 +162,14 @@ impl Dialog {
         web::look_behind(window, cx);
         let shut = self.close.clone().filter(|_| !self.busy);
         let lies = Rc::new(Cell::new(Bounds::<Pixels>::default()));
-        let (own, around) = (lies.clone(), focus.clone());
+        let own = lies.clone();
         let escapes = shut.clone();
         let keys = move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-            match event.keystroke.key.as_str() {
-                "escape" => {
-                    if let Some(shut) = &escapes {
-                        shut(window, cx);
-                    }
-                }
-                "tab" => go_around(&around, event.keystroke.modifiers.shift, window, cx),
-                _ => return,
+            if event.keystroke.key != "escape" {
+                return;
+            }
+            if let Some(shut) = &escapes {
+                shut(window, cx);
             }
             cx.stop_propagation();
         };
@@ -161,7 +182,10 @@ impl Dialog {
             })
         };
         let header = el("header")
-            .children(self.back.map(|back| leads("arrow-left", "Back", Some(back))))
+            .children(self.back.map(|back| {
+                let named = format!("{}/back", ui::name_of(&self.id));
+                leads("arrow-left", "Back", Some(back)).key(SharedString::from(named))
+            }))
             .child(el("h2").child(self.title.clone()))
             .children(self.head)
             .children((!self.quiet).then(|| {
@@ -191,6 +215,7 @@ impl Dialog {
             .child(header)
             .child(body)
             .children(foot);
+        let panel = holds_tab(panel, &focus, cx);
         // A press beside it closes it, one that only ends there does not.
         let beside = shut.filter(|_| !self.quiet).map(|shut| {
             canvas(

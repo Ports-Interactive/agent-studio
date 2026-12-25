@@ -27,10 +27,10 @@ pub use agent_studio_markup::{
     Child, Computed, El, Hooks, Ink, Name, Placed, Press, around, el, el_of, notes, standing,
     stands_as, svg,
 };
-pub use dialog::{Dialog, Sure, cancel, dialog, go, open_dialog, shut_dialog, sure};
+pub use dialog::{Dialog, Sure, cancel, dialog, go, goes_on, holds_tab, open_dialog, shut_dialog, sure};
 pub use drawings::{folder_icon, has_icon, icon, print};
 pub use field::{area, field, typed, typed_area};
-pub use grip::{Grip, grip};
+pub use grip::{Grip, grip, grip_held};
 pub use kept::{kept, kept_but_for, sliding};
 pub use marks::{
     Tone, css, danger, dot, figure, ib, ib_of, meter, nums, opt, press_row, soft, switch, tabs,

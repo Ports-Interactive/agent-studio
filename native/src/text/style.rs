@@ -88,6 +88,14 @@ impl Sheet {
         })
     }
 
+    /// That of words the side panel shows, whose lines are as high as the window's.
+    pub fn of_panel(look: &Tokens) -> Rc<Self> {
+        Rc::new(Self {
+            leading: 1.5,
+            ..(*Self::of_card(look)).clone()
+        })
+    }
+
     /// A length the sheet has in pixels.
     pub fn px(&self, pixels: f32) -> Unit {
         Unit::new(pixels * self.scale)

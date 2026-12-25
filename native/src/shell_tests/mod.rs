@@ -9,6 +9,7 @@ mod swaps;
 use crate::{
     format, frame,
     identity::VERSION,
+    look,
     model::{Model, Place, staged::Staged},
     settings::Played,
     shell::Shell,
@@ -20,7 +21,7 @@ use gpui_kit::{
     App, AppContext as _, IntoElement as _, TestAppContext, VisualTestContext, Window, px, size,
 };
 use serde_json::{Value, json};
-use std::rc::Rc;
+use std::{collections::BTreeMap, rc::Rc};
 
 /// No page comes in a window nobody sees.
 struct NoPages;
@@ -127,6 +128,7 @@ pub fn open(
 ) -> (Staged, &mut VisualTestContext) {
     format::set_locale("en-US");
     let staged = cx.update(|cx| {
+        look::init(&BTreeMap::new(), None, cx);
         web::init_with(Rc::new(NoPages), cx);
         Played::stand_in(&workspace["answers"], cx);
         let now = format::parse("2026-12-22T15:00:00.000Z").unwrap();

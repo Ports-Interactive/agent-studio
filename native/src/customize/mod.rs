@@ -6,6 +6,7 @@
 //! The frame says whether it is open and on what (`Frame::edit`, `frame::customize`), the shell gives it its
 //! place and lays `Over` over the window. A part of the window that can be picked is told by `part`, and a
 //! bar whose buttons can be arranged is drawn by `bar`.
+mod alerting;
 mod bars;
 mod choices;
 mod colors;
@@ -36,6 +37,12 @@ use crate::{
 };
 use gpui_kit::App;
 
+/// What is chosen goes to the app from now on where that keeps it.
+pub fn begin(cx: &mut App) {
+    alerting::follow(cx);
+    alerting::read(cx);
+}
+
 /// The frame opened Customize, closed it or turned to something else in it: what the window draws of that
 /// is drawn anew.
 pub fn follow(cx: &mut App) {
@@ -44,8 +51,12 @@ pub fn follow(cx: &mut App) {
     let arranges = edit.filter(|_| !frame.picking).and_then(|edit| Bar::of_part(&edit.part));
     let edits = frame.edit.is_some();
     let picking = frame.picking;
+    let opens = edits && !parts::edits();
     if parts::turn(edits, arranges) {
         cx.refresh_windows();
+    }
+    if opens {
+        alerting::read(cx);
     }
     if !picking {
         over::point_out(None, cx);

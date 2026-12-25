@@ -355,6 +355,11 @@ impl Nav {
         cx.notify();
     }
 
+    /// It shows what it began with: nobody went anywhere yet.
+    pub fn is_new(&self) -> bool {
+        self.went == 0
+    }
+
     /// The place that is made to be shown waits for something before it does, for a moment at most:
     /// what was there stands until all of these `arrived`.
     pub fn awaits_first(&mut self) -> Awaited {

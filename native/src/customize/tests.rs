@@ -1,8 +1,9 @@
 //! Customize as its reader uses it, over the whole window.
 use super::*;
 use crate::{
+    frame,
     look::{self, arranged::Limits},
-    model::Place,
+    model::{Place, staged::Staged},
     shell_tests::{chat, chats_of, open},
     testing::{click, focused, keys, place, reads, settle},
 };
@@ -10,12 +11,26 @@ use gpui_kit::{Modifiers, MouseButton, Point, TestAppContext, VisualTestContext,
 use serde_json::{Value, json};
 use std::rc::Rc;
 
-fn window(cx: &mut TestAppContext) -> &mut VisualTestContext {
+fn staged(cx: &mut TestAppContext) -> (Staged, &mut VisualTestContext) {
     let chats = vec![chat("first", "10:00", json!({})), chat("second", "14:00", json!({}))];
-    let (_, cx) = open(chats_of(chats, json!({})), Place::Chat("second".into()), cx);
+    let (staged, cx) = open(chats_of(chats, json!({})), Place::Chat("second".into()), cx);
     cx.simulate_resize(size(px(1500.), px(1000.)));
     settle(cx);
-    cx
+    (staged, cx)
+}
+
+fn window(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    staged(cx).1
+}
+
+fn at(cx: &mut VisualTestContext) -> Place {
+    cx.update(|_, cx| cx.model().nav.read(cx).place().clone())
+}
+
+fn does(path: &str, to: impl Into<Value>, cx: &mut VisualTestContext) {
+    let to = to.into();
+    cx.update(|_, cx| look::set(path, to, cx));
+    settle(cx);
 }
 
 fn customize(part: &'static str, cx: &mut VisualTestContext) {
@@ -62,6 +77,9 @@ fn a_part_is_chosen_on_the_drawing_and_framed_in_the_window(cx: &mut TestAppCont
     click("map/composer", cx);
     assert_eq!(cx.update(|_, cx| cx.model().nav.read(cx).chat().cloned()), Some("second".into()));
     // The pointer on the drawing frames the part in the window, and what is there goes on working.
+    let title = place("studio", cx).unwrap().origin + point(px(4.), px(4.));
+    cx.simulate_mouse_move(title, None, Modifiers::default());
+    settle(cx);
     let map = place("map/composer", cx).unwrap().center();
     cx.simulate_mouse_move(map, None, Modifiers::default());
     settle(cx);
@@ -239,6 +257,7 @@ fn a_changed_color_becomes_a_theme_of_ones_own(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(card, None, Modifiers::default());
     settle(cx);
     click(&format!("theme/{id}/delete"), cx);
+    assert_eq!(cx.update(|_, cx| look::themes(cx).len()), 1);
     assert_eq!(own(cx).dark.theme, "graphite");
     click("toast-way", cx);
     assert_eq!(own(cx).dark.theme, id);
@@ -308,4 +327,93 @@ fn a_look_is_worn_kept_and_forgotten(cx: &mut TestAppContext) {
     assert!(cx.update(|_, cx| look::mine(cx)).is_empty());
     click("toast-way", cx);
     assert_eq!(cx.update(|_, cx| look::mine(cx)).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_chat_put_away_gives_way_to_what_was_chosen_for_that(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    let away = |id: &str, cx: &mut VisualTestContext| {
+        let id = id.to_owned().into();
+        assert!(cx.update(|_, cx| sidebar::archive(&id, cx)));
+        settle(cx);
+    };
+    does("do.away", "now", cx);
+    away("second", cx);
+    assert_eq!(at(cx), Place::Now);
+    cx.update(|_, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.go(Place::Chat("first".into()), cx));
+    });
+    settle(cx);
+    does("do.away", "new", cx);
+    away("first", cx);
+    assert_eq!(at(cx), Place::NewChat);
+}
+
+#[gpui_kit::test]
+fn a_chat_goes_without_a_question_where_none_is_wanted(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    let delete = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| sidebar::ask_to_delete(&"first".into(), cx));
+        settle(cx);
+        let there = cx.update(|_, cx| cx.model().workspace.read(cx).row("first").is_some());
+        (there, cx.update(|_, cx| cx.model().nav.read(cx).over().count()))
+    };
+    assert_eq!(delete(cx), (true, 1), "it asks");
+    keys("escape", cx);
+    does("do.ask", false, cx);
+    assert_eq!(delete(cx), (false, 0));
+}
+
+#[gpui_kit::test]
+fn the_app_keeps_whether_it_tells_of_chats(cx: &mut TestAppContext) {
+    let (staged, cx) = staged(cx);
+    let quiet = || json!({ "enabled": false, "sound": true });
+    staged.answers("desktop_notification_settings", move |_| Ok(quiet()));
+    staged.answers("set_desktop_notifications", |asked| Ok(asked.clone()));
+    cx.update(|_, cx| begin(cx));
+    settle(cx);
+    assert_eq!((own(cx).acts.alerts, own(cx).acts.chime), (false, true));
+    assert!(!cx.update(|_, cx| look::steps(cx).0), "that was no choice of its reader's");
+    does("do.alerts", true, cx);
+    let sets = || staged.asked("set_desktop_notifications");
+    assert_eq!(sets(), [json!({ "enabled": true, "sound": true })]);
+    does("chat.width", "wide", cx);
+    assert_eq!(sets().len(), 1, "it is told of nothing else");
+    // What the app could not keep is not shown as if it did.
+    staged.answers("set_desktop_notifications", |_| Err("It could not be saved.".into()));
+    does("do.chime", false, cx);
+    assert!(own(cx).acts.chime);
+}
+
+#[gpui_kit::test]
+fn the_window_opens_on_what_was_chosen_for_that(cx: &mut TestAppContext) {
+    let chats = vec![chat("first", "10:00", json!({})), chat("second", "14:00", json!({}))];
+    let (_, cx) = open(chats_of(chats, json!({})), Place::NewChat, cx);
+    let tabs = json!({ "version": 1, "tabs": [
+        { "place": { "page": "chat", "id": "first" }, "keeps": true, "shows": true },
+        { "place": { "page": "chat", "id": "gone" }, "keeps": true, "shows": false },
+        { "place": { "page": "usage" }, "keeps": true, "shows": false },
+    ] });
+    let starts = |on: &str, cx: &mut VisualTestContext| {
+        does("do.start", on, cx);
+        cx.update(|_, cx| {
+            let frame = cx.model().frame.clone();
+            frame.update(cx, |frame, _| frame.before = Some(tabs.to_string()));
+            frame::open_again(cx);
+        });
+        settle(cx);
+        let count = cx.update(|_, cx| cx.model().nav.read(cx).tabs().len());
+        (at(cx), count)
+    };
+    // One that has written something already is left where they are.
+    click("message", cx);
+    cx.simulate_input("Look");
+    settle(cx);
+    assert_eq!(starts("last", cx), (Place::NewChat, 1));
+    keys("ctrl-a backspace", cx);
+    assert_eq!(starts("new", cx), (Place::NewChat, 3));
+    assert_eq!(starts("last", cx), (Place::Chat("first".into()), 2));
+    // It went somewhere now.
+    assert_eq!(starts("now", cx).0, Place::Chat("first".into()));
 }

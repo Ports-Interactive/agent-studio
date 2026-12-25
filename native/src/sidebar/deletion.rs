@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     comparisons, composer,
-    look::HasLook,
+    look::{self, HasLook},
     model::{HasModel, Model, Place, Start},
     ui::{Button, Kind, TextStyles, Width, dialog, dialog_actions},
     worktrees::{self, Held},
@@ -49,14 +49,44 @@ pub struct Deletion {
 /// What the dialog lies over the window as.
 const NAME: &str = "delete-chat";
 
-/// Asks whether to delete the chat `id`.
+/// Asks whether to delete the chat `id`, or deletes it at once for whom that was turned off: they are
+/// asked only where work would be lost with its worktree.
 pub fn ask_to_delete(id: &SharedString, cx: &mut App) {
+    let workspace = cx.model().workspace.read(cx);
+    if workspace.row(id).is_none() {
+        return;
+    }
+    let gone = with_theirs(id, cx);
+    let held = worktrees::held_by(id, &gone, cx);
+    if look::acts(cx).ask {
+        return ask(id, held, cx);
+    }
+    let id = id.clone();
+    cx.spawn(async move |cx| {
+        let held = match held {
+            Some(held) => held.await,
+            None => None,
+        };
+        if held.is_some_and(|held| held.lost().is_some()) {
+            return cx.update(|cx| ask(&id, Some(Task::ready(held)), cx));
+        }
+        let deleted = cx.update(|cx| delete(&id, held, cx)).await;
+        if let Err(error) = deleted {
+            cx.update(|cx| {
+                let nav = cx.model().nav.clone();
+                let error = format!("Could not delete this conversation: {error}");
+                nav.update(cx, |nav, cx| nav.tell(error, cx));
+            });
+        }
+    })
+    .detach();
+}
+
+fn ask(id: &SharedString, held: Option<Task<Option<Held>>>, cx: &mut App) {
     let workspace = cx.model().workspace.read(cx);
     let Some(title) = workspace.row(id).map(|row| row.title.clone()) else {
         return;
     };
-    let gone = with_theirs(id, cx);
-    let held = worktrees::held_by(id, &gone, cx);
     let deletion = cx.new(|cx| {
         let mut deletion = Deletion::new(What::Chat(id.clone()), title, cx);
         if let Some(held) = held {

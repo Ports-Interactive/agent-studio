@@ -11,6 +11,7 @@ use super::{
 use crate::{
     comparisons, composer,
     format::{self, Millis},
+    look::{self, arranged::Away},
     model::{HasModel, Location, Model, Place, Start, limits},
 };
 use gpui_kit::{App, AppContext as _, SharedString};
@@ -61,7 +62,7 @@ pub fn can_archive(id: &SharedString, cx: &mut App) -> bool {
 
 /// Moves the chat to History, with the chats its agent started, and closes their agents' processes.
 /// An open one gives way to the chat it was started for, else to the next one in its folder, else to
-/// a new chat there. Does nothing while a reply of theirs runs. Answers whether it moved.
+/// a new chat there, or to what its reader chose for that. Does nothing while a reply of theirs runs. Answers whether it moved.
 pub fn archive(id: &SharedString, cx: &mut App) -> bool {
     if !can_archive(id, cx) {
         return false;
@@ -100,10 +101,15 @@ pub fn archive(id: &SharedString, cx: &mut App) -> bool {
     }
     let Some(open) = open else { return true };
     let gone = Place::Chat(open);
-    match next {
-        Some(next) => {
+    let goes = match look::acts(cx).away {
+        Away::Next => next.map(Place::Chat),
+        Away::New => None,
+        Away::Now => Some(Place::Now),
+    };
+    match goes {
+        Some(to) => {
             let nav = model.nav.clone();
-            nav.update(cx, |nav, cx| nav.replace(&gone, Place::Chat(next), cx));
+            nav.update(cx, |nav, cx| nav.replace(&gone, to, cx));
         }
         None => leave_for_new(&gone, folder, cx),
     }

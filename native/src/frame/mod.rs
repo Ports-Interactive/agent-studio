@@ -12,11 +12,13 @@ pub use tabs::{TopTabs, to_list};
 pub use window_keys::window_keys;
 
 use crate::{
+    composer,
     look::{
         self, HasLook,
-        arranged::{Arranged, Edge, List, PanelAt, PanelOf, SideKind, Tab},
+        arranged::{Arranged, Edge, List, PanelAt, PanelOf, SideKind, Start, Tab},
     },
     model::{Device, HasModel, How, Nav, Place},
+    sidebar,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Window};
 use std::collections::HashMap;
@@ -128,11 +130,15 @@ pub struct Frame {
     pub setting: SharedString,
     /// Where the window was as it last went somewhere.
     last: Option<Place>,
+    /// The tabs of the last time, until they are open again.
+    pub(crate) before: Option<String>,
 }
 
 impl Frame {
     pub fn new(nav: &Entity<Nav>, device: &Entity<Device>, cx: &mut App) -> Entity<Self> {
+        let before = device.read(cx).get(TABS).map(str::to_owned);
         let frame = cx.new(|_| Self {
+            before,
             deep: true,
             usage: "limits".into(),
             setting: "accounts".into(),
@@ -376,6 +382,41 @@ pub fn go_setting(page: impl Into<SharedString>, cx: &mut App) {
     let model = cx.model().clone();
     model.frame.update(cx, |frame, _| frame.setting = page.into());
     model.nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
+}
+
+/// Opens the tabs of the last time again, once the chats are read, on what the app is to open on.
+/// Whoever went somewhere or wrote something meanwhile stays there.
+pub fn open_again(cx: &mut App) {
+    let model = cx.model().clone();
+    let before = model.frame.update(cx, |frame, _| frame.before.take());
+    if !model.nav.read(cx).is_new() || !composer::is_empty(cx) {
+        return;
+    }
+    let workspace = model.workspace.clone();
+    let shown = model.nav.update(cx, |nav, cx| {
+        let chats: Vec<SharedString> = {
+            let rows = workspace.read(cx).rows();
+            rows.map(|row| row.id.clone()).collect()
+        };
+        let there = |place: &Place| match place {
+            Place::Chat(id) => chats.contains(id),
+            _ => true,
+        };
+        nav.read_tabs(&before?, there, cx)
+    });
+    let to = match look::acts(cx).start {
+        Start::Last => {
+            let first = || sidebar::active_chats(cx).into_iter().next().map(Place::Chat);
+            shown.or_else(first).unwrap_or(Place::NewChat)
+        }
+        Start::New => Place::NewChat,
+        Start::Now => Place::Now,
+    };
+    let writes = matches!(to, Place::Chat(_) | Place::NewChat);
+    model.nav.update(cx, |nav, cx| nav.go(to, cx));
+    if writes {
+        composer::focus(cx);
+    }
 }
 
 /// Opens Customize, on the part of the window or the half of it that is named, or puts it away where

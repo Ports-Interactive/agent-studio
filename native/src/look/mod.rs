@@ -267,6 +267,20 @@ pub fn drift(cx: &mut App, change: impl FnOnce(&mut Arranged)) {
     }
 }
 
+/// Has it be as something else keeps it, which is no choice of the reader's to take back.
+pub fn learn(cx: &mut App, change: impl Fn(&mut Arranged)) {
+    let shown = cx.global_mut::<Shown>();
+    for own in shown.past.iter_mut().chain(&mut shown.ahead) {
+        change(Rc::make_mut(own));
+    }
+    drift(cx, change);
+}
+
+/// Calls `does` whenever the reader's own arrangement may be another.
+pub fn on_change(cx: &mut App, does: impl FnMut(&mut App) + 'static) {
+    cx.observe_global::<Shown>(does).detach();
+}
+
 /// Whether there is something to take back, and to do again.
 pub fn steps(cx: &App) -> (bool, bool) {
     let shown = cx.global::<Shown>();

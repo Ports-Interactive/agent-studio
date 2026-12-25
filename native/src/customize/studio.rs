@@ -257,6 +257,7 @@ impl Render for Studio {
                 let held = key.modifiers;
                 let main = if cfg!(target_os = "macos") { held.platform } else { held.control };
                 match key.key.as_str() {
+                    "escape" if cx.model().frame.read(cx).picking => pick(false, cx),
                     "escape" => super::close(cx),
                     "z" if main && !crate::ui::typing(window) => match held.shift {
                         true => look::redo(cx),

@@ -40,6 +40,10 @@ pub(super) fn turn(edits: bool, arranges: Option<Bar>) -> bool {
     before != now
 }
 
+pub(super) fn edits() -> bool {
+    TURNED.get().edits
+}
+
 pub(super) fn arranges(bar: Bar) -> bool {
     TURNED.get().arranges == Some(bar)
 }

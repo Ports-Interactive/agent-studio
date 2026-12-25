@@ -22,10 +22,10 @@ fn lulling(background: Vec<BackgroundWork>, history: Option<PathBuf>) -> Arc<Bro
 }
 
 /// A wait for the computer that does not tell what it waits for.
-fn quiet(_: Option<&'static str>) {}
+pub(super) fn quiet(_: Option<&'static str>) {}
 
 /// A Claude command `id` that runs `command`, then the same call once it ended.
-fn command(id: &str, command: &str) -> (ToolActivity, ToolActivity) {
+pub(super) fn command(id: &str, command: &str) -> (ToolActivity, ToolActivity) {
     let mut decoder = ToolDecoder::default();
     let started = decoder
         .decode(
@@ -152,11 +152,13 @@ async fn the_window_waits_for_work_in_progress_but_not_for_work_left_running() {
             conversation: "srv".into(),
             id: "claude:server".into(),
             label: "npm run dev".into(),
+            ..Default::default()
         },
         BackgroundWork {
             conversation: "ui".into(),
             id: "claude:cook".into(),
             label: "Cook the game".into(),
+            ..Default::default()
         },
     ];
     let broker = broker_with(background, None);
@@ -438,6 +440,7 @@ fn held_time_goes_to_what_kept_the_window_closed() {
         stopped: vec![],
         frozen: vec![],
         measure: machine::Window::default(),
+        stuck: Stuck::default(),
     };
     let waits = vec![
         Wait {
@@ -558,7 +561,7 @@ async fn a_chat_asked_to_hand_over_works_on_and_the_window_waits_for_it() {
     // Handing over opens the window, and its commands wait from then on.
     let handed = broker.hand_over("ui").await.unwrap().unwrap();
     assert!(
-        handed.starts_with("Handed over to the chat \"Chunk benchmark\" (id bench) for its measurement (Benchmark). This chat left no programs running. From now on your commands and MCP tool calls wait"),
+        handed.starts_with("Handed over to the chat \"Chunk benchmark\" (id bench) for its measurement (Benchmark). This chat left nothing running. From now on your commands and MCP tool calls wait"),
         "{handed}"
     );
     assert_eq!(broker.snapshot().reservations[0].phase, "open");
@@ -729,6 +732,7 @@ async fn only_what_a_chat_that_no_longer_replies_left_running_is_stopped() {
         conversation: "srv".into(),
         id: "claude:server".into(),
         label: "npm run dev".into(),
+        ..Default::default()
     }];
     let broker = broker_with(background, None);
     let released = Arc::new(Mutex::new(vec![]));
@@ -3016,6 +3020,7 @@ async fn a_turn_is_kept_while_its_holder_waits_thinks_or_works_and_nobody_waits_
         conversation: "bench".into(),
         id: "tests".into(),
         label: "Run the test suite".into(),
+        ..Default::default()
     };
     broker.watch_at(Some(&quiet), std::slice::from_ref(&tests), start);
     broker.watch_at(
@@ -3371,6 +3376,7 @@ async fn the_window_hears_as_work_begins_and_ends_with_nothing_reserved() {
             conversation: "ui".into(),
             id: call.id.clone(),
             label: "left".into(),
+            ..Default::default()
         })
         .to_vec();
     broker.run_ended("run-ui");
@@ -3422,6 +3428,7 @@ async fn what_a_taken_over_reply_waited_for_stays_its_chat_s_and_lets_go_of_its_
                 conversation: "ui".into(),
                 id: call.id.clone(),
                 label: "left".into(),
+                ..Default::default()
             })
             .collect();
         broker.changed();
@@ -3487,6 +3494,7 @@ async fn a_build_left_running_holds_its_memory_while_it_compiles_and_no_longer()
         conversation: "ui".into(),
         id: app.id.clone(),
         label: "left".into(),
+        ..Default::default()
     });
     broker.changed();
     broker.run_ended("run-1");

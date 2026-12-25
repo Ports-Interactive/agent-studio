@@ -236,7 +236,10 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Building.","usage":{"input_tokens":1,"output_tokens":1},"total_cost_usd":' + (Cost 0.001d) + '}')
             $parked = Join-Path (Split-Path $PSCommandPath) 'parked'
             while (-not (Test-Path -LiteralPath $parked)) { Start-Sleep -Milliseconds 20 }
-            $peer = (Get-Content -LiteralPath $parked -Raw).Trim()
+            $peer = ''
+            while (-not $peer) {
+                try { $peer = [IO.File]::ReadAllText($parked).Trim() } catch { Start-Sleep -Milliseconds 20 }
+            }
             [Console]::WriteLine('{"type":"command_lifecycle","command_uuid":"' + $peer + '","state":"started"}')
             [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')
             [Console]::WriteLine('{"type":"system","subtype":"status","status":null}')
@@ -260,7 +263,11 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Building.","usage":{"input_tokens":1,"output_tokens":1},"total_cost_usd":' + (Cost 0.001d) + '}')
             $parked = Join-Path (Split-Path $PSCommandPath) 'parked'
             while (-not (Test-Path -LiteralPath $parked)) { Start-Sleep -Milliseconds 20 }
-            $first = (Get-Content -LiteralPath $parked -Raw).Trim()
+            # Windows may hold a file for a moment after it took its name.
+            $first = ''
+            while (-not $first) {
+                try { $first = [IO.File]::ReadAllText($parked).Trim() } catch { Start-Sleep -Milliseconds 20 }
+            }
             [Console]::WriteLine('{"type":"system","subtype":"task_notification","task_id":"b1","tool_use_id":"ci","status":"completed","summary":"Background command \"CI\" completed (exit code 0)","parent_tool_use_id":null}')
             [Console]::WriteLine('{"type":"system","subtype":"session_state_changed","state":"running"}')
             [Console]::WriteLine('{"type":"system","subtype":"init","session_id":"' + $env:STUDIO_TEST_SESSION + '","parent_tool_use_id":null}')

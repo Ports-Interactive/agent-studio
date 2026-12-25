@@ -26,7 +26,7 @@ pub use agent_studio_markup::{
     Child, El, Hooks, Name, Placed, Press, around, el, el_of, notes, standing, svg,
 };
 pub use dialog::{Dialog, Sure, cancel, dialog, go, open_dialog, shut_dialog, sure};
-pub use drawings::{icon, print};
+pub use drawings::{folder_icon, icon, print};
 pub use field::{area, field, typed, typed_area};
 pub use grip::{Grip, grip};
 pub use kept::{kept, kept_but_for, sliding};
@@ -37,7 +37,7 @@ pub use menu::{Item, Menu, MenuAt, close_menu, item, menu, menu_here, open_menu}
 pub use over::{Over, Toast, over, tell, tell_with};
 pub use pick::{Choice, Pick, pick};
 pub use rich::{marked, rich, rich_marked};
-pub use scroll::{scrolled, scrolled_by, sideways};
+pub use scroll::{ScrollsBy, scrolled, scrolled_by, scrolled_with, sideways};
 pub use words::{dollars, many, minus, time, tokens};
 
 use crate::{

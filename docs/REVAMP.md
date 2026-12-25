@@ -45,12 +45,85 @@ native/pictures/mock/all-looks.sh                        # every look that was d
   with shares and pixels, `color-mix`, grid, flex, blocks, text in lines with boxes among it, gradients,
   shadows, masks in cells, corners in steps, transitions, keyframes, container queries, zoom.
 - `sheet.unread` names what it does not know, and a test holds it to nothing.
-- `:has()` sees elements, not what stands in a view of its own. A state that a parent's look goes by is a
-  class of the parent.
+- `:has()` and `:nth-child()` see elements, not what stands in a view of its own. A state that a parent's
+  look goes by is a class of the parent.
 - What an entity of its own draws takes its look from where it stands: a kept view has to be drawn again
-  as that changes (`kit::kept`).
+  as that changes (`kit::kept`, `kit::kept_but_for`, `kit::sliding`, which see to it).
 - Text that is chosen, markdown and code are the app's own (`src/text`), set with the look's letters.
-  Fields are GPUI Kit's, in the sheet's box.
+
+## How a part of the window is written
+
+A part is the page's template in Rust, over the app's own data: open the page's file that draws it, and
+write the same tags, classes and attributes in the same order. `crate::kit` is all it draws with.
+
+```rust
+use crate::kit::{el, ib, icon, print, meter, tabs, switch, opt, pick, Choice, item, menu, dialog, …};
+
+el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
+    .child(
+        el("button")
+            .child(print(&used.mark, 17., used.account))
+            .child(el("span.name").child(el("span").child(title)))
+            .press(move |press, window, cx| …),      // the pointer, Enter, Space and assistive technology
+    )
+    .children(can_archive.then(|| ib("archive", "Move to history").class("act").press(…)))
+```
+
+- **`El`** (`native/markup/src/el.rs`): `.class` `.class_if` `.attr` `.attr_if` `.style("width:12px")` (as a
+  page's `style`) `.own("--left", "40%")` `.checked` `.disabled` `.key` (what it is known by from frame to
+  frame, and the name tests find it by) `.child` `.children` `.put(element or entity)` `.press` `.pointed` (a
+  press of the pointer alone) `.tab(false)` `.role` `.says` `.title` (the tooltip) `.pressed` `.selected`
+  `.ticked` `.expanded` `.lies(|bounds, window, cx|)` `.still` `.beneath` `.rows` `.thumb` `.hint`, and every
+  method of GPUI's interactive elements (`.on_mouse_down`, `.on_key_down`, `.occlude`, `.track_focus`, …).
+- Children are `El`s, text, or anything of GPUI (`put`). What is `put` is not seen by `:has` and the like,
+  so a part returns `El` or `Vec<Child>` rather than an `AnyElement`. An entity's own outermost element
+  needs a `.key` if it answers anything.
+- `kit::icon(name, size)` has the page's 182 icons in lines and in pixels, and falls back to
+  `native/assets/icons`. `kit::print(&ModelMark, size, account color)`. `kit::css(color)` writes a color.
+- `kit::scrolled(id, el, window, cx)` scrolls an element whose sheet says `overflow: auto`;
+  `scrolled_by` with a handle of one's own; `sideways`.
+- `kit::field(&InputState, label)`, `kit::area(&TextareaState, label, rows)`, and `typed`/`typed_area` for a
+  box of one's own.
+- `kit::menu(kind, press).label(…).open(|window, cx| vec![item("Rename").icon("pencil").press(…).into(), …])`,
+  `menu_here(kind, position)` for a right click. `kind` is the class `m-kind`.
+- `kit::dialog(id, title).size("small").on_close(…).child(…).foot(cancel(…)).foot(go("Save").press(…))
+  .draw(window, cx)` in the `render` of an entity that `kit::open_dialog(id, view, …)` opened;
+  `kit::sure("Delete?", "Delete").danger().text(…).ask(run, window, cx)` for a question.
+- `kit::tell("Copied.", cx)`, `kit::tell_with(text, "Undo", run, cx)`.
+- `cx.own()` is the arrangement (`look/arranged.rs`): how a part looks and what it does goes by it
+  (`own.chat.work`, `own.acts.follow`, …). `look::set("chat.width", "wide", cx)` changes one value,
+  `look::change`, and `look::begin` with `look::drift` while something is dragged; all of it can be undone.
+- The page's words stay: names, titles and messages are the user's own choice after five rounds. Where the
+  app has something the page has not, it is written in the same bare way, or left out of sight where the
+  page's table of places (`WHERE` in the artifact's `places.js`, copied below) says so.
+- Nothing is lost: what a part does today it does after. Its logic, its state and its tests stay; what
+  goes is what draws it. Delete old drawing code nothing uses any more, with its pictures and scenes.
+- A rule of a sheet is changed only for what a browser and the window cannot do alike, and noted in
+  [what differs](#what-differs-from-the-pages-sheets). What only the window has goes into
+  `native/look/window.css`.
+- Colors, sizes and spaces are never written in Rust. `cx.look()` (1.x's tokens) is for what is not drawn
+  with elements yet.
+
+## The frame
+
+`shell.rs` lays the window out, `frame/` holds what stands where, `Nav` (`model/nav.rs`) which place shows.
+
+- `Place`: `NewChat`, `Chat(id)`, `Now`, `Usage`, `Settings`, `Workflow(id)`, `Screen`; `Connections` until
+  Settings has its accounts. `nav.go(place)` shows one in the tab that is looked into in passing,
+  `nav.go_as(place, How { apart, keep }, cx)` in one of its own, `nav.keep(cx)` has the tab stay once
+  something was done there, `nav.becomes(place, cx)` turns a new chat's tab into the chat's.
+- `frame::go(place, apart, cx)`, `frame::go_usage("costs", cx)`, `frame::go_setting("agents", cx)`,
+  `frame::customize("messages", cx)`.
+- `cx.model().frame` (`Frame`): `panel(chat, cx)`, `change_panel`, `shows_panel`, `naming`, `sheet`, `drawer`,
+  `deep`, `edit`, `picking`, `usage`, `setting`. `frame::show_in_panel(Tab::Work, Some(At::of("agent", id)), cx)`
+  opens the side panel on something; `At::kind` names what stands in it (`time`, `context`, `limits`,
+  `agent`, `reads`, `file`, `visual`, `result`, `pr`).
+- `Fit::of(window)`: `phone()` below 640, `slim()` below 900. `frame::lay(window, cx)` tells how wide the
+  sidebar, the right side and the page are before they are laid out; `frame::page_wide`.
+- `frame::keys`: what each key does and how it is written (`keys::of(Does::New, cx)`).
+- `frame::window_keys(window)` are the window's own buttons, at the end of whatever is topmost.
+- `sidebar::light_of(id, cx)` is a chat's one light, `sidebar::used(&row, &row, cx)` its print and account.
+- A page draws `el("div.view")` with its `header.head` and what is under it.
 
 ## What differs from the page's sheets
 

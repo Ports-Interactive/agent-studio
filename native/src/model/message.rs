@@ -1315,6 +1315,17 @@ impl Message {
         })
     }
 
+    /// The last paragraph it says, as one line.
+    pub fn last_line(&self) -> Option<String> {
+        let texts = self.blocks.iter().rev().filter_map(|block| match block {
+            Block::Markdown { text } => Some(text.as_ref()),
+            _ => None,
+        });
+        let mut parts = texts.flat_map(|text| text.trim().rsplit("\n\n"));
+        let last = parts.find(|part| !part.trim().is_empty())?;
+        Some(last.split_whitespace().collect::<Vec<_>>().join(" "))
+    }
+
     /// Whether it asks something its user has yet to answer (`awaitingAnswer`).
     pub fn awaits_answer(&self) -> bool {
         self.is_running()

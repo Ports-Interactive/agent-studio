@@ -186,6 +186,41 @@ pub fn convertible(chat: &str, cx: &App) -> Option<Convertible> {
     begin::convertible(chat, cx)
 }
 
+/// Asks which kind of workflow the chat that shows is to be made one of, and makes it.
+pub fn make_of_shown(window: &mut Window, cx: &mut App) {
+    let Some(chat) = cx.model().nav.read(cx).chat().cloned() else {
+        return;
+    };
+    let Some(can) = convertible(&chat, cx).filter(|can| !can.busy) else {
+        return;
+    };
+    let middle = window.viewport_size();
+    let at = gpui_kit::point(middle.width / 2., middle.height / 4.);
+    crate::kit::menu_here("makeflow", at).label("Make a workflow").open(
+        move |_, _| {
+            let makes = |dynamic: bool| {
+                let chat = chat.clone();
+                move |_: &mut Window, cx: &mut App| from_chat(&chat, dynamic, cx)
+            };
+            vec![
+                crate::kit::item("Static")
+                    .icon("workflow")
+                    .note("The same steps each time")
+                    .press(makes(false))
+                    .into(),
+                crate::kit::item("Dynamic")
+                    .icon("target")
+                    .note("A goal, worked out as it goes")
+                    .off(!can.dynamic)
+                    .press(makes(true))
+                    .into(),
+            ]
+        },
+        window,
+        cx,
+    );
+}
+
 /// Which computer drives the new dynamic workflow being written, where the composer's other tools begin
 /// with Build and Plan (DriverPicker.svelte): none for a static one.
 pub fn driver(_: &mut Window, cx: &mut App) -> Option<AnyElement> {

@@ -97,6 +97,15 @@ pub fn still_gauge(id: &'static str, side: f32, color: gpui_kit::Hsla) -> AnyEle
     signs::gauge(id, Reading::Still, side, color).into_any_element()
 }
 
+/// How many chats wait for the computer, a build slot or room.
+pub fn waiting(cx: &App) -> usize {
+    let now = cx.model().reservations.read(cx).now().clone();
+    let slots = now.slots.iter().filter(|slot| !slot.granted);
+    let slots = slots.map(|slot| slot.conversation_id.clone());
+    let chats: std::collections::HashSet<_> = now.waiting.iter().cloned().chain(slots).collect();
+    chats.len()
+}
+
 /// The messages between chats whose reader has not read them yet, the oldest first.
 pub fn messages(cx: &App) -> Vec<Message> {
     cx.model().reservations.read(cx).now().messages.clone()

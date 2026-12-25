@@ -16,6 +16,9 @@ pub struct Shot {
     pub scale: f32,
     pub theme: String,
     pub look: Option<serde_json::Value>,
+    /// What differs from the design's own look and behavior (`look::Arranged`), where that is told.
+    #[serde(default)]
+    pub own: Option<serde_json::Value>,
     pub steps: Vec<Vec<serde_json::Value>>,
     /// The workspace the whole window stands over, for a scene of it (`Model::stage`).
     #[serde(default)]
@@ -43,6 +46,7 @@ impl Shot {
             scale,
             theme: "dark".into(),
             look: None,
+            own: None,
             steps: Vec::new(),
             workspace: None,
             place: None,
@@ -64,6 +68,10 @@ impl Shot {
             BTreeMap::from([(look::appearance::PREFERENCE.to_string(), self.theme.clone())]);
         if let Some(settings) = &self.look {
             kept.insert(look::appearance::SETTINGS.to_string(), settings.to_string());
+        }
+        if let Some(own) = &self.own {
+            let own = serde_json::json!({"version": 1, "look": own});
+            kept.insert(look::arranged::KEPT.to_string(), own.to_string());
         }
         kept
     }

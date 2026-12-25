@@ -4,7 +4,7 @@
 use super::{board::Board, groups::folder_id};
 use crate::{
     format::{self, Millis},
-    look,
+    look::{self, arranged::List},
     model::{HasModel, Model, Place, Row, WentToNew},
     workflows,
 };
@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// How many of the last sessions of History stand open by themselves.
+const LATEST: usize = 2;
 /// How long what the user does to a chat may take to show, as a deletion that is saved first: what
 /// becomes of its line later is not for that.
 const ACTS: Duration = Duration::from_secs(10);
@@ -74,8 +76,10 @@ pub struct Lists {
     mode: Mode,
     scope: Scope,
     search: SharedString,
-    /// The groups folded away, by tab, section and folder (`active/pc/…`).
+    /// The groups folded away, by tab, section and folder (`active/pc/…`), and the older sessions of
+    /// History that were opened.
     folded: HashSet<SharedString>,
+    opened: HashSet<SharedString>,
     /// Rows whose sub-chats are folded away, by `chat:`, `run:` or `workflow:` and the row's id.
     under: HashSet<SharedString>,
     agent: Option<Left>,
@@ -214,6 +218,55 @@ impl Lists {
 
     pub fn is_folded(&self, key: &str) -> bool {
         self.folded.contains(key)
+    }
+
+    /// Whether the session or day `key` of History is folded away, which stands `at` there: those before
+    /// the last ones are until their reader opens them, but for what a search finds in them.
+    pub fn is_away(&self, key: &str, at: usize) -> bool {
+        match at < LATEST || self.searches() {
+            true => self.folded.contains(key),
+            false => !self.opened.contains(key),
+        }
+    }
+
+    /// Folds what `is_away` tells of, or opens it.
+    pub fn fold_day(&mut self, key: &SharedString, at: usize, folded: bool, cx: &mut Context<Self>) {
+        if folded {
+            self.opened.remove(key);
+        } else {
+            self.opened.insert(key.clone());
+        }
+        if at < LATEST || self.searches() {
+            return self.fold(key, folded, cx);
+        }
+        self.folds.insert(key.clone());
+        cx.notify();
+    }
+
+    /// The list that stands at the side, as the window's row of lists names it.
+    pub fn list(&self) -> List {
+        match (self.mode, self.scope) {
+            (Mode::Workflow, _) => List::Flows,
+            (_, Scope::Active) => List::Chats,
+            (_, Scope::History) => List::History,
+            (_, Scope::Screens) => List::Screens,
+        }
+    }
+
+    /// Shows another list, wherever the window is.
+    pub fn show_list(&mut self, list: List, cx: &mut Context<Self>) {
+        let (mode, scope) = match list {
+            List::Flows => (Mode::Workflow, self.scope),
+            List::Chats => (Mode::Agent, Scope::Active),
+            List::History => (Mode::Agent, Scope::History),
+            List::Screens => (Mode::Agent, Scope::Screens),
+        };
+        if (self.mode, self.scope) != (mode, scope) {
+            (self.mode, self.scope) = (mode, scope);
+            self.search = SharedString::default();
+            self.look_again();
+            cx.notify();
+        }
     }
 
     pub fn fold(&mut self, key: &SharedString, folded: bool, cx: &mut Context<Self>) {

@@ -64,7 +64,7 @@ fn over(lines: &[Placed]) -> Vec<Option<usize>> {
     let (mut heading, mut folder, mut row) = (None, None, None);
     let lines = lines.iter().enumerate();
     let over = lines.map(|(at, placed)| match &placed.line {
-        Line::Title(_) | Line::Section(_) => {
+        Line::Pins | Line::Section(_) | Line::Whole(_) | Line::Doing(_) | Line::All => {
             (heading, folder) = (Some(at), None);
             None
         }
@@ -83,7 +83,8 @@ fn over(lines: &[Placed]) -> Vec<Option<usize>> {
 
 /// Whether the line is a heading, of a folder or what is around those.
 fn names_others(line: &Line) -> bool {
-    matches!(line, Line::Title(_) | Line::Section(_) | Line::Folder(..))
+    let heads = matches!(line, Line::Pins | Line::Section(_) | Line::Folder(..));
+    heads || matches!(line, Line::Whole(_) | Line::Doing(_) | Line::All)
 }
 
 /// The headings that are above others now for those having lost their latest chat, the first under them:

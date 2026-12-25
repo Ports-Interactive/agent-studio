@@ -2,6 +2,7 @@
 //! a thumb that lies over it and takes no room.
 use super::El;
 use crate::ui::{self, Scrolls};
+pub use crate::ui::ScrollsBy;
 use gpui_kit::{App, ElementId, InteractiveElement as _, ScrollHandle, Window};
 
 fn within(own: El, scrolls: Scrolls) -> El {
@@ -19,7 +20,18 @@ fn within(own: El, scrolls: Scrolls) -> El {
 
 /// `own`, known by `id`, scrolled down.
 pub fn scrolled(id: impl Into<ElementId>, own: El, window: &mut Window, cx: &mut App) -> El {
-    let scrolls = ui::scrolls(id.into(), [false, true], None, window, cx);
+    scrolled_with(id, ScrollsBy::default(), own, window, cx)
+}
+
+/// The same with more that moves it.
+pub fn scrolled_with(
+    id: impl Into<ElementId>,
+    by: ScrollsBy,
+    own: El,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let scrolls = ui::scrolls(id.into(), [false, true], by, window, cx);
     within(own, scrolls)
 }
 
@@ -31,12 +43,16 @@ pub fn scrolled_by(
     window: &mut Window,
     cx: &mut App,
 ) -> El {
-    let scrolls = ui::scrolls(id.into(), [false, true], Some(handle), window, cx);
-    within(own, scrolls)
+    let by = ScrollsBy {
+        handle: Some(handle.clone()),
+        ..ScrollsBy::default()
+    };
+    scrolled_with(id, by, own, window, cx)
 }
 
 /// `own` scrolled sideways alone.
 pub fn sideways(id: impl Into<ElementId>, own: El, window: &mut Window, cx: &mut App) -> El {
-    let scrolls = ui::scrolls(id.into(), [true, false], None, window, cx);
+    let by = ScrollsBy::default();
+    let scrolls = ui::scrolls(id.into(), [true, false], by, window, cx);
     within(own, scrolls)
 }

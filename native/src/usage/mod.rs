@@ -30,6 +30,7 @@ mod pool_bars;
 mod pressed;
 mod readings;
 mod reply;
+mod short;
 mod shown;
 mod spend;
 mod state;
@@ -93,6 +94,8 @@ pub fn pictured_makeup(model: f64, scale: f64, tall: bool) -> AnyElement {
     let bar = if tall { bar.tall() } else { bar };
     bar.into_any_element()
 }
+
+pub use short::{context_line, model_line, tightest};
 
 /// Opens the details of the panel under the composer, as `/usage` does.
 pub fn expand(cx: &mut App) {

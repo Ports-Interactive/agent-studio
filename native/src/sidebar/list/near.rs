@@ -1,17 +1,18 @@
 //! The lines of the list as they are drawn: only those near the screen, what is dragged over the others.
 use super::{List, Shown, keyboard::card_focus};
 use crate::{
+    kit::{El, el, standing},
     look::HasLook,
     model::HasModel,
     motion::moving,
     sidebar::{
         flights::{Laid, Shared},
-        headings,
+        headings::{self, Heading},
         lines::Line,
         rows::{self, Drawing},
-        state::{folder_key, lists, section_key},
+        state::{Scope, folder_key, lists, section_key},
     },
-    ui::{Held, Pass, faded, kept, measured},
+    ui::{Pass, faded, kept},
 };
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, Entity,
@@ -70,96 +71,101 @@ fn draw(
     at: usize,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> El {
     let placed = &shown.lines[at];
     let key = shown.key(at);
-    let handle = list.update(cx, |list, cx| list.handle(&key, cx));
+    let held = list.update(cx, |list, cx| list.handle(&key, cx));
     let of = Drawing { list, shown, stage };
-    let held = |window: &mut Window, cx: &mut App| {
-        Held::new(
-            ElementId::from(key.clone()),
-            Some(&handle),
-            true,
-            window,
-            cx,
-        )
-    };
     let scope = shown.scope;
+    let is_folded = |key: &str, cx: &mut App| lists(cx).read(cx).is_folded(key);
     match &placed.line {
-        Line::Title(title) => {
-            measured(key.clone(), headings::heading(*title, cx)).into_any_element()
+        Line::Seek => {
+            let field = list.read(cx).seek().clone();
+            headings::seek(&field)
         }
-        Line::Empty(what) => headings::empty(*what, cx),
-        Line::Card { chat, reset } => {
-            let open = list.update(cx, |list, cx| list.handle(&card_focus(&key), cx));
-            let held = held(window, cx);
-            headings::card(chat, *reset, held, &open, &of, window, cx)
+        Line::Empty(what) => headings::empty(*what),
+        Line::Backs(chats) => {
+            let list = list.clone();
+            let place = move |id: &SharedString, cx: &mut App| {
+                let key = card_focus(&format!("card:{id}"));
+                list.update(cx, |list, cx| list.handle(&key, cx))
+            };
+            rows::backs(chats, place, &of, cx)
         }
-        Line::Section(section) => {
+        Line::Pins => {
+            let heading = Heading::new("Pinned", is_folded("pinned", cx)).icon("pin");
+            headings::group(heading.draw(&key, &held, headings::folds("pinned".into())))
+        }
+        Line::All => {
+            let heading = Heading::new("Chats", is_folded("all", cx)).icon("message-circle");
+            headings::group(heading.draw(&key, &held, headings::folds("all".into())))
+        }
+        Line::Doing(what) => {
+            let own = SharedString::from(format!("doing/{what:?}"));
+            let (glyph, name) = headings::doing(*what);
+            let heading = Heading::new(name, is_folded(&own, cx)).icon(glyph);
+            headings::group(heading.draw(&key, &held, headings::folds(own)))
+        }
+        Line::Section(at) => {
+            let at = *at;
             let section = {
                 let board = shown.board.borrow();
-                board.group_of(scope).sections[*section].clone()
+                board.group_of(scope).sections[at].clone()
             };
-            let fold = section_key(scope, &section.id);
-            let folded = lists(cx).read(cx).is_folded(&fold);
-            let held = held(window, cx);
-            headings::section(&section, fold, key.clone(), folded, held, &of, window, cx)
+            let own = section_key(scope, &section.id);
+            let folded = lists(cx).read(cx).is_away(&own, at);
+            let count = headings::count(&section).to_string();
+            let heading = Heading::new(section.name.clone(), folded).note(count);
+            let heading = heading.draw(&key, &held, move |folded, cx| {
+                let own = own.clone();
+                lists(cx).update(cx, |lists, cx| lists.fold_day(&own, at, folded, cx));
+            });
+            headings::day(at == 0, heading)
         }
         Line::Folder(section, folder) => {
-            let section = {
+            let (section, folder) = {
                 let board = shown.board.borrow();
-                board.group_of(scope).sections[*section].clone()
+                let section = &board.group_of(scope).sections[*section];
+                (section.id.clone(), section.folders[*folder].clone())
             };
-            let folder = &section.folders[*folder];
-            let fold = folder_key(&section_key(scope, &section.id), &folder.id);
-            let folded = lists(cx).read(cx).is_folded(&fold);
-            let held = held(window, cx);
-            headings::folder(
-                &section,
-                folder,
-                fold,
-                key.clone(),
-                folded,
-                held,
-                &of,
-                window,
-                cx,
-            )
-        }
-        Line::Draft(id) => rows::draft(id, held(window, cx), &of, window, cx),
-        Line::Chat { id, pinned } => {
-            let held = held(window, cx);
-            rows::chat(id, *pinned, held, &of, window, cx)
-        }
-        Line::Run(id) => {
-            let run = shown.board.borrow().listed.get(id).cloned();
-            let Some(run) = run else {
-                return div().into_any_element();
+            let own = folder_key(&section_key(scope, &section), &folder.id);
+            let folded = is_folded(&own, cx);
+            let begins = scope == Scope::Active;
+            let heading = headings::folder(&folder, folded, &of, None, begins, cx);
+            let heading = heading.draw(&key, &held, headings::folds(own));
+            let heading = match begins {
+                true => headings::moves(heading, &key, list),
+                false => heading,
             };
-            let held = held(window, cx);
-            rows::workflow(&run, Some(&run), true, held, &of, window, cx)
+            headings::group(heading)
         }
+        Line::Whole(at) => {
+            let folder = shown.board.borrow().past[*at].clone();
+            let own = folder_key("past", &folder.id);
+            let count = Some(folder.chats.len());
+            let heading = headings::folder(&folder, is_folded(&own, cx), &of, count, false, cx);
+            headings::group(heading.draw(&key, &held, headings::folds(own)))
+        }
+        Line::Draft(id) => rows::draft(id, &held, &of, cx),
+        Line::Chat { id, .. } => rows::chat(id, &held, &of, window, cx),
         Line::Workflow(at) => {
             let (workflow, run) = shown.board.borrow().workflows[*at].clone();
-            let held = held(window, cx);
-            rows::workflow(&workflow, run.as_ref(), false, held, &of, window, cx)
+            rows::workflow(&workflow, run.as_ref(), &held, cx)
         }
+        Line::NewWorkflow => rows::new_workflow(&held),
         Line::Agent {
             chat,
             message,
             agent,
-        } => {
-            let held = held(window, cx);
-            rows::agent(chat, [message, agent], held, &of, window, cx)
-        }
-        Line::Started(id) => rows::started_chat(id, held(window, cx), &of, window, cx),
-        Line::Worker(id) => rows::worker(id, held(window, cx), window, cx),
+        } => rows::agent(chat, [message, agent], &held, &of, cx),
+        Line::Started(id) => rows::started_chat(id, &held, &of, cx),
+        Line::Worker(id) => rows::worker(id, &held, &of, cx),
         Line::Waiting(id) => {
             let run = shown.board.borrow().listed.get(id).cloned();
-            let Some(run) = run else {
-                return div().into_any_element();
-            };
-            rows::waiting_run(&run, held(window, cx), window, cx)
+            match run {
+                Some(run) => rows::waiting_run(&run, &held, cx),
+                None => el("div.row.sub"),
+            }
         }
     }
 }
@@ -321,9 +327,11 @@ impl Element for Lines {
                 "sidebar/line",
                 (ElementId::from(self.shown.key(at)), "line"),
                 bounds.size.width - px(left),
-                (self.shown.serial, at),
+                (self.shown.serial, at, standing(cx)),
                 move |window, cx| {
+                    // Each line is known by what it is of, wherever that lies.
                     let line = draw(&list, &shown, &stage, at, window, cx);
+                    let line = el("div").key(shown.key(at)).child(line);
                     div().h(height).child(line).into_any_element()
                 },
                 window,

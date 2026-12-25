@@ -1,394 +1,246 @@
-//! The row of a chat: what it uses, its title, what it does or waits for, and what lies under it folded
-//! away or shown.
-use super::{
-    Drawing, Says, Stands, Tail, began, fold_button, limited_mark, presses, question, running_time,
-    surface, title, unread_dot, used, uses_mark,
-};
+//! The row of a chat: what it uses, its name, and its one light, with the step of its plan and how long
+//! it has been at it. And the chats that are back, atop the list.
+use super::{Drawing, act, answers, began, button, named, peeked, print_of, runs, used};
 use crate::{
-    format,
-    look::HasLook,
-    model::{HasModel, Message, Row, limits, started},
-    motion::{eased, moving},
-    reservations::{self, Mark},
+    composer, frame,
+    kit::{El, el, ib, icon},
+    look::{self, HasLook},
+    model::{HasModel, Place},
     sidebar::{
-        actions, mail,
-        marks::{self, Doing, Progress},
+        actions, lights,
+        lines::Standing,
+        marks::Progress,
         menus::Of,
-        signs,
         state::is_open,
-        watch::watch,
     },
-    ui::{
-        Held, TextStyles, at_scale, faded, folder_icon, icon, marks_move, measured, part, ringed,
-        shows_focus,
-    },
-    work,
 };
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
-    prelude::*, px,
+    App, FocusHandle, InteractiveElement as _, MouseButton, SharedString,
+    StatefulInteractiveElement as _, Window,
 };
-use std::time::Duration;
 
-/// The envelope of a message the chat's agent has not read: it fades in as the message arrives, and
-/// lifts and fades, opened, once it was read.
-fn envelope(
-    id: &ElementId,
-    waits: bool,
-    arriving: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<AnyElement> {
-    const READ: Duration = Duration::from_millis(360);
-    let name = format!("{id}/mail");
-    let id = part(id, "mail");
-    let look = cx.look();
-    let now = cx.background_executor().now();
-    // Whether it was there, and since when it is not.
-    let kept = window.use_keyed_state(id.clone(), cx, |_, _| (false, None));
-    let (was, mut left) = *kept.read(cx);
-    if was != waits {
-        left = (!waits && marks_move(cx)).then_some(now);
-        kept.update(cx, |kept, _| *kept = (waits, left));
+/// What the chat does now in words, or where it is.
+fn does(id: &SharedString, light: &lights::Light, cx: &mut App) -> Option<SharedString> {
+    if let Some(does) = crate::work::doing_now(id, cx) {
+        return Some(does);
     }
-    let mark = || icon("mail", 14.).color(cx.look().accent_strong);
-    if waits {
-        let shows = if arriving { 0. } else { 1. };
-        let mark = mark();
-        let shows = moving(
-            &id,
-            "arrives",
-            shows,
-            look.duration_slow,
-            look.ease_out,
-            window,
-            cx,
-        );
-        let mark = faded(at_scale(0.75 + 0.25 * shows, mark), shows);
-        return Some(if arriving {
-            mark.into_any_element()
-        } else {
-            measured(name, mark).into_any_element()
-        });
+    if !light.why.is_empty() {
+        return Some(light.why.clone());
     }
-    let passed = now.saturating_duration_since(left?);
-    if passed >= READ {
-        return None;
-    }
-    window.request_animation_frame();
-    // `cubicOut`, as it leaves.
-    let gone = eased(
-        [0.33, 1., 0.68, 1.],
-        passed.as_secs_f32() / READ.as_secs_f32(),
-    );
-    let mark = at_scale(1. + 0.3 * gone, mark());
-    let mark = div().relative().top(px(-7. * gone)).child(mark);
-    Some(faded(mark, 1. - gone).into_any_element())
+    let row = cx.model().workspace.read(cx).row(id)?;
+    let location = row.location.as_ref().filter(|own| own.has_folder());
+    Some(location.map_or("No folder".into(), |own| crate::model::folder_name(&own.path).into()))
 }
 
-/// The one icon of what the chat does or waits for.
-fn doing(
-    id: &ElementId,
-    shown: marks::Icon,
-    standing: &[Mark],
-    voice: &Row,
-    current: bool,
-    cx: &mut App,
-) -> Option<AnyElement> {
-    let look = cx.look();
-    let quiet = if current {
-        look.text_muted
-    } else {
-        look.text_faint
-    };
-    let id = id.clone();
-    Some(match shown {
-        marks::Icon::Snoozed => icon("alarm-clock", 14.).color(quiet).into_any_element(),
-        // It stands in the running time's place.
-        marks::Icon::Resting => return None,
-        marks::Icon::Limited => limited_mark(voice, cx),
-        marks::Icon::Compacting => {
-            let idle = voice.running().is_some_and(|reply| reply.idle_compact);
-            let color = if idle {
-                look.text_muted
-            } else {
-                look.accent_strong
-            };
-            signs::compacting(id, color).into_any_element()
-        }
-        marks::Icon::Monitor => signs::monitor(id, look.accent_strong).into_any_element(),
-        marks::Icon::Standing(at) => reservations::sign(id, &standing[at], cx),
-    })
+/// Opens the chat of a row: in a tab of its own with Ctrl or the middle button, and with the keyboard in
+/// its message box where the reader has that.
+pub(in crate::sidebar) fn open(id: &SharedString, apart: bool, window: &mut Window, cx: &mut App) {
+    match apart {
+        true => frame::go(Place::Chat(id.clone()), true, cx),
+        false => actions::open(id, cx),
+    }
+    if look::acts(cx).opened && !frame::Fit::of(window).phone() {
+        composer::focus(cx);
+    }
 }
 
 /// A chat's own row.
 pub(in crate::sidebar) fn chat(
     id: &SharedString,
-    pinned: Option<usize>,
-    held: Held,
+    held: &FocusHandle,
     of: &Drawing,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> El {
+    let _ = window;
     let model = cx.model().clone();
-    let workspace = model.workspace.read(cx);
-    let Some(row) = workspace.row(id).cloned() else {
-        return div().into_any_element();
+    let Some(row) = model.workspace.read(cx).row(id).cloned() else {
+        return el("div.row");
     };
-    let look = cx.look();
+    let own = cx.own();
     let now = model.clock.read(cx).now();
-    let watch = watch(cx);
-    let board = of.shown.board.borrow();
-    let compared = board.compared.of(id).cloned();
-    let runs: Vec<SharedString> = match &compared {
-        Some(comparison) => {
-            let runs = comparison.runs.iter();
-            runs.map(|run| run.conversation_id.clone()).collect()
-        }
-        None => vec![id.clone()],
+    let (compared, voice, mail) = {
+        let board = of.shown.board.borrow();
+        let workspace = model.workspace.read(cx);
+        let compared = board.compared.of(id).map(|own| own.runs.len());
+        let voice = board.compared.voice(&row, |id| workspace.row(id), now).clone();
+        let mail = board.mail.get(id).cloned().unwrap_or_default();
+        (compared, voice, mail)
     };
-    let workspace = model.workspace.read(cx);
-    let voice = board
-        .compared
-        .voice(&row, |id| workspace.row(id), now)
-        .clone();
     let reply = voice.running();
-    let limited = reply.is_none() && limits::at_limit(&voice, now);
-    let monitored = {
-        let find = |id: &str| workspace.row(id);
-        let kept = watch.read(cx).monitored();
-        board.compared.monitored_rows(kept, find).contains(id)
-    };
-    let unread = watch.read(cx).is_unread(id);
-    let finished = reply.is_none() && !limited && !monitored && unread;
-    let told = reply.is_some() && unread;
-    let monitors =
-        runs.iter()
-            .filter(|_| reply.is_none())
-            .fold(work::Monitors::default(), |all, run| {
-                let own = work::monitors(run, cx);
-                work::Monitors {
-                    running: all.running + own.running,
-                    acting: all.acting || own.acting,
-                }
-            });
-    let monitors = work::Monitors {
-        acting: monitors.acting && monitors.running == 0,
-        ..monitors
-    };
+    let mut light = lights::of(id, cx);
+    // Its envelope comes as the message lands on it.
+    light.mail &= !of.stage.borrow().travels.arriving(&mail, now);
     let plan = Progress::of(&voice);
-    let snoozed = actions::snoozed(id, cx).is_some();
-    let names: Vec<&str> = runs.iter().map(AsRef::as_ref).collect();
-    let standing = reservations::marks(&names, cx);
-    let compacting = reply.is_some_and(Message::is_compacting);
-    let rest = reply.and_then(Message::rests);
-    let asking = reply.is_some_and(Message::awaits_answer);
-    let nested = of.shown.nested(id);
-    let folded = nested == Some(true);
-    let is_nested = nested.is_some();
-    // Those that ask under a folded row are told by it.
-    let asks_below: Vec<SharedString> = board
-        .under
-        .rows
-        .get(id)
-        .into_iter()
-        .flatten()
-        .filter(|_| folded)
-        .filter_map(|id| workspace.row(id))
-        .filter(|row| started::standing(row) == started::Standing::Asking)
-        .map(|row| row.title.clone())
-        .collect();
-    let started_runs = board.under.rows.get(id).is_some_and(|under| {
-        let mut under = under.iter();
-        under.any(|id| actions::is_running(id, cx))
-    });
-    let archivable = !row.archived && row.running().is_none() && reply.is_none() && !started_runs;
-
-    let mut notes: Vec<String> = Vec::new();
-    notes.extend(plan.map(Progress::text));
-    notes.extend(finished.then(|| "New reply".to_owned()));
-    notes.extend(marks::monitor_notes(monitors));
-    notes.extend(snoozed.then(|| "Snoozed".to_owned()));
-    if limited {
-        notes.extend(limits::notes(&voice, now));
-    }
-    notes.extend(compacting.then(|| "Compacting context".to_owned()));
-    notes.extend(told.then(|| "New message".to_owned()));
-    notes.extend(rest.map(|(until, _)| marks::resting_note(until as format::Millis, now)));
-    let mail = board.mail.get(id).cloned().unwrap_or_default();
-    let named = |id: &str| -> SharedString {
-        let row = workspace.row(id);
-        row.map_or("another chat".into(), |row| row.title.clone())
-    };
-    notes.extend(mail::note(&mail, named));
-    notes.extend(standing.iter().map(|mark| mark.title.to_string()));
-    let waits = asks_below
-        .iter()
-        .map(|title| format!("{title} waits for you"));
-    let several = compared.as_ref().map(|comparison| comparison.runs.len());
-    let hint: Vec<String> = [row.title.to_string()]
-        .into_iter()
-        .chain(several.map(|runs| format!("{runs} runs")))
-        .chain(notes.iter().cloned())
-        .chain(waits.clone())
-        .collect();
-    let says_more = !notes.is_empty() || several.is_some() || !asks_below.is_empty();
-    let name: Vec<String> = [row.title.to_string()]
-        .into_iter()
-        .chain(several.map(|runs| format!("comparison of {runs} runs")))
-        .chain(notes.iter().map(|note| note.to_lowercase()))
-        .chain(waits)
-        .collect();
-    let used = used(&row, &voice, cx);
     let current = is_open(&row, cx);
-    let location = pinned.and_then(|at| {
-        let group = board.group_of(of.shown.scope);
-        Some(group.pinned.get(at)?.location.clone())
-    });
-    let own_icon = match &location {
-        _ if compared.is_some() => Some(icon("columns-3", 13.)),
-        Some(Some(location)) if location.has_folder() => {
-            Some(folder_icon(board.icons.of(location), 13.))
-        }
-        Some(_) => Some(icon("message-circle", 13.)),
-        None => None,
+    let two = own.row.lines == 2;
+    let used = used(&row, &voice, cx);
+    let running = reply.is_some() && light.state.map(Standing::of) == Some(Standing::Works);
+    let mut notes = vec![row.title.to_string()];
+    notes.extend(compared.map(|runs| format!("comparison of {runs} runs")));
+    notes.extend(plan.map(|plan| plan.text().to_lowercase()));
+    notes.extend((!light.why.is_empty()).then(|| light.why.to_lowercase()));
+    notes.extend(light.mail.then(|| "a message from another chat".to_owned()));
+    let mark = match compared {
+        Some(_) => Some(icon("columns-3", 16.)),
+        None => own.row.print.then(|| print_of(&used, 17., own.row.account)),
     };
-    drop(board);
-
-    let doing_now = Doing {
-        marks: &standing,
-        asking,
-        compacting,
-        snoozed: reply.is_none() && snoozed,
-        limited,
-        monitored: monitors.running > 0 || monitors.acting,
-        resting: rest.is_some(),
+    let under = two.then(|| does(id, &light, cx)).flatten();
+    let steps = plan.filter(|_| own.row.plan && reply.is_some());
+    let time = match own.row.time && running {
+        true => reply.and_then(|reply| runs(began(reply), cx)),
+        false => None,
     };
-    let shown_icon = marks::icon(doing_now);
-    let element = held.id.clone();
-    let mark = shown_icon.and_then(|shown| doing(&element, shown, &standing, &voice, current, cx));
-    let arriving = marks_move(cx) && of.stage.borrow().travels.arriving(&mail, now);
-    let mail = envelope(&element, !mail.is_empty(), arriving, window, cx);
-    let end = if asking || !asks_below.is_empty() {
-        Some(question(&element, cx))
-    } else if shown_icon == Some(marks::Icon::Resting) {
-        let quiet = if current {
-            look.text_muted
-        } else {
-            look.text_faint
-        };
-        Some(icon("moon", 14.).color(quiet).into_any_element())
-    } else {
-        reply.map(|reply| running_time(began(reply), reply.idle_compact, cx))
-    };
-
-    let (away, fold) = (part(&element, "archive"), part(&element, "fold"));
-    let (over_away, on_away) = Tail::touched(&away, window, cx);
-    let (over_fold, on_fold) = Tail::touched(&fold, window, cx);
-    let hovered = held.hovered() || (over_away && archivable) || (over_fold && is_nested);
-    let keyed = shows_focus(&held.focus, window);
-    let one = px(8.) + look.control_px(24.);
-    let two = px(10.) + look.control_px(48.);
-    let right = if is_nested && archivable && (hovered || keyed || on_away || on_fold) {
-        two
-    } else if folded
-        || ((archivable || is_nested) && (hovered || keyed))
-        || (archivable && on_away)
-        || (is_nested && on_fold)
-    {
-        one
-    } else {
-        px(10.)
-    };
-    let stands = Stands {
-        current,
-        ..Stands::default()
-    };
-    let says = Says {
-        hint: hint.join(" · "),
-        name: Some(if says_more {
-            name.join(", ")
-        } else {
-            row.title.to_string()
-        }),
-        about: Some(used.label.clone()),
-    };
-    let left = px(15.) + look.control_px(14.);
-    let quiet_icon = if current {
-        look.text_secondary
-    } else {
-        look.text_faint
-    };
-    let face = surface(&held, stands, says, (left, right), window, cx)
-        .aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown")
-        .child(uses_mark(&element, &used, false, cx))
-        .children(own_icon.map(|own| own.color(quiet_icon)))
-        .child(title(row.title.clone()))
-        .children(mail)
+    let end = el("span.end")
+        .children(steps.map(|plan| el("small").child(format!("{}/{}", plan.count, plan.total))))
+        .children(time)
+        .children(light.draw());
+    let (list, opened) = (of.list.clone(), id.clone());
+    let face = button(held)
+        .key(super::super::lines::chat_key(id))
+        .says(notes.join(", "))
+        .aria_description(used.label.clone())
+        .aria_selected(current)
         .children(mark)
-        .children(plan.map(|plan| {
-            div()
-                .flex_none()
-                .sized(look.text_xs, &look)
-                .weight(500.)
-                .text_color(look.text_muted)
-                .font_features(look.interface.with(&[("tnum", 1)]))
-                .child(format!("{}/{}", plan.count, plan.total))
-        }))
-        .children(end)
-        .when(finished || told, |face| face.child(unread_dot(&look)));
-    let face = presses(face, &held.focus, Of::Chat(id.clone()), of);
-    let opens = {
-        let (list, id) = (of.list.clone(), id.clone());
-        move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+        .child(named(row.title.clone(), under))
+        .child(end)
+        .press(move |press, window, cx| {
             // The click that ends a drag opens nothing.
-            if !list.update(cx, |list, _| list.was_dragged()) {
-                actions::open(&id, cx);
+            if list.update(cx, |list, _| list.was_dragged()) {
+                return;
             }
-        }
-    };
-    let radius = look.radius_sm;
-    let whole = div()
-        .relative()
-        .size_full()
-        .child(ringed(face.on_click(opens), &held, radius));
-    let whole = whole.children(archivable.then(|| {
-        let nested_right = px(5.) + look.control_px(24.);
-        let tail = Tail {
-            id: away,
-            icon: "archive",
-            icon_size: 14.,
-            turned: 0.,
-            name: format!("Move {} to history", row.title),
-            hint: "Move to history".into(),
-            right: if is_nested { nested_right } else { px(3.) },
-            shows: hovered || keyed || on_away || on_fold,
-            expanded: None,
-        };
-        let (list, id) = (of.list.clone(), id.clone());
-        tail.draw(
-            move |_, cx| {
-                list.update(cx, |list, cx| {
-                    list.leave(&id, cx, |id, cx| {
-                        actions::archive(id, cx);
-                    });
+            if press.event.click_count() == 2 {
+                let nav = cx.model().nav.clone();
+                return nav.update(cx, |nav, cx| nav.keep(cx));
+            }
+            let apart = press.event.modifiers().secondary(cx);
+            open(&opened, apart, window, cx);
+        });
+    let middle = id.clone();
+    let archivable = !row.archived && actions::can_archive(id, cx);
+    let whole = el("div.row")
+        .attr("data-part", "row")
+        .class_if(current, "on")
+        .class_if(two, "two")
+        .on_mouse_down(MouseButton::Middle, |_, window, _| window.prevent_default())
+        .on_mouse_up(MouseButton::Middle, move |_, window, cx| open(&middle, true, window, cx))
+        .child(face);
+    let back = row.archived.then(|| {
+        let own = id.clone();
+        let says = format!("Move {} back to Chats", row.title);
+        act(format!("chat:{id}/back"), "inbox", "Back to Chats", says, move |_, cx| {
+            actions::bring_back(&own, cx);
+        })
+    });
+    let away = archivable.then(|| {
+        let (list, own) = (of.list.clone(), id.clone());
+        let says = format!("Move {} to history", row.title);
+        act(format!("chat:{id}/archive"), "archive", "Move to history", says, move |_, cx| {
+            list.update(cx, |list, cx| {
+                list.leave(&own, cx, |id, cx| {
+                    actions::archive(id, cx);
                 });
-            },
-            window,
-            cx,
-        )
-    }));
-    let whole = whole.children(is_nested.then(|| {
-        let shows = hovered || keyed || on_away || on_fold || folded;
-        fold_button(
-            fold,
-            format!("chat:{id}"),
-            &row.title,
-            folded,
-            shows,
-            window,
-            cx,
-        )
-    }));
-    whole.into_any_element()
+            });
+        })
+    });
+    let whole = whole.children(back).children(away);
+    peeked(answers(whole, Of::Chat(id.clone()), of), id)
+}
+
+/// A chat of the rail: its print alone, with its light.
+pub(in crate::sidebar) fn peg(
+    id: &SharedString,
+    title: SharedString,
+    used: &super::Used,
+    light: Option<El>,
+    on: bool,
+) -> El {
+    let (opened, menu) = (id.clone(), id.clone());
+    let own = el("button.peg")
+        .key(super::super::lines::chat_key(id))
+        .class_if(on, "on")
+        .says(title)
+        .child(print_of(used, 22., true))
+        .children(light)
+        .press(move |press, window, cx| {
+            let apart = press.event.modifiers().secondary(cx);
+            open(&opened, apart, window, cx);
+        })
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            cx.stop_propagation();
+            let id = menu.clone();
+            crate::kit::menu_here("chat", event.position).label("Chat").open(
+                move |window, cx| super::super::chat_menu(&id, None, Some("row"), window, cx),
+                window,
+                cx,
+            );
+        });
+    peeked(own, id)
+}
+
+type Act = fn(&SharedString, &mut App);
+
+/// The chats that are back by themselves: snoozed until this start, or stopped by a limit that has reset.
+pub(in crate::sidebar) fn backs(
+    chats: &[(SharedString, bool)],
+    places: impl Fn(&SharedString, &mut App) -> FocusHandle,
+    of: &Drawing,
+    cx: &mut App,
+) -> El {
+    let own = cx.own();
+    let heading = el("header").child(
+        el("span.fold")
+            .child(icon("alarm-clock", 15.))
+            .child(el("span").child("Back again")),
+    );
+    let mut group = el("section.group.backs").role("group").says("Back again").child(heading);
+    for (id, reset) in chats {
+        let Some(row) = cx.model().workspace.read(cx).row(id).cloned() else {
+            continue;
+        };
+        let used = used(&row, &row, cx);
+        let why = if *reset { "Its limit has reset" } else { "Snoozed until now" };
+        let current = is_open(&row, cx);
+        let place = places(id, cx);
+        let opened = id.clone();
+        let face = button(&place)
+            .key(SharedString::from(format!("card:{id}/open")))
+            .says(format!("{}, {}", row.title, why.to_lowercase()))
+            .child(print_of(&used, 17., own.row.account))
+            .child(named(row.title.clone(), Some(why.into())))
+            .press(move |_, _, cx| actions::open_card(&opened, cx));
+        let snooze: Act = |id, cx| _ = actions::snooze(id, cx);
+        let end: Act = |id, cx| actions::end_snooze(id, cx);
+        let go_on: Act = |id, cx| actions::go_on(id, cx);
+        let dismiss: Act = |id, cx| actions::dismiss(id, cx);
+        let [first, second]: [(&str, &str, &str, Act); 2] = match reset {
+            true => [
+                ("go-on", "play", "Go on", go_on),
+                ("dismiss", "x", "Leave it in History", dismiss),
+            ],
+            false => [
+                ("again", "alarm-clock", "Snooze again", snooze),
+                ("close", "x", "Leave it in History", end),
+            ],
+        };
+        let acts = [(first, "two-act"), (second, "x")].map(|((key, glyph, title, act), class)| {
+            let (list, chat) = (of.list.clone(), id.clone());
+            ib(glyph, title)
+                .key(SharedString::from(format!("card:{id}/{key}")))
+                .class("act")
+                .class_if(class == "two-act", class)
+                .press(move |_, _, cx| {
+                    // The card goes, and the keyboard moves on to the one now in its place.
+                    list.update(cx, |list, cx| list.leave_card(&chat, act, cx));
+                })
+        });
+        group = group.child(
+            el("div.row.two")
+                .key(SharedString::from(format!("card:{id}")))
+                .class_if(current, "on")
+                .child(face)
+                .children(acts),
+        );
+    }
+    group
 }

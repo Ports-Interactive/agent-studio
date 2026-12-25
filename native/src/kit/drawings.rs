@@ -61,6 +61,15 @@ pub fn icon(name: &str, size: f32) -> El {
     svg(&text)
 }
 
+/// The icon a model chose for a folder, or the folder's mark for one this release does not know.
+pub fn folder_icon(chosen: Option<&SharedString>, size: f32) -> El {
+    let known = |name: &&SharedString| {
+        ICONS.binary_search_by(|(own, ..)| (*own).cmp(name)).is_ok()
+            || crate::assets::has_icon(name)
+    };
+    icon(chosen.filter(known).map_or("folder", |name| name), size)
+}
+
 /// A model's print `size` wide and high, framed in its account's color where that is told. One of no
 /// known line has its provider's glyph.
 pub fn print(of: &ModelMark, size: f32, account: Option<Hsla>) -> El {

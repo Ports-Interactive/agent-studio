@@ -1,0 +1,5626 @@
+{
+ "version": 3,
+ "now": "2026-12-24T14:58:00.000Z",
+ "installation": {
+  "id": "00000000-0000-4000-8000-000000000006",
+  "computerId": "00000000-0000-4000-8000-000000000005",
+  "name": "Desktop",
+  "platform": "windows"
+ },
+ "fleet": {
+  "computers": [
+   {
+    "id": "00000000-0000-4000-8000-000000000005",
+    "name": "Desktop"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000062",
+    "name": "VPS"
+   }
+  ],
+  "environments": [
+   {
+    "id": "00000000-0000-4000-8000-000000000006",
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "name": "Windows",
+    "platform": "windows"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000051",
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "name": "WSL · Ubuntu",
+    "platform": "wsl",
+    "distribution": "Ubuntu",
+    "discoveredOn": "00000000-0000-4000-8000-000000000006"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000063",
+    "computerId": "00000000-0000-4000-8000-000000000062",
+    "name": "Linux",
+    "platform": "linux"
+   }
+  ],
+  "accounts": [
+   {
+    "id": "00000000-0000-4000-8000-000000000289",
+    "name": "harbor.keeper.dev",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000291",
+    "name": "harbor.games.dev",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000293",
+    "name": "harborkeeperb",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000295",
+    "name": "hkeepb",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000296",
+    "name": "team@northwind.example",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000297",
+    "name": "harbor.keeper.dev",
+    "provider": "codex",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000298",
+    "name": "harbor.games.dev",
+    "provider": "codex",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000300",
+    "name": "harborkeeperb",
+    "provider": "codex",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000301",
+    "name": "Gemini CLI login",
+    "provider": "gemini",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000303",
+    "name": "Claude CLI login",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000304",
+    "name": "harborkeeperb",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000305",
+    "name": "hkeepb",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000307",
+    "name": "Claude CLI login",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000308",
+    "name": "Northwind",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000309",
+    "name": "Northwind 2",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000310",
+    "name": "Codex CLI login",
+    "provider": "codex",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000311",
+    "name": "harbor.games.dev",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000312",
+    "name": "Northwind",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000313",
+    "name": "Codex CLI login",
+    "provider": "codex",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000314",
+    "name": "Gemini CLI login",
+    "provider": "gemini",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000315",
+    "name": "harbor.games.dev",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000316",
+    "name": "Claude CLI login",
+    "provider": "claude",
+    "purpose": "personal"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000317",
+    "name": "Claude CLI login",
+    "provider": "claude",
+    "purpose": "personal"
+   }
+  ],
+  "connections": [
+   {
+    "id": "00000000-0000-4000-8000-000000000009",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "accountId": "00000000-0000-4000-8000-000000000289",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000290",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000289",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000028",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "accountId": "00000000-0000-4000-8000-000000000291",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000292",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000291",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000042",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "accountId": "00000000-0000-4000-8000-000000000293",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000294",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000293",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000035",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "accountId": "00000000-0000-4000-8000-000000000295",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000203",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000295",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000003",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "accountId": "00000000-0000-4000-8000-000000000296",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000281",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000296",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000017",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "accountId": "00000000-0000-4000-8000-000000000297",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000208",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000297",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000133",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "accountId": "00000000-0000-4000-8000-000000000298",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000299",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000298",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000096",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "accountId": "00000000-0000-4000-8000-000000000300",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000185",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000300",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000024",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "accountId": "00000000-0000-4000-8000-000000000301",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000302",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000303",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000276",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000304",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000054",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000305",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000306",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000307",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000119",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000308",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000114",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000309",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000049",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "accountId": "00000000-0000-4000-8000-000000000310",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000060",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "accountId": "00000000-0000-4000-8000-000000000311",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000066",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "accountId": "00000000-0000-4000-8000-000000000312",
+    "profile": "isolated"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000139",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "accountId": "00000000-0000-4000-8000-000000000313",
+    "profile": "existing"
+   },
+   {
+    "id": "00000000-0000-4000-8000-000000000128",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "accountId": "00000000-0000-4000-8000-000000000314",
+    "profile": "existing"
+   }
+  ]
+ },
+ "accountColors": [
+  {
+   "accountId": "00000000-0000-4000-8000-000000000289",
+   "color": "yellow"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000291",
+   "color": "orange"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000293",
+   "color": "violet"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000295",
+   "color": "red"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000296",
+   "color": "green"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000297",
+   "color": "teal"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000298",
+   "color": "pink"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000300",
+   "color": "brown"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000301",
+   "color": "blue"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000303",
+   "color": "blue"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000304",
+   "color": "red"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000305",
+   "color": "green"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000307",
+   "color": "gray"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000308",
+   "color": "gray"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000309",
+   "color": "pink"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000310",
+   "color": "violet"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000311",
+   "color": "brown"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000312",
+   "color": "green"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000313",
+   "color": "red"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000314",
+   "color": "orange"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000315",
+   "color": "teal"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000316",
+   "color": "violet"
+  },
+  {
+   "accountId": "00000000-0000-4000-8000-000000000317",
+   "color": "pink"
+  }
+ ],
+ "folderIcons": [
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000006",
+   "path": "C:\\Projects\\tidepool",
+   "icon": "sailboat",
+   "chosenAt": "2026-12-23T14:58:00.000Z"
+  },
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000006",
+   "path": "C:\\Projects\\lantern",
+   "icon": "lamp",
+   "chosenAt": "2026-12-23T14:58:00.000Z"
+  },
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000006",
+   "path": "C:\\Projects\\logbook",
+   "icon": "book-open",
+   "chosenAt": "2026-12-23T14:58:00.000Z"
+  },
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000051",
+   "path": "/home/me/buoys",
+   "icon": "anchor",
+   "chosenAt": "2026-12-23T14:58:00.000Z"
+  },
+  {
+   "environmentId": "00000000-0000-4000-8000-000000000063",
+   "path": "/srv/harbour",
+   "icon": "globe",
+   "chosenAt": "2026-12-23T14:58:00.000Z"
+  }
+ ],
+ "pins": [
+  {
+   "conversationId": "00000000-0000-4000-8000-000000000004",
+   "at": "2026-12-23T14:58:00.000Z"
+  }
+ ],
+ "appSessions": [
+  {
+   "id": "00000000-0000-4000-8000-000000000077",
+   "environmentId": "00000000-0000-4000-8000-000000000006",
+   "startedAt": "2026-12-24T10:58:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000078",
+   "environmentId": "00000000-0000-4000-8000-000000000006",
+   "startedAt": "2026-12-24T12:41:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000104",
+   "environmentId": "00000000-0000-4000-8000-000000000006",
+   "startedAt": "2026-12-23T21:20:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000137",
+   "environmentId": "00000000-0000-4000-8000-000000000006",
+   "startedAt": "2026-12-23T12:02:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000159",
+   "environmentId": "00000000-0000-4000-8000-000000000006",
+   "startedAt": "2026-12-22T17:35:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000193",
+   "environmentId": "00000000-0000-4000-8000-000000000006",
+   "startedAt": "2026-12-21T23:10:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000212",
+   "environmentId": "00000000-0000-4000-8000-000000000006",
+   "startedAt": "2026-12-21T12:15:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000237",
+   "environmentId": "00000000-0000-4000-8000-000000000006",
+   "startedAt": "2026-12-24T20:42:00.000Z"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000266",
+   "environmentId": "00000000-0000-4000-8000-000000000006",
+   "startedAt": "2026-12-24T14:59:00.000Z"
+  }
+ ],
+ "preferences": {
+  "lastProvider": "claude",
+  "modelByProvider": {
+   "claude": "opus",
+   "codex": "gpt-6.3-astra",
+   "gemini": "gemini-4-neon"
+  },
+  "reasoningByProvider": {
+   "claude": "max"
+  },
+  "recentLocations": [
+   {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\lantern"
+   },
+   {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "path": "/home/me/buoys"
+   },
+   {
+    "computerId": "00000000-0000-4000-8000-000000000062",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "path": "/srv/harbour"
+   }
+  ]
+ },
+ "conversations": [
+  {
+   "id": "00000000-0000-4000-8000-000000000004",
+   "title": "The week on one sheet",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "max",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000003"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   "createdAt": "2026-12-21T12:11:00.000Z",
+   "updatedAt": "2026-12-21T12:12:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000001",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k191",
+        "startMs": 80600,
+        "elapsedMs": 3000,
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\logbook\\src\\week.svelte"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Edit",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k192",
+        "startMs": 164200,
+        "elapsedMs": 3000,
+        "name": "Edit",
+        "operation": "edit",
+        "path": "C:\\Projects\\logbook\\src\\week.svelte"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Bash",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k193",
+        "startMs": 247800,
+        "elapsedMs": 3000,
+        "name": "Bash",
+        "operation": "command",
+        "commandRun": true,
+        "shell": "bash",
+        "command": "npm run print",
+        "output": {
+         "lines": 1,
+         "bytes": 200,
+         "exitCode": 0
+        }
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "It fits on one sheet now, with a small curve of the tide beside each day. This is the third version, with the weekend set apart."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T12:12:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000002",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000003"
+     },
+     "modelName": "Fable 5.5",
+     "executionLabel": "Desktop / Windows",
+     "durationMs": 412000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000014",
+   "title": "Show the wind under the tide",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "max",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000009"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-24T14:57:00.000Z",
+   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000007",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "reasoning",
+       "id": "k199",
+       "revision": 1,
+       "text": "The table knows when the water turns. Between two turns the height follows half a cosine, so four numbers a day are enough for the whole curve."
+      },
+      {
+       "type": "markdown",
+       "text": "The table already knows when the water turns, so the chart can draw its curve from that."
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k202",
+        "startMs": 60250,
+        "elapsedMs": 3000,
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\tide.ts"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k203",
+        "startMs": 80333,
+        "elapsedMs": 3000,
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\tidepool\\src\\routes\\harbour\\+page.svelte"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Grep",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k204",
+        "startMs": 100417,
+        "elapsedMs": 3000,
+        "name": "Grep",
+        "operation": "grep",
+        "query": "turns",
+        "path": "C:\\Projects\\tidepool"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Agents",
+       "tool": {
+        "revision": 1,
+        "category": "agent",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [
+         {
+          "id": "h263",
+          "name": "Gaps in the wind",
+          "status": "running",
+          "task": "Find the harbours whose readings of the wind have gaps.",
+          "startMs": 120500,
+          "model": "haiku",
+          "messages": []
+         },
+         {
+          "id": "h264",
+          "name": "The page at 390 pixels",
+          "status": "running",
+          "task": "Take pictures of the page at 390 pixels and say what breaks.",
+          "startMs": 120500,
+          "model": "sonnet",
+          "messages": []
+         }
+        ],
+        "id": "k205",
+        "startMs": 120500,
+        "elapsedMs": 74000,
+        "name": "Agents"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Write",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k208",
+        "startMs": 211583,
+        "elapsedMs": 41000,
+        "name": "Write",
+        "operation": "write",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\TideChart.svelte"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Bash",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k209",
+        "startMs": 269667,
+        "elapsedMs": 21000,
+        "name": "Bash",
+        "operation": "command",
+        "commandRun": true,
+        "shell": "bash",
+        "command": "npm test",
+        "output": {
+         "lines": 1,
+         "bytes": 200,
+         "exitCode": 0
+        }
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Edit",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k212",
+        "startMs": 307750,
+        "elapsedMs": 8000,
+        "name": "Edit",
+        "operation": "edit",
+        "path": "C:\\Projects\\tidepool\\src\\routes\\harbour\\+page.svelte"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Bash",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k213",
+        "startMs": 332833,
+        "elapsedMs": 13000,
+        "name": "Bash",
+        "operation": "command",
+        "commandRun": true,
+        "shell": "bash",
+        "command": "npm run build",
+        "output": {
+         "lines": 1,
+         "bytes": 200,
+         "exitCode": 0
+        }
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "The page opens with a chart. High and low water are marked on the curve, and the table stays below it."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T21:20:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000008",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000009"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Desktop / Windows",
+     "durationMs": 380000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000010",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Bash",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k238",
+        "startMs": 25000,
+        "elapsedMs": 3000,
+        "name": "Bash",
+        "operation": "command",
+        "commandRun": true,
+        "shell": "bash",
+        "command": "git log --oneline v1.3..",
+        "detail": "What has changed since 1.3",
+        "output": {
+         "lines": 4,
+         "bytes": 200,
+         "exitCode": 0
+        }
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Write",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k239",
+        "startMs": 53000,
+        "elapsedMs": 3000,
+        "name": "Write",
+        "operation": "write",
+        "path": "C:\\Projects\\tidepool\\release-notes.html"
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "The page tells what is new in three short parts, and prints on one sheet."
+      },
+      {
+       "type": "markdown",
+       "text": "The names of the harbours are as the readings spell them."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T14:21:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000011",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000009"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Desktop / Windows",
+     "durationMs": 131000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000012",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "reasoning",
+       "id": "k248",
+       "revision": 1,
+       "text": "The wind comes hourly, the tide by its turns. One line of hours has to carry both."
+      },
+      {
+       "type": "markdown",
+       "text": "The wind comes hourly, the tide by its turns. I’ll put both on one line of hours."
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k252",
+        "startMs": 6750,
+        "elapsedMs": 2750,
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\stations.ts"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k254",
+        "startMs": 9500,
+        "elapsedMs": 2750,
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\TideChart.svelte"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Grep",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k255",
+        "startMs": 12250,
+        "elapsedMs": 3250,
+        "name": "Grep",
+        "operation": "grep",
+        "query": "windAt",
+        "path": "C:\\Projects\\tidepool"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Write",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k257",
+        "startMs": 15750,
+        "elapsedMs": 5000,
+        "name": "Write",
+        "operation": "write",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\Wind.svelte"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Edit",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k259",
+        "startMs": 20750,
+        "elapsedMs": 5000,
+        "name": "Edit",
+        "operation": "edit",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\TideChart.svelte"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Agents",
+       "tool": {
+        "revision": 1,
+        "category": "agent",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [
+         {
+          "id": "h263",
+          "name": "Gaps in the wind",
+          "status": "running",
+          "task": "Find the harbours whose readings of the wind have gaps.",
+          "startMs": 26000,
+          "model": "haiku",
+          "messages": []
+         },
+         {
+          "id": "h264",
+          "name": "The page at 390 pixels",
+          "status": "running",
+          "task": "Take pictures of the page at 390 pixels and say what breaks.",
+          "startMs": 26000,
+          "model": "sonnet",
+          "messages": []
+         }
+        ],
+        "id": "k261",
+        "startMs": 26000,
+        "elapsedMs": 1000,
+        "name": "Agents"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Bash",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k269",
+        "startMs": 28750,
+        "elapsedMs": 4000,
+        "name": "Bash",
+        "operation": "command",
+        "commandRun": true,
+        "shell": "bash",
+        "command": "npm run check",
+        "output": {
+         "lines": 2,
+         "bytes": 200,
+         "exitCode": 0
+        }
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "The hours line up. Two agents look at the harbours without wind and at the narrow page while I test."
+      },
+      {
+       "type": "activity",
+       "text": "Bash",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "error",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k272",
+        "startMs": 34250,
+        "elapsedMs": 16000,
+        "name": "Bash",
+        "operation": "command",
+        "commandRun": true,
+        "shell": "bash",
+        "command": "npm test",
+        "output": {
+         "lines": 1,
+         "bytes": 200,
+         "exitCode": 1
+        }
+       }
+      },
+      {
+       "type": "reasoning",
+       "id": "k274",
+       "revision": 1,
+       "text": "Two tests still expect the old height."
+      }
+     ],
+     "status": "running",
+     "createdAt": "2026-12-24T14:58:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000013",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000009"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Desktop / Windows",
+     "plan": {
+      "steps": [
+       {
+        "text": "Read what the chart draws today",
+        "status": "complete"
+       },
+       {
+        "text": "Draw the wind under the tide",
+        "status": "complete"
+       },
+       {
+        "text": "Keep both charts in step",
+        "status": "running"
+       },
+       {
+        "text": "Mend the tests for the new height",
+        "status": "pending"
+       },
+       {
+        "text": "Show it on one page",
+        "status": "pending"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000018",
+   "title": "Review the chart’s code",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000017"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-24T14:57:00.000Z",
+   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000015",
+     "role": "assistant",
+     "blocks": [],
+     "status": "running",
+     "createdAt": "2026-12-24T14:58:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000016",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000017"
+     },
+     "modelName": "Astra 6.3",
+     "executionLabel": "Desktop / Windows"
+    }
+   ],
+   "startedBy": {
+    "conversationId": "00000000-0000-4000-8000-000000000014"
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000021",
+   "title": "Round the heights to a tenth",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000017"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-23T20:40:00.000Z",
+   "updatedAt": "2026-12-23T20:41:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000019",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Grep",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k225",
+        "startMs": 14200,
+        "elapsedMs": 3000,
+        "name": "Grep",
+        "operation": "grep",
+        "query": "toFixed",
+        "path": "C:\\Projects\\tidepool"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Edit",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k226",
+        "startMs": 31400,
+        "elapsedMs": 3000,
+        "name": "Edit",
+        "operation": "edit",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\tide.ts"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Bash",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k227",
+        "startMs": 48600,
+        "elapsedMs": 19000,
+        "name": "Bash",
+        "operation": "command",
+        "commandRun": true,
+        "shell": "bash",
+        "command": "npm test",
+        "output": {
+         "lines": 1,
+         "bytes": 200,
+         "exitCode": 0
+        }
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "Every height on the page has one digit after the point now. The readings themselves keep all of theirs."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T20:41:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000020",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000017"
+     },
+     "modelName": "Sol 6.2",
+     "executionLabel": "Desktop / Windows",
+     "durationMs": 96000
+    }
+   ],
+   "startedBy": {
+    "conversationId": "00000000-0000-4000-8000-000000000014"
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000025",
+   "title": "Is the photo still needed?",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "gemini",
+    "model": "gemini-4-neon",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000024"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-23T20:40:00.000Z",
+   "updatedAt": "2026-12-23T20:41:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000022",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Grep",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k232",
+        "startMs": 8000,
+        "elapsedMs": 3000,
+        "name": "Grep",
+        "operation": "grep",
+        "query": "harbour.jpg",
+        "path": "C:\\Projects\\tidepool"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k233",
+        "startMs": 19000,
+        "elapsedMs": 3000,
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\tidepool\\README.md"
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "Only the readme still shows it. The file can stay."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T20:41:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000023",
+     "settings": {
+      "provider": "gemini",
+      "model": "gemini-4-neon",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000024"
+     },
+     "modelName": "Neon 4",
+     "executionLabel": "Desktop / Windows",
+     "durationMs": 38000
+    }
+   ],
+   "startedBy": {
+    "conversationId": "00000000-0000-4000-8000-000000000014"
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000029",
+   "title": "Which map should the harbours use",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "max",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000028"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-24T14:57:00.000Z",
+   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000026",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "reasoning",
+       "id": "k277",
+       "revision": 1,
+       "text": "Depths matter here, streets do not."
+      },
+      {
+       "type": "activity",
+       "text": "Web search",
+       "tool": {
+        "revision": 1,
+        "category": "search",
+        "status": "complete",
+        "facts": [],
+        "sources": [
+         {
+          "title": "Open sea charts, free for small sites",
+          "url": "https://seacharts.example"
+         },
+         {
+          "title": "Tiles by satellite",
+          "url": "https://tiles.example"
+         },
+         {
+          "title": "Drawing a coast yourself",
+          "url": "https://coast.example"
+         }
+        ],
+        "agents": [],
+        "id": "k279",
+        "startMs": 5250,
+        "elapsedMs": 6000,
+        "name": "Web search",
+        "query": "open sea charts"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k280",
+        "startMs": 11250,
+        "elapsedMs": 2750,
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\tidepool\\src\\routes\\harbour\\+page.svelte"
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "Three would do. They differ in what they show of the coast."
+      }
+     ],
+     "status": "running",
+     "createdAt": "2026-12-24T14:58:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000027",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000028"
+     },
+     "modelName": "Fable 5.5",
+     "executionLabel": "Desktop / Windows",
+     "questions": [
+      {
+       "id": "q282",
+       "status": "pending",
+       "questions": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000032",
+   "title": "Read the forecast twice a day",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000028"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-24T14:43:00.000Z",
+   "updatedAt": "2026-12-24T14:44:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000030",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Grep",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k283",
+        "startMs": 62167,
+        "elapsedMs": 3000,
+        "name": "Grep",
+        "operation": "grep",
+        "query": "forecast",
+        "path": "C:\\Projects\\tidepool"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k284",
+        "startMs": 127333,
+        "elapsedMs": 3000,
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\tide.ts"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Edit",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k285",
+        "startMs": 192500,
+        "elapsedMs": 3000,
+        "name": "Edit",
+        "operation": "edit",
+        "path": "C:\\Projects\\tidepool\\src\\lib\\forecast.ts"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Bash",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k286",
+        "startMs": 257667,
+        "elapsedMs": 18000,
+        "name": "Bash",
+        "operation": "command",
+        "commandRun": true,
+        "shell": "bash",
+        "command": "npm test",
+        "output": {
+         "lines": 1,
+         "bytes": 200,
+         "exitCode": 0
+        }
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "It reads at 6:00 and at 18:00 now, and says so when the service does not answer."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T14:44:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000031",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000028"
+     },
+     "modelName": "Sonnet 5.6",
+     "executionLabel": "Desktop / Windows",
+     "durationMs": 400000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000036",
+   "title": "Plan the offline mode",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "max",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000035"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-24T14:57:00.000Z",
+   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000033",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k294",
+        "startMs": 250,
+        "elapsedMs": 2750,
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\lantern\\src\\light.rs"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k296",
+        "startMs": 3000,
+        "elapsedMs": 2750,
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\lantern\\src\\offline.rs"
+       }
+      },
+      {
+       "type": "reasoning",
+       "id": "k297",
+       "revision": 1,
+       "text": "What must it know when the phone is alone? The last readings, and how old they are."
+      },
+      {
+       "type": "markdown",
+       "text": "This is how I would do it, in three steps:"
+      }
+     ],
+     "status": "running",
+     "createdAt": "2026-12-24T14:58:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000034",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000035"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Desktop / Windows"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000039",
+   "title": "An icon for the lantern",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "gemini",
+    "model": "gemini-4-neon",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000024"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-24T14:57:00.000Z",
+   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000037",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "reasoning",
+       "id": "k302",
+       "revision": 1,
+       "text": "A lantern reads by its handle and its glow."
+      }
+     ],
+     "status": "running",
+     "createdAt": "2026-12-24T14:58:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000038",
+     "settings": {
+      "provider": "gemini",
+      "model": "gemini-4-neon",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000024"
+     },
+     "modelName": "Neon 4",
+     "executionLabel": "Desktop / Windows"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000043",
+   "title": "Keep the last station on the phone",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "max",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000042"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-24T14:57:00.000Z",
+   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000040",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k306",
+        "startMs": 250,
+        "elapsedMs": 2750,
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\lantern\\src\\offline.rs"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Grep",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k308",
+        "startMs": 3000,
+        "elapsedMs": 3250,
+        "name": "Grep",
+        "operation": "grep",
+        "query": "station",
+        "path": "C:\\Projects\\lantern"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Edit",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k309",
+        "startMs": 6250,
+        "elapsedMs": 6000,
+        "name": "Edit",
+        "operation": "edit",
+        "path": "C:\\Projects\\lantern\\src\\offline.rs"
+       }
+      }
+     ],
+     "status": "running",
+     "createdAt": "2026-12-24T14:58:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000041",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000042"
+     },
+     "modelName": "Fable 5.5",
+     "executionLabel": "Desktop / Windows"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000046",
+   "title": "The export cuts the last line of a week",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "max",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000003"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   "createdAt": "2026-12-24T14:57:00.000Z",
+   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000044",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Grep",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k313",
+        "startMs": 250,
+        "elapsedMs": 3250,
+        "name": "Grep",
+        "operation": "grep",
+        "query": "pageHeight",
+        "path": "C:\\Projects\\logbook"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k315",
+        "startMs": 3500,
+        "elapsedMs": 2750,
+        "name": "Read",
+        "operation": "read",
+        "path": "C:\\Projects\\logbook\\export\\pdf.ts"
+       }
+      },
+      {
+       "type": "reasoning",
+       "id": "k316",
+       "revision": 1,
+       "text": "The height of the footer is never taken off."
+      },
+      {
+       "type": "activity",
+       "text": "Edit",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k317",
+        "startMs": 12250,
+        "elapsedMs": 8000,
+        "name": "Edit",
+        "operation": "edit",
+        "path": "C:\\Projects\\logbook\\export\\pdf.ts"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Bash",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "running",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k318",
+        "startMs": 20250,
+        "elapsedMs": 5750,
+        "name": "Bash",
+        "operation": "command",
+        "commandRun": true,
+        "shell": "bash",
+        "command": "npm test",
+        "output": {
+         "lines": 1,
+         "bytes": 200,
+         "exitCode": 0
+        }
+       }
+      }
+     ],
+     "status": "running",
+     "createdAt": "2026-12-24T14:58:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000045",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000003"
+     },
+     "modelName": "Sonnet 5.6",
+     "executionLabel": "Desktop / Windows"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000050",
+   "title": "Bring the readings of the buoys in",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000049"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-24T14:57:00.000Z",
+   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000047",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k322",
+        "startMs": 500,
+        "elapsedMs": 2750,
+        "name": "Read",
+        "operation": "read",
+        "path": "/home/me/buoys/importer/radio.rs"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Write",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k324",
+        "startMs": 3250,
+        "elapsedMs": 7000,
+        "name": "Write",
+        "operation": "write",
+        "path": "/home/me/buoys/importer/read.rs"
+       }
+      }
+     ],
+     "status": "running",
+     "createdAt": "2026-12-24T14:58:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000048",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000049"
+     },
+     "modelName": "Sol 6.2",
+     "executionLabel": "Desktop / Windows",
+     "plan": {
+      "steps": [
+       {
+        "text": "Read the radio files",
+        "status": "complete"
+       },
+       {
+        "text": "Build the importer",
+        "status": "running"
+       },
+       {
+        "text": "Import a month",
+        "status": "pending"
+       },
+       {
+        "text": "Show what came in",
+        "status": "pending"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000057",
+   "title": "Listen to the buoys over the radio",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "max",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000054"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-24T13:39:00.000Z",
+   "updatedAt": "2026-12-24T13:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000052",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k327",
+        "startMs": 9167,
+        "elapsedMs": 3000,
+        "name": "Read",
+        "operation": "read",
+        "path": "/home/me/buoys/importer/radio.rs"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k328",
+        "startMs": 21333,
+        "elapsedMs": 3000,
+        "name": "Read",
+        "operation": "read",
+        "path": "/home/me/buoys/importer/read.rs"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Grep",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k329",
+        "startMs": 33500,
+        "elapsedMs": 3000,
+        "name": "Grep",
+        "operation": "grep",
+        "query": "readings",
+        "path": "/home/me/buoys"
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "In four steps. Press one to see what happens there, or send a reading along the way:"
+      },
+      {
+       "type": "markdown",
+       "text": "The slowest part is the radio itself. Everything after it takes less than half a second."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T13:36:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000053",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000054"
+     },
+     "modelName": "Fable 5.5",
+     "executionLabel": "Desktop / Windows",
+     "durationMs": 64000
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000055",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k336",
+        "startMs": 22500,
+        "elapsedMs": 3000,
+        "name": "Read",
+        "operation": "read",
+        "path": "/home/me/buoys/importer/radio.rs"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Bash",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k337",
+        "startMs": 48000,
+        "elapsedMs": 3000,
+        "name": "Bash",
+        "operation": "command",
+        "commandRun": true,
+        "shell": "bash",
+        "command": "tail -f radio.log",
+        "output": {
+         "lines": 1,
+         "bytes": 200,
+         "exitCode": 0
+        }
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "I listen in the background and write here when a buoy is silent for more than 30 minutes."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T13:40:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000056",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000054"
+     },
+     "modelName": "Fable 5.5",
+     "executionLabel": "Desktop / Windows",
+     "durationMs": 96000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000061",
+   "title": "Move the site to the new server",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "max",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000060"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000062",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "path": "/srv/harbour"
+   },
+   "createdAt": "2026-12-24T14:57:00.000Z",
+   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000058",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k345",
+        "startMs": 250,
+        "elapsedMs": 2750,
+        "name": "Read",
+        "operation": "read",
+        "path": "/srv/harbour/nginx.conf"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k347",
+        "startMs": 3000,
+        "elapsedMs": 2750,
+        "name": "Read",
+        "operation": "read",
+        "path": "/srv/harbour/deploy/site.sh"
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Bash",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "error",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k348",
+        "startMs": 5750,
+        "elapsedMs": 6000,
+        "name": "Bash",
+        "operation": "command",
+        "commandRun": true,
+        "shell": "bash",
+        "command": "rsync -a site/ new:/srv/site/",
+        "output": {
+         "lines": 1,
+         "bytes": 200,
+         "exitCode": 1
+        }
+       }
+      }
+     ],
+     "status": "running",
+     "createdAt": "2026-12-24T14:58:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000059",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000060"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Desktop / Windows"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000067",
+   "title": "Take the photos out of git",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "max",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000066"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000062",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "path": "/srv/harbour"
+   },
+   "createdAt": "2026-12-24T14:57:00.000Z",
+   "updatedAt": "2026-12-24T14:58:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000064",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Bash",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k352",
+        "startMs": 250,
+        "elapsedMs": 4000,
+        "name": "Bash",
+        "operation": "command",
+        "commandRun": true,
+        "shell": "bash",
+        "command": "git count-objects -vH",
+        "output": {
+         "lines": 1,
+         "bytes": 200,
+         "exitCode": 0
+        }
+       }
+      },
+      {
+       "type": "reasoning",
+       "id": "k354",
+       "revision": 1,
+       "text": "Most of it is photos nobody links to any more."
+      }
+     ],
+     "status": "running",
+     "createdAt": "2026-12-24T14:58:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000065",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000066"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Desktop / Windows"
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000070",
+   "title": "What is a neap tide?",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "max",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000035"
+   },
+   "createdAt": "2026-12-24T12:39:00.000Z",
+   "updatedAt": "2026-12-24T12:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000068",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "reasoning",
+       "id": "k355",
+       "revision": 1,
+       "text": "Best shown with the moon itself: they can move it and see the water follow."
+      },
+      {
+       "type": "markdown",
+       "text": "Twice a month the sun and the moon pull at right angles, and the water moves the least. That is a **neap tide**. Drag the moon around the earth and watch the range:"
+      },
+      {
+       "type": "markdown",
+       "text": "Next Wednesday the moon is in its last quarter, day 22. That is why the table shows the smallest range of the month."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T12:40:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000069",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000035"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Desktop / Windows",
+     "durationMs": 52000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000073",
+   "title": "Names of the islands in both languages",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "haiku",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000035"
+   },
+   "createdAt": "2026-12-24T13:39:00.000Z",
+   "updatedAt": "2026-12-24T13:40:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000071",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Web search",
+       "tool": {
+        "revision": 1,
+        "category": "search",
+        "status": "complete",
+        "facts": [],
+        "sources": [
+         {
+          "title": "Chart 1402",
+          "url": "https://charts.example"
+         },
+         {
+          "title": "Names of islands",
+          "url": "https://names.example"
+         }
+        ],
+        "agents": [],
+        "id": "k362",
+        "startMs": 51667,
+        "elapsedMs": 3000,
+        "name": "Web search",
+        "query": "islands of the coast"
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "Fourteen names, each found in at least two sources. **Ilha Rasa** is in one only."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T13:40:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000072",
+     "settings": {
+      "provider": "claude",
+      "model": "haiku",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000035"
+     },
+     "modelName": "Haiku 5.5",
+     "executionLabel": "Desktop / Windows",
+     "durationMs": 158000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000076",
+   "title": "What is left before tidepool 2.0?",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "max",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000009"
+   },
+   "createdAt": "2026-12-24T00:13:00.000Z",
+   "updatedAt": "2026-12-24T00:14:00.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000074",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "Grep",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k368",
+        "startMs": 17000,
+        "elapsedMs": 3000,
+        "name": "Grep",
+        "operation": "grep",
+        "query": "TODO",
+        "path": ""
+       }
+      },
+      {
+       "type": "activity",
+       "text": "Read",
+       "tool": {
+        "revision": 1,
+        "category": "tool",
+        "status": "complete",
+        "facts": [],
+        "sources": [],
+        "agents": [],
+        "id": "k369",
+        "startMs": 37000,
+        "elapsedMs": 3000,
+        "name": "Read",
+        "operation": "read",
+        "path": "README.md"
+       }
+      },
+      {
+       "type": "markdown",
+       "text": "Three things: the map, reading the forecast twice a day, and a page that works on a phone. The rest is written down as done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T00:14:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000075",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000009"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Desktop / Windows",
+     "durationMs": 74000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000079",
+   "title": "Round the heights to a tenth",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000009"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-24T12:51:00.000Z",
+   "updatedAt": "2026-12-24T12:51:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000080",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Round the heights to a tenth"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T12:50:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000081",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T12:51:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000082",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000009"
+     },
+     "modelName": "Opus 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000083",
+   "title": "Sort the stations from north to south",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "gemini",
+    "model": "gemini-4-hydrogen",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000024"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-24T13:01:00.000Z",
+   "updatedAt": "2026-12-24T13:01:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000084",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Sort the stations from north to south"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T13:00:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000085",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T13:01:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000086",
+     "settings": {
+      "provider": "gemini",
+      "model": "gemini-4-hydrogen",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000024"
+     },
+     "modelName": "Hydrogen 4",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000087",
+   "title": "Light theme for the lantern",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000017"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-24T13:11:00.000Z",
+   "updatedAt": "2026-12-24T13:11:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000088",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Light theme for the lantern"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T13:10:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000089",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T13:11:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000090",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000017"
+     },
+     "modelName": "Sol 6.2",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000091",
+   "title": "Print the week on one sheet",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000003"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-24T13:21:00.000Z",
+   "updatedAt": "2026-12-24T13:21:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000092",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Print the week on one sheet"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T13:20:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000093",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T13:21:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000094",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000003"
+     },
+     "modelName": "Sonnet 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000095",
+   "title": "Write the entries as a table",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.1-terra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000096"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   "createdAt": "2026-12-24T13:31:00.000Z",
+   "updatedAt": "2026-12-24T13:31:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000097",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Write the entries as a table"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T13:30:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000098",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T13:31:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000099",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.1-terra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000096"
+     },
+     "modelName": "Terra 6.1",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000100",
+   "title": "Dates in two languages",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6-luna",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000096"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   "createdAt": "2026-12-24T13:41:00.000Z",
+   "updatedAt": "2026-12-24T13:41:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000101",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Dates in two languages"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T13:40:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000102",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T13:41:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000103",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6-luna",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000096"
+     },
+     "modelName": "Luna 6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000105",
+   "title": "Find words in old entries",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000028"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   "createdAt": "2026-12-23T21:30:00.000Z",
+   "updatedAt": "2026-12-23T21:30:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000106",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Find words in old entries"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T21:29:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000107",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T21:30:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000108",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000028"
+     },
+     "modelName": "Sonnet 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000109",
+   "title": "Take the drafts out of the backup",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000042"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   "createdAt": "2026-12-23T21:40:00.000Z",
+   "updatedAt": "2026-12-23T21:40:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000110",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Take the drafts out of the backup"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T21:39:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000111",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T21:40:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000112",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000042"
+     },
+     "modelName": "Opus 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000113",
+   "title": "Read the buoys over the radio",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "haiku",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000114"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-23T21:50:00.000Z",
+   "updatedAt": "2026-12-23T21:50:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000115",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Read the buoys over the radio"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T21:49:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000116",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T21:50:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000117",
+     "settings": {
+      "provider": "claude",
+      "model": "haiku",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000114"
+     },
+     "modelName": "Haiku 5.5",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000118",
+   "title": "Drop the old API",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000119"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-23T22:00:00.000Z",
+   "updatedAt": "2026-12-23T22:00:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000120",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Drop the old API"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T21:59:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000121",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T22:00:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000122",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000119"
+     },
+     "modelName": "Opus 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000123",
+   "title": "Certificates of the harbour server",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000066"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000062",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "path": "/srv/harbour"
+   },
+   "createdAt": "2026-12-23T22:10:00.000Z",
+   "updatedAt": "2026-12-23T22:10:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000124",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Certificates of the harbour server"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T22:09:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000125",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T22:10:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000126",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000066"
+     },
+     "modelName": "Sonnet 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000127",
+   "title": "Smaller photos for the site",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "gemini",
+    "model": "gemini-4-hydrogen",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000128"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000062",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "path": "/srv/harbour"
+   },
+   "createdAt": "2026-12-23T22:20:00.000Z",
+   "updatedAt": "2026-12-23T22:20:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000129",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Smaller photos for the site"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T22:19:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000130",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T22:20:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000131",
+     "settings": {
+      "provider": "gemini",
+      "model": "gemini-4-hydrogen",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000128"
+     },
+     "modelName": "Hydrogen 4",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000132",
+   "title": "A shorter name for the app",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6-luna",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000133"
+   },
+   "createdAt": "2026-12-23T22:30:00.000Z",
+   "updatedAt": "2026-12-23T22:30:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000134",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "A shorter name for the app"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T22:29:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000135",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T22:30:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000136",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6-luna",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000133"
+     },
+     "modelName": "Luna 6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000138",
+   "title": "Make the site load faster",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000139"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000062",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "path": "/srv/harbour"
+   },
+   "createdAt": "2026-12-23T12:12:00.000Z",
+   "updatedAt": "2026-12-23T12:12:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000140",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Make the site load faster"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T12:11:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000141",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T12:12:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000142",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000139"
+     },
+     "modelName": "Sol 6.2",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000143",
+   "title": "Who may write to the server",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000060"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000062",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "path": "/srv/harbour"
+   },
+   "createdAt": "2026-12-23T12:22:00.000Z",
+   "updatedAt": "2026-12-23T12:22:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000144",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Who may write to the server"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T12:21:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000145",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T12:22:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000146",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000060"
+     },
+     "modelName": "Sonnet 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000147",
+   "title": "What is a neap tide?",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000035"
+   },
+   "createdAt": "2026-12-23T12:32:00.000Z",
+   "updatedAt": "2026-12-23T12:32:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000148",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "What is a neap tide?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T12:31:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000149",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T12:32:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000150",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000035"
+     },
+     "modelName": "Fable 5.5",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000151",
+   "title": "Compare three weather services",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000042"
+   },
+   "createdAt": "2026-12-23T12:42:00.000Z",
+   "updatedAt": "2026-12-23T12:42:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000152",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Compare three weather services"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T12:41:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000153",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T12:42:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000154",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000042"
+     },
+     "modelName": "Sonnet 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000155",
+   "title": "Why the page jumps as it loads",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6-luna",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000017"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-23T12:52:00.000Z",
+   "updatedAt": "2026-12-23T12:52:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000156",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Why the page jumps as it loads"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T12:51:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000157",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-23T12:52:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000158",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6-luna",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000017"
+     },
+     "modelName": "Luna 6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000160",
+   "title": "Larger hours on a phone",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000096"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-22T17:45:00.000Z",
+   "updatedAt": "2026-12-22T17:45:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000161",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Larger hours on a phone"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T17:44:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000162",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T17:45:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000163",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000096"
+     },
+     "modelName": "Sol 6.2",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000164",
+   "title": "Drop the photo above the table",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6-luna",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000133"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-22T17:55:00.000Z",
+   "updatedAt": "2026-12-22T17:55:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000165",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Drop the photo above the table"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T17:54:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000166",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T17:55:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000167",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6-luna",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000133"
+     },
+     "modelName": "Luna 6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000168",
+   "title": "The lamp flickers at dawn",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.1-terra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000133"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-22T18:05:00.000Z",
+   "updatedAt": "2026-12-22T18:05:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000169",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "The lamp flickers at dawn"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T18:04:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000170",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T18:05:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000171",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.1-terra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000133"
+     },
+     "modelName": "Terra 6.1",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000172",
+   "title": "Dim it slowly instead of at once",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6-luna",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000096"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-22T18:15:00.000Z",
+   "updatedAt": "2026-12-22T18:15:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000173",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Dim it slowly instead of at once"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T18:14:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000174",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T18:15:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000175",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6-luna",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000096"
+     },
+     "modelName": "Luna 6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000176",
+   "title": "Write the entries as a table, part 2",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000028"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   "createdAt": "2026-12-22T18:25:00.000Z",
+   "updatedAt": "2026-12-22T18:25:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000177",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Write the entries as a table, part 2"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T18:24:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000178",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T18:25:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000179",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000028"
+     },
+     "modelName": "Opus 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000180",
+   "title": "Dates in two languages, part 2",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6-luna",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000017"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   "createdAt": "2026-12-22T18:35:00.000Z",
+   "updatedAt": "2026-12-22T18:35:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000181",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Dates in two languages, part 2"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T18:34:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000182",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T18:35:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000183",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6-luna",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000017"
+     },
+     "modelName": "Luna 6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000184",
+   "title": "A buoy that reports twice",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6-luna",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000185"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-22T18:45:00.000Z",
+   "updatedAt": "2026-12-22T18:45:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000186",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "A buoy that reports twice"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T18:44:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000187",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T18:45:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000188",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6-luna",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000185"
+     },
+     "modelName": "Luna 6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000189",
+   "title": "Time zones of the readings",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000054"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-22T18:55:00.000Z",
+   "updatedAt": "2026-12-22T18:55:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000190",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Time zones of the readings"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T18:54:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000191",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-22T18:55:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000192",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000054"
+     },
+     "modelName": "Opus 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000194",
+   "title": "Find words in old entries, part 2",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000028"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   "createdAt": "2026-12-21T23:20:00.000Z",
+   "updatedAt": "2026-12-21T23:20:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000195",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Find words in old entries, part 2"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T23:19:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000196",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T23:20:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000197",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000028"
+     },
+     "modelName": "Opus 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000198",
+   "title": "Take the drafts out of the backup, part 2",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6-luna",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000017"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   "createdAt": "2026-12-21T23:30:00.000Z",
+   "updatedAt": "2026-12-21T23:30:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000199",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Take the drafts out of the backup, part 2"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T23:29:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000200",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T23:30:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000201",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6-luna",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000017"
+     },
+     "modelName": "Luna 6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000202",
+   "title": "Read the buoys over the radio, part 2",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000203"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-21T23:40:00.000Z",
+   "updatedAt": "2026-12-21T23:40:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000204",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Read the buoys over the radio, part 2"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T23:39:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000205",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T23:40:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000206",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000203"
+     },
+     "modelName": "Fable 5.5",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000207",
+   "title": "Drop the old API, part 2",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.1-terra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000208"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-21T23:50:00.000Z",
+   "updatedAt": "2026-12-21T23:50:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000209",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Drop the old API, part 2"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T23:49:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000210",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T23:50:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000211",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.1-terra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000208"
+     },
+     "modelName": "Terra 6.1",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000213",
+   "title": "Certificates of the harbour server, part 2",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "haiku",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000060"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000062",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "path": "/srv/harbour"
+   },
+   "createdAt": "2026-12-21T12:25:00.000Z",
+   "updatedAt": "2026-12-21T12:25:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000214",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Certificates of the harbour server, part 2"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T12:24:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000215",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T12:25:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000216",
+     "settings": {
+      "provider": "claude",
+      "model": "haiku",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000060"
+     },
+     "modelName": "Haiku 5.5",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000217",
+   "title": "Smaller photos for the site, part 2",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "gemini",
+    "model": "gemini-4-carbon",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000128"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000062",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "path": "/srv/harbour"
+   },
+   "createdAt": "2026-12-21T12:35:00.000Z",
+   "updatedAt": "2026-12-21T12:35:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000218",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Smaller photos for the site, part 2"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T12:34:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000219",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T12:35:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000220",
+     "settings": {
+      "provider": "gemini",
+      "model": "gemini-4-carbon",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000128"
+     },
+     "modelName": "Carbon 4",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000221",
+   "title": "A gift for a sailor",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000003"
+   },
+   "createdAt": "2026-12-21T12:45:00.000Z",
+   "updatedAt": "2026-12-21T12:45:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000222",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "A gift for a sailor"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T12:44:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000223",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T12:45:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000224",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000003"
+     },
+     "modelName": "Fable 5.5",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000225",
+   "title": "A shorter name for the app, part 2",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000042"
+   },
+   "createdAt": "2026-12-21T12:55:00.000Z",
+   "updatedAt": "2026-12-21T12:55:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000226",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "A shorter name for the app, part 2"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T12:54:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000227",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T12:55:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000228",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000042"
+     },
+     "modelName": "Sonnet 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000229",
+   "title": "Remember the last harbour",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000028"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-21T13:05:00.000Z",
+   "updatedAt": "2026-12-21T13:05:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000230",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Remember the last harbour"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T13:04:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000231",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T13:05:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000232",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000028"
+     },
+     "modelName": "Opus 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000233",
+   "title": "Test the chart at midnight",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000042"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-21T13:15:00.000Z",
+   "updatedAt": "2026-12-21T13:15:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000234",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Test the chart at midnight"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T13:14:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000235",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-21T13:15:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000236",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000042"
+     },
+     "modelName": "Fable 5.5",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000238",
+   "title": "Tides of a leap day",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000003"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-24T20:52:00.000Z",
+   "updatedAt": "2026-12-24T20:52:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000239",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Tides of a leap day"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T20:51:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000240",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T20:52:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000241",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000003"
+     },
+     "modelName": "Sonnet 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000242",
+   "title": "Name the colors of the chart",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "sonnet",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000003"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-24T21:02:00.000Z",
+   "updatedAt": "2026-12-24T21:02:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000243",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Name the colors of the chart"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T21:01:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000244",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T21:02:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000245",
+     "settings": {
+      "provider": "claude",
+      "model": "sonnet",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000003"
+     },
+     "modelName": "Sonnet 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000246",
+   "title": "Sound of the switch",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.1-terra",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000096"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-24T21:12:00.000Z",
+   "updatedAt": "2026-12-24T21:12:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000247",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Sound of the switch"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T21:11:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000248",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T21:12:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000249",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.1-terra",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000096"
+     },
+     "modelName": "Terra 6.1",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000250",
+   "title": "Light theme for the lantern, part 2",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "haiku",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000042"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\lantern"
+   },
+   "createdAt": "2026-12-24T21:22:00.000Z",
+   "updatedAt": "2026-12-24T21:22:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000251",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Light theme for the lantern, part 2"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T21:21:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000252",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T21:22:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000253",
+     "settings": {
+      "provider": "claude",
+      "model": "haiku",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000042"
+     },
+     "modelName": "Haiku 5.5",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000254",
+   "title": "Write the entries as a table, part 3",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000028"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   "createdAt": "2026-12-24T21:32:00.000Z",
+   "updatedAt": "2026-12-24T21:32:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000255",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Write the entries as a table, part 3"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T21:31:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000256",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T21:32:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000257",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000028"
+     },
+     "modelName": "Fable 5.5",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000258",
+   "title": "Dates in two languages, part 3",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000096"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   "createdAt": "2026-12-24T21:42:00.000Z",
+   "updatedAt": "2026-12-24T21:42:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000259",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Dates in two languages, part 3"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T21:41:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000260",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T21:42:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000261",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000096"
+     },
+     "modelName": "Sol 6.2",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000262",
+   "title": "A buoy that reports twice, part 2",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000049"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-24T21:52:00.000Z",
+   "updatedAt": "2026-12-24T21:52:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000263",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "A buoy that reports twice, part 2"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T21:51:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000264",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T21:52:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000265",
+     "settings": {
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000049"
+     },
+     "modelName": "Sol 6.2",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000267",
+   "title": "Find words in old entries, part 3",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "gemini",
+    "model": "gemini-4-neon",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000024"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   "createdAt": "2026-12-24T15:09:00.000Z",
+   "updatedAt": "2026-12-24T15:09:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000268",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Find words in old entries, part 3"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T15:08:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000269",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T15:09:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000270",
+     "settings": {
+      "provider": "gemini",
+      "model": "gemini-4-neon",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000024"
+     },
+     "modelName": "Neon 4",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000271",
+   "title": "Take the drafts out of the backup, part 3",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "fable",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000009"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "path": "C:\\Projects\\logbook"
+   },
+   "createdAt": "2026-12-24T15:19:00.000Z",
+   "updatedAt": "2026-12-24T15:19:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000272",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Take the drafts out of the backup, part 3"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T15:18:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000273",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T15:19:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000274",
+     "settings": {
+      "provider": "claude",
+      "model": "fable",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000009"
+     },
+     "modelName": "Fable 5.5",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000275",
+   "title": "Time zones of the readings, part 2",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "haiku",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000276"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-24T15:29:00.000Z",
+   "updatedAt": "2026-12-24T15:29:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000277",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Time zones of the readings, part 2"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T15:28:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000278",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T15:29:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000279",
+     "settings": {
+      "provider": "claude",
+      "model": "haiku",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000276"
+     },
+     "modelName": "Haiku 5.5",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000280",
+   "title": "Read the buoys over the radio, part 3",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000281"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000005",
+    "environmentId": "00000000-0000-4000-8000-000000000051",
+    "path": "/home/me/buoys"
+   },
+   "createdAt": "2026-12-24T15:39:00.000Z",
+   "updatedAt": "2026-12-24T15:39:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000282",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Read the buoys over the radio, part 3"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T15:38:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000283",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T15:39:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000284",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000281"
+     },
+     "modelName": "Opus 5.6",
+     "durationMs": 48000
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000285",
+   "title": "Make the site load faster, part 2",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "haiku",
+    "reasoning": "high",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000066"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000062",
+    "environmentId": "00000000-0000-4000-8000-000000000063",
+    "path": "/srv/harbour"
+   },
+   "createdAt": "2026-12-24T15:49:00.000Z",
+   "updatedAt": "2026-12-24T15:49:00.000Z",
+   "archived": true,
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000000286",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Make the site load faster, part 2"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T15:48:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000287",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Done."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T15:49:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000000288",
+     "settings": {
+      "provider": "claude",
+      "model": "haiku",
+      "reasoning": "high",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000066"
+     },
+     "modelName": "Haiku 5.5",
+     "durationMs": 48000
+    }
+   ]
+  }
+ ],
+ "accounts": {
+  "clis": [
+   {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows"
+   },
+   {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows"
+   },
+   {
+    "id": "gemini",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows"
+   }
+  ],
+  "statuses": {
+   "00000000-0000-4000-8000-000000000009": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "harbor.keeper.dev"
+   },
+   "00000000-0000-4000-8000-000000000290": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "harbor.keeper.dev"
+   },
+   "00000000-0000-4000-8000-000000000028": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "harbor.games.dev"
+   },
+   "00000000-0000-4000-8000-000000000292": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "harbor.games.dev"
+   },
+   "00000000-0000-4000-8000-000000000042": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "harborkeeperb"
+   },
+   "00000000-0000-4000-8000-000000000294": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "harborkeeperb"
+   },
+   "00000000-0000-4000-8000-000000000035": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "hkeepb"
+   },
+   "00000000-0000-4000-8000-000000000203": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "hkeepb"
+   },
+   "00000000-0000-4000-8000-000000000003": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "team@northwind.example"
+   },
+   "00000000-0000-4000-8000-000000000281": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "team@northwind.example"
+   },
+   "00000000-0000-4000-8000-000000000017": {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "harbor.keeper.dev"
+   },
+   "00000000-0000-4000-8000-000000000208": {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "harbor.keeper.dev"
+   },
+   "00000000-0000-4000-8000-000000000133": {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "harbor.games.dev"
+   },
+   "00000000-0000-4000-8000-000000000299": {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "harbor.games.dev"
+   },
+   "00000000-0000-4000-8000-000000000096": {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "harborkeeperb"
+   },
+   "00000000-0000-4000-8000-000000000185": {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "harborkeeperb"
+   },
+   "00000000-0000-4000-8000-000000000024": {
+    "id": "gemini",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "Gemini CLI login"
+   },
+   "00000000-0000-4000-8000-000000000302": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "Claude CLI login"
+   },
+   "00000000-0000-4000-8000-000000000276": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "harborkeeperb"
+   },
+   "00000000-0000-4000-8000-000000000054": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "hkeepb"
+   },
+   "00000000-0000-4000-8000-000000000306": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "Claude CLI login"
+   },
+   "00000000-0000-4000-8000-000000000119": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "Northwind"
+   },
+   "00000000-0000-4000-8000-000000000114": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "Northwind 2"
+   },
+   "00000000-0000-4000-8000-000000000049": {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "Codex CLI login"
+   },
+   "00000000-0000-4000-8000-000000000060": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "harbor.games.dev"
+   },
+   "00000000-0000-4000-8000-000000000066": {
+    "id": "claude",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "Northwind"
+   },
+   "00000000-0000-4000-8000-000000000139": {
+    "id": "codex",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "Codex CLI login"
+   },
+   "00000000-0000-4000-8000-000000000128": {
+    "id": "gemini",
+    "installed": true,
+    "version": "1.2.3",
+    "auth": "ready",
+    "detail": "Signed in",
+    "location": "Windows",
+    "account": "Gemini CLI login"
+   }
+  }
+ },
+ "answers": {
+  "installed_fonts": [
+   {
+    "family": "Consolas",
+    "mono": true
+   }
+  ],
+  "resource_usage": null
+ },
+ "names": {
+  "week": "00000000-0000-4000-8000-000000000004",
+  "tide": "00000000-0000-4000-8000-000000000014",
+  "review": "00000000-0000-4000-8000-000000000018",
+  "round": "00000000-0000-4000-8000-000000000021",
+  "photo": "00000000-0000-4000-8000-000000000025",
+  "map": "00000000-0000-4000-8000-000000000029",
+  "forecast": "00000000-0000-4000-8000-000000000032",
+  "offline": "00000000-0000-4000-8000-000000000036",
+  "icon": "00000000-0000-4000-8000-000000000039",
+  "last": "00000000-0000-4000-8000-000000000043",
+  "export": "00000000-0000-4000-8000-000000000046",
+  "readings": "00000000-0000-4000-8000-000000000050",
+  "radio": "00000000-0000-4000-8000-000000000057",
+  "server": "00000000-0000-4000-8000-000000000061",
+  "photos": "00000000-0000-4000-8000-000000000067",
+  "neap": "00000000-0000-4000-8000-000000000070",
+  "names": "00000000-0000-4000-8000-000000000073",
+  "left": "00000000-0000-4000-8000-000000000076"
+ }
+}

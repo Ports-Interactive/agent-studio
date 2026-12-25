@@ -3,9 +3,9 @@
 //! where. `lines.rs` lays it out.
 use super::{
     faces::Compared,
-    groups::{self, By, Draft, Entry, Group, Groups},
-    mail,
-    order::Order,
+    groups::{self, By, Draft, Entry, Folder, Group, Groups},
+    lines, mail,
+    order::{Order, arrange},
     sessions,
     snoozes::{self, Standing},
     state::{Scope, folder_key, section_key},
@@ -61,6 +61,10 @@ pub struct Board {
     /// Which chats are listed, by the search.
     pub matched: HashSet<SharedString>,
     pub groups: Groups,
+    /// The folders of Active as one list, whichever computer each is on, by the places of its section and
+    /// its own there. And those of History, each with its chats of every session.
+    pub folders: Vec<(usize, usize)>,
+    pub past: Vec<Folder>,
     pub compared: Compared,
     pub starters: Starters,
     pub under: Under,
@@ -291,6 +295,15 @@ impl Board {
             now,
         };
         self.groups = groups::group(&entries, &self.by.drafts, &by);
+        let sections = &self.groups.active.sections;
+        let mut folders: Vec<(SharedString, (usize, usize))> = Vec::new();
+        for (at, section) in sections.iter().enumerate() {
+            let own = section.folders.iter().enumerate();
+            folders.extend(own.map(|(place, folder)| (folder.id.clone(), (at, place))));
+        }
+        arrange(&mut folders, &self.order.folders, |own| &own.0);
+        self.folders = folders.into_iter().map(|own| own.1).collect();
+        self.past = lines::whole(&self.groups.history);
     }
 
     /// Where the lists show a chat: a comparison's row stands in the folder it was made in.

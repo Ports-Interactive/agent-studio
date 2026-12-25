@@ -7,11 +7,15 @@ use super::{
     places::{Came, Flow, HAIR, Lies, Seen, Slides, Stays, View, in_sight},
 };
 use crate::{
-    look::{self, HasLook, Tokens},
+    look::{
+        HasLook, Tokens,
+        arranged::{Group, Past, Subs},
+    },
     model::{HasModel, Place},
     motion::{EASE, eased},
     sidebar::{
         board::Board,
+        lights::{self, State},
         lines::{Laid as Layout, Line, Placed, Sizes},
         state::{Mode, Scope, lists},
         watch::watch,
@@ -43,6 +47,8 @@ struct Which {
     search: SharedString,
     /// Whether sub-agents, and the chats of runs, are listed under rows.
     under: [bool; 2],
+    /// What its chats stand under.
+    by: (Group, Past),
     sizes: Sizes,
 }
 
@@ -302,7 +308,7 @@ impl List {
     /// The row its reader has the menu or the keyboard at. On its way through the buttons of a row the
     /// keyboard is at that still.
     fn row_at_hand(&self, window: &Window, cx: &App) -> Option<&SharedString> {
-        if let Some((_, row, _)) = &self.menu {
+        if let Some((row, _)) = &self.menu {
             return Some(row);
         }
         let row = self.focused.as_ref().or(self.keeps.keyed.as_ref())?;
@@ -407,9 +413,23 @@ impl List {
         self.laid_with = Some((cx.look(), window.scale_factor().to_bits()));
         let known = lists(cx);
         let (board, folds) = known.update(cx, |lists, cx| (lists.drawn(cx), lists.take_folds()));
-        let sizes = Sizes::of(&cx.look(), window.scale_factor());
-        let settings = look::settings(cx);
-        let (agents, runs) = (settings.subchats == "all", settings.subchats != "off");
+        let own = cx.own();
+        let sizes = Sizes::of(&own);
+        let (agents, runs) = (own.row.subs == Subs::All, own.row.subs != Subs::Off);
+        // Only a list by what chats do asks each.
+        let states: HashMap<SharedString, State> = match own.side.group == Group::State {
+            false => HashMap::new(),
+            true => {
+                let chats: Vec<_> = {
+                    let board = board.borrow();
+                    let sections = &board.groups.active.sections;
+                    let folders = sections.iter().flat_map(|section| &section.folders);
+                    folders.flat_map(|folder| folder.chats.clone()).collect()
+                };
+                let light = |id: SharedString| Some((id.clone(), lights::of(&id, cx).state?));
+                chats.into_iter().filter_map(light).collect()
+            }
+        };
         let model = cx.model().clone();
         let now = model.clock.read(cx).now();
         let watch = watch(cx).read(cx);
@@ -420,6 +440,8 @@ impl List {
             lists,
             find: &|id| workspace.row(id),
             sizes: &sizes,
+            own: &own,
+            state: &|id| states.get(id).copied(),
             agents,
             runs,
             open: model.nav.read(cx).chat().map(|open| open.as_ref()),
@@ -434,6 +456,7 @@ impl List {
             scope,
             search: lists.search().clone(),
             under: [agents, runs],
+            by: (own.side.group, own.side.past),
             sizes,
         };
         let ordered = std::mem::take(&mut self.keeps.ordered);
@@ -694,7 +717,7 @@ impl List {
             };
             self.scroll.set_offset(point(offset.x, y));
             self.keeps.drift.set(self.keeps.drift.get() + moved);
-            if let Some((_, _, scrolled)) = &mut self.menu {
+            if let Some((_, scrolled)) = &mut self.menu {
                 scrolled.y += y - offset.y;
             }
         }

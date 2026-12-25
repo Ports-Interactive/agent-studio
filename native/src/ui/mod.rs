@@ -132,7 +132,7 @@ pub use ring::{Ringed, ringed, shows_focus, stays_out_of_view};
 pub use rows::{Rows, rows};
 pub(crate) use scroll::{bring_into_view, of_text as scrolls_text};
 pub use scroll::{
-    ScrollArea, ScrollBox, ScrollColumn, ScrollList, Scrolls, bar_room, scroll_area, scroll_box,
+    ScrollArea, ScrollBox, ScrollColumn, ScrollList, Scrolls, ScrollsBy, bar_room, scroll_area, scroll_box,
     scroll_column, scroll_list, scrolls, show_within,
 };
 pub use segmented::{RadioEnd, Segment, Segmented, radio_ends, segmented};

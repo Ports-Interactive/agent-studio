@@ -6,7 +6,8 @@ use crate::{
     ui::{self, TakesText as _},
 };
 use gpui_kit::{
-    App, Edges, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    App, Edges, Entity, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _,
     Pixels, RenderOnce, Role, SharedString, Styled as _, Window,
     base::input::{Input, InputAccessibility, InputState, Textarea, TextareaState},
     div,
@@ -16,15 +17,23 @@ use gpui_kit::{
 
 /// One line to type in, called `label`.
 pub fn field(state: &Entity<InputState>, label: impl Into<SharedString>) -> El {
+    let focuses = state.clone();
     el("input.field")
         .key(("field", state.entity_id()))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            focuses.focus_handle(cx).focus(window, cx);
+        })
         .child(typed(state, label))
 }
 
 /// Several lines to type in: `rows` of them, or as many as are written up to `most` high.
 pub fn area(state: &Entity<TextareaState>, label: impl Into<SharedString>, rows: usize) -> El {
+    let focuses = state.clone();
     el("textarea.field")
         .key(("area", state.entity_id()))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            focuses.focus_handle(cx).focus(window, cx);
+        })
         .child(typed_area(state, label).rows(rows))
 }
 

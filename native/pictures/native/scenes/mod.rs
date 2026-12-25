@@ -109,7 +109,8 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
         None => Place::NewChat,
         Some("connections") => Place::Connections,
         Some("settings") => Place::Settings,
-        Some("costs") => Place::Usage,
+        Some("costs" | "usage") => Place::Usage,
+        Some("now") => Place::Now,
         Some(place) => match place.strip_prefix("workflow:") {
             Some(id) => {
                 workflows::open(id.to_owned(), cx);

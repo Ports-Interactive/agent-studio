@@ -786,18 +786,34 @@ pub struct Scrolls {
     pub keys: Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>,
 }
 
-/// What scrolls the element `id` along `axes`, by `given` where others move it too.
+/// What moves it beside the wheel, the keys and its thumb.
+#[derive(Default)]
+pub struct ScrollsBy {
+    /// Others read this and move it too.
+    pub handle: Option<ScrollHandle>,
+    /// How much further from its beginning what it holds came to be since this was last asked, without
+    /// having moved: what glides goes on from there.
+    pub drifts: Option<Drifts>,
+    /// The keyboard's place on all of what it holds, from which Space scrolls it too.
+    pub within: Option<FocusHandle>,
+}
+
+/// What scrolls the element `id` along `axes`.
 pub fn scrolls(
     id: ElementId,
     axes: [bool; 2],
-    given: Option<&ScrollHandle>,
+    by: ScrollsBy,
     window: &mut Window,
     cx: &mut App,
 ) -> Scrolls {
     let key = (id, "scroller");
     let kept = window.use_keyed_state(key, cx, |_, cx| Scroller::new(cx));
-    let (own, focus) = kept.update(cx, |this, _| (this.handle.clone(), this.stands(None)));
-    let tracked = given.cloned().unwrap_or(own);
+    let (own, focus) = kept.update(cx, |this, _| {
+        this.within = by.within;
+        this.drifts = by.drifts;
+        (this.handle.clone(), this.stands(None))
+    });
+    let tracked = by.handle.unwrap_or(own);
     let handle: Handle = Rc::new(tracked.clone());
     let along = [Axis::Horizontal, Axis::Vertical];
     let shown = along.map(|axis| axes[at(axis)] && overflows(&handle, axis));

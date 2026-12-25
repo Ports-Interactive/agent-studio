@@ -1,15 +1,17 @@
-//! What a row of the sidebar can do beside opening (`ConversationContextMenu.svelte`): its menu, which
-//! opens at the pointer, or under the row from the keyboard.
+//! What can be done with a chat beside opening it: the one menu its row, its tab, the `⋯` of its head
+//! and a right click anywhere on it open. And that of a draft.
 use super::{actions, deletion, list::List};
 use crate::{
+    chat, composer,
+    frame::{self, At, Fit, keys},
     history,
-    model::HasModel,
-    ui::{self, Item, Menu},
-    worktrees,
+    kit::{Child, Item, el, item, menu_here},
+    look::{self, HasLook, arranged},
+    model::{HasModel, Place},
+    workflows, worktrees,
 };
-use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, Pixels, Point, SharedString, Window,
-};
+use gpui_kit::{App, Entity, Pixels, Point, SharedString, Window};
+use std::rc::Rc;
 
 /// Which row a menu is of.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,12 +20,6 @@ pub enum Of {
     /// A chat under the row of the one it was started for.
     Started(SharedString),
     Draft(SharedString),
-}
-
-/// A menu that is open.
-pub struct RowMenu {
-    of: Of,
-    menu: Entity<Menu>,
 }
 
 /// Whether the chat has a finished reply, up to which a fork copies it.
@@ -44,116 +40,233 @@ fn forks(id: &str, cx: &App) -> bool {
     }
 }
 
-impl RowMenu {
-    pub fn open(of: Of, at: Point<Pixels>, window: &mut Window, cx: &mut Context<List>) -> Self {
-        let menu = Menu::open(at, window, cx);
-        Self {
-            of,
-            menu: cx.new(|_| menu),
-        }
-    }
+type Act = Rc<dyn Fn(&SharedString, &mut App)>;
 
-    fn items(&self, list: &Entity<List>, cx: &mut App) -> (String, Vec<Item>) {
-        let id = match &self.of {
-            Of::Draft(id) => return self.of_draft(id, cx),
-            Of::Chat(id) | Of::Started(id) => id.clone(),
-        };
-        let workspace = cx.model().workspace.read(cx);
-        let title = workspace
-            .row(&id)
-            .map(|row| row.title.clone())
-            .unwrap_or_default();
-        let (forks, running) = (forks(&id, cx), actions::is_running(&id, cx));
-        let (snoozed, pinned) = (
-            actions::snoozed(&id, cx).is_some(),
-            actions::pinned(&id, cx),
+/// What can be done with the chat `id`. `list` is the one its row leaves, where that opened it; the
+/// others are for a row alone (`aside`) or for what a part of the window is.
+pub fn of_chat(
+    id: &SharedString,
+    list: Option<&Entity<List>>,
+    part: Option<&'static str>,
+    window: &Window,
+    cx: &mut App,
+) -> Vec<Child> {
+    let model = cx.model().clone();
+    let Some(row) = model.workspace.read(cx).row(id).cloned() else {
+        return Vec::new();
+    };
+    let here = model.nav.read(cx).chat() == Some(id);
+    let tabbed = frame::tabbed(window, cx);
+    let running = actions::is_running(id, cx);
+    let (away, pinned) = (row.archived, actions::pinned(id, cx));
+    let snoozed = actions::snoozed(id, cx).is_some();
+    let does = |act: fn(&SharedString, &mut App)| {
+        let id = id.clone();
+        move |_: &mut Window, cx: &mut App| act(&id, cx)
+    };
+    // Shows the chat first, where another does.
+    let shows = |act: fn(&SharedString, &mut Window, &mut App)| {
+        let id = id.clone();
+        move |window: &mut Window, cx: &mut App| {
+            actions::open(&id, cx);
+            act(&id, window, cx);
+        }
+    };
+    // One that leaves its place gives the keyboard to what is there then.
+    let leaves = |act: fn(&SharedString, &mut App)| {
+        let (id, list, act): (_, _, Act) = (id.clone(), list.cloned(), Rc::new(act));
+        move |_: &mut Window, cx: &mut App| match &list {
+            Some(list) => {
+                let act = act.clone();
+                list.update(cx, |list, cx| list.leave(&id, cx, move |id, cx| act(id, cx)));
+            }
+            None => act(&id, cx),
+        }
+    };
+    let line = || -> Child { el("hr").into() };
+    let mut all: Vec<Child> = Vec::new();
+    if !here && tabbed {
+        let own = id.clone();
+        let apart = item("Open in a tab").icon("app-window");
+        all.push(
+            apart
+                .press(move |_, cx| frame::go(Place::Chat(own.clone()), true, cx))
+                .into(),
         );
-        let act = |act: fn(&SharedString, &mut App)| {
-            let id = id.clone();
-            move |_: &mut Window, cx: &mut App| act(&id, cx)
-        };
-        // A dialog opens once the menu gave the keyboard back, which the dialog then does in turn.
-        let asks = |ask: fn(&SharedString, &mut App)| {
-            let id = id.clone();
-            move |window: &mut Window, _: &mut App| {
-                let id = id.clone();
-                window.on_next_frame(move |_, cx| ask(&id, cx));
-            }
-        };
-        // One that leaves its place gives the keyboard to what is there then.
-        let leaves = |act: fn(&SharedString, &mut App)| {
-            let (id, list) = (id.clone(), list.clone());
-            move |_: &mut Window, cx: &mut App| {
-                list.update(cx, |list, cx| list.leave(&id, cx, act));
-            }
-        };
-        let mut items = vec![
-            Item::new(
-                "fork",
-                "Fork conversation",
-                "git-fork",
-                act(|id, cx| history::fork(id, None, cx)),
-            )
-            .disabled(!forks)
-            .hint(if forks {
-                "Start a separate chat from the finished replies"
-            } else {
-                "A finished reply is needed to fork this conversation"
-            }),
-        ];
-        items.push(if snoozed {
-            let end = act(actions::end_snooze);
-            Item::new("snooze", "Cancel snooze", "alarm-clock-off", end)
-        } else {
-            let snooze = leaves(|id, cx| _ = actions::snooze(id, cx));
-            Item::new("snooze", "Snooze", "alarm-clock", snooze)
-                .disabled(running)
-                .hint("Until the app restarts")
+        all.push(line());
+    }
+    let rename = shows(|_, _, cx| {
+        let frame = cx.model().frame.clone();
+        frame.update(cx, |frame, cx| {
+            frame.naming = true;
+            cx.notify();
         });
-        let follows = {
-            let (id, list) = (id.clone(), list.clone());
-            move |window: &mut Window, cx: &mut App| {
-                actions::pin(&id, cx);
+    });
+    all.push(item("Rename").icon("pencil").keys("F2").press(rename).into());
+    let pins = {
+        let (id, list) = (id.clone(), list.cloned());
+        move |window: &mut Window, cx: &mut App| {
+            actions::pin(&id, cx);
+            if let Some(list) = &list {
                 list.update(cx, |list, cx| list.follow(&id, window, cx));
             }
-        };
-        items.push(if pinned {
-            Item::new("pin", "Unpin", "pin-off", follows)
-        } else {
-            Item::new("pin", "Pin", "pin", follows)
-        });
-        if let Some(removable) = worktrees::removable(&id, cx) {
-            let remove = asks(worktrees::ask_to_remove);
-            let item = Item::new("worktree", "Remove worktree", "folder-minus", remove);
-            items.push(if removable {
-                item
-            } else {
-                item.disabled(true).hint("A reply is running in it")
-            });
         }
-        let delete = asks(deletion::ask_to_delete);
-        items.push(Item::new("delete", "Delete conversation", "trash", delete).danger());
-        (format!("Actions for {title}"), items)
+    };
+    all.push(item(if pinned { "Unpin" } else { "Pin" }).icon("pin").press(pins).into());
+    all.push(match snoozed {
+        true => item("Do not snooze").icon("alarm-clock").press(does(actions::end_snooze)),
+        false => item("Snooze")
+            .icon("alarm-clock")
+            .off(running)
+            .press(leaves(|id, cx| _ = actions::snooze(id, cx))),
     }
-
-    fn of_draft(&self, id: &SharedString, cx: &App) -> (String, Vec<Item>) {
-        let mut drafts = cx.model().next.read(cx).scratches().iter();
-        let draft = drafts.find(|draft| draft.id == *id);
-        let title = draft.map(|draft| draft.title.clone()).unwrap_or_default();
+    .into());
+    all.push(match away {
+        true => item("Back to Chats").icon("inbox").press(does(actions::bring_back)),
+        false => item("Move to history")
+            .icon("archive")
+            .off(!actions::can_archive(id, cx))
+            .keys(keys::of(keys::Does::Away, cx))
+            .press(leaves(|id, cx| _ = actions::archive(id, cx))),
+    }
+    .into());
+    all.push(line());
+    let entry = |name: &'static str, icon: &str| -> Item { item(name).icon(icon) };
+    all.push(
+        entry("Fork", "git-fork")
+            .off(!forks(id, cx))
+            .press(does(|id, cx| history::fork(id, None, cx)))
+            .into(),
+    );
+    all.push(
+        entry("Make a workflow", "workflow")
+            .off(workflows::convertible(id, cx).is_none())
+            .press(shows(|_, window, cx| workflows::make_of_shown(window, cx)))
+            .into(),
+    );
+    all.push(
+        entry("Rewind", "undo-2")
+            .off(running)
+            .press(shows(|id, _, cx| history::rewind(id, None, cx)))
+            .into(),
+    );
+    all.push(line());
+    let panel = |tab: arranged::Tab, kind: &'static str| {
         let id = id.clone();
-        let discard = move |window: &mut Window, _: &mut App| {
-            let id = id.clone();
-            window.on_next_frame(move |_, cx| deletion::ask_to_discard(&id, cx));
-        };
-        let item = Item::new("discard", "Discard draft", "trash", discard).danger();
-        (format!("Actions for Unsent draft: {title}"), vec![item])
+        move |_: &mut Window, cx: &mut App| {
+            actions::open(&id, cx);
+            let at = (!kind.is_empty()).then(|| At::new(kind));
+            frame::show_in_panel(tab, at, cx);
+        }
+    };
+    all.push(
+        entry("Find in chat", "search")
+            .keys(keys::of(keys::Does::Find, cx))
+            .press(shows(|_, _, cx| chat::open_find(cx)))
+            .into(),
+    );
+    let work = arranged::Tab::Work;
+    all.push(entry("Time and cost", "clock").press(panel(work, "time")).into());
+    all.push(entry("What the model reads", "book-open").press(panel(work, "context")).into());
+    let details = panel(arranged::Tab::Details, "");
+    all.push(entry("Instructions", "sliders-horizontal").press(details).into());
+    if composer::can_compact(id, cx) {
+        all.push(entry("Compact", "fold-vertical").press(does(composer::compact)).into());
     }
+    if here {
+        let reads = cx.own().chat.work == arranged::Work::Read;
+        let to = if reads { "steps" } else { "read" };
+        let own = entry("Its work to read", "list-checks");
+        let own = if reads { own.on(true) } else { own };
+        all.push(own.press(move |_, cx| look::set("chat.work", to, cx)).into());
+    }
+    all.push(line());
+    if let Some(removable) = worktrees::removable(id, cx) {
+        all.push(
+            entry("Remove worktree", "folder-git-2")
+                .off(!removable)
+                .press(does(worktrees::ask_to_remove))
+                .into(),
+        );
+    }
+    all.push(
+        entry("Delete", "trash")
+            .danger()
+            .press(does(deletion::ask_to_delete))
+            .into(),
+    );
+    if let Some(part) = part {
+        all.push(line());
+        all.push(
+            entry("Customize this", "paintbrush")
+                .press(move |_, cx| frame::customize(part, cx))
+                .into(),
+        );
+    }
+    let _ = Fit::of(window);
+    all
+}
 
-    pub fn draw(&self, list: &Entity<List>, cx: &mut App) -> impl IntoElement + use<> {
-        let (label, items) = self.items(list, cx);
-        let closes = list.clone();
-        ui::menu("chat-menu", label, &self.menu, items, move |_, cx| {
-            closes.update(cx, |list, cx| list.close_menu(cx));
-        })
-    }
+/// The last sessions of History, from the rail.
+pub(super) fn past(press: &crate::kit::Press, window: &mut Window, cx: &mut App) {
+    const SESSIONS: usize = 3;
+    crate::kit::menu("raillist", press).label("History").open(
+        move |_, cx| {
+            let board = super::state::lists(cx).update(cx, |lists, cx| lists.board(cx));
+            let sections: Vec<_> = {
+                let board = board.borrow();
+                let all = board.groups.history.sections.iter().take(SESSIONS);
+                all.cloned().collect()
+            };
+            let mut all: Vec<Child> = Vec::new();
+            for section in sections {
+                all.push(el("h5").child(section.name.clone()).into());
+                for folder in &section.folders {
+                    for id in &folder.chats {
+                        let Some(row) = cx.model().workspace.read(cx).row(id).cloned() else {
+                            continue;
+                        };
+                        let used = super::rows::used(&row, &row, cx);
+                        let opened = id.clone();
+                        let entry = item(row.title.clone())
+                            .note(folder.name.clone())
+                            .before(crate::kit::print(&used.mark, 16., used.account));
+                        all.push(entry.press(move |_, cx| actions::open(&opened, cx)).into());
+                    }
+                }
+            }
+            vec![el("div.menu-list.wide").children(all).into()]
+        },
+        window,
+        cx,
+    );
+}
+
+/// Opens the menu of a row where the pointer is.
+pub(super) fn open_menu(
+    of: &Of,
+    at: Point<Pixels>,
+    list: &Entity<List>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (own, list) = (of.clone(), list.clone());
+    let opened = own.clone();
+    let of_list = list.clone();
+    window.defer(cx, move |_, cx| {
+        of_list.update(cx, |list, cx| list.menu_opened(&opened, cx));
+    });
+    menu_here("chat", at).label("Chat").open(
+        move |window, cx| match &own {
+            Of::Chat(id) | Of::Started(id) => of_chat(id, Some(&list), Some("row"), window, cx),
+            Of::Draft(id) => {
+                let id = id.clone();
+                let discard = item("Discard draft").icon("trash").danger();
+                let discard = discard.press(move |_, cx| deletion::ask_to_discard(&id, cx));
+                vec![discard.into()]
+            }
+        },
+        window,
+        cx,
+    );
 }

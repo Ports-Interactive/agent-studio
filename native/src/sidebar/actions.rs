@@ -110,6 +110,27 @@ pub fn archive(id: &SharedString, cx: &mut App) -> bool {
     true
 }
 
+/// Brings a chat of History back to Active, with those its agent started.
+pub fn bring_back(id: &SharedString, cx: &mut App) {
+    let model = cx.model().clone();
+    let now = format::iso(model.clock.read(cx).now());
+    let back: Vec<SharedString> = with_theirs(id, cx);
+    acts_on(&back, cx);
+    model.workspace.update(cx, |workspace, cx| {
+        for chat in &back {
+            workspace.change_chat(
+                chat,
+                |raw| {
+                    raw.insert("archived".into(), false.into());
+                    raw.insert("updatedAt".into(), now.clone().into());
+                },
+                cx,
+            );
+        }
+    });
+    crate::kit::tell("Back in Chats.", cx);
+}
+
 /// Shows a new chat in `folder` where `gone` was shown, or would be once a page is left.
 fn leave_for_new(gone: &Place, folder: Option<Location>, cx: &mut App) {
     let nav = cx.model().nav.clone();

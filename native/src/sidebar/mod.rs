@@ -25,6 +25,7 @@ mod marks;
 mod menus;
 mod opening;
 mod order;
+mod peek;
 mod pins;
 mod reorder;
 mod rows;
@@ -34,7 +35,6 @@ mod signs;
 mod snoozes;
 mod state;
 mod subchats;
-mod tool;
 mod top;
 mod watch;
 mod wire;
@@ -44,6 +44,8 @@ pub use deletion::{ask_to_delete, delete_chats};
 pub use lights::{
     Light, State as LightState, next_that_needs, of as light_of, of_flow as flow_light_of, step,
 };
+pub use lines::Standing;
+pub use menus::of_chat as chat_menu;
 pub use rows::{Used, used};
 pub use opening::begin;
 pub use snoozes::Standing as Snoozed;
@@ -51,19 +53,21 @@ pub use watch::look_again;
 
 use crate::{
     composer,
-    look::HasLook,
+    frame::{self, Fit, RAIL},
+    kit::{El, el, ib, kept, scrolled},
+    look::{HasLook, arranged::SideKind},
     model::{HasModel, Start},
-    ui::{TextStyles as _, draws, kept, layered, measured},
+    ui::{Drags as _, draws},
 };
 use flights::Flights;
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, Global, IntoElement, KeyBinding, ParentElement,
-    Render, SharedString, StyleRefinement, Styled, Window, actions, div, prelude::*, px,
+    App, AppContext as _, Context, Entity, Global, InteractiveElement as _, IntoElement,
+    KeyBinding, Render, SharedString, Window, actions, px,
 };
 use list::List;
-use state::{ModeChanged, Scope, lists};
+use state::{Scope, lists};
 use std::{cell::RefCell, rc::Rc};
-use top::Top;
+pub use top::{brand, list_of, lit};
 
 actions!(sidebar, [NewConversation]);
 
@@ -143,7 +147,6 @@ fn bind_keys(cx: &mut App) {
 
 pub struct Sidebar {
     stage: flights::Shared,
-    top: Entity<Top>,
     list: Entity<List>,
     flights: Entity<Flights>,
 }
@@ -173,92 +176,99 @@ impl Sidebar {
         let stage = Rc::new(RefCell::new(flights::Stage::default()));
         cx.set_global(OnScreen(stage.clone()));
         let tab = cx.focus_handle();
-        let top = cx.new(|cx| Top::new(&tab, window, cx));
         let list = cx.new(|cx| List::new(&stage, &tab, window, cx));
+        // What it draws around the list goes by these.
+        let model = cx.model().clone();
         let shown = lists(cx);
-        cx.subscribe_in(
-            &shown,
-            window,
-            |sidebar, lists, _: &ModeChanged, window, cx| {
-                // A row that opened the other mode's chat leaves with its list: its mode's tab keeps
-                // the keyboard.
-                let mode = lists.read(cx).mode();
-                let within = sidebar.list.read(cx).has_focus(window, cx);
-                if within {
-                    let tab = sidebar.top.read(cx).mode_focus(mode).clone();
-                    tab.focus(window, cx);
-                }
-            },
-        )
-        .detach();
+        cx.observe(&shown, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model.nav, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model.workspace, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model.reservations, |_, _, cx| cx.notify()).detach();
+        let watched = watch::watch(cx);
+        cx.observe(&watched, |_, _, cx| cx.notify()).detach();
         cx.observe_window_activation(window, |_, _, cx| {
             let watch = watch::watch(cx);
             watch.update(cx, |watch, cx| watch.follow_reader(cx));
         })
         .detach();
         Self {
-            top,
             list,
             stage: stage.clone(),
             flights: cx.new(|cx| Flights::new(&stage, cx)),
         }
+    }
+
+    /// The prints alone, one below another, with what the list has at its top and its foot.
+    fn rail(&self, window: &mut Window, cx: &mut Context<Self>) -> El {
+        let shown = cx.model().nav.read(cx).chat().cloned();
+        let pegs: Vec<El> = lights::active_chats(cx)
+            .into_iter()
+            .filter_map(|id| {
+                let row = cx.model().workspace.read(cx).row(&id)?.clone();
+                let used = used(&row, &row, cx);
+                let light = lights::of(&id, cx).draw();
+                Some(rows::peg(&id, row.title.clone(), &used, light, shown.as_ref() == Some(&id)))
+            })
+            .collect();
+        let on = *cx.model().nav.read(cx).place() == crate::model::Place::Settings;
+        let list = el("div.scroll").child(el("div.rows").children(pegs));
+        el("aside.side.rail")
+            .key("sidebar")
+            .attr("data-part", "sidebar")
+            .drags_window()
+            .child(top::logo())
+            .child(top::find_button(cx))
+            .child(top::plus(cx))
+            .child(scrolled("rail", list, window, cx).occlude())
+            .child(
+                ib("rotate-ccw-clock", "History")
+                    .key("rail/history")
+                    .occlude()
+                    .press(|press, window, cx| menus::past(press, window, cx)),
+            )
+            .child(
+                ib("settings", "Settings")
+                    .key("settings")
+                    .class_if(on, "is-on")
+                    .occlude()
+                    .press(|_, _, cx| {
+                        let nav = cx.model().nav.clone();
+                        nav.update(cx, |nav, cx| nav.toggle(crate::model::Place::Settings, cx));
+                    }),
+            )
     }
 }
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         draws("sidebar");
-        let look = cx.look();
-        let width = crate::frame::lay(window, cx).side.max(crate::frame::RAIL);
-        // Within the room at either side.
-        let inner = px(width - 20.);
-        self.top.update(cx, |top, _| top.width = inner);
-        let scrolls = self.stage.borrow().scrolls;
+        let own = cx.own();
+        let phone = Fit::of(window).phone();
+        if own.side.kind == SideKind::Rail && !phone {
+            return self.rail(window, cx);
+        }
+        let inner = px(frame::lay(window, cx).side.max(RAIL));
         let foot = kept(
             "sidebar/foot",
             "sidebar/foot",
             inner,
-            scrolls,
-            move |window, cx| {
-                let foot = measured("tools", foot::foot(window, cx));
-                match scrolls {
-                    true => layered(foot).into_any_element(),
-                    false => foot.into_any_element(),
-                }
-            },
+            (own.foot.clone(), cx.model().nav.read(cx).place() == &crate::model::Place::Usage),
+            |window, cx| foot::foot(window, cx).into_any_element(),
             window,
             cx,
         );
-        // Drawn again only as something of it changes, however often what is around it is.
-        let filling = StyleRefinement::default().size_full();
-        let list = AnyView::from(self.list.clone()).cached(filling);
-        let top = self.top.clone().kept(inner, 0);
-        measured(
-            "sidebar",
-            div()
-                .id("sidebar")
-                .interface_text(&look)
-                .relative()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .w(px(width))
-                .h_full()
-                .min_h(px(0.))
-                .px(px(10.))
-                .bg(look.bg_sidebar)
-                .child(top)
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_h(px(60.))
-                        .mx(px(-4.))
-                        .child(list),
-                )
-                .child(foot)
-                .child(self.flights.clone()),
-        )
+        let list = self.list.clone();
+        el("aside.side")
+            .key("sidebar")
+            .attr("data-part", "sidebar")
+            .class_if(own.side.kind == SideKind::Hidden && !phone, "drawer")
+            .child(top::top(cx))
+            .children(own.side.lights.then(|| top::fleet(cx)))
+            .child(top::row_of_lists(cx))
+            .put(list)
+            .children(foot::update(window, cx))
+            .child(foot)
+            .still(self.flights.clone())
     }
 }
 

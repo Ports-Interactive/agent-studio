@@ -48,7 +48,7 @@ pub use pieces::{conversation, pieces, pieces_of, version};
 
 use crate::{
     chat::Of,
-    model::{HasModel, Tool, background::RunKind},
+    model::{ActivityStatus, Block, HasModel, Tool, background::RunKind},
 };
 use gpui_kit::{App, SharedString};
 use timeline::Timeline;
@@ -68,6 +68,21 @@ pub fn doing(tool: &Tool) -> SharedString {
     let words = [Some(does.verb), does.target].into_iter().flatten();
     let words: Vec<SharedString> = words.filter(|word| !word.is_empty()).collect();
     words.join(" ").into()
+}
+
+/// What the running reply of the chat `chat` does now, in a few words, and nothing while none runs.
+pub fn doing_now(chat: &str, cx: &App) -> Option<SharedString> {
+    let workspace = cx.model().workspace.read(cx);
+    let reply = workspace.row(chat)?.running()?;
+    let last = reply.blocks.iter().rev().find_map(|block| match block {
+        Block::Activity(own) => {
+            let tool = own.tool.as_ref()?;
+            (tool.status == ActivityStatus::Running).then(|| doing(tool))
+        }
+        Block::Reasoning(_) => Some("Thinking".into()),
+        Block::Markdown { .. } => Some("Writing".into()),
+    });
+    Some(last.unwrap_or("Thinking".into()))
 }
 
 /// Whether a later reply that runs took the message over: its sub-agents and its background work

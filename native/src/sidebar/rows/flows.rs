@@ -1,28 +1,21 @@
-//! The rows of workflows and their runs, and of drafts that were never sent.
-use super::{
-    Drawing, Says, Stands, Tail, fold_button, presses, question, running_time, surface, title,
-};
+//! The rows of workflows, and of drafts that were never sent.
+use super::{Drawing, act, answers, button, named};
 use crate::{
-    composer,
-    look::{HasLook, Tokens},
+    composer, format,
+    kit::{El, el, icon},
     model::{HasModel, Place},
-    sidebar::{actions, menus::Of},
-    ui::{Held, icon, part, ringed, shows_focus},
+    sidebar::{actions, lights, menus::Of},
     workflows,
 };
-use gpui_kit::{
-    AnyElement, App, ElementId, Hsla, IntoElement, ParentElement, SharedString, Styled, Window,
-    div, prelude::*, px,
-};
+use gpui_kit::{App, FocusHandle, SharedString, StatefulInteractiveElement as _};
 
 /// A draft that was never sent, quieter than the chats and marked by a pen.
 pub(in crate::sidebar) fn draft(
     id: &SharedString,
-    held: Held,
+    held: &FocusHandle,
     of: &Drawing,
-    window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> El {
     let model = cx.model().clone();
     let next = model.next.read(cx);
     let mut drafts = next.scratches().iter();
@@ -30,180 +23,91 @@ pub(in crate::sidebar) fn draft(
         .find(|draft| draft.id == *id)
         .map(|draft| draft.title.clone())
     else {
-        return div().into_any_element();
+        return el("div.row.draft");
     };
     let open = next.scratch().is_some_and(|open| open.id == *id);
     let current = open && *model.nav.read(cx).place() == Place::NewChat;
-    let look = cx.look();
-    let away = part(&held.id, "archive");
-    let (over_away, on_away) = Tail::touched(&away, window, cx);
-    let shows = held.hovered() || over_away || on_away || shows_focus(&held.focus, window);
-    let right = if shows {
-        px(8.) + look.control_px(24.)
-    } else {
-        px(10.)
-    };
-    let stands = Stands {
-        current,
-        quiet: true,
-        under: false,
-    };
-    let says = Says {
-        hint: format!("Unsent draft · {name}"),
-        name: Some(format!("Unsent draft: {name}")),
-        about: None,
-    };
-    let left = px(15.) + look.control_px(14.);
-    let ink = if current {
-        look.text_secondary
-    } else {
-        look.text_faint
-    };
-    let face = surface(&held, stands, says, (left, right), window, cx)
-        .child(gutter_icon("pen-line", ink, &look))
-        .child(title(name.clone()));
-    let face = presses(face, &held.focus, Of::Draft(id.clone()), of);
     let opened = id.clone();
-    let face = face.on_click(move |_, _, cx| actions::open_draft(&opened, cx));
-    let tail = Tail {
-        id: away,
-        icon: "archive",
-        icon_size: 14.,
-        turned: 0.,
-        name: format!("Discard draft: {name}"),
-        hint: "Discard draft".into(),
-        right: px(3.),
-        shows,
-        expanded: None,
-    };
-    let (list, id) = (of.list.clone(), id.clone());
-    let tail = tail.draw(
-        move |_, cx| {
-            list.update(cx, |list, cx| {
-                list.leave(&id, cx, |id, cx| composer::discard(id, cx));
-            });
-        },
-        window,
-        cx,
-    );
-    div()
-        .relative()
-        .size_full()
-        .child(ringed(face, &held, look.radius_sm))
-        .child(tail)
-        .into_any_element()
-}
-
-/// An icon in the gutter where a chat's row has its mark.
-fn gutter_icon(name: &'static str, ink: Hsla, look: &Tokens) -> impl IntoElement + use<> {
-    div()
-        .absolute()
-        .left(px(10.))
-        .top(gpui_kit::relative(0.5))
-        .mt(-look.control_px(6.5))
-        .child(icon(name, 13.).color(ink))
-}
-
-/// What a run in progress tells at the end of its row.
-pub(super) fn run_end(id: &ElementId, run: &workflows::Listed, cx: &mut App) -> AnyElement {
-    if run.asks {
-        return question(id, cx);
-    }
-    if run.status == "paused" {
-        let ink = cx.look().warning;
-        return icon("circle-pause", 14.).color(ink).into_any_element();
-    }
-    running_time(run.began, false, cx)
-}
-
-/// What a run does now, in words.
-pub(super) fn run_state(run: &workflows::Listed) -> SharedString {
-    if run.asks {
-        "Waiting for you".into()
-    } else if run.status == "paused" {
-        "Paused".into()
-    } else if run.detail.is_empty() {
-        "Running".into()
-    } else {
-        run.detail.clone()
-    }
+    let face = button(held)
+        .key(SharedString::from(format!("draft:{id}")))
+        .says(format!("Unsent draft: {name}"))
+        .aria_selected(current)
+        .child(icon("pencil", 15.))
+        .child(named(name.clone(), None))
+        .press(move |_, _, cx| actions::open_draft(&opened, cx));
+    let (list, own) = (of.list.clone(), id.clone());
+    let says = format!("Discard draft: {name}");
+    let away = act(format!("draft:{id}/archive"), "x", "Discard draft", says, move |_, cx| {
+        list.update(cx, |list, cx| {
+            list.leave(&own, cx, |id, cx| composer::discard(id, cx));
+        });
+    });
+    let whole = el("div.row.draft").class_if(current, "on");
+    answers(whole.child(face).child(away), Of::Draft(id.clone()), of)
 }
 
 pub(super) fn open_run(id: &SharedString, cx: &mut App) {
     workflows::open(id, cx);
 }
 
-/// A workflow in progress atop Active, or one of the Workflow mode with the run it is in.
+/// What a workflow does now, or when it ran last.
+fn why(listed: &workflows::Listed, run: Option<&workflows::Listed>, cx: &App) -> SharedString {
+    match run {
+        Some(run) if run.asks => return "Waits for you".into(),
+        Some(run) if run.status == "paused" => return "Paused".into(),
+        Some(run) if !run.detail.is_empty() => return run.detail.clone(),
+        Some(_) => return "Running".into(),
+        None => {}
+    }
+    let runs = workflows::all_runs(cx);
+    let own = runs.iter().filter(|run| run.definition.as_ref() == Some(&listed.id));
+    let Some(last) = own.max_by_key(|run| run.began) else {
+        return "Never ran".into();
+    };
+    let now = cx.model().clock.read(cx).now();
+    let Some(at) = last.ended.or(last.began) else {
+        return "Ran".into();
+    };
+    let clock = format::time(at, format::Look::Time);
+    match format::start_of_day(at) == format::start_of_day(now) {
+        true => format!("Ran {clock}"),
+        false => format!("Ran {} {clock}", format::day(at, now)),
+    }
+    .into()
+}
+
+/// A workflow with the run it is in.
 pub(in crate::sidebar) fn workflow(
     listed: &workflows::Listed,
     run: Option<&workflows::Listed>,
-    atop: bool,
-    held: Held,
-    of: &Drawing,
-    window: &mut Window,
+    held: &FocusHandle,
     cx: &mut App,
-) -> AnyElement {
-    let look = cx.look();
+) -> El {
     let id = listed.id.clone();
-    let current = workflows::shows(&id, cx);
-    let key = if atop { "run" } else { "workflow" };
-    let nested = if atop {
-        of.shown.under_run(&id)
-    } else {
-        of.shown.under_workflow(&id)
-    };
-    let folded = nested == Some(true);
-    let fold = part(&held.id, "fold");
-    let (over_fold, on_fold) = Tail::touched(&fold, window, cx);
-    let hovered = held.hovered() || (over_fold && nested.is_some());
-    let keyed = shows_focus(&held.focus, window);
-    let shows = hovered || keyed || on_fold || folded;
-    let right = if nested.is_some() && shows {
-        px(8.) + look.control_px(24.)
-    } else {
-        px(10.)
-    };
-    let says = match run {
-        Some(run) if atop => {
-            let state = run_state(run);
-            Says {
-                hint: format!("{} · {state}", listed.title),
-                name: Some(format!("{}, {}", listed.title, state.to_lowercase())),
-                about: None,
-            }
-        }
-        _ => Says {
-            hint: listed.title.to_string(),
-            name: Some(listed.title.to_string()),
-            about: None,
-        },
-    };
-    let stands = Stands {
-        current,
-        ..Stands::default()
-    };
-    let ink = match (atop, current) {
-        (true, _) => look.accent_text,
-        (_, true) => look.accent_strong,
-        _ => look.text_faint,
-    };
-    let left = px(15.) + look.control_px(14.);
+    let light = lights::of_flow(&id, cx);
+    let why = why(listed, run, cx);
     let glyph = if listed.dynamic { "target" } else { "workflow" };
-    let element = held.id.clone();
-    let end = run.map(|run| run_end(&element, run, cx));
+    let end = light.draw().map(|light| el("span.end").child(light));
     let opened = id.clone();
-    let face = surface(&held, stands, says, (left, right), window, cx)
-        .child(gutter_icon(glyph, ink, &look))
-        .child(title(listed.title.clone()))
+    let face = button(held)
+        .key(SharedString::from(format!("workflow:{id}")))
+        .says(format!("{}, {}", listed.title, why.to_lowercase()))
+        .child(icon(glyph, 16.))
+        .child(named(listed.title.clone(), Some(why)))
         .children(end)
-        .on_click(move |_, _, cx| open_run(&opened, cx));
-    let whole = div()
-        .relative()
-        .size_full()
-        .child(ringed(face, &held, look.radius_sm));
-    let whole = whole.children(nested.is_some().then(|| {
-        let key = format!("{key}:{id}");
-        fold_button(fold, key, &listed.title, folded, shows, window, cx)
-    }));
-    whole.into_any_element()
+        .press(move |_, _, cx| open_run(&opened, cx));
+    el("div.row.two")
+        .class_if(workflows::shows(&id, cx), "on")
+        .child(face)
+}
+
+/// What makes another workflow.
+pub(in crate::sidebar) fn new_workflow(held: &FocusHandle) -> El {
+    el("button.older")
+        .focused_by(&held.clone().tab_stop(true))
+        .key("new-workflow")
+        .style("margin-top:0")
+        .child(icon("plus", 14.))
+        .child("New workflow")
+        .press(|_, _, cx| workflows::new_chat(cx))
 }

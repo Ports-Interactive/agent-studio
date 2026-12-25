@@ -12,22 +12,22 @@ use super::{
     board::Board,
     flights::Shared,
     lines::{self, Placed, chat_key},
-    menus::{Of, RowMenu},
+    menus::{self, Of},
     reorder::{Drag, Press, Settled},
     state::{Mode, Scope, lists},
     watch::watch,
 };
 use crate::{
-    look::{HasLook, Tokens},
+    kit::{self, ScrollsBy, el, scrolled_with},
+    look::{HasLook, Tokens, arranged},
     model::{HasModel, Model},
-    motion::entering,
     screens,
-    ui::{Held, faded, layered, ringed, scroll_box, shows_focus},
+    ui::shows_focus,
 };
 use gpui_kit::{
     App, Context, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseDownEvent,
     ParentElement, Pixels, Point, Render, Role, ScrollHandle, SharedString, Styled, Subscription,
-    Window, canvas, div, point, prelude::*, px,
+    Window, base::input::InputState, canvas, div, point, prelude::*, px,
 };
 use keeping::Keeping;
 use keyboard::Wanted;
@@ -38,9 +38,6 @@ use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
 };
-
-/// How far the rows of a folder stand in.
-const INDENT: f32 = 16.;
 
 /// The lines as they were laid out last.
 #[derive(Clone)]
@@ -74,8 +71,9 @@ impl Shown {
         self.lines.iter().map(|placed| placed.top).collect()
     }
 
-    pub fn left_of(&self, placed: &Placed) -> f32 {
-        if placed.indented { INDENT } else { 0. }
+    /// How far a line stands in from the list's edge: a row under another does that by itself.
+    pub fn left_of(&self, _: &Placed) -> f32 {
+        0.
     }
 
     fn folds(&self, kind: &str, id: &str) -> Option<bool> {
@@ -119,9 +117,11 @@ pub struct List {
     /// The whole list, which the keyboard comes to before its rows and scrolls.
     panel: FocusHandle,
     wanted: Option<Wanted>,
-    /// The menu of a row, by its key, and how far the list was scrolled as it opened.
-    menu: Option<(RowMenu, SharedString, Point<Pixels>)>,
+    /// The row whose menu is open, by its key, and how far the list was scrolled as that opened.
+    menu: Option<(SharedString, Point<Pixels>)>,
     keeps: Keeping,
+    /// What is looked for in History.
+    seek: Entity<InputState>,
     press: Option<Press>,
     drag: Option<Drag>,
     /// Escape puts what is dragged back, wherever the keyboard is meanwhile.
@@ -174,6 +174,22 @@ impl List {
         })
         .detach();
         let keeps = Keeping::new(nav.read(cx).place().clone());
+        let seek = cx.new(|cx| InputState::new(window, cx).placeholder("Find in history"));
+        let looks = known.clone();
+        cx.observe(&seek, move |_, seek, cx| {
+            let text = seek.read(cx).value();
+            looks.update(cx, |lists, cx| lists.search_for(text, cx));
+        })
+        .detach();
+        cx.observe_in(&known, window, |list, lists, window, cx| {
+            // What opens a chat elsewhere, or another list, ends the search.
+            let text = lists.read(cx).search().clone();
+            if list.seek.read(cx).value() != text {
+                let seek = list.seek.clone();
+                seek.update(cx, |seek, cx| seek.set_value(text, window, cx));
+            }
+        })
+        .detach();
         let scroll = ScrollHandle::new();
         screens::scrolled_by(&scroll, cx);
         Self {
@@ -198,12 +214,17 @@ impl List {
             wanted: None,
             menu: None,
             keeps,
+            seek,
             press: None,
             drag: None,
             escape: None,
             dragged: false,
             drags: 0,
         }
+    }
+
+    pub fn seek(&self) -> &Entity<InputState> {
+        &self.seek
     }
 
     /// Whether the keyboard is on something of the list.
@@ -271,38 +292,34 @@ impl List {
 
     // ---- The menu of a row -------------------------------------------------------------------------
 
-    /// Opens the menu of a row at the pointer, or under the row.
-    pub fn open_menu(
-        &mut self,
-        of: Of,
-        at: Option<Point<Pixels>>,
-        focus: &FocusHandle,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let key = match &of {
-            Of::Chat(id) => chat_key(id),
-            Of::Started(id) => format!("started:{id}").into(),
-            Of::Draft(id) => format!("draft:{id}").into(),
-        };
-        let under = || {
-            let stage = self.stage.borrow();
-            let laid = stage.laid.as_ref()?;
-            let placed = &self.shown.lines[self.shown.find(&key)?];
-            let left = self.shown.left_of(placed) + 12.;
-            Some(laid.origin + point(px(left), px(placed.bottom())))
-        };
-        let Some(at) = at.or_else(under) else { return };
-        focus.focus(window, cx);
-        let menu = RowMenu::open(of, at, window, cx);
-        self.menu = Some((menu, key, self.scroll.offset()));
+    /// Notes that the menu of a row is open, which has that stay where it is.
+    pub fn menu_opened(&mut self, of: &Of, cx: &mut Context<Self>) {
+        self.menu = Some((Self::key_of(of), self.scroll.offset()));
         cx.notify();
     }
 
-    pub fn close_menu(&mut self, cx: &mut Context<Self>) {
-        if self.menu.take().is_some() {
-            cx.notify();
+    fn key_of(of: &Of) -> SharedString {
+        match of {
+            Of::Chat(id) => chat_key(id),
+            Of::Started(id) => format!("started:{id}").into(),
+            Of::Draft(id) => format!("draft:{id}").into(),
         }
+    }
+
+    /// Opens the menu of a row under it, as from the keyboard.
+    pub fn open_menu_under(&mut self, of: &Of, window: &mut Window, cx: &mut Context<Self>) {
+        let key = Self::key_of(of);
+        let at = {
+            let stage = self.stage.borrow();
+            let laid = stage.laid.as_ref();
+            let line = self.shown.find(&key).map(|at| &self.shown.lines[at]);
+            laid.zip(line).map(|(laid, line)| {
+                laid.origin + point(px(12.), px(line.bottom()))
+            })
+        };
+        let Some(at) = at else { return };
+        let (of, list) = (of.clone(), cx.entity());
+        window.defer(cx, move |window, cx| menus::open_menu(&of, at, &list, window, cx));
     }
 
     // ---- Moving an item ----------------------------------------------------------------------------
@@ -481,6 +498,16 @@ impl List {
     }
 }
 
+/// What assistive technology calls a list.
+fn list_name(list: arranged::List) -> &'static str {
+    match list {
+        arranged::List::Chats => "Chats",
+        arranged::List::History => "History",
+        arranged::List::Screens => "Screens",
+        arranged::List::Flows => "Workflows",
+    }
+}
+
 /// Has the list drawn again as `what` changes.
 fn draws_with<T: 'static>(what: &Entity<T>, cx: &mut Context<List>) {
     cx.observe(what, |list, _, cx| {
@@ -544,71 +571,43 @@ impl Render for List {
                     .retain(|key, _| keys.contains(key) || focused.as_ref() == Some(key));
             }
         }
+        // The menu of a row goes as the list is scrolled away under it.
         let scrolled = self.scroll.offset();
-        if (self.menu.as_ref()).is_some_and(|(_, _, opened)| *opened != scrolled) {
-            self.menu = None;
+        let open = kit::open_menu(cx).is_some_and(|menu| menu.read(cx).kind() == "chat");
+        if let Some((_, opened)) = &self.menu {
+            if open && *opened != scrolled {
+                window.defer(cx, kit::close_menu);
+            }
+            if !open || *opened != scrolled {
+                self.menu = None;
+            }
         }
         let lists = lists(cx);
         let (mode, scope) = (lists.read(cx).mode(), lists.read(cx).scope());
-        let (name, content) = match (mode, scope) {
-            (Mode::Agent, Scope::Screens) => ("screens", screens::tree(window, cx)),
-            (mode, scope) => {
-                let lines = Lines {
-                    list: cx.entity(),
-                    shown: self.shown.clone(),
-                    stage: self.stage.clone(),
-                };
-                let name = if mode == Mode::Workflow {
-                    "workflows"
-                } else {
-                    scope.id()
-                };
-                (name, lines.into_any_element())
-            }
-        };
-        // The list a tab or a mode shows fades in as it is chosen.
-        let shows = entering(&ElementId::from(name), look.duration_fast, window, cx);
-        let entity = cx.entity();
-        let menu = self.menu.as_ref();
-        let menu = menu.map(|(menu, ..)| menu.draw(&entity, cx));
         // The screens are no lines of it, and their box finds out by itself what fits.
         let is_lines = (mode, scope) != (Mode::Agent, Scope::Screens);
         let overflows = self.keeps.scrolls().filter(|_| is_lines);
-        let content = div().px(px(4.)).child(content);
-        let content = if mode == Mode::Agent {
-            let held = Held::new("conversation-panel", Some(&self.panel), true, window, cx);
-            let panel = content
-                .id(held.id.clone())
-                .track_focus(&self.panel.clone().tab_stop(true))
-                .role(Role::TabPanel)
-                .aria_label(scope.name());
-            ringed(panel, &held, look.radius_sm).into_any_element()
-        } else {
-            content.into_any_element()
+        let content = match is_lines {
+            false => screens::tree(window, cx),
+            true => Lines {
+                list: cx.entity(),
+                shown: self.shown.clone(),
+                stage: self.stage.clone(),
+            }
+            .into_any_element(),
         };
-        // Chats fade within their scrollbar, and the workflows with theirs.
-        let (within, whole) = match mode {
-            Mode::Agent => (shows, 1.),
-            Mode::Workflow => (1., shows),
+        let name = lists.read(cx).list().word();
+        let rows = el("div.rows").key(name).put(content);
+        let scroll = el("div.scroll")
+            .role("tabpanel")
+            .says(list_name(lists.read(cx).list()));
+        let by = ScrollsBy {
+            handle: Some(self.scroll.clone()),
+            drifts: Some(Rc::new(self.keeps.drifts())),
+            within: Some(self.panel.clone()),
         };
-        let content = scroll_box("conversations")
-            .track(&self.scroll)
-            .drifts(self.keeps.drifts())
-            .when_some(overflows, |list, overflows| list.overflowing(overflows))
-            .keys_from(&self.panel)
-            .size_full()
-            .child(faded(content, within));
-        let content = match self.stage.borrow().scrolls {
-            true => layered(content).into_any_element(),
-            false => content.into_any_element(),
-        };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(faded(content, whole))
-            .child(self.hears_pointer(cx))
-            .child(self.notes_scrolling(overflows, cx))
-            .children(menu)
+        scrolled_with("conversations", by, scroll.child(rows), window, cx)
+            .still(self.hears_pointer(cx))
+            .still(self.notes_scrolling(overflows, cx))
     }
 }

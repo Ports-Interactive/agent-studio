@@ -1,31 +1,23 @@
-//! The lists laid out line by line (`.conversation-list` and what it holds in styles.css). Each
-//! line's height is known without drawing it, so a list of thousands of chats draws only what is
-//! near the screen.
+//! The lists laid out line by line. Each line's height is known without drawing it, by what the sheets
+//! say of it (native/look), so a list of thousands of chats draws only what is near the screen.
 use super::{
     board::Board,
-    groups::{Group, Kind},
+    groups::{Folder, Group, Kind},
+    lights::State,
     order::Space,
     state::{Lists, Mode, Scope, folder_key, section_key},
     subchats::Working,
 };
 use crate::{
-    look::Tokens,
+    look::arranged::{Arranged, Density, Group as By, Past},
     model::{Row, started},
 };
 use gpui_kit::SharedString;
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
+    rc::Rc,
 };
-
-/// A heading above what it names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Title {
-    Snoozed,
-    Reset,
-    Workflows,
-    Pinned,
-}
 
 /// What stands in the place of an empty list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,18 +30,22 @@ pub enum Empty {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Line {
-    Title(Title),
-    /// A chat snoozed until now, or one a usage limit let go of.
-    Card {
-        chat: SharedString,
-        reset: bool,
-    },
-    /// A workflow in progress atop Active.
-    Run(SharedString),
-    /// A computer of Active, or a session or day of History, by its place in the tab.
+    /// The field that finds in History.
+    Seek,
+    /// The chats that are back: snoozed until now, or let go of by a usage limit.
+    Backs(Rc<[(SharedString, bool)]>),
+    /// The heading of the pinned chats.
+    Pins,
+    /// A session or day of History, by its place in the tab.
     Section(usize),
     /// A folder of a section.
     Folder(usize, usize),
+    /// A folder of History with its chats of every session, by its place among those.
+    Whole(usize),
+    /// Chats that do the same, by what that is: nothing for the quiet ones.
+    Doing(Option<Standing>),
+    /// All chats in one list.
+    All,
     Draft(SharedString),
     /// A chat, and its place among the pinned ones if it is one.
     Chat {
@@ -70,7 +66,37 @@ pub enum Line {
     Worker(SharedString),
     /// A run none of whose chats works now.
     Waiting(SharedString),
+    /// What makes another workflow.
+    NewWorkflow,
     Empty(Empty),
+}
+
+/// What the chats of a list by their state do.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Standing {
+    Needs,
+    Works,
+    Waits,
+    Done,
+}
+
+impl Standing {
+    pub const ALL: [Option<Self>; 5] = [
+        Some(Self::Needs),
+        Some(Self::Works),
+        Some(Self::Waits),
+        Some(Self::Done),
+        None,
+    ];
+
+    pub fn of(state: State) -> Self {
+        match state {
+            State::Asks | State::Failed => Self::Needs,
+            State::Works => Self::Works,
+            State::Waits(_) => Self::Waits,
+            State::Done => Self::Done,
+        }
+    }
 }
 
 impl Line {
@@ -78,9 +104,12 @@ impl Line {
     pub fn key(&self, board: &Board, scope: Scope) -> SharedString {
         let group = board.group_of(scope);
         match self {
-            Self::Title(title) => format!("title:{title:?}").into(),
-            Self::Card { chat, .. } => format!("card:{chat}").into(),
-            Self::Run(id) => format!("run:{id}").into(),
+            Self::Seek => "seek".into(),
+            Self::Backs(_) => "backs".into(),
+            Self::Pins => "pins".into(),
+            Self::Whole(at) => format!("folder:{}", board.past[*at].id).into(),
+            Self::Doing(what) => format!("doing:{what:?}").into(),
+            Self::All => "all".into(),
             Self::Section(at) => {
                 let section = &group.sections[*at];
                 format!("section:{}", section_key(scope, &section.id)).into()
@@ -101,6 +130,7 @@ impl Line {
             Self::Started(id) => format!("started:{id}").into(),
             Self::Worker(id) => format!("worker:{id}").into(),
             Self::Waiting(id) => format!("waiting:{id}").into(),
+            Self::NewWorkflow => "new-workflow".into(),
             Self::Empty(_) => "empty".into(),
         }
     }
@@ -125,8 +155,6 @@ pub struct Placed {
     pub line: Line,
     pub top: f32,
     pub height: f32,
-    /// Within a folder, whose rows stand a step in.
-    pub indented: bool,
 }
 
 impl Placed {
@@ -135,65 +163,65 @@ impl Placed {
     }
 }
 
-/// How high each kind of line is in the look as it is.
+/// How high each kind of line is as the window is arranged, as its sheets have it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sizes {
-    title: f32,
-    card: f32,
-    computer: f32,
-    session: f32,
-    folder: f32,
     row: f32,
-    under: f32,
-    empty: f32,
+    /// A chat's row, which may tell what it does under its name.
+    chat: f32,
+    /// How much of the usual room there is between things.
+    air: f32,
+    /// How high a line of the interface's text is.
+    line: f32,
 }
 
-/// The room between two blocks of the list, and between two folders.
-const BLOCKS: f32 = 14.;
-const FOLDERS: f32 = 2.;
-/// Beneath the chats of a folder, and beneath what lies under a row.
-const UNDER_CHATS: f32 = 4.;
-const UNDER_ROW: f32 = 2.;
-/// Between two rows, and between two cards.
-const ROWS: f32 = 1.;
-const CARDS: f32 = 4.;
-/// Above and beneath the whole list.
-const ABOVE: f32 = 4.;
-const BENEATH: f32 = 8.;
+/// The room between two groups, at the usual density.
+const GROUPS: f32 = 10.;
+/// What a row with a second line is higher by, and one under another lower.
+const SECOND: f32 = 15.;
+const UNDER: f32 = 3.;
+/// Above a session of History, between two of them, and above a folder in one.
+const DAY: f32 = 5.;
+const DAYS: f32 = 7.;
+const IN_DAY: f32 = 2.;
+/// The field that finds, with the room above and beneath it.
+const SEEK: [f32; 3] = [2., 30., 8.];
+/// Beneath the chats that are back, within their box and after it.
+const BACKS: [f32; 2] = [6., 10.];
+/// The button that makes another, and the room above it.
+const NEW: [f32; 2] = [8., 32.];
+/// Beneath the whole list.
+const BENEATH: f32 = 12.;
 
 impl Sizes {
-    /// Those of `look` on a display of `scale` pixels to one of its own.
-    pub fn of(look: &Tokens, scale: f32) -> Self {
-        let line = |size: gpui_kit::Pixels| look.line(size).as_f32();
-        let control = |size: f32| look.control_px(size).as_f32();
-        let (xs, sm, base) = (line(look.text_xs), line(look.text_sm), line(look.text_base));
-        // A border is as many whole pixels of the display as it has, one at the least, and every
-        // height goes by 64ths of one, as on a page.
-        let border = scale.floor().max(1.) / scale;
-        let around = 8. + 2. * border;
-        let tidy = |height: f32| (height * scale * 64. + 0.01).floor() / 64. / scale;
+    pub fn of(own: &Arranged) -> Self {
+        let row = own.row_height();
         Self {
-            title: tidy((xs + 8.).max(28.)),
-            card: tidy((control(24.) + around).max(base + around).max(34.)),
-            computer: tidy((xs + 8.).max(28.).max(control(26.))),
-            session: tidy((xs + 8.).max(28.)),
-            folder: tidy((base + 10.).max(30.).max(control(26.))),
-            row: tidy((base + 10.).max(30.)),
-            under: tidy((sm + 6.).max(26.)),
-            empty: tidy(58. + control(36.) + look.text_sm.as_f32() * look.leading_normal),
+            row,
+            chat: if own.row.lines == 2 { row + SECOND } else { row },
+            air: match own.density {
+                Density::Compact => 0.75,
+                Density::Normal => 1.,
+                Density::Roomy => 1.25,
+            },
+            line: own.text * 1.5,
         }
     }
 
     fn of_line(&self, line: &Line, kind: impl Fn(usize) -> Kind) -> f32 {
+        let _ = kind;
+        let heading = self.row - 1.;
         match line {
-            Line::Title(_) => self.title,
-            Line::Card { .. } => self.card,
-            Line::Section(at) if kind(*at) == Kind::Computer => self.computer,
-            Line::Section(_) => self.session,
-            Line::Folder(..) => self.folder,
-            Line::Run(_) | Line::Draft(_) | Line::Chat { .. } | Line::Workflow(_) => self.row,
-            line if line.is_under() => self.under,
-            _ => self.empty,
+            Line::Seek => SEEK.iter().sum(),
+            Line::Backs(chats) => heading + (self.row + SECOND) * chats.len() as f32 + BACKS[0],
+            Line::Section(_) => DAY + heading,
+            Line::Pins | Line::Folder(..) | Line::Whole(_) | Line::Doing(_) | Line::All => heading,
+            Line::Chat { .. } => self.chat,
+            Line::Draft(_) => self.row,
+            Line::Workflow(_) => self.row + SECOND,
+            Line::NewWorkflow => NEW[1],
+            line if line.is_under() => self.row - UNDER,
+            _ => 40. + 20. + 8. + self.line + 40.,
         }
     }
 }
@@ -204,7 +232,6 @@ struct Laying<'a> {
     folds: HashMap<SharedString, bool>,
     y: f32,
     margin: f32,
-    indented: bool,
     sizes: &'a Sizes,
     group: &'a Group,
     placed: Vec<Placed>,
@@ -229,7 +256,6 @@ impl Laying<'_> {
             line,
             top: self.y,
             height,
-            indented: self.indented,
         });
         self.y += height;
     }
@@ -244,10 +270,8 @@ impl Laying<'_> {
             return;
         }
         for line in lines {
-            self.space(ROWS);
             self.put(line);
         }
-        self.space(UNDER_ROW);
     }
 }
 
@@ -266,6 +290,9 @@ pub struct Laid<'a> {
     pub lists: &'a Lists,
     pub find: &'a dyn Fn(&str) -> Option<&'a Row>,
     pub sizes: &'a Sizes,
+    pub own: &'a Arranged,
+    /// What a chat does now.
+    pub state: &'a dyn Fn(&SharedString) -> Option<State>,
     /// Whether the sub-agents of chats, and the chats of runs, are listed under rows.
     pub agents: bool,
     pub runs: bool,
@@ -369,9 +396,8 @@ impl Laid<'_> {
         };
         let mut laying = Laying {
             folds: HashMap::new(),
-            y: ABOVE,
+            y: 0.,
             margin: 0.,
-            indented: false,
             sizes: self.sizes,
             group,
             placed: Vec::new(),
@@ -379,7 +405,8 @@ impl Laid<'_> {
         match (mode, scope) {
             (Mode::Workflow, _) => self.workflows(&mut laying),
             (Mode::Agent, Scope::Screens) => {}
-            (Mode::Agent, scope) => self.chats(scope, group, &mut laying),
+            (Mode::Agent, Scope::Active) => self.active(group, &mut laying),
+            (Mode::Agent, Scope::History) => self.history(group, &mut laying),
         }
         laying.space(BENEATH);
         Whole {
@@ -391,103 +418,158 @@ impl Laid<'_> {
 
     fn workflows(&self, laying: &mut Laying) {
         for (at, (workflow, _)) in self.board.workflows.iter().enumerate() {
-            if at > 0 {
-                laying.space(ROWS);
-            }
             laying.put(Line::Workflow(at));
             let under = self.under_workflow(&workflow.id);
             laying.under(format!("workflow:{}", workflow.id), under);
         }
         if self.board.workflows.is_empty() {
-            let none = match self.lists.searches() {
-                true => Empty::Unmatched,
-                false => Empty::Workflows,
-            };
-            laying.put(Line::Empty(none));
+            laying.put(Line::Empty(Empty::Workflows));
+        }
+        laying.margin(NEW[0]);
+        laying.put(Line::NewWorkflow);
+    }
+
+    /// The room before another group.
+    fn next_group(&self, laying: &mut Laying) {
+        if !laying.placed.is_empty() {
+            laying.margin(GROUPS * self.sizes.air);
         }
     }
 
-    fn chats(&self, scope: Scope, group: &Group, laying: &mut Laying) {
+    fn pinned(&self, group: &Group, laying: &mut Laying) {
+        if group.pinned.is_empty() {
+            return;
+        }
+        self.next_group(laying);
+        laying.put(Line::Pins);
+        if self.lists.is_folded("pinned") {
+            return;
+        }
+        for (at, chat) in group.pinned.iter().enumerate() {
+            self.chat(&chat.id, Some(at), laying);
+        }
+    }
+
+    fn rows(&self, drafts: &[SharedString], chats: &[SharedString], laying: &mut Laying) {
+        for draft in drafts {
+            laying.put(Line::Draft(draft.clone()));
+        }
+        for chat in chats {
+            self.chat(chat, None, laying);
+        }
+    }
+
+    fn active(&self, group: &Group, laying: &mut Laying) {
         let board = self.board;
-        if scope == Scope::Active {
-            let cards = [
-                (Title::Snoozed, &board.due, false),
-                (Title::Reset, &board.reset, true),
-            ];
-            for (title, chats, reset) in cards {
-                if chats.is_empty() {
-                    continue;
-                }
-                laying.put(Line::Title(title));
-                for chat in chats {
-                    laying.space(CARDS);
-                    let chat = chat.clone();
-                    laying.put(Line::Card { chat, reset });
-                }
-                laying.margin(BLOCKS);
-            }
-            if !board.runs.is_empty() {
-                laying.put(Line::Title(Title::Workflows));
-                for run in &board.runs {
-                    laying.space(ROWS);
-                    laying.put(Line::Run(run.clone()));
-                    let under = self.under_run(run);
-                    if under.as_ref().is_some_and(|under| !under.lines.is_empty()) {
-                        laying.space(ROWS);
-                    }
-                    laying.under(format!("run:{run}"), under);
-                }
-                laying.margin(BLOCKS);
-            }
+        let due = board.due.iter().map(|chat| (chat.clone(), false));
+        let backs: Vec<_> = due
+            .chain(board.reset.iter().map(|chat| (chat.clone(), true)))
+            .collect();
+        if !backs.is_empty() {
+            laying.put(Line::Backs(backs.into()));
+            laying.margin(BACKS[1]);
         }
-        if !group.pinned.is_empty() {
-            laying.put(Line::Title(Title::Pinned));
-            for (at, chat) in group.pinned.iter().enumerate() {
-                if at > 0 {
-                    laying.space(ROWS);
-                }
-                self.chat(&chat.id, Some(at), laying);
-            }
-            laying.margin(BLOCKS);
-        }
-        for (at, section) in group.sections.iter().enumerate() {
-            if at > 0 {
-                laying.margin(BLOCKS);
-            }
-            laying.put(Line::Section(at));
-            let key = section_key(scope, &section.id);
-            if self.lists.is_folded(&key) {
-                continue;
-            }
-            for (place, folder) in section.folders.iter().enumerate() {
-                if place > 0 {
-                    laying.margin(FOLDERS);
-                }
-                laying.indented = true;
-                laying.put(Line::Folder(at, place));
-                if !self.lists.is_folded(&folder_key(&key, &folder.id)) {
-                    laying.margin(ROWS);
-                    let mut first = true;
-                    for draft in &folder.drafts {
-                        laying.space(if first { 0. } else { ROWS });
-                        first = false;
-                        laying.put(Line::Draft(draft.clone()));
+        self.pinned(group, laying);
+        let folders = || board.folders.iter().map(|(at, place)| {
+            (*at, *place, &group.sections[*at].folders[*place])
+        });
+        match self.own.side.group {
+            By::Project => {
+                for (at, place, folder) in folders() {
+                    self.next_group(laying);
+                    laying.put(Line::Folder(at, place));
+                    let section = section_key(Scope::Active, &group.sections[at].id);
+                    if !self.lists.is_folded(&folder_key(&section, &folder.id)) {
+                        self.rows(&folder.drafts, &folder.chats, laying);
                     }
-                    for chat in &folder.chats {
-                        laying.space(if first { 0. } else { ROWS });
-                        first = false;
-                        self.chat(chat, None, laying);
-                    }
-                    laying.margin(UNDER_CHATS);
                 }
-                laying.indented = false;
+            }
+            By::None => {
+                let drafts: Vec<_> = folders().flat_map(|own| own.2.drafts.clone()).collect();
+                let chats: Vec<_> = folders().flat_map(|own| own.2.chats.clone()).collect();
+                if !drafts.is_empty() || !chats.is_empty() {
+                    self.next_group(laying);
+                    laying.put(Line::All);
+                    if !self.lists.is_folded("all") {
+                        self.rows(&drafts, &chats, laying);
+                    }
+                }
+            }
+            By::State => {
+                let mut by: HashMap<Option<Standing>, Vec<SharedString>> = HashMap::new();
+                for chat in folders().flat_map(|own| &own.2.chats) {
+                    let does = (self.state)(chat).map(Standing::of);
+                    by.entry(does).or_default().push(chat.clone());
+                }
+                let drafts: Vec<_> = folders().flat_map(|own| own.2.drafts.clone()).collect();
+                for does in Standing::ALL {
+                    let chats = by.remove(&does).unwrap_or_default();
+                    // What is written and was never sent is as quiet as can be.
+                    let drafts: &[_] = if does.is_none() { &drafts } else { &[] };
+                    if chats.is_empty() && drafts.is_empty() {
+                        continue;
+                    }
+                    self.next_group(laying);
+                    laying.put(Line::Doing(does));
+                    if !self.lists.is_folded(&format!("doing/{does:?}")) {
+                        self.rows(drafts, &chats, laying);
+                    }
+                }
             }
         }
         if laying.placed.is_empty() {
-            laying.put(Line::Empty(match scope {
-                _ if self.lists.searches() => Empty::Unmatched,
-                Scope::Active => Empty::Active,
-                _ => Empty::History,
+            laying.put(Line::Empty(Empty::Active));
+        }
+    }
+
+    fn history(&self, group: &Group, laying: &mut Laying) {
+        laying.put(Line::Seek);
+        let begins = laying.placed.len();
+        if !group.pinned.is_empty() {
+            laying.put(Line::Pins);
+            if !self.lists.is_folded("pinned") {
+                for (at, chat) in group.pinned.iter().enumerate() {
+                    self.chat(&chat.id, Some(at), laying);
+                }
+            }
+        }
+        let past = self.own.side.past;
+        if past == Past::Folders {
+            for (at, folder) in self.board.past.iter().enumerate() {
+                if laying.placed.len() > begins {
+                    laying.margin(GROUPS * self.sizes.air);
+                }
+                laying.put(Line::Whole(at));
+                if !self.lists.is_folded(&folder_key("past", &folder.id)) {
+                    self.rows(&[], &folder.chats, laying);
+                }
+            }
+        } else {
+            for (at, section) in group.sections.iter().enumerate() {
+                if laying.placed.len() > begins {
+                    laying.margin(DAYS);
+                }
+                laying.put(Line::Section(at));
+                let key = section_key(Scope::History, &section.id);
+                if self.lists.is_away(&key, at) {
+                    continue;
+                }
+                for (place, folder) in section.folders.iter().enumerate() {
+                    if past == Past::Both {
+                        laying.margin(IN_DAY);
+                        laying.put(Line::Folder(at, place));
+                        if self.lists.is_folded(&folder_key(&key, &folder.id)) {
+                            continue;
+                        }
+                    }
+                    self.rows(&[], &folder.chats, laying);
+                }
+            }
+        }
+        if laying.placed.len() == begins {
+            laying.put(Line::Empty(match self.lists.searches() {
+                true => Empty::Unmatched,
+                false => Empty::History,
             }));
         }
     }
@@ -499,6 +581,18 @@ impl Laid<'_> {
         });
         laying.under(format!("chat:{id}"), self.nested(id));
     }
+}
+
+/// The folders of History, each with its chats of every session, in the order they came up.
+pub fn whole(group: &Group) -> Vec<Folder> {
+    let mut all: Vec<Folder> = Vec::new();
+    for folder in group.sections.iter().flat_map(|section| &section.folders) {
+        match all.iter_mut().find(|known| known.id == folder.id) {
+            Some(known) => known.chats.extend(folder.chats.iter().cloned()),
+            None => all.push(folder.clone()),
+        }
+    }
+    all
 }
 
 /// An item of a list the reader can order, with every line that moves along with it.
@@ -517,30 +611,33 @@ pub fn items_of(lines: &[Placed], at: usize, group: &Group) -> Option<(Space, Ve
     type Is = fn(&Line) -> bool;
     let is_section: Is = |line| matches!(line, Line::Section(_));
     let is_folder: Is = |line| matches!(line, Line::Folder(..));
+    let is_heading: Is = |line| {
+        let whole = matches!(line, Line::Section(_) | Line::Folder(..) | Line::Whole(_));
+        whole || matches!(line, Line::Doing(_) | Line::All)
+    };
     let is_chat: Is = |line| matches!(line, Line::Chat { .. });
     let (space, begins, ends): (Space, Is, Is) = match line {
-        Line::Section(place) if group.sections[*place].kind == Kind::Computer => {
-            (Space::Computers, is_section, |_| false)
-        }
         Line::Folder(..) => (Space::Folders, is_folder, is_section),
         Line::Chat {
             pinned: Some(_), ..
-        } => (Space::Pinned, is_chat, is_section),
-        Line::Chat { pinned: None, .. } => (Space::Chats, is_chat, |line| {
-            matches!(line, Line::Section(_) | Line::Folder(..))
-        }),
+        } => (Space::Pinned, is_chat, is_heading),
+        Line::Chat { pinned: None, .. } => (Space::Chats, is_chat, is_heading),
         _ => return None,
     };
     let from = match space {
-        Space::Computers => 0,
-        Space::Pinned => {
-            let title = |placed: &Placed| placed.line == Line::Title(Title::Pinned);
-            lines[..at].iter().rposition(title)?
+        Space::Pinned => lines[..at].iter().rposition(|placed| placed.line == Line::Pins)?,
+        // The folders of Active are one list, whichever computer they are on.
+        Space::Folders => {
+            let within = lines[..at].iter().rposition(|placed| ends(&placed.line));
+            within.or_else(|| lines.iter().position(|placed| is_folder(&placed.line)))?
         }
         _ => lines[..at].iter().rposition(|placed| ends(&placed.line))?,
     };
+    // Only a folder's own order is one the reader gives: what is listed by its state is not.
+    if space == Space::Chats && !matches!(lines[from].line, Line::Folder(..) | Line::Whole(_)) {
+        return None;
+    }
     let id = |line: &Line| match line {
-        Line::Section(at) => group.sections[*at].id.clone(),
         Line::Folder(at, folder) => group.sections[*at].folders[*folder].id.clone(),
         Line::Chat { id, .. } => id.clone(),
         _ => SharedString::default(),
@@ -564,8 +661,7 @@ pub fn items_of(lines: &[Placed], at: usize, group: &Group) -> Option<(Space, Ve
             });
         } else if let Some(item) = items.last_mut() {
             item.lines.end = place + 1;
-            let beneath = if line.is_under() { UNDER_ROW } else { 0. };
-            item.bottom = placed.bottom() + beneath;
+            item.bottom = placed.bottom();
         }
     }
     Some((space, items, index?))

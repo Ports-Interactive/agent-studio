@@ -18,12 +18,8 @@ pub(super) enum Wanted {
         key: SharedString,
         before: Rc<Shown>,
     },
-    /// A card that took the place of the one of `chat`.
-    Card {
-        chat: SharedString,
-        at: usize,
-        reset: bool,
-    },
+    /// The chat that is back which took the place of `chat` among those.
+    Card { chat: SharedString, at: usize },
     Line {
         key: SharedString,
         reveal: bool,
@@ -41,13 +37,13 @@ impl Shown {
             .collect()
     }
 
-    fn cards(&self, of_reset: bool) -> Vec<usize> {
-        let card = |line: &Line| matches!(line, Line::Card { reset, .. } if *reset == of_reset);
-        let lines = self.lines.iter().enumerate();
-        lines
-            .filter(|(_, placed)| card(&placed.line))
-            .map(|(at, _)| at)
-            .collect()
+    /// The chats that are back, and the line they are in.
+    fn cards(&self) -> Option<(usize, Vec<SharedString>)> {
+        let mut lines = self.lines.iter().enumerate();
+        lines.find_map(|(at, placed)| match &placed.line {
+            Line::Backs(chats) => Some((at, chats.iter().map(|own| own.0.clone()).collect())),
+            _ => None,
+        })
     }
 }
 
@@ -58,6 +54,7 @@ impl List {
             return;
         };
         let shows = self.shows_keyboard(window);
+        let mut card = None;
         let (at, reveal) = match wanted {
             Wanted::Line { key, reveal } => (self.shown.find(&key), reveal),
             Wanted::Row { key, before } => {
@@ -69,24 +66,21 @@ impl List {
                 let next = rows.find_map(|at| self.shown.find(&before.key(*at)));
                 (next, shows)
             }
-            Wanted::Card { chat, at, reset } => {
+            Wanted::Card { chat, at } => {
                 // It opened its chat instead, whose composer took the keyboard.
                 if !self.panel.contains_focused(window, cx) {
                     return;
                 }
-                let cards = self.shown.cards(reset);
-                let stays = |at: &usize| {
-                    let line = &self.shown.lines[*at].line;
-                    matches!(line, Line::Card { chat: own, .. } if *own == chat)
-                };
+                let (line, cards) = self.shown.cards().unwrap_or_default();
                 // What was done to it is still being saved.
-                if cards.iter().any(stays) {
-                    self.wanted = Some(Wanted::Card { chat, at, reset });
+                if cards.contains(&chat) {
+                    self.wanted = Some(Wanted::Card { chat, at });
                     return;
                 }
                 let next = cards.get(at).or_else(|| cards.get(at.checked_sub(1)?));
+                card = next.map(|next| card_focus(&format!("card:{next}")));
                 let first = self.shown.rows().first().copied();
-                (next.copied().or(first), shows)
+                (next.map(|_| line).or(first), shows)
             }
         };
         let handle = match at {
@@ -94,10 +88,7 @@ impl List {
                 if reveal {
                     self.reveal(at);
                 }
-                let mut key = self.shown.key(at);
-                if matches!(self.shown.lines[at].line, Line::Card { .. }) {
-                    key = card_focus(&key);
-                }
+                let key = card.unwrap_or_else(|| self.shown.key(at));
                 self.handle(&key, cx)
             }
             None => self.tab.clone(),
@@ -137,30 +128,17 @@ impl List {
         cx.notify();
     }
 
-    /// As `leave`, for a card atop Active.
+    /// As `leave`, for one of the chats that are back.
     pub fn leave_card(
         &mut self,
         id: &SharedString,
         act: fn(&SharedString, &mut App),
         cx: &mut Context<Self>,
     ) {
-        let found = self
-            .shown
-            .lines
-            .iter()
-            .find_map(|placed| match &placed.line {
-                Line::Card { chat, reset } if chat == id => Some(*reset),
-                _ => None,
-            });
-        if let Some(reset) = found {
-            let cards = self.shown.cards(reset);
-            let own = |at: &usize| {
-                let line = &self.shown.lines[*at].line;
-                matches!(line, Line::Card { chat, .. } if chat == id)
-            };
-            let at = cards.iter().position(own).unwrap_or(0);
+        let cards = self.shown.cards().unwrap_or_default().1;
+        if let Some(at) = cards.iter().position(|own| own == id) {
             let chat = id.clone();
-            self.wanted = Some(Wanted::Card { chat, at, reset });
+            self.wanted = Some(Wanted::Card { chat, at });
         }
         let id = id.clone();
         cx.defer(move |cx| act(&id, cx));

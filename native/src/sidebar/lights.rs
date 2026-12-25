@@ -1,7 +1,7 @@
 //! What a chat does, as the one light that its row, its tab and Now show: whether it needs its user,
 //! works, waits for something, or has ended with something they have not seen. Its shape says as much
 //! as its color. An envelope takes its place while a message from another chat waits in it.
-use super::{actions, board::Board, marks, state::lists, watch::watch};
+use super::{actions, marks, state::lists, watch::watch};
 use crate::{
     format::{self, Millis},
     kit::{El, el, icon},
@@ -179,16 +179,13 @@ pub fn of_flow(id: &str, cx: &App) -> Light {
 }
 
 /// The chats of Active in the order the list has them, whatever is folded there.
-fn in_order(cx: &mut App) -> Vec<SharedString> {
+pub fn active_chats(cx: &mut App) -> Vec<SharedString> {
     let board = lists(cx).update(cx, |lists, cx| lists.board(cx));
     let board = board.borrow();
-    active(&board)
-}
-
-fn active(board: &Board) -> Vec<SharedString> {
     let group = &board.groups.active;
     let pinned = group.pinned.iter().map(|chat| chat.id.clone());
-    let folders = group.sections.iter().flat_map(|section| &section.folders);
+    let folders = board.folders.iter();
+    let folders = folders.map(|(at, place)| &group.sections[*at].folders[*place]);
     let chats = folders.flat_map(|folder| folder.chats.iter().cloned());
     pinned.chain(chats).collect()
 }
@@ -199,7 +196,7 @@ fn open(id: &SharedString, cx: &mut App) {
 
 /// Opens the chat after the one that shows, or the one before it, as the list has them.
 pub fn step(on: bool, cx: &mut App) {
-    let all = in_order(cx);
+    let all = active_chats(cx);
     if all.is_empty() {
         return;
     }
@@ -216,7 +213,7 @@ pub fn step(on: bool, cx: &mut App) {
 
 /// Opens the next chat that needs its user, and answers whether there is one.
 pub fn next_that_needs(cx: &mut App) -> bool {
-    let all = in_order(cx);
+    let all = active_chats(cx);
     let need: Vec<SharedString> = all.into_iter().filter(|id| of(id, cx).needs()).collect();
     let shown = cx.model().nav.read(cx).chat().cloned();
     let at = shown.and_then(|shown| need.iter().position(|id| *id == shown));

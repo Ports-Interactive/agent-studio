@@ -58,7 +58,7 @@ fn a_menu_goes_by_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
                         vec![
                             item("Rename").icon("pencil").press(tells(&told, "rename")).into(),
                             item("Pin").icon("pin").off(true).press(tells(&told, "pin")).into(),
-                            item("Delete").icon("trash-2").danger().press(tells(&told, "delete")).into(),
+                            item("Delete").icon("trash").danger().press(tells(&told, "delete")).into(),
                         ]
                     },
                     window,

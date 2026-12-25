@@ -1216,6 +1216,7 @@ pub(crate) struct PaintIndex {
     tab_handle_index: usize,
     line_layout_index: LineLayoutIndex,
     painted_images_index: usize,
+    window_control_hitboxes_index: usize,
 }
 
 impl PaintIndex {
@@ -1244,6 +1245,9 @@ impl PaintIndex {
                 .moved(&from.line_layout_index, &to.line_layout_index),
             painted_images_index: self.painted_images_index - from.painted_images_index
                 + to.painted_images_index,
+            window_control_hitboxes_index: self.window_control_hitboxes_index
+                - from.window_control_hitboxes_index
+                + to.window_control_hitboxes_index,
         }
     }
 }
@@ -2804,14 +2808,7 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move || {
                 handle
-                    .update(&mut cx, |_, window, _cx| {
-                        for (area, hitbox) in &window.rendered_frame.window_control_hitboxes {
-                            if window.mouse_hit_test.ids.contains(&hitbox.id) {
-                                return Some(*area);
-                            }
-                        }
-                        None
-                    })
+                    .update(&mut cx, |_, window, _cx| window.hovered_window_control())
                     .with_context(|| {
                         format!(
                             "hit-testing window controls for window {:?}",
@@ -5452,6 +5449,7 @@ impl Window {
             tab_handle_index: self.next_frame.tab_stops.paint_index(),
             line_layout_index: self.text_system.layout_index(),
             painted_images_index: self.next_frame.painted_images.len(),
+            window_control_hitboxes_index: self.next_frame.window_control_hitboxes.len(),
         }
     }
 
@@ -5520,6 +5518,12 @@ impl Window {
         self.next_frame.painted_images.extend_from_slice(
             &self.rendered_frame.painted_images
                 [range.start.painted_images_index..range.end.painted_images_index],
+        );
+        self.next_frame.window_control_hitboxes.extend(
+            self.rendered_frame.window_control_hitboxes[range.start.window_control_hitboxes_index
+                ..range.end.window_control_hitboxes_index]
+                .iter()
+                .cloned(),
         );
     }
 
@@ -7144,6 +7148,14 @@ impl Window {
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox
+    }
+
+    /// The control area of the platform window the pointer is over.
+    pub fn hovered_window_control(&self) -> Option<WindowControlArea> {
+        let mut areas = self.rendered_frame.window_control_hitboxes.iter();
+        areas
+            .find(|(_, hitbox)| self.mouse_hit_test.ids.contains(&hitbox.id))
+            .map(|(area, _)| *area)
     }
 
     /// Set a hitbox which will act as a control area of the platform window.

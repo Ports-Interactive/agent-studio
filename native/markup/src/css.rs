@@ -70,7 +70,7 @@ properties! {
     BackgroundPosition = "background-position", BoxShadow = "box-shadow", Opacity = "opacity", Filter = "filter",
     RadiusTopLeft = "border-top-left-radius", RadiusTopRight = "border-top-right-radius",
     RadiusBottomRight = "border-bottom-right-radius", RadiusBottomLeft = "border-bottom-left-radius",
-    Shape = "border-shape", ClipPath = "clip-path", Mask = "mask",
+    CornerShape = "corner-shape", Shape = "border-shape", ClipPath = "clip-path", Mask = "mask",
     OutlineWidth = "outline-width", OutlineColor = "outline-color", OutlineOffset = "outline-offset",
     Translate = "translate", Scale = "scale", Rotate = "rotate", Transform = "transform",
     Transition = "transition", Animation = "animation", AnimationDelay = "animation-delay",
@@ -414,7 +414,6 @@ fn of_a_page(name: &str) -> bool {
             | "counter-increment"
             | "counter-reset"
             | "clear"
-            | "corner-shape"
             | "list-style"
             | "mask-composite"
             | "offset-rotate"

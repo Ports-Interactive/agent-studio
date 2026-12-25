@@ -124,6 +124,10 @@ pub fn beneath(computed: &Computed, bounds: Bounds<Pixels>, window: &mut Window)
         return shaped(computed, shape, bounds, window);
     }
     let corners = radii(computed, bounds);
+    if computed.notched && corners != Corners::default() && CELLS.get().is_none() {
+        let (seen, corners) = clipped(bounds, corners);
+        return shaped(computed, &notched(seen, corners), seen, window);
+    }
     if computed.shadows.iter().any(|shadow| !shadow.inset) {
         drop_shadows(computed, bounds, corners, window);
     }
@@ -133,33 +137,63 @@ pub fn beneath(computed: &Computed, bounds: Bounds<Pixels>, window: &mut Window)
     if computed.shadows.iter().any(|shadow| shadow.inset) {
         window.paint_inset_shadows(bounds, corners, &computed.shadows);
     }
-    if let Some(color) = computed.border {
-        let of = |width: &Option<gpui_kit::AbsoluteLength>| {
-            width.map_or(px(0.), |width| width.to_pixels(window.rem_size()))
-        };
-        let widths = &computed.style.border_widths;
-        let widths = Edges {
-            top: of(&widths.top),
-            right: of(&widths.right),
-            bottom: of(&widths.bottom),
-            left: of(&widths.left),
-        };
-        if [widths.top, widths.right, widths.bottom, widths.left]
-            .iter()
-            .any(|width| *width > px(0.))
-        {
-            let clear = gpui_kit::transparent_black();
-            let line = lit(color, computed);
-            window.paint_quad(quad(
-                bounds,
-                corners,
-                clear,
-                widths,
-                line,
-                BorderStyle::Solid,
-            ));
-        }
+    if let Some((widths, line)) = border(computed, window) {
+        let clear = gpui_kit::transparent_black();
+        let own = quad(bounds, corners, clear, widths, line, BorderStyle::Solid);
+        window.paint_quad(own);
     }
+}
+
+/// How wide the line around a box is at each side, and its color, where it has one.
+fn border(computed: &Computed, window: &Window) -> Option<(Edges<Pixels>, Hsla)> {
+    let color = computed.border?;
+    let of = |width: &Option<gpui_kit::AbsoluteLength>| {
+        width.map_or(px(0.), |width| width.to_pixels(window.rem_size()))
+    };
+    let widths = &computed.style.border_widths;
+    let widths = Edges {
+        top: of(&widths.top),
+        right: of(&widths.right),
+        bottom: of(&widths.bottom),
+        left: of(&widths.left),
+    };
+    let all = [widths.top, widths.right, widths.bottom, widths.left];
+    let shows = all.iter().any(|width| *width > px(0.));
+    shows.then(|| (widths, lit(color, computed)))
+}
+
+/// The outline of a box whose corners are cut out square, each by its radius.
+fn notched(bounds: Bounds<Pixels>, corners: Corners<Pixels>) -> Outline {
+    let near = |radius: Pixels| Sum {
+        px: radius.as_f32(),
+        share: 0.,
+    };
+    let far = |radius: Pixels| Sum {
+        px: -radius.as_f32(),
+        share: 1.,
+    };
+    let corners = corners.clamp_radii_for_quad_size(bounds.size);
+    let (start, end) = (near(px(0.)), far(px(0.)));
+    let [top_left, top_right, bottom_right, bottom_left] = [
+        corners.top_left,
+        corners.top_right,
+        corners.bottom_right,
+        corners.bottom_left,
+    ];
+    Outline::from([
+        (start, near(top_left)),
+        (near(top_left), near(top_left)),
+        (near(top_left), start),
+        (far(top_right), start),
+        (far(top_right), near(top_right)),
+        (end, near(top_right)),
+        (end, far(bottom_right)),
+        (far(bottom_right), far(bottom_right)),
+        (far(bottom_right), end),
+        (near(bottom_left), end),
+        (near(bottom_left), far(bottom_left)),
+        (start, far(bottom_left)),
+    ])
 }
 
 /// Draws the shadows a box casts, which lie around it alone: what is seen through it has none.
@@ -206,8 +240,17 @@ pub fn over(computed: &Computed, bounds: Bounds<Pixels>, window: &mut Window) {
     let scale = window.scale_factor();
     let whole = |length: f32| px((length * scale).trunc() / scale);
     let (wide, offset) = (whole(wide), whole(offset));
+    let own = radii(computed, bounds);
+    if computed.shape.is_some() || computed.notched && own != Corners::default() {
+        let cut = notched(bounds, own);
+        let rows = Rows::of(computed.shape.as_ref().unwrap_or(&cut), bounds, scale);
+        let whole = |length: Pixels| (length.as_f32() * scale).round();
+        let hole = rows.grown(whole(offset), 0., 0.);
+        let ring = rows.grown(whole(offset + wide), 0., 0.);
+        return ring.paint_around(&hole, color, scale, window);
+    }
     let around = bounds.dilate(offset + wide);
-    let corners = radii(computed, bounds).map(|radius| match *radius > px(0.) {
+    let corners = own.map(|radius| match *radius > px(0.) {
         true => (*radius + offset + wide).max(px(0.)),
         false => px(0.),
     });
@@ -861,6 +904,16 @@ fn shaped(computed: &Computed, shape: &Outline, bounds: Bounds<Pixels>, window: 
         let hole = rows.grown(-spread, x, y);
         rows.paint_around(&hole, own.color, scale, window);
     }
+    let Some((widths, line)) = border(computed, window) else {
+        return;
+    };
+    if widths == Edges::all(widths.top) {
+        let hole = rows.grown(-whole(widths.top).max(1.), 0., 0.);
+        return rows.paint_around(&hole, line, scale, window);
+    }
+    let clear = gpui_kit::transparent_black();
+    let square = Corners::default();
+    window.paint_quad(quad(bounds, square, clear, widths, line, BorderStyle::Solid));
 }
 
 #[cfg(test)]

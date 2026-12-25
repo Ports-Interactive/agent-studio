@@ -60,6 +60,7 @@ pub(crate) fn role_of(role: &str) -> Role {
         "checkbox" => Role::CheckBox,
         "dialog" => Role::Dialog,
         "group" => Role::Group,
+        "heading" => Role::Heading,
         "img" => Role::Image,
         "link" => Role::Link,
         "list" => Role::List,

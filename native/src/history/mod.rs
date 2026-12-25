@@ -64,8 +64,21 @@ pub fn undo_files(chat: &SharedString, run: Option<&SharedString>, cx: &mut App)
         return tell("Open an idle conversation before Undo.", cx);
     }
     let run = run.cloned().or_else(|| undo_dialog::last_edits(chat, cx));
+    open_undo(chat, run, false, cx);
+}
+
+/// Asks to take back the files every reply of the chat edited.
+pub fn undo_all(chat: &SharedString, cx: &mut App) {
+    if acts::is_held(chat, cx) {
+        return tell("Open an idle conversation before Undo.", cx);
+    }
+    let run = undo_dialog::last_edits(chat, cx);
+    open_undo(chat, run, true, cx);
+}
+
+fn open_undo(chat: &SharedString, run: Option<SharedString>, whole: bool, cx: &mut App) {
     match run {
-        Some(run) => undo_dialog::open(chat, run, cx),
+        Some(run) => undo_dialog::open(chat, run, whole, cx),
         None => tell("There are no recorded file edits to undo.", cx),
     }
 }

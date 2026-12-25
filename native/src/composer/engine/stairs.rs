@@ -98,7 +98,9 @@ pub fn level_mark(settings: &ChatSettings, model: Option<&ModelInfo>, persists: 
     let most = own.len().saturating_sub(1).max(1) as f32;
     mark.children((0..own.len()).map(|at| {
         let high = 4. + at as f32 * 9. / most;
-        el("i").class_if(at < lit, "on").style(format!("height:{high}px"))
+        el("i")
+            .class_if(at < lit, "on")
+            .style(format!("height:{high}px"))
     }))
 }
 
@@ -115,7 +117,9 @@ pub fn stairs(
     cx: &mut App,
 ) -> El {
     let steps = steps(model, &settings.reasoning, offered);
-    let at = steps.iter().position(|step| step.level == Some(chosen(settings, persists)));
+    let at = steps
+        .iter()
+        .position(|step| step.level == Some(chosen(settings, persists)));
     let places = window.use_keyed_state("stairs", cx, |_, _| Places::default());
     let focuses = places.update(cx, |places, cx: &mut Context<Places>| {
         while places.0.len() < steps.len() {
@@ -131,7 +135,9 @@ pub fn stairs(
             .collect(),
     );
     let count = steps.len();
-    let of = model.map(|model| super::plain_name(&model.name)).unwrap_or_default();
+    let of = model
+        .map(|model| super::plain_name(&model.name))
+        .unwrap_or_default();
     let drawn = steps.into_iter().enumerate().map(|(n, step)| {
         let up = 0.16 + 0.84 * n as f32 / (count - 1).max(1) as f32;
         let Some(level) = step.level else {
@@ -153,7 +159,10 @@ pub fn stairs(
         };
         let (pressed, dragged) = (choose.clone(), choose.clone());
         el("button")
-            .key(SharedString::from(format!("level/{}", if n == 0 { "default" } else { level })))
+            .key(SharedString::from(format!(
+                "level/{}",
+                if n == 0 { "default" } else { level }
+            )))
             .role("radio")
             .says(step.name.clone())
             .ticked(on)
@@ -218,10 +227,20 @@ mod tests {
     fn every_model_has_the_same_places_from_the_least_to_the_most() {
         let some = model(&["high", "low", "xhigh"], false);
         let own = steps(Some(&some), "", false);
-        let expected = [Some(""), Some("low"), None, Some("high"), Some("xhigh"), None];
+        let expected = [
+            Some(""),
+            Some("low"),
+            None,
+            Some("high"),
+            Some("xhigh"),
+            None,
+        ];
         assert_eq!(levels(&own), expected);
         // A chat's own level stays where the model no longer lists it.
-        assert_eq!(levels(&steps(Some(&some), "medium", false))[2], Some("medium"));
+        assert_eq!(
+            levels(&steps(Some(&some), "medium", false))[2],
+            Some("medium")
+        );
         assert_eq!(steps(None, "", false).len(), 6);
         // Levels few models have come in between, and Persistent takes the place of a last one that is
         // not there.

@@ -84,7 +84,9 @@ impl RewindDialog {
 impl Render for RewindDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let messages = &self.chat.read(cx).messages;
-        let at = messages.iter().position(|message| message.id == self.chosen);
+        let at = messages
+            .iter()
+            .position(|message| message.id == self.chosen);
         let count = messages.len() - at.unwrap_or(messages.len());
         let (busy, own) = (self.busy, cx.entity());
         let now = cx.now();
@@ -106,11 +108,21 @@ impl Render for RewindDialog {
                         cx.notify();
                     });
                 });
-            Child::from(if on { choice.focused_by(&self.first) } else { choice })
+            Child::from(if on {
+                choice.focused_by(&self.first)
+            } else {
+                choice
+            })
         });
         let choices: Vec<Child> = choices.collect();
-        let list = el("div.choices").role("radiogroup").says("To which message").children(choices);
-        let aside = format!("{} set aside, files stay", many(count, "message", "messages"));
+        let list = el("div.choices")
+            .role("radiogroup")
+            .says("To which message")
+            .children(choices);
+        let aside = format!(
+            "{} set aside, files stay",
+            many(count, "message", "messages")
+        );
         let close = |_: &mut Window, cx: &mut App| super::close(NAME, cx);
         dialog(NAME, "Rewind")
             .busy(busy)

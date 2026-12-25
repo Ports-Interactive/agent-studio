@@ -1,13 +1,11 @@
 //! What a message can begin with `/` for (src/lib/commands.ts): the app's own shortcuts, an agent's
 //! commands and skills, and Codex's goals and reviews (src/lib/codex-goals.ts).
 use super::offers::Offer;
-use crate::{
-    model::{
-        Goal, Provider, SkillReference,
-        accounts::ModelInfo,
-        sources::{self, Inventory, Standing},
-        settings::InputTemplate,
-    },
+use crate::model::{
+    Goal, Provider, SkillReference,
+    accounts::ModelInfo,
+    settings::InputTemplate,
+    sources::{self, Inventory, Standing},
 };
 use gpui_kit::SharedString;
 use serde_json::{Value, json};
@@ -411,13 +409,7 @@ mod tests {
             .take(2)
             .map(|c| c.detail.as_ref())
             .collect();
-        assert_eq!(
-            details,
-            [
-                "Command or skill",
-                "Review files · [file]"
-            ]
-        );
+        assert_eq!(details, ["Command or skill", "Review files · [file]"]);
     }
 
     #[test]
@@ -427,7 +419,10 @@ mod tests {
         let first: Vec<_> = found.iter().take(4).map(|c| c.name.as_ref()).collect();
         assert_eq!(first, ["/rewind", "/reasoning", "/reservations", "/review"]);
         let usage = filtered(&all, "usage");
-        assert!(usage.iter().any(|command| command.name == "/costs"), "by what it says");
+        assert!(
+            usage.iter().any(|command| command.name == "/costs"),
+            "by what it says"
+        );
     }
 
     #[test]

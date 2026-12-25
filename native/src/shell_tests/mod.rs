@@ -35,7 +35,7 @@ impl Browser for NoPages {
 const PICTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/pictures");
 
 /// A workspace the pictures of the window are of, by its name there.
-fn workspace(name: &str) -> Value {
+pub fn workspace(name: &str) -> Value {
     let path = format!("{PICTURES}/workspaces/{name}.json");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
     serde_json::from_str(&text.replace("$version", VERSION)).unwrap()
@@ -131,7 +131,11 @@ pub fn open(
         look::init(&BTreeMap::new(), None, cx);
         web::init_with(Rc::new(NoPages), cx);
         Played::stand_in(&workspace["answers"], cx);
-        let now = format::parse("2026-12-22T15:00:00.000Z").unwrap();
+        // The day the tests take place, unless the workspace is of another.
+        let now = workspace["now"]
+            .as_str()
+            .unwrap_or("2026-12-22T15:00:00.000Z");
+        let now = format::parse(now).unwrap();
         let staged = Model::stage(workspace, now, cx);
         for name in ["release_conversation", "cancel_title"] {
             staged.answers(name, |_| Ok(Value::Null));
@@ -167,7 +171,7 @@ fn tree(cx: &mut VisualTestContext) -> Value {
 
 /// The element with the keyboard as assistive technology is told of it: its role and its name, or
 /// nothing where it hears of none.
-fn on(cx: &mut VisualTestContext) -> Option<String> {
+pub fn on(cx: &mut VisualTestContext) -> Option<String> {
     let tree = tree(cx);
     let node = &tree["nodes"][tree["gpui_focus"].as_str()?];
     let aria = &node["aria"];

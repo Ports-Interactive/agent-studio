@@ -236,9 +236,10 @@ impl Grid {
 
     /// What can be done with it as a whole, which stands in its head.
     pub fn acts(comparison: &Comparison, cx: &App) -> Vec<El> {
-        let applied = comparison.applied.is_some().then(|| {
-            el("small").key("applied").child("Applied")
-        });
+        let applied = comparison
+            .applied
+            .is_some()
+            .then(|| el("small").key("applied").child("Applied"));
         let whole = comparison.clone();
         let removes = Self::stand(comparison, cx).then(|| {
             ib("trash", "Remove the worktrees")
@@ -286,14 +287,16 @@ impl Grid {
         let took = time(spent(&chat.read(cx).messages, now) / 1000.);
         let numbers = self.runs.get(&column.run.conversation_id)?.numbers;
         let tokens = numbers.map(|numbers| format!("{} tokens", numbers.tokens()));
-        let fact = |name: &'static str, value: El| {
-            el("div").child(el("dt").child(name)).child(value)
-        };
+        let fact =
+            |name: &'static str, value: El| el("div").child(el("dt").child(name)).child(value);
         let cost = numbers.map(|numbers| numbers.cost()).unwrap_or_default();
         let cost = el("dd").title(tokens.unwrap_or_default()).child(cost);
         let (files, added, removed) = numbers.map(|numbers| numbers.files()).unwrap_or_default();
         let lines = (added + removed > 0).then(|| el("b.add").child(format!("+{added}")));
-        let files = el("dd").title(format!("+{added} −{removed}")).child(files.to_string()).children(lines);
+        let files = el("dd")
+            .title(format!("+{added} −{removed}"))
+            .child(files.to_string())
+            .children(lines);
         let list = el("dl.compare-facts")
             .child(fact("Time", el("dd").child(took)))
             .child(fact("Cost", cost))
@@ -304,7 +307,11 @@ impl Grid {
     /// The time of a run's last reply.
     fn line(column: &Column, cx: &mut App) -> Option<Line> {
         let chat = column.chat.as_ref()?;
-        let now = if chat.read(cx).running().is_some() { cx.clock() } else { 0 };
+        let now = if chat.read(cx).running().is_some() {
+            cx.clock()
+        } else {
+            0
+        };
         let messages = &chat.read(cx).messages;
         let reply = messages.iter().rev().find(|message| message.is_reply())?;
         Some(Line::of(reply, now))
@@ -312,7 +319,10 @@ impl Grid {
 
     /// The column of a run: what it is and came to, what it said, and what can be done with it. The time
     /// of all of them is told on lines `scale` milliseconds long.
-    #[allow(clippy::too_many_arguments, reason = "each says one thing of the column")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each says one thing of the column"
+    )]
     fn column(
         &mut self,
         at: usize,
@@ -338,9 +348,17 @@ impl Grid {
         let level = Some(column.named.level.to_string()).filter(|level| !level.is_empty());
         let level: Vec<String> = [level, repeat, told].into_iter().flatten().collect();
         let account = column.named.account.as_ref();
-        let branch = column.run.branch.as_ref().filter(|_| comparison.removed.is_none());
+        let branch = column
+            .run
+            .branch
+            .as_ref()
+            .filter(|_| comparison.removed.is_none());
         let title = [account.map(|account| &account.name), branch];
-        let title: Vec<&str> = title.into_iter().flatten().map(|own| own.as_ref()).collect();
+        let title: Vec<&str> = title
+            .into_iter()
+            .flatten()
+            .map(|own| own.as_ref())
+            .collect();
         let name = el("span.name")
             .title(title.join("\n"))
             .child(el("span").child(column.named.model.clone()))
@@ -366,7 +384,11 @@ impl Grid {
         };
         let header = el("header")
             .key(key("-header"))
-            .child(print(&column.named.mark, 20., account.map(|account| account.color)))
+            .child(print(
+                &column.named.mark,
+                20.,
+                account.map(|account| account.color),
+            ))
             .child(name)
             .child(choose);
         let messages = self.messages(&id, cx);
@@ -376,7 +398,10 @@ impl Grid {
                 .class("small")
                 .key(key("/start"))
                 .press(move |_, _, cx| send::start_waiting(&own, cx));
-            el("div.acts").key(key("-waiting")).child("Waits for the one before it.").child(starts)
+            el("div.acts")
+                .key(key("-waiting"))
+                .child("Waits for the one before it.")
+                .child(starts)
         });
         let said = el("div.scroll.compare-in").key(key("-said"));
         let said = match messages {
@@ -392,7 +417,9 @@ impl Grid {
         });
         let applies = (picked && Self::stand(comparison, cx)).then(|| {
             let folder = comparison.location.as_ref();
-            let folder = folder.map(|folder| folder_name(&folder.path)).unwrap_or_default();
+            let folder = folder
+                .map(|folder| folder_name(&folder.path))
+                .unwrap_or_default();
             let whole = comparison.clone();
             go(format!("Apply to {folder}"))
                 .class("small")
@@ -407,7 +434,10 @@ impl Grid {
             .child(header)
             .children(self.facts(&column, cx))
             .children(line.map(|line| {
-                time_bar(key("-time"), &line).scale(scale).tall().draw(window, cx)
+                time_bar(key("-time"), &line)
+                    .scale(scale)
+                    .tall()
+                    .draw(window, cx)
             }))
             .child(said)
             .child(el("footer").children(opens).children(applies))
@@ -416,7 +446,10 @@ impl Grid {
 
 impl Render for Grid {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let whole = el("div.compare").key("comparison").role("region").says("Comparison");
+        let whole = el("div.compare")
+            .key("comparison")
+            .role("region")
+            .says("Comparison");
         // It may be deleted while it shows, just before the window goes elsewhere.
         let Some(comparison) = self.comparison(cx) else {
             return whole;
@@ -425,8 +458,13 @@ impl Render for Grid {
         let lead = columns.first().and_then(|column| column.chat.clone());
         // One scale for all, so that one sees at a glance who took how long, and with what.
         let lines: Vec<Option<Line>> = columns.iter().map(|own| Self::line(own, cx)).collect();
-        let longest = lines.iter().flatten().fold(20_000., |most: f64, line| most.max(line.took));
-        let short = [30_000., 45_000.].into_iter().find(|scale| *scale >= longest);
+        let longest = lines
+            .iter()
+            .flatten()
+            .fold(20_000., |most: f64, line| most.max(line.took));
+        let short = [30_000., 45_000.]
+            .into_iter()
+            .find(|scale| *scale >= longest);
         let scale = short.unwrap_or_else(|| scale_of(longest / 1.04));
         let drawn: Vec<El> = columns
             .into_iter()
@@ -437,7 +475,9 @@ impl Render for Grid {
             })
             .collect();
         let task = self.task(lead.as_ref(), cx);
-        let columns = el("div.compare-cols").key("comparison-runs").children(drawn);
+        let columns = el("div.compare-cols")
+            .key("comparison-runs")
+            .children(drawn);
         let columns = sideways("comparison-scroll", columns, window, cx);
         whole.child(task).child(columns)
     }

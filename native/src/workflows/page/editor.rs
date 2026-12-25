@@ -3,7 +3,7 @@
 //! is kept of where they lie is how far each was put aside.
 use crate::{
     format,
-    model::{HasModel, Provider},
+    model::{HasModel, Place::Workflow, Provider},
     workflows::{
         changes::{StartRun, user},
         flows::Following,
@@ -554,7 +554,11 @@ impl Editor {
             let run = flows
                 .update(cx, |flows, cx| flows.start_run(start, cx))
                 .await?;
-            cx.update(|cx| going::show_run(&id, Some(run.clone()), cx));
+            cx.update(|cx| {
+                going::show_run(&id, Some(run.clone()), cx);
+                let nav = cx.model().nav.clone();
+                nav.update(cx, |nav, cx| nav.keep_place(&Workflow(id), cx));
+            });
             Ok(run)
         })
     }

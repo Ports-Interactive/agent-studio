@@ -439,22 +439,25 @@ pub struct Laid {
 impl ColumnElement {
     /// Has the messages on screen made again whose pieces changed.
     fn look(&self, checked: &mut HashMap<SharedString, u64>, cx: &mut App) -> bool {
-        let on_screen = self.handle.with(|column| {
-            let messages = column.on_screen();
-            let named = messages.map(|at| (at, column.id(at).clone(), column.generation(at)));
-            named.collect::<Vec<_>>()
-        });
         let mut changed = false;
-        for (at, id, made) in on_screen {
-            let now = *checked
-                .entry(id.clone())
-                .or_insert_with(|| self.messages.generation(at, &id, cx));
-            if made != Some(now) {
-                self.handle.with(|column| column.stale(at));
-                changed = true;
-            }
+        for at in self.handle.with(|column| column.on_screen()) {
+            changed |= self.is_late(at, checked, cx);
         }
         changed
+    }
+
+    /// Whether the pieces of the message at `at` changed, which is made again then.
+    fn is_late(&self, at: usize, checked: &mut HashMap<SharedString, u64>, cx: &mut App) -> bool {
+        let named = |column: &mut Column| (column.id(at).clone(), column.generation(at));
+        let (id, made) = self.handle.with(named);
+        let now = checked
+            .entry(id.clone())
+            .or_insert_with(|| self.messages.generation(at, &id, cx));
+        let late = made != Some(*now);
+        if late {
+            self.handle.with(|column| column.stale(at));
+        }
+        late
     }
 }
 
@@ -560,6 +563,9 @@ impl Element for ColumnElement {
                     checked.insert(id, made);
                     elements.retain(|row, _| row.message != at);
                 }
+                // What stands around a row can be another, and so how high it is, though it says the
+                // same.
+                Step::Measure(at) if self.is_late(at.message, &mut checked, cx) => {}
                 Step::Measure(at) => {
                     let piece = handle.with(|column| column.piece(at).clone());
                     let focus = focus(&piece.key, cx);

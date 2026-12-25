@@ -58,6 +58,8 @@ export const PLACES = {
   engine: 'newStart();setTimeout(()=>mount.querySelector(".engine").click(),150)',
   who: 'openChat("forecast");setTimeout(()=>mount.querySelector(".engine").click(),150)',
   images: 'newStart();dialog("images")',
+  undo: 'const c=chatOf("tide");c.run=null;S.shown={};showTab("changes");dialog("undo",{c:"tide"})',
+  undone: 'const c=chatOf("tide");c.run=null;c.changes.at(-1).undone=true;showTab("changes");tell("1 file as before.",{name:"Bring back",run(){}});draw()',
   compare: 'newStart();startCompare()',
   runs: 'newStart();startCompare();startRuns(S.start,"Round the heights to a tenth");for(let i=0;i<900&&chatOf().runs.some((r)=>chatOf(r).run);i++)chatOf().runs.forEach((r)=>beatOf(0.1));chatOf().picked=chatOf().runs[0];draw()',
   queue: 'const c=chatOf("tide");c.queue=[{id:"q1",text:"Then do the same for the phone"},{id:"q2",text:"And tell me what it cost"}];setText(c,"Take the wind of the station");draw()',

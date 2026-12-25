@@ -862,6 +862,7 @@ fn without_work(message: &Message) -> Message {
         compactions: message.compactions.clone(),
         file_changes: None,
         files_undone: message.files_undone,
+        undone_edits: message.undone_edits.clone(),
         workflow: message.workflow.clone(),
         native_workflows: None,
         background_wait: message.background_wait,

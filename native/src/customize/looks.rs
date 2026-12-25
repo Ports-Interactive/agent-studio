@@ -11,8 +11,8 @@ use crate::{
     model::new_id,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Render, SharedString,
-    Task, Window,
+    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Render, SharedString, Task,
+    Window,
     base::input::{InputEvent, TextareaState},
 };
 use serde_json::{Value, json};
@@ -61,9 +61,11 @@ impl Picture {
             .child(line(78))
             .child(line(58))
             .child(el("b.lp-box").child(el("u")));
-        let panel = self.own.panel.open.then(|| {
-            el("i.lp-panel").children([el("b"), el("b"), el("b")])
-        });
+        let panel = self
+            .own
+            .panel
+            .open
+            .then(|| el("i.lp-panel").children([el("b"), el("b"), el("b")]));
         let whole = el("span.look-pic").class_if(self.own.is_pixels(), "px");
         let values = self.values.iter();
         let whole = values.fold(whole, |whole, (name, value)| whole.own(name, value));
@@ -147,7 +149,10 @@ impl Looks {
             cards.push(self.card(&own.id, &own.name, own.look.clone(), true, cx));
         }
         let known = cards.iter().any(|own| own.1);
-        (el("div.gallery").children(cards.into_iter().map(|own| own.0)), known)
+        (
+            el("div.gallery").children(cards.into_iter().map(|own| own.0)),
+            known,
+        )
     }
 }
 
@@ -180,12 +185,17 @@ pub fn keep_look(window: &mut Window, cx: &mut App) {
         tell(format!("\u{201c}{name}\u{201d} is kept."), cx);
         Task::ready(Ok(()))
     };
-    kit::name("Keep this look", "Keep").value("My look").ask(keep, window, cx);
+    kit::name("Keep this look", "Keep")
+        .value("My look")
+        .ask(keep, window, cx);
 }
 
 /// Copies how the window looks and what it does, as far as that is the reader's own, as text.
 pub fn copy_look(cx: &mut App) {
-    let text = look::chosen(cx).kept().unwrap_or_else(|| json!({})).to_string();
+    let text = look::chosen(cx)
+        .kept()
+        .unwrap_or_else(|| json!({}))
+        .to_string();
     kit::copy(text, cx);
 }
 
@@ -283,13 +293,23 @@ impl Render for Paste {
         let empty = self.text.read(cx).value().trim().is_empty();
         let own = cx.weak_entity();
         let (title, label, yes, bad) = match self.theme {
-            true => ("Bring in a theme", "Theme", "Keep it", "This is not a theme."),
+            true => (
+                "Bring in a theme",
+                "Theme",
+                "Keep it",
+                "This is not a theme.",
+            ),
             false => ("Paste a look", "Look", "Use it", "This is not a look."),
         };
-        let uses = go(yes).key("look-use").disabled(empty).press(move |_, _, cx| {
-            let _ = own.update(cx, |own, cx| own.wear(cx));
-        });
-        let bad = self.bad.then(|| el("p.error").key("look-bad").role("alert").child(bad));
+        let uses = go(yes)
+            .key("look-use")
+            .disabled(empty)
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |own, cx| own.wear(cx));
+            });
+        let bad = self
+            .bad
+            .then(|| el("p.error").key("look-bad").role("alert").child(bad));
         dialog(PASTE, title)
             .size("small")
             .on_close(close)

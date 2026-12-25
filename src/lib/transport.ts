@@ -212,6 +212,7 @@ import {
   type Opened,
 } from './saved-parts';
 import { jsonEqual } from './json-equal';
+import { markUndone, undoneMarksSchema, type UndoneMark } from './undone-edits';
 import {
   aheadChanges,
   askArguments,
@@ -3575,13 +3576,18 @@ async function localCall(
   }
   if (method === 'undoFiles') {
     const owner = runtime;
-    const result = await invoke<{ files: string[]; undone: boolean }>('undo_files', args);
-    if (result.undone && owner && runtime === owner) {
+    const result = await invoke<UndoResult>('undo_files', args);
+    // How the app marked each reply, or that everything of this one is undone, from one before it said.
+    const marks = undoneMarks(result, args.runId as string);
+    if (marks.length && owner && runtime === owner) {
       const shared = sharedWorkspace(owner.workspace());
       const conversation = shared.conversations.find((c) => c.id === args.conversationId);
-      const message = conversation?.messages.find((m) => m.runId === args.runId);
-      if (conversation && message && !message.filesUndone) {
-        message.filesUndone = true;
+      let marked = false;
+      for (const mark of marks) {
+        const message = conversation?.messages.find((m) => m.runId === mark.runId);
+        if (message) marked = markUndone(message, mark) || marked;
+      }
+      if (conversation && marked) {
         conversation.historyRevision = (conversation.historyRevision ?? 0) + 1;
         conversation.updatedAt = new Date().toISOString();
         await owner.apply(shared);
@@ -3631,6 +3637,8 @@ async function localCall(
     steer: 'steer_run',
     screens: 'manage_screen',
     repository: 'manage_repository',
+    pulls: 'manage_pulls',
+    project: 'read_project',
   };
   return invoke(commands[method], args);
 }
@@ -5501,13 +5509,17 @@ export async function pruneLeases(open: string[]): Promise<number> {
 export async function pruneWorktrees(open: ChatLocation[]): Promise<void> {
   if (desktop()) await invoke('prune_worktrees', { open });
 }
+type UndoResult = { files: string[]; undone: boolean; marks?: UndoneMark[] };
+/** How the replies an Undo was about are marked now. An earlier release says only that every edit is undone. */
+const undoneMarks = (result: UndoResult, runId: string): UndoneMark[] =>
+  result.marks?.length ? result.marks : result.undone ? [{ runId, filesUndone: true }] : [];
 export async function undoFiles(
   conversationId: string,
   runId: string,
   connectionId: string | undefined,
   commit = false,
-): Promise<{ files: string[]; undone: boolean }> {
-  const result = await routed<{ files: string[]; undone: boolean }>(
+): Promise<{ files: string[]; undone: boolean; marks: UndoneMark[] }> {
+  const result = await routed<UndoResult>(
     'undoFiles',
     { conversationId, runId, connectionId, commit },
     connectionId,
@@ -5516,10 +5528,11 @@ export async function undoFiles(
     !result ||
     !Array.isArray(result.files) ||
     !result.files.every((p) => typeof p === 'string') ||
-    typeof result.undone !== 'boolean'
+    typeof result.undone !== 'boolean' ||
+    !undoneMarksSchema.optional().safeParse(result.marks).success
   )
     throw new Error('The execution computer returned an invalid Undo result.');
-  return result;
+  return { ...result, marks: undoneMarks(result, runId) };
 }
 export async function answerQuestion(runId: string, answer: QuestionAnswer, connectionId?: string) {
   return routed<void>(

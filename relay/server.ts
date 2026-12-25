@@ -226,7 +226,16 @@ const jobInput = z
     if (
       job.method === 'undoFiles' &&
       !z
-        .object({ conversationId: uuid, runId: uuid, connectionId: uuid, commit: z.boolean() })
+        .object({
+          conversationId: uuid,
+          runId: uuid,
+          connectionId: uuid,
+          commit: z.boolean(),
+          // Which files, by the names the computer told; all of the chat's; and the Undo to bring back.
+          files: z.array(z.string()).optional(),
+          whole: z.boolean().optional(),
+          back: uuid.optional(),
+        })
         .strict()
         .safeParse(job.args).success
     ) {

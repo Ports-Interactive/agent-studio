@@ -179,7 +179,13 @@ impl Assist {
             persistent,
             busy: standing.running.is_some(),
             templates: match text.starts_with('/') {
-                true => cx.model().workspace.read(cx).settings().input_templates.clone(),
+                true => cx
+                    .model()
+                    .workspace
+                    .read(cx)
+                    .settings()
+                    .input_templates
+                    .clone(),
                 false => Vec::new(),
             },
             text,
@@ -354,7 +360,9 @@ impl Assist {
     pub fn names_command(&self, text: &str) -> bool {
         let token = commands::token(text);
         token.is_some_and(|token| {
-            self.commands().iter().any(|own| own.name.strip_prefix('/') == Some(token))
+            self.commands()
+                .iter()
+                .any(|own| own.name.strip_prefix('/') == Some(token))
         })
     }
 

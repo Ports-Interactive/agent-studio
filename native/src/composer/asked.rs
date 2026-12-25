@@ -93,7 +93,11 @@ impl Composer {
 
     /// The answer arrived, or stays where it was written with why it did not in the reply's card.
     fn answered(&mut self, cx: &mut Context<Self>) {
-        if self.answering.as_ref().is_none_or(|own| own.waiting.is_sending(cx)) {
+        if self
+            .answering
+            .as_ref()
+            .is_none_or(|own| own.waiting.is_sending(cx))
+        {
             return;
         }
         cx.notify();
@@ -129,10 +133,14 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let digit = key.parse::<usize>().ok().filter(|digit| (1..=9).contains(digit));
+        let digit = key
+            .parse::<usize>()
+            .ok()
+            .filter(|digit| (1..=9).contains(digit));
         let Some(digit) = digit.filter(|_| self.is_blank() && look::acts(cx).digits) else {
             return false;
         };
-        self.asked(cx).is_some_and(|waiting| waiting.digit(digit, window, cx))
+        self.asked(cx)
+            .is_some_and(|waiting| waiting.digit(digit, window, cx))
     }
 }

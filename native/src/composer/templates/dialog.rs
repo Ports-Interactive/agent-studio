@@ -26,12 +26,17 @@ const BLANK: f32 = 160.;
 pub fn open(window: &mut Window, cx: &mut App) {
     let templates = cx.new(|cx| Templates::new(window, cx));
     open_dialog(NAME, templates.clone(), window, cx);
-    templates.update(cx, |templates, cx| templates.show(Shows::Library, window, cx));
+    templates.update(cx, |templates, cx| {
+        templates.show(Shows::Library, window, cx)
+    });
 }
 
 /// Writes the template `id` into the message, once its blanks are filled in where it has any.
 pub fn fill(id: &str, window: &mut Window, cx: &mut App) {
-    let kept = Templates::kept(cx).iter().find(|template| *template.id == *id).cloned();
+    let kept = Templates::kept(cx)
+        .iter()
+        .find(|template| *template.id == *id)
+        .cloned();
     let Some(template) = kept else { return };
     if names(&template).is_empty() {
         return composer::insert(&template.body, cx);
@@ -77,11 +82,16 @@ struct Templates {
 
 /// `name` over its field.
 fn labelled(name: impl Into<SharedString>, field: El) -> El {
-    el("label.f").child(el("span").child(name.into())).child(field)
+    el("label.f")
+        .child(el("span").child(name.into()))
+        .child(field)
 }
 
 fn trouble(text: &'static str) -> El {
-    el("p.error").key("template-error").role("alert").child(text)
+    el("p.error")
+        .key("template-error")
+        .role("alert")
+        .child(text)
 }
 
 fn capital(name: &str) -> String {
@@ -165,11 +175,15 @@ impl Templates {
     ) {
         // A new one begins with what is written in the message.
         let written = template.clone().unwrap_or_else(|| InputTemplate {
-            body: composer::written(cx).map(|own| own.text.clone()).unwrap_or_default(),
+            body: composer::written(cx)
+                .map(|own| own.text.clone())
+                .unwrap_or_default(),
             ..InputTemplate::default()
         });
-        self.name.update(cx, |name, cx| name.set_value(written.name, window, cx));
-        self.body.update(cx, |body, cx| body.set_value(written.body, window, cx));
+        self.name
+            .update(cx, |name, cx| name.set_value(written.name, window, cx));
+        self.body
+            .update(cx, |body, cx| body.set_value(written.body, window, cx));
         self.show(Shows::Edit(template), window, cx);
     }
 
@@ -211,7 +225,8 @@ impl Templates {
         };
         match change(Some(template), previous.as_ref(), cx) {
             Ok(()) => {
-                self.query.update(cx, |query, cx| query.set_value("", window, cx));
+                self.query
+                    .update(cx, |query, cx| query.set_value("", window, cx));
                 self.show(Shows::Library, window, cx);
             }
             Err(error) => self.error = Some(error),
@@ -240,7 +255,11 @@ impl Templates {
             .iter()
             .map(|(name, blank)| {
                 let value = blank.read(cx).value().to_string();
-                let value = if shown && value.is_empty() { "…".into() } else { value };
+                let value = if shown && value.is_empty() {
+                    "…".into()
+                } else {
+                    value
+                };
                 (name.to_string(), value)
             })
             .collect();
@@ -252,7 +271,9 @@ impl Templates {
         let Shows::Fill(_, blanks) = &self.shows else {
             return true;
         };
-        blanks.iter().any(|(_, blank)| blank.read(cx).value().trim().is_empty())
+        blanks
+            .iter()
+            .any(|(_, blank)| blank.read(cx).value().trim().is_empty())
     }
 
     fn insert(&mut self, cx: &mut Context<Self>) {
@@ -281,7 +302,9 @@ impl Templates {
             .child(el("span").child(template.name.clone()))
             .child(el("small").child(template.body.replace('\n', " ")));
         let (taken, edited) = (template.clone(), template.clone());
-        let takes = Self::does(cx, move |own, window, cx| own.take(taken.clone(), window, cx));
+        let takes = Self::does(cx, move |own, window, cx| {
+            own.take(taken.clone(), window, cx)
+        });
         let edits = Self::does(cx, move |own, window, cx| {
             own.edit(Some(edited.clone()), window, cx);
         });
@@ -321,7 +344,9 @@ impl Templates {
     }
 
     fn editor(&self, cx: &mut Context<Self>) -> Vec<El> {
-        let wrong = fields::names(&self.body.read(cx).value()).err().or(self.error);
+        let wrong = fields::names(&self.body.read(cx).value())
+            .err()
+            .or(self.error);
         let name = field(&self.name, "Name").key("template-name");
         let text = area(&self.body, "Text", 7).key("template-text");
         let fields = [labelled("Name", name), labelled("Text", text)];
@@ -331,7 +356,10 @@ impl Templates {
     fn filling(&self, blanks: &[Filled], cx: &mut Context<Self>) -> Vec<El> {
         let fields = blanks.iter().map(|(name, blank)| {
             let focuses = blank.clone();
-            let own = typed_area(blank, name.clone()).rows(1).grows(px(BLANK)).spelled();
+            let own = typed_area(blank, name.clone())
+                .rows(1)
+                .grows(px(BLANK))
+                .spelled();
             let own = el("textarea.field")
                 .key(SharedString::from(format!("template-field/{name}")))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -352,7 +380,9 @@ impl Templates {
     fn foot(&self, cx: &mut Context<Self>) -> Vec<El> {
         match &self.shows {
             Shows::Library => {
-                let new = el("button.soft").key("new-template").child(icon("plus", 14.));
+                let new = el("button.soft")
+                    .key("new-template")
+                    .child(icon("plus", 14.));
                 let writes = Self::does(cx, |own, window, cx| own.edit(None, window, cx));
                 vec![new.child("New template").press(writes)]
             }
@@ -382,7 +412,12 @@ impl Templates {
                 let blank = Self::does(cx, |own, window, cx| own.add_blank(window, cx));
                 foot.push(soft("Add a blank").key("add-field").press(blank));
                 let saves = Self::does(cx, |own, window, cx| own.save(window, cx));
-                foot.push(go("Save").key("save-template").disabled(!ready).press(saves));
+                foot.push(
+                    go("Save")
+                        .key("save-template")
+                        .disabled(!ready)
+                        .press(saves),
+                );
                 foot
             }
             Shows::Fill(..) => {
@@ -410,7 +445,9 @@ impl Render for Templates {
             Shows::Fill(template, blanks) => (template.name.clone(), self.filling(blanks, cx)),
         };
         let first = self.first(cx);
-        let mut whole = dialog(NAME, title).first(&first).on_close(|_, cx| close(cx));
+        let mut whole = dialog(NAME, title)
+            .first(&first)
+            .on_close(|_, cx| close(cx));
         if !matches!(self.shows, Shows::Library) && !self.alone {
             let own = cx.weak_entity();
             whole = whole.back(move |window, cx| {
@@ -419,6 +456,8 @@ impl Render for Templates {
         }
         let foot = self.foot(cx);
         let whole = whole.children(body);
-        foot.into_iter().fold(whole, |whole, own| whole.foot(own)).draw(window, cx)
+        foot.into_iter()
+            .fold(whole, |whole, own| whole.foot(own))
+            .draw(window, cx)
     }
 }

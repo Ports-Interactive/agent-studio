@@ -85,7 +85,12 @@ impl Studio {
         .detach();
     }
 
-    pub(super) fn letters(&mut self, name: &'static str, of: Letters, cx: &mut Context<Self>) -> El {
+    pub(super) fn letters(
+        &mut self,
+        name: &'static str,
+        of: Letters,
+        cx: &mut Context<Self>,
+    ) -> El {
         self.read_letters(cx);
         let own = look::chosen(cx);
         let now = of.now(&own).to_owned();
@@ -111,7 +116,11 @@ impl Studio {
                 .press(move |_, _, cx| look::set(path, Value::from(to.clone()), cx))
         };
         let mut tiles = vec![tile("", first, &usual)];
-        tiles.extend(faces.iter().map(|(family, name)| tile(family, name, family)));
+        tiles.extend(
+            faces
+                .iter()
+                .map(|(family, name)| tile(family, name, family)),
+        );
         // One of this computer's own shows beside them once it is chosen.
         let elsewhere = !now.is_empty() && !faces.iter().any(|own| own.0 == now);
         if elsewhere {
@@ -122,7 +131,9 @@ impl Studio {
             return whole;
         }
         let known = |family: &str| faces.iter().any(|own| own.0 == family);
-        let brought = BUNDLED.iter().filter(|own| !known(own.family) && (own.mono || !code));
+        let brought = BUNDLED
+            .iter()
+            .filter(|own| !known(own.family) && (own.mono || !code));
         let mut others: Vec<Choice<SharedString>> = brought
             .map(|own| Choice::new(SharedString::from(own.family), own.name))
             .collect();
@@ -134,10 +145,18 @@ impl Studio {
         }
         others.sort_by_cached_key(|own| crate::format::name_order(&own.name));
         let path = of.path();
-        let all = pick(format!("{name} letters"), SharedString::from(now), others, move |to, _, cx| {
-            look::set(path, Value::from(to.to_string()), cx);
-        });
+        let all = pick(
+            format!("{name} letters"),
+            SharedString::from(now),
+            others,
+            move |to, _, cx| {
+                look::set(path, Value::from(to.to_string()), cx);
+            },
+        );
         let all = all.unknown("Any other").draw();
-        whole.child(all.class("small").key(SharedString::from(format!("choice/{path}/others"))))
+        whole.child(
+            all.class("small")
+                .key(SharedString::from(format!("choice/{path}/others"))),
+        )
     }
 }

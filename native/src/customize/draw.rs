@@ -16,11 +16,17 @@ use crate::{
     model::{HasModel, Place},
     sidebar,
 };
-use gpui_kit::{App, AppContext as _, Context, InteractiveElement as _, MouseButton, MouseDownEvent, SharedString, Window};
+use gpui_kit::{
+    App, AppContext as _, Context, InteractiveElement as _, MouseButton, MouseDownEvent,
+    SharedString, Window,
+};
 
 /// A group of what can be chosen, by its name.
 pub(super) fn choice(name: &str) -> El {
-    el("fieldset.choice").role("group").says(name.to_owned()).child(el("legend").child(name.to_owned()))
+    el("fieldset.choice")
+        .role("group")
+        .says(name.to_owned())
+        .child(el("legend").child(name.to_owned()))
 }
 
 /// Puts `to` where the look keeps `path`, and has the window show what that changes.
@@ -56,29 +62,45 @@ fn turn(path: &'static str, on: bool, cx: &mut App) {
 /// The small picture of the value `to` of `path`, where there is one.
 fn picture(path: &str, to: Val) -> Option<El> {
     let name = format!("{path}/{}", to.name());
-    let at = PICTURES.binary_search_by(|own| own.0.cmp(name.as_str())).ok()?;
-    Some(svg(&format!(r#"<svg class="pic" viewBox="0 0 64 44">{}</svg>"#, PICTURES[at].1)))
+    let at = PICTURES
+        .binary_search_by(|own| own.0.cmp(name.as_str()))
+        .ok()?;
+    Some(svg(&format!(
+        r#"<svg class="pic" viewBox="0 0 64 44">{}</svg>"#,
+        PICTURES[at].1
+    )))
 }
 
 /// The buttons of a bar that show in none, each to be pressed into it or dragged to its place there.
 fn tray(name: &'static str, bar: Bar, cx: &App) -> El {
     let off = bars::missing(bar, &look::chosen(cx));
-    let says = if off.is_empty() { "All shown" } else { "Not shown" };
+    let says = if off.is_empty() {
+        "All shown"
+    } else {
+        "Not shown"
+    };
     let pieces = off.into_iter().map(|id| {
         let (name, glyph) = bars::called(id);
         el("button.tray-piece")
             .key(SharedString::from(format!("tray/{id}")))
             .title("Drag it into the window, or press")
-            .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-                window.prevent_default();
-                bars::hold(id, None, event.position, cx);
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                move |event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    bars::hold(id, None, event.position, cx);
+                },
+            )
             .press(move |_, _, cx| bars::add(id, bar, cx))
             .child(icon(glyph, 16.))
             .child(el("span").child(name))
     });
     let pieces: Vec<El> = pieces.collect();
-    choice(name).child(el("div.tray").child(el("small").child(says)).child(el("div").children(pieces)))
+    choice(name).child(
+        el("div.tray")
+            .child(el("small").child(says))
+            .child(el("div").children(pieces)),
+    )
 }
 
 impl Studio {
@@ -94,10 +116,15 @@ impl Studio {
         let all = look::chosen(cx).value();
         let now = at(&all, path).cloned().unwrap_or_default();
         vec![match own.kind {
-            Kind::Pick { values, plain: true } => {
+            Kind::Pick {
+                values,
+                plain: true,
+            } => {
                 let chosen = values.iter().position(|own| own.0.is(&now));
                 let list = values.iter().enumerate();
-                let list = list.map(|(at, own)| (Some(at), own.1.into(), None)).collect();
+                let list = list
+                    .map(|(at, own)| (Some(at), own.1.into(), None))
+                    .collect();
                 choice(name).child(tabs(name, &chosen, list, move |at, _, cx| {
                     if let Some((to, _)) = at.and_then(|at| values.get(at)) {
                         choose(path, *to, cx);
@@ -124,7 +151,11 @@ impl Studio {
                 };
                 let key = format!("choice/{path}");
                 el("label.slide")
-                    .child(el("span").child(name).child(el("b").child(format!("{now}{unit}"))))
+                    .child(
+                        el("span")
+                            .child(name)
+                            .child(el("b").child(format!("{now}{unit}"))),
+                    )
                     .child(slider(key, name, now, range, put, window, cx))
             }
             Kind::Flag => {
@@ -143,7 +174,11 @@ impl Studio {
                 let turns = el("button.quiet.turn-line")
                     .key("more-colors")
                     .expanded(open)
-                    .child(icon("chevron-right", 13.).class("turn").class_if(open, "down"))
+                    .child(
+                        icon("chevron-right", 13.)
+                            .class("turn")
+                            .class_if(open, "down"),
+                    )
                     .child(name)
                     .press(move |_, _, cx| {
                         let _ = studio.update(cx, |own, cx| {
@@ -152,7 +187,9 @@ impl Studio {
                         });
                     });
                 let more = open.then(|| colors::more(cx));
-                return std::iter::once(turns).chain(more.into_iter().flatten()).collect();
+                return std::iter::once(turns)
+                    .chain(more.into_iter().flatten())
+                    .collect();
             }
             Kind::ThemeActs => colors::acts(cx),
         }]
@@ -166,11 +203,21 @@ mod tests {
     #[test]
     fn every_value_that_is_drawn_has_its_picture() {
         let parts = PARTS.iter().flat_map(|part| part.options);
-        let all = parts.chain(ACTS.iter().map(|act| &act.choice)).chain(&SHAPE);
+        let all = parts
+            .chain(ACTS.iter().map(|act| &act.choice))
+            .chain(&SHAPE);
         for own in all {
-            if let Kind::Pick { values, plain: false } = own.kind {
+            if let Kind::Pick {
+                values,
+                plain: false,
+            } = own.kind
+            {
                 for (value, _) in values {
-                    assert!(picture(own.path, *value).is_some(), "{} {value:?}", own.path);
+                    assert!(
+                        picture(own.path, *value).is_some(),
+                        "{} {value:?}",
+                        own.path
+                    );
                 }
             }
         }

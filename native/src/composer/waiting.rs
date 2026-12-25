@@ -50,6 +50,7 @@ impl Composer {
                     composer.trouble = Some(why.into());
                     return cx.notify();
                 }
+                composer.went(&chat, cx);
                 composer.clear(window, cx);
                 composer.focus(window, cx);
             },
@@ -111,7 +112,10 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let standing = self.standing.as_ref().filter(|it| it.chat.as_ref() == Some(chat));
+        let standing = self
+            .standing
+            .as_ref()
+            .filter(|it| it.chat.as_ref() == Some(chat));
         let running = standing.and_then(|it| it.running.clone());
         let Some(running) = running.filter(|running| running.steers()) else {
             return false;
@@ -128,7 +132,9 @@ impl Composer {
         cx.spawn_in(window, async move |composer, cx| {
             let answer = answer.await;
             let _ = composer.update_in(cx, |composer, _, cx| {
-                composer.steers.answered(&running.run.unwrap_or_default(), answer.is_ok());
+                composer
+                    .steers
+                    .answered(&running.run.unwrap_or_default(), answer.is_ok());
                 if let Err(error) = answer {
                     // What the reply did not take is written on.
                     let key = Key::chat(&chat);

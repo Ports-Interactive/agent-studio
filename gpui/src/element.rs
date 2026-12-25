@@ -121,6 +121,16 @@ pub trait Element: 'static + Sized {
     /// See the [accessibility guide](https://gpui.rs/docs/app/accessibility/) for an overview.
     fn write_a11y_info(&self, _node: &mut accesskit::Node) {}
 
+    /// Where assistive technology finds this element, which was laid out at `bounds`: elsewhere for
+    /// one that draws itself moved from there.
+    fn a11y_bounds(
+        &self,
+        bounds: Bounds<Pixels>,
+        _request_layout: &Self::RequestLayoutState,
+    ) -> Bounds<Pixels> {
+        bounds
+    }
+
     /// Add synthetic child nodes to an [`Element`] that has an
     /// [`.id()`][Element::id] and a [`.role()`][Element::a11y_role].
     ///
@@ -451,6 +461,7 @@ impl<E: Element> Drawable<E> {
                                 node.set_live(accesskit::Live::Assertive);
                             }
                             let scale = window.scale_factor();
+                            let bounds = self.element.a11y_bounds(bounds, &request_layout);
                             node.set_bounds(accesskit::Rect {
                                 x0: (bounds.origin.x.0 * scale) as f64,
                                 y0: (bounds.origin.y.0 * scale) as f64,

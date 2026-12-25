@@ -148,7 +148,8 @@ fn boxed(
             .child(lines);
         return el("div.printed.held").put(inside).child(copy);
     }
-    let own = sideways(id, el("div.printed").put(lines), window, cx);
+    let own = el("div.printed").role("label").says(format!("{called}: {text}"));
+    let own = sideways(id, own.put(lines), window, cx);
     el("div.printed-box").child(own).child(copy)
 }
 

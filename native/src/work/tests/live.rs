@@ -107,7 +107,7 @@ fn the_last_line_says_what_no_step_does(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn what_is_new_comes_every_few_seconds_at_most(cx: &mut TestAppContext) {
     let mut shown = begun(cx);
-    shown.cx.update(|_, cx| look::set("acts.pace", "calm", cx));
+    shown.cx.update(|_, cx| look::set("do.pace", "calm", cx));
     let step = |id: &str| tool(command(id, &format!("make {id}"), done(1)));
     shown.says(vec![step("a")]);
     shown.passes(4);
@@ -136,15 +136,15 @@ fn the_steps_of_a_plan_are_headings_that_fold_by_their_reader(cx: &mut TestAppCo
         let own = shown.entries().into_iter();
         own.map(|name| name.rsplit('/').next().unwrap_or_default().to_owned()).collect()
     };
-    assert_eq!(steps(&mut shown), ["step-0", "call:a", "step-1", "call:b"]);
-    shown.is_read("Read the code");
+    // One that is done says what it came to as the chat opens; the one worked at stays open.
+    assert_eq!(steps(&mut shown), ["step-0", "step-1", "call:b"]);
+    shown.is_read("Read the code Ran 1 command");
     shown.is_read("Fix it");
-    // The one worked at stays open; one that is done says what it came to.
+    shown.click(&part("stretch:/step-0"));
+    assert_eq!(steps(&mut shown), ["step-0", "call:a", "step-1", "call:b"]);
+    assert!(!shown.reads("Ran 1 command"));
     shown.click(&part("stretch:/step-0"));
     assert_eq!(steps(&mut shown), ["step-0", "step-1", "call:b"]);
-    shown.is_read("Ran 1 command");
-    shown.click(&part("stretch:/step-0"));
-    assert_eq!(steps(&mut shown), ["step-0", "call:a", "step-1", "call:b"]);
 }
 
 #[gpui_kit::test]
@@ -155,7 +155,7 @@ fn an_opened_step_stays_open_as_the_reply_goes_on_and_ends(cx: &mut TestAppConte
     let name = part("tool:git");
     keys("tab", shown.cx);
     shown.click(&name);
-    let says = "bash";
+    let says = "Its output was not recorded.";
     assert!(shown.reads(says), "{:#?}", shown.lines());
     shown.says(vec![tool(command("git", "git diff", more(2)))]);
     assert!(shown.reads(says));
@@ -218,10 +218,10 @@ fn steps_open_from_the_keyboard_and_keep_it(cx: &mut TestAppContext) {
     }
     assert_eq!(focused(shown.cx), Some(name.clone()));
     keys("enter", shown.cx);
-    shown.is_read("bash");
+    shown.is_read("Its output was not recorded.");
     assert_eq!(focused(shown.cx), Some(name));
     keys("space", shown.cx);
-    assert!(!shown.reads("bash"));
+    assert!(!shown.reads("Its output was not recorded."));
 }
 
 #[gpui_kit::test]

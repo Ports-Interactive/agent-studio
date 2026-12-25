@@ -725,11 +725,12 @@ fn a_running_reply_that_folds_its_work_leaves_the_view_in_place() {
         0.,
         "what comes fills the space, then it follows"
     );
-    // Once it ended, its history takes the place of its work at the end.
+    // Once it ended its history folds, and what is read stays where it stood, over blank space.
     chat.live = false;
     chat.says("m20", &["r20", "history"]);
     chat.rest();
-    assert_eq!(chat.at("history"), 400.);
+    assert_eq!((chat.at("r20"), chat.at("history")), (0., 100.));
+    assert!(chat.follows());
 }
 
 #[test]
@@ -785,9 +786,10 @@ fn a_message_sent_from_the_end_glides_there() {
     chat.frame();
     assert_eq!(chat.at("reply"), at);
     assert!(!chat.follows());
-    // One above the end goes nowhere.
+    // From above the end it goes there too: what its reader sent comes into view.
     chat.column.ride_to_end();
-    assert!(chat.column.glide.is_none());
+    chat.rest();
+    assert_eq!(chat.at("again"), 400.);
 }
 
 #[test]

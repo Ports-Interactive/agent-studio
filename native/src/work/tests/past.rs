@@ -45,7 +45,8 @@ fn work_history_opens_and_is_found_as_it_was_left(cx: &mut TestAppContext) {
     // Closed from its end, its heading has the keyboard.
     shown.click(&part("collapse"));
     assert_eq!(shown.entries(), ["history"]);
-    assert_eq!(testing::focused(shown.cx), Some(part("history")));
+    testing::keys("enter", shown.cx);
+    assert_eq!(shown.entries(), all);
 }
 
 #[gpui_kit::test]

@@ -67,7 +67,7 @@ fn passed(of: &Of, cx: &mut App) -> Option<Leaf> {
     let whole = limit.clone().or(error)?;
     let own = of.clone();
     let version = made_of((message.changes, of.chat.read(cx).messages.len()));
-    let said = whole.clone();
+    let said = limit.is_none().then(|| whole.clone());
     let draw = move |line: El, _: &mut Window, cx: &mut App| {
         let Some(limit) = &limit else {
             let words = selectable(own.key("error/words"), whole.clone());
@@ -85,7 +85,7 @@ fn passed(of: &Of, cx: &mut App) -> Option<Leaf> {
         line.child(icon("gauge", 14.)).title(limit.clone()).child(said)
     };
     let line = leaf(of.key("ended"), version, || el("p.aside"), draw);
-    Some(line.says(move |_| Said::one(said.clone())))
+    Some(line.says(move |_| said.clone().map(Said::one).unwrap_or_default()))
 }
 
 /// What stopped a reply, or nothing where it finished or its user stopped it.
@@ -96,7 +96,8 @@ pub fn stopped(of: &Of, cx: &mut App) -> Option<Leaf> {
     let message = of.read(cx)?;
     if let Some(limit) = limit_of(message) {
         let version = made_of((message.changes, of.last));
-        let (own, said) = (of.clone(), limit.clone());
+        let short = called(&limit).map(SharedString::from);
+        let (own, said) = (of.clone(), short.unwrap_or_else(|| limit.clone()));
         let draw = move |card: El, _: &mut Window, cx: &mut App| limited(&own, &limit, card, cx);
         let card = leaf(of.key("limit"), version, || el("div.hold.is-limit"), draw);
         return Some(card.says(move |_| Said::one(said.clone())));

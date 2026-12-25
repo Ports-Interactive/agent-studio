@@ -121,6 +121,12 @@ impl Changed {
         Said::Runs(self.rows.iter().map(|row| row.text.clone()).collect())
     }
 
+    /// The change as Git writes one.
+    pub fn told(&self) -> String {
+        let rows = self.rows.iter().map(|row| format!("{}{}", char::from(row.sign), row.text));
+        rows.collect::<Vec<_>>().join("\n")
+    }
+
     /// How they are set (`.dl`).
     pub fn set(&self, cx: &App) -> Set {
         let color = cx.look().code_text;
@@ -213,7 +219,7 @@ impl Printed {
         self.from
     }
 
-    fn text(&self, at: usize) -> &str {
+    pub fn text(&self, at: usize) -> &str {
         let mut at = self.from + at;
         for stream in &self.streams {
             if at < stream.count() {

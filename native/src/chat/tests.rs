@@ -12,7 +12,7 @@ use super::{ChatPage, column::Handle};
 use crate::{
     format::{self, Millis},
     model::{HasModel, Letter, Model, Place, staged::Staged, user_message},
-    testing::{choose_all, click, focused, keys, place, reads, settle, stage, turn, wheel},
+    testing::{choose_all, click, focused, keys, place, places, reads, settle, stage, turn, wheel},
     ui::typing,
 };
 use gpui_kit::{
@@ -199,8 +199,8 @@ fn a_bubble_is_as_wide_as_its_words(cx: &mut TestAppContext) {
     chat["messages"][0] = message("said", "user", "Which one?", json!({}));
     let workspace = json!({ "conversations": [chat] });
     let shown = open(workspace, Place::Chat("one".into()), cx);
-    let words = place("said/mine/words", shown.cx).expect("its words").size;
-    assert!(words.width < px(140.), "{words:?}");
+    let bubble = place("said/mine/words/bubble", shown.cx).expect("the bubble").size;
+    assert!(bubble.width < px(140.), "{bubble:?}");
 }
 
 #[gpui_kit::test]
@@ -394,7 +394,7 @@ fn jump_to_latest_goes_to_the_end_and_follows_it(cx: &mut TestAppContext) {
     assert!(shown.cx.update(|window, _| typing(window)));
 }
 
-/// A message sent from the end glides there, and one sent from above it leaves the reader alone.
+/// A message sent glides into view, from wherever its reader was.
 #[gpui_kit::test]
 fn a_message_sent_from_the_end_glides_into_view(cx: &mut TestAppContext) {
     let workspace = json!({ "conversations": [long("one", 30)] });
@@ -411,10 +411,12 @@ fn a_message_sent_from_the_end_glides_into_view(cx: &mut TestAppContext) {
     shown.app.ends(&run, "complete");
     settle(shown.cx);
     shown.wheel(-900.);
-    let read = shown.rows();
+    assert!(!shown.follows());
     shown.send("one", "And on");
-    settle(shown.cx);
-    assert_eq!(shown.rows(), read);
+    for _ in 0..8 {
+        settle(shown.cx);
+    }
+    assert!(shown.follows());
 }
 
 /// A chat is read aloud in its order: whose each message is and when, its words, and how a reply ended
@@ -531,8 +533,7 @@ fn a_started_chat_and_the_one_that_started_it_lead_to_each_other(cx: &mut TestAp
         model.nav.read_with(shown.cx, |nav, _| nav.place().clone())
     }
     assert_eq!(place(&mut shown), Place::Chat(id(212).into()));
-    assert!(shown.place("of-chat").is_some());
-    click("of-chat/open", shown.cx);
+    click("of-chat", shown.cx);
     assert_eq!(place(&mut shown), Place::Chat(id(211).into()));
 }
 

@@ -139,7 +139,9 @@ impl Shown<'_> {
     fn count(&mut self) -> Option<String> {
         let lines = reads(self.cx).into_iter();
         let mut counts = lines.filter_map(|line| Some(line.strip_prefix("Status ")?.to_owned()));
-        counts.find(|count| count.starts_with(|first: char| first.is_ascii_digit()))
+        counts.find(|count| {
+            count == "None" || count.starts_with(|first: char| first.is_ascii_digit())
+        })
     }
 
     fn matched(&mut self) -> (SharedString, Hit) {
@@ -207,7 +209,7 @@ fn words_are_found_in_all_of_a_chat_and_gone_through(cx: &mut TestAppContext) {
     assert_eq!(shown.at().0, "one-u29/mine");
     shown.cx.simulate_input("x");
     shown.finish();
-    assert_eq!(shown.count().as_deref(), Some("0 of 0"));
+    assert_eq!(shown.count().as_deref(), Some("None"));
 }
 
 /// Tells how long a chat of thousands of messages, with answers of 200 KB among them, holds the window's
@@ -346,33 +348,20 @@ fn a_match_deep_in_a_long_answer_comes_into_sight(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_match_beneath_the_bar_comes_out_from_under_it(cx: &mut TestAppContext) {
-    let workspace = json!({ "conversations": [long("one", 40)] });
-    let mut shown = open(workspace, Place::Chat("one".into()), cx);
-    shown.wheel(-900.);
-    let rows = shown.rows();
-    let mut bubbles = rows
-        .iter()
-        .filter(|(key, y)| key.ends_with("/mine") && *y > 40.);
-    let (key, y) = bubbles.next().expect("a question is in sight").clone();
-    shown.wheel(y as f32 - 6.);
-    let before = shown.row(&key).expect("it is still there");
-    assert!((0. ..20.).contains(&before), "{before}");
-    let asked = key.strip_prefix("one-u").unwrap().strip_suffix("/mine");
-    shown.look_for(&format!("question {}", asked.unwrap()));
-    let (row, y) = shown.at();
-    assert_eq!(row, key);
-    assert!(y > 100., "{y}");
-}
-
-#[gpui_kit::test]
 fn a_match_in_sight_leaves_the_view_where_it_is(cx: &mut TestAppContext) {
     let workspace = json!({ "conversations": [long("one", 40)] });
     let mut shown = open(workspace, Place::Chat("one".into()), cx);
-    let before = shown.rows();
+    // Where the rows stand in the window: the bar takes its room above them.
+    let stand = |shown: &mut Shown| {
+        let top = shown.column().viewport_bounds().top().as_f32() as f64;
+        let rows = shown.rows().into_iter();
+        rows.map(|(key, y)| (key, (y + top).round())).collect::<Vec<_>>()
+    };
+    let before = stand(&mut shown);
     shown.look_for("question 39");
     assert_eq!(shown.count().as_deref(), Some("1 of 1"));
-    assert_eq!(shown.rows(), before);
+    let after = stand(&mut shown);
+    assert!(after.iter().all(|row| before.contains(row)), "{before:?} {after:?}");
     assert!(shown.column().with(|column| column.is_at_its_end()));
 }
 
@@ -428,7 +417,7 @@ fn the_bar_opens_on_what_is_chosen_or_the_last_words(cx: &mut TestAppContext) {
     shown.press("ctrl-f");
     let words = reads(shown.cx);
     assert!(
-        words.iter().any(|line| line == "SearchInput Find Question"),
+        words.iter().any(|line| line == "TextInput Find in chat Question"),
         "{words:#?}"
     );
 }
@@ -463,7 +452,7 @@ fn of_folded_work_only_what_is_open_is_found(cx: &mut TestAppContext) {
         "answers": { "read_tool_output": output } });
     let mut shown = open(workspace, Place::Chat("one".into()), cx);
     shown.look_for("needle");
-    assert_eq!(shown.count().as_deref(), Some("0 of 0"));
+    assert_eq!(shown.count().as_deref(), Some("None"));
     let held = shown.page.read_with(shown.cx, |page, cx| {
         page.messages.as_ref().unwrap().read(cx).chat().clone()
     });
@@ -493,7 +482,7 @@ fn what_a_reply_goes_on_to_say_is_found_and_the_view_stays(cx: &mut TestAppConte
     shown.look_for("answer 3");
     assert_eq!(shown.count().as_deref(), Some("1 of 1"));
     let before = shown.rows();
-    for text in ["It is", "It is answer 3", "It is answer 3 and answer 3"] {
+    for text in ["It is.\n", "It is answer 3.\n", "It is answer 3 and answer 3.\n"] {
         shown.writes(&run, text);
         shown.finish();
     }

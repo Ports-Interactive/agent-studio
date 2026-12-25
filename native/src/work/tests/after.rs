@@ -42,7 +42,7 @@ fn edited(cx: &mut TestAppContext) -> Shown<'_> {
 #[gpui_kit::test]
 fn the_line_says_what_the_reply_took_and_changed(cx: &mut TestAppContext) {
     let mut shown = edited(cx);
-    shown.is_read("1m 5s");
+    shown.is_read("1m 05s");
     shown.is_read("6 files +6 −6");
     assert!(shown.reads("1 memory"), "a memory is no file of the project");
     shown.is_read("Plan 2/2");

@@ -299,7 +299,7 @@ fn the_message_box_answers_what_waits(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_answer_can_go_as_it_is_pressed(cx: &mut TestAppContext) {
     let mut window = open(json!({}), cx);
-    window.cx.update(|_, cx| crate::look::set("acts.answers", "once", cx));
+    window.cx.update(|_, cx| crate::look::set("do.answers", "once", cx));
     let two: Vec<Value> = three_questions().as_array().unwrap()[..2].to_vec();
     window.asks(two.into());
     window.click("option-1");

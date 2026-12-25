@@ -139,7 +139,7 @@ fn open(messages: Vec<Value>, cx: &mut TestAppContext) -> Shown<'_> {
         crate::kit::page(cx).put(chat).into_any_element()
     });
     // What an agent does shows at once, unless a test says otherwise.
-    cx.update(|_, cx| crate::look::set("acts.pace", "live", cx));
+    cx.update(|_, cx| crate::look::set("do.pace", "live", cx));
     // All of the chat is on screen, whose column draws nothing else.
     cx.simulate_resize(size(px(900.), px(3000.)));
     settle(cx);
@@ -257,7 +257,7 @@ impl Shown<'_> {
                     || name.ends_with("/sum")
                     || name.contains("/step-")
                     || matches!(&*name, "history" | "collapse");
-                (is && !name.contains(":stretch")).then(|| (at.top().as_f32(), name))
+                (is && !name.starts_with("stretch:")).then(|| (at.top().as_f32(), name))
             })
             .collect();
         own.sort_by(|a, b| a.0.total_cmp(&b.0));

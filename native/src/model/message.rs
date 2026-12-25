@@ -1298,15 +1298,19 @@ impl Message {
         })
     }
 
-    /// The last paragraph it says, as one line.
-    pub fn last_line(&self) -> Option<String> {
-        let texts = self.blocks.iter().rev().filter_map(|block| match block {
-            Block::Markdown { text } => Some(text.as_ref()),
+    /// What its answer says first, as one line: a long one ends with its lesser points. A heading is
+    /// passed over for what stands under it.
+    pub fn first_words(&self) -> Option<String> {
+        let mut texts = self.blocks.iter().rev().filter_map(|block| match block {
+            Block::Markdown { text } if !text.trim().is_empty() => Some(text.as_ref()),
             _ => None,
         });
-        let mut parts = texts.flat_map(|text| text.trim().rsplit("\n\n"));
-        let last = parts.find(|part| !part.trim().is_empty())?;
-        Some(last.split_whitespace().collect::<Vec<_>>().join(" "))
+        let answer: &str = texts.next()?;
+        let parts = || answer.split("\n\n").map(str::trim).filter(|part| !part.is_empty());
+        let part = parts().find(|part| !part.starts_with('#')).or_else(|| parts().next())?;
+        let part = part.trim_start_matches(['#', '>', ' ']);
+        let part = part.strip_prefix("- ").or(part.strip_prefix("* ")).unwrap_or(part);
+        Some(part.split_whitespace().collect::<Vec<_>>().join(" "))
     }
 
     /// Whether it asks something its user has yet to answer (`awaitingAnswer`).

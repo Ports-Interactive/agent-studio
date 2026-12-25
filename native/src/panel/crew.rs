@@ -129,7 +129,7 @@ fn of_chat(row: &Row) -> Entry {
     let took = reply.and_then(|reply| reply.duration_ms).unwrap_or(0.) as Millis;
     let last = || {
         row.last()
-            .and_then(Message::last_line)
+            .and_then(Message::first_words)
             .map(|line| plain(&line))
     };
     let says = match stands {

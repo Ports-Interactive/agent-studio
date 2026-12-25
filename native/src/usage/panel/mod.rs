@@ -116,6 +116,16 @@ impl Shown {
             checking,
             expected: None,
         };
+        // The account's latest reading, as every other place has it: that of the chat's model may be older.
+        let of_account = connection.map(|own| readings::reading(settings.provider, own, cx));
+        let of_account = of_account.and_then(|own| own.reading.snapshot);
+        let snapshot = match (snapshot, of_account) {
+            (Some(own), Some(latest)) => Some(UsageSnapshot {
+                context: own.context,
+                ..latest
+            }),
+            (own, latest) => own.or(latest),
+        };
         let limits = visible_limits(snapshot.as_ref(), shows).into_iter();
         let limits = limits.map(|window| {
             let share = window_share(uses, &account, &window);

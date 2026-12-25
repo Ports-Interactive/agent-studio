@@ -69,6 +69,16 @@ impl From<AnyElement> for Child {
     }
 }
 
+/// An element that is drawn somewhere else: a long page is drawn a part at a time, and each part has to
+/// know what stands around it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Elsewhere {
+    /// The rules see it, and nothing more.
+    Seen,
+    /// It lies right above, so the room its parent leaves after it is here.
+    Above,
+}
+
 /// Changes what the sheet makes of an element, for what no sheet can say.
 type Adjust = Box<dyn FnOnce(&mut StyleRefinement)>;
 /// Told where an element lies.
@@ -106,6 +116,9 @@ pub struct El {
     /// Its press is the pointer's alone.
     points: bool,
     beneath: Vec<AnyElement>,
+    elsewhere: Option<Elsewhere>,
+    /// Whether it goes on above, and below, what is drawn of it here.
+    goes_on: [bool; 2],
     /// What GPUI knows it by, the same from the first time that is asked: before it is placed for one no
     /// other lays out.
     known: std::cell::OnceCell<ElementId>,
@@ -177,6 +190,8 @@ impl El {
             tab: None,
             points: false,
             beneath: Vec::new(),
+            elsewhere: None,
+            goes_on: [false; 2],
             known: Default::default(),
         }
     }
@@ -406,6 +421,27 @@ impl El {
     /// Is as high as so many lines of its text, as a page's `textarea`.
     pub fn rows(mut self, rows: usize) -> Self {
         self.rows = Some(rows);
+        self
+    }
+
+    /// It is one of its parent's that is drawn elsewhere, which the rules see all the same
+    /// (`:first-child`, `+`, `:has()`): what is above here or below.
+    pub fn seen(mut self) -> Self {
+        self.elsewhere = Some(Elsewhere::Seen);
+        self
+    }
+
+    /// As `seen`, for the one right above what its parent begins with here: the room between them is
+    /// that parent's to give.
+    pub fn above(mut self) -> Self {
+        self.elsewhere = Some(Elsewhere::Above);
+        self
+    }
+
+    /// More of it is drawn above, and below, by others: here it has neither its room nor what stands
+    /// before or after its children on that side. It is not for one with a ground or an edge.
+    pub fn goes_on(mut self, above: bool, below: bool) -> Self {
+        self.goes_on = [above, below];
         self
     }
 
@@ -807,6 +843,14 @@ impl Sorting<'_> {
                 if computed.kind == Kind::None {
                     return;
                 }
+                if let Some(elsewhere) = el.elsewhere {
+                    if elsewhere == Elsewhere::Above && !computed.absolute {
+                        self.end_line();
+                        let nothing = gpui_kit::div().into_any_element();
+                        self.kids.push(Kid::plain(nothing));
+                    }
+                    return;
+                }
                 let in_line = self.flows
                     && !computed.absolute
                     && matches!(computed.kind, Kind::Inline | Kind::InlineBox);
@@ -990,7 +1034,9 @@ impl Element for El {
             .map(|drawing| drawing.shown(&placed, window, cx));
         within(&placed, kinds.clone(), || {
             if computed.kind != Kind::None {
-                sorting.put_beside(placed.worked.before.as_ref());
+                let [above, below] = self.goes_on;
+                let before = placed.worked.before.as_ref();
+                sorting.put_beside(before.filter(|_| !above));
                 for child in children {
                     sorting.put(child, window, cx);
                 }
@@ -1004,7 +1050,8 @@ impl Element for El {
                         .clone();
                     sorting.line.push(Piece::Text(hint, letters, 0.));
                 }
-                sorting.put_beside(placed.worked.after.as_ref());
+                let after = placed.worked.after.as_ref();
+                sorting.put_beside(after.filter(|_| !below));
                 sorting.end_line();
                 if let (Some(share), Some(thumb)) = (self.thumb, &placed.worked.thumb) {
                     sorting.put_thumb(thumb, share);
@@ -1047,6 +1094,19 @@ impl Element for El {
             shown,
         };
         let mut refinement = computed.style.clone();
+        let [above, below] = self.goes_on;
+        if above || below {
+            let none = Some(px(0.).into());
+            if above {
+                refinement.padding.top = none;
+                refinement.margin.top = Some(px(0.).into());
+            }
+            if below {
+                refinement.padding.bottom = none;
+                refinement.margin.bottom = Some(px(0.).into());
+            }
+            refinement.min_size.height = None;
+        }
         if let Some(drawing) = &self.drawing {
             sized(drawing, &mut refinement);
         }

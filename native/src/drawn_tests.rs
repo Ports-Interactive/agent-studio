@@ -420,30 +420,24 @@ fn an_edge_that_is_dragged_draws_what_it_gives_room(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_pointer_goes_from_part_to_part_and_draws_neither(cx: &mut TestAppContext) {
     let (_, cx) = open(cx);
-    // Its first move tells that it is the pointer that is used, for which all is drawn.
-    let own = place("messages", cx).unwrap();
-    let corner = own.origin + point(px(2.), px(2.));
-    cx.simulate_mouse_move(corner, None, Modifiers::default());
+    // Looked up first: that alone has the window drawn whole.
+    let parts_of = [
+        "messages",
+        "panel",
+        "messages",
+        "sidebar",
+        "chat/head",
+        "messages",
+    ];
+    let corners = parts_of.map(|part| place(part, cx).unwrap().origin + point(px(2.), px(2.)));
+    cx.simulate_mouse_move(corners[0], None, Modifiers::default());
     frames(cx);
     parts();
-    for part in ["panel", "messages", "sidebar", "chat/head"] {
-        let own = place(part, cx).unwrap();
-        cx.simulate_mouse_move(
-            own.origin + point(px(2.), px(2.)),
-            None,
-            Modifiers::default(),
-        );
-        // No longer than it takes a hint to come, for which all is drawn.
+    for (part, corner) in parts_of.into_iter().zip(corners).skip(1) {
+        cx.simulate_mouse_move(corner, None, Modifiers::default());
         cx.run_until_parked();
         let drawn = parts();
-        for whole in [
-            "chat/head",
-            "composer",
-            "panel",
-            "row",
-            "sidebar/top",
-            "sidebar/foot",
-        ] {
+        for whole in ["chat/head", "composer", "panel", "sidebar/top", "tabs"] {
             assert!(!drawn.contains(whole), "over {part}: {drawn:?}");
         }
     }

@@ -201,15 +201,17 @@ pub(in crate::sidebar) fn backs(
             continue;
         };
         let used = used(&row, &row, cx);
-        let why = if *reset { "Its limit has reset" } else { "Snoozed until now" };
+        // One that was snoozed is no news: the heading says that it is back.
+        let why = reset.then_some("Its limit has reset");
+        let told = why.unwrap_or("Snoozed until now");
         let current = is_open(&row, cx);
         let place = places(id, cx);
         let opened = id.clone();
         let face = button(&place)
             .key(SharedString::from(format!("card:{id}/open")))
-            .says(format!("{}, {}", row.title, why.to_lowercase()))
+            .says(format!("{}, {}", row.title, told.to_lowercase()))
             .child(print_of(&used, 17., own.row.account))
-            .child(named(row.title.clone(), Some(why.into())))
+            .child(named(row.title.clone(), why.map(Into::into)))
             .press(move |_, _, cx| actions::open_card(&opened, cx));
         let snooze: Act = |id, cx| _ = actions::snooze(id, cx);
         let end: Act = |id, cx| actions::end_snooze(id, cx);
@@ -237,8 +239,9 @@ pub(in crate::sidebar) fn backs(
                 })
         });
         group = group.child(
-            el("div.row.two")
+            el("div.row")
                 .key(SharedString::from(format!("card:{id}")))
+                .class_if(why.is_some(), "two")
                 .class_if(current, "on")
                 .child(face)
                 .children(acts),

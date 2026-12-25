@@ -612,6 +612,10 @@ impl LimitsView {
             let limits = columns.iter().map(|kind| kind.and_then(used));
             limits.collect()
         });
+        // Nothing is said of what nothing tells enough of.
+        if limits.iter().all(Option::is_none) {
+            return None;
+        }
         let cells: Vec<El> = limits
             .iter()
             .map(|limit| {

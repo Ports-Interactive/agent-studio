@@ -401,7 +401,8 @@ impl Painter<'_> {
                     .link
                     .and_then(|link| lines.shaped.text.links.get(link as usize));
                 let site = link.and_then(|link| link.site.clone());
-                let icon = site.and_then(|site| Icons::of(&site, side as u32, cx));
+                let dark = self.look.is_dark();
+                let icon = site.and_then(|site| Icons::of(&site, side as u32, dark, cx));
                 let _ = match icon {
                     Some(icon) => {
                         let corners = Corners::all(px(3.));

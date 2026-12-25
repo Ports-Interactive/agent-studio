@@ -181,7 +181,7 @@ fn the_keyboard_goes_through_the_window_as_it_reads(cx: &mut TestAppContext) {
         "Button Close",
         "Button Context – Not measured yet",
         "Button Limits – Not reported",
-        "Button Time 1s No cost told",
+        "Button Time 1s",
         "Button Changes 0 No file yet",
     ];
     assert_eq!(way, expected);

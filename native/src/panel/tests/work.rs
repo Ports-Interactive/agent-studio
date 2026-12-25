@@ -354,6 +354,34 @@ fn the_time_of_a_reply_leads_to_the_ones_beside_it(cx: &mut TestAppContext) {
     assert_eq!(place, Place::Usage);
 }
 
+/// What Codex's replies cost is worked out from their credits, as the report of costs has it, and a chat
+/// that nothing is known of says nothing.
+#[gpui_kit::test]
+fn the_cost_of_a_codex_chat_comes_of_its_credits(cx: &mut TestAppContext) {
+    let settings = json!({ "provider": "codex", "model": "gpt-6.3-astra", "connectionId": "own",
+        "reasoning": "", "instructions": "" });
+    let of = |usage: Value| {
+        let own = json!({ "settings": settings.clone(), "usage": usage });
+        let mut own = chat("first", "First", json!([reply("one", own)]));
+        own["settings"] = settings.clone();
+        workspace(vec![own], json!({}))
+    };
+    let costs = |desk: &mut Desk| {
+        let seen = desk.sees();
+        seen.into_iter().filter(|line| line.contains('$')).collect::<Vec<_>>()
+    };
+    let nothing = || -> Rc<Main> { Rc::new(|_, _, _| Vec::new()) };
+    let spent = of(json!({ "scope": "reply", "replyCredits": 50 }));
+    let mut desk = open_with(spent, "first", |_| {}, nothing(), cx);
+    desk.is_seen("~$2.00");
+    desk.click("tile/time");
+    desk.is_told("where its time went");
+    let told = costs(&mut desk);
+    assert!(told.iter().all(|line| line.contains("~$2.00")), "{told:#?}");
+    let mut desk = open_with(of(json!({})), "first", |_| {}, nothing(), cx);
+    assert_eq!(costs(&mut desk), Vec::<String>::new());
+}
+
 /// A tab comes back where it was scrolled to, and another begins at its own top.
 #[gpui_kit::test]
 fn each_tab_keeps_its_place(cx: &mut TestAppContext) {

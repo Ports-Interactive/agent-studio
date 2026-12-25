@@ -127,11 +127,7 @@ fn of_chat(row: &Row) -> Entry {
     let reply = row.latest_reply();
     let began = reply.map_or(&row.created_at, |reply| &reply.created_at);
     let took = reply.and_then(|reply| reply.duration_ms).unwrap_or(0.) as Millis;
-    let last = || {
-        row.last()
-            .and_then(Message::first_words)
-            .map(|line| plain(&line))
-    };
+    let last = || row.first_words().map(|line| plain(&line));
     let says = match stands {
         Standing::Asking => "Waits for you".into(),
         // Its row says what.

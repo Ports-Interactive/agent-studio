@@ -5,7 +5,7 @@ use super::Of;
 use crate::{
     format::{self, Millis},
     frame,
-    kit::{self, Child, El, dollars, el, ib_of, icon, many, time},
+    kit::{self, Child, El, el, ib_of, icon, many, time},
     model::{ActivityStatus, HasModel, Message},
     usage::{
         self,
@@ -151,7 +151,7 @@ pub fn tile(of: &Of, cx: &mut App) -> Vec<Child> {
     };
     let chat = of.chat.read(cx);
     let spent = Spent::of(&chat.messages, now);
-    let cost = usage::chat_total(chat.settings.provider, &chat.messages).cost;
+    let cost = usage::chat_cost(chat);
     let took = time(spent.all() / 1000.);
     // The seconds say nothing beside minutes.
     let took = match took.split_once("m ") {
@@ -163,7 +163,7 @@ pub fn tile(of: &Of, cx: &mut App) -> Vec<Child> {
         el("b").child(took).into(),
         split(&spent, false).into(),
         el("small")
-            .child(cost.map_or("No cost told".into(), dollars))
+            .children(cost)
             .into(),
     ]
 }
@@ -642,12 +642,13 @@ pub fn draw(of: &Of, first: &SharedString, window: &mut Window, cx: &mut App) ->
     let runs = of.runs(cx);
     let now = if runs { cx.clock() } else { format::now() };
     let reads = reads(of, cx);
-    let (spent, total, shares, title, ids) = {
+    let (spent, total, cost, shares, title, ids) = {
         let chat = of.chat.read(cx);
         let replies = chat.messages.iter().filter(|message| message.is_reply());
         (
             Spent::of(&chat.messages, now),
             usage::chat_total(chat.settings.provider, &chat.messages),
+            usage::chat_cost(chat),
             usage::chat_shares(&of.id, cx),
             chat.title.clone(),
             replies
@@ -660,10 +661,9 @@ pub fn draw(of: &Of, first: &SharedString, window: &mut Window, cx: &mut App) ->
             .child(el("small").child(name))
             .child(el("b").child(value))
     };
-    let cost = total.cost.map_or("Not told".into(), dollars);
     let figures = el("div.figures.small")
         .child(figure("This chat", time(spent.all() / 1000.)))
-        .child(figure("Cost", cost.clone()));
+        .children(cost.clone().map(|cost| figure("Cost", cost)));
     let families = spent
         .shares()
         .map(|(name, class, ms, _)| keyed(Some(class), name, time(ms / 1000.)));
@@ -702,7 +702,9 @@ pub fn draw(of: &Of, first: &SharedString, window: &mut Window, cx: &mut App) ->
     }
     let copies = {
         let (whole, title) = (whole, title.clone());
-        let says = format!("{title}: {}, {cost}", time(spent.all() / 1000.));
+        let took = time(spent.all() / 1000.);
+        let says: Vec<String> = [Some(took), cost].into_iter().flatten().collect();
+        let says = format!("{title}: {}", says.join(", "));
         let lines = spent
             .shares()
             .map(|(name, _, ms, _)| format!("{name} {}", time(ms / 1000.)));
@@ -835,8 +837,7 @@ fn reply(
         });
         all.push(more.into());
     }
-    let cost = spend.usd.map(dollars);
-    let says = match &cost {
+    let says = match spend.cost() {
         Some(cost) => format!("{} in all, {cost}", time(took / 1000.)),
         None => format!("{} in all", time(took / 1000.)),
     };

@@ -221,7 +221,7 @@ fn each_site_is_asked_once_for_the_icon_before_its_links(cx: &mut TestAppContext
         [Some("https://example.com"), Some("https://other.example")]
     );
     let drawn = |origin: &'static str, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| Icons::of(&origin.into(), 20, cx))
+        cx.update(|_, cx| Icons::of(&origin.into(), 20, true, cx))
     };
     let own = drawn("https://example.com", cx).expect("its icon");
     assert_eq!(own.size(0).map(|side| side.0), gpui_kit::size(20, 20));

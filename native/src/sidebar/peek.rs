@@ -131,7 +131,7 @@ impl Peeks {
             .children(light.draw())
             .child(el("span").child(does))
             .children(since.map(|since| el("time").child(since)));
-        let said = row.last().and_then(crate::model::Message::first_words);
+        let said = row.first_words();
         let said = said.map(|line| el("p.peek-says").children(rich(&line)));
         let settings = model.workspace.read(cx).settings().clone();
         let fleet = &settings.fleet;

@@ -537,6 +537,43 @@ fn a_started_chat_and_the_one_that_started_it_lead_to_each_other(cx: &mut TestAp
     assert_eq!(place(&mut shown), Place::Chat(id(211).into()));
 }
 
+/// Of many chats that a reply started the first that are done show, and the rest once asked for.
+#[gpui_kit::test]
+fn many_started_chats_fold_once_they_are_done(cx: &mut TestAppContext) {
+    let reply = json!({ "runId": "asked", "durationMs": 1000 });
+    let one = json!({ "id": "one", "title": "one",
+        "settings": { "provider": "claude", "model": "opus" },
+        "createdAt": "2026-12-22T09:00:00.000Z", "updatedAt": "2026-12-22T09:00:00.000Z",
+        "messages": [message("q", "user", "Look at each", json!({})),
+            message("a", "assistant", "All looked at.", reply)] });
+    let helper = |at: usize| {
+        let mut own = long(&format!("helper-{at}"), 1);
+        own["createdAt"] = json!(format!("2026-12-22T09:0{at}:00.000Z"));
+        own["startedBy"] = json!({ "chatId": "one", "runId": "asked" });
+        own
+    };
+    let chats = std::iter::once(one).chain((0..8).map(helper));
+    let workspace = json!({ "conversations": chats.collect::<Vec<_>>() });
+    let mut shown = open(workspace, Place::Chat("one".into()), cx);
+    let cards = |shown: &mut Shown<'_>| {
+        let name = |at: usize| format!("a/started/helper-{at}");
+        (0..8).filter(|at| shown.place(&name(*at)).is_some()).collect::<Vec<_>>()
+    };
+    assert_eq!(cards(&mut shown), [0, 1, 2, 3]);
+    let says = |cx: &mut VisualTestContext| {
+        let all = reads(cx);
+        all.into_iter().find(|line| line.starts_with("Button Show")).unwrap()
+    };
+    assert_eq!(says(shown.cx), "Button Show 4 more");
+    click("a/started", shown.cx);
+    assert_eq!(cards(&mut shown), (0..8).collect::<Vec<_>>());
+    assert_eq!(says(shown.cx), "Button Show less");
+    // They came below what was read, which stays where it is.
+    shown.wheel(4000.);
+    click("a/started", shown.cx);
+    assert_eq!(cards(&mut shown), [0, 1, 2, 3]);
+}
+
 /// A chat the app cannot read says why, and is read again when asked.
 #[gpui_kit::test]
 fn a_chat_that_could_not_be_read_is_read_again(cx: &mut TestAppContext) {

@@ -91,6 +91,13 @@ pub fn archive(id: &SharedString, cx: &mut App) -> bool {
     moved
 }
 
+/// The chat `id` that shows is gone, with these, as another device deleted them: the first of the list
+/// takes its place.
+pub fn leaves(id: &SharedString, gone: &[SharedString], cx: &mut App) {
+    let next = actions::next_after(id, gone, cx);
+    actions::give_way(&crate::model::Place::Chat(id.clone()), next, cx);
+}
+
 /// Snoozes the open chat `id` until the app starts again, as its toolbar's button does: one of Active
 /// leaves for History as `archive` has it leave, and one that is there stays.
 pub fn snooze(id: &SharedString, cx: &mut App) {

@@ -15,7 +15,8 @@ use crate::{
     composer::{self, Composer},
     customize, frame,
     kit::{El, el, icon, standing},
-    model::{Chat, HasModel, Place, Start, Told, replies::Sends},
+    model::{Chat, HasModel, Place, Told, replies::Sends},
+    sidebar,
     ui::draws,
     workflows,
 };
@@ -82,8 +83,10 @@ impl ChatPage {
                     .messages
                     .as_ref()
                     .map(|list| list.read(cx).id().clone());
-                if shown.is_some_and(|shown| gone.contains(&shown)) {
-                    composer::new_chat(Start::default(), cx);
+                // One deleted here gives way as that is done.
+                let here = |id: &SharedString| cx.model().workspace.read(cx).deleted_here(id);
+                if let Some(shown) = shown.filter(|id| gone.contains(id) && !here(id)) {
+                    sidebar::leaves(&shown, gone, cx);
                 }
             }),
         ];

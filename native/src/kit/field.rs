@@ -246,11 +246,11 @@ impl RenderOnce for TypedArea {
                 // Tab goes on to what follows, as in a page, and does not indent.
                 this.capture_action(|_: &IndentInline, window, cx| {
                     cx.stop_propagation();
-                    window.focus_next(cx);
+                    super::goes_on(false, window, cx);
                 })
                 .capture_action(|_: &OutdentInline, window, cx| {
                     cx.stop_propagation();
-                    window.focus_prev(cx);
+                    super::goes_on(true, window, cx);
                 })
             })
             .children(hint)

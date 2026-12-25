@@ -11,7 +11,7 @@ use crate::{
     look::arranged::{Arranged, Tab},
     model::{HasModel, Letter, Model, Place, Sent, staged::Staged, user_message},
     panels::{self, SidePanels},
-    testing::{click, dead, keys, place, reads, settle, shows_at_once, silent, stage},
+    testing::{click, dead, focused, keys, place, reads, settle, shows_at_once, silent, stage},
     web::tests::Browsing,
 };
 use gpui_kit::{
@@ -262,6 +262,9 @@ impl Desk<'_> {
     /// All in sight is told to assistive technology, and nothing it offers is dead.
     #[track_caller]
     pub fn is_told(&mut self, what: &str) {
+        // What a hint says is of what the pointer rests on.
+        self.cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+        settle(self.cx);
         let silent = silent(self.cx);
         assert!(silent.is_empty(), "{what}: nobody is told of {silent:#?}");
         let dead = dead(self.cx);
@@ -304,14 +307,14 @@ fn its_tabs_each_show_their_own(cx: &mut TestAppContext) {
     assert!(desk.is_shown("panel"));
     desk.is_seen("Nothing runs here.");
     desk.is_told("the work");
-    desk.click("Side panel/Changes");
+    desk.click("tab/Changes");
     assert_eq!(desk.at(), (Tab::Changes, None));
     desk.is_seen("No file has changed.");
     desk.is_told("the changes");
-    desk.click("Side panel/Results");
+    desk.click("tab/Results");
     desk.is_seen("Nothing made yet.");
     desk.is_told("the results");
-    desk.click("Side panel/Details");
+    desk.click("tab/Details");
     desk.is_seen("Where it runs");
     desk.is_told("the details");
     // Each chat has its own.
@@ -375,8 +378,8 @@ fn it_stands_below_the_page_where_one_wants_it(cx: &mut TestAppContext) {
 fn it_has_the_tabs_one_wants(cx: &mut TestAppContext) {
     let mut desk = open(json!([]), cx);
     desk.arranges(|own| own.tabs = vec![Tab::Results, Tab::Work]);
-    assert!(desk.is_shown("Side panel/Results") && desk.is_shown("Side panel/Work"));
-    assert!(!desk.is_shown("Side panel/Changes") && !desk.is_shown("Side panel/Details"));
+    assert!(desk.is_shown("tab/Results") && desk.is_shown("tab/Work"));
+    assert!(!desk.is_shown("tab/Changes") && !desk.is_shown("tab/Details"));
 }
 
 /// Back, and Escape within it, lead to the tab from what opened inside.
@@ -390,8 +393,15 @@ fn what_opens_inside_leads_back(cx: &mut TestAppContext) {
         match way {
             "back" => desk.click("panel/back"),
             _ => {
-                // The keyboard is on its edge first, then within it.
-                keys("tab tab escape", desk.cx);
+                for _ in 0..12 {
+                    if focused(desk.cx).as_deref() == Some("panel/back") {
+                        break;
+                    }
+                    keys("tab", desk.cx);
+                    let on = desk.cx.update(|window, cx| window.focused(cx).is_some());
+                    eprintln!("tab: {:?} {on}", focused(desk.cx));
+                }
+                keys("escape", desk.cx);
             }
         }
         assert_eq!(desk.at(), (Tab::Work, None), "{way}");

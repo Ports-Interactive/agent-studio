@@ -73,7 +73,11 @@ fn source(viewer: &Entity<ArtifactViewer>, cx: &App) -> El {
         head: [px(0.), px(0.)],
         tabs: 2,
     };
-    let whole = el("div.source").style("flex:1;min-height:0;padding:0;display:flex");
+    let whole = el("div.source")
+        .key("page/source")
+        .role("region")
+        .says(format!("Source of {}", read.title()))
+        .style("flex:1;min-height:0;padding:0;display:flex");
     let Some(code) = read.code.clone() else {
         return whole;
     };

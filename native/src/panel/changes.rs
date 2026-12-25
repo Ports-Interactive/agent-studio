@@ -169,7 +169,13 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
         None => path.to_string(),
     };
     let word = word(file, undone);
-    let says = format!("{}{}", file_name(&path), word.map_or(String::new(), |own| format!(", {own}")));
+    let came = file.counts.map(|(added, removed)| match removed {
+        0 => format!("+{added}"),
+        _ => format!("+{added} {}", crate::kit::minus(removed as usize)),
+    });
+    let says = [Some(file_name(&path).to_owned()), word.map(str::to_owned), came];
+    let says: Vec<String> = says.into_iter().flatten().collect();
+    let says = says.join(", ");
     let small = word.map(|word| el("small").child(word));
     let counts = file.counts.map(|(added, removed)| nums(added as usize, removed as usize));
     let sum = el("button.file-sum")

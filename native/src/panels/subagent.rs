@@ -343,7 +343,8 @@ fn task(text: &SharedString) -> AnyElement {
 }
 
 fn note(text: &'static str) -> AnyElement {
-    el("p.none").key(text).child(text).into_any_element()
+    // Within another, by which assistive technology is told of it.
+    el("div").child(el("p.none").key(text).child(text)).into_any_element()
 }
 
 /// What the sub-agent came to.

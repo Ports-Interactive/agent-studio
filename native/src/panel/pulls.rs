@@ -6,7 +6,7 @@ use super::pull::{checks, mark};
 use crate::{
     client::Host,
     format::{self, Millis},
-    kit::{El, el},
+    kit::{El, el, nums},
     look::{HasLook, arranged::Tab},
     model::{ActivityStatus, Chat, FilePatch, HasModel, Location, Message, ReplyTold, Row},
 };
@@ -248,7 +248,7 @@ struct Shared(Entity<Pulls>);
 impl Global for Shared {}
 
 /// Whether a call made a pull request.
-fn makes_one(tool: &crate::model::Tool) -> bool {
+pub fn makes_one(tool: &crate::model::Tool) -> bool {
     let asked = |text: &Option<SharedString>| {
         text.as_deref().is_some_and(|text| {
             text.contains("gh pr create") || text.contains("create_pull_request")
@@ -630,9 +630,27 @@ impl Pulls {
     }
 }
 
+/// The card of a pull request in the reply that made it, by its address (`made`), once it was read.
+pub fn card(chat: &SharedString, url: &SharedString, cx: &App) -> Option<El> {
+    let pull = Pulls::get(cx)?.read(cx).pull(chat, url)?.clone();
+    let now = cx.model().clock.read(cx).now();
+    let (chat, own) = (chat.clone(), url.clone());
+    let card = el("button.card.pr-card")
+        .key(SharedString::from(format!("card/pull/{}", pull.number)))
+        .child(mark(&pull, 15.))
+        .child(el("b").child(pull.title.clone()))
+        .child(el("small.pr-no").child(format!("#{}", pull.number)))
+        .child(nums(pull.added as usize, pull.removed as usize))
+        .child(el("small").child(pull.says(now)))
+        .press(move |_, _, cx| super::open_pull(&chat, &own, cx));
+    Some(card)
+}
+
 /// The chip of a chat's pull request in its head, which opens it in the side panel.
 pub fn chip(row: &Row, cx: &mut App) -> Option<El> {
     let chat = SharedString::from(row.id.to_string());
+    // They are read from now on.
+    Pulls::of(cx);
     let pull = super::pull_of(&chat, cx)?;
     let url = pull.url.clone();
     let chip = el("button.pr-chip")

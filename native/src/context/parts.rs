@@ -15,7 +15,7 @@ pub fn quiet(text: impl Into<SharedString>) -> El {
 
 /// Says what went wrong.
 pub fn trouble(error: SharedString) -> El {
-    el("p.error").role("alert").child(error)
+    el("p.error").role("alert").says(error.clone()).child(error)
 }
 
 /// A name with a few more words under it.

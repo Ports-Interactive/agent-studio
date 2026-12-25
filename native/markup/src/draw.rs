@@ -16,10 +16,11 @@ use gpui_kit::{
     App, Bounds, Corners, Hsla, Pixels, RenderImage, Rgba, SharedString, Size, TimedTransformation,
     TransformationMatrix, Window, point, px, radians, size,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
+    hash::{Hash, Hasher},
     rc::Rc,
     sync::Arc,
 };
@@ -109,9 +110,6 @@ pub struct Shown {
 
 thread_local! {
     static KNOWN: RefCell<FxHashMap<Rc<str>, Rc<Drawing>>> = RefCell::default();
-    /// What each drawing came to, by the same parts in the same colors: one raster is of all of them.
-    static ALIKE: RefCell<FxHashMap<Box<str>, Rc<Shown>>> = RefCell::default();
-    static COUNT: Cell<u64> = const { Cell::new(0) };
 }
 
 /// The drawing an SVG writes. Each is read once.
@@ -403,8 +401,46 @@ fn read(text: &str, id: u32) -> Drawing {
 }
 
 // ---------- as it stands ----------
-/// What was drawn, kept by the page it was drawn for.
-pub type Drawn = RefCell<FxHashMap<(u64, u32), Rc<Shown>>>;
+/// What was drawn, kept by the page it was drawn for: by how what it is in stands, and by what that comes
+/// to, so that all that look alike are one picture.
+#[derive(Default)]
+pub struct Drawn {
+    by: RefCell<FxHashMap<(u64, u32), Rc<Shown>>>,
+    alike: RefCell<FxHashMap<(u64, u32), Rc<Shown>>>,
+}
+
+impl Drawn {
+    pub fn clear(&self) {
+        self.by.borrow_mut().clear();
+        self.alike.borrow_mut().clear();
+    }
+}
+
+/// A number for what `marks` look like. Those of `one` color share a mask, whichever that is.
+fn looks(marks: &[Mark], one: bool) -> u64 {
+    let mut hash = FxHasher::default();
+    for mark in marks {
+        (Rc::as_ptr(&mark.path) as usize).hash(&mut hash);
+        mark.opacity.to_bits().hash(&mut hash);
+        mark.fixed.hash(&mut hash);
+        let mut shade = |shade: &Shade| match shade {
+            Shade::Plain(color) if one => color.a.to_bits().hash(&mut hash),
+            shade => format!("{shade:?}").hash(&mut hash),
+        };
+        if let Some((fill, _)) = &mark.fill {
+            shade(fill);
+        }
+        if let Some((line, _)) = &mark.stroke {
+            shade(line);
+        }
+        let ways = (
+            mark.fill.as_ref().map(|(_, even_odd)| *even_odd),
+            mark.stroke.as_ref().map(|(_, stroke)| format!("{stroke:?}")),
+        );
+        ways.hash(&mut hash);
+    }
+    hash.finish()
+}
 
 impl Drawing {
     /// What it comes to where `placed` stands.
@@ -415,49 +451,34 @@ impl Drawing {
         cx: &mut App,
     ) -> Rc<Shown> {
         let key = (placed.key(), self.id);
-        let known = cx.global::<Page>().drawn.borrow().get(&key).cloned();
+        let known = cx.global::<Page>().drawn.by.borrow().get(&key).cloned();
         if let Some(shown) = known {
             return shown;
         }
         let mut marks = Vec::new();
         // How much of the whole shows is the element's own to draw.
         self.gather(placed, &self.parts, 1., &mut marks, window, cx);
-        let shown = Self::alike(self.id, marks);
-        let page = cx.global::<Page>();
-        let mut drawn = page.drawn.borrow_mut();
-        if drawn.len() > 8_000 {
-            drawn.clear();
-        }
-        drawn.insert(key, shown.clone());
-        shown
-    }
-
-    /// The one of all that show these marks.
-    fn alike(id: u32, marks: Vec<Mark>) -> Rc<Shown> {
-        use std::fmt::Write as _;
-        let mut own = format!("{id}");
-        for mark in &marks {
-            // A path is its drawing's, which is kept for good.
-            let (path, Mark { fill, stroke, opacity, fixed, .. }) = (Rc::as_ptr(&mark.path), mark);
-            let _ = write!(own, " {path:p} {fill:?} {stroke:?} {opacity} {fixed}");
-        }
-        if let Some(known) = ALIKE.with_borrow(|alike| alike.get(own.as_str()).cloned()) {
-            return known;
-        }
-        let number = COUNT.replace(COUNT.get() + 1);
-        let shown = Rc::new(Shown {
-            one: one_color(&marks),
-            marks,
-            name: format!("drawing-{id}-{number}").into(),
-            pictures: RefCell::default(),
+        let one = one_color(&marks);
+        let alike = looks(&marks, one.is_some());
+        let drawn = &cx.global::<Page>().drawn;
+        // Those of one color are apart by it here, though they share their mask.
+        let of = (made_of_color(alike, one), self.id);
+        let shown = drawn.alike.borrow().get(&of).cloned();
+        let shown = shown.unwrap_or_else(|| {
+            let shown = Rc::new(Shown {
+                one,
+                marks,
+                name: format!("drawing-{}-{alike:x}", self.id).into(),
+                pictures: RefCell::default(),
+            });
+            drawn.alike.borrow_mut().insert(of, shown.clone());
+            shown
         });
-        ALIKE.with_borrow_mut(|alike| {
-            // As many as a theme that is being mixed leaves behind.
-            if alike.len() > 8_000 {
-                alike.clear();
-            }
-            alike.insert(own.into(), shown.clone());
-        });
+        let mut by = drawn.by.borrow_mut();
+        if by.len() > 8_000 {
+            by.clear();
+        }
+        by.insert(key, shown.clone());
         shown
     }
 
@@ -555,6 +576,15 @@ impl Drawing {
     }
 }
 
+fn made_of_color(looks: u64, one: Option<Hsla>) -> u64 {
+    let mut hash = FxHasher::default();
+    looks.hash(&mut hash);
+    if let Some(color) = one {
+        [color.h, color.s, color.l].map(f32::to_bits).hash(&mut hash);
+    }
+    hash.finish()
+}
+
 /// The color all of `marks` are drawn in, if it is one.
 fn one_color(marks: &[Mark]) -> Option<Hsla> {
     let mut one = None;
@@ -586,6 +616,12 @@ impl Shown {
             return;
         }
         let scale = window.scale_factor();
+        // Its size is told from where its sides lie in the window, which rounds it by a little more or less
+        // as it moves: it stays the same picture then.
+        let bounds = Bounds::new(
+            bounds.origin,
+            bounds.size.map(|side| px((side.as_f32() * 64.).round() / 64.)),
+        );
         let laid = bounds.size.map(|side| side.as_f32());
         // What reaches past its box, in whole pixels of the display.
         let reach = match cut {

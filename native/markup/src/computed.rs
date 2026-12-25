@@ -262,6 +262,8 @@ pub struct Computed {
     pub clip: Option<Outline>,
     /// Shown in cells.
     pub cells: Option<Cells>,
+    /// How much of what goes around in it is left clear in its middle, as a share of its radius.
+    pub hollow: f32,
     /// Shown but for so much at its top, right, foot and left, while it moves so.
     pub cut: Option<[Sum; 4]>,
     pub moved: (Length, Length),
@@ -426,6 +428,7 @@ pub fn compute(said: &[&Declaration], around: Option<&Computed>, setting: &Setti
         shape: None,
         clip: None,
         cells: None,
+        hollow: 0.,
         cut: None,
         moved: (NOTHING, NOTHING),
         scale: 1.,
@@ -1113,6 +1116,17 @@ impl Computed {
                 }
             }
             self.cells = (cells != Cells::default()).then_some(cells);
+            // `farthest-side, transparent 62%, #000 65%`: a ring of what goes around.
+            if let Some(inside) = mask.strip_prefix("radial-gradient(farthest-side,") {
+                let ends = split(inside, ',').into_iter().filter_map(|stop| {
+                    let last = *words(stop.trim_end_matches(')')).last()?;
+                    last.strip_suffix('%')?.parse::<f32>().ok()
+                });
+                let ends: Vec<f32> = ends.collect();
+                if let [clear, shows] = ends[..] {
+                    self.hollow = (clear + shows) / 200.;
+                }
+            }
         }
     }
 

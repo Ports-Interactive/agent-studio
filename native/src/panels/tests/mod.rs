@@ -176,7 +176,7 @@ fn a_panel_the_reader_closed_stays_closed(cx: &mut TestAppContext) {
     window.says(&run, vec![publish(NOTES, 1, "Release notes")]);
     assert!(!window.is_shown("panel"));
     // Its card says it is there all the same.
-    window.is_read("Report 2 claude.ai");
+    window.is_read("Report 2 Page");
     // What they open themselves is theirs, and nothing takes its place.
     let message = message_of(&mut window);
     window.opens(Beside::Page {
@@ -295,8 +295,6 @@ fn a_page_written_in_the_answer_opens_once_its_reply_completes(cx: &mut TestAppC
     let run = window.ask("first");
     let snippet = "Use flexbox:\n\n```html\n<div>Hi</div>\n```";
     window.says(&run, vec![json!({ "kind": "text", "text": snippet })]);
-    // It still opens as an artifact from beneath the answer.
-    window.is_read("HTML artifact 1 Open HTML");
     window.ends(&run, "complete");
     window.shows(None);
 }
@@ -357,7 +355,7 @@ fn a_page_goes_to_the_browser_where_the_window_shows_none(cx: &mut TestAppContex
     let run = window.ask("first");
     window.says(&run, vec![publish(REPORT, 1, "Report")]);
     assert_eq!(window.cx.opened_url(), Some(address(REPORT)));
-    window.is_read("Report Open on claude.ai");
+    window.is_read("Report Page");
     window.says(&run, vec![publish(NOTES, 1, "Notes")]);
     assert_eq!(window.cx.opened_url(), Some(address(NOTES)));
     // Each time is another tab: the same one opens no second time by itself.

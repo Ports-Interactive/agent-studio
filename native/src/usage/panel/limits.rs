@@ -155,7 +155,7 @@ pub fn limits(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
         .children(old.then(|| el("small").child(read)));
     let mut all: Vec<Child> = vec![who.into()];
     if let Some(error) = &shown.error {
-        all.push(el("p.bad").role("alert").child(error.clone()).into());
+        all.push(el("p.bad").role("alert").says(error.clone()).child(error.clone()).into());
     }
     all.extend(shown.limits.iter().map(|own| Child::from(limit(shown, own))));
     if shown.limits.is_empty() {

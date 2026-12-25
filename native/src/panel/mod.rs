@@ -12,6 +12,7 @@ mod details;
 mod diff;
 mod file;
 mod map;
+mod native;
 mod page;
 mod pull;
 pub mod pulls;
@@ -67,6 +68,7 @@ pub struct Side {
     map: map::Shows,
     files: file::Shows,
     results: results::Shows,
+    native: native::Shows,
 }
 
 /// The side panel as the window draws it.
@@ -127,6 +129,7 @@ impl Side {
             map: map::Shows::default(),
             files: file::Shows::default(),
             results: results::Shows::default(),
+            native: native::Shows::default(),
         });
         let view = cx.new(|_| View(own.clone()));
         cx.set_global(Shared(own.clone(), view));
@@ -411,6 +414,7 @@ impl Side {
                 }
             }
             "agent" => return agent::inside(of, at, window, cx),
+            "native" => return native::inside(of, at, cx),
             _ => {
                 Beside::of(at)?;
                 return page::inside(of, at, window, cx);

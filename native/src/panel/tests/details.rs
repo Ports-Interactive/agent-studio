@@ -24,7 +24,7 @@ fn with<'a>(entries: Vec<Value>, cx: &'a mut TestAppContext) -> Desk<'a> {
         staged.answers("read_instruction_files", move |_| Ok(measured.clone()));
     };
     let mut desk = open_with(workspace(chats, json!({})), "first", answers, nothing, cx);
-    desk.click("Side panel/Details");
+    desk.click("tab/Details");
     desk
 }
 
@@ -44,7 +44,7 @@ fn what_is_told_is_the_chats_as_it_is_typed(cx: &mut TestAppContext) {
     settle(desk.cx);
     assert_eq!(settings(&mut desk, "first").instructions, "Answer in one line.");
     desk.goes_to("second");
-    desk.click("Side panel/Details");
+    desk.click("tab/Details");
     assert!(!desk.sees().iter().any(|text| text.contains("Answer in one line.")));
     assert_eq!(settings(&mut desk, "second").instructions, "");
     desk.goes_to("first");
@@ -99,7 +99,7 @@ fn what_the_model_reads_opens_as_lists(cx: &mut TestAppContext) {
         desk.click("panel/back");
     }
     // The question of today's names leads here too.
-    desk.click("Side panel/Work");
+    desk.click("tab/Work");
     desk.cx.update(|_, cx| crate::context::open(cx));
     settle(desk.cx);
     assert_eq!(desk.at(), (Tab::Details, None));

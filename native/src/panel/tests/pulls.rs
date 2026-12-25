@@ -48,7 +48,7 @@ fn one_shows_beside_the_work_and_among_the_results(cx: &mut TestAppContext) {
     desk.is_seen("Show the wind");
     desk.is_seen("Ready to merge");
     desk.is_told("the work with a pull request");
-    desk.click("Side panel/Results");
+    desk.click("tab/Results");
     desk.is_told("the results with a pull request");
     desk.click("pull/214");
     assert_eq!(desk.at(), (Tab::Results, Some(At::of("pr", URL))));
@@ -69,7 +69,7 @@ fn one_is_merged_as_its_reader_chooses(cx: &mut TestAppContext) {
     desk.click("pull/214");
     desk.click("pull/merge");
     desk.is_told("the question how");
-    desk.click("How/Rebase");
+    desk.click("tab/On top");
     desk.click("merge/yes");
     let merges = asked(&desk, "merge");
     assert_eq!(merges, [json!({ "op": "merge", "url": URL, "how": "rebase", "delete": true })]);
@@ -116,7 +116,7 @@ fn without_gh_one_line_says_so(cx: &mut TestAppContext) {
     let says = "gh is not signed in on this computer.";
     let mut desk = with(json!({ "pulls": [], "trouble": says }), cx);
     desk.is_seen("Nothing runs here.");
-    desk.click("Side panel/Results");
+    desk.click("tab/Results");
     desk.is_seen(says);
     desk.is_told("why there are none");
 }

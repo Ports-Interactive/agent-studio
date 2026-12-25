@@ -10,6 +10,7 @@ mod sizes;
 #[cfg(test)]
 mod tests;
 
+pub use parts::trouble;
 pub use reads::{List, Reads};
 
 use crate::model::{

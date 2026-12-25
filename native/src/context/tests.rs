@@ -63,7 +63,7 @@ fn open_as<'a>(
         answers(staged);
     };
     let mut desk = open_with(held, "first", given, Rc::new(|_, _, _| Vec::new()), cx);
-    desk.click("Side panel/Details");
+    desk.click("tab/Details");
     desk.click(&format!("reads/{list}"));
     desk
 }
@@ -255,7 +255,7 @@ fn servers_are_signed_out_of_once_confirmed_and_added(cx: &mut TestAppContext) {
     let before = asked(&desk, "manage_mcp").len();
     desk.click("servers/save");
     assert_eq!(asked(&desk, "manage_mcp").len(), before, "it has no name yet");
-    desk.click("Reached by/Address");
+    desk.click("tab/Address");
     desk.click("servers/name");
     write(&mut desk, "new-docs");
     desk.click("servers/endpoint");

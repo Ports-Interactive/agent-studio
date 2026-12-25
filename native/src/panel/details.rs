@@ -3,7 +3,7 @@
 use super::{Inside, Of, Pulls, Side};
 use crate::{
     chat::open_chat,
-    context::{List, Reads},
+    context::{List, Reads, trouble},
     frame::At,
     kit::{
         self, Child, Choice, El, Press, area, css, el, field, icon, item, menu, opt, pick,
@@ -197,7 +197,7 @@ fn more(of: &Of, own: &ChatSettings, window: &mut Window, cx: &mut App) -> Vec<C
             let text = schema.read(cx).value().trim().to_owned();
             let wrong = (!text.is_empty()).then(|| structured_output::schema(&text).err()).flatten();
             all.push(area(&schema, "JSON schema", 3).key("details/schema").class("code").into());
-            all.extend(wrong.map(|says| Child::from(el("p.error").role("alert").child(says))));
+            all.extend(wrong.map(|says| Child::from(trouble(says.into()))));
         }
     }
     if own.provider == Provider::Claude {
@@ -224,7 +224,7 @@ fn more(of: &Of, own: &ChatSettings, window: &mut Window, cx: &mut App) -> Vec<C
         let line = field(&budget, "Tokens it may think").style("width:110px");
         all.push(opt("Tokens it may think", None, vec![line.into()]).into());
         if wrong {
-            all.push(el("p.error").role("alert").child("Use a whole number.").into());
+            all.push(trouble("Use a whole number.".into()).into());
         }
     }
     let _ = window;

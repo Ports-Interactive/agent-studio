@@ -54,7 +54,7 @@ fn its_instruments_lead_to_all_that_is_known(cx: &mut TestAppContext) {
     desk.is_told("the context");
     desk.click("panel/back");
     desk.click("tile/limits");
-    for text in ["Work", "Weekly", "Ahead of even use", "Room left", "Spare", "Weekly 12%"] {
+    for text in ["Work", "Weekly", "Ahead of even use", "Room left", "Spare", "5-hour 20%"] {
         desk.is_seen(text);
     }
     desk.is_told("the limits");

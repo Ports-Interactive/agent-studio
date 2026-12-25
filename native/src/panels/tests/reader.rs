@@ -98,10 +98,10 @@ fn a_viewer_shows_the_page_or_its_source_and_saves_it(cx: &mut TestAppContext) {
     let web = window.browsing.of(&page_of("counter", 1));
     assert_eq!(web.heard("show").len(), 1);
     window.is_told("a page");
-    window.click("Show/Source");
-    window.is_seen("<h1>counter 1</h1>");
+    window.click("tab/Source");
+    window.is_read("Source of Counter: 1/2");
     window.is_told("the source of a page");
-    window.click("Show/Preview");
+    window.click("tab/Preview");
     // Loaded again, the page begins anew.
     window.click("page/again");
     let shows = window.browsing.of(&page_of("counter", 1));
@@ -141,14 +141,15 @@ fn an_older_version_is_looked_at(cx: &mut TestAppContext) {
     window.is_told("the versions of a page");
     keys("end enter", window.cx);
     window.is_seen("Version 1");
-    window.click("Show/Source");
-    window.is_seen("<h1>notes 1</h1>");
+    window.browsing.load(window.cx);
+    window.browsing.of(&page_of("notes", 1));
 }
 
 /// The pages of a reply open from their cards.
 #[gpui_kit::test]
 fn cards_open_what_they_name(cx: &mut TestAppContext) {
-    let answer = "```svg\n<svg/>\n```";
+    // Html it only explains is code there, and a page from beneath the answer.
+    let answer = "```svg\n<svg/>\n```\n\nUse flexbox:\n\n```html\n<div>Hi</div>\n```";
     let messages = json!([{
         "id": "reply", "role": "assistant", "status": "complete", "createdAt": "",
         "blocks": [{ "type": "markdown", "text": answer }],
@@ -158,26 +159,16 @@ fn cards_open_what_they_name(cx: &mut TestAppContext) {
             "environmentId": "here" }],
     }]);
     let mut window = open(messages, cx);
-    for name in [
-        "Report claude.ai",
-        "Open Report in browser",
-        "Builds Open screen",
-        "SVG artifact 1 Open SVG",
-    ] {
+    for name in ["Report Page", "Builds Screen", "SVG artifact 1 Drawing", "HTML artifact 2 Page"] {
         window.is_read(name);
     }
-    let card = |id: &str, part: &str| format!("reply/pages/{id}/{part}");
-    window.click(&card(REPORT, "browser"));
-    assert_eq!(window.cx.opened_url(), Some(address(REPORT)));
-    window.click(&card("reply:0:0", "open"));
+    window.click("reply/written/reply:0:0");
     window.shows("SVG artifact 1");
-    window.click(&card("reply:0:0", "large"));
-    assert!(window.is_shown("page-viewer"));
-    keys("escape", window.cx);
-    assert!(!window.is_shown("page-viewer"));
-    window.click(&card(REPORT, "open"));
+    window.click(&format!("reply/page/{REPORT}"));
     window.shows("Report");
-    window.click(&card("screen", "open"));
+    window.click("page/browser");
+    assert_eq!(window.cx.opened_url(), Some(address(REPORT)));
+    window.click("reply/screen/screen");
     window.cx.update(|_, cx| {
         let place = cx.model().nav.read(cx).place().clone();
         let screen = Place::Screen {
@@ -203,8 +194,9 @@ fn what_a_rewind_takes_back_closes(cx: &mut TestAppContext) {
     });
     settle(window.cx);
     assert!(!window.reads("Explore the auth flow"));
+    window.is_seen("This agent is gone.");
+    window.click("panel/back");
     let run = window.ask("first");
-    window.click("Side panel/Results");
     window.says(&run, vec![show_("counter", 1, "Counter")]);
     window.shows("Counter");
     window.cx.update(|_, cx| rewound(&"first".into(), cx));

@@ -123,7 +123,10 @@ fn check(own: &Check, now: Millis) -> El {
     };
     el("li")
         .class(class)
-        .says(format!("{}: {}", own.name, name.to_lowercase()))
+        .says(match says == name {
+            true => format!("{}: {}", own.name, name.to_lowercase()),
+            false => format!("{}: {}, {says}", own.name, name.to_lowercase()),
+        })
         .child(el("span.ck").children(sign))
         .child(title)
         .child(el("small").child(says))

@@ -482,7 +482,6 @@ impl Around {
         let Standing { focus, .. } = ui::stands_with(&element, None, window, cx);
         web::look_behind(window, cx);
         let shut = move |cx: &mut App| crate::kit::shut_dialog(id, cx);
-        let within = focus.clone();
         let says = match &self.caption {
             Some(caption) => format!("{}, {}, {caption}", self.name, self.small),
             None => format!("{}, {}", self.name, self.small),
@@ -519,31 +518,25 @@ impl Around {
             false => stage.style("position:relative"),
         };
         let stage = stage.put(scrim);
-        el("div.viewer")
+        let own = el("div.viewer")
             .key(id)
             .role("dialog")
             .says(self.name)
             .track_focus(&focus)
             .occlude()
-            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            .on_key_down(move |event: &KeyDownEvent, _, cx| {
                 if keys(event, cx) {
                     return cx.stop_propagation();
                 }
-                match event.keystroke.key.as_str() {
-                    "escape" => shut(cx),
-                    "tab" => crate::kit::go_around(
-                        &within,
-                        event.keystroke.modifiers.shift,
-                        window,
-                        cx,
-                    ),
-                    _ => return,
+                if event.keystroke.key == "escape" {
+                    shut(cx);
+                    cx.stop_propagation();
                 }
-                cx.stop_propagation();
             })
             .child(header)
             .child(stage.child(self.body))
-            .children(self.arrows)
+            .children(self.arrows);
+        crate::kit::holds_tab(own, &focus, cx)
     }
 }
 

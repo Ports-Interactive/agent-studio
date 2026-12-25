@@ -1,11 +1,11 @@
 //! What a chat has started: sub-agents, chats with those they started, and runs of workflows. What goes
 //! on stands first, under it all that has finished, a few lines of it until one asks for the rest.
-use super::{Side, ago};
+use super::{Side, ago, native};
 use crate::{
     chat::open_chat,
     format::{self, Millis},
     kit::{Child, El, el, field, icon, print, tabs, time},
-    look::HasLook,
+    look::{HasLook, arranged::Tab},
     model::{
         Agent, Chat, HasModel, Message, Provider, Row,
         started::{Standing, standing},
@@ -16,6 +16,7 @@ use crate::{
     work::{
         self,
         outcome::{self, Outcome},
+        plan::native_label,
         subagents,
     },
     workflows::{self, Listed},
@@ -57,6 +58,11 @@ enum What {
         message: SharedString,
         agent: SharedString,
     },
+    /// A workflow of Claude Code's own, by the reply that ran it.
+    Native {
+        message: SharedString,
+        run: SharedString,
+    },
 }
 
 impl What {
@@ -65,6 +71,7 @@ impl What {
             Self::Chat(id) => format!("crew/chat:{id}").into(),
             Self::Run(id) => format!("crew/run:{id}").into(),
             Self::Agent { message, agent } => format!("crew/agent:{message}:{agent}").into(),
+            Self::Native { message, run } => format!("crew/native:{message}:{run}").into(),
         }
     }
 
@@ -77,6 +84,9 @@ impl What {
             Self::Agent { message, agent } => {
                 let (message, agent) = (message.clone(), agent.clone());
                 panels::open(chat, Beside::Subagent { message, agent }, cx);
+            }
+            Self::Native { message, run } => {
+                panels::show(chat, Tab::Work, Some(native::at(message, run)), cx);
             }
         }
     }
@@ -286,6 +296,35 @@ fn sub_agents(chat: &Chat) -> Vec<Entry> {
     agents
 }
 
+/// The workflows Claude Code ran for the replies of the chat.
+fn native_runs(chat: &Chat) -> Vec<Entry> {
+    let of = |message: &Message| {
+        let began = format::parse(&message.created_at);
+        let runs = message.native_workflows.iter().flat_map(|flows| flows.runs.clone());
+        let (id, status) = (message.id.clone(), message.status);
+        let entries = runs.map(move |run| {
+            let label = native_label(run.status, status);
+            let on = matches!(label, "Pending" | "Running" | "Paused");
+            Entry {
+                what: What::Native {
+                    message: id.clone(),
+                    run: run.id.clone(),
+                },
+                kind: Kind::Flow,
+                name: native::name(&run),
+                on,
+                says: native::says(&run, status).into(),
+                at: if on { began } else { native::ended(began, &run).or(began) },
+                took: run.duration_ms.map(|took| took as Millis),
+                uses: None,
+                dynamic: false,
+            }
+        });
+        entries.collect::<Vec<_>>()
+    };
+    chat.messages.iter().flat_map(of).collect()
+}
+
 /// All that the chat ever started.
 pub fn started(id: &str, chat: Option<&Chat>, cx: &App) -> Vec<Entry> {
     let workspace = cx.model().workspace.read(cx);
@@ -293,6 +332,7 @@ pub fn started(id: &str, chat: Option<&Chat>, cx: &App) -> Vec<Entry> {
     let mut all = chats_and_runs(id, &rows, &workflows::all_runs(cx), cx);
     if let Some(chat) = chat {
         all.extend(sub_agents(chat));
+        all.extend(native_runs(chat));
     }
     all.sort_by(newest);
     all
@@ -311,7 +351,7 @@ fn row(chat: &SharedString, one: &Entry, now: Millis, cx: &mut App) -> El {
     let light = match &one.what {
         What::Chat(id) => sidebar::light_of(id, cx),
         What::Run(id) => sidebar::flow_light_of(id, cx),
-        What::Agent { .. } => Light {
+        What::Agent { .. } | What::Native { .. } => Light {
             state: Some(sidebar::LightState::Works),
             why: "Working".into(),
             mail: false,
@@ -336,10 +376,16 @@ fn row(chat: &SharedString, one: &Entry, now: Millis, cx: &mut App) -> El {
         .child(el("span").child(one.name.clone()))
         .child(el("small").child(one.says.clone()));
     let (what, chat) = (one.what.clone(), chat.clone());
+    let stands = match (one.on, ran.filter(|ran| *ran >= 1000)) {
+        (true, ran) => ran.map(|ran| time(secs(ran))),
+        (false, _) => one.at.map(|at| ago(at, now)),
+    };
+    let says = [Some(one.name.to_string()), Some(one.says.to_string()), stands];
+    let says: Vec<String> = says.into_iter().flatten().collect();
     let row = el("button.line.crew-line")
         .key(what.key())
         .class_if(one.on, "on")
-        .says(format!("{}, {}", one.name, one.says))
+        .says(says.join(", "))
         .child(mark)
         .child(name)
         .press(move |_, _, cx| what.open(&chat, cx));

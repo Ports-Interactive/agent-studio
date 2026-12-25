@@ -61,6 +61,8 @@ describe('screen requests', () => {
       { op: 'run', id, action: 'list_prs', script: 'whoami' },
       { op: 'run', id, action: 'list_prs', params: { 'not a name': 1 } },
       { op: 'approve', id, digest: 'yes' },
+      { op: 'rename', id, title: '  ' },
+      { op: 'rename', id },
       { op: 'save', id, key: '', value: 1 },
       { op: 'save', id, key: 'line\nbreak', value: 1 },
       { op: 'exec', id },
@@ -70,6 +72,11 @@ describe('screen requests', () => {
     expect(screenRequestSchema.safeParse({ op: 'save', id, key: 'big', value: 1n }).success).toBe(
       false,
     );
+  });
+
+  it('give a screen another name of any length', () => {
+    const request = { op: 'rename', id, title: 'x'.repeat(10_000) };
+    expect(screenRequestSchema.safeParse(request).success).toBe(true);
   });
 
   it('group screens by the ids of screens and groups, with names of any length', () => {

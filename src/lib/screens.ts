@@ -147,6 +147,13 @@ export const screenRequestSchema = z.discriminatedUnion('op', [
     })
     .strict(),
   z.object({ op: z.literal('revoke'), id: screenIdSchema }).strict(),
+  z
+    .object({
+      op: z.literal('rename'),
+      id: screenIdSchema,
+      title: z.string().refine((title) => !!title.trim()),
+    })
+    .strict(),
   z.object({ op: z.literal('delete'), id: screenIdSchema }).strict(),
   // The groups the Screens tab files screens in (src-tauri/core/src/screens/groups.rs).
   z

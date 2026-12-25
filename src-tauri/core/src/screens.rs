@@ -1133,6 +1133,12 @@ pub enum Request {
     Revoke {
         id: String,
     },
+    /// Gives a screen another name, and answers with it as lists show it. Its revision stays, so a page
+    /// open on it goes on.
+    Rename {
+        id: String,
+        title: String,
+    },
     Delete {
         id: String,
     },
@@ -1674,6 +1680,23 @@ impl Screens {
                     )
                     .await?;
                 Ok(json!({ "text": answer }))
+            }
+            Request::Rename { id, title } => {
+                checked_id(&id)?;
+                let title = line(Some(&Value::String(title)), "title", true)?;
+                let _change = self.changes.lock().await;
+                let (screen, known) = blocking(move || {
+                    let mut screen = read(&root, &id)?;
+                    screen.title = title;
+                    write(&root, &screen)?;
+                    Ok((screen, groups::read(&root).unwrap_or_default()))
+                })
+                .await?;
+                encode(&Summary::of(
+                    &screen,
+                    self.jobs.running_for(&screen.id),
+                    filed(&known, &screen),
+                ))
             }
             Request::Delete { id } => {
                 let _change = self.changes.lock().await;
@@ -2876,6 +2899,30 @@ mod tests {
         ask(json!({"op": "moveScreen", "id": id, "group": unreal}))
             .await
             .unwrap();
+        // Another name is no other revision, and one of nothing is none.
+        let renamed = ask(json!({"op": "rename", "id": id, "title": " Editor\nof Bluevox "}))
+            .await
+            .unwrap();
+        assert_eq!(renamed["title"], "Editor of Bluevox");
+        assert_eq!(
+            (&renamed["revision"], &renamed["group"]),
+            (&json!(1), &json!(unreal))
+        );
+        assert!(renamed.get("html").is_none());
+        assert_eq!(
+            ask(json!({"op": "read", "id": id})).await.unwrap()["title"],
+            "Editor of Bluevox"
+        );
+        ask(json!({"op": "rename", "id": id, "title": "  "}))
+            .await
+            .unwrap_err();
+        let gone = uuid::Uuid::new_v4().to_string();
+        assert_eq!(
+            ask(json!({"op": "rename", "id": gone, "title": "Gone"}))
+                .await
+                .unwrap_err(),
+            MISSING
+        );
         let again = save(json!({"id": id, "title": "Bluevox editor", "html": "<p>2</p>"})).await;
         assert_eq!(again.screen.revision, 2);
         assert_eq!(again.group, ["Unreal"]);

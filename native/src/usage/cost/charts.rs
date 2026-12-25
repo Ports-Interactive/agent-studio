@@ -208,16 +208,15 @@ pub fn columns<'a>(
     let said: Vec<String> = said.collect();
     let columns = chart.columns.iter().enumerate().map(|(at, column)| {
         let named = at % every == from_end;
-        // One without a name keeps the room of it, so that all stand on one line.
-        let name = if named {
-            column.mark.clone()
-        } else {
-            "\u{a0}".into()
-        };
         let own = el("div")
             .title(said[at].clone())
             .child(bars(chart, column, most, look))
-            .child(el("small").child(name));
+            // One without room for its name keeps that of its line, so that all stand on one.
+            .child(
+                el("small")
+                    .class_if(!named, "nameless")
+                    .child(column.mark.clone()),
+            );
         match along.at == Some(at) {
             true => marked(own, &said[at], at * 2 > count),
             false => own,

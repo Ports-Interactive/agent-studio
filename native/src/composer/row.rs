@@ -97,7 +97,7 @@ impl Composer {
                 if !worktrees::has_branches(cx) {
                     return None;
                 }
-                button.press(|press, window, cx| worktrees::branches(press, window, cx))
+                button.press(worktrees::branches)
             }
             _ => return None,
         })

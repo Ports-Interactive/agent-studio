@@ -588,7 +588,6 @@ impl Arranged {
                 true => usual.resource_meters.clone(),
                 false => "off".into(),
             },
-            ..usual
         }
     }
 

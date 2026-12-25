@@ -13,7 +13,7 @@ use gpui_kit::{
     App, Bounds, Context, InteractiveElement as _, KeyDownEvent, MouseButton, Pixels, Point,
     SharedString,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// An entry that is held, and the order as it stands meanwhile.
@@ -68,7 +68,7 @@ fn path(of: Ordered) -> &'static str {
 }
 
 fn set(of: Ordered, list: &[&str], cx: &mut App) {
-    look::set(path(of), Value::from(json!(list)), cx);
+    look::set(path(of), json!(list), cx);
 }
 
 impl Studio {

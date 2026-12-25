@@ -369,7 +369,7 @@ impl Render for Sure {
         dialog
             .children(text)
             .children(list)
-            .foot(cancel(self.no.clone(), close))
+            .foot(cancel(self.no.clone(), close).key("sure/no"))
             .foot(yes)
             .draw(window, cx)
     }

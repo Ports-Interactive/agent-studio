@@ -989,6 +989,8 @@ pub(crate) async fn execute(
                                 text: crate::providers::sessions::REWIND_REPLAYED.into(),
                             });
                         }
+                    } else if session.moved() {
+                        let _ = channel.send(RunEvent::Progress { id: "studio-moved".into(), revision: 1, text: "Going on in this chat's worktree, with its tool results and context. Live terminals and background processes stay behind.".into() });
                     } else if session.switched_account {
                         let _ = channel.send(RunEvent::Progress { id: "studio-account-switch".into(), revision: 1, text: "Continuing the latest native conversation history under the selected account. Saved tool results and compacted context are carried forward; live terminals and background processes are not restarted.".into() });
                     } else if request.messages.len() > 1 {

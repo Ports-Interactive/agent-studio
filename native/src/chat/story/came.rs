@@ -184,7 +184,7 @@ pub fn came(
                 parts.extend(places(lane, tool, &back, open));
             }
         }
-        Sort::Web => parts.extend(pages(lane, tool, open)),
+        Sort::Web => parts.extend(pages(tool, open)),
         Sort::Agents => parts.extend(crew(lane, tool, cx)),
         Sort::Read | Sort::Other => {}
     }
@@ -364,7 +364,7 @@ fn places(lane: &Rc<Lane>, tool: &Tool, back: &Returned, open: bool) -> Option<E
 }
 
 /// The pages a search on the web found.
-fn pages(lane: &Rc<Lane>, tool: &Tool, open: bool) -> Option<El> {
+fn pages(tool: &Tool, open: bool) -> Option<El> {
     if tool.sources.is_empty() {
         return None;
     }
@@ -376,7 +376,7 @@ fn pages(lane: &Rc<Lane>, tool: &Tool, open: bool) -> Option<El> {
         } else {
             page.title.clone()
         };
-        let (lane, url) = (lane.clone(), page.url.clone());
+        let url = page.url.clone();
         let press = move |_: &Press, _: &mut Window, cx: &mut App| {
             crate::work::open_link(&url, cx);
         };

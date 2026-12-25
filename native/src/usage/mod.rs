@@ -11,7 +11,6 @@ mod bars;
 mod claude_costs;
 mod controls;
 mod cost;
-mod credit_view;
 mod credits;
 #[cfg(test)]
 mod differential_tests;
@@ -38,7 +37,6 @@ mod stripes;
 #[cfg(test)]
 mod testing;
 pub mod time;
-mod width;
 mod words;
 
 /// Whether a cost report is worked out again and again now.

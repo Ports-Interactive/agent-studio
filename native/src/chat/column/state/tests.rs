@@ -102,10 +102,7 @@ impl Chat {
         self.made.push(id.clone());
         let piece = |row: &String| {
             let version = self.versions.get(row).copied().unwrap_or_default();
-            let piece = Piece::new(row.clone(), version, |_, _| div().into_any_element());
-            // One so named draws below itself.
-            let below = if row == "mark" { 30. } else { 0. };
-            piece.reaches(below)
+            Piece::new(row.clone(), version, |_, _| div().into_any_element())
         };
         let pieces = rows.iter().map(piece);
         let made = Made {
@@ -222,31 +219,6 @@ fn what_is_gone_to_comes_a_third_down_the_view() {
     assert_eq!(chat.at("r0"), 0.);
     goes(&mut chat, 39, 0.);
     assert_eq!(chat.at("r39"), 400.);
-}
-
-/// What a row draws below itself is there for as long as that is in view.
-#[test]
-fn a_row_that_reaches_below_itself_is_drawn_until_that_is_gone_too() {
-    let mut chat = Chat::new(0);
-    chat.says("m", &["mark", "a", "b", "c", "d", "e", "f"]);
-    chat.frame();
-    let reaches = |chat: &Chat| {
-        let (at, end) = chat.column.reaches_in()?;
-        Some((chat.column.piece(at).key.to_string(), end))
-    };
-    assert_eq!(chat.at("b"), 0.);
-    assert_eq!(reaches(&chat), None);
-    // Up to its beginning, which lies further up the more of what is above was measured.
-    for _ in 0..4 {
-        chat.scroll(-300.);
-    }
-    assert_eq!(chat.at("mark"), 0.);
-    assert_eq!(reaches(&chat), None);
-    chat.scroll(110.);
-    assert_eq!(chat.at("a"), -10.);
-    assert_eq!(reaches(&chat), Some(("mark".into(), -10.)));
-    chat.scroll(40.);
-    assert_eq!(reaches(&chat), None);
 }
 
 /// What reads all of a chat goes from row to row by their numbers, and has those of messages out of

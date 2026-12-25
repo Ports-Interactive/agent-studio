@@ -208,21 +208,6 @@ impl MessageList {
         chat.reading == Reading::Whole && chat.messages.is_empty()
     }
 
-    /// Where its messages lie from now on.
-    pub fn lie(&mut self, lies: Lies) {
-        self.lies = lies;
-    }
-
-    /// Where they lie, which whoever keeps the view as it was drawn goes by too.
-    pub fn lies(&self) -> Lies {
-        self.lies
-    }
-
-    /// There is more of it than fits.
-    pub fn scrolls(&self) -> bool {
-        self.handle.with(|column| column.scrolls())
-    }
-
     /// Its reader is at its end, or it follows that.
     pub fn is_at_its_end(&self) -> bool {
         self.handle.with(|column| column.is_at_its_end())

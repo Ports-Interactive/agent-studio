@@ -199,7 +199,6 @@ pub fn limits(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
             provider,
             name: name.clone(),
             disabled: shown.error.is_some() || !shown.ready,
-            in_panel: true,
             connection,
         };
         all.extend(inside(whose, shown.snapshot.as_ref(), window, cx));

@@ -202,10 +202,11 @@ fn a_reset_credit_goes_once_after_a_confirmation_however_often_it_is_tried(
     desk.is_told("limits that can be reset");
     desk.click("limits/reset");
     desk.is_told("whether to use one");
-    desk.click("cancel");
+    says("The limits of Work start again now. One credit stays.", &mut desk);
+    desk.click("sure/no");
     assert!(redeems(&desk.staged).is_empty(), "it asks first");
     desk.click("limits/reset");
-    desk.click("use");
+    desk.click("sure/yes");
     says("The connection was lost.", &mut desk);
     // Its outcome is not known: the next try is the same one, and uses no second credit.
     desk.staged.answers("manage_account", |_| {
@@ -214,7 +215,8 @@ fn a_reset_credit_goes_once_after_a_confirmation_however_often_it_is_tried(
     let read = desk.staged.asked("read_usage").len();
     says("Retry the reset", &mut desk);
     desk.click("limits/reset");
-    desk.click("use");
+    says("No second credit is used.", &mut desk);
+    desk.click("sure/yes");
     says("This reset was already applied.", &mut desk);
     let tries = redeems(&desk.staged);
     assert_eq!(tries.len(), 2);

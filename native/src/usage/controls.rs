@@ -4,24 +4,16 @@
 use super::{credits::Credits, state};
 use crate::{
     format::{self, Look},
-    kit::{self, Child, cancel, el, go},
-    look::HasLook,
+    kit::{self, Child, el},
     model::{
         HasModel, Provider,
         accounts::{UsageKey, UsageSnapshot},
         live_usage::LimitStatus,
     },
-    ui::{Button, Kind, TextStyles, spoken},
 };
-use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement,
-    Render, Role, SharedString, Styled, Task, Window, div, prelude::*, px,
-};
+use gpui_kit::{App, Context, ElementId, Entity, SharedString, Task, Window};
 use serde::Deserialize;
 use serde_json::json;
-
-/// The dialog that asks before a reset credit is used.
-const CONFIRM: &str = "reset-credit";
 
 /// What the service answers to a reset.
 #[derive(Deserialize)]
@@ -51,8 +43,6 @@ pub struct Whose {
     pub name: SharedString,
     /// It cannot be asked now.
     pub disabled: bool,
-    /// They stand in a card of the panel under the composer, whose text they take after.
-    pub in_panel: bool,
 }
 
 /// What the controls of an account hold while they are drawn.
@@ -176,10 +166,6 @@ impl Controls {
             let _ = controls.update(cx, |controls, cx| {
                 controls.busy = false;
                 controls.result = Some(controls.answered(answer, cx));
-                cx.model()
-                    .nav
-                    .clone()
-                    .update(cx, |nav, cx| nav.close(CONFIRM, cx));
                 cx.notify();
             });
         }));
@@ -211,53 +197,31 @@ impl Controls {
     }
 }
 
-/// The question before a reset credit is used.
-struct Confirm(Entity<Controls>);
-
-impl Render for Confirm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let controls = self.0.read(cx);
-        let (whose, busy) = (controls.whose.clone(), controls.busy);
-        let retries = state::has_attempt(&whose.connection, cx);
-        let close = |cx: &mut App| {
-            cx.model()
-                .nav
-                .clone()
-                .update(cx, |nav, cx| nav.close(CONFIRM, cx));
-        };
-        let act = match (busy, retries) {
-            (true, _) => "Checking reset…",
-            (_, true) => "Retry same reset",
-            _ => "Use it",
-        };
-        let own = self.0.clone();
-        let says = match retries {
-            true => "Retries the same request; no second credit is used.".to_owned(),
-            false => format!("The limits of {} start again now.", whose.name),
-        };
-        kit::dialog(CONFIRM, "Use one reset credit?")
-            .size("small")
-            .busy(busy)
-            .on_close(move |_, cx| close(cx))
-            .child(el("p").child(says))
-            .foot(
-                cancel("Cancel", move |_, cx| close(cx))
-                    .key("cancel")
-                    .disabled(busy),
-            )
-            .foot(
-                go(act)
-                    .key("use")
-                    .disabled(busy || whose.disabled)
-                    .press(move |_, _, cx| {
-                        own.update(cx, |controls, cx| controls.redeem(cx));
-                    }),
-            )
-            .draw(window, cx)
-    }
+/// Asks before a reset credit is used. One whose outcome is not known is asked for as the same again.
+fn asks(own: &Entity<Controls>, left: Option<f64>, window: &mut Window, cx: &mut App) {
+    let whose = own.read(cx).whose.clone();
+    let asks = match state::has_attempt(&whose.connection, cx) {
+        true => {
+            kit::sure("Try the same reset again?", "Try again").text("No second credit is used.")
+        }
+        false => {
+            let stay = match left.map(|left| left - 1.) {
+                Some(1.) => " One credit stays.".to_owned(),
+                Some(stay) if stay > 0. => format!(" {stay} credits stay."),
+                _ => String::new(),
+            };
+            kit::sure("Use one reset credit?", "Use it")
+                .text(format!("The limits of {} start again now.{stay}", whose.name))
+        }
+    };
+    let own = own.clone();
+    let redeems = move |_: &mut Window, cx: &mut App| {
+        own.update(cx, |controls, cx| controls.redeem(cx));
+    };
+    asks.ask(redeems, window, cx);
 }
 
-/// The same as the side panel has them: what the account says of itself, and a reset credit to use.
+/// As the side panel has them: what the account says of itself, and a reset credit to use.
 pub fn inside(
     whose: Whose,
     snapshot: Option<&UsageSnapshot>,
@@ -298,10 +262,7 @@ pub fn inside(
             .key("limits/reset")
             .disabled(!offers || whose.disabled || busy)
             .child(label)
-            .press(move |_, window, cx| {
-                let confirm = cx.new(|_| Confirm(own.clone()));
-                kit::open_dialog(CONFIRM, confirm, window, cx);
-            });
+            .press(move |_, window, cx| asks(&own, left, window, cx));
         let left = left.map(|left| el("small").child(format!("{left} left")));
         all.push(el("div.acts").child(button).children(left).into());
     }
@@ -315,99 +276,6 @@ pub fn inside(
         Child::from(own)
     }));
     all
-}
-
-/// The controls of the account `whose`, drawn as `id`; none where it has nothing to say.
-pub fn controls(
-    id: &ElementId,
-    whose: Whose,
-    snapshot: Option<&UsageSnapshot>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<AnyElement> {
-    let look = cx.look();
-    let live = snapshot.and_then(|snapshot| snapshot.live.clone());
-    let live = live.unwrap_or_default();
-    let panel = whose.in_panel;
-    let note = |text: String| {
-        spoken(SharedString::from(text.clone()), text.clone())
-            .text_size(look.text_xs)
-            .leading(look.leading_normal)
-            .text_color(look.text_muted)
-            .when(panel, |this| this.mt(px(6.)).mb(px(2.)))
-            .child(text)
-    };
-    if whose.provider == Provider::Claude {
-        let says = claude_says(live.limit_status.as_ref()?)?;
-        return Some(note(says).into_any_element());
-    }
-    if whose.provider != Provider::Codex {
-        return None;
-    }
-    let login = live.account_changed.clone();
-    let kept = window.use_keyed_state((id.clone(), "controls"), cx, |_, cx| {
-        Controls::new(whose.clone(), login.clone(), cx)
-    });
-    kept.update(cx, |controls, cx| controls.follow(whose.clone(), login, cx));
-    let retries = state::has_attempt(&whose.connection, cx);
-    let shown = kept.read(cx);
-    let plan = live.plan_type.filter(|plan| !plan.is_empty());
-    let plan = plan.map(|plan| note(format!("Plan: {plan}")));
-    let offers = can_reset(snapshot) || retries;
-    let label = if retries {
-        "Retry usage reset"
-    } else {
-        "Use a reset credit"
-    };
-    let (own, busy) = (kept.clone(), shown.busy);
-    let button = offers.then(|| {
-        Button::new((id.clone(), "reset"), label)
-            .kind(Kind::Text)
-            .disabled(whose.disabled || busy)
-            .on_click(move |_, _, cx| {
-                let confirm = cx.new(|_| Confirm(own.clone()));
-                let nav = cx.model().nav.clone();
-                nav.update(cx, |nav, cx| nav.open(CONFIRM, confirm, cx));
-            })
-    });
-    let result = shown.result.clone();
-    let result = result.map(|result| note(result.to_string()));
-    let notices = shown.notices.iter().map(|notice| {
-        let heading = div()
-            .weight(600.)
-            .text_color(look.text_secondary)
-            .when(panel, |this| {
-                this.text_size(look.text_xl)
-                    .letter_spacing(look.tracking_tighter, &look)
-            })
-            .child("Workspace notice");
-        div()
-            .mt(px(10.))
-            .when(panel, |this| this.mb(px(2.)))
-            .px(px(10.))
-            .py(px(8.))
-            .border_1()
-            .border_color(look.border)
-            .rounded(look.radius_md)
-            .bg(look.hover)
-            .text_size(look.text_xs)
-            .leading(look.leading_normal)
-            .text_color(look.text_muted)
-            .child(heading)
-            .child(div().mt(px(2.)).child(notice.clone()))
-    });
-    let notices: Vec<_> = notices.collect();
-    let section = div()
-        .id((id.clone(), "updates"))
-        .role(Role::Group)
-        .aria_label(format!("Account updates for {}", whose.name))
-        .min_w(px(0.))
-        .mt(px(12.))
-        .children(plan)
-        .children(button.map(|button| div().flex().child(button)))
-        .children(result)
-        .children(notices);
-    Some(section.into_any_element())
 }
 
 /// The same as lines of a page, each a name with what is said of it: a limit Claude refuses at, and of
@@ -462,6 +330,10 @@ pub fn lines(
         _ => "Use a reset credit",
     };
     let own = kept.clone();
+    let left = match snapshot.and_then(Credits::of) {
+        Some(Credits::Codex { reset_credits, .. }) => reset_credits,
+        _ => None,
+    };
     let button = offers.then(|| {
         kit::soft(label)
             .class("small")
@@ -470,19 +342,7 @@ pub fn lines(
                 whose.connection
             )))
             .disabled(off)
-            .press(move |_, window, cx| {
-                let own = own.clone();
-                let asks = match retries {
-                    true => kit::sure("Try the same reset again?", "Try again")
-                        .text("No second credit is used."),
-                    false => kit::sure("Use one reset credit?", "Use one credit")
-                        .text(format!("The limits of {} start again.", whose.name)),
-                };
-                let redeems = move |_: &mut Window, cx: &mut App| {
-                    own.update(cx, |controls, cx| controls.redeem(cx));
-                };
-                asks.ask(redeems, window, cx);
-            })
+            .press(move |_, window, cx| asks(&own, left, window, cx))
     });
     (lines, button)
 }

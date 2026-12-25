@@ -51,8 +51,6 @@ macro_rules! with_ctrl {
     };
 }
 
-pub(crate) use with_ctrl;
-
 /// How large the window opens and how small it may be, as 1.x's (src-tauri/tauri.conf.json).
 const SIZE: (f32, f32) = (1380., 900.);
 const SMALLEST: (f32, f32) = (840., 640.);

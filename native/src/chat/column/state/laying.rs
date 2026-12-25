@@ -86,17 +86,6 @@ impl Column {
         &self.shown
     }
 
-    /// The row right above those on screen, where it draws below itself into the view, with where it
-    /// ends.
-    pub fn reaches_in(&self) -> Option<Spot> {
-        let (first, y) = *self.shown.first()?;
-        let above = At {
-            row: first.row.checked_sub(1)?,
-            ..first
-        };
-        (y + f64::from(self.piece(above).reach) > 0.).then_some((above, y))
-    }
-
     fn ready(&self, message: usize) -> Result<&Group, Step> {
         let group = &self.groups[message];
         if group.stale {

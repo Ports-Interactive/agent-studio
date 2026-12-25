@@ -6,7 +6,6 @@ pub mod colors;
 pub mod facts;
 pub mod page;
 pub mod period;
-pub mod picked;
 #[cfg(test)]
 mod report_tests;
 pub mod rows;

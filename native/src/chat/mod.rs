@@ -53,7 +53,7 @@ use crate::{
     ui::made_of,
 };
 use gpui_kit::{
-    AnyElement, App, BorrowAppContext as _, Entity, Global, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    AnyElement, App, Entity, Global, IntoElement as _, ParentElement as _, SharedString, Styled as _,
     Window, div, px,
 };
 use recall::Recalls;
@@ -102,8 +102,6 @@ pub struct Piece {
     stands: Option<Rc<Stands>>,
     /// The room it asks for above and below (`margins`).
     margins: [f32; 2],
-    /// How far below itself it may draw (`reaches`).
-    reach: f32,
     says: Option<Says>,
     /// The message whose pointed reader sees more of it (`shows_more`).
     points: Option<SharedString>,
@@ -144,7 +142,6 @@ impl Piece {
             version,
             draw: Rc::new(draw),
             margins: [0.; 2],
-            reach: 0.,
             says: None,
             points: None,
         }
@@ -238,13 +235,6 @@ impl Piece {
         });
         (piece.margins, piece.version) = (margins, version);
         piece
-    }
-
-    /// It may draw as far as `below` under itself, beside what follows, and is drawn for as long as that
-    /// shows.
-    fn reaches(mut self, below: f32) -> Self {
-        self.reach = below;
-        self
     }
 }
 

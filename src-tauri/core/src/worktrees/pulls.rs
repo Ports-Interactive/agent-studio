@@ -3,7 +3,7 @@
 //! repositories it has on GitHub and which branch it is on, and everything after that names a
 //! repository or a pull request by its address, so `gh` runs nowhere in particular. Where Windows has
 //! none, the one of a WSL distribution that runs already answers, and none is started for it.
-use super::{command, git, text, Place};
+use super::{command, text, Place};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{process::Stdio, time::Duration};
@@ -851,7 +851,7 @@ mod tests {
         let path = folder.path().to_string_lossy().into_owned();
         let git = |args: &'static [&'static str]| {
             let path = path.clone();
-            async move { git(&Place::Here, &path, args, &[], None).await.unwrap() }
+            async move { super::super::git(&Place::Here, &path, args, &[], None).await.unwrap() }
         };
         git(&["init", "--quiet", "--initial-branch=wind"]).await;
         git(&["remote", "add", "origin", "git@github.com:tide/pool.git"]).await;

@@ -581,14 +581,6 @@ impl Element for ColumnElement {
             }
         }
         let mut shown = handle.with(|column| column.shown().to_vec());
-        if let Some((at, end)) = handle.with(|column| column.reaches_in()) {
-            let piece = handle.with(|column| column.piece(at).clone());
-            let focus = focus(&piece.key, cx);
-            let mut row = lay(at, &piece, focus, window, cx);
-            let height = row.element.layout_as_root(space, window, cx).height;
-            elements.insert(at, row);
-            shown.insert(0, (at, end - f64::from(height.as_f32())));
-        }
         let on_screen = |key: &SharedString| {
             handle.with(|column| shown.iter().any(|(at, _)| column.piece(*at).key == *key))
         };

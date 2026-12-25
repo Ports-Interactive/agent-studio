@@ -175,7 +175,7 @@ fn mismatch(of: &Of, cx: &App) -> Option<Leaf> {
     let draw = move |own: El, _: &mut Window, _: &mut App| {
         let own = own.child(icon("circle-alert", 14.)).child(words.clone());
         match &mismatch.reason {
-            Some(reason) => own.title(reason.clone()),
+            Some(reason) => own.title(*reason),
             None => own,
         }
     };

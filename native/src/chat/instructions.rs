@@ -22,11 +22,6 @@ const NAME: &str = "chat-instructions";
 /// A schema, as the field for one shows while it is empty.
 const EXAMPLE: &str = r#"{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}"#;
 
-/// Opens the instructions of what the window shows, a chat or a new one.
-pub fn open(_: &ClickEvent, window: &mut Window, cx: &mut App) {
-    show(window, cx);
-}
-
 /// Those of an open chat stand in its side panel, and a new one's in a dialog until it begins.
 pub fn show(window: &mut Window, cx: &mut App) {
     if let Some(chat) = cx.model().nav.read(cx).chat().cloned() {

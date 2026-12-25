@@ -705,6 +705,15 @@ pub async fn prune(app: crate::App, open: Vec<ChatLocation>) {
     }
 }
 
+/// The folder the worktree at `location` was made from: a chat that moved to it worked there before,
+/// and its session, its edits and what it asks for by path are known by that.
+pub fn made_from(data: &Path, location: &ChatLocation) -> Option<ChatLocation> {
+    let (_, record) = find(&data.join(FOLDER), &location.environment_id, &location.path)?;
+    let mut folder = location.clone();
+    folder.path = record.folder;
+    Some(folder)
+}
+
 /// What a reply learns when its chat works in a worktree, read from this computer's own record of
 /// it, never from the window.
 pub(super) fn note(data: &Path, location: &ChatLocation) -> Option<String> {

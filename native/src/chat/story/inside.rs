@@ -10,12 +10,11 @@ use crate::{
     format,
     kit::{El, Press, copy, el, ib, icon, many, sideways, soft},
     look::HasLook,
-    model::{ActivityStatus, Message, Tool},
+    model::{ActivityStatus, Message},
     text::{Said, highlight, selectable},
     ui::{Code, Lines as _, code_lines, scroll_box},
     viewers,
     work::{
-        changes::path_key,
         command::apart,
         lane::Lane,
         outcome::{self, Outcome},
@@ -363,12 +362,4 @@ pub fn said(lane: &Rc<Lane>, told: &Told, cx: &mut App) -> Vec<Said> {
         }
     }
     said
-}
-
-/// Whether two calls are of the same file.
-pub fn same_file(one: &Tool, other: &Tool) -> bool {
-    match (&one.path, &other.path) {
-        (Some(one), Some(other)) => path_key(one) == path_key(other),
-        _ => false,
-    }
 }

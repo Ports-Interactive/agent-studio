@@ -10,15 +10,13 @@ use super::{
 };
 use crate::{
     chat::{Of, Piece},
-    look::Tokens,
     model::{Agent, Message, Status, Tool},
 };
-use gpui_kit::{AnyElement, App, FocusHandle, Hsla, SharedString, Window};
+use gpui_kit::{AnyElement, App, FocusHandle, SharedString, Window};
 use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
     rc::Rc,
-    time::Instant,
 };
 
 pub struct Lane {

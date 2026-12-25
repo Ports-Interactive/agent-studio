@@ -225,6 +225,9 @@ fn start_params(request: &RunRequest, direct_waits: bool) -> Value {
             params.as_object_mut().unwrap().remove("dynamicTools");
             params["threadId"] = json!(session.transfer_id().unwrap_or(session.id()));
             params["excludeTurns"] = json!(true);
+            if let Some(cwd) = &session.moved_to {
+                params["cwd"] = json!(cwd);
+            }
             // A rewound chat or a new fork goes on from the turn of the reply it follows.
             if let Some(fork) = &session.native_fork {
                 params["threadId"] = json!(fork.thread);

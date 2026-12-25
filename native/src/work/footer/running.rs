@@ -3,10 +3,9 @@
 use crate::{
     chat::Of,
     format,
-    model::{HasModel, Status, Tool, background::RunKind},
+    model::{HasModel, Tool, background::RunKind},
     work::{
         kept,
-        lane::Lane,
         subagents::{Running, is_carried, running, taken_over},
         timeline::tool_at,
     },

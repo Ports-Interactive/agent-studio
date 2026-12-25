@@ -509,7 +509,6 @@ impl LimitsView {
                     connection,
                     name: row.name.clone(),
                     disabled: row.stands.reading.failed,
-                    in_panel: false,
                 };
                 controls::lines(whose, snapshot, window, cx)
             }

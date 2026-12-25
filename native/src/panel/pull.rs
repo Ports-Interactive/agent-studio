@@ -83,9 +83,11 @@ pub fn mini(of: &Of, pull: &Rc<Pull>, now: Millis) -> El {
 /// One in the list of what the chat made.
 pub fn row(of: &Of, pull: &Rc<Pull>, now: Millis) -> El {
     let (id, url) = (of.id.clone(), pull.url.clone());
-    let says = pull.says(now);
-    let first = says.chars().next().unwrap_or_default().to_lowercase().to_string();
-    let says = format!("#{}, {first}{}", pull.number, says.get(1..).unwrap_or_default());
+    let says = match pull.is_open() {
+        true => pull.says(now),
+        false => pull.state.name().to_owned(),
+    };
+    let says = format!("#{}, {}", pull.number, says.to_lowercase());
     el("button.line.pr-row")
         .key(SharedString::from(format!("pull/{}", pull.number)))
         .child(mark(pull, 15.))
@@ -213,6 +215,7 @@ fn files(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<Chi
                     kind: ChangeKind::of(&patch.kind),
                     hunks: patch.hunks.clone().unwrap_or_default(),
                     counts: Some((own.added, own.removed)),
+                    around: Vec::new(),
                     unavailable: patch.hunks.is_none().then_some("GitHub shows no lines of it."),
                 };
                 let shown = changes::Shown {
@@ -253,7 +256,7 @@ pub fn draw(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<
     let mut all: Vec<Child> = vec![title.into(), line.into()];
     if !pull.body.trim().is_empty() {
         let key = SharedString::from(format!("pull/{}/body", pull.url));
-        let body = markdown(key, pull.body.clone()).comment();
+        let body = markdown(key, pull.body.clone()).as_around();
         all.push(el("div").put(body).into());
     }
     let url = pull.url.clone();
@@ -336,7 +339,7 @@ pub fn draw(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<
         for (at, own) in pull.notes.iter().enumerate() {
             let when = format::parse(&own.at).map(|at| super::ago(at, now));
             let key = SharedString::from(format!("pull/{}/note/{at}", pull.url));
-            let text = markdown(key, own.text.clone()).comment();
+            let text = markdown(key, own.text.clone()).as_around();
             let by = el("b").child(own.by.clone());
             let by = match when {
                 Some(when) => by.title(when),

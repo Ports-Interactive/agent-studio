@@ -146,12 +146,13 @@ pub fn limits(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let color = account.map(|account| account_color(settings.account_color(&account.id), &look));
     let read = shown.snapshot.as_ref();
     let read = read.map(|snapshot| checked_label(snapshot.checked_at, shown.now));
+    let (old, read) = (shown.is_stale(), read.unwrap_or_default());
     let who = el("div.who-line")
         .children(color.map(|color| dot(color, Some(11.))))
-        .child(el("b").child(name.clone()))
+        .child(el("b").title(read.clone()).child(name.clone()))
         .child(el("small").child(provider.name()))
         .child(el("span.gap"))
-        .children(read.map(|read| el("small").child(read)));
+        .children(old.then(|| el("small").child(read)));
     let mut all: Vec<Child> = vec![who.into()];
     if let Some(error) = &shown.error {
         all.push(el("p.bad").role("alert").child(error.clone()).into());
@@ -173,6 +174,7 @@ pub fn limits(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
     }
     if matches!(provider, Provider::Claude | Provider::Codex)
         && let Some(credits) = reading(provider, shown.snapshot.as_ref())
+        && credits.is_reported()
     {
         let row = |name: String, value: String| {
             let value = el("dd").child(value);

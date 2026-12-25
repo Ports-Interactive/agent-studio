@@ -29,8 +29,8 @@ use crate::{
 };
 use gpui_kit::{
     App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render,
-    SharedString, Size, Styled, Subscription, Window, div, px, size,
+    IntoElement, KeyDownEvent, ParentElement, Pixels, Render, SharedString, Size,
+    StatefulInteractiveElement as _, Styled, Subscription, Window, div, px, size,
 };
 use std::rc::Rc;
 
@@ -448,7 +448,7 @@ struct Around {
     small: String,
     caption: Option<SharedString>,
     acts: Vec<Child>,
-    /// The classes of its stage beside its own.
+    /// The classes of its stage beside its own, none for a picture.
     stage: &'static [&'static str],
     body: Child,
     arrows: Vec<El>,
@@ -458,8 +458,7 @@ struct Around {
 type Keys = Box<dyn Fn(&KeyDownEvent, &mut App) -> bool>;
 
 impl Around {
-    /// It over the window, under `id`. A press beside what it shows closes it, one that only ends there
-    /// does not.
+    /// It over the window, under `id`.
     fn draw(self, id: &'static str, keys: Keys, window: &mut Window, cx: &mut App) -> El {
         let element = ElementId::from(id);
         let Standing { focus, .. } = ui::stands_with(&element, None, window, cx);
@@ -490,8 +489,18 @@ impl Around {
         for class in self.stage {
             stage = stage.class(class);
         }
-        // What fills the stage by itself takes its presses.
-        let beside = stage.on_mouse_down(MouseButton::Left, move |_, _, cx| shut(cx));
+        // A press that begins and ends beside what it shows closes it.
+        let scrim = div()
+            .id("viewer/scrim")
+            .absolute()
+            .inset_0()
+            .on_click(move |_, _, cx| shut(cx));
+        // A picture is moved over all of its stage, and keeps clear of the arrows by itself.
+        let stage = match self.stage.is_empty() {
+            true => stage.style("position:relative;padding:0"),
+            false => stage.style("position:relative"),
+        };
+        let stage = stage.put(scrim);
         el("div.viewer")
             .key(id)
             .role("dialog")
@@ -515,7 +524,7 @@ impl Around {
                 cx.stop_propagation();
             })
             .child(header)
-            .child(beside.child(self.body))
+            .child(stage.child(self.body))
             .children(self.arrows)
     }
 }
@@ -558,7 +567,7 @@ impl Render for PageLarge {
         let page = page_view(&self.chat, &self.at, PageWhere::Large, window, cx);
         let page = page.unwrap_or_else(|| el("p.none").child("It is gone."));
         // A press on the page is none beside it.
-        let page = page.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let page = page.occlude();
         let around = Around {
             name,
             small: String::new(),
@@ -596,7 +605,7 @@ impl Render for FileViewer {
                 let picture = picture.clone();
                 picture.update(cx, |picture, _| {
                     picture.keep_clear(Inset {
-                        top: 8.,
+                        top: 0.,
                         right: f64::from(side),
                         bottom: f64::from(UNDER),
                         left: f64::from(side),
@@ -609,19 +618,17 @@ impl Render for FileViewer {
                     .occlude()
                     .size_full()
                     .child(super::viewed::viewed(&picture, window, cx));
-                let own = el("div").style("width:100%;height:100%").put(shown);
-                (own.into(), &["v-picture"])
+                let own = el("div").style("position:relative;width:100%;height:100%").put(shown);
+                (own.into(), &[])
             }
             None => {
                 let file = self.file.clone();
                 let shown = div()
-                    .id("stage")
                     .size_full()
                     .flex()
                     .flex_col()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(file.large(Stands::Over, room, window, cx));
-                let own = el("div").style("width:100%;height:100%").put(shown);
+                let own = el("div").style("position:relative;width:100%;height:100%").put(shown);
                 (own.into(), &["v-doc"])
             }
         };

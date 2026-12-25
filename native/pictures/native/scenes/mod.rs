@@ -5,7 +5,6 @@ mod buttons;
 mod cards;
 mod choices;
 mod colors;
-mod context;
 mod fields;
 mod history;
 mod icons;
@@ -146,10 +145,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             usage::read_all(cx);
             Box::new(usage::lists)
         }
-        "usage-time" | "usage-time-end" | "usage-time-short" => {
-            usage::stage_time(cx);
-            Box::new(usage::time)
-        }
         "usage-time-card" => {
             usage::stage_time(cx);
             Box::new(usage::time_cards)
@@ -205,11 +200,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             questions::open_requests(cx);
             Box::new(questions::draw_requests)
         }
-        "artifact" | "visual-large" | "claude-page" | "subagent" => {
-            cx.set_global(Ready(panels::is_shown));
-            let state = panels::open(name, window, cx);
-            Box::new(move |window, cx| panels::draw(&state, window, cx))
-        }
         "screen" | "screen-states" => {
             if name == "screen" {
                 cx.set_global(Ready(screens::is_shown));
@@ -218,11 +208,10 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             Box::new(move |window, cx| screens::draw(&state, window, cx))
         }
         "pages" => {
-            let state = panels::open(name, window, cx);
-            Box::new(move |window, cx| panels::draw_cards(&state, window, cx))
+            panels::open(cx);
+            Box::new(panels::draw_cards)
         }
-        "images" | "files" | "compared" | "viewer" | "media" | "broken" | "reading" | "far"
-        | "photo" => {
+        "images" | "files" | "compared" | "media" | "broken" | "reading" | "far" | "photo" => {
             let state = viewers::State::new(name, cx);
             Box::new(move |window, cx| viewers::draw(&state, window, cx))
         }
@@ -269,10 +258,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
         "bars" => bars::draw(cx),
         "resource-meters" => resources::meters(cx),
         "resources" => resources::window(cx),
-        name if name.starts_with("context") => {
-            context::open(name, cx);
-            Box::new(context::draw)
-        }
         "rewind" | "undo-files" | "undone-files" | "undo-checking" | "undo-failed"
         | "import-chats" | "import-reading" | "import-empty" => {
             history::open(name, cx);

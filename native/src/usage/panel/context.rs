@@ -120,7 +120,7 @@ fn size(shown: &Shown, off: bool, window: &mut Window, cx: &mut App) -> Vec<Chil
             Size::Custom => {}
         }
     });
-    let choice = opt("Compact this chat at", None, vec![choice.off(off).draw().into()]);
+    let choice = opt("Compact this chat at", None, vec![choice.off(off).draw().key("compact-at").into()]);
     let mut all: Vec<Child> = vec![choice.into()];
     if let Some(state) = typing {
         let size = typed(&state.read(cx).value());
@@ -135,7 +135,7 @@ fn size(shown: &Shown, off: bool, window: &mut Window, cx: &mut App) -> Vec<Chil
                     cx.notify();
                 });
             });
-        let field = field(&state, "Tokens to compact at");
+        let field = field(&state, "Tokens to compact at").key("custom-size");
         all.push(el("div.acts").child(field.style("flex:1;width:auto")).child(apply).into());
     }
     all
@@ -219,14 +219,13 @@ pub fn context(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
         });
         all.push(el("dl.keyed").children(rows).into());
     }
-    if room.is_guided() {
-        let advice = room.tone().warns().then(|| room.advice.clone());
+    if room.is_guided() && room.tone().warns() {
         let soon = room.soon().map(|count| {
             let exchanges = if count == 1 { "exchange" } else { "exchanges" };
             let mark = if own.compacts_at.is_some() { "compaction" } else { "80%" };
             format!("About {count} more {exchanges} like the last to {mark}.")
         });
-        let says: Vec<String> = advice.into_iter().chain(soon).collect();
+        let says: Vec<String> = [room.advice.clone()].into_iter().chain(soon).collect();
         all.push(el("p.none").child(says.join(" ")).into());
     }
     let compacts = matches!(shown.settings.provider, Provider::Claude | Provider::Codex);

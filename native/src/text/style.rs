@@ -2,6 +2,7 @@
 //! gives it on this display. Colors are none of it, so that a layout stays through another theme.
 use super::{tree::LineKind, unit::Unit};
 use crate::look::{Tokens, fonts::Face};
+use agent_studio_markup::{Letters, Line};
 use gpui_kit::{Font, FontStyle, FontWeight, Pixels};
 use std::rc::Rc;
 
@@ -71,6 +72,24 @@ impl Sheet {
             tracking: look.tracking_tight,
             chat: look.chat.clone(),
             code: look.code.clone(),
+        })
+    }
+
+    /// The sheet of text that stands in an element of the page's and is set as its own words are.
+    pub fn within(look: &Tokens, letters: &Letters) -> Rc<Self> {
+        let own = Self::new(look, gpui_kit::px(letters.size));
+        Rc::new(Self {
+            weight: letters.weight,
+            // A heading keeps its share of what stands around it.
+            chat_scale: letters.size / 14.,
+            code_size: letters.size * 0.92,
+            leading: match letters.line {
+                Line::Times(times) => times,
+                Line::Px(pixels) => pixels / letters.size,
+                Line::Normal => look.leading_normal,
+            },
+            chat: look.interface.clone(),
+            ..(*own).clone()
         })
     }
 

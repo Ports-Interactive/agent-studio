@@ -1,19 +1,19 @@
-//! What Model context does for the chat the window shows, in a window that is never shown.
-mod aloud;
-
+//! The lists of what the chat's agent is given, as they stand in the side panel: what is read, told of,
+//! changed and asked for, in a window that is never shown.
 use super::badge;
 use crate::{
-    model::{HasModel, Letter, Model, Place, Sent, staged::Staged, user_message},
-    testing::{click, keys, place, settle, stage_over},
+    model::HasModel,
+    panel::tests::{Desk, FOLDER, chat, open_with, reply, workspace},
+    testing::{keys, reads, settle},
 };
-use gpui_kit::{TestAppContext, VisualTestContext, px, size};
+use gpui_kit::TestAppContext;
 use serde_json::{Value, json};
+use std::rc::Rc;
 
-const CHAT: &str = "10000000-0000-4000-8000-000000000001";
 const SIGN_IN: &str = "5f3605d1-7c60-4ce7-aeb5-1519a5a550ad";
 
 fn entry(name: &str, kind: &str, status: &str) -> Value {
-    json!({ "name": name, "path": format!("C:\\atlas\\{name}"), "kind": kind, "scope": "Project",
+    json!({ "name": name, "path": format!("{FOLDER}\\{name}"), "kind": kind, "scope": "Project",
         "status": status, "detail": "" })
 }
 
@@ -26,344 +26,247 @@ fn file(name: &str, bytes: u64) -> Value {
 
 fn inventory(entries: Vec<Value>) -> Value {
     json!({ "provider": "claude", "model": "opus", "checkedAt": 1_797_951_492_000_i64,
-        "execution": "Windows", "folder": "C:\\atlas", "profile": "C:\\profile", "entries": entries })
+        "execution": "Windows", "folder": FOLDER, "profile": "C:\\profile", "entries": entries })
 }
 
-/// The chat of an agent of `provider`, whose account finds `entries`.
-fn staged(provider: &str, entries: Vec<Value>, cx: &mut TestAppContext) -> Staged {
-    let workspace = json!({
-        "installation": { "id": "win", "computerId": "pc", "name": "PC", "platform": "windows" },
-        "fleet": {
-            "computers": [{ "id": "pc", "name": "PC" }],
-            "environments": [
-                { "id": "win", "computerId": "pc", "name": "Windows", "platform": "windows" },
-            ],
-            "accounts": [{ "id": "a", "name": "Work", "provider": provider, "purpose": "work" }],
-            "connections": [
-                { "id": "c1", "accountId": "a", "environmentId": "win", "profile": "existing" },
-            ],
-        },
-        "conversations": [{
-            "id": CHAT, "title": "Atlas", "createdAt": "2026-12-22T10:00:00.000Z",
-            "updatedAt": "2026-12-22T10:00:00.000Z",
-            "settings": { "provider": provider, "model": "opus", "reasoning": "",
-                "instructions": "", "connectionId": "c1" },
-            "location": { "computerId": "pc", "environmentId": "win", "path": "C:\\atlas" },
-            "messages": [
-                { "id": "m1", "role": "user", "status": "complete",
-                    "createdAt": "2026-12-22T10:00:00.000Z",
-                    "blocks": [{ "type": "markdown", "text": "Hello" }] },
-            ],
-        }],
-    });
-    let staged = cx.update(|cx| Model::stage(workspace, 0, cx));
-    let found = inventory(entries);
-    let measured = found.clone();
-    staged.answers("read_context", move |_| Ok(found.clone()));
-    staged.answers("read_instruction_files", move |_| Ok(measured.clone()));
-    let nav = cx.update(|cx| cx.model().nav.clone());
-    cx.run_until_parked();
-    nav.update(cx, |nav, cx| nav.go(Place::Chat(CHAT.into()), cx));
-    cx.run_until_parked();
-    staged
+/// The window with the list `list` of an agent of `provider` open, whose account finds `entries`.
+fn open<'a>(
+    provider: &str,
+    entries: Vec<Value>,
+    list: &str,
+    cx: &'a mut TestAppContext,
+) -> Desk<'a> {
+    open_as(provider, inventory(entries), list, |_| {}, cx)
 }
 
-/// Opens Model context in a window.
-fn open(cx: &mut TestAppContext) -> &mut VisualTestContext {
-    let cx = stage_over(cx);
-    again(cx);
-    cx
-}
-
-fn again(cx: &mut VisualTestContext) {
-    cx.update(|_, cx| super::open(cx));
-    settle(cx);
-}
-
-fn is_open(cx: &mut VisualTestContext) -> bool {
-    place("model-context", cx).is_some()
+fn open_as<'a>(
+    provider: &str,
+    mut found: Value,
+    list: &str,
+    answers: impl FnOnce(&crate::model::staged::Staged),
+    cx: &'a mut TestAppContext,
+) -> Desk<'a> {
+    found["provider"] = provider.into();
+    let mut own = chat("first", "First", json!([reply("one", json!({}))]));
+    own["settings"]["provider"] = provider.into();
+    let mut held = workspace(vec![own], json!({}));
+    for account in held["fleet"]["accounts"].as_array_mut().unwrap() {
+        account["provider"] = provider.into();
+    }
+    for name in ["own", "spare"] {
+        held["accounts"]["statuses"][name]["id"] = provider.into();
+    }
+    let given = move |staged: &crate::model::staged::Staged| {
+        let measured = found.clone();
+        staged.answers("read_context", move |_| Ok(found.clone()));
+        staged.answers("read_instruction_files", move |_| Ok(measured.clone()));
+        answers(staged);
+    };
+    let mut desk = open_with(held, "first", given, Rc::new(|_, _, _| Vec::new()), cx);
+    desk.click("Side panel/Details");
+    desk.click(&format!("reads/{list}"));
+    desk
 }
 
 /// The actions a manager of the profile was asked for, by their kinds.
-fn asked(staged: &Staged, name: &str) -> Vec<String> {
-    let asked = staged.asked(name);
+fn asked(desk: &Desk, name: &str) -> Vec<String> {
+    let asked = desk.staged.asked(name);
     let kinds = asked.iter().map(|asked| &asked["action"]["kind"]);
-    kinds
-        .map(|kind| kind.as_str().unwrap_or_default().to_owned())
-        .collect()
+    kinds.map(|kind| kind.as_str().unwrap_or_default().to_owned()).collect()
 }
 
-fn write(field: &str, text: &str, cx: &mut VisualTestContext) {
-    click(field, cx);
-    cx.simulate_input(text);
-    settle(cx);
+fn write(desk: &mut Desk, text: &str) {
+    desk.cx.simulate_input(text);
+    settle(desk.cx);
 }
 
+/// A large file is told of where it stands, until one says that it may be so large.
 #[gpui_kit::test]
 fn a_large_file_is_told_until_it_is_dismissed(cx: &mut TestAppContext) {
-    let staged = staged(
-        "claude",
-        vec![file("CLAUDE.md", 400_978), file("b.md", 900)],
-        cx,
-    );
-    let told = cx.update(|cx| badge(cx)).expect("it is large");
+    let files = vec![file("CLAUDE.md", 400_978), file("b.md", 900)];
+    let mut desk = open("claude", files, "Instructions", cx);
+    let told = desk.cx.update(|_, cx| badge(cx)).expect("it is large");
     assert!(!told.cut);
     assert_eq!(told.note, "Large instruction files");
-    let cx = open(cx);
-    assert!(place("context/warning", cx).is_some());
-    click("context/dismiss", cx);
-    assert!(place("context/warning", cx).is_none());
-    assert_eq!(cx.update(|_, cx| badge(cx)), None);
+    desk.is_seen("Large, about");
+    desk.is_told("a large file");
+    let large = format!("Instructions/{FOLDER}\\CLAUDE.md/CLAUDE.md");
+    desk.click(&large);
+    desk.is_told("what can be done with it");
+    keys("end enter", desk.cx);
+    assert!(!desk.sees().iter().any(|text| text.contains("Large")));
+    assert_eq!(desk.cx.update(|_, cx| badge(cx)), None);
     // It stays with this device.
-    let kept = staged.asked("change_device_settings");
-    assert!(
-        kept.iter()
-            .any(|kept| kept.to_string().contains("CLAUDE.md")),
-        "{kept:?}"
-    );
-    keys("escape", cx);
-    again(cx);
-    assert!(place("context/warning", cx).is_none());
+    let kept = desk.staged.asked("change_device_settings");
+    assert!(kept.iter().any(|kept| kept.to_string().contains("CLAUDE.md")), "{kept:?}");
 }
 
+/// What an agent cuts stays told: that is no question of taste.
 #[gpui_kit::test]
-fn what_an_agent_cuts_stays_told_after_dismiss(cx: &mut TestAppContext) {
-    let mut found = inventory(vec![file("CLAUDE.md", 400_978)]);
-    found["provider"] = "codex".into();
+fn what_an_agent_cuts_stays_told(cx: &mut TestAppContext) {
+    let mut found = inventory(vec![file("AGENTS.md", 50_000)]);
     found["instructionLimit"] = 32_768.into();
-    let mut own = file("AGENTS.md", 50_000);
-    own["scope"] = "User".into();
-    found["entries"].as_array_mut().unwrap().push(own);
-    let staged = staged("codex", Vec::new(), cx);
-    staged.answers("read_context", move |_| Ok(found.clone()));
-    let cx = open(cx);
-    let told = cx.update(|_, cx| badge(cx)).expect("one is cut");
+    let mut desk = open_as("codex", found, "Instructions", |_| {}, cx);
+    let told = desk.cx.update(|_, cx| badge(cx)).expect("one is cut");
     assert!(told.cut);
     assert_eq!(told.note, "Instruction files cut");
-    let both = place("context/warning", cx)
-        .expect("both are told")
-        .size
-        .height;
-    click("context/dismiss", cx);
-    let one = place("context/warning", cx)
-        .expect("the cut one is")
-        .size
-        .height;
-    assert!(one < both);
-    assert!(
-        place("context/dismiss", cx).is_none(),
-        "nothing is left to dismiss"
-    );
-    assert!(cx.update(|_, cx| badge(cx)).is_some_and(|badge| badge.cut));
+    desk.is_told("a file that is cut");
+    desk.click("panel/back");
+    desk.is_told("the lists with one cut");
 }
 
 #[gpui_kit::test]
 fn what_was_read_last_shows_while_it_is_read_again(cx: &mut TestAppContext) {
-    let staged = staged("claude", vec![file("CLAUDE.md", 900)], cx);
-    let cx = open(cx);
-    assert!(place("entry at 1", cx).is_some());
-    keys("escape", cx);
-    assert!(!is_open(cx));
-    staged.holds("read_context");
-    again(cx);
-    assert!(place("entry at 1", cx).is_some(), "it is known from before");
-    staged.release("read_context", Err("The folder is unavailable.".into()));
-    settle(cx);
-    assert!(
-        place("entry at 1", cx).is_some(),
-        "and stays when reading fails"
-    );
-    staged.answers("read_context", |_| {
-        Ok(inventory(vec![file("a.md", 1), file("b.md", 2)]))
-    });
-    click("context/again", cx);
-    assert!(place("entry at 2", cx).is_some());
-}
-
-#[gpui_kit::test]
-fn the_filter_goes_with_its_tab(cx: &mut TestAppContext) {
-    let skill = |name| entry(name, "skills", "reported");
-    let entries = vec![
-        file("CLAUDE.md", 900),
-        skill("deploy"),
-        skill("draw"),
-        skill("review"),
-    ];
-    staged("claude", entries, cx);
-    let cx = open(cx);
-    click("context/tab/Skills", cx);
-    assert!(place("entry at 3", cx).is_some());
-    write("context/filter", "DRAW", cx);
-    assert!(place("entry at 1", cx).is_some() && place("entry at 2", cx).is_none());
-    click("context/tab/Instructions", cx);
-    assert!(
-        place("entry at 1", cx).is_some(),
-        "each tab begins without one"
-    );
+    let mut desk = open("claude", vec![file("CLAUDE.md", 900)], "Instructions", cx);
+    desk.is_seen("CLAUDE.md");
+    // Opened again it is looked at again.
+    desk.staged.holds("read_context");
+    desk.click("panel/back");
+    desk.click("reads/Memories");
+    desk.click("panel/back");
+    desk.click("reads/Instructions");
+    desk.is_seen("CLAUDE.md");
+    desk.staged.release("read_context", Err("The folder is unavailable.".into()));
+    settle(desk.cx);
+    desk.is_seen("CLAUDE.md");
+    desk.is_seen("The folder is unavailable.");
+    desk.is_told("once it could not be read");
+    let more = inventory(vec![file("a.md", 1), file("b.md", 2)]);
+    desk.staged.answers("read_context", move |_| Ok(more.clone()));
+    desk.click("reads/again");
+    desk.is_seen("b.md");
 }
 
 #[gpui_kit::test]
 fn a_skill_of_codex_is_turned_off_in_its_profile(cx: &mut TestAppContext) {
-    let staged = staged("codex", vec![entry("deploy", "skills", "reported")], cx);
-    staged.answers("manage_plugins", |_| Ok(json!({ "message": "Saved" })));
-    let cx = open(cx);
-    click("context/tab/Skills", cx);
-    let read = staged.asked("read_context").len();
-    staged.answers("read_context", |_| {
-        Ok(inventory(vec![entry("deploy", "skills", "disabled")]))
-    });
-    click("turn/C:\\atlas\\deploy", cx);
-    let asked = staged.asked("manage_plugins");
-    let wants = json!({ "kind": "skill", "path": "C:\\atlas\\deploy", "enabled": false });
-    assert_eq!(asked.len(), 1);
-    assert_eq!(asked[0]["action"], wants);
-    assert_eq!(asked[0]["connectionId"], "c1");
-    assert_eq!(asked[0]["location"]["path"], "C:\\atlas");
-    assert_eq!(
-        staged.asked("read_context").len(),
-        read + 1,
-        "it is read again"
-    );
+    let skills = vec![entry("deploy", "skills", "reported")];
+    let answers = |staged: &crate::model::staged::Staged| {
+        staged.answers("manage_plugins", |_| Ok(json!({ "message": "Saved" })));
+    };
+    let mut desk = open_as("codex", inventory(skills), "Skills", answers, cx);
+    let read = desk.staged.asked("read_context").len();
+    let off = inventory(vec![entry("deploy", "skills", "disabled")]);
+    desk.staged.answers("read_context", move |_| Ok(off.clone()));
+    desk.click("on/deploy");
+    let turned = desk.staged.asked("manage_plugins");
+    let path = format!("{FOLDER}\\deploy");
+    let wants = json!({ "kind": "skill", "path": path, "enabled": false });
+    assert_eq!(turned.len(), 1);
+    assert_eq!(turned[0]["action"], wants);
+    assert_eq!(turned[0]["connectionId"], "own");
+    assert_eq!(turned[0]["location"]["path"], FOLDER);
+    assert_eq!(desk.staged.asked("read_context").len(), read + 1, "it is read again");
     // One that is off cannot be used, and is turned on again.
-    click("use/C:\\atlas\\deploy", cx);
-    assert!(is_open(cx));
-    click("turn/C:\\atlas\\deploy", cx);
-    assert_eq!(staged.asked("manage_plugins")[1]["action"]["enabled"], true);
+    let disabled = crate::testing::disabled(desk.cx);
+    assert!(disabled.iter().any(|line| line.ends_with("Use deploy")), "{disabled:#?}");
+    desk.click("on/deploy");
+    assert_eq!(desk.staged.asked("manage_plugins")[1]["action"]["enabled"], true);
 }
 
 /// A reply that says its skills changed has what is shown of them read again.
 #[gpui_kit::test]
 fn skills_a_reply_changed_are_read_again(cx: &mut TestAppContext) {
-    let staged = staged("codex", vec![entry("deploy", "skills", "reported")], cx);
-    let cx = open(cx);
-    click("context/tab/Skills", cx);
-    let sending = cx.update(|_, cx| {
-        let letter = Letter {
-            message: Some(Value::Object(user_message("Do it"))),
-            ..Letter::default()
-        };
-        let replies = cx.model().replies.clone();
-        replies.update(cx, |replies, cx| replies.send(&CHAT.into(), letter, cx))
-    });
-    settle(cx);
-    let Ok(Sent::Sent { run }) = futures::executor::block_on(sending) else {
-        panic!("it did not go");
+    let mut desk = open("codex", vec![entry("deploy", "skills", "reported")], "Skills", cx);
+    let run = desk.ask("first");
+    let read = desk.staged.asked("read_context").len();
+    let more = inventory(vec![
+        entry("deploy", "skills", "reported"),
+        entry("review", "skills", "reported"),
+    ]);
+    desk.staged.answers("read_context", move |_| Ok(more.clone()));
+    desk.says(&run, vec![json!({ "kind": "text", "text": "Done" })]);
+    assert_eq!(desk.staged.asked("read_context").len(), read);
+    desk.says(&run, vec![json!({ "kind": "skillschanged" })]);
+    assert_eq!(desk.staged.asked("read_context").len(), read + 1);
+    desk.is_seen("review");
+}
+
+/// A sign-in waits for its CLI, and is let go of with the list.
+#[gpui_kit::test]
+fn a_sign_in_waits_for_its_cli_and_goes_with_the_list(cx: &mut TestAppContext) {
+    let answers = |staged: &crate::model::staged::Staged| {
+        staged.answers("manage_mcp", |asked| {
+            Ok(match asked["action"]["kind"].as_str() {
+                Some("authenticate" | "poll") => json!({
+                    "status": "pending", "operationId": SIGN_IN, "callbackAllowed": true,
+                    "authorizationUrl": "https://example.com/oauth?state=synthetic",
+                    "servers": [], "message": "Waiting for CLI confirmation.",
+                }),
+                _ => json!({ "status": "complete", "servers": [], "message": "Done." }),
+            })
+        });
     };
-    let read = staged.asked("read_context").len();
-    staged.answers("read_context", |_| {
-        Ok(inventory(vec![
-            entry("deploy", "skills", "reported"),
-            entry("review", "skills", "reported"),
-        ]))
-    });
-    staged.says(&run, vec![json!({ "kind": "text", "text": "Done" })]);
-    settle(cx);
-    assert_eq!(staged.asked("read_context").len(), read);
-    staged.says(&run, vec![json!({ "kind": "skillschanged" })]);
-    settle(cx);
-    assert_eq!(staged.asked("read_context").len(), read + 1);
-    assert!(place("entry at 2", cx).is_some());
-}
-
-#[gpui_kit::test]
-fn using_a_skill_goes_back_to_the_message(cx: &mut TestAppContext) {
-    staged("claude", vec![entry("deploy", "skills", "reported")], cx);
-    let cx = open(cx);
-    click("context/tab/Skills", cx);
-    click("use/C:\\atlas\\deploy", cx);
-    assert!(!is_open(cx));
-}
-
-#[gpui_kit::test]
-fn a_sign_in_waits_for_its_cli_and_goes_with_the_dialog(cx: &mut TestAppContext) {
-    let staged = staged("claude", vec![entry("docs-mcp", "mcps", "needsAuth")], cx);
-    staged.answers("manage_mcp", |asked| {
-        Ok(match asked["action"]["kind"].as_str() {
-            Some("authenticate" | "poll") => json!({
-                "status": "pending", "operationId": SIGN_IN, "callbackAllowed": true,
-                "authorizationUrl": "https://example.com/oauth?state=synthetic", "servers": [],
-                "message": "Waiting for CLI confirmation.",
-            }),
-            _ => json!({ "status": "complete", "servers": [], "message": "Done." }),
-        })
-    });
-    let cx = open(cx);
-    click("context/tab/MCPs", cx);
-    assert!(
-        staged.asked("manage_mcp").is_empty(),
-        "looking signs nobody in"
-    );
-    click("server/docs-mcp/sign-in", cx);
-    assert!(place("servers/open", cx).is_some());
-    click("servers/add", cx);
-    assert!(
-        place("servers/editor", cx).is_none(),
-        "nothing else changes meanwhile"
-    );
+    let found = inventory(vec![entry("docs-mcp", "mcps", "needsAuth")]);
+    let mut desk = open_as("claude", found, "Servers", answers, cx);
+    assert!(desk.staged.asked("manage_mcp").is_empty(), "looking signs nobody in");
+    desk.click("server/docs-mcp/sign-in");
+    assert!(desk.is_shown("servers/open"));
+    desk.is_told("a sign-in that waits");
+    let held = crate::testing::disabled(desk.cx);
+    let adds = held.iter().any(|line| line.ends_with("Add a server"));
+    assert!(adds, "nothing else changes meanwhile: {held:#?}");
     for _ in 0..4 {
-        settle(cx);
+        settle(desk.cx);
     }
-    assert_eq!(asked(&staged, "manage_mcp")[..2], ["authenticate", "poll"]);
+    assert_eq!(asked(&desk, "manage_mcp")[..2], ["authenticate", "poll"]);
     // The page's address is pasted where nobody reads it, and finishes the sign-in.
-    click("servers/callback", cx);
-    write("servers/redirect", "http://127.0.0.1:1/?code=x", cx);
-    click("servers/finish", cx);
-    let finished = staged.asked("manage_mcp").pop().unwrap();
+    desk.click("servers/callback");
+    desk.is_told("where its address goes");
+    desk.click("servers/address");
+    write(&mut desk, "http://127.0.0.1:1/?code=x");
+    desk.click("servers/finish");
+    let finished = desk.asked("manage_mcp");
     assert_eq!(finished["action"]["kind"], "callback");
-    assert_eq!(
-        finished["action"]["callbackUrl"],
-        "http://127.0.0.1:1/?code=x"
-    );
-    assert!(place("servers/open", cx).is_none());
+    assert_eq!(finished["action"]["callbackUrl"], "http://127.0.0.1:1/?code=x");
+    assert!(!desk.is_shown("servers/open"));
     // One that nobody waits for any more is let go.
-    click("server/docs-mcp/sign-in", cx);
-    keys("escape", cx);
-    assert!(!is_open(cx));
-    let last = staged.asked("manage_mcp").pop().unwrap();
-    assert_eq!(
-        last["action"],
-        json!({ "kind": "cancel", "operationId": SIGN_IN })
-    );
+    desk.click("server/docs-mcp/sign-in");
+    desk.click("panel/back");
+    desk.click("reads/Skills");
+    let last = desk.asked("manage_mcp");
+    assert_eq!(last["action"], json!({ "kind": "cancel", "operationId": SIGN_IN }));
 }
 
 #[gpui_kit::test]
 fn servers_are_signed_out_of_once_confirmed_and_added(cx: &mut TestAppContext) {
-    let staged = staged("claude", vec![entry("docs-mcp", "mcps", "connected")], cx);
-    let done =
-        json!({ "status": "complete", "servers": [], "message": "CLI confirmed the change." });
-    staged.answers("manage_mcp", move |_| Ok(done.clone()));
-    let cx = open(cx);
-    click("context/tab/MCPs", cx);
-    click("server/docs-mcp/sign-out", cx);
-    assert!(staged.asked("manage_mcp").is_empty(), "it asks first");
-    let read = staged.asked("read_context").len();
-    click("server/docs-mcp/confirm", cx);
-    assert_eq!(asked(&staged, "manage_mcp"), ["logout"]);
-    assert!(place("servers/operation", cx).is_some());
-    assert_eq!(staged.asked("read_context").len(), read + 1);
-    click("servers/add", cx);
-    click("servers/save", cx);
-    assert_eq!(
-        asked(&staged, "manage_mcp"),
-        ["logout"],
-        "it has no name yet"
-    );
-    write("servers/name", "new-docs", cx);
-    write("servers/endpoint", "https://example.com/mcp", cx);
-    keys("enter", cx);
-    let added = staged.asked("manage_mcp").pop().unwrap();
+    let answers = |staged: &crate::model::staged::Staged| {
+        staged.answers("manage_mcp", |_| {
+            Ok(json!({ "status": "complete", "servers": [],
+                "message": "CLI confirmed the change." }))
+        });
+    };
+    let found = inventory(vec![entry("docs-mcp", "mcps", "connected")]);
+    let mut desk = open_as("claude", found, "Servers", answers, cx);
+    desk.click("server/docs-mcp/more");
+    desk.is_told("what can be done with a server");
+    keys("end enter", desk.cx);
+    assert!(desk.staged.asked("manage_mcp").is_empty(), "it asks first");
+    desk.is_told("whether to sign out");
+    let read = desk.staged.asked("read_context").len();
+    desk.click("sure/yes");
+    assert_eq!(asked(&desk, "manage_mcp"), ["logout"]);
+    desk.is_seen("CLI confirmed the change.");
+    assert_eq!(desk.staged.asked("read_context").len(), read + 1);
+    // Turned off, and on again.
+    desk.click("on/docs-mcp");
+    assert_eq!(desk.asked("manage_mcp")["action"]["enabled"], false);
+    desk.click("servers/add");
+    desk.is_told("what adds one");
+    let before = asked(&desk, "manage_mcp").len();
+    desk.click("servers/save");
+    assert_eq!(asked(&desk, "manage_mcp").len(), before, "it has no name yet");
+    desk.click("servers/name");
+    write(&mut desk, "new-docs");
+    desk.click("servers/endpoint");
+    write(&mut desk, "https://example.com/mcp");
+    keys("enter", desk.cx);
     let wants = json!({ "kind": "add", "name": "new-docs",
         "server": { "type": "http", "url": "https://example.com/mcp" } });
-    assert_eq!(added["action"], wants);
-    assert!(
-        place("servers/editor", cx).is_none(),
-        "the form goes once it is there"
-    );
+    assert_eq!(desk.asked("manage_mcp")["action"], wants);
+    assert!(!desk.is_shown("servers/save"), "the form goes once it is there");
 }
 
-#[gpui_kit::test]
-fn plugins_are_listed_changed_and_taken_out_once_confirmed(cx: &mut TestAppContext) {
-    let staged = staged("claude", Vec::new(), cx);
+fn with_plugins(staged: &crate::model::staged::Staged) {
     staged.answers("manage_plugins", |asked| {
         let action = &asked["action"];
         let on = action["kind"] != "toggle" || action["enabled"] == true;
@@ -373,65 +276,58 @@ fn plugins_are_listed_changed_and_taken_out_once_confirmed(cx: &mut TestAppConte
             "details": ["Skills (1)"], "message": "Saved for the next reply.",
         }))
     });
-    let cx = open(cx);
-    click("context/tab/Plugins", cx);
-    assert_eq!(asked(&staged, "manage_plugins"), ["list"]);
-    click("plugin/fixture@local/details", cx);
-    click("plugin/fixture@local/toggle", cx);
-    let kinds = ["list", "details", "toggle", "list"];
-    assert_eq!(
-        asked(&staged, "manage_plugins"),
-        kinds,
-        "a change lists them again"
-    );
-    assert_eq!(
-        staged.asked("manage_plugins")[2]["action"]["enabled"],
-        false
-    );
-    click("plugin/fixture@local/uninstall", cx);
-    assert_eq!(asked(&staged, "manage_plugins"), kinds, "it asks first");
-    click("plugin/fixture@local/confirm", cx);
-    assert_eq!(asked(&staged, "manage_plugins")[4..], ["uninstall", "list"]);
-    write("plugins/id", " new@local ", cx);
-    keys("enter", cx);
-    let installed = &staged.asked("manage_plugins")[6];
-    assert_eq!(
-        installed["action"],
-        json!({ "kind": "install", "id": "new@local" })
-    );
-    // The name went with it.
-    click("plugins/install", cx);
-    assert_eq!(asked(&staged, "manage_plugins").len(), 8);
 }
 
 #[gpui_kit::test]
-fn an_evaluation_costs_what_was_allowed_and_ends_with_the_dialog(cx: &mut TestAppContext) {
-    let staged = staged("claude", Vec::new(), cx);
-    let listed = json!({ "plugins": [{ "id": "p@local", "name": "P", "enabled": true }] });
-    staged.answers("manage_plugins", move |_| Ok(listed.clone()));
-    let cx = open(cx);
-    click("context/tab/Plugins", cx);
-    click("plugin/p@local/evaluate", cx);
-    click("plugins/evaluate", cx);
-    assert_eq!(
-        asked(&staged, "manage_plugins"),
-        ["list"],
-        "it is not trusted yet"
-    );
-    click("plugins/trusted/box", cx);
-    staged.holds("manage_plugins");
-    click("plugins/evaluate", cx);
-    let began = staged.asked("manage_plugins").pop().unwrap();
+fn plugins_are_listed_changed_and_taken_out_once_confirmed(cx: &mut TestAppContext) {
+    let mut desk = open_as("claude", inventory(Vec::new()), "Plugins", with_plugins, cx);
+    assert_eq!(asked(&desk, "manage_plugins"), ["list"]);
+    desk.is_told("the plugins");
+    desk.click("plugin/fixture@local/more");
+    desk.is_told("what can be done with a plugin");
+    keys("home enter", desk.cx);
+    desk.is_seen("Skills (1)");
+    desk.click("on/Fixture");
+    let kinds = ["list", "details", "toggle", "list"];
+    assert_eq!(asked(&desk, "manage_plugins"), kinds, "a change lists them again");
+    assert_eq!(desk.staged.asked("manage_plugins")[2]["action"]["enabled"], false);
+    desk.click("plugin/fixture@local/more");
+    keys("end enter", desk.cx);
+    assert_eq!(asked(&desk, "manage_plugins"), kinds, "it asks first");
+    desk.click("sure/yes");
+    assert_eq!(asked(&desk, "manage_plugins")[4..], ["uninstall", "list"]);
+    desk.click("plugins/install");
+    desk.is_told("what installs one");
+    desk.click("plugins/name");
+    write(&mut desk, " new@local ");
+    keys("enter", desk.cx);
+    let installed = desk.staged.asked("manage_plugins")[6].clone();
+    assert_eq!(installed["action"], json!({ "kind": "install", "id": "new@local" }));
+    assert!(!desk.is_shown("plugins/yes"), "the form goes once it is there");
+}
+
+/// An evaluation costs what was allowed, asked for apart, and ends with the list.
+#[gpui_kit::test]
+fn an_evaluation_costs_what_was_allowed_and_ends_with_the_list(cx: &mut TestAppContext) {
+    let mut desk = open_as("claude", inventory(Vec::new()), "Plugins", with_plugins, cx);
+    desk.click("plugin/fixture@local/more");
+    keys("e enter", desk.cx);
+    desk.is_told("what an evaluation may cost");
+    desk.click("plugins/evaluate");
+    assert_eq!(asked(&desk, "manage_plugins"), ["list"], "it is not trusted yet");
+    desk.click("plugins/trusted");
+    desk.staged.holds("manage_plugins");
+    desk.click("plugins/evaluate");
+    let began = desk.asked("manage_plugins");
     assert_eq!(began["action"]["kind"], "eval");
     assert_eq!(began["action"]["maxCostUsd"], 1.);
     assert_eq!(began["action"]["trusted"], true);
-    keys("escape", cx);
-    let ended = staged.asked("manage_plugins").pop().unwrap();
+    desk.is_told("an evaluation");
+    desk.click("panel/back");
+    desk.click("reads/Skills");
+    let ended = desk.asked("manage_plugins");
     assert_eq!(ended["action"]["kind"], "cancel");
-    assert_eq!(
-        ended["action"]["operationId"],
-        began["action"]["operationId"]
-    );
+    assert_eq!(ended["action"]["operationId"], began["action"]["operationId"]);
 }
 
 fn recorded(text: &str) -> Value {
@@ -439,69 +335,51 @@ fn recorded(text: &str) -> Value {
         "blocks": [{ "label": "System prompt", "text": text, "version": "2.1.339" }] })
 }
 
+/// The recorded prompt is read as one looks at it, by no session or path of the window's own.
 #[gpui_kit::test]
 fn a_recorded_prompt_is_read_on_demand_and_goes_when_that_fails(cx: &mut TestAppContext) {
-    let staged = staged("claude", Vec::new(), cx);
-    staged.answers("read_native_instructions", |_| {
-        Ok(recorded("Exact <b>text</b>\n"))
-    });
-    let cx = open(cx);
-    assert!(staged.asked("read_native_instructions").is_empty());
-    click("context/tab/Native prompt", cx);
-    let asked = staged.asked("read_native_instructions");
-    let wants = json!({ "conversationId": CHAT, "provider": "claude", "connectionId": "c1" });
-    assert_eq!(asked, [wants], "no session or path of the window's own");
-    click("prompt/0", cx);
-    assert!(place("prompt/0/text/0", cx).is_some());
-    click("prompt/copy/0", cx);
-    let copied = cx.read_from_clipboard().and_then(|copied| copied.text());
+    let answers = |staged: &crate::model::staged::Staged| {
+        staged.answers("read_native_instructions", |_| Ok(recorded("Exact <b>text</b>\n")));
+    };
+    let mut desk = open_as("claude", inventory(Vec::new()), "Skills", answers, cx);
+    assert!(desk.staged.asked("read_native_instructions").is_empty());
+    desk.click("panel/back");
+    desk.click("reads/Recorded prompt");
+    let wants = json!({ "conversationId": "first", "provider": "claude", "connectionId": "own" });
+    assert_eq!(desk.staged.asked("read_native_instructions"), [wants]);
+    desk.is_told("what was recorded");
+    desk.click("prompt/0");
+    desk.is_seen("Exact <b>text</b>");
+    desk.click("prompt/copy");
+    let copied = desk.cx.read_from_clipboard().and_then(|copied| copied.text());
     assert_eq!(copied.as_deref(), Some("Exact <b>text</b>\n"));
-    staged.answers("read_native_instructions", |_| Err("Gone".into()));
-    click("prompt/again", cx);
-    assert!(place("prompt/0", cx).is_none() && place("prompt/0/text/0", cx).is_none());
+    keys("escape", desk.cx);
+    desk.staged.answers("read_native_instructions", |_| Err("Gone".into()));
+    desk.click("panel/back");
+    desk.click("reads/Skills");
+    desk.click("panel/back");
+    desk.click("reads/Recorded prompt");
+    assert!(desk.is_shown("prompt/again") && !desk.is_shown("prompt/0"));
+    let told = reads(desk.cx);
+    assert!(told.iter().any(|line| line.ends_with("could not be read. Gone")), "{told:#?}");
 }
 
+/// Each chat's agent is given its own.
 #[gpui_kit::test]
-fn a_prompt_nobody_waits_for_is_let_go(cx: &mut TestAppContext) {
-    let staged = staged("claude", Vec::new(), cx);
-    staged.holds("read_native_instructions");
-    let cx = open(cx);
-    click("context/tab/Native prompt", cx);
-    keys("escape", cx);
-    again(cx);
-    click("context/tab/Native prompt", cx);
-    staged.release("read_native_instructions", Ok(recorded("Old")));
-    settle(cx);
-    assert!(
-        place("prompt/0", cx).is_none(),
-        "it was asked for the closed one"
-    );
-    staged.release("read_native_instructions", Ok(recorded("New")));
-    settle(cx);
-    assert!(place("prompt/0", cx).is_some());
-}
-
-#[gpui_kit::test]
-fn a_short_window_scrolls_it_whole_between_its_heading_and_its_end(cx: &mut TestAppContext) {
-    let entries = (0..20).map(|at| file(&format!("{at}.md"), 900));
-    staged("claude", entries.collect(), cx);
-    let cx = open(cx);
-    let list = place("context/filter", cx).expect("it stands above the list");
-    cx.simulate_resize(size(px(1000.), px(420.)));
-    settle(cx);
-    assert!(place("context/filter", cx).is_some_and(|now| now.top() < list.top()));
-    let end = place("context/done", cx).expect("it can be closed");
-    assert!(end.bottom() <= px(420.), "{end:?}");
-    assert!(place("model-context/close", cx).is_some_and(|close| close.top() >= px(0.)));
-}
-
-#[gpui_kit::test]
-fn it_closes_as_the_window_goes_elsewhere(cx: &mut TestAppContext) {
-    staged("claude", vec![file("CLAUDE.md", 900)], cx);
-    let cx = open(cx);
-    assert!(is_open(cx));
-    let nav = cx.update(|_, cx| cx.model().nav.clone());
-    nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
-    settle(cx);
-    assert!(!is_open(cx));
+fn what_is_read_follows_the_account(cx: &mut TestAppContext) {
+    let mut desk = open("claude", vec![file("CLAUDE.md", 900)], "Instructions", cx);
+    let read = desk.staged.asked("read_context").len();
+    desk.cx.update(|_, cx| {
+        let next = cx.model().next.clone();
+        next.update(cx, |next, cx| {
+            let settings = crate::model::ChatSettings {
+                connection_id: Some("spare".into()),
+                ..next.settings(cx)
+            };
+            next.change(settings, Some(crate::model::Picked::Agent), cx);
+        });
+    });
+    settle(desk.cx);
+    assert!(desk.staged.asked("read_context").len() > read);
+    assert_eq!(desk.asked("read_context")["connectionId"], "spare");
 }

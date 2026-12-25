@@ -1,0 +1,140 @@
+//! The pull requests of a chat: where they show, what opens of one, and what is done to it.
+use super::*;
+
+const URL: &str = "https://github.com/tide/pool/pull/214";
+
+fn pull(more: Value) -> Value {
+    let mut pull = json!({
+        "url": URL, "number": 214, "title": "Show the wind", "body": "Under the **tide**.",
+        "state": "open", "draft": false, "branch": "wind", "into": "main", "added": 142,
+        "removed": 18, "files": 1, "createdAt": "2026-12-22T14:00:00.000Z", "conflicts": false,
+        "checks": [{ "name": "Types", "standing": "passed", "began": "2026-12-22T14:00:00.000Z",
+            "ended": "2026-12-22T14:00:14.000Z" }],
+        "commits": [{ "id": "2e9f2bd0aa", "title": "Draw the wind" }],
+        "notes": [{ "by": "harborkeeper", "text": "Reads well.",
+            "at": "2026-12-22T14:05:00.000Z" }],
+    });
+    let more = more.as_object().cloned().unwrap_or_default();
+    pull.as_object_mut().unwrap().extend(more);
+    pull
+}
+
+fn with<'a>(listed: Value, cx: &'a mut TestAppContext) -> Desk<'a> {
+    let chats = vec![chat("first", "First", json!([reply("one", json!({}))]))];
+    let nothing: Rc<Main> = Rc::new(|_, _, _| Vec::new());
+    let answers = move |staged: &Staged| {
+        staged.answers("manage_pulls", move |asked| {
+            Ok(match asked["request"]["op"].as_str() {
+                Some("list") => listed.clone(),
+                Some("files") => json!([{ "path": "src/wind.ts", "kind": "added", "added": 1,
+                    "removed": 0, "hunks": [{ "oldStart": 0, "oldLines": 0, "newStart": 1,
+                        "newLines": 1, "lines": ["+export const wind = 1;"] }] }]),
+                _ => Value::Null,
+            })
+        });
+    };
+    open_with(workspace(chats, json!({})), "first", answers, nothing, cx)
+}
+
+fn asked(desk: &Desk, op: &str) -> Vec<Value> {
+    let asked = desk.staged.asked("manage_pulls").into_iter();
+    let asked = asked.map(|asked| asked["request"].clone());
+    asked.filter(|request| request["op"] == op).collect()
+}
+
+#[gpui_kit::test]
+fn one_shows_beside_the_work_and_among_the_results(cx: &mut TestAppContext) {
+    let mut desk = with(json!({ "branch": "wind", "pulls": [pull(json!({}))] }), cx);
+    desk.is_seen("Show the wind");
+    desk.is_seen("Ready to merge");
+    desk.is_told("the work with a pull request");
+    desk.click("Side panel/Results");
+    desk.is_told("the results with a pull request");
+    desk.click("pull/214");
+    assert_eq!(desk.at(), (Tab::Results, Some(At::of("pr", URL))));
+    let whole = ["#214", "1 of 1", "wind.ts", "2e9f2bd", "Draw the wind", "Reads well."];
+    for text in whole {
+        desk.is_seen(text);
+    }
+    assert_eq!(asked(&desk, "files"), [json!({ "op": "files", "url": URL })]);
+    desk.is_told("a pull request");
+    desk.click("pull/github");
+    assert_eq!(desk.cx.opened_url().as_deref(), Some(URL));
+}
+
+/// It is merged as one chooses, once every check passed.
+#[gpui_kit::test]
+fn one_is_merged_as_its_reader_chooses(cx: &mut TestAppContext) {
+    let mut desk = with(json!({ "branch": "wind", "pulls": [pull(json!({}))] }), cx);
+    desk.click("pull/214");
+    desk.click("pull/merge");
+    desk.is_told("the question how");
+    desk.click("How/Rebase");
+    desk.click("merge/yes");
+    let merges = asked(&desk, "merge");
+    assert_eq!(merges, [json!({ "op": "merge", "url": URL, "how": "rebase", "delete": true })]);
+}
+
+#[gpui_kit::test]
+fn one_whose_check_failed_is_mended_not_merged(cx: &mut TestAppContext) {
+    let checks = json!([{ "name": "Unit tests", "standing": "failed",
+        "began": "2026-12-22T14:00:00.000Z", "ended": "2026-12-22T14:01:00.000Z" }]);
+    let mut desk = with(json!({ "pulls": [pull(json!({ "checks": checks }))] }), cx);
+    desk.is_seen("A check failed");
+    desk.click("pull/214");
+    let off = crate::testing::disabled(desk.cx);
+    assert!(off.iter().any(|line| line.ends_with("Merge")), "{off:#?}");
+    desk.click("pull/mend");
+    desk.cx.update(|_, cx| {
+        let chat = cx.model().workspace.read(cx).held("first").unwrap();
+        let chat = chat.read(cx);
+        let asked = chat.messages.iter().rev().find(|message| !message.is_reply()).unwrap();
+        assert_eq!(asked.text(), "The check “Unit tests” of #214 failed. Mend it.");
+    });
+}
+
+/// A draft is made ready, one can be closed, and a refusal says why.
+#[gpui_kit::test]
+fn a_draft_is_made_ready_and_one_is_closed(cx: &mut TestAppContext) {
+    let mut desk = with(json!({ "pulls": [pull(json!({ "draft": true }))] }), cx);
+    desk.click("pull/214");
+    desk.is_seen("Draft");
+    desk.click("pull/ready");
+    assert_eq!(asked(&desk, "draft"), [json!({ "op": "draft", "url": URL, "draft": false })]);
+    desk.staged.answers("manage_pulls", |asked| match asked["request"]["op"].as_str() {
+        Some("list") => Ok(json!({ "pulls": [pull(json!({}))] })),
+        _ => Err("GitHub said no.".into()),
+    });
+    desk.click("pull/more");
+    keys("end enter", desk.cx);
+    desk.is_seen("GitHub said no.");
+}
+
+/// Without `gh` one short line says so, and nothing else changes.
+#[gpui_kit::test]
+fn without_gh_one_line_says_so(cx: &mut TestAppContext) {
+    let says = "gh is not signed in on this computer.";
+    let mut desk = with(json!({ "pulls": [], "trouble": says }), cx);
+    desk.is_seen("Nothing runs here.");
+    desk.click("Side panel/Results");
+    desk.is_seen(says);
+    desk.is_told("why there are none");
+}
+
+/// They are read again after a reply, and as a check runs.
+#[gpui_kit::test]
+fn they_are_read_again(cx: &mut TestAppContext) {
+    let runs = json!([{ "name": "Types", "standing": "runs",
+        "began": "2026-12-22T14:59:50.000Z" }]);
+    let mut desk = with(json!({ "pulls": [pull(json!({ "checks": runs }))] }), cx);
+    let before = asked(&desk, "list").len();
+    assert!(before >= 1);
+    desk.cx.executor().advance_clock(std::time::Duration::from_secs(13));
+    settle(desk.cx);
+    let after = asked(&desk, "list").len();
+    assert!(after > before);
+    let run = desk.ask("first");
+    let asks = asked(&desk, "list").len();
+    desk.ends(&run, "complete");
+    assert!(asked(&desk, "list").len() > asks);
+}

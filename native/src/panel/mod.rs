@@ -17,7 +17,7 @@ mod pull;
 pub mod pulls;
 mod results;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod time;
 mod work;
 
@@ -65,6 +65,7 @@ pub struct Side {
     details: details::Shows,
     map: map::Shows,
     files: file::Shows,
+    results: results::Shows,
 }
 
 /// The side panel as the window draws it.
@@ -124,6 +125,7 @@ impl Side {
             details: details::Shows::default(),
             map: map::Shows::default(),
             files: file::Shows::default(),
+            results: results::Shows::default(),
         });
         let view = cx.new(|_| View(own.clone()));
         cx.set_global(Shared(own.clone(), view));
@@ -436,7 +438,8 @@ impl Render for View {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::ui::draws("panel");
         crate::ui::counts_on_the_model(cx);
-        let empty = || el("aside.panel").key("panel").attr("data-part", "panel");
+        let whole = "width:100%;height:100%";
+        let empty = || el("aside.panel").key("panel").attr("data-part", "panel").style(whole);
         let Some((id, over)) = stands(window, cx) else {
             return empty();
         };

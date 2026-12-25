@@ -31,6 +31,11 @@ pub struct Diff {
 pub fn language_of(path: &str) -> Option<&'static str> {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_lowercase();
     let end = name.rsplit('.').next().unwrap_or_default();
+    // What is a page with more in it is read as a page.
+    let end = match end {
+        "svelte" | "vue" | "astro" => "html",
+        end => end,
+    };
     highlight::language(end).or_else(|| highlight::language(&name))
 }
 
@@ -83,7 +88,9 @@ impl Diff {
                 let rest = line.get(sign.len_utf8()..).unwrap_or_default().to_owned();
                 (sign, rest)
             };
-            let lines: Vec<(char, String)> = hunk.lines.iter().map(split).collect();
+            // That a file ends without a line break is no line of it.
+            let lines = hunk.lines.iter().map(split).filter(|(sign, _)| *sign != '\\');
+            let lines: Vec<(char, String)> = lines.collect();
             // What went and what came are each read with what stays around them.
             let read = |leaves: char| {
                 let own = lines.iter().filter(|(sign, _)| *sign != leaves);

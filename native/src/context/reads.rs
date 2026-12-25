@@ -11,8 +11,8 @@ use super::{
 use crate::{
     client::Host,
     composer,
-    format::{self, Look},
-    kit::{self, Child, El, el, field, ib, icon, item, menu},
+    format,
+    kit::{self, Child, El, el, field, icon, item, menu},
     model::{
         HasModel, Provider,
         sources::{Changed, Inventory, Kind, Selection, Source, Standing},
@@ -189,6 +189,11 @@ impl Reads {
             }
             List::Of(_) => Page::List,
         };
+        // What was read before shows until its files were looked at again.
+        if self.inventory.is_some() && !self.loading {
+            let reads = cx.entity();
+            cx.defer(move |cx| reads.update(cx, |reads, cx| reads.read(cx)));
+        }
     }
 
     /// Turns a skill of Codex's on or off in the selected profile.
@@ -429,16 +434,13 @@ impl Reads {
             let more = inventory.truncated.then(|| "There may be more than these.".into());
             let notes = more.into_iter().chain(inventory.notes.iter().cloned());
             all.extend(notes.map(|note: SharedString| Child::from(quiet(note))));
-            let checked = format::time(inventory.checked_at, Look::Time);
-            let says = match self.loading {
-                true => "Reading…".to_owned(),
-                false => format!("Read {checked}"),
-            };
-            let again = ib("refresh-cw", "Read again")
+        }
+        if self.error.is_some() {
+            let again = el("button.soft")
                 .key("reads/again")
-                .disabled(self.loading)
+                .child("Read again")
                 .press(cx.pressed(|reads: &mut Self, cx| reads.read(cx)));
-            all.push(el("div.acts").child(el("small").child(says)).child(again).into());
+            all.push(el("div.acts").child(again).into());
         }
         all
     }

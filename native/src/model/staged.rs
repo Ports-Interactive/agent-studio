@@ -474,6 +474,14 @@ impl Stage {
     }
 }
 
+/// Whether what is asked says all that `wanted` does.
+fn holds(asked: &Value, wanted: &Value) -> bool {
+    match wanted.as_object() {
+        Some(wanted) => wanted.iter().all(|(name, own)| holds(&asked[name], own)),
+        None => asked == wanted,
+    }
+}
+
 impl Model {
     /// A model over an app that is played, holding `workspace` as an export does: its settings beside
     /// `conversations`, the app's `installation`, what `Accounts::stage` reads of `accounts`, the
@@ -483,10 +491,18 @@ impl Model {
         let staged = Staged::new(workspace.clone());
         staged.lock().now = Some(now);
         // What the app answers to other calls, by their names, as both sides of a picture have it:
-        // some fail, saying why, and some are not answered.
+        // some fail, saying why, some are not answered, and some answer by what they are asked.
         for (name, answer) in workspace["answers"].as_object().into_iter().flatten() {
             if answer["$waits"] == true {
                 staged.holds(name);
+                continue;
+            }
+            if let Some(answers) = answer["$by"].as_array().cloned() {
+                staged.answers(name, move |asked| {
+                    let own = answers.iter().find(|own| holds(asked, &own[0]));
+                    let own = own.ok_or("The scene does not answer this.")?;
+                    Ok(own[1].clone())
+                });
                 continue;
             }
             let answer = match answer["$fails"].as_str() {

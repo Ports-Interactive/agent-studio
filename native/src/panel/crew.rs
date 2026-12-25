@@ -230,11 +230,20 @@ fn agents_of(message: &Message) -> impl Iterator<Item = (Provider, &Agent)> {
     })
 }
 
-/// What a sub-agent at work does now, by its latest call.
-fn does_now(message: &Message, agent: &str) -> Option<SharedString> {
-    let own = |tool: &&crate::model::Tool| tool.parent_id.as_deref() == Some(agent);
-    let last = message.tools().rev().find(own)?;
-    Some(work::doing(last)).filter(|does| !does.is_empty())
+/// What a sub-agent at work does now, by its latest call, or by what it said last.
+fn does_now(message: &Message, agent: &Agent) -> Option<SharedString> {
+    let own = |tool: &&crate::model::Tool| tool.parent_id.as_ref() == Some(&agent.id);
+    let does = message.tools().rev().find(own).map(work::doing);
+    does.filter(|does| !does.is_empty()).or_else(|| {
+        let mut said = agent.messages.iter().flatten().rev();
+        said.find_map(|own| first_line(&own.text))
+    })
+}
+
+/// The first line of what was said, without its marks.
+fn first_line(text: &str) -> Option<SharedString> {
+    let line = text.lines().find(|line| !line.trim().is_empty())?;
+    Some(plain(line.trim().trim_start_matches(['#', '-', ' '])))
 }
 
 fn sub_agents(chat: &Chat) -> Vec<Entry> {
@@ -249,13 +258,9 @@ fn sub_agents(chat: &Chat) -> Vec<Entry> {
             let from = began.map(|began| began + agent.start_ms.unwrap_or(0) as Millis);
             let took = agent.elapsed_ms.map(|took| took as Millis);
             let model = subagents::runs(agent).model;
-            let result = || {
-                let result = subagents::result(agent)?;
-                let line = result.lines().find(|line| !line.trim().is_empty())?;
-                Some(plain(line.trim().trim_start_matches(['#', '-', ' '])))
-            };
+            let result = || first_line(&subagents::result(agent)?);
             let says = match came {
-                _ if on => does_now(message, &agent.id).unwrap_or("Working".into()),
+                _ if on => does_now(message, agent).unwrap_or("Working".into()),
                 Outcome::Complete => result().unwrap_or("Finished".into()),
                 came => came.label().into(),
             };
@@ -415,7 +420,7 @@ pub fn list(
             })
             .class("small")
         });
-        let find = field(&finds, "Find what it started");
+        let find = field(&finds, "Find what it started").key("crew/find");
         shown.push(el("div.crew-find").children(several).child(find).into());
     }
     let few = if whole { listed.len() } else { listed.len().min(FIRST) };

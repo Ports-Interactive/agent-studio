@@ -1,17 +1,13 @@
-//! What opens beside a chat, docked and over the window, and the cards that open it, over a chat that
-//! holds what each scene shows.
+//! The cards of what opens beside a chat, over a chat that holds what they lead to.
 use super::{NOW, at};
 use agent_studio_native::{
     chat::{Of, Piece, collapsed},
-    look::HasLook,
     model::{HasModel, Model, Place},
-    panels::{self, Beside, Panels},
-    ui::{Button, measured},
-    web::Phase,
+    panels,
+    ui::measured,
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Entity, IntoElement, ParentElement, SharedString, Styled,
-    Window, div, px,
+    AnyElement, App, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -45,10 +41,7 @@ fn stage(replies: Vec<Value>, cx: &mut App) {
         "accountColors": [{ "accountId": ACCOUNT, "color": "violet" }],
         "conversations": chats,
     });
-    let staged = Model::stage(workspace, NOW, cx);
-    staged.answers("save_artifact", |_| {
-        Ok(json!("C:/Downloads/Release notes.html"))
-    });
+    Model::stage(workspace, NOW, cx);
     let nav = cx.model().nav.clone();
     nav.update(cx, |nav, cx| nav.go(Place::Chat(shown.into()), cx));
     panels::begin(cx);
@@ -64,148 +57,30 @@ fn reply(id: &str, more: Value) -> Value {
     reply
 }
 
-pub struct State {
-    panels: Entity<Panels>,
-    /// The sub-agents the chat's card can switch between, and the chat each is of.
-    agents: &'static [(&'static str, &'static str)],
-}
-
-/// Opens what the scene `name` shows.
-pub fn open(name: &str, window: &mut Window, cx: &mut App) -> State {
-    let mut agents: &'static [(&str, &str)] = &[];
-    match name {
-        "artifact" => {
-            let source = include_str!("../../samples/artifact.html");
-            let page = json!({ "id": "notes", "revision": 1, "title": "Release notes",
-                "language": "html", "source": source });
-            stage(vec![reply("reply", json!({ "artifacts": [page] }))], cx);
-            let (message, id) = ("reply".into(), "notes".into());
-            panels::open(&"reply".into(), Beside::Artifact { message, id }, cx);
-        }
-        "visual-large" => {
-            let source = include_str!("../../samples/visual.html");
-            let visual = json!({ "id": "visual", "revision": 1, "title": "Replies",
-                "source": source });
-            stage(
-                vec![reply("reply", json!({ "visualizations": [visual] }))],
-                cx,
-            );
-            let (message, id) = ("reply".into(), "visual".into());
-            panels::open_large(&"reply".into(), Beside::Visual { message, id }, cx);
-        }
-        "claude-page" => {
-            let page = json!({ "id": PAGE, "revision": 1, "title": "Quarterly report, checked",
-                "url": format!("https://claude.ai/code/artifact/{PAGE}") });
-            stage(
-                vec![reply(
-                    "reply",
-                    json!({ "publishedArtifacts": [page.clone()] }),
-                )],
-                cx,
-            );
-            let page = serde_json::from_value(page).unwrap();
-            let message = "reply".into();
-            panels::open(&"reply".into(), Beside::Page { message, page }, cx);
-        }
-        "subagent" => {
-            let calls: Value =
-                serde_json::from_str(include_str!("../../workspaces/subagents.json")).unwrap();
-            let holds = |id: &str, status: &str| {
-                let block = json!({ "type": "activity", "text": "Sub-agents", "tool": calls[id] });
-                reply(id, json!({ "status": status, "blocks": [block] }))
-            };
-            stage(
-                vec![holds("done", "complete"), holds("running", "running")],
-                cx,
-            );
-            agents = &[
-                ("done", "done"),
-                ("failed", "done"),
-                ("running", "running"),
-                ("aside", "running"),
-            ];
-            let narrow = window.viewport_size().width < px(1100.);
-            open_agent(if narrow { "failed" } else { "done" }, "done", cx);
-        }
-        _ => {
-            let page = |id: &str| {
-                json!([{ "id": id, "revision": 1, "title": "Quarterly report",
-                "url": format!("https://claude.ai/code/artifact/{PAGE}") }])
-            };
-            let text =
-                "```html Named\n<p>It is a card already</p>\n```\n\n```svg\n<svg></svg>\n```";
-            let made = |artifacts: Value| {
-                json!({
-                    "blocks": [{ "type": "markdown", "text": text }],
-                    "artifacts": artifacts,
-                    "publishedArtifacts": page("report"),
-                    "screens": [{ "id": "builds", "revision": 1, "title": "Build status",
-                        "environmentId": "here" }],
-                })
-            };
-            let shown = json!([{ "id": "dashboard", "revision": 1, "language": "html",
-                "title": "Dashboard of the week", "source": "<h1>KPIs</h1>" }]);
-            stage(
-                vec![
-                    reply("reply", made(shown)),
-                    reply("narrow", made(json!([]))),
-                ],
-                cx,
-            );
-        }
-    }
-    State {
-        panels: cx.new(|cx| Panels::new(window, cx)),
-        agents,
-    }
-}
-
-fn open_agent(agent: &'static str, chat: &'static str, cx: &mut App) {
-    let nav = cx.model().nav.clone();
-    nav.update(cx, |nav, cx| nav.go(Place::Chat(chat.into()), cx));
-    let (message, agent) = (chat.into(), agent.into());
-    panels::open(&chat.into(), Beside::Subagent { message, agent }, cx);
-}
-
-/// Whether the page beside the chat shows what it holds.
-pub fn is_shown(cx: &App) -> bool {
-    panels::page_beside(cx).is_some_and(|page| *page.read(cx).phase() == Phase::Shown)
-}
-
-pub fn draw(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
-    let look = cx.look();
-    let agents = state.agents.iter().map(|(agent, chat)| {
-        Button::new(*agent, *agent).on_click(move |_, _, cx| open_agent(agent, chat, cx))
-    });
-    let card = div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(px(8.))
-        .p(px(24.))
-        .border_1()
-        .border_color(look.border)
-        .rounded(look.radius_xl)
-        .bg(look.bg)
-        .shadow(look.shadow_md.clone())
-        .children(agents);
-    div()
-        .size_full()
-        .flex()
-        .px(px(12.))
-        .pb(px(12.))
-        .child(panels::beside(
-            &state.panels,
-            measured("chat", card),
-            window,
-            cx,
-        ))
-        .into_any_element()
+/// Stages the replies the cards are of.
+pub fn open(cx: &mut App) {
+    let page = |id: &str| {
+        json!([{ "id": id, "revision": 1, "title": "Quarterly report",
+            "url": format!("https://claude.ai/code/artifact/{PAGE}") }])
+    };
+    let text = "```html Named\n<p>It is a card already</p>\n```\n\n```svg\n<svg></svg>\n```";
+    let made = |artifacts: Value| {
+        json!({
+            "blocks": [{ "type": "markdown", "text": text }],
+            "artifacts": artifacts,
+            "publishedArtifacts": page("report"),
+            "screens": [{ "id": "builds", "revision": 1, "title": "Build status",
+                "environmentId": "here" }],
+        })
+    };
+    let shown = json!([{ "id": "dashboard", "revision": 1, "language": "html",
+        "title": "Dashboard of the week", "source": "<h1>KPIs</h1>" }]);
+    let replies = vec![reply("reply", made(shown)), reply("narrow", made(json!([])))];
+    stage(replies, cx);
 }
 
 /// The cards of a reply, in a wide column and in a narrow one, and one that is still being written.
-pub fn draw_cards(_: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn draw_cards(window: &mut Window, cx: &mut App) -> AnyElement {
     let mut column = |chat: &'static str, cx: &mut App| -> Vec<AnyElement> {
         let workspace = cx.model().workspace.clone();
         let held = workspace.update(cx, |workspace, cx| workspace.hold(chat, cx));

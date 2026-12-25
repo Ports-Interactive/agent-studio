@@ -4,7 +4,7 @@
 use super::parts::{Pressed as _, named, quiet, trouble};
 use crate::{
     format::{self, Look, Millis},
-    kit::{self, Child, cancel, dialog, el, go, ib, icon, shut_dialog},
+    kit::{self, Child, cancel, dialog, el, go, icon, shut_dialog},
     model::{HasModel, sources::Selection},
     ui::{Rows, rows, selectable},
 };
@@ -194,16 +194,12 @@ impl Prompt {
                 .press(move |_, window, cx| Whole::open(&texts, at, window, cx));
             all.push(row.into());
         }
-        if let Some(recorded) = &self.recorded {
-            let says = match self.loading {
-                true => "Reading…".to_owned(),
-                false => format!("Read {}", format::time(recorded.checked_at, Look::Time)),
-            };
-            let again = ib("refresh-cw", "Read again")
+        if self.error.is_some() {
+            let again = el("button.soft")
                 .key("prompt/again")
-                .disabled(self.loading)
+                .child("Read again")
                 .press(cx.pressed(|prompt: &mut Self, cx| prompt.read(cx)));
-            all.push(el("div.acts").child(el("small").child(says)).child(again).into());
+            all.push(el("div.acts").child(again).into());
         }
         all
     }

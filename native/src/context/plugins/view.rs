@@ -161,13 +161,16 @@ impl Plugins {
             .disabled(held || unsent)
             .child("For this chat alone")
             .press(move |_, window, cx| Folders::open(&folders, window, cx));
-        let again = ib("refresh-cw", "Read again")
-            .key("plugins/again")
-            .disabled(self.busy)
-            .press(cx.pressed(|plugins: &mut Self, cx| {
-                plugins.run(Action::List, cx);
-            }));
-        all.push(el("div.acts").child(add).child(temporary).child(again).into());
+        let again = self.error.is_some().then(|| {
+            el("button.soft")
+                .key("plugins/again")
+                .disabled(self.busy)
+                .child("Read again")
+                .press(cx.pressed(|plugins: &mut Self, cx| {
+                    plugins.run(Action::List, cx);
+                }))
+        });
+        all.push(el("div.acts").child(add).child(temporary).children(again).into());
         if running {
             all.push(quiet("Once this reply has ended they can be changed.").into());
         }
@@ -222,7 +225,7 @@ impl Render for Install {
         dialog(INSTALL, "Install a plugin")
             .size("small")
             .on_close(close)
-            .child(field(&name, "Install a plugin"))
+            .child(field(&name, "Install a plugin").key("plugins/name"))
             .children(error.map(trouble))
             .foot(cancel("Cancel", close))
             .foot(
@@ -270,18 +273,21 @@ impl Render for Evaluate {
             .on_close(close)
             .child(el("p").child("It uses this account, and can cost money."))
             .child(labelled("At most, in dollars", field(&budget, "At most, in dollars")))
-            .child(switch(
-                "I trust this plugin and its tests",
-                None,
-                trusted,
-                true,
-                move |on, _, cx| {
-                    trusts.update(cx, |plugins, cx| {
-                        plugins.trusted = on;
-                        cx.notify();
-                    });
-                },
-            ))
+            .child(
+                switch(
+                    "I trust this plugin and its tests",
+                    None,
+                    trusted,
+                    true,
+                    move |on, _, cx| {
+                        trusts.update(cx, |plugins, cx| {
+                            plugins.trusted = on;
+                            cx.notify();
+                        });
+                    },
+                )
+                .key("plugins/trusted"),
+            )
             .foot(cancel("Cancel", close))
             .foot(
                 go("Evaluate")

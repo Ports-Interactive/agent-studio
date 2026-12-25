@@ -196,7 +196,7 @@ fn more(of: &Of, own: &ChatSettings, window: &mut Window, cx: &mut App) -> Vec<C
         if json {
             let text = schema.read(cx).value().trim().to_owned();
             let wrong = (!text.is_empty()).then(|| structured_output::schema(&text).err()).flatten();
-            all.push(area(&schema, "JSON schema", 3).class("code").into());
+            all.push(area(&schema, "JSON schema", 3).key("details/schema").class("code").into());
             all.extend(wrong.map(|says| Child::from(el("p.error").role("alert").child(says))));
         }
     }
@@ -393,7 +393,7 @@ pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
         .press(move |_, _, cx| Side::change(&side, cx, |side| side.details.more = !open));
     let mut all: Vec<Child> = vec![
         el("h4").child("Instructions for this chat").into(),
-        area(&told, "Instructions for this chat", 3).into(),
+        area(&told, "Instructions for this chat", 3).key("details/told").into(),
         line.into(),
     ];
     if open {

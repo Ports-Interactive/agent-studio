@@ -93,7 +93,7 @@ impl Servers {
         let callback = self.forms(window, cx).callback.clone();
         let given = !callback.read(cx).value().is_empty();
         let asks = "The address it ended at";
-        own.child(labelled(asks, field(&callback, asks))).child(
+        own.child(labelled(asks, field(&callback, asks).key("servers/address"))).child(
             el("div.acts").child(
                 el("button.soft")
                     .key("servers/finish")
@@ -388,9 +388,9 @@ impl Render for Add {
         dialog(ADD, "Add a server")
             .size("small")
             .on_close(move |_, cx| Self::close(&closes, cx))
-            .child(labelled("Name", field(&name, "Name")))
+            .child(labelled("Name", field(&name, "Name").key("servers/name")))
             .child(ways)
-            .child(field(&endpoint, asks))
+            .child(field(&endpoint, asks).key("servers/endpoint"))
             .children(more)
             .child(el("p.d-note").child("Only add servers you trust."))
             .children(error.map(trouble))

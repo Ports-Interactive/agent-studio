@@ -11,7 +11,7 @@ use crate::{
     panels,
     work::{
         self, Parted,
-        changes::{ChangeKind, Changed, relative_path},
+        changes::{ChangeKind, Changed, path_key, relative_path},
     },
 };
 use gpui_kit::{App, SharedString, Window};
@@ -44,6 +44,21 @@ pub fn of_chat(of: &Of, cx: &mut App) -> Rc<Parted> {
         Some(id) => work::edits_of_chat(&of.message(&id), cx),
         None => Rc::default(),
     }
+}
+
+/// The files of all of the chat with those of its newest replies first, as each reply has its own.
+fn newest_first(of: &Of, files: &[Changed], cx: &App) -> Vec<Changed> {
+    let mut place: HashMap<String, usize> = HashMap::new();
+    for message in of.chat.read(cx).messages.iter().rev() {
+        let edits = message.file_changes.iter().flat_map(|changes| &changes.edits);
+        for file in edits.flat_map(|edit| &edit.files) {
+            let next = place.len();
+            place.entry(path_key(&file.path)).or_insert(next);
+        }
+    }
+    let mut files = files.to_vec();
+    files.sort_by_key(|file| place.get(&path_key(&file.path)).copied().unwrap_or(usize::MAX));
+    files
 }
 
 /// How many files the chat changed, and the agent's memories.
@@ -83,7 +98,7 @@ pub fn bar(files: &[Changed]) -> El {
 /// The small instrument that sums it up.
 pub fn tile(of: &Of, cx: &mut App) -> Vec<Child> {
     let own = of_chat(of, cx);
-    let files = &own.files.files;
+    let files = &newest_first(of, &own.files.files, cx);
     let small = |text: String| el("small").child(text);
     let name = el("small").child("Changes");
     if files.is_empty() {
@@ -184,7 +199,7 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
         }
         None => {
             let id = SharedString::from(format!("diff/{}/{path}", of.id));
-            diff::diff(id, &path, &file.hunks, version, window, cx)
+            diff::diff(id, &path, file.shown(), version, window, cx)
         }
     });
     el("div.file")
@@ -290,7 +305,8 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
         }
         own
     };
-    let edited = listed(of, &files.files, &parted, [!remembers, undone], window, cx);
+    let shown = if whole { newest_first(of, &files.files, cx) } else { files.files.clone() };
+    let edited = listed(of, &shown, &parted, [!remembers, undone], window, cx);
     let (first, then) = match remembers {
         true => (remembered, edited),
         false => (edited, remembered),

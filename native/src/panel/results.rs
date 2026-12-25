@@ -5,20 +5,50 @@ use crate::{
     format::{self, Look, Millis},
     kit::{Child, El, el, icon},
     look::{HasLook, arranged::Corners},
-    model::{FileKind, HasModel},
+    model::{Block, FileKind, HasModel, Message, Status},
     panels::{self, Beside, SidePanels, Viewer},
     pictures::picture,
     text::artifacts::of_message,
     viewers::{self, Listed},
 };
 use gpui_kit::{App, SharedString, Window, px};
-use std::collections::HashSet;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 /// A page of the chat, an artifact here or on claude.ai.
 pub struct Page {
     pub what: Beside,
     pub name: SharedString,
     pub at: Option<Millis>,
+}
+
+/// The pages a reply wrote as code, by their ids with their names.
+type Written = Rc<[(SharedString, SharedString)]>;
+
+/// What was found in the text of each reply, by how often that has changed. Reading it again with every
+/// frame would take as long as the whole chat's text.
+#[derive(Default)]
+pub struct Shows(RefCell<HashMap<SharedString, ((u64, usize), Written)>>);
+
+impl Shows {
+    fn written(&self, message: &Message) -> Written {
+        // What a running reply writes is a page once it ended.
+        let fenced = |block: &Block| matches!(block, Block::Markdown { text, .. } if text.contains("```"));
+        if message.status == Status::Running || !message.blocks.iter().any(fenced) {
+            return Rc::default();
+        }
+        let now = (message.changes, message.blocks.len());
+        if let Some((_, known)) = self.0.borrow().get(&message.id).filter(|own| own.0 == now) {
+            return known.clone();
+        }
+        let found = of_message(message).into_iter().map(|own| (own.id, own.title));
+        let found: Written = found.collect();
+        self.0.borrow_mut().insert(message.id.clone(), (now, found.clone()));
+        found
+    }
 }
 
 /// The pages the chat has, each once, as it was made last: the newest first.
@@ -54,13 +84,13 @@ pub fn pages(of: &Of, cx: &App) -> Vec<Page> {
             }
         }
         // Those a reply wrote as code, which its text shows as cards.
-        for own in of_message(message) {
+        for (own, name) in of.side.read(cx).results.written(message).iter().cloned() {
             all.push(Page {
                 what: Beside::Artifact {
                     message: id.clone(),
-                    id: own.id.clone(),
+                    id: own,
                 },
-                name: own.title.clone(),
+                name,
                 at,
             });
         }

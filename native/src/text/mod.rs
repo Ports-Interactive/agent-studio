@@ -99,6 +99,8 @@ pub struct Markdown {
     /// One block of a text it draws instead.
     block: Option<TextBlock>,
     tone: Tone,
+    /// It is set as the element of the sheet's that it stands in (`as_around`).
+    around: bool,
     artifacts: Artifacts,
     inert: bool,
     fails: Option<Fails>,
@@ -110,6 +112,7 @@ pub fn markdown(id: impl Into<ElementId>, source: impl Into<SharedString>) -> Ma
         source: source.into(),
         block: None,
         tone: Tone::default(),
+        around: false,
         artifacts: Artifacts::default(),
         inert: false,
         fails: None,
@@ -126,6 +129,12 @@ impl Markdown {
     /// As a reply's reasoning, smaller and quieter yet (`.reasoning-text`).
     pub fn reasoning(mut self) -> Self {
         self.tone = Tone::Reasoning;
+        self
+    }
+
+    /// In the size, the lines and the color of the element it stands in, as a page's own words.
+    pub fn as_around(mut self) -> Self {
+        self.around = true;
         self
     }
 
@@ -234,7 +243,12 @@ impl RenderOnce for Markdown {
             notes: Told(cx.new(|_| layout::Notes::new())),
             reads: None,
         });
-        let sheet = Sheet::new(&look, self.tone.size(&look));
+        let around = crate::kit::around().filter(|_| self.around);
+        let around = around.map(|placed| placed.computed().letters.clone());
+        let sheet = match &around {
+            Some(letters) => Sheet::within(&look, letters),
+            None => Sheet::new(&look, self.tone.size(&look)),
+        };
         let (above, below) = match &self.block {
             Some(block) => {
                 let own = &block.parts[block.number];
@@ -262,7 +276,7 @@ impl RenderOnce for Markdown {
         let scale = sheet.scale;
         let manner = Manner {
             sheet,
-            plain: self.tone.color(&look),
+            plain: around.map_or(self.tone.color(&look), |letters| letters.color),
             inert: self.inert,
             fails: self.fails,
             notes: kept.notes.clone(),

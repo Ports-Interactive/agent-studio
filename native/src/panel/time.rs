@@ -561,11 +561,11 @@ pub fn draw(of: &Of, first: &SharedString, window: &mut Window, cx: &mut App) ->
         .flatten()
         .collect();
     rows.extend(shares);
-    all.extend(used(rows));
     let whole = reads.update(cx, |reads, cx| reads.report(None, cx));
     let (open, line) = more_line(of, "chat", cx);
     all.push(line.into());
     if open {
+        all.extend(used(rows));
         match &whole {
             Some(report) => all.extend(rest(of, report, OF_CHAT, cx)),
             None => all.push(el("p.none").child("Reading…").into()),
@@ -725,10 +725,10 @@ fn reply(
         (name, own.share.to_string())
     }));
     own.extend(spend.changes.iter().map(|(name, value)| (name.to_string(), value.to_string())));
-    all.extend(used(own));
     let (open, line) = more_line(of, "reply", cx);
     all.push(line.into());
     if open {
+        all.extend(used(own));
         let report = reads.update(cx, |reads, cx| reads.report(Some(id), cx));
         match report {
             Some(report) => all.extend(rest(of, &report, OF_REPLY, cx)),

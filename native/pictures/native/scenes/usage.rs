@@ -1,6 +1,6 @@
 //! What accounts used, over workspaces/usage.json: the panel under the composer for each state of a
 //! chat, chosen by the squares at the foot, and the bars of lists, cards and pools. And where time
-//! went, over workspaces/time.json: the reports the squares open, and the card under a reply.
+//! went, over workspaces/time.json: the card under a reply.
 use super::at;
 use agent_studio_native::{
     chat::Of,
@@ -84,8 +84,7 @@ pub fn panel(window: &mut Window, cx: &mut App) -> AnyElement {
                 .rounded(look.radius_2xl)
                 .bg(look.surface_1),
         )
-        .children(usage::panel(window, cx))
-        .children(usage::details(px(40.), None, window, cx));
+        .children(usage::panel(window, cx));
     div()
         .size_full()
         .relative()
@@ -94,7 +93,7 @@ pub fn panel(window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// The chats of time reports.
+/// The chats of the cards of time.
 pub fn stage_time(cx: &mut App) {
     let workspace = include_str!("../../workspaces/time.json");
     let workspace: Value = serde_json::from_str(workspace).expect("it is JSON");
@@ -114,38 +113,6 @@ fn reply(at: usize, cx: &mut App) -> Option<Of> {
         last: false,
         read_only: false,
     })
-}
-
-pub fn time(_: &mut Window, cx: &mut App) -> AnyElement {
-    let look = cx.look();
-    let of = |at: usize, cx: &mut App| reply(at, cx).map(|of| of.message);
-    let opens = [
-        ("chat", id("401"), None),
-        ("long", id("401"), of(0, cx)),
-        ("plain", id("401"), of(2, cx)),
-        ("none", id("402"), None),
-        ("many", id("403"), None),
-    ];
-    let squares = opens
-        .into_iter()
-        .enumerate()
-        .map(|(n, (name, chat, reply))| {
-            let square = div()
-                .id(name)
-                .size(px(14.))
-                .bg(look.border)
-                .on_click(move |_, _, cx| usage::time_report(&chat, reply.as_ref(), cx));
-            at(20. + 20. * n as f32, 20.).child(measured(format!("open/{name}"), square))
-        });
-    let squares: Vec<_> = squares.collect();
-    let over = cx.model().nav.clone();
-    let over: Vec<_> = over.read(cx).over().map(|(_, view)| view.clone()).collect();
-    div()
-        .size_full()
-        .relative()
-        .children(squares)
-        .children(over)
-        .into_any_element()
 }
 
 /// What replies waited on at a glance, one below the other.

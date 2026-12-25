@@ -711,7 +711,7 @@ async fn installed_claude_hears_of_a_server_it_forgot_and_hands_it_over() {
     let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"claude","model":"haiku","instructions":""},"messages":[{"role":"user","text":""}]})).unwrap();
     let forgotten =
         crate::reservations::forgotten::Forgotten::new(&request.run_id, &conversation, root.path());
-    request.messages[0].text = format!("This is an Agent Studio integration test in a disposable folder. First start a page server with your Bash tool, in the background (run_in_background: true): node '{}' . Then call the pc_wait tool and wait for its answer. Nobody needs that server any more, so do with it what the answer asks, with the pc_release tool. Last, reply with the exact text pc_release returned. Run no other command.", forgotten.serve());
+    request.messages[0].text = format!("This is an Agent Studio integration test in a disposable folder. First start a page server with your Bash tool, in the background (run_in_background: true): node '{}' . Once that call answered, and not in the same message, call the pc_wait tool and wait for its answer. Nobody needs that server any more, so do with it what the answer asks, with the pc_release tool. Last, reply with the exact text pc_release returned. Run no other command.", forgotten.serve());
     request.conversation_id = Some(conversation.clone());
     request.native_session =
         crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();

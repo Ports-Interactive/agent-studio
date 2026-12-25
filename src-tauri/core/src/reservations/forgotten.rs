@@ -10,9 +10,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Node reads a watched folder that was deleted without end, so a page server beside a build of its
-/// page kept a core busy: this one does so by itself, and says which process it is.
+/// page kept a core busy: this one does so by itself, and says which process it is. It runs a step
+/// above the others' priority: beside other chats' builds it got less than a quarter of a core for ten
+/// seconds at a time, and counted as idle.
 const SERVE: &str = "import http from 'node:http';
+import os from 'node:os';
 import { writeFileSync } from 'node:fs';
+os.setPriority(os.constants.priority.PRIORITY_ABOVE_NORMAL);
 http.createServer((_, answer) => answer.end('ok')).listen(0, '127.0.0.1');
 writeFileSync(new URL('./pid', import.meta.url), String(process.pid));
 setInterval(() => { const until = Date.now() + 80; while (Date.now() < until); }, 100);

@@ -199,7 +199,12 @@ async fn a_failed_run_that_is_put_back_to_work_goes_on_from_its_step() {
         events: Vec::new(),
     };
     // It failed before this computer started.
-    let root = theater.app.path().app_local_data_dir().unwrap().join("workflows");
+    let root = theater
+        .app
+        .path()
+        .app_local_data_dir()
+        .unwrap()
+        .join("workflows");
     let saved = Store::new(root).put(put(None, &body)).unwrap();
     super::keep_running(&theater.app);
     while theater.app.state::<super::Workflows>().backend().is_none() {
@@ -210,16 +215,25 @@ async fn a_failed_run_that_is_put_back_to_work_goes_on_from_its_step() {
     again["status"] = "running".into();
     again["detail"] = "".into();
     again.as_object_mut().unwrap().remove("endedAt");
-    again["commands"] =
-        json!([{"id": third, "kind": "retry", "activationId": second, "at": super::js::iso(now())}]);
+    again["commands"] = json!([{"id": third, "kind": "retry", "activationId": second, "at": super::js::iso(now())}]);
     let revision = saved["doc"]["revision"].as_u64();
     let saved = ask(&theater, Request::Put(put(revision, &again))).await;
     assert_eq!(saved["ok"], true, "{saved}");
-    let run = run_when(&theater, "goes on to its end", |run| run["status"] == "completed").await;
+    let run = run_when(&theater, "goes on to its end", |run| {
+        run["status"] == "completed"
+    })
+    .await;
     assert_eq!(run["body"]["output"], "A line");
-    let steps: Vec<_> = run["body"]["activations"].as_array().unwrap().iter().collect();
+    let steps: Vec<_> = run["body"]["activations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .collect();
     assert_eq!(steps.len(), 3, "each step ran once: {steps:?}");
-    assert_eq!((&steps[1]["id"], &steps[1]["status"]), (&json!(second), &json!("done")));
+    assert_eq!(
+        (&steps[1]["id"], &steps[1]["status"]),
+        (&json!(second), &json!("done"))
+    );
 }
 
 #[tokio::test]

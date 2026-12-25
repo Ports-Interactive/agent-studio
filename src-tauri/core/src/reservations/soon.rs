@@ -657,39 +657,71 @@ mod tests {
     /// of a sub-agent whose reply a message took over: a window opened beside what the gate had let in.
     #[tokio::test]
     async fn what_the_gate_lets_in_counts_from_its_answer_on() {
-        for (nth, run) in ["cargo test", "node soak.mjs"].into_iter().enumerate() {
+        let call = |broker: &Broker| {
+            let state = broker.lock();
+            let mut calls = state.runs["run-art"].calls.values();
+            let call = calls.next().expect("it counts");
+            assert!(calls.next().is_none(), "once");
+            (call.begun, call.unreported)
+        };
+        for run in ["cargo test", "node soak.mjs"] {
             let broker = broker(None);
             let fuzzed = held_by_a_long_job(&broker);
             assert!(asks(&broker, "art", run, "late", true).is_none());
             broker.tool("run-ui", &fuzzed);
             assert_eq!(phase(&broker), "draining", "{run}");
-            if nth == 0 {
-                let ended = runs(&broker, "art", "late", run);
-                assert_eq!(broker.lock().runs["run-art"].calls.len(), 1);
-                broker.tool("run-art", &ended);
-            } else {
-                // Never reported: until its chat's work has been idle for ten seconds.
-                let t0 = Instant::now();
-                let opens = (2..=30).step_by(2).find(|second| {
-                    let now = t0 + Duration::from_secs(*second);
-                    let busy = if *second <= 10 { 1.0 } else { 0.0 };
-                    reads(&broker, "art", busy, now);
-                    let _ = broker.settled(&mut broker.lock(), now);
-                    phase(&broker) == "open"
-                });
-                assert!((20..=24).contains(&opens.unwrap()), "{opens:?}");
-            }
+            let (begun, unreported) = call(&broker);
+            assert!(unreported);
+            // Its CLI's report takes over, of a call that began as the gate answered.
+            let ended = runs(&broker, "art", "late", run);
+            assert_eq!(call(&broker), (begun, false));
+            broker.tool("run-art", &ended);
             assert_eq!(phase(&broker), "open", "{run}");
         }
-        // Beside no measurement nothing counts that no CLI reported.
+        // Claude Code reports a call before it asks, and what it said of it stands.
         let broker = broker(None);
-        broker.run_started("run-art", "art");
-        assert!(asks(&broker, "art", "node soak.mjs", "1", true).is_none());
-        assert!(broker.lock().runs["run-art"].calls.is_empty());
-        // Nor once the measurement ended.
         let _fuzzed = held_by_a_long_job(&broker);
-        assert!(asks(&broker, "art", "node soak.mjs", "2", true).is_none());
-        assert_eq!(broker.lock().runs["run-art"].calls.len(), 1);
+        let _ended = runs(&broker, "art", "early", "node soak.mjs");
+        assert!(asks(&broker, "art", "node soak.mjs", "early", true).is_none());
+        assert!(!call(&broker).1);
+    }
+
+    /// Of one that is never reported nothing tells when it ends: it counts until its chat's work has
+    /// been idle for ten seconds, and no longer than what ends soon takes at most.
+    #[tokio::test]
+    async fn what_is_never_reported_counts_while_its_chat_works() {
+        for (run, busy, opens) in [
+            ("cargo test", 10, 20..=24),
+            ("node soak.mjs", 10, 20..=24),
+            ("cargo test", 999, 298..=304),
+            ("node soak.mjs", 999, 298..=304),
+        ] {
+            let broker = broker(None);
+            let fuzzed = held_by_a_long_job(&broker);
+            assert!(asks(&broker, "art", run, "never", true).is_none());
+            broker.tool("run-ui", &fuzzed);
+            let t0 = Instant::now();
+            let opened = (2..=400).step_by(2).find(|second| {
+                let now = t0 + Duration::from_secs(*second);
+                let cores = if *second <= busy { 1.0 } else { 0.0 };
+                reads(&broker, "art", cores, now);
+                let _ = broker.settled(&mut broker.lock(), now);
+                phase(&broker) == "open"
+            });
+            assert!(opens.contains(&opened.unwrap()), "{run}: {opened:?}");
+        }
+        // Beside no measurement nothing counts that no CLI reported, nor once one ended.
+        let broker = broker(None);
+        let counted = |id: &str, run: &str| {
+            assert!(asks(&broker, "art", run, id, true).is_none());
+            broker.lock().runs["run-art"].calls.len()
+        };
+        broker.run_started("run-art", "art");
+        for (id, run) in [("1", "cargo test"), ("2", "node soak.mjs")] {
+            assert_eq!(counted(id, run), 0, "{run}");
+        }
+        let _fuzzed = held_by_a_long_job(&broker);
+        assert_eq!(counted("3", "node soak.mjs"), 1);
         broker.release("bench").unwrap();
         assert!(broker.lock().runs["run-art"].calls.is_empty());
     }
@@ -698,25 +730,24 @@ mod tests {
     /// beside the measurement as the other ended.
     #[tokio::test]
     async fn an_idle_build_keeps_the_window_closed_for_as_long_as_it_may_take() {
-        let broker = broker(None);
-        let fuzzed = held_by_a_long_job(&broker);
-        let _built = runs(&broker, "art", "tests", "cargo test");
-        let _read = runs(&broker, "x", "watch", "gh pr checks 12 --watch");
-        broker.tool("run-ui", &fuzzed);
-        let t0 = Instant::now();
-        let mut opened = None;
-        for second in (2..=320).step_by(2) {
-            let now = t0 + Duration::from_secs(second);
-            reads(&broker, "art", 0.0, now);
-            reads(&broker, "x", 0.0, now);
-            look(&broker, now);
-            if phase(&broker) == "open" {
-                opened.get_or_insert(second);
-            }
+        for (run, opens) in [
+            ("cargo test", 298..=304),
+            // This only waits, for a pull request.
+            ("gh pr checks 12 --watch", 10..=14),
+        ] {
+            let broker = broker(None);
+            let fuzzed = held_by_a_long_job(&broker);
+            let _ended = runs(&broker, "art", "waits", run);
+            broker.tool("run-ui", &fuzzed);
+            let t0 = Instant::now();
+            let opened = (2..=400).step_by(2).find(|second| {
+                let now = t0 + Duration::from_secs(*second);
+                reads(&broker, "art", 0.0, now);
+                look(&broker, now);
+                phase(&broker) == "open"
+            });
+            assert!(opens.contains(&opened.unwrap()), "{run}: {opened:?}");
         }
-        // What only waits for a pull request kept it closed for ten seconds of that alone.
-        let opened = opened.expect("it opens");
-        assert!((298..=304).contains(&opened), "{opened}");
     }
 
     #[tokio::test]

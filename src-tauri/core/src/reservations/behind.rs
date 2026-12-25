@@ -1106,7 +1106,14 @@ pub(super) mod tests {
         broker.run_started("run-bench", "bench");
         broker.run_started("run-ui", "ui");
         broker.attach("run-ui", "ui", None);
-        broker.halts("run-ui", Arc::new(|_| Box::pin(async {})));
+        let follows = broker.clone();
+        broker.halts(
+            "run-ui",
+            Arc::new(move |_| {
+                follows.changed();
+                Box::pin(async {})
+            }),
+        );
         let (serve, _) = left("serve", "Serve the page", SERVE);
         broker.tool("run-ui", &serve);
         *list.lock().unwrap() = vec![listed("ui", &serve, "task-serve")];
@@ -1114,8 +1121,9 @@ pub(super) mod tests {
         let stopped = broker.stop_background("ui").await.unwrap();
         assert!(stopped.contains(" did not stop. Once its"), "{stopped}");
         assert_eq!(broker.snapshot().reservations[0].phase, "open");
-        // Asked for by nobody, which the report does not say it was.
+        // Asked for by nobody, which the report does not say it was. Nor was it let in meanwhile.
         let report = broker.release("bench").unwrap();
+        assert!(report.record["meanwhile"].is_null(), "{:#}", report.record);
         assert!(
             report.text.contains("The chat \"Fix inventory UI\" had what it ran in the background stopped: Serve the page"),
             "{}",

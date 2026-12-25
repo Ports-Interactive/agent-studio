@@ -416,6 +416,7 @@ fn held_time_goes_to_what_kept_the_window_closed() {
         from: at(from),
         until: Some(at(until)),
         older: true,
+        let_in: false,
     };
     let mut reservation = Reservation {
         agent: None,
@@ -429,7 +430,9 @@ fn held_time_goes_to_what_kept_the_window_closed() {
         asked_at: 0,
         first: Some(t0),
         holding: Some(at(3)),
-        older: HashMap::new(),
+        older: HashSet::new(),
+        alone: HashMap::new(),
+        had_opened: true,
         opened: Some(at(6)),
         opened_at: None,
         told: None,
@@ -438,6 +441,7 @@ fn held_time_goes_to_what_kept_the_window_closed() {
         refused: 0,
         refused_calls: HashSet::new(),
         wanted: HashMap::new(),
+        turned_away: HashMap::new(),
         asks: vec![],
         stopped: vec![],
         frozen: vec![],
@@ -2296,43 +2300,6 @@ async fn no_window_opens_beside_a_build_that_begins() {
     let found = broker.slot(&start, "cargo test", &build);
     assert!(found.is_err());
     assert!(broker.snapshot().slots.is_empty() && broker.snapshot().grants.is_empty());
-}
-
-/// Work that kept a window closed, paused and went on counted as begun after it: commands that end
-/// soon waited for the rest of it.
-#[tokio::test]
-async fn work_that_paused_is_as_old_as_it_was() {
-    let broker = broker_with(vec![], None);
-    broker.run_started("run-ui", "ui");
-    let (suite, _) = command("suite", "npm run verify");
-    broker.tool("run-ui", &suite);
-    broker.run_started("run-x", "x");
-    let (cook, cooked) = command("cook", "node cook.mjs");
-    broker.tool("run-x", &cook);
-    broker.run_started("run-bench", "bench");
-    broker.reserve("run-bench", "bench", "Frame timing", None);
-    broker.run_started("run-art", "art");
-    let t0 = Instant::now();
-    let at = |s: u64| t0 + Duration::from_secs(s);
-    let older = || broker.lock().queue[0].waits_for_older_work();
-    for second in (2..=14).step_by(2) {
-        read_work(&broker, "ui", 0.0, at(second - 2), at(second));
-        settle_at(&broker, at(second));
-    }
-    assert!(older(), "the other one runs on");
-    read_work(&broker, "ui", 2.0, at(14), at(16));
-    settle_at(&broker, at(16));
-    broker.tool("run-x", &cooked);
-    assert!(older());
-    let patch = Start {
-        asker: "art".into(),
-        command: "node patch.mjs",
-        folders: &[],
-        call: Some("claude:1"),
-        wait: "pc_wait",
-        awaited: true,
-    };
-    assert!(broker.start(&patch).is_none());
 }
 
 /// A build was refused, its agent went on with tests that had room, and those took the build's place

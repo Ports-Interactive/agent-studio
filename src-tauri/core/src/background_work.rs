@@ -1081,6 +1081,10 @@ pub fn watch(app: &crate::App, conversation: &str) -> Arc<Watch> {
             if let Some((chat, run, reported)) = reported {
                 crate::reply_record::outcome(&emitter, chat, run, reported);
             }
+            // A measurement waits for what a taken-over reply's sub-agents run.
+            if let (Event::Tool(outcome), Some(broker)) = (&event, &reservations) {
+                broker.routed(&outcome.conversation_id, &outcome.tool);
+            }
             // The other devices hear which chats Monitors keep at work (devices/presence.rs).
             if let Event::Snapshot(snapshot) = &event {
                 crate::devices::monitors(&emitter, snapshot);

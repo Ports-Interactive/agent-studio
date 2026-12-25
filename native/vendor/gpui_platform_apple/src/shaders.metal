@@ -605,6 +605,9 @@ fragment float4 shadow_fragment(ShadowFragmentInput input [[stage_in]],
     float element_distance =
         quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
     alpha *= saturate(0.5 - element_distance);
+  } else if (shadow.cut != 0u) {
+    alpha *= saturate(0.5 + quad_sdf(input.position.xy, shadow.cut_bounds,
+                                     shadow.cut_corner_radii));
   }
 
   return input.color * float4(1., 1., 1., alpha);

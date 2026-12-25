@@ -926,7 +926,10 @@ struct Shadow {
     Bounds shape_bounds;
     Corners shape_corner_radii;
     uint inset;
-    uint pad; // align to 8 bytes
+    // 1 = nothing of a drop shadow is drawn in the box that casts it.
+    uint cut;
+    Bounds cut_bounds;
+    Corners cut_corner_radii;
 };
 
 struct PreparedBlurredRoundedRect {
@@ -1039,6 +1042,8 @@ float4 shadow_fragment(ShadowFragmentInput input): SV_TARGET {
         alpha = 1.0 - alpha;
         float element_distance = quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
         alpha *= saturate(0.5 - element_distance);
+    } else if (shadow.cut != 0u) {
+        alpha *= saturate(0.5 + quad_sdf(input.position.xy, shadow.cut_bounds, shadow.cut_corner_radii));
     }
 
     return input.color * float4(1., 1., 1., alpha);

@@ -6003,7 +6003,34 @@ impl Window {
         corner_radii: Corners<Pixels>,
         shadows: &[BoxShadow],
     ) {
+        self.paint_shadows_around(bounds, corner_radii, shadows, false);
+    }
+
+    /// Like [`Self::paint_drop_shadows`], with nothing drawn in the box itself, for one that can be
+    /// seen through.
+    pub fn paint_outer_shadows(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        shadows: &[BoxShadow],
+    ) {
+        self.paint_shadows_around(bounds, corner_radii, shadows, true);
+    }
+
+    fn paint_shadows_around(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        shadows: &[BoxShadow],
+        cut: bool,
+    ) {
         self.invalidator.debug_assert_paint();
+        let cut_bounds = if uses_browser_layout() {
+            self.snap_bounds(bounds)
+        } else {
+            self.cover_bounds(bounds)
+        };
+        let cut_corner_radii = corner_radii.scale(self.scale_factor());
 
         let scale_factor = self.scale_factor();
         let content_mask = self.snapped_content_mask();
@@ -6035,7 +6062,9 @@ impl Window {
                 shape_corner_radii: shadow_corner_radii(corner_radii, shadow.spread_radius)
                     .scale(scale_factor),
                 inset: false.into(),
-                pad: 0,
+                cut: cut.into(),
+                cut_bounds,
+                cut_corner_radii,
             });
         }
     }
@@ -6083,7 +6112,9 @@ impl Window {
                 shape_bounds: self.shadow_shape(bounds, shadow, -shadow.spread_radius),
                 shape_corner_radii: hole_corner_radii.scale(scale_factor),
                 inset: true.into(),
-                pad: 0,
+                cut: false.into(),
+                cut_bounds: Bounds::default(),
+                cut_corner_radii: Corners::default(),
             });
         }
     }

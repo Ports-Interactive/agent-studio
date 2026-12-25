@@ -68,16 +68,25 @@ fn merged(text: &str, hunks: &[Hunk], path: &str) -> Vec<Row> {
         if !fits {
             continue;
         }
+        // What was there is painted with what stood around it.
+        let was = hunk.lines.iter().filter(|line| !line.starts_with('+'));
+        let was: Vec<&str> = was.map(|line| line.get(1..).unwrap_or_default()).collect();
+        let mut was = diff::painted(diff::language_of(path), &was).into_iter();
         let mut at = from;
         let mut old = hunk.old_start;
         for line in &hunk.lines {
+            let paints = if line.starts_with('+') {
+                None
+            } else {
+                was.next()
+            };
             match line.chars().next() {
                 Some('-') => {
                     let row = Row {
                         no: old,
                         sign: '-',
                         text: line[1..].to_owned().into(),
-                        paints: Vec::new(),
+                        paints: paints.unwrap_or_default(),
                     };
                     rows.insert(at.min(rows.len()), row);
                     old += 1;

@@ -87,8 +87,8 @@ impl Model {
         let format = self.format().to_uppercase();
         let size = format::bytes(self.kept.file.bytes);
         match &self.turntable {
-            Some(views) => format!("{format} · {size} · {} views", views.count()).into(),
-            None => format!("{format} · {size}").into(),
+            Some(views) => format!("{format}, {size}, {} views", views.count()).into(),
+            None => format!("{format}, {size}").into(),
         }
     }
 

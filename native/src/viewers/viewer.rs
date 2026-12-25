@@ -20,7 +20,7 @@ use super::{
 use crate::{
     chat::Of,
     frame::At as Shows,
-    kit::{Child, El, el, ib},
+    kit::{Child, El, el, ib, ib_of},
     model::{FileKind, HasModel, Place, SentFiles},
     panel::{PageWhere, page_view},
     panels::SidePanels,
@@ -85,6 +85,14 @@ impl Stop {
             }
             At::Compared(..) => None,
             At::Image(image) => Some(image.clone()),
+        }
+    }
+
+    /// What its reply calls it.
+    fn label(&self) -> Option<SharedString> {
+        match &self.at {
+            At::File(_, shown) => shown.file().label.clone(),
+            At::Compared(..) | At::Image(_) => None,
         }
     }
 
@@ -437,7 +445,12 @@ impl FileViewer {
         let Some(picture) = &self.picture else {
             return Vec::new();
         };
-        let share = zoom::label(picture.read(cx).scale());
+        let (share, fitted) = {
+            let picture = picture.read(cx);
+            (zoom::label(picture.scale()), picture.is_fitted())
+        };
+        // Whole already, it shows in its own size.
+        let title = if fitted { "Actual size" } else { "Fit" };
         let by = |factor: f64| {
             let picture = picture.clone();
             move |_: &crate::kit::Press, _: &mut Window, cx: &mut App| {
@@ -452,10 +465,15 @@ impl FileViewer {
                 .into(),
             el("button.v-zoom")
                 .key("viewer/fit")
-                .title("Fit")
-                .says(format!("Fit, now {share}"))
+                .title(title)
+                .says(format!("{title}, now {share}"))
                 .child(share.clone())
-                .press(move |_, _, cx| fits.update(cx, |picture, cx| picture.fit(cx)))
+                .press(move |_, _, cx| {
+                    fits.update(cx, |picture, cx| match fitted {
+                        true => picture.own_size(cx),
+                        false => picture.fit(cx),
+                    });
+                })
                 .into(),
             ib("plus", "Larger")
                 .key("viewer/larger")
@@ -492,15 +510,18 @@ impl Around {
             Some(caption) => format!("{}, {}, {caption}", self.name, self.small),
             None => format!("{}, {}", self.name, self.small),
         };
-        let title = el("span.name")
-            .child(el("b").child(self.name.clone()))
-            .children(self.caption.map(|caption| el("small").child(caption)));
+        // A long one gives way to what can be done with it.
+        let cut = "min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
         let header = el("header")
             .key("viewer/heading")
             .role("status")
             .says(says)
-            .child(title)
-            .child(el("small").child(self.small))
+            .child(el("b").style(cut).child(self.name.clone()))
+            .children(
+                self.caption
+                    .map(|caption| el("small").style(cut).child(caption)),
+            )
+            .child(el("small").style("flex:none").child(self.small))
             .child(el("span.gap"))
             .children(self.acts)
             .child(
@@ -662,7 +683,7 @@ impl Render for FileViewer {
                 false => ("chevron-left", "Before", "v-prev", -1, at == 0),
             };
             let own = cx.entity();
-            ib(icon, name)
+            ib_of(icon, 22., name)
                 .key(class)
                 .class(class)
                 .class_if(idle, "dim")
@@ -702,7 +723,7 @@ impl Render for FileViewer {
         let own = cx.entity();
         let keys: Keys = Box::new(move |event, cx| own.update(cx, |this, cx| this.key(event, cx)));
         let around = Around {
-            name: self.file.name(cx),
+            name: self.shown.label().unwrap_or_else(|| self.file.name(cx)),
             small: small.join(", "),
             caption: self.shown.caption(),
             acts,

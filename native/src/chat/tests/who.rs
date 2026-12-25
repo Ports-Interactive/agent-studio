@@ -52,9 +52,15 @@ fn the_menu_of_who_answers_checks_accounts_now_and_then(cx: &mut TestAppContext)
 fn a_limited_chat_goes_on_with_another_account(cx: &mut TestAppContext) {
     let mut shown = open(pictured(), Place::Chat(id(204).into()), cx);
     let reply = shown.app.chat(&id(204)).unwrap()["messages"][1]["id"].clone();
-    click(&format!("{}/limit/account", reply.as_str().unwrap()), shown.cx);
+    click(
+        &format!("{}/limit/account", reply.as_str().unwrap()),
+        shown.cx,
+    );
     assert!(shown.place("engine-menu").is_some() && shown.place("tab/Codex").is_none());
-    assert!(shown.place("menu/Least used").is_none(), "that is for a new chat");
+    assert!(
+        shown.place("menu/Least used").is_none(),
+        "that is for a new chat"
+    );
     click("menu/Work", shown.cx);
     keys("escape", shown.cx);
     assert_eq!(shown.next().0["connectionId"], id(123));
@@ -65,10 +71,11 @@ fn instructions(cx: &mut VisualTestContext) {
     settle(cx);
 }
 
-/// The instructions are written in their dialog, which Enter in a line of it saves.
+/// A chat's stand in its side panel, and those of a new one are written in a dialog, which Enter in a line
+/// of it saves.
 #[gpui_kit::test]
 fn chat_instructions_are_kept_with_the_chat(cx: &mut TestAppContext) {
-    let mut shown = open(pictured(), Place::Chat(id(201).into()), cx);
+    let mut shown = open(pictured(), Place::NewChat, cx);
     instructions(shown.cx);
     shown.cx.simulate_input("Answer in one line.");
     settle(shown.cx);
@@ -91,7 +98,7 @@ fn chat_instructions_are_kept_with_the_chat(cx: &mut TestAppContext) {
 /// They are those of the chat they were opened for: an alert leads to another while they are open.
 #[gpui_kit::test]
 fn chat_instructions_close_as_the_window_goes_to_another_chat(cx: &mut TestAppContext) {
-    let mut shown = open(pictured(), Place::Chat(id(201).into()), cx);
+    let mut shown = open(pictured(), Place::NewChat, cx);
     instructions(shown.cx);
     shown.cx.simulate_input("Answer in one line.");
     settle(shown.cx);

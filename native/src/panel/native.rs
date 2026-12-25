@@ -119,7 +119,7 @@ fn agent(of: &Of, run: &NativeRun, own: &NativeAgent, reply: Status, cx: &App) -
             true => el("p.none").child("Nothing told yet."),
             false => {
                 let id = SharedString::from(format!("native/{}/{}/result", run.id, own.index));
-                el("div.pr-note").put(markdown(id, own.result.clone()).card())
+                el("div.pr-note").put(markdown(id, own.result.clone()).plain())
             }
         };
         all.push(result.into());

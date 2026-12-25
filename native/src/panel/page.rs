@@ -4,7 +4,7 @@
 use super::{Inside, Of};
 use crate::{
     frame::{self, At},
-    kit::{Child, Choice, El, el, ib, icon, item, menu, tabs},
+    kit::{Child, Choice, El, el, ib_of, icon, item, menu, tabs},
     look::HasLook,
     model::{HasModel, Place},
     panels::{
@@ -34,7 +34,7 @@ fn larger(chat: &SharedString, at: &At) -> [El; 2] {
     let (id, place) = (chat.clone(), at.id.clone());
     let (large, own) = (chat.clone(), at.clone());
     [
-        ib("app-window", "Open in a tab")
+        ib_of("app-window", 14., "Open in a tab")
             .key("page/tab")
             .press(move |_, _, cx| {
                 let place = Place::Result {
@@ -43,7 +43,7 @@ fn larger(chat: &SharedString, at: &At) -> [El; 2] {
                 };
                 frame::go(place, true, cx);
             }),
-        ib("maximize-2", "As large as the window")
+        ib_of("maximize-2", 14., "As large as the window")
             .key("page/large")
             .press(move |_, _, cx| viewers::open_page(&large, &own, cx)),
     ]
@@ -166,7 +166,7 @@ fn made(
         .child(el("span.gap"))
         .children(versions(chat, viewer, cx))
         .child(
-            ib("refresh-cw", "Load again")
+            ib_of("refresh-cw", 14., "Load again")
                 .key("page/again")
                 .press(move |_, window, cx| {
                     let page = again.read(cx).page.clone();
@@ -174,7 +174,7 @@ fn made(
                 }),
         )
         .child(
-            ib("download", "Save")
+            ib_of("download", 14., "Save")
                 .key("page/save")
                 .press(move |_, _, cx| {
                     let saves = saves.clone();
@@ -239,14 +239,14 @@ fn published(
         .child(who)
         .child(el("span.gap"))
         .child(
-            ib("refresh-cw", "Load again")
+            ib_of("refresh-cw", 14., "Load again")
                 .key("page/again")
                 .press(move |_, window, cx| {
                     again.update(cx, |web, cx| web.reload(window, cx));
                 }),
         )
         .child(
-            ib("external-link", "Open in the browser")
+            ib_of("external-link", 14., "Open in the browser")
                 .key("page/browser")
                 .press(move |_, _, cx| cx.open_url(&url)),
         );

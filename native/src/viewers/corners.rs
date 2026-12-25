@@ -1,6 +1,5 @@
 //! The corners of a box, which what it holds does not keep to: GPUI cuts at straight edges alone, so
 //! they are drawn over in the color around the box, as `overflow: hidden` cuts a rounded one's.
-use super::glass::hair;
 use gpui_kit::{
     App, Bounds, Corners, Global, Hsla, IntoElement, Pixels, RenderImage, Rgba, Styled, Window,
     canvas, point, px, size,
@@ -115,4 +114,10 @@ mod tests {
             assert_eq!(&bytes[..3], [10, 20, 30]);
         }
     }
+}
+
+/// How wide a line of a pixel is as a page draws it: a whole number of the display's.
+pub fn hair(window: &Window) -> Pixels {
+    let scale = window.scale_factor();
+    px(scale.floor().max(1.) / scale)
 }

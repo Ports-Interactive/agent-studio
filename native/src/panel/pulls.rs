@@ -157,6 +157,21 @@ impl Pull {
         }
     }
 
+    /// What became of it, or of its checks, as its card in a reply says it.
+    pub fn stands(&self) -> String {
+        let checks = self.checks();
+        match self.state {
+            State::Merged => "Merged".into(),
+            State::Closed => "Closed".into(),
+            State::Open if checks.failed => "A check failed".into(),
+            State::Open if checks.going => format!("{} of {} checks", checks.passed, checks.all),
+            State::Open if self.conflicts => "Conflicts".into(),
+            State::Open if self.draft => "Draft".into(),
+            State::Open if checks.all == 0 => "Open".into(),
+            State::Open => "Checks passed".into(),
+        }
+    }
+
     /// How it stands, in a few words.
     pub fn says(&self, now: Millis) -> String {
         let ended = self.ended_at.as_deref().and_then(format::parse);
@@ -338,6 +353,13 @@ impl Pulls {
                     && own.shown.as_ref() == Some(chat)
                 {
                     own.look(cx);
+                }
+            })
+            .detach();
+            // Its cards in the chat say what became of them.
+            cx.observe_self(|own, cx| {
+                if let Some(chat) = own.shown.clone() {
+                    crate::chat::changed(&chat, cx);
                 }
             })
             .detach();
@@ -668,20 +690,41 @@ impl Pulls {
     }
 }
 
-/// The card of a pull request in the reply that made it, by its address (`made`), once it was read.
-pub fn card(chat: &SharedString, url: &SharedString, cx: &App) -> Option<El> {
-    let pull = Pulls::get(cx)?.read(cx).pull(chat, url)?.clone();
-    let now = cx.model().clock.read(cx).now();
-    let (chat, own) = (chat.clone(), url.clone());
-    let card = el("button.card.pr-card")
-        .key(SharedString::from(format!("card/pull/{}", pull.number)))
-        .child(mark(&pull, 15.))
+/// Those of the chat `chat` its reply `message` made, once they were read: the ones it told of, and the ones
+/// that were opened while it ran.
+pub fn made_by(chat: &str, message: &Message, cx: &mut App) -> Vec<Rc<Pull>> {
+    if !message.tools().any(makes_one) {
+        return Vec::new();
+    }
+    let told = made(std::slice::from_ref(message));
+    let began = format::parse(&message.created_at);
+    let ended = began
+        .zip(message.duration_ms)
+        .map(|(began, took)| began + took as Millis);
+    let within = |pull: &Pull| {
+        let opened = format::parse(&pull.created_at);
+        let (Some(opened), Some(began)) = (opened, began) else {
+            return false;
+        };
+        opened >= began && (message.is_running() || ended.is_some_and(|ended| opened <= ended))
+    };
+    let all = Pulls::of(cx).read(cx).of_chat(chat).iter();
+    all.filter(|pull| told.contains(&pull.url) || within(pull))
+        .cloned()
+        .collect()
+}
+
+/// The card of a pull request in the reply that made it.
+pub fn card(key: impl Into<gpui_kit::ElementId>, chat: &SharedString, pull: &Pull) -> El {
+    let (chat, own) = (chat.clone(), pull.url.clone());
+    el("button.card.pr-card")
+        .key(key)
+        .child(mark(pull, 15.))
         .child(el("b").child(pull.title.clone()))
         .child(el("small.pr-no").child(format!("#{}", pull.number)))
         .child(nums(pull.added as usize, pull.removed as usize))
-        .child(el("small").child(pull.says(now)))
-        .press(move |_, _, cx| super::open_pull(&chat, &own, cx));
-    Some(card)
+        .child(el("small").child(pull.stands()))
+        .press(move |_, _, cx| super::open_pull(&chat, &own, cx))
 }
 
 /// The chip of a chat's pull request in its head, which opens it in the side panel.

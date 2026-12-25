@@ -282,7 +282,13 @@ pub fn context(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
         let chat = chat.read(cx);
         let turns = model.background.read(cx).own_turns(&chat.id);
         let cache = meter::cache(chat, turns).map(|cache| {
-            let says: SharedString = cache.label(shown.now).into();
+            let said = cache.label(shown.now);
+            let said = said.strip_prefix("Prompt cache ").unwrap_or(&said);
+            let says: SharedString = match said {
+                _ if chat.running().is_some() => "In use".into(),
+                "expired" => "Expired".into(),
+                said => said.to_owned().into(),
+            };
             opt(
                 "Cache of this chat",
                 None,

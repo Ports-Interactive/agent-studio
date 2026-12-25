@@ -6,6 +6,7 @@ use crate::{
     format,
     kit::{El, Press, el, icon},
     model::{Block, HasModel, Message, Place, PublishedArtifact, ScreenCard},
+    panel::pulls,
     text::{
         artifacts::{Artifact, Fence, Language, of_message},
         marked::{Kind, lex},
@@ -20,6 +21,8 @@ pub enum Made {
     /// A page, on claude.ai or of the reply's own text.
     Page,
     Screen,
+    /// A pull request.
+    Pull,
 }
 
 /// The card of something called `title`, which is a `kind`.
@@ -173,7 +176,7 @@ fn following(message: &Message) -> Vec<Artifact> {
     all
 }
 
-/// The cards of the pages and screens a reply made that its answer does not place itself.
+/// The cards of the pages, screens and pull requests a reply made that its answer does not place itself.
 pub fn cards(of: &Of, cx: &mut App) -> Vec<(Made, Piece)> {
     let Some(message) = of.read(cx) else {
         return Vec::new();
@@ -185,6 +188,13 @@ pub fn cards(of: &Of, cx: &mut App) -> Vec<(Made, Piece)> {
     };
     let (pages, screens) = (message.published_artifacts.clone(), message.screens.clone());
     let in_window = SidePanels::of(cx).read(cx).shows_sites;
+    let pulls = {
+        let chat = of.chat.clone();
+        let message = chat.read(cx).message(&of.message).cloned();
+        message.map_or(Vec::new(), |message| {
+            pulls::made_by(&of.chat_id, &message, cx)
+        })
+    };
     let mut cards = Vec::new();
     for page in pages {
         let key = of.key(format_args!("page/{}", page.id));
@@ -205,6 +215,18 @@ pub fn cards(of: &Of, cx: &mut App) -> Vec<(Made, Piece)> {
             Made::Screen,
             Piece::new(key, version, move |_, _| {
                 screen_card(name.clone(), &screen).into_any_element()
+            }),
+        ));
+    }
+    for pull in pulls {
+        let key = of.key(format_args!("pull/{}", pull.number));
+        let stands = (pull.stands(), pull.added, pull.removed);
+        let version = made_of((&pull.title, pull.number, stands));
+        let (name, chat) = (key.clone(), of.chat_id.clone());
+        cards.push((
+            Made::Pull,
+            Piece::new(key, version, move |_, _| {
+                pulls::card(name.clone(), &chat, &pull).into_any_element()
             }),
         ));
     }

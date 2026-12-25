@@ -129,7 +129,7 @@ pub fn comparison_detail(files: &[SentFile]) -> SharedString {
         .filter(|(count, _)| *count > 0)
         .map(|(count, noun)| counted_as(count, noun))
         .collect();
-    parts.join(" · ").into()
+    parts.join(", ").into()
 }
 
 fn counted_as(count: usize, noun: &str) -> String {
@@ -180,7 +180,7 @@ pub fn viewer_columns(count: usize, tall: bool) -> usize {
 /// An image's dimensions and size, as its thumbnail and the viewer name them.
 pub fn image_label(size: Option<(u32, u32)>, count: u64) -> SharedString {
     match size {
-        Some((width, height)) => format!("{width} × {height} · {}", format::bytes(count)).into(),
+        Some((width, height)) => format!("{width} × {height}, {}", format::bytes(count)).into(),
         None => format::bytes(count).into(),
     }
 }
@@ -572,7 +572,7 @@ mod tests {
             comparison_detail(&[plain.clone(), plain.clone()]),
             "2 images"
         );
-        assert_eq!(comparison_detail(&[plain, model()]), "1 image · 1 model");
+        assert_eq!(comparison_detail(&[plain, model()]), "1 image, 1 model");
 
         // The panes take the shape of the widest image, bounded, and square with a model.
         let shaped = |files: &[SentFile]| pane_aspect(files);
@@ -598,7 +598,7 @@ mod tests {
 
     #[test]
     fn sizes_and_formats_read_as_1_x_writes_them() {
-        assert_eq!(image_label(Some((1440, 900)), 220), "1440 × 900 · 220 B");
+        assert_eq!(image_label(Some((1440, 900)), 220), "1440 × 900, 220 B");
         assert_eq!(image_label(None, 2048), "2.0 KB");
         assert_eq!(format_name("text/tab-separated-values"), "TSV");
         assert_eq!(format_name("audio/later"), "audio/later");

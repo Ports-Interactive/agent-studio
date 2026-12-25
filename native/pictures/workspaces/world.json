@@ -713,7 +713,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 3.1,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-21T12:18:52.000Z",
+       "ttl": 3600
+      }
      },
      "fileChanges": {
       "revision": 1,
@@ -1912,7 +1916,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.5829999999999987,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T14:58:00.000Z",
+       "ttl": 3600
+      }
      }
     }
    ]
@@ -1980,7 +1988,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T14:58:00.000Z",
+       "ttl": 3600
+      }
      }
     }
    ],
@@ -2125,7 +2137,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.21,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-23T20:42:36.000Z",
+       "ttl": 3600
+      }
      },
      "fileChanges": {
       "revision": 1,
@@ -2303,7 +2319,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.04,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-23T20:41:38.000Z",
+       "ttl": 3600
+      }
      },
      "timeSpent": {
       "version": 1,
@@ -2540,7 +2560,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.31499999999999984,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T14:58:00.000Z",
+       "ttl": 3600
+      }
      }
     }
    ]
@@ -2700,7 +2724,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.92,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T14:50:40.000Z",
+       "ttl": 3600
+      }
      },
      "fileChanges": {
       "revision": 1,
@@ -3013,7 +3041,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.13750000000000007,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T14:58:00.000Z",
+       "ttl": 3600
+      }
      }
     }
    ]
@@ -3106,7 +3138,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.012000000000000002,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T14:58:00.000Z",
+       "ttl": 3600
+      }
      }
     }
    ]
@@ -3308,7 +3344,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.2572500000000001,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T14:58:00.000Z",
+       "ttl": 3600
+      }
      }
     }
    ]
@@ -3524,7 +3564,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.1300000000000001,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T14:58:00.000Z",
+       "ttl": 3600
+      }
      }
     }
    ]
@@ -3812,7 +3856,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.060000000000000046,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T14:58:00.000Z",
+       "ttl": 3600
+      }
      }
     }
    ]
@@ -4074,7 +4122,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.8,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T13:41:36.000Z",
+       "ttl": 3600
+      }
      },
      "timeSpent": {
       "version": 1,
@@ -4268,7 +4320,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.12925000000000006,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T14:58:00.000Z",
+       "ttl": 3600
+      }
      }
     }
    ]
@@ -4390,7 +4446,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.09900000000000005,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T14:58:00.000Z",
+       "ttl": 3600
+      }
      }
     }
    ]
@@ -4465,7 +4525,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.31,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T12:40:52.000Z",
+       "ttl": 3600
+      }
      },
      "timeSpent": {
       "version": 1,
@@ -4577,7 +4641,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.06,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T13:42:38.000Z",
+       "ttl": 3600
+      }
      },
      "timeSpent": {
       "version": 1,
@@ -4726,7 +4794,11 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.38,
-      "costFrom": 0
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T00:15:14.000Z",
+       "ttl": 3600
+      }
      },
      "timeSpent": {
       "version": 1,

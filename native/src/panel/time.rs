@@ -5,7 +5,7 @@ use super::Of;
 use crate::{
     format::{self, Millis},
     frame,
-    kit::{self, Child, El, dollars, el, ib, icon, many, time},
+    kit::{self, Child, El, dollars, el, ib_of, icon, many, time},
     model::{ActivityStatus, HasModel, Message},
     usage::{
         self,
@@ -556,7 +556,7 @@ fn heading(of: &Of, first: &SharedString, at: usize, all: &[SharedString]) -> El
     let step = |name: &'static str, title: &'static str, to: Option<usize>| {
         let to = to.and_then(|to| all.get(to)).cloned();
         let (side, first) = (of.side.clone(), first.clone());
-        ib(name, title)
+        ib_of(name, 14., title)
             .key(SharedString::from(format!("time/{title}")))
             .class_if(to.is_none(), "dim")
             .disabled(to.is_none())

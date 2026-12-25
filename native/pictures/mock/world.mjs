@@ -102,7 +102,7 @@ function workspace(world) {
     });
     // How full its context is, as its last reply told.
     const told = messages.findLast((own) => own.role === 'assistant');
-    if (told && chat.ctx) told.usage = { ...told.usage, contextInput: chat.ctx * 1000, contextWindow: 400000, compactWindow: 400000 };
+    if (told && chat.ctx) told.usage = { ...told.usage, contextInput: chat.ctx * 1000, contextWindow: 400000, compactWindow: 400000, cache: { at: iso(chat.run ? now : Math.min(last + (told.durationMs ?? 0), now)), ttl: 3600 } };
     conversations.push({
       id: id(chat.id), title: chat.title, titleStatus: 'generated', settings: settings(chat), location: location(chat.p), createdAt: iso(last - 60e3), updatedAt: iso(last), messages,
       ...(chat.in === 'history' ? { archived: true } : {}), ...starts(chat),

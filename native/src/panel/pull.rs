@@ -281,7 +281,7 @@ pub fn draw(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<
     let mut all: Vec<Child> = vec![title.into(), line.into()];
     if !pull.body.trim().is_empty() {
         let key = SharedString::from(format!("pull/{}/body", pull.url));
-        let body = markdown(key, pull.body.clone()).card();
+        let body = markdown(key, pull.body.clone()).plain();
         all.push(el("div").put(body).into());
     }
     let url = pull.url.clone();
@@ -373,7 +373,7 @@ pub fn draw(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<
         for (at, own) in pull.notes.iter().enumerate() {
             let when = format::parse(&own.at).map(|at| super::ago(at, now));
             let key = SharedString::from(format!("pull/{}/note/{at}", pull.url));
-            let text = markdown(key, own.text.clone()).card();
+            let text = markdown(key, own.text.clone()).plain();
             let by = el("b").child(own.by.clone());
             let by = match when {
                 Some(when) => by.title(when),

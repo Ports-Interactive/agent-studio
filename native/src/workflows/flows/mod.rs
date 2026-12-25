@@ -445,7 +445,8 @@ impl Flows {
 
     /// The run that tried the step `node` of the workflow `id` last.
     pub fn try_of(&self, id: &str, node: &str) -> Option<&SharedString> {
-        self.tries.get(&(id.to_owned().into(), node.to_owned().into()))
+        self.tries
+            .get(&(id.to_owned().into(), node.to_owned().into()))
     }
 
     pub fn lease(&self, run: &str) -> Option<&Lease> {

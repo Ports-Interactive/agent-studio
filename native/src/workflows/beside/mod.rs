@@ -36,8 +36,7 @@ use crate::{
 use agent_studio_core::workflows::model::{Definition, StartConfig, config};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
-    IntoElement as _, Pixels,
-    ScrollHandle, SharedString, Subscription, Window, px,
+    IntoElement as _, Pixels, ScrollHandle, SharedString, Subscription, Window, px,
 };
 use std::collections::HashSet;
 use step::Step;
@@ -75,7 +74,11 @@ type Asks = Vec<(String, SharedString, SharedString)>;
 
 fn asks_in(definition: &Definition) -> Asks {
     let named = values::inputs(&definition.graph);
-    let starts = definition.graph.nodes.iter().filter(|node| node.kind == "start");
+    let starts = definition
+        .graph
+        .nodes
+        .iter()
+        .filter(|node| node.kind == "start");
     let inputs = starts.flat_map(|node| config::<StartConfig>(node, "start").inputs);
     let first: Vec<(String, String)> = inputs.map(|own| (own.name, own.default)).collect();
     let named = named.into_iter().map(|(name, label)| {
@@ -217,7 +220,9 @@ impl Side {
             self.asked.push((id.clone(), following));
         }
         let doc = cx.model().flows.read(cx).doc(id);
-        doc.and_then(|doc| doc.body.definition()).map(|own| asks_in(own)).unwrap_or_default()
+        doc.and_then(|doc| doc.body.definition())
+            .map(|own| asks_in(own))
+            .unwrap_or_default()
     }
 }
 
@@ -245,7 +250,10 @@ pub fn draw(
     cx: &mut App,
 ) -> El {
     let lay = frame::lay(window, cx);
-    let whole = el("aside.w-side").key("workflow-side").role("complementary").says("Settings");
+    let whole = el("aside.w-side")
+        .key("workflow-side")
+        .role("complementary")
+        .says("Settings");
     let whole = match stands.wide {
         true => whole
             .attr("data-wide", "")
@@ -255,7 +263,9 @@ pub fn draw(
     };
     let head = head(side, stands, window, cx);
     if let Some(chat) = chat {
-        return whole.child(head).child(el("div.w-chat-in").key("chat").child(Child::Any(chat)));
+        return whole
+            .child(head)
+            .child(el("div.w-chat-in").key("chat").child(Child::Any(chat)));
     }
     let width = match stands.wide {
         true => lay.right,
@@ -264,7 +274,10 @@ pub fn draw(
     };
     let width = px(width - 2. * SIDES);
     let own = side.read(cx);
-    let step = own.editor.as_ref().filter(|_| own.run.is_none() && !stands.dynamic);
+    let step = own
+        .editor
+        .as_ref()
+        .filter(|_| own.run.is_none() && !stands.dynamic);
     let step = step.and_then(|editor| editor.read(cx).selected().cloned());
     let shows = (stands.tab, stands.dynamic, own.run.clone(), step.clone());
     // Each of what it shows begins at its top.
@@ -286,16 +299,28 @@ pub fn draw(
         cx,
     );
     let own = el("div.scroll.panel-in.w-set").child(body);
-    let own = scrolled_by(SharedString::from(format!("side/{key}")), &scroll, own, window, cx);
+    let own = scrolled_by(
+        SharedString::from(format!("side/{key}")),
+        &scroll,
+        own,
+        window,
+        cx,
+    );
     whole.child(head).child(own)
 }
 
 /// Its edge, which makes it wider and shuts it.
 fn edge(at: f32, most: f32, window: &mut Window, cx: &mut App) -> El {
     let first = look::arranged::Arranged::default().panel.width;
-    grip("side panel", at, [frame::PANEL_LEAST, most], first, |width, cx| {
-        look::drift(cx, |own| own.panel.width = width);
-    })
+    grip(
+        "side panel",
+        at,
+        [frame::PANEL_LEAST, most],
+        first,
+        |width, cx| {
+            look::drift(cx, |own| own.panel.width = width);
+        },
+    )
     .flip(true)
     .shut(|width, cx| {
         let out = width < 190.;
@@ -320,7 +345,9 @@ fn head(side: &Entity<Side>, stands: Stands, window: &mut Window, cx: &mut App) 
     let own = side.read(cx);
     let id = own.id.clone();
     let editor = own.editor.clone().filter(|_| own.run.is_none());
-    let step = editor.as_ref().and_then(|editor| editor.read(cx).step().cloned());
+    let step = editor
+        .as_ref()
+        .and_then(|editor| editor.read(cx).step().cloned());
     let step = step.filter(|_| stands.tab == Tab::Step && !stands.dynamic);
     let first: SharedString = match (&own.run, &step) {
         _ if stands.dynamic => "Goal".into(),
@@ -328,7 +355,12 @@ fn head(side: &Entity<Side>, stands: Stands, window: &mut Window, cx: &mut App) 
         (None, Some(node)) => kind(&node.kind).map_or("Step", |kind| kind.label).into(),
         (None, None) => "Workflow".into(),
     };
-    let count = cx.model().flows.read(cx).runs_of(&id).map_or(0, |runs| runs.len());
+    let count = cx
+        .model()
+        .flows
+        .read(cx)
+        .runs_of(&id)
+        .map_or(0, |runs| runs.len());
     let mut list = vec![(Tab::Step, first, None)];
     // A run whose workflow is gone stands alone.
     if !stands.dynamic && own.editor.is_some() {
@@ -343,9 +375,11 @@ fn head(side: &Entity<Side>, stands: Stands, window: &mut Window, cx: &mut App) 
         going::show_tab(&of, tab, cx);
     });
     let back = step.and(editor).map(|editor| {
-        ib("arrow-left", "Back to the workflow").key("back").press(move |_, _, cx| {
-            editor.update(cx, |editor, cx| editor.select(None, cx));
-        })
+        ib("arrow-left", "Back to the workflow")
+            .key("back")
+            .press(move |_, _, cx| {
+                editor.update(cx, |editor, cx| editor.select(None, cx));
+            })
     });
     let close = ib("x", "Close").key("close").press(|_, window, cx| {
         going::show_beside(false, window, cx);
@@ -381,7 +415,9 @@ fn body(
         return Vec::new();
     };
     let step = step.and_then(|step| Step::of(side, &editor, step, cx));
-    side.update(cx, |side, cx| side.look_for(step.as_ref().map(|step| &*step.id), cx));
+    side.update(cx, |side, cx| {
+        side.look_for(step.as_ref().map(|step| &*step.id), cx)
+    });
     let all = match step {
         Some(step) => step_tab(&step, window, cx),
         None => whole::whole(side, &editor, window, cx),
@@ -403,7 +439,14 @@ fn step_tab(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
         typed: Some(std::rc::Rc::new(typed)),
         ..Default::default()
     };
-    let name = parts::text_of(step.field_id("title"), &node.title, "Name", hears, window, cx);
+    let name = parts::text_of(
+        step.field_id("title"),
+        &node.title,
+        "Name",
+        hears,
+        window,
+        cx,
+    );
     let focus = name.clone();
     let name = el("input.w-name")
         .key("name")
@@ -422,9 +465,11 @@ fn step_tab(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
             .press(move |_, _, cx| side.update(cx, |side, cx| side.try_step(&id, cx)))
     });
     let (side, own) = (step.side.clone(), step.id.clone());
-    let more = ib("ellipsis", "More").key("step-menu").press(move |press, window, cx| {
-        menus::of_step(&side, &own, kit::menu("flownode", press).ends(), window, cx);
-    });
+    let more = ib("ellipsis", "More")
+        .key("step-menu")
+        .press(move |press, window, cx| {
+            menus::of_step(&side, &own, kit::menu("flownode", press).ends(), window, cx);
+        });
     let title = el("div.w-title")
         .key("title")
         .class(family(&node.kind).class())
@@ -443,7 +488,8 @@ fn step_tab(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
     // A step that was just added begins where one writes.
     let fresh = step.editor.read(cx).fresh() == Some(&step.id);
     if fresh && step.side.read(cx).began.as_ref() != Some(&step.id) {
-        step.side.update(cx, |side, _| side.began = Some(step.id.clone()));
+        step.side
+            .update(cx, |side, _| side.began = Some(step.id.clone()));
         if let Some(first) = first {
             window.defer(cx, move |window, cx| first.focus(window, cx));
         }
@@ -457,8 +503,11 @@ fn step_tab(step: &Step, window: &mut Window, cx: &mut App) -> Vec<El> {
 /// What is wrong with a step.
 fn issues(step: &Step, cx: &App) -> Option<El> {
     let issues = step.editor.read(cx).issues().clone();
-    let own = issues.iter().filter(|issue| issue.node_id.as_deref() == Some(&*step.id));
-    let own: Vec<El> = own.map(|issue| el("p.bad").child(issue.message.clone())).collect();
+    let own = issues
+        .iter()
+        .filter(|issue| issue.node_id.as_deref() == Some(&*step.id));
+    let own: Vec<El> = own
+        .map(|issue| el("p.bad").child(issue.message.clone()))
+        .collect();
     (!own.is_empty()).then(|| parts::plain("issues").children(own))
 }
-

@@ -337,10 +337,22 @@ fn a_visual_is_as_high_as_its_page_and_opens_beside_and_large(cx: &mut TestAppCo
     let page = browsing.of("<p>First</p>");
     page.load(cx);
     page.say(Told::Said(json!({ "type": "height", "height": 240 })), cx);
-    click("only/visual/v", "/restart", cx);
+    click("only/visual/v", "/rotate-ccw", cx);
     assert_eq!(page.heard("show").len(), 1);
     browsing.load(cx);
     assert!(browsing.count() >= 1);
+    // What the agent wrote shows in place of the page, until it is started again or put away.
+    let wrote = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let drawn = cx.update(|window, _| window.drawn_texts());
+        drawn.iter().any(|(text, _)| text.contains("<p>First</p>"))
+    };
+    assert!(!wrote(cx));
+    click("only/visual/v", "/code", cx);
+    assert!(wrote(cx));
+    click("only/visual/v", "/rotate-ccw", cx);
+    assert!(!wrote(cx));
 }
 
 #[gpui_kit::test]

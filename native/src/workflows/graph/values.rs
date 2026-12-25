@@ -2,7 +2,10 @@
 //! itself, each by a name one can read. In the workflow a value stays written as `{{step.output}}`.
 use super::{Family, family, step_icon};
 use agent_studio_core::workflows::{
-    model::{Activation, Graph, MessageRef, Node, Output, Run, Stage, StartConfig, TriggerKind, config, trigger_of},
+    model::{
+        Activation, Graph, MessageRef, Node, Output, Run, Stage, StartConfig, TriggerKind, config,
+        trigger_of,
+    },
     templates::{placeholders, value_at, value_text},
 };
 use gpui_kit::SharedString;
@@ -36,10 +39,9 @@ pub fn spoken(name: &str) -> String {
     let mut before = ' ';
     for letter in name.chars() {
         let begins = letter.is_uppercase() && (before.is_lowercase() || before.is_ascii_digit());
-        if matches!(letter, '_' | '-' | ' ') || begins {
-            if !words.is_empty() && !words.ends_with(' ') {
-                words.push(' ');
-            }
+        let parts = matches!(letter, '_' | '-' | ' ') || begins;
+        if parts && !words.is_empty() && !words.ends_with(' ') {
+            words.push(' ');
         }
         if !matches!(letter, '_' | '-' | ' ') {
             match words.is_empty() {
@@ -94,7 +96,9 @@ impl FieldKind {
         let mut plain = schema.as_object()?.clone();
         plain.remove("title");
         let kinds = Self::ALL.into_iter();
-        kinds.into_iter().find(|kind| kind.schema() == Value::Object(plain.clone()))
+        kinds
+            .into_iter()
+            .find(|kind| kind.schema() == Value::Object(plain.clone()))
     }
 }
 
@@ -109,16 +113,20 @@ pub fn fields_of(schema: &str) -> Option<Vec<Field>> {
     if own.get("type")? != "object" || own.keys().any(|key| !known.contains(&key.as_str())) {
         return None;
     }
-    let fields = own.get("properties")?.as_object()?.iter().map(|(key, field)| {
-        Some(Field {
-            key: key.clone(),
-            name: match field["title"].as_str() {
-                Some(title) => title.to_owned(),
-                None => spoken(key),
-            },
-            kind: FieldKind::of(field)?,
-        })
-    });
+    let fields = own
+        .get("properties")?
+        .as_object()?
+        .iter()
+        .map(|(key, field)| {
+            Some(Field {
+                key: key.clone(),
+                name: match field["title"].as_str() {
+                    Some(title) => title.to_owned(),
+                    None => spoken(key),
+                },
+                kind: FieldKind::of(field)?,
+            })
+        });
     fields.collect()
 }
 
@@ -164,30 +172,43 @@ pub fn key_for(name: &str, taken: &HashSet<String>) -> String {
 }
 
 fn text<'a>(node: &'a Node, field: &str) -> &'a str {
-    node.config.get(field).and_then(Value::as_str).unwrap_or_default()
+    node.config
+        .get(field)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 fn is_on(node: &Node, field: &str) -> bool {
-    node.config.get(field).and_then(Value::as_bool).unwrap_or_default()
+    node.config
+        .get(field)
+        .and_then(Value::as_bool)
+        .unwrap_or_default()
 }
 
 /// Whether a step waits for what it starts, as it does unless told otherwise.
 fn waits(node: &Node) -> bool {
-    node.config.get("wait").and_then(Value::as_bool).unwrap_or(true)
+    node.config
+        .get("wait")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
 }
 
 /// What a trigger hands the run it starts.
 fn started(node: &Node) -> Vec<(String, String)> {
     let own = |values: &[(&str, &str)]| -> Vec<(String, String)> {
         let values = values.iter();
-        values.map(|(path, name)| ((*path).to_owned(), (*name).to_owned())).collect()
+        values
+            .map(|(path, name)| ((*path).to_owned(), (*name).to_owned()))
+            .collect()
     };
     match trigger_of(node) {
         TriggerKind::Manual => {
             let raw = node.config.get("inputs").and_then(Value::as_array);
             let inputs = raw.into_iter().flatten().filter_map(|input| {
                 let name = input["name"].as_str()?;
-                let label = input["label"].as_str().filter(|label| !label.trim().is_empty());
+                let label = input["label"]
+                    .as_str()
+                    .filter(|label| !label.trim().is_empty());
                 let label = label.map_or_else(|| spoken(name), str::to_owned);
                 Some((format!("input.{name}"), label))
             });
@@ -205,15 +226,18 @@ fn started(node: &Node) -> Vec<(String, String)> {
             ("trigger.json.status", "How it ended"),
             ("trigger.output", "What went wrong"),
         ]),
-        TriggerKind::Webhook => {
-            own(&[("trigger.json", "What was sent"), ("trigger.headers", "Its headers")])
-        }
-        TriggerKind::Computer => {
-            own(&[("trigger.json.computer", "The computer"), ("trigger.output", "What happened")])
-        }
-        TriggerKind::Usage => {
-            own(&[("trigger.json.account", "Whose limit"), ("trigger.output", "What happened")])
-        }
+        TriggerKind::Webhook => own(&[
+            ("trigger.json", "What was sent"),
+            ("trigger.headers", "Its headers"),
+        ]),
+        TriggerKind::Computer => own(&[
+            ("trigger.json.computer", "The computer"),
+            ("trigger.output", "What happened"),
+        ]),
+        TriggerKind::Usage => own(&[
+            ("trigger.json.account", "Whose limit"),
+            ("trigger.output", "What happened"),
+        ]),
         TriggerKind::Watch => own(&[
             ("trigger.json", "What it found"),
             ("trigger.id", "Its id"),
@@ -227,7 +251,9 @@ pub fn gives(node: &Node) -> Vec<(String, String)> {
     let key = &node.key;
     let own = |values: &[(&str, &str)]| -> Vec<(String, String)> {
         let values = values.iter();
-        values.map(|(path, name)| (format!("{key}.{path}"), (*name).to_owned())).collect()
+        values
+            .map(|(path, name)| (format!("{key}.{path}"), (*name).to_owned()))
+            .collect()
     };
     match node.kind.as_str() {
         "start" => started(node),
@@ -266,13 +292,21 @@ pub fn gives(node: &Node) -> Vec<(String, String)> {
         }
         "set" => {
             let values = node.config.get("values").and_then(Value::as_array);
-            let named = values.into_iter().flatten().filter_map(|value| value["name"].as_str());
-            named.map(|name| (format!("{key}.json.{name}"), spoken(name))).collect()
+            let named = values
+                .into_iter()
+                .flatten()
+                .filter_map(|value| value["name"].as_str());
+            named
+                .map(|name| (format!("{key}.json.{name}"), spoken(name)))
+                .collect()
         }
         "workflow" => {
             let mut all = own(&[("run", "Its run")]);
             if waits(node) {
-                all.splice(0..0, own(&[("output", "What it gave"), ("json", "The same as data")]));
+                all.splice(
+                    0..0,
+                    own(&[("output", "What it gave"), ("json", "The same as data")]),
+                );
             }
             all
         }
@@ -357,7 +391,9 @@ pub fn before<'a>(graph: &'a Graph, id: &str) -> Vec<&'a Node> {
     }
     known.remove(id);
     let nodes = graph.nodes.iter();
-    nodes.filter(|node| known.contains(node.id.as_str())).collect()
+    nodes
+        .filter(|node| known.contains(node.id.as_str()))
+        .collect()
 }
 
 /// Whether the step `id` is one of what the loop `node` does for each entry.
@@ -381,7 +417,10 @@ fn is_within(graph: &Graph, node: &Node, id: &str) -> bool {
 /// What the texts of the step `id` can name, from the nearest step to the run itself.
 pub fn givers(graph: &Graph, id: &str) -> Vec<Giver> {
     let shared = |values: Vec<(String, String)>| -> Vec<(String, SharedString)> {
-        values.into_iter().map(|(path, name)| (path, name.into())).collect()
+        values
+            .into_iter()
+            .map(|(path, name)| (path, name.into()))
+            .collect()
     };
     let steps = before(graph, id).into_iter().rev().map(|node| {
         let mut values = gives(node);
@@ -401,9 +440,14 @@ pub fn givers(graph: &Graph, id: &str) -> Vec<Giver> {
         name: "This run".into(),
         icon: "play",
         family: Family::Order,
-        values: OF_THE_RUN.map(|(path, name)| (path.to_owned(), name.into())).to_vec(),
+        values: OF_THE_RUN
+            .map(|(path, name)| (path.to_owned(), name.into()))
+            .to_vec(),
     };
-    steps.chain([run]).filter(|giver| !giver.values.is_empty()).collect()
+    steps
+        .chain([run])
+        .filter(|giver| !giver.values.is_empty())
+        .collect()
 }
 
 /// The path of the value `text` is, where it is one and nothing else.
@@ -429,7 +473,8 @@ pub struct Values<'a> {
 impl<'a> Values<'a> {
     fn latest(&self, node: &str) -> Option<&'a Activation> {
         let ran = self.run.activations.iter().rev();
-        ran.into_iter().find(|step| step.node_id == node && step.status == Stage::Done)
+        ran.into_iter()
+            .find(|step| step.node_id == node && step.status == Stage::Done)
     }
 
     /// What `output` is as text: its own text, the reply it names, or its value.
@@ -443,7 +488,11 @@ impl<'a> Values<'a> {
         if let Some(said) = output.reply.as_ref().and_then(self.replies) {
             return said;
         }
-        output.json.as_ref().map(|json| value_text(Some(json))).unwrap_or_default()
+        output
+            .json
+            .as_ref()
+            .map(|json| value_text(Some(json)))
+            .unwrap_or_default()
     }
 
     fn field(&self, output: Option<&Output>, rest: &[&str]) -> Option<Value> {
@@ -492,7 +541,9 @@ impl<'a> Values<'a> {
                         value_at(Some(&headers), &rest[1..]).cloned()
                     }
                     Some("json") => value_at(trigger.payload.as_ref(), &rest[1..]).cloned(),
-                    _ => Some(trigger.text.clone()).filter(|text| !text.is_empty()).map(Value::from),
+                    _ => Some(trigger.text.clone())
+                        .filter(|text| !text.is_empty())
+                        .map(Value::from),
                 };
             }
             _ => {}
@@ -575,9 +626,15 @@ mod tests {
             let named = named(&graph, path);
             (named.name.to_string(), named.from.to_string(), named.gone)
         };
-        assert_eq!(name("input.change"), ("What to change".into(), "start".into(), false));
+        assert_eq!(
+            name("input.change"),
+            ("What to change".into(), "start".into(), false)
+        );
         assert_eq!(name("input.baseBranch").0, "Base branch");
-        assert_eq!(name("draft.json.sum"), ("In one line".into(), "draft".into(), false));
+        assert_eq!(
+            name("draft.json.sum"),
+            ("In one line".into(), "draft".into(), false)
+        );
         assert_eq!(name("draft.output").0, "Its answer");
         assert_eq!(name("look.json.failed.0").0, "0");
         assert_eq!(name("previous.output").0, "What the step before gave");
@@ -591,10 +648,15 @@ mod tests {
         let of = |id: &str| -> Vec<(String, Vec<String>)> {
             let givers = givers(&graph, id).into_iter();
             let paths = |giver: Giver| giver.values.into_iter().map(|(path, _)| path).collect();
-            givers.map(|giver| (giver.name.to_string(), paths(giver))).collect()
+            givers
+                .map(|giver| (giver.name.to_string(), paths(giver)))
+                .collect()
         };
         let look = of("look");
-        assert_eq!(look[0], ("each".into(), vec!["item".into(), "index".into()]));
+        assert_eq!(
+            look[0],
+            ("each".into(), vec!["item".into(), "index".into()])
+        );
         assert_eq!(look[1].1, ["draft.output", "draft.json.sum"]);
         assert_eq!(look.last().unwrap().0, "This run");
         // After the loop, what came of all of it.
@@ -605,14 +667,29 @@ mod tests {
     #[test]
     fn an_answer_in_fields_is_a_schema_of_them() {
         let fields = vec![
-            Field { key: "sum".into(), name: "In one line".into(), kind: FieldKind::Text },
-            Field { key: "files".into(), name: "Files".into(), kind: FieldKind::List },
-            Field { key: "ok".into(), name: "All done".into(), kind: FieldKind::YesNo },
+            Field {
+                key: "sum".into(),
+                name: "In one line".into(),
+                kind: FieldKind::Text,
+            },
+            Field {
+                key: "files".into(),
+                name: "Files".into(),
+                kind: FieldKind::List,
+            },
+            Field {
+                key: "ok".into(),
+                name: "All done".into(),
+                kind: FieldKind::YesNo,
+            },
         ];
         assert_eq!(fields_of(&schema_of(&fields)), Some(fields));
         assert_eq!(fields_of(""), Some(Vec::new()));
         // One that asks for more is written by hand.
-        assert_eq!(fields_of(r#"{"type":"object","properties":{"a":{"type":"string","enum":["x"]}}}"#), None);
+        assert_eq!(
+            fields_of(r#"{"type":"object","properties":{"a":{"type":"string","enum":["x"]}}}"#),
+            None
+        );
         assert_eq!(fields_of("{"), None);
         let taken = HashSet::from(["in_one_line".to_owned()]);
         assert_eq!(key_for("In one line!", &taken), "in_one_line_2");
@@ -634,10 +711,19 @@ mod tests {
             ],
         }));
         let replies = |_: &MessageRef| Some("Two files changed.".to_owned());
-        let values = Values { run: &run, replies: &replies };
+        let values = Values {
+            run: &run,
+            replies: &replies,
+        };
         assert_eq!(values.text("input.change").as_deref(), Some("The toolbar"));
-        assert_eq!(values.text("draft.output").as_deref(), Some("Two files changed."));
-        assert_eq!(values.text("draft.json.files").as_deref(), Some("a.rs, b.rs"));
+        assert_eq!(
+            values.text("draft.output").as_deref(),
+            Some("Two files changed.")
+        );
+        assert_eq!(
+            values.text("draft.json.files").as_deref(),
+            Some("a.rs, b.rs")
+        );
         assert_eq!(values.text("draft.json.files.1").as_deref(), Some("b.rs"));
         assert_eq!(values.text("list.output"), None, "it never finished");
         assert_eq!(only_value("{{ draft.output }}"), Some("draft.output"));

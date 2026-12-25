@@ -141,7 +141,11 @@ fn goal(cards: &Cards, high: &dyn Fn(&str) -> f64, wide: f64) -> Laid {
     let mut depth: HashMap<&SharedString, usize> = tasks.iter().map(|card| (&card.id, 0)).collect();
     for _ in 0..tasks.len() {
         let mut moved = false;
-        for link in cards.links.iter().filter(|link| known.contains(&link.source)) {
+        for link in cards
+            .links
+            .iter()
+            .filter(|link| known.contains(&link.source))
+        {
             let from = depth[&link.source] + 1;
             let Some(own) = depth.get_mut(&link.target) else {
                 continue;
@@ -160,7 +164,10 @@ fn goal(cards: &Cards, high: &dyn Fn(&str) -> f64, wide: f64) -> Laid {
     let mut first = true;
     let deepest = depth.values().copied().max().unwrap_or_default();
     for level in 0..=deepest {
-        let own: Vec<_> = tasks.iter().filter(|card| depth[&card.id] == level).collect();
+        let own: Vec<_> = tasks
+            .iter()
+            .filter(|card| depth[&card.id] == level)
+            .collect();
         for row in own.chunks(columns) {
             for (at, card) in row.iter().enumerate() {
                 let spot = Spot {
@@ -188,7 +195,9 @@ fn steps(cards: &Cards, high: &dyn Fn(&str) -> f64) -> Laid {
         .collect();
     let leads = |id: &str, port: Option<&str>| -> Vec<&Link> {
         let own = links.iter().filter(|link| link.source == id);
-        own.filter(|link| port.is_none_or(|port| link.port == port)).copied().collect()
+        own.filter(|link| port.is_none_or(|port| link.port == port))
+            .copied()
+            .collect()
     };
     let mut laid = Laid::default();
     // A line that leads back up is found by walking down from the starts; it pushes nothing.
@@ -201,8 +210,13 @@ fn steps(cards: &Cards, high: &dyn Fn(&str) -> f64) -> Laid {
         }
         let mut seen: HashMap<&SharedString, Seen> = HashMap::new();
         let next = |id: &SharedString| -> Vec<&Link> {
-            let ways = cards.card(id).map(|card| card.ways.as_slice()).unwrap_or_default();
-            ways.iter().flat_map(|way| leads(id, Some(&way.port))).collect()
+            let ways = cards
+                .card(id)
+                .map(|card| card.ways.as_slice())
+                .unwrap_or_default();
+            ways.iter()
+                .flat_map(|way| leads(id, Some(&way.port)))
+                .collect()
         };
         let is_root = |id: &SharedString| !links.iter().any(|link| link.target == *id);
         let roots = cards.cards.iter().rev().filter(|card| is_root(&card.id));
@@ -235,7 +249,9 @@ fn steps(cards: &Cards, high: &dyn Fn(&str) -> f64) -> Laid {
     let mut row: HashMap<&SharedString, usize> = HashMap::new();
     let mut lone = 0.;
     for id in &order {
-        let ins = links.iter().filter(|link| link.target == **id && !laid.back.contains(&link.id));
+        let ins = links
+            .iter()
+            .filter(|link| link.target == **id && !laid.back.contains(&link.id));
         let ins: Vec<&&Link> = ins.collect();
         let above = ins.iter().filter_map(|link| row.get(&link.source));
         row.insert(id, above.map(|row| row + 1).max().unwrap_or_default());
@@ -286,10 +302,16 @@ fn steps(cards: &Cards, high: &dyn Fn(&str) -> f64) -> Laid {
         y += highest + BELOW;
     }
     // The last step of what a loop does each time leads home to it.
-    for card in cards.cards.iter().filter(|card| card.ways.iter().any(|way| way.port == "each")) {
+    for card in cards
+        .cards
+        .iter()
+        .filter(|card| card.ways.iter().any(|way| way.port == "each"))
+    {
         let mut known: HashSet<&SharedString> = HashSet::new();
-        let mut from: Vec<&SharedString> =
-            leads(&card.id, Some("each")).iter().map(|link| &link.target).collect();
+        let mut from: Vec<&SharedString> = leads(&card.id, Some("each"))
+            .iter()
+            .map(|link| &link.target)
+            .collect();
         while let Some(id) = from.pop() {
             if *id == card.id || !known.insert(id) {
                 continue;

@@ -25,7 +25,7 @@ mod message;
 mod notes;
 mod page;
 pub mod parts;
-mod recall;
+pub(crate) mod recall;
 mod seen_end;
 mod start;
 mod started;

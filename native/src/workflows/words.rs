@@ -4,11 +4,8 @@ use crate::{
     format::{self, Look, Millis},
     model::Provider,
 };
+use agent_studio_core::workflows::model::Hours;
 use gpui_kit::SharedString;
-use agent_studio_core::workflows::{
-    js,
-    model::Hours,
-};
 
 pub const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /// The days as the settings show them, from Monday.
@@ -57,13 +54,9 @@ pub fn hours_label(hours: &Hours) -> String {
     }
 }
 
-/// A time of day as one says it: 7:00 rather than 07:00.
+/// A time of day as the system writes it.
 pub fn clock(at: Millis) -> String {
-    let time = js::clock(at);
-    match time.strip_prefix('0') {
-        Some(rest) if !rest.starts_with(':') => rest.to_owned(),
-        _ => time,
-    }
+    format::time(at, Look::Time)
 }
 
 /// When a run started or ended: its time today, else its day by name in the last week, or its date.
@@ -156,12 +149,13 @@ mod tests {
     fn a_run_is_told_by_its_day_while_that_is_near() {
         format::set_locale("en-US");
         let day = 24 * 60 * 60 * 1000;
-        let now = format::start_of_day(format::parse("2026-12-24T12:00:00.000Z").unwrap()) + day / 2;
+        let now =
+            format::start_of_day(format::parse("2026-12-24T12:00:00.000Z").unwrap()) + day / 2;
         let at = |back: i64| run_time(Some(&format::iso(now - back)), now);
-        assert_eq!(at(5 * 60 * 60 * 1000), "7:00");
-        assert_eq!(at(day), "Yesterday 12:00");
-        assert_eq!(at(3 * day), "Monday 12:00");
-        assert_eq!(at(8 * day), "Dec 16, 12:00");
+        assert_eq!(at(5 * 60 * 60 * 1000), "7:00 AM");
+        assert_eq!(at(day), "Yesterday 12:00 PM");
+        assert_eq!(at(3 * day), "Monday 12:00 PM");
+        assert_eq!(at(8 * day), "Dec 16, 12:00 PM");
         assert_eq!(run_time(None, now), "");
     }
 
@@ -182,5 +176,4 @@ mod tests {
         );
         assert_eq!(hours(&[], "09:00", "10:00"), "No days 09:00–10:00");
     }
-
 }

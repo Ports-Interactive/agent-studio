@@ -43,7 +43,9 @@ native/pictures/mock/all-looks.sh                        # every look that was d
 
 - Selectors, `:is :not :has :nth-* :empty`, states, `::before ::after ::placeholder`, `var()`, `calc()`
   with shares and pixels, `color-mix`, grid, flex, blocks, text in lines with boxes among it, gradients,
-  shadows, masks in cells, corners in steps, transitions, keyframes, container queries, zoom.
+  shadows, masks in cells, corners in steps, transitions, keyframes, container queries, zoom. What is
+  zoomed as a transform would, as a workflow's graph is, also says `--magnified`: its letters then stand
+  in their lines as they did before.
 - `sheet.unread` names what it does not know, and a test holds it to nothing.
 - `:has()` and `:nth-child()` see elements, not what stands in a view of its own. A state that a parent's
   look goes by is a class of the parent.
@@ -218,5 +220,5 @@ area under [State](#state). Nothing is pushed.
 | Side panel | done: `panel/` holds the tabs and what opens inside, `panels/` the pages, files and sub-agents of each chat, `viewers/viewer.rs` one file as large as the window |
 | Usage, Settings, Now, the dialogs of accounts and computers | done, with their tests |
 | Customize | done |
-| Workflows and screens | to do |
+| Workflows and screens | done, with the kit of what agents make |
 

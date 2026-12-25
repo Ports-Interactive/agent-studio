@@ -3,7 +3,9 @@ use super::*;
 use crate::workflows::Tab;
 
 fn tab(shown: &mut Shown) -> Tab {
-    shown.cx.update(|_, cx| cx.model().flows.read(cx).beside.tab)
+    shown
+        .cx
+        .update(|_, cx| cx.model().flows.read(cx).beside.tab)
 }
 
 #[gpui_kit::test]
@@ -13,10 +15,15 @@ fn a_workflow_is_a_page_whose_chat_is_a_tab_beside_its_graph(cx: &mut TestAppCon
     let page = Place::Workflow(id);
     assert_eq!(shown.at(), page);
     let (graph, side) = (shown.place("The graph"), shown.place("workflow-side"));
-    assert!(graph.unwrap().right() <= side.unwrap().left(), "one beside the other");
+    assert!(
+        graph.unwrap().right() <= side.unwrap().left(),
+        "one beside the other"
+    );
     // The chat that makes it shows in the same tab of the window, which stays that workflow's.
     let tabs = |shown: &mut Shown| {
-        shown.cx.update(|_, cx| cx.model().nav.read(cx).tabs().len())
+        shown
+            .cx
+            .update(|_, cx| cx.model().nav.read(cx).tabs().len())
     };
     let before = tabs(&mut shown);
     shown.presses("Chat");
@@ -84,7 +91,14 @@ fn one_that_pursues_a_goal_shows_that_and_its_tasks(cx: &mut TestAppContext) {
     let mut shown = show("Make the sound effects, running", cx);
     shown.stretch();
     assert!(shown.has("card/goal") && shown.has("card/orchestrator"));
-    for says in ["Goal", "Leads", "Tasks", "Beside the tasks", "What it did", "Notes"] {
+    for says in [
+        "Goal",
+        "Leads",
+        "Tasks",
+        "Beside the tasks",
+        "What it did",
+        "Notes",
+    ] {
         assert!(shown.beside(says), "{says}");
     }
     let run = shown.run(&shown.id("Make the sound effects, running"));
@@ -95,14 +109,18 @@ fn one_that_pursues_a_goal_shows_that_and_its_tasks(cx: &mut TestAppContext) {
     };
     // The chat of the one that leads is beside its graph, that of one it started a page of its own.
     let title = |shown: &mut Shown, chat: &SharedString| {
-        shown.cx.update(|_, cx| crate::workflows::title_around(Some(chat), cx))
+        shown
+            .cx
+            .update(|_, cx| crate::workflows::title_around(Some(chat), cx))
     };
     let (agent, leads) = (chat_of("Footsteps"), chat_of("Orchestrator 2"));
     assert_eq!(title(&mut shown, &agent), None);
     assert_eq!(title(&mut shown, &leads).unwrap(), "Make the sound effects");
     shown.presses("Chat");
     assert_eq!(shown.at(), Place::Chat(leads));
-    shown.cx.update(|_, cx| crate::workflows::open_chat(&agent, cx));
+    shown
+        .cx
+        .update(|_, cx| crate::workflows::open_chat(&agent, cx));
     settle(shown.cx);
     assert_eq!(shown.at(), Place::Chat(agent));
     assert!(!shown.has("What the run did"));
@@ -120,12 +138,16 @@ fn what_is_gone_says_so(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_new_workflow_is_asked_for_and_made_by_its_chat(cx: &mut TestAppContext) {
     let ready = |held: &mut Value| {
-        for status in held["accounts"]["statuses"].as_object_mut().unwrap().values_mut() {
+        for status in held["accounts"]["statuses"]
+            .as_object_mut()
+            .unwrap()
+            .values_mut()
+        {
             status["auth"] = "ready".into();
         }
     };
     let mut shown = open(workspace(ready), cx);
-    shown.cx.update(|window, cx| super::super::new(window, cx));
+    shown.cx.update(super::super::new);
     settle(shown.cx);
     // Nothing is made of nothing.
     let off = crate::testing::disabled(shown.cx);
@@ -148,13 +170,16 @@ fn a_new_workflow_is_asked_for_and_made_by_its_chat(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_ready_made_one_is_there_at_once(cx: &mut TestAppContext) {
     let mut shown = open(workspace(|_| {}), cx);
-    shown.cx.update(|window, cx| super::super::new(window, cx));
+    shown.cx.update(super::super::new);
     settle(shown.cx);
     shown.click("Review requests");
     let listed = shown.store.list(0).unwrap();
     let docs = listed["docs"].as_array().unwrap();
     let made = docs.iter().find(|doc| doc["title"] == "Review requests");
-    let made = made.expect("it was saved")["id"].as_str().unwrap().to_owned();
+    let made = made.expect("it was saved")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert_eq!(shown.at(), Place::Workflow(made.into()));
     assert!(shown.has("The graph"));
 }
@@ -164,7 +189,9 @@ fn a_chat_becomes_a_workflow_by_the_name_it_is_given(cx: &mut TestAppContext) {
     let mut shown = open(workspace(|_| {}), cx);
     let chat = shown.cx.update(|_, cx| {
         let workspace = cx.model().workspace.read(cx);
-        let row = workspace.rows().find(|row| row.title == "Rename the settings page");
+        let row = workspace
+            .rows()
+            .find(|row| row.title == "Rename the settings page");
         row.unwrap().id.clone()
     });
     shown.cx.update(|window, cx| {

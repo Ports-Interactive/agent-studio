@@ -10,14 +10,14 @@ use crate::{
 };
 use agent_studio_core::workflows::{js, model::Graph, templates::placeholders};
 use gpui_kit::{
-    App, AppContext as _, Context, Edges, ElementId, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, RenderOnce, Role, SharedString,
-    Styled as _, Subscription, Window,
+    App, AppContext as _, Context, Edges, ElementId, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _,
+    RenderOnce, Role, SharedString, Styled as _, Subscription, Window,
     base::input::{
         IndentInline, InlineToken, InputAccessibility, InputContent, InputEvent, InputState,
         OutdentInline, Textarea, TextareaState,
     },
-    div, px,
+    canvas, div, px,
 };
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
@@ -63,6 +63,7 @@ impl Saying {
         let (first, of) = (value.clone(), graph.clone());
         let text = cx.new(|cx| {
             let mut text = TextareaState::new(window, cx);
+            text.set_auto_grow(1, usize::MAX, cx);
             text.set_value(content(&first, &of), window, cx);
             text
         });
@@ -144,7 +145,9 @@ fn bring(
             Some(_) => place,
             None => whole.len()..whole.len(),
         };
-        if text.replace_range_with_token(place, own, window, cx).is_ok()
+        if text
+            .replace_range_with_token(place, own, window, cx)
+            .is_ok()
             && end == whole.len()
         {
             // What is written next is apart from it.
@@ -232,6 +235,11 @@ impl Say {
                 focuses.focus_handle(cx).focus(window, cx);
             })
             .child(Child::Any(field.into_any_element()));
+        // With the room it has at its edges.
+        let write = match rows {
+            1 => write,
+            _ => write.style(format!("min-height:{}em", rows as f32 * 1.55 + 0.9)),
+        };
         let (of, label) = (step.clone(), self.label);
         let says = format!("Bring a value into: {label}");
         let brings = el("button.w-bring")
@@ -247,7 +255,11 @@ impl Say {
                 let at = menu("value", press).ends().label(label.clone());
                 open_values(&of, at, None, choose, None, window, cx);
             });
-        el("div.w-say").key(id).class_if(rows == 1, "one").child(write).child(brings)
+        el("div.w-say")
+            .key(id)
+            .class_if(rows == 1, "one")
+            .child(write)
+            .child(brings)
     }
 }
 
@@ -288,18 +300,17 @@ impl RenderOnce for Field {
             true => label,
             false => format!("{label}, {}", self.hint).into(),
         };
-        let kept = window.use_keyed_state((self.id.clone(), "rows"), cx, |_, _| 0);
-        if *kept.read(cx) != rows {
-            kept.update(cx, |kept, _| *kept = rows);
-            self.text.update(cx, |text, cx| text.set_auto_grow(rows, usize::MAX, cx));
-        }
         self.text.update(cx, |text, _| {
             let mut colors = ui::editor_colors(&look);
             colors.foreground = color;
             text.set_editor_style(colors);
             text.set_editor_paddings(Edges::default());
             text.on_context_menu(menu);
-            let role = if rows == 1 { Role::TextInput } else { Role::MultilineTextInput };
+            let role = if rows == 1 {
+                Role::TextInput
+            } else {
+                Role::MultilineTextInput
+            };
             text.set_accessibility(InputAccessibility::new(Some(role)).with_label(Some(label)));
         });
         if rows > 1 {
@@ -307,10 +318,15 @@ impl RenderOnce for Field {
         }
         let hangs = ui::hanging(&font, size, window);
         let own = self.text.read(cx);
-        let lines = own.display_map().wrap_row_count().max(rows);
+        let taken = own.display_map().wrap_row_count();
+        let lines = taken.max(1);
         let empty = own.value().is_empty();
         let hint = empty.then(|| {
-            let hint = div().absolute().inset_0().overflow_hidden().child(self.hint);
+            let hint = div()
+                .absolute()
+                .inset_0()
+                .overflow_hidden()
+                .child(self.hint);
             hint.text_color(look.text_faint)
         });
         let marks = self.marks.clone();
@@ -338,8 +354,27 @@ impl RenderOnce for Field {
                         text.replace("", window, cx);
                     });
                 });
-                open_values(&step, at.label("Value"), Some(path), choose, Some(drop), window, cx);
+                open_values(
+                    &step,
+                    at.label("Value"),
+                    Some(path),
+                    choose,
+                    Some(drop),
+                    window,
+                    cx,
+                );
             });
+        // How its text breaks is known once it was laid out this wide: as high as that has it then.
+        let breaks = self.text.clone();
+        let high = canvas(
+            move |_, window, cx| {
+                if breaks.read(cx).display_map().wrap_row_count() != taken {
+                    window.defer(cx, move |_, cx| breaks.update(cx, |_, cx| cx.notify()));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute();
         div()
             .id((self.id.clone(), "field"))
             .takes_text(&self.text)
@@ -377,6 +412,7 @@ impl RenderOnce for Field {
                     .right(px(-KEPT) - hangs)
                     .child(typed),
             )
+            .child(high)
     }
 }
 
@@ -386,7 +422,10 @@ type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Whether `giver` or one of its values is called by what is sought.
 fn found(giver: Giver, sought: &str) -> Option<Giver> {
     let values = giver.values.iter().filter(|(_, name)| {
-        sought.is_empty() || format!("{} {name}", giver.name).to_lowercase().contains(sought)
+        sought.is_empty()
+            || format!("{} {name}", giver.name)
+                .to_lowercase()
+                .contains(sought)
     });
     let values: Vec<_> = values.cloned().collect();
     (!values.is_empty()).then_some(Giver { values, ..giver })
@@ -439,11 +478,20 @@ fn open_values(
             let heading = el("h5").child(mark).child(giver.name.clone());
             let entries: Vec<Child> = entries.map(Into::into).collect();
             let section = el("section").class(giver.family.class());
-            Some(section.key(giver.name.clone()).child(heading).children(entries))
+            Some(
+                section
+                    .key(giver.name.clone())
+                    .child(heading)
+                    .children(entries),
+            )
         });
         let sections: Vec<El> = sections.collect();
-        let none = sections.is_empty().then(|| el("p.none").child("Nothing found."));
-        let list = el("div.menu-list.w-values").children(sections).children(none);
+        let none = sections
+            .is_empty()
+            .then(|| el("p.none").child("Nothing found."));
+        let list = el("div.menu-list.w-values")
+            .children(sections)
+            .children(none);
         let (takes, enters) = (takes.clone(), enters.clone());
         let mut all: Vec<Child> = vec![
             finder(&finds, "Find a value", move |window, cx| {
@@ -458,7 +506,9 @@ fn open_values(
         ];
         if let Some(drop) = drop.clone() {
             all.push(el("hr").into());
-            let out = item("Take it out").icon("x").press(move |window, cx| drop(window, cx));
+            let out = item("Take it out")
+                .icon("x")
+                .press(move |window, cx| drop(window, cx));
             all.push(out.into());
         }
         all
@@ -472,7 +522,9 @@ pub fn finder(
     label: &'static str,
     enter: impl Fn(&mut Window, &mut App) + 'static,
 ) -> El {
-    let input = el("input.menu-find").key("find").child(crate::kit::typed(finds, label));
+    let input = el("input.menu-find")
+        .key("find")
+        .child(crate::kit::typed(finds, label));
     el("label.w-find")
         .key("find-in-it")
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
@@ -537,9 +589,16 @@ mod tests {
         let text = SharedString::from("Read {{draft.output}}, then {{ gone.output }}.");
         let content = content(&text, &graph());
         assert_eq!(*content.text(), text);
-        let marks: Vec<_> = content.tokens().iter().map(|own| own.token().clone()).collect();
+        let marks: Vec<_> = content
+            .tokens()
+            .iter()
+            .map(|own| own.token().clone())
+            .collect();
         assert_eq!(marks.len(), 2);
-        assert_eq!((&**marks[0].id(), &**marks[0].label()), ("draft.output", "draft: Its answer"));
+        assert_eq!(
+            (&**marks[0].id(), &**marks[0].label()),
+            ("draft.output", "draft: Its answer")
+        );
         // One that names nothing any more says so.
         assert_eq!(&**marks[1].label(), "gone.output: Gone");
     }

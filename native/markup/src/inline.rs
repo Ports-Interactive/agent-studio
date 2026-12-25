@@ -432,10 +432,9 @@ impl Laid {
     fn rises(&self, line: &ShapedLine, letters: &Letters, window: &Window) -> [Pixels; 2] {
         let scale = window.scale_factor();
         let height = px(letters.line_px(scale));
-        let ascent = window.pixel_snap(line.ascent);
-        let descent = window.pixel_snap(line.descent);
-        let room = (height - ascent - descent) * scale / 2.;
-        let above = ascent + (room + px(1. / 128.)).floor() / scale;
+        let [ascent, descent] = reaches(line, letters.drawn, window);
+        let room = (height - ascent - descent) / letters.drawn * scale / 2.;
+        let above = ascent + (room + px(1. / 128.)).floor() / scale * letters.drawn;
         [above, height - above]
     }
 
@@ -533,10 +532,7 @@ impl Laid {
                 continue;
             };
             let own = shape("x", &around.computed.letters, window);
-            let (ascent, descent) = (
-                window.pixel_snap(own.ascent),
-                window.pixel_snap(own.descent),
-            );
+            let [ascent, descent] = reaches(&own, around.computed.letters.drawn, window);
             let padding = &around.computed.style.padding;
             let bounds = Bounds::from_corners(
                 point(from + left, base - ascent - fixed(&padding.top, window)),
@@ -549,6 +545,12 @@ impl Laid {
             paint::beneath(&around.computed, bounds, window);
         }
     }
+}
+
+/// How far the letters of `line` reach above and below where they stand, in whole pixels of the display at
+/// the size they were set in, of which they are drawn `drawn` times.
+fn reaches(line: &ShapedLine, drawn: f32, window: &Window) -> [Pixels; 2] {
+    [line.ascent, line.descent].map(|own| window.pixel_snap(own / drawn) * drawn)
 }
 
 impl Element for Inline {

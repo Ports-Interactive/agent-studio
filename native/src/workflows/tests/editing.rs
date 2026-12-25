@@ -5,13 +5,17 @@ use gpui_kit::point;
 
 fn node<'a>(definition: &'a Definition, id: &str) -> &'a Node {
     let mut nodes = definition.graph.nodes.iter();
-    nodes.find(|node| node.id == id).unwrap_or_else(|| panic!("there is no step {id}"))
+    nodes
+        .find(|node| node.id == id)
+        .unwrap_or_else(|| panic!("there is no step {id}"))
 }
 
 /// What leads where, as `check:true>fix`.
 fn lines(definition: &Definition) -> Vec<String> {
     let edges = definition.graph.edges.iter();
-    edges.map(|edge| format!("{}:{}>{}", edge.source, edge.source_port, edge.target)).collect()
+    edges
+        .map(|edge| format!("{}:{}>{}", edge.source, edge.source_port, edge.target))
+        .collect()
 }
 
 impl Shown<'_> {
@@ -60,10 +64,17 @@ fn a_step_that_goes_closes_the_gap_and_comes_back(cx: &mut TestAppContext) {
     shown.chooses("Delete");
     let saved = shown.ship();
     assert!(!saved.graph.nodes.iter().any(|node| node.id == "check"));
-    let into = before.graph.edges.iter().find(|edge| edge.source == "check").unwrap();
-    let leads = saved.graph.edges.iter().any(|edge| {
-        edge.source == "draft" && edge.target == into.target
-    });
+    let into = before
+        .graph
+        .edges
+        .iter()
+        .find(|edge| edge.source == "check")
+        .unwrap();
+    let leads = saved
+        .graph
+        .edges
+        .iter()
+        .any(|edge| edge.source == "draft" && edge.target == into.target);
     assert!(leads, "what led to it leads on: {:?}", lines(&saved));
     assert!(shown.shows("Undo"));
     shown.click("The graph");
@@ -102,13 +113,18 @@ fn a_card_dragged_aside_stays_there_until_all_is_arranged(cx: &mut TestAppContex
     shown.cx.simulate_mouse_down(from, MouseButton::Left, none);
     for share in [0.3, 0.7, 1.] {
         let at = from + (to - from) * share;
-        shown.cx.simulate_mouse_move(at, Some(MouseButton::Left), none);
+        shown
+            .cx
+            .simulate_mouse_move(at, Some(MouseButton::Left), none);
     }
     shown.cx.simulate_mouse_up(to, MouseButton::Left, none);
     settle(shown.cx);
     let aside = shown.place("card/files").unwrap();
     let went = aside.origin - before.origin;
-    assert!((went.x - px(65.)).abs() < px(6.) && (went.y - px(26.)).abs() < px(6.), "{went:?}");
+    assert!(
+        (went.x - px(65.)).abs() < px(6.) && (went.y - px(26.)).abs() < px(6.),
+        "{went:?}"
+    );
     assert!(shown.has("graph/arrange"));
     shown.click("graph/arrange");
     let back = shown.place("card/files").unwrap().origin - before.origin;
@@ -124,16 +140,24 @@ fn a_value_is_picked_from_what_the_steps_before_give(cx: &mut TestAppContext) {
     shown.write("step/post/question", "Post ");
     shown.cx.simulate_input("{{");
     settle(shown.cx);
-    assert!(shown.has("menu"), "the values are offered as one asks for one");
+    assert!(
+        shown.has("menu"),
+        "the values are offered as one asks for one"
+    );
     let draft = node(&shown.ship(), "draft").title.clone();
     assert!(shown.shows(&draft), "by the step they come from");
     shown.chooses("Its answer");
     shown.cx.simulate_input("now?");
     settle(shown.cx);
     let saved = shown.ship();
-    let question = node(&saved, "post").config["question"].as_str().unwrap().to_owned();
+    let question = node(&saved, "post").config["question"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     // One value and the words around it, whichever step's answer stood first in the list.
-    let path = question.strip_prefix("Post {{").and_then(|rest| rest.split_once("}}"));
+    let path = question
+        .strip_prefix("Post {{")
+        .and_then(|rest| rest.split_once("}}"));
     let (path, after) = path.unwrap_or_else(|| panic!("{question}"));
     assert!(path.ends_with(".output"), "{question}");
     assert_eq!(after.trim(), "now?");
@@ -149,7 +173,11 @@ fn a_condition_says_what_it_makes_of_the_last_values(cx: &mut TestAppContext) {
     // Whether capital letters count is asked for words, not for numbers.
     assert!(shown.beside("Capital letters count"));
     let op = own["op"].as_str().unwrap().to_owned();
-    let says = super::super::graph::TESTS.iter().find(|(own, _)| *own == op).unwrap().1;
+    let says = super::super::graph::TESTS
+        .iter()
+        .find(|(own, _)| *own == op)
+        .unwrap()
+        .1;
     shown.picks(says, "is more than");
     assert_eq!(node(&shown.ship(), "check").config["op"], "greater");
     assert!(!shown.beside("Capital letters count"));
@@ -166,7 +194,9 @@ fn where_a_run_goes_on_is_chosen_without_a_line(cx: &mut TestAppContext) {
     let own = node(&shown.ship(), "post").clone();
     let yes = own.config["approve"].as_str().unwrap().to_owned();
     assert!(shown.beside("Goes on"));
-    let leads = before.iter().find(|line| line.starts_with("post:approved>"));
+    let leads = before
+        .iter()
+        .find(|line| line.starts_with("post:approved>"));
     let now = match leads {
         Some(line) => {
             let to = line.rsplit('>').next().unwrap();
@@ -177,7 +207,10 @@ fn where_a_run_goes_on_is_chosen_without_a_line(cx: &mut TestAppContext) {
     let draft = node(&shown.ship(), "draft").title.clone();
     shown.picks(&now, &draft);
     let after = lines(&shown.ship());
-    assert!(after.contains(&"post:approved>draft".to_owned()), "{yes}: {after:?}");
+    assert!(
+        after.contains(&"post:approved>draft".to_owned()),
+        "{yes}: {after:?}"
+    );
 }
 
 #[gpui_kit::test]
@@ -217,7 +250,10 @@ fn a_key_changes_wherever_it_is_named(cx: &mut TestAppContext) {
     shown.write("step/draft/key/draft", "written");
     shown.keys("enter");
     assert_eq!(node(&shown.ship(), "draft").key, "written");
-    assert_eq!((names(&shown, "draft"), names(&shown, "written")), (0, before));
+    assert_eq!(
+        (names(&shown, "draft"), names(&shown, "written")),
+        (0, before)
+    );
 }
 
 #[gpui_kit::test]
@@ -225,7 +261,14 @@ fn an_answer_in_fields_is_what_later_steps_can_name(cx: &mut TestAppContext) {
     let mut shown = show("Every step", cx);
     shown.stretch();
     let agent = shown.definition("Every step");
-    let agent = agent.graph.nodes.iter().find(|node| node.kind == "agent").unwrap().id.clone();
+    let agent = agent
+        .graph
+        .nodes
+        .iter()
+        .find(|node| node.kind == "agent")
+        .unwrap()
+        .id
+        .clone();
     shown.click(&format!("card/{agent}"));
     let config = |shown: &Shown| node(&shown.definition("Every step"), &agent).config.clone();
     if config(&shown).get("json") == Some(&json!(true)) {
@@ -243,7 +286,12 @@ fn an_answer_in_fields_is_what_later_steps_can_name(cx: &mut TestAppContext) {
     shown.keys("tab");
     let schema = config(&shown)["schema"].as_str().unwrap().to_owned();
     let fields = super::super::graph::values::fields_of(&schema).unwrap();
-    assert!(fields.iter().any(|own| own.key == "in_one_line" && own.name == "In one line"), "{fields:?}");
+    assert!(
+        fields
+            .iter()
+            .any(|own| own.key == "in_one_line" && own.name == "In one line"),
+        "{fields:?}"
+    );
 }
 
 #[gpui_kit::test]
@@ -256,12 +304,17 @@ fn a_start_is_of_another_kind_with_its_next_times(cx: &mut TestAppContext) {
     assert_eq!(config(&shown)["trigger"], "schedule");
     assert_eq!(config(&shown)["schedules"].as_array().unwrap().len(), 1);
     // Every day at nine, from the next morning on.
-    assert!(shown.beside("Tomorrow 9:00"));
+    assert!(shown.beside("Tomorrow 9:00 AM"));
     shown.presses("Days of the week");
     shown.click("Wed");
     assert_eq!(config(&shown)["schedules"][0]["every"], "weeks");
-    assert!(config(&shown)["schedules"][0]["days"].as_array().unwrap().contains(&json!(3)));
-    assert!(shown.beside("Tomorrow 9:00"), "a Wednesday");
+    assert!(
+        config(&shown)["schedules"][0]["days"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(3))
+    );
+    assert!(shown.beside("Tomorrow 9:00 AM"), "a Wednesday");
     shown.click("Another time");
     assert_eq!(config(&shown)["schedules"].as_array().unwrap().len(), 2);
     // Only at certain hours, which hold its schedules to those.
@@ -276,7 +329,10 @@ fn a_question_is_named_by_what_it_asks(cx: &mut TestAppContext) {
     shown.stretch();
     shown.click("card/start");
     let inputs = |shown: &Shown| {
-        node(&shown.ship(), "start").config["inputs"].as_array().unwrap().clone()
+        node(&shown.ship(), "start").config["inputs"]
+            .as_array()
+            .unwrap()
+            .clone()
     };
     let before = inputs(&shown).len();
     shown.click("Question");
@@ -286,7 +342,10 @@ fn a_question_is_named_by_what_it_asks(cx: &mut TestAppContext) {
     let now = inputs(&shown);
     assert_eq!(now.len(), before + 1);
     let own = now.last().unwrap();
-    assert_eq!((&own["label"], &own["name"]), (&json!("Which branch?"), &json!("which_branch")));
+    assert_eq!(
+        (&own["label"], &own["name"]),
+        (&json!("Which branch?"), &json!("which_branch"))
+    );
 }
 
 #[gpui_kit::test]
@@ -295,7 +354,14 @@ fn a_step_of_a_screen_makes_one_presses_it_or_keeps_values(cx: &mut TestAppConte
     shown.stretch();
     let kind_of = |shown: &Shown, id: &str| node(&shown.definition("Every step"), id).kind.clone();
     let saved = shown.definition("Every step");
-    let screen = saved.graph.nodes.iter().find(|node| node.kind == "screen").unwrap().id.clone();
+    let screen = saved
+        .graph
+        .nodes
+        .iter()
+        .find(|node| node.kind == "screen")
+        .unwrap()
+        .id
+        .clone();
     shown.click(&format!("card/{screen}"));
     shown.presses("Press a button");
     assert_eq!(kind_of(&shown, &screen), "screenAction");
@@ -304,7 +370,10 @@ fn a_step_of_a_screen_makes_one_presses_it_or_keeps_values(cx: &mut TestAppConte
     shown.presses("Make it");
     let saved = shown.definition("Every step");
     let own = node(&saved, &screen);
-    assert_eq!((&*own.kind, &own.config["provider"]), ("screen", &json!("claude")));
+    assert_eq!(
+        (&*own.kind, &own.config["provider"]),
+        ("screen", &json!("claude"))
+    );
 }
 
 #[gpui_kit::test]
@@ -323,7 +392,10 @@ fn what_an_agent_saves_meanwhile_is_kept(cx: &mut TestAppContext) {
     shown.click("name");
     choose_all(shown.cx);
     shown.cx.simulate_input("Mine");
-    let read = shown.store.read(&[id.to_string()], &BTreeMap::new()).unwrap();
+    let read = shown
+        .store
+        .read(&[id.to_string()], &BTreeMap::new())
+        .unwrap();
     let mut body = read["docs"][0]["body"].clone();
     body["graph"]["nodes"][2]["title"] = "Theirs".into();
     let write = Write {
@@ -356,7 +428,11 @@ fn a_workflow_says_where_it_runs_and_whether_by_itself(cx: &mut TestAppContext) 
     assert!(starts.iter().all(|node| node.config["overlap"] == "queue"));
     let laptop = shown.cx.update(|_, cx| {
         let drivers = super::super::pickers::drivers(cx);
-        drivers.into_iter().find(|driver| driver.name == "Laptop").unwrap().id
+        drivers
+            .into_iter()
+            .find(|driver| driver.name == "Laptop")
+            .unwrap()
+            .id
     });
     let on = saved(&shown).elsewhere;
     shown.click("elsewhere");
@@ -369,7 +445,10 @@ fn a_workflow_is_deleted_once_that_is_confirmed(cx: &mut TestAppContext) {
     shown.stretch();
     let id = shown.id("Ship a change");
     let count = |shown: &Shown| {
-        let read = shown.store.read(&[id.to_string()], &BTreeMap::new()).unwrap();
+        let read = shown
+            .store
+            .read(&[id.to_string()], &BTreeMap::new())
+            .unwrap();
         read["docs"].as_array().unwrap().len()
     };
     shown.click("delete");
@@ -406,7 +485,10 @@ fn a_codex_step_takes_persistent_as_the_last_of_its_models_levels(cx: &mut TestA
     shown.click("card/draft");
     let saved = |shown: &Shown| {
         let config = node(&shown.ship(), "draft").config.clone();
-        (config["reasoning"].clone(), config.get("persistent").cloned())
+        (
+            config["reasoning"].clone(),
+            config.get("persistent").cloned(),
+        )
     };
     shown.click("step/draft/engine");
     shown.chooses("Codex");
@@ -416,7 +498,9 @@ fn a_codex_step_takes_persistent_as_the_last_of_its_models_levels(cx: &mut TestA
     });
     // The agent's name is its account's too here: that stands below.
     let _ = account;
-    let id = shown.cx.update(|_, cx| super::super::flows::Tab::Step == cx.model().flows.read(cx).beside.tab);
+    let id = shown
+        .cx
+        .update(|_, cx| super::super::flows::Tab::Step == cx.model().flows.read(cx).beside.tab);
     assert!(id);
     shown.click("model/gpt-6.3-astra");
     shown.click("level/high");
@@ -444,14 +528,19 @@ fn a_web_address_is_copied_and_made_anew(cx: &mut TestAppContext) {
     shown.stretch();
     shown.click("card/webhook");
     let secret = |shown: &Shown| {
-        let config = node(&shown.definition("Every trigger"), "webhook").config.clone();
+        let config = node(&shown.definition("Every trigger"), "webhook")
+            .config
+            .clone();
         config["webhook"]["secret"].as_str().unwrap().to_owned()
     };
     let (id, before) = (shown.id("Every trigger"), secret(&shown));
     let row = shown.place("address").expect("its address shows");
     // Copy, then a new one, at the end of its row.
     shown.press_at(point(row.right() - px(46.), row.center().y));
-    let copied = shown.cx.read_from_clipboard().and_then(|copied| copied.text());
+    let copied = shown
+        .cx
+        .read_from_clipboard()
+        .and_then(|copied| copied.text());
     let address = format!("https://relay.example/v1/hooks/{id}/webhook/{before}");
     assert_eq!(copied.as_deref(), Some(&*address));
     shown.press_at(point(row.right() - px(17.), row.center().y));

@@ -5,8 +5,7 @@ use super::{
     Side,
     last::long,
     parts::{adds, lines, plain, sect, sect_with, seg},
-    runs,
-    times,
+    runs, times,
     waiting::waiting,
 };
 use crate::{
@@ -16,10 +15,7 @@ use crate::{
     ui::ModelMark,
     workflows::{
         flows::{made, tried},
-        graph::{
-            self, Status, agent_status, choice_of, child_status, starts,
-            who_of,
-        },
+        graph::{self, Status, agent_status, child_status, choice_of, starts, who_of},
         live::Live,
         page::{
             Editor, Place,
@@ -60,21 +56,30 @@ pub fn driver(
     );
     let on = on.unknown(name_of(&now.preferred, &drivers)).draw();
     let mut all = vec![opt("Runs on", None, vec![on.into()]).key("runs-on")];
-    let others: Vec<&Driver> = drivers.iter().filter(|own| own.id != now.preferred).collect();
+    let others: Vec<&Driver> = drivers
+        .iter()
+        .filter(|own| own.id != now.preferred)
+        .collect();
     if others.is_empty() {
         return all;
     }
     let next = continuing(now, &drivers);
     let (own, puts) = (now.clone(), put.clone());
     all.push(
-        switch("Elsewhere while that is off", None, !next.is_empty(), true, move |on, _, cx| {
-            let choice = DriverChoice {
-                preferred: own.preferred.clone(),
-                elsewhere: on,
-                continue_on: None,
-            };
-            puts(choice, cx);
-        })
+        switch(
+            "Elsewhere while that is off",
+            None,
+            !next.is_empty(),
+            true,
+            move |on, _, cx| {
+                let choice = DriverChoice {
+                    preferred: own.preferred.clone(),
+                    elsewhere: on,
+                    continue_on: None,
+                };
+                puts(choice, cx);
+            },
+        )
         .key("elsewhere"),
     );
     if !next.is_empty() && others.len() > 1 {
@@ -82,12 +87,20 @@ pub fn driver(
             let on = next.contains(&other.id);
             let (own, known, puts) = (now.clone(), drivers.clone(), put.clone());
             let id = other.id.clone();
-            el("button").key(id.clone()).pressed(on).child(other.name.clone()).press(
-                move |_, _, cx| puts(joined(&own, &id, !on, &known), cx),
-            )
+            el("button")
+                .key(id.clone())
+                .pressed(on)
+                .child(other.name.clone())
+                .press(move |_, _, cx| puts(joined(&own, &id, !on, &known), cx))
         });
         let buttons: Vec<El> = buttons.collect();
-        all.push(el("div.w-hands").key("others").role("group").says("Goes on at").children(buttons));
+        all.push(
+            el("div.w-hands")
+                .key("others")
+                .role("group")
+                .says("Goes on at")
+                .children(buttons),
+        );
     }
     all
 }
@@ -108,7 +121,9 @@ fn start_row(node: &Node, editor: &Entity<Editor>, cx: &App) -> El {
         match next.first() {
             Some(next) => {
                 let says = times::time_says(*next, at);
-                let says = says.replacen("Today", "today", 1).replacen("Tomorrow", "tomorrow", 1);
+                let says = says
+                    .replacen("Today", "today", 1)
+                    .replacen("Tomorrow", "tomorrow", 1);
                 format!("Next {says}")
             }
             None => "Next never".into(),
@@ -144,12 +159,19 @@ fn start_row(node: &Node, editor: &Entity<Editor>, cx: &App) -> El {
                 });
             })
     });
-    el("div.w-start.f-start").key(id).class_if(!on, "is-off").child(face).children(turns)
+    el("div.w-start.f-start")
+        .key(id)
+        .class_if(!on, "is-off")
+        .child(face)
+        .children(turns)
 }
 
 /// Has the schedules of a start be on, from `at` so that none starts late, or off.
 fn turn(node: &mut Node, on: bool, at: &str) {
-    let all = node.config.get_mut("schedules").and_then(Value::as_array_mut);
+    let all = node
+        .config
+        .get_mut("schedules")
+        .and_then(Value::as_array_mut);
     for schedule in all.into_iter().flatten() {
         schedule["enabled"] = on.into();
         if on {
@@ -172,7 +194,11 @@ pub fn whole(
     let typed = move |typed: &SharedString, _: &mut Window, cx: &mut App| {
         let typed = typed.to_string();
         writes.update(cx, |editor, cx| {
-            editor.write("description", |definition| definition.description = typed, cx);
+            editor.write(
+                "description",
+                |definition| definition.description = typed,
+                cx,
+            );
         });
     };
     let about = lines(
@@ -190,12 +216,19 @@ pub fn whole(
 
     let nodes = draft.graph.nodes.iter().filter(|node| node.kind == "start");
     let nodes: Vec<&Node> = nodes.collect();
-    let rows: Vec<El> = nodes.iter().map(|node| start_row(node, editor, cx)).collect();
-    let by_itself = nodes.iter().any(|node| trigger_of(node) != TriggerKind::Manual);
+    let rows: Vec<El> = nodes
+        .iter()
+        .map(|node| start_row(node, editor, cx))
+        .collect();
+    let by_itself = nodes
+        .iter()
+        .any(|node| trigger_of(node) != TriggerKind::Manual);
     let more = editor.clone();
     let another = adds("Another start", move |_, cx| {
         let Some(start) = kind("start") else { return };
-        more.update(cx, |editor, cx| editor.add_step(start, &Place::default(), cx));
+        more.update(cx, |editor, cx| {
+            editor.add_step(start, &Place::default(), cx)
+        });
     });
     let paused = editor.read(cx).is_paused();
     let turns = by_itself.then(|| {
@@ -224,10 +257,11 @@ pub fn whole(
     });
     all.push(sect("Where").children(place));
     all.extend(so_far(&id, cx));
-    let chat = draft.assistant.as_ref().map(|own| own.conversation_id.clone().into());
-    let chat = chat.filter(|chat: &SharedString| {
-        cx.model().workspace.read(cx).row(chat).is_some()
-    });
+    let chat = draft
+        .assistant
+        .as_ref()
+        .map(|own| own.conversation_id.clone().into());
+    let chat = chat.filter(|chat: &SharedString| cx.model().workspace.read(cx).row(chat).is_some());
     let name = SharedString::from(draft.name.clone());
     let gone = el("button.soft.danger.w-gone")
         .key("delete")
@@ -258,7 +292,10 @@ fn to_fix(editor: &Entity<Editor>, cx: &App) -> Option<El> {
             true => el("i.light.needs.bad").child("!"),
             false => el("i.light.needs").child("!"),
         };
-        let row = el("button.line").key(("issue", at)).child(mark).child(words);
+        let row = el("button.line")
+            .key(("issue", at))
+            .child(mark)
+            .child(words);
         let (editor, id) = (editor.clone(), issue.node_id.clone());
         row.press(move |_, _, cx| {
             let id = id.clone().map(SharedString::from);
@@ -276,7 +313,10 @@ fn so_far(id: &str, cx: &App) -> Option<El> {
     if over.is_empty() {
         return None;
     }
-    let good = over.iter().filter(|run| run.status == Some(RunStatus::Completed)).count();
+    let good = over
+        .iter()
+        .filter(|run| run.status == Some(RunStatus::Completed))
+        .count();
     let long: f64 = over
         .iter()
         .filter_map(|run| {
@@ -286,15 +326,20 @@ fn so_far(id: &str, cx: &App) -> Option<El> {
         })
         .sum();
     let fact = |name: &'static str, value: String| {
-        el("div").key(name).child(el("dt").child(name)).child(el("dd").child(value))
+        el("div")
+            .key(name)
+            .child(el("dt").child(name))
+            .child(el("dd").child(value))
     };
     let share = (good as f64 / over.len() as f64 * 100.).round();
-    Some(sect("So far").child(
-        el("dl.w-facts")
-            .child(fact("Runs", runs.len().to_string()))
-            .child(fact("Completed", format!("{share}%")))
-            .child(fact("Takes", time(long / over.len() as f64))),
-    ))
+    Some(
+        sect("So far").child(
+            el("dl.w-facts")
+                .child(fact("Runs", runs.len().to_string()))
+                .child(fact("Completed", format!("{share}%")))
+                .child(fact("Takes", time(long / over.len() as f64))),
+        ),
+    )
 }
 
 // ---------- one that pursues a goal ----------
@@ -304,7 +349,11 @@ fn workers(choice: &WorkerChoice, cx: &App) -> Option<El> {
     let model = choice.model.as_deref().unwrap_or_default();
     let name = crate::workflows::words::Names::model(&Live(cx), provider, model);
     let mark = ModelMark::of(provider, &name);
-    Some(el("span.w-who").child(print(&mark, 15., None)).child(el("span").child(name)))
+    Some(
+        el("span.w-who")
+            .child(print(&mark, 15., None))
+            .child(el("span").child(name)),
+    )
 }
 
 fn task_mark(status: TaskStatus, ended: bool) -> El {
@@ -323,12 +372,19 @@ fn tasks(side: &Entity<Side>, run: &Run, cx: &App) -> Option<El> {
         return None;
     }
     let ended = !run.status.active();
-    let done = run.tasks.iter().filter(|task| task.status == TaskStatus::Done).count();
+    let done = run
+        .tasks
+        .iter()
+        .filter(|task| task.status == TaskStatus::Done)
+        .count();
     let selected = side.read(cx).selected().cloned();
     let live = Live(cx);
     let rows = run.tasks.iter().map(|task| {
         let card = SharedString::from(format!("task:{}", task.id));
-        let works = run.agents.iter().rfind(|own| own.task_id.as_ref() == Some(&task.id));
+        let works = run
+            .agents
+            .iter()
+            .rfind(|own| own.task_id.as_ref() == Some(&task.id));
         let mark = works.map(|agent| {
             let who = who_of(agent, &live);
             print(&ModelMark::of(who.provider, &who.model), 15., None)
@@ -380,7 +436,11 @@ pub fn goal(
     }
     if let Some(mission) = &run.mission {
         let text = long(side, "goal", mission.text.trim(), false, cx);
-        all.push(sect("Goal").child(el("div.w-goal-text").children(text)).into());
+        all.push(
+            sect("Goal")
+                .child(el("div.w-goal-text").children(text))
+                .into(),
+        );
         let who = choice_of(&mission.orchestrator, &Live(cx));
         all.push(sect("Leads").child(graph::who(&who)).into());
         let workers = mission.workers.as_ref().and_then(|own| workers(own, cx));
@@ -391,10 +451,18 @@ pub fn goal(
     all.extend(runs::result(side, &run, cx).map(Into::into));
     let at = runs::now(run.status.active(), cx);
     let began = format::parse(&run.started_at).unwrap_or(at);
-    let ended = run.ended_at.as_deref().and_then(format::parse).unwrap_or(at);
+    let ended = run
+        .ended_at
+        .as_deref()
+        .and_then(format::parse)
+        .unwrap_or(at);
     let took = el("small").child(time((ended - began).max(0) as f64 / 1000.));
     let log = runs::log(side, id, &run, &entries, width, window, cx);
-    all.push(sect_with("What it did", Some(took.into())).child(log).into());
+    all.push(
+        sect_with("What it did", Some(took.into()))
+            .child(log)
+            .into(),
+    );
     all.extend(super::notes::notes(side, id, &run, cx).map(Into::into));
     all.push(runs::facts(side, id, &run, cx).into());
     all
@@ -434,11 +502,21 @@ fn helpers(side: &Entity<Side>, run: &Run, cx: &App) -> Option<El> {
             AgentStatus::Lost => Status::Failed,
             _ => agent_status(agent, &live),
         };
-        row(format!("agent:{}", agent.conversation_id), before, agent.title.clone(), status)
+        row(
+            format!("agent:{}", agent.conversation_id),
+            before,
+            agent.title.clone(),
+            status,
+        )
     });
     let children = run.children.iter().map(|child| {
         let status = child_status(child.status);
-        row(format!("workflow:{}", child.run_id), icon("workflow", 15.), child.title.clone(), status)
+        row(
+            format!("workflow:{}", child.run_id),
+            icon("workflow", 15.),
+            child.title.clone(),
+            status,
+        )
     });
     let rows: Vec<El> = agents.chain(children).collect();
     (!rows.is_empty()).then(|| sect("Beside the tasks").child(el("div.w-tasks").children(rows)))
@@ -453,18 +531,25 @@ mod tests {
     #[test]
     fn a_clock_that_is_turned_on_again_starts_nothing_late() {
         let mut own = node("start", "start", 0., 0.);
-        own["config"] = json!({ "trigger": "schedule", "schedules": [{ "id": "a" }, { "id": "b" }] });
+        own["config"] =
+            json!({ "trigger": "schedule", "schedules": [{ "id": "a" }, { "id": "b" }] });
         let made = definition(json!({ "graph": { "nodes": [own], "edges": [] } }));
         let mut own = made.graph.nodes[0].clone();
         turn(&mut own, false, "never");
         let on = |own: &Node| -> Vec<bool> {
             let config = settings("start", &own.config);
-            times::schedules_of(&config).iter().map(|own| own.enabled).collect()
+            times::schedules_of(&config)
+                .iter()
+                .map(|own| own.enabled)
+                .collect()
         };
         assert_eq!(on(&own), [false, false]);
         assert!(own.config["schedules"][0].get("since").is_none());
         turn(&mut own, true, "2026-12-25T10:00:00.000Z");
         assert_eq!(on(&own), [true, true]);
-        assert_eq!(own.config["schedules"][1]["since"], "2026-12-25T10:00:00.000Z");
+        assert_eq!(
+            own.config["schedules"][1]["since"],
+            "2026-12-25T10:00:00.000Z"
+        );
     }
 }

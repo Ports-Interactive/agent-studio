@@ -26,7 +26,6 @@ mod words;
 pub use begin::{Binding, Convertible, address, convert, from_chat, place, runs_on};
 pub use flows::{Flows, Look, Parts, Tab};
 pub use going::{choose_kind, new_chat, open, open_chat, start_preset};
-pub use page::{MenuAt, MenuItem, OpenedMenu, menu};
 pub use preferences::{WorkflowAgent, agent, highest, remember};
 pub use presets::Preset;
 pub use words::run_time;
@@ -86,6 +85,14 @@ pub fn all_runs(cx: &App) -> Vec<Listed> {
     let flows = cx.model().flows.read(cx);
     let runs = flows.summaries().filter(|summary| summary.is_run());
     runs.map(|run| flows.row(run, Some(run))).collect()
+}
+
+/// The runs the agent of the chat `chat` started, the first one first, for the cards they have there.
+pub fn started_by(chat: &str, cx: &App) -> Vec<Listed> {
+    let mut runs = all_runs(cx);
+    runs.retain(|run| run.caller.as_deref() == Some(chat));
+    runs.sort_by_key(|run| run.began);
+    runs
 }
 
 /// Whether the agent of the chat `chat` ever started a run.
@@ -215,11 +222,10 @@ pub fn driver(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
         .child(icon("server", 14.))
         .child(el("span").child(says))
         .press(|press, window, cx| {
-            kit::menu("driver", press).label("Where it runs").above().open(
-                |_, cx| drivers(cx),
-                window,
-                cx,
-            );
+            kit::menu("driver", press)
+                .label("Where it runs")
+                .above()
+                .open(|_, cx| drivers(cx), window, cx);
         });
     Some(button.into_any_element())
 }
@@ -238,7 +244,10 @@ fn drivers(cx: &mut App) -> Vec<Child> {
     let mut all: Vec<Child> = vec![el("h5").child("Runs on").into()];
     all.extend(known.iter().map(|own| {
         let to = pickers::moved(&now, &own.id, &known);
-        let entry = item(own.name.clone()).on(own.id == now.preferred).note(note(own)).stays();
+        let entry = item(own.name.clone())
+            .on(own.id == now.preferred)
+            .note(note(own))
+            .stays();
         Child::from(entry.press(puts(to)))
     }));
     let others: Vec<_> = known.iter().filter(|own| own.id != now.preferred).collect();

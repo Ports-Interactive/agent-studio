@@ -80,8 +80,6 @@ pub struct Lists {
     /// History that were opened.
     folded: HashSet<SharedString>,
     opened: HashSet<SharedString>,
-    /// Rows whose sub-chats are folded away, by `chat:`, `run:` or `workflow:` and the row's id.
-    under: HashSet<SharedString>,
     agent: Option<Left>,
     workflow: Option<Left>,
     /// The chat shown last, whose place in the lists was shown with it, and whether it was in
@@ -281,21 +279,6 @@ impl Lists {
         }
     }
 
-    /// Whether the reader folded the sub-chats of a row away.
-    pub fn folds_under(&self, key: &str) -> bool {
-        self.under.contains(key)
-    }
-
-    pub fn fold_under(&mut self, key: &SharedString, folded: bool, cx: &mut Context<Self>) {
-        if folded {
-            self.under.insert(key.clone());
-        } else {
-            self.under.remove(key);
-        }
-        self.folds.insert(key.clone());
-        cx.notify();
-    }
-
     /// What was folded or unfolded since this was last asked.
     pub fn take_folds(&mut self) -> HashSet<SharedString> {
         std::mem::take(&mut self.folds)
@@ -407,9 +390,6 @@ impl Lists {
         let board = self.board(cx);
         let place = board.borrow().place_of(chat, cx);
         let Some(place) = place else { return };
-        if let Some(host) = &place.host {
-            self.under.remove(format!("chat:{host}").as_str());
-        }
         self.scope = place.scope;
         self.folded.remove(&place.section);
         self.folded.remove(&place.folder);
@@ -465,10 +445,6 @@ impl Lists {
 impl Lists {
     pub fn fold_silently(&mut self, key: &str) {
         self.folded.insert(key.to_owned().into());
-    }
-
-    pub fn fold_under_silently(&mut self, key: &str) {
-        self.under.insert(key.to_owned().into());
     }
 
     pub fn show_silently(&mut self, scope: Scope) {

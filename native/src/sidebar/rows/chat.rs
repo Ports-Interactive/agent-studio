@@ -101,6 +101,7 @@ pub(in crate::sidebar) fn chat(
         .says(notes.join(", "))
         .aria_description(used.label.clone())
         .aria_selected(current)
+        .aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown")
         .children(mark)
         .child(named(row.title.clone(), under))
         .child(end)

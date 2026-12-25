@@ -54,7 +54,6 @@ use gpui_kit::{App, Bounds, ElementId, Pixels, SharedString};
 /// those.
 pub fn page(cx: &App) -> El {
     let own = cx.own();
-    let still = own.motion == crate::look::arranged::Motion::Off || cx.reduce_motion();
     el("div.as")
         .key("window")
         .class_if(own.is_pixels(), "px")
@@ -69,7 +68,7 @@ pub fn page(cx: &App) -> El {
         .attr("data-lines", own.lines.word())
         .attr("data-frame", own.frame.word())
         .attr("data-density", own.density.word())
-        .attr("data-motion", if still { "off" } else { "calm" })
+        .attr("data-motion", if cx.reduce_motion() { "off" } else { "calm" })
         .attr("data-side", own.side.at.word())
         .attr("data-panel", own.panel.at.word())
 }
@@ -94,4 +93,5 @@ pub fn init(cx: &mut App) {
         lies,
     });
     over::init(cx);
+    dialog::bind_keys(cx);
 }

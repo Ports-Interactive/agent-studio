@@ -15,7 +15,7 @@ use crate::{
         arranged::{Edge, SideKind},
     },
     model::HasModel,
-    sidebar::Sidebar,
+    sidebar::{self, Sidebar},
     usage, window as app_window,
 };
 use gpui_kit::{
@@ -43,6 +43,7 @@ impl Shell {
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         usage::start(cx);
+        keys::follow(cx);
         let frame = cx.model().frame.clone();
         cx.observe(&frame, |_, _, cx| cx.notify()).detach();
         cx.observe_window_activation(window, |_, window, cx| {
@@ -134,6 +135,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::ui::draws("shell");
         look::follow(window, cx);
+        keys::follow(cx);
         let (fit, own) = (Fit::of(window), cx.own());
         let (deep, drawer, editing, picking) = {
             let frame = cx.model().frame.read(cx);
@@ -170,6 +172,7 @@ impl Render for Shell {
         };
         let page = page
             .track_focus(&self.focus)
+            .on_action(keys::heard)
             .capture_key_down(|event: &KeyDownEvent, window, cx| {
                 if keys::pressed(event, window, cx) {
                     cx.stop_propagation();
@@ -186,6 +189,8 @@ impl Render for Shell {
             }))
             .child(win);
         let page = over.into_iter().fold(page, El::put);
-        page.put(kit::over(cx)).put(app_window::counts_input())
+        page.put(sidebar::peeks(cx))
+            .put(kit::over(cx))
+            .put(app_window::counts_input())
     }
 }

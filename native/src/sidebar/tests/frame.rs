@@ -1,53 +1,91 @@
-//! The sidebar around its lists: the modes, its buttons, its keys and its width.
+//! The sidebar around its lists: their row, its buttons, its keys and its width.
 use super::*;
 use crate::testing::{click, focused, keys};
 
+/// Where the window is.
+fn place_of(cx: &mut VisualTestContext) -> Place {
+    cx.update(|_, cx| cx.model().nav.read(cx).place().clone())
+}
+
+/// A key with Ctrl, or with Command on macOS.
+fn ctrl(key: &str) -> String {
+    format!("{}-{key}", if cfg!(target_os = "macos") { "cmd" } else { "ctrl" })
+}
+
 #[gpui_kit::test]
-fn the_modes_switch_between_chats_and_workflows(cx: &mut TestAppContext) {
+fn the_row_of_lists_leaves_the_window_where_it_is(cx: &mut TestAppContext) {
     let (staged, cx) = three(cx);
     let saved = flow("report", "Nightly report", json!({}));
     keeps(vec![saved], &staged, cx);
-    click("mode-workflow", cx);
-    assert_eq!(lines(cx), ["workflow:report"]);
-    assert_eq!(read("mode-workflow", cx).unwrap()["selected"], true);
-    assert!(!has("scopes", cx));
+    click("list/flows", cx);
+    assert_eq!(lines(cx), ["workflow:report", "new-workflow"]);
+    assert_eq!(read("list/flows", cx).unwrap()["selected"], true);
+    assert_eq!(label("workflow:report", cx), "Nightly report, never ran");
     assert_eq!(label("new-workflow", cx), "New workflow");
-    // It goes back to the chat that was shown, and the keyboard goes with the tabs.
-    tab_to("mode-workflow", cx);
-    keys("left", cx);
     assert_eq!(shown(cx).as_deref(), Some("first"));
-    assert_eq!(focused(cx).as_deref(), Some("mode-agent"));
-    assert_eq!(rows(cx).len(), 3);
     keys("right", cx);
-    assert_eq!(focused(cx).as_deref(), Some("mode-workflow"));
+    assert_eq!(focused(cx).as_deref(), Some("list/chats"));
+    assert_eq!(rows(cx).len(), 3);
+    keys("left", cx);
+    assert_eq!(focused(cx).as_deref(), Some("list/flows"));
     click("workflow:report", cx);
-    // It shows beside the chat that becomes its assistant with a first message.
-    let becomes = cx.update(|_, cx| cx.model().next.read(cx).scratch().cloned());
-    let flow = becomes.and_then(|scratch| scratch.flow);
-    assert_eq!(flow.and_then(|flow| flow.id).as_deref(), Some("report"));
     assert_eq!(shown(cx), None);
+    assert_eq!(lines(cx), ["workflow:report", "new-workflow"]);
+    // Going to a chat from elsewhere shows its list again.
+    cx.update(|_, cx| go(Place::Chat("second".into()), cx));
+    settle(cx);
+    assert_eq!(read("list/chats", cx).unwrap()["selected"], true);
+}
+
+#[gpui_kit::test]
+fn the_lists_stand_as_their_reader_has_them(cx: &mut TestAppContext) {
+    let (_, cx) = three(cx);
+    let order = |cx: &mut VisualTestContext| {
+        let lists = ["chats", "history", "screens", "flows"].into_iter();
+        let mut lists: Vec<_> = lists
+            .filter_map(|list| Some((place(&format!("list/{list}"), cx)?.left(), list)))
+            .collect();
+        lists.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        lists.into_iter().map(|(_, list)| list).collect::<Vec<_>>()
+    };
+    assert_eq!(order(cx), ["chats", "history", "screens", "flows"]);
+    cx.update(|_, cx| look::set("lists", json!(["flows", "chats"]), cx));
+    settle(cx);
+    assert_eq!(order(cx), ["flows", "chats"]);
 }
 
 #[gpui_kit::test]
 fn a_new_chat_begins_from_its_button_and_its_key(cx: &mut TestAppContext) {
     let (_, cx) = three(cx);
-    let key = if cfg!(target_os = "macos") {
-        "cmd-n"
-    } else {
-        "ctrl-n"
-    };
-    click("new-conversation", cx);
-    assert_eq!(shown(cx), None);
+    click("new-chat", cx);
+    assert_eq!(place_of(cx), Place::NewChat);
     click("chat:second", cx);
-    keys(key, cx);
-    assert_eq!(shown(cx), None);
+    keys(&ctrl("n"), cx);
+    assert_eq!(place_of(cx), Place::NewChat);
     // A dialog over the window is answered first.
     click("chat:second", cx);
     ask_menu("chat:second", cx);
-    click("chat-menu/delete", cx);
-    keys(key, cx);
+    click("menu/Delete", cx);
+    keys(&ctrl("n"), cx);
     assert_eq!(shown(cx).as_deref(), Some("second"));
     assert!(has("delete-chat", cx));
+}
+
+#[gpui_kit::test]
+fn each_key_can_be_another_one(cx: &mut TestAppContext) {
+    let (_, cx) = three(cx);
+    cx.update(|_, cx| look::set("keys.new", "Ctrl J", cx));
+    settle(cx);
+    keys(&ctrl("n"), cx);
+    assert_eq!(shown(cx).as_deref(), Some("first"), "that key does nothing any more");
+    keys(&ctrl("j"), cx);
+    assert_eq!(place_of(cx), Place::NewChat);
+    // The one that leads to Now, and back to the chat before by another.
+    keys(&ctrl("0"), cx);
+    assert_eq!(place_of(cx), Place::Now);
+    click("chat:first", cx);
+    keys("alt-down", cx);
+    assert_eq!(shown(cx).as_deref(), Some("second"));
 }
 
 #[gpui_kit::test]
@@ -59,13 +97,15 @@ fn a_key_on_a_row_opens_it_and_scrolls_nothing(cx: &mut TestAppContext) {
         })
         .collect();
     let (_, cx) = open(workspace(chats, json!({})), "c0", cx);
-    click("tab-active", cx);
+    click("list/chats", cx);
     tab_to("chat:c1", cx);
     let before = place("chat:c1", cx).unwrap();
     keys("space", cx);
     assert_eq!(shown(cx).as_deref(), Some("c1"));
     assert_eq!(place("chat:c1", cx).unwrap(), before);
     // The list itself scrolls by the keys, as a page does.
+    click("list/chats", cx);
+    tab_to("chat:c1", cx);
     keys("pagedown", cx);
     assert_ne!(place("chat:c1", cx), Some(before));
 }
@@ -75,36 +115,34 @@ fn the_sidebar_is_as_wide_as_it_was_left(cx: &mut TestAppContext) {
     let (staged, cx) = three(cx);
     let width = |cx: &mut VisualTestContext| place("sidebar", cx).unwrap().size.width.as_f32();
     let usual = width(cx);
-    click("sidebar-resizer", cx);
+    tab_to("grip/sidebar", cx);
     keys("right", cx);
     assert_eq!(width(cx), usual + 10.);
     keys("shift-right", cx);
     assert_eq!(width(cx), usual + 60.);
-    keys("home", cx);
-    let least = width(cx);
-    assert!(least < usual);
-    keys("left", cx);
-    assert_eq!(width(cx), least, "it gets no narrower");
     keys("enter", cx);
     assert_eq!(width(cx), usual);
-    // By the pointer, and Escape puts it back.
-    let edge = place("sidebar-resizer", cx).unwrap().center();
-    drag(
-        "sidebar-resizer",
-        gpui_kit::point(edge.x + px(40.), edge.y),
-        cx,
-    );
+    // By the pointer, all of a drag one step of Undo.
+    let pull = |by: f32, cx: &mut VisualTestContext| {
+        let edge = place("grip/sidebar", cx).unwrap().center();
+        let to = gpui_kit::point(edge.x + px(by), edge.y);
+        drag("grip/sidebar", to, cx);
+        let_go(to, cx);
+    };
+    pull(40., cx);
     assert_eq!(width(cx), usual + 40.);
-    keys("escape", cx);
+    cx.update(|_, cx| look::undo(cx));
+    settle(cx);
     assert_eq!(width(cx), usual);
-    let_go(edge, cx);
-    drag(
-        "sidebar-resizer",
-        gpui_kit::point(edge.x + px(40.), edge.y),
-        cx,
-    );
-    let_go(gpui_kit::point(edge.x + px(40.), edge.y), cx);
-    assert_eq!(width(cx), usual + 40.);
+    // Pulled far in, it shows the prints alone, and comes back as it is pulled out.
+    pull(-160., cx);
+    assert_eq!(width(cx), crate::frame::RAIL);
+    assert_eq!(rows(cx), ["first", "second", "third"]);
+    assert!(!has("list/chats", cx));
+    pull(200., cx);
+    assert!(width(cx) > 200. && has("list/chats", cx));
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    settle(cx);
     let kept = staged.asked("change_device_settings");
     assert!(!kept.is_empty(), "this device keeps it");
 }
@@ -112,21 +150,43 @@ fn the_sidebar_is_as_wide_as_it_was_left(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_buttons_at_its_foot_open_pages_and_go_back(cx: &mut TestAppContext) {
     let (_, cx) = three(cx);
-    let place =
-        |cx: &mut VisualTestContext| cx.update(|_, cx| cx.model().nav.read(cx).place().clone());
+    has_all(cx);
+    let first = Place::Chat("first".into());
     for (button, page) in [("costs", Place::Usage), ("connections", Place::Connections)] {
         click(button, cx);
-        assert_eq!(place(cx), page);
+        assert_eq!(place_of(cx), page);
+        assert_eq!(read(button, cx).unwrap()["toggled"], "True", "{button}");
         click(button, cx);
-        assert_eq!(place(cx), Place::Chat("first".into()));
+        assert_eq!(place_of(cx), first);
     }
-    click("costs", cx);
-    click("brand", cx);
-    assert_eq!(
-        place(cx),
-        Place::Chat("first".into()),
-        "the wordmark goes back too"
-    );
+    // The mark and the line under it lead to Now.
+    for button in ["brand", "now"] {
+        click(button, cx);
+        assert_eq!(place_of(cx), Place::Now, "{button}");
+        click("chat:first", cx);
+        assert_eq!(place_of(cx), first);
+    }
+}
+
+#[gpui_kit::test]
+fn the_line_of_now_counts_what_each_chat_does(cx: &mut TestAppContext) {
+    let question = json!({ "questions": [{ "id": "q", "revision": 1, "status": "pending",
+        "questions": [] }] });
+    let chats = vec![
+        running("asks", "Choose a cache", "14:40", question),
+        running("works", "Land the fix", "14:30", json!({})),
+        running("too", "Rework it", "14:20", json!({})),
+        chat("quiet", "Quiet", "13:00", json!({})),
+    ];
+    let (_, cx) = open(workspace(chats, json!({})), "quiet", cx);
+    let said = "Now, 1 needs you, 2 working, 0 waiting, 0 finished";
+    assert_eq!(label("now", cx), said);
+    let told = read("pending-chats", cx).expect("what is told of the count");
+    assert_eq!(told["live"], "Polite", "told as it changes");
+    // What its reader leaves out of the sidebar is gone from it.
+    cx.update(|_, cx| look::set("side.lights", false, cx));
+    settle(cx);
+    assert!(!has("now", cx));
 }
 
 #[gpui_kit::test]
@@ -134,6 +194,7 @@ fn a_server_has_no_button_that_turns_it_off(cx: &mut TestAppContext) {
     let mut workspace = workspace(vec![chat("one", "One", "14:00", json!({}))], json!({}));
     workspace["installation"]["server"] = true.into();
     let (_, cx) = open(workspace, "one", cx);
-    assert!(has("settings", cx));
+    has_all(cx);
+    assert!(has("settings", cx) && has("connections", cx));
     assert!(!has("shut-down", cx));
 }

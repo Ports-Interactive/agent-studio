@@ -6,7 +6,8 @@ use super::{
     pool::Pool,
 };
 use crate::{
-    chat::{Find, FindNext, FindPrevious},
+    chat::{FindNext, FindPrevious},
+    frame::keys,
     look::{self, HasLook, appearance},
     pictures::Picture,
     window::{ReloadWindow, ZoomIn, ZoomOut, ZoomReset},
@@ -636,7 +637,7 @@ impl WebPage {
                 view.reserve_action::<ZoomIn>();
                 view.reserve_action::<ZoomOut>();
                 view.reserve_action::<ZoomReset>();
-                view.reserve_action::<Find>();
+                view.reserve_action::<keys::Pressed>();
                 view.reserve_action::<FindNext>();
                 view.reserve_action::<FindPrevious>();
                 self.view = Some(view);

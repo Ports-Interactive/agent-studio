@@ -318,13 +318,9 @@ fn what_works_for_a_chat_lies_under_its_row() {
     let mut board = board(vec![section("pc", &[("one", &["a", "b"])])]);
     board.under.rows.insert("a".into(), ids(&["s", "t"]));
     let rows = [at_rest("a"), at_rest("b"), at_work("s"), at_work("t")];
-    let mut lists = Lists::default();
-    let (lines, _) = laid(&board, &lists, &rows);
+    let (lines, _) = laid(&board, &Lists::default(), &rows);
     assert_eq!(under(&lines), ["started:s", "started:t"]);
     assert_eq!(tops(&lines)[1..], [30., 61., 89., 117.]);
-    lists.fold_under_silently("chat:a");
-    let (lines, _) = laid(&board, &lists, &rows);
-    assert_eq!(tops(&lines)[1..], [30., 61.]);
 }
 
 #[test]

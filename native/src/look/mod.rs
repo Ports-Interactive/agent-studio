@@ -19,7 +19,10 @@ pub use sheet::Mode;
 pub use tokens::{Curve, Tokens, mix, parsed};
 
 use appearance::{Appearance, Preference, ZOOM_STEPS};
-use gpui_kit::{App, Global, Window, WindowAppearance};
+use gpui_kit::{
+    App, Global, Window, WindowAppearance,
+    base::{ReduceMotionPreference, set_reduce_motion_preference},
+};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -130,6 +133,7 @@ pub fn init(kept: &BTreeMap<String, String>, keep: Option<Keep>, cx: &mut App) {
     let settings = own.appearance(&themes);
     let tokens = Rc::new(Tokens::new(&settings, mode, cx));
     frame(own.preference(), tokens.mode, cx);
+    moves(&own, cx);
     vars::show(&own, mode, &themes, cx);
     cx.set_global(Shown {
         own: Rc::new(own),
@@ -289,6 +293,15 @@ fn frame(preference: Preference, mode: Mode, cx: &App) {
     });
 }
 
+/// Nothing moves by itself where the reader has it so, and else as their system has it.
+fn moves(own: &Arranged, cx: &mut App) {
+    let preference = match own.motion {
+        arranged::Motion::Off => ReduceMotionPreference::Reduce,
+        arranged::Motion::Calm => ReduceMotionPreference::System,
+    };
+    set_reduce_motion_preference(preference, cx);
+}
+
 /// The system turned dark or light, which System follows.
 pub fn system_changed(appearance: WindowAppearance, cx: &mut App) {
     let system = mode_of(appearance);
@@ -332,6 +345,7 @@ fn show(cx: &mut App) {
         ..Tokens::new(&settings, mode, cx)
     });
     frame(own.preference(), tokens.mode, cx);
+    moves(&own, cx);
     vars::show(&own, mode, &themes, cx);
     let shown = cx.global_mut::<Shown>();
     shown.settings = settings;

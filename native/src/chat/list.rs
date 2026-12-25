@@ -15,7 +15,7 @@ use crate::{
     kit::{El, Press, el, icon, soft},
     look::{
         HasLook, Tokens,
-        arranged::{Follow, Motion},
+        arranged::Follow,
     },
     model::{Block, Chat, HasModel, Message, Reading},
     questions,
@@ -456,10 +456,9 @@ impl MessageList {
 /// How a chat goes on by itself, as its user has it.
 fn follows(cx: &App) -> Follows {
     let own = cx.own();
-    let still = own.motion == Motion::Off || cx.reduce_motion();
     match own.acts.follow {
         Follow::Off => Follows::Off,
-        _ if still => Follows::AtOnce,
+        _ if cx.reduce_motion() => Follows::AtOnce,
         Follow::End => Follows::End,
         Follow::Page => Follows::Page,
     }

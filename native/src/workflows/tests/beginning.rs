@@ -262,7 +262,8 @@ fn a_chat_becomes_the_assistant_of_a_workflow(cx: &mut TestAppContext) {
     settle(shown.cx);
     assert!(shown.has("Workflow steps") && shown.has("chat-card"));
     // Words are found in it as in any chat.
-    keys("ctrl-f", shown.cx);
+    shown.cx.update(|_, cx| crate::chat::open_find(cx));
+    settle(shown.cx);
     assert!(shown.has("find-close"));
 }
 

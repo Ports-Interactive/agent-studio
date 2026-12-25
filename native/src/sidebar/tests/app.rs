@@ -41,13 +41,8 @@ fn a_chat_that_finishes_out_of_sight_is_marked_until_it_is_opened(cx: &mut TestA
     assert_eq!(label("chat:first", cx), "First task, new reply");
     assert_eq!(alerts(&staged), [("complete".into(), "first".into())]);
     assert_eq!(count(cx), 2);
-    assert_eq!(
-        read("mode-agent", cx).unwrap()["description"],
-        "2 pending chats"
-    );
     let told = read("pending-chats", cx).expect("what is told of the count");
-    assert_eq!(told["label"], "2 pending chats");
-    assert_eq!(told["live"], "Polite", "told as it changes");
+    assert_eq!(told["label"], "2 chats wait for you");
     click("chat:first", cx);
     assert_eq!(label("chat:first", cx), "First task");
     // Put away, it waits for nobody.
@@ -273,7 +268,7 @@ fn a_chat_a_monitor_keeps_at_work_finishes_as_it_ends(cx: &mut TestAppContext) {
     watches(true, cx);
     staged.ends("first-run", "complete");
     settle(cx);
-    assert_eq!(label("chat:first", cx), "First task, monitor still running");
+    assert_eq!(label("chat:first", cx), "First task, a monitor watches");
     assert!(alerts(&staged).is_empty());
     assert_eq!(count(cx), 1);
     watches(false, cx);
@@ -330,6 +325,7 @@ fn a_chat_another_computer_finished_waits_for_its_word(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn the_computer_stays_on_while_changes_cannot_be_saved(cx: &mut TestAppContext) {
     let (staged, cx) = three(cx);
+    has_all(cx);
     for call in ["set_shutdown_watch", "shutdown_watch"] {
         staged.answers(call, |_| Ok(json!({ "running": [] })));
     }
@@ -361,6 +357,7 @@ fn the_computer_stays_on_while_changes_cannot_be_saved(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn the_computer_turns_off_once_every_chat_finished(cx: &mut TestAppContext) {
     let (staged, cx) = one_at_work(cx);
+    has_all(cx);
     staged.answers("set_shutdown_watch", |_| Ok(json!({ "running": [] })));
     staged.answers("shutdown_watch", |_| Ok(json!({ "running": [] })));
     let hint = |cx: &mut VisualTestContext| cx.update(|_, cx| shutdown(cx).read(cx).hint());

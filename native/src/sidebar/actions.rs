@@ -2,7 +2,6 @@
 //! snoozing it, pinning it, going on with it after a usage limit, and giving it a place of its own.
 //! Each is asked for by the chat's id, and shows at once.
 use super::{
-    board::Board,
     order::{self, Space},
     pins, sessions,
     snoozes::{self, Standing},
@@ -160,21 +159,12 @@ fn listed_at(id: &str, cx: &App) -> Option<Location> {
 }
 
 /// The chat to open as `id` leaves Active: the one it was started for, else the next one listed in
-/// its folder, whatever is searched for.
+/// its folder.
 fn next_after(id: &SharedString, cx: &mut App) -> Option<SharedString> {
-    let lists = lists(cx);
-    let (board, searches) = lists.update(cx, |lists, cx| (lists.board(cx), lists.searches()));
-    let found = {
-        let board = board.borrow();
-        let host = board.under.hosts.get(id);
-        host.or_else(|| board.groups.next_active(id)).cloned()
-    };
-    found.or_else(|| {
-        let mut whole = Board::default();
-        whole.look(&SharedString::default(), cx);
-        let next = searches.then(|| whole.groups.next_active(id))?;
-        next.cloned()
-    })
+    let board = lists(cx).update(cx, |lists, cx| lists.board(cx));
+    let board = board.borrow();
+    let host = board.under.hosts.get(id);
+    host.or_else(|| board.groups.next_active(id)).cloned()
 }
 
 /// Closes the process its agent keeps for the chat: putting a chat away is the user's to do.

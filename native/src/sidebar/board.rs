@@ -91,7 +91,8 @@ fn holds(search: &str, parts: &[&str]) -> bool {
 }
 
 impl Board {
-    /// Takes in what changed. Everything but the grouping is read anew, which costs little.
+    /// Takes in what changed, with `search` looked for in History. Everything but the grouping is read
+    /// anew, which costs little.
     pub fn look(&mut self, search: &SharedString, cx: &App) {
         let model = cx.model().clone();
         let workspace = model.workspace.read(cx);
@@ -110,20 +111,8 @@ impl Board {
             .collect();
         drafts.sort_by_key(|draft| std::cmp::Reverse(draft.created_at));
         let query = search.to_lowercase();
-        let views = settings.fleet.computer_views();
-        let computer = |id: &str| {
-            let known = views.iter().find(|view| view.id == id);
-            known.map_or("", |view| view.name.as_ref())
-        };
         let drafts: Vec<Draft> = drafts
             .into_iter()
-            .filter(|draft| {
-                let location = draft.location.as_ref();
-                let place = location.map(|location| settings.fleet.computer_of(location));
-                let place = computer(place.as_ref().unwrap_or(&draft.computer));
-                let path = location.map_or("", |location| location.path.as_ref());
-                holds(&query, &[&draft.title, path, place])
-            })
             .map(|draft| Draft {
                 id: draft.id.clone(),
                 location: match &draft.location {
@@ -150,7 +139,7 @@ impl Board {
             self.by = inputs;
             self.group(&query, now, cx);
         }
-        self.runs(&query, cx);
+        self.runs(cx);
         self.cards(now, cx);
         self.mail = mail::by_reader(&reservations::messages(cx));
     }
@@ -226,7 +215,7 @@ impl Board {
             .rows()
             .filter(|row| !self.compared.is_later_run(&row.id) && !self.hidden.contains(&row.id))
             .filter(|row| {
-                query.is_empty() || {
+                !row.archived || query.is_empty() || {
                     let location = self.location(row, cx);
                     let place = location.as_ref().filter(|_| row.location.is_some());
                     let id = place.map(|location| fleet.computer_of(location));
@@ -348,26 +337,12 @@ impl Board {
             })
             .collect();
         due.sort_by_key(|(at, _)| *at);
-        let matches = |row: &Row| self.by.search.is_empty() || self.matched.contains(&row.id);
-        let (due, reset): (Vec<_>, Vec<_>) = (
-            due.into_iter()
-                .map(|(_, row)| row)
-                .filter(|row| matches(row))
-                .map(|row| row.id.clone())
-                .collect(),
-            reset
-                .into_iter()
-                .map(|(_, row)| row)
-                .filter(|row| matches(row))
-                .map(|row| row.id.clone())
-                .collect(),
-        );
-        self.due = due;
-        self.reset = reset;
+        self.due = due.iter().map(|(_, row)| row.id.clone()).collect();
+        self.reset = reset.iter().map(|(_, row)| row.id.clone()).collect();
     }
 
     /// The runs in progress and where their chats lie, and the workflows of the other mode.
-    fn runs(&mut self, query: &str, cx: &App) {
+    fn runs(&mut self, cx: &App) {
         let (saved, running) = (workflows::listed(cx), workflows::running(cx));
         let workspace = cx.model().workspace.read(cx);
         let mut going: HashMap<SharedString, workflows::Listed> = HashMap::new();
@@ -430,13 +405,11 @@ impl Board {
                         .is_some_and(|run| run.asks || !run.background)
             }))
             .filter_map(|id| by_id.get(id))
-            .filter(|run| query.is_empty() || run.title.to_lowercase().contains(query))
             .collect();
         atop.sort_by_key(|run| std::cmp::Reverse(run.began));
         self.runs = atop.into_iter().map(|run| run.id.clone()).collect();
         self.workflows = saved
             .into_iter()
-            .filter(|workflow| query.is_empty() || workflow.title.to_lowercase().contains(query))
             .map(|workflow| {
                 let own = running.iter().find(|run| run.id == workflow.id);
                 let run = own.or_else(|| going.get(&workflow.id)).cloned();
@@ -470,8 +443,6 @@ pub struct PlaceOf {
     pub scope: Scope,
     pub section: SharedString,
     pub folder: SharedString,
-    /// The chat whose row it lies under, which is where the rest names.
-    pub host: Option<SharedString>,
 }
 
 impl Board {
@@ -484,8 +455,8 @@ impl Board {
         if self.hidden.contains(&lead) {
             return None;
         }
-        let host = self.under.hosts.get(&lead).cloned();
-        let row = workspace.row(host.as_ref().unwrap_or(&lead))?;
+        // One listed under another's row shows there.
+        let row = workspace.row(self.under.hosts.get(&lead).unwrap_or(&lead))?;
         let location = self.location(row, cx);
         let (scope, section) = if row.archived {
             let starts = sessions::timeline(&settings.app_sessions);
@@ -503,7 +474,6 @@ impl Board {
             scope,
             folder: folder_key(&section, &groups::folder_id(location.as_ref())),
             section,
-            host,
         })
     }
 }

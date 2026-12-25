@@ -1,9 +1,11 @@
 //! The messages other chats sent a chat that its agent has not read yet (src/lib/sidebar-motion.ts):
 //! its row holds an envelope until it has, which shows once the message has reached it.
-use super::wire::FRESH;
 use crate::{format::Millis, reservations::Message};
 use gpui_kit::SharedString;
 use std::collections::{HashMap, HashSet};
+
+/// How long after it was sent a message still travels when the window first hears of it.
+const FRESH: Millis = 4_000;
 
 /// The messages that wait, by their reader.
 pub fn by_reader(messages: &[Message]) -> HashMap<SharedString, Vec<Message>> {

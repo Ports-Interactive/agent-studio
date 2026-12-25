@@ -8,7 +8,7 @@ use crate::{
 use gpui_kit::App;
 
 #[gpui_kit::test]
-fn chats_are_listed_by_computer_and_folder_the_newest_first(cx: &mut TestAppContext) {
+fn chats_are_listed_by_folder_the_newest_first(cx: &mut TestAppContext) {
     let away = json!({ "archived": true });
     let elsewhere = json!({ "location": at_folder(TOOLS) });
     let alone = json!({ "location": at_folder("") });
@@ -23,27 +23,27 @@ fn chats_are_listed_by_computer_and_folder_the_newest_first(cx: &mut TestAppCont
     let folders = of_kind("folder:active/pc/", cx);
     assert_eq!(folders.len(), 3, "{folders:?}");
     assert_eq!(rows(cx), ["newest", "older", "tools", "alone"]);
-    assert_eq!(label("tab-active", cx), "Active 4");
-    assert_eq!(label("tab-history", cx), "History 1");
     // The open chat's row says so.
     assert_eq!(read("chat:newest", cx).unwrap()["selected"], true);
     assert_eq!(label("chat:older", cx), "Older");
     click("chat:older", cx);
     assert_eq!(shown(cx).as_deref(), Some("older"));
-    click("tab-history", cx);
+    click("list/history", cx);
     assert_eq!(rows(cx), ["away"]);
-    // The arrows go along the tabs, around their ends.
+    assert_eq!(read("list/history", cx).unwrap()["selected"], true);
+    // The arrows go along the lists, around their ends, and Tab from the one that shows into it.
     keys("left", cx);
-    assert_eq!(focused(cx).as_deref(), Some("tab-active"));
+    assert_eq!(focused(cx).as_deref(), Some("list/chats"));
     assert_eq!(rows(cx).len(), 4);
     keys("end", cx);
-    assert_eq!(focused(cx).as_deref(), Some("tab-screens"));
+    assert_eq!(focused(cx).as_deref(), Some("list/flows"));
     keys("right", cx);
-    assert_eq!(focused(cx).as_deref(), Some("tab-active"));
+    assert_eq!(focused(cx).as_deref(), Some("list/chats"));
+    tab_to("chat:newest", cx);
 }
 
 #[gpui_kit::test]
-fn a_new_chat_the_window_begins_by_itself_leaves_the_tab(cx: &mut TestAppContext) {
+fn a_new_chat_the_window_begins_by_itself_leaves_the_list(cx: &mut TestAppContext) {
     let (_, cx) = open(of_three(), "", cx);
     let begin = |quiet: bool, cx: &mut VisualTestContext| {
         let start = Start {
@@ -57,42 +57,42 @@ fn a_new_chat_the_window_begins_by_itself_leaves_the_tab(cx: &mut TestAppContext
         settle(cx);
         kept(cx, |lists| lists.scope())
     };
-    click("tab-history", cx);
+    click("list/history", cx);
     assert_eq!(begin(true, cx), Scope::History);
     assert_eq!(begin(false, cx), Scope::Active);
 }
 
 #[gpui_kit::test]
-fn a_search_shows_what_matches_in_every_tab(cx: &mut TestAppContext) {
-    let away = json!({ "archived": true });
+fn history_is_searched_by_name_folder_and_agent(cx: &mut TestAppContext) {
+    let away = |path: &str| json!({ "archived": true, "location": at_folder(path) });
     let chats = vec![
         chat("deploy", "Deploy notes", "14:00", json!({})),
-        chat("other", "Unrelated", "13:00", json!({})),
-        chat("list", "Deploy checklist", "12:00", away),
+        chat("list", "Deploy checklist", "12:00", away(STUDIO)),
+        chat("water", "Water the plants", "11:00", away(TOOLS)),
     ];
-    let (_, cx) = open(workspace(chats, json!({})), "other", cx);
-    click("search", cx);
-    cx.simulate_input("deploy");
-    settle(cx);
-    assert_eq!(rows(cx), ["deploy"]);
-    assert_eq!(label("tab-active", cx), "Active 1");
-    assert_eq!(label("tab-history", cx), "History 1");
-    click("tab-history", cx);
+    let (_, cx) = open(workspace(chats, json!({})), "deploy", cx);
+    seek("deploy", cx);
     assert_eq!(rows(cx), ["list"]);
-    click("clear-search", cx);
-    assert!(!kept(cx, |lists| lists.searches()));
-    click("tab-active", cx);
-    assert_eq!(rows(cx).len(), 2);
-    click("search", cx);
-    cx.simulate_input("zebra");
-    settle(cx);
-    assert_eq!(lines(cx), ["empty"]);
+    let writes = |words: &str, cx: &mut VisualTestContext| {
+        testing::choose_all(cx);
+        cx.simulate_input(words);
+        settle(cx);
+        lines(cx).into_iter().filter(|line| !line.contains('/')).collect::<Vec<_>>()
+    };
+    assert_eq!(writes("projects\\tools", cx), ["chat:water"]);
+    assert_eq!(writes("claude", cx), ["chat:list", "chat:water"]);
+    assert_eq!(writes("zebra", cx), ["empty"]);
     // What brings a chat in from elsewhere shows it.
     cx.update(|_, cx| super::super::show(&"list".into(), cx));
     settle(cx);
-    assert_eq!(rows(cx), ["list"]);
-    let written = read("search", cx).map(|field| field["value"].clone());
-    assert!(written.is_none_or(|text| text == Value::Null || text == ""));
+    assert_eq!(rows(cx), ["list", "water"]);
+    assert!(!kept(cx, |lists| lists.searches()));
+    // Another list has nothing of what was looked for.
+    seek("deploy", cx);
+    click("list/chats", cx);
+    assert_eq!(rows(cx), ["deploy"]);
+    click("list/history", cx);
+    assert_eq!(rows(cx), ["list", "water"]);
 }
 
 #[gpui_kit::test]
@@ -106,13 +106,12 @@ fn groups_fold_away_and_begin_chats_where_they_are(cx: &mut TestAppContext) {
     assert_eq!(read(&folder, cx).unwrap()["expanded"], false);
     keys("enter", cx);
     assert_eq!(rows(cx).len(), 3, "Enter on a heading unfolds it");
-    click("section:active/pc", cx);
-    assert_eq!(lines(cx), ["section:active/pc"]);
-    // A chat begun on the computer shows where it is listed.
-    click("section:active/pc/new", cx);
-    assert_eq!(shown(cx), None);
-    assert!(lines(cx).len() > 1);
+    click(&folder, cx);
+    assert_eq!(lines(cx), [folder.clone()]);
+    // A chat begun there shows where it is listed.
     click(&format!("{folder}/new"), cx);
+    assert_eq!(shown(cx), None);
+    assert_eq!(rows(cx).len(), 3);
     let location = cx.update(|_, cx| cx.model().next.read(cx).location(cx));
     assert_eq!(location.unwrap().path, STUDIO);
 }
@@ -132,27 +131,37 @@ fn history_goes_by_the_session_a_chat_was_last_used_in(cx: &mut TestAppContext) 
         session("afternoon", "2026-12-22T14:00:00.000Z"),
     ] });
     let (_, cx) = open(workspace(chats, more), "", cx);
-    click("tab-history", cx);
+    click("list/history", cx);
+    let sections = |cx: &mut VisualTestContext| {
+        let ids = of_kind("section:history/", cx).into_iter();
+        ids.map(|id| format!("section:history/{id}")).collect::<Vec<_>>()
+    };
+    let all = sections(cx);
+    assert_eq!(all.len(), 3, "{all:?}");
+    let first = label(&all[0], cx);
+    assert!(first.starts_with("Today, ") && first.ends_with(" 1"), "{first}");
+    assert_eq!(label(&all[2], cx), "Saturday 1");
+    // Those before the last two are folded away until their reader opens them.
+    assert_eq!(rows(cx), ["late", "review", "plan"]);
+    click(&all[2], cx);
     assert_eq!(rows(cx), ["late", "review", "plan", "old"]);
-    let sections = of_kind("section:history/", cx);
-    assert_eq!(sections.len(), 3, "{sections:?}");
-    let first = format!("section:history/{}", sections[0]);
-    assert!(
-        label(&first, cx).starts_with("Today, "),
-        "{}",
-        label(&first, cx)
-    );
-    let last = format!("section:history/{}", sections[2]);
-    assert_eq!(label(&last, cx), "Saturday");
-    // A session folds away, and a search keeps the sessions of its matches.
-    click(&first, cx);
-    assert_eq!(rows(cx), ["review", "plan", "old"]);
-    click(&first, cx);
-    click("search", cx);
-    cx.simulate_input("morning");
-    settle(cx);
+    click(&all[2], cx);
+    click(&all[0], cx);
     assert_eq!(rows(cx), ["review", "plan"]);
-    assert_eq!(of_kind("section:history/", cx).len(), 1);
+    click(&all[0], cx);
+    // A search shows the sessions of its matches, whatever is folded.
+    click("find-in-history", cx);
+    cx.simulate_input("chat");
+    settle(cx);
+    assert_eq!(rows(cx), ["late", "old"]);
+    assert_eq!(sections(cx).len(), 2);
+    testing::choose_all(cx);
+    keys("backspace", cx);
+    // By folder alone, each has its chats of every session.
+    cx.update(|_, cx| look::set("side.past", "folder", cx));
+    settle(cx);
+    assert_eq!(rows(cx), ["late", "review", "plan", "old"]);
+    assert!(sections(cx).is_empty());
 }
 
 /// The rows drawn after `change` in the frame that comes by itself: `settle` and what names a
@@ -246,8 +255,9 @@ fn a_row_says_what_its_chat_does(cx: &mut TestAppContext) {
     tell("studio-pc", json!({ "turns": [turn] }), cx);
     assert_eq!(
         label("chat:plan", cx),
-        "Rework the importer, plan step 2 of 3"
+        "Rework the importer, plan step 2 of 3, working"
     );
+    assert_eq!(label("chat:asks", cx), "Choose a cache, waits for you");
     assert_eq!(
         label("chat:turn", cx),
         "Land the fix, holding the landing turn"
@@ -272,8 +282,8 @@ fn a_comparison_has_the_one_row_of_its_first_run(cx: &mut TestAppContext) {
         "isolation": "worktree" }] });
     let (_, cx) = open(workspace(chats, more), "c", cx);
     assert_eq!(rows(cx), ["a", "c"]);
-    assert_eq!(label("tab-active", cx), "Active 2");
-    assert_eq!(label("chat:a", cx), "Compare parsers, comparison of 2 runs");
+    let said = "Compare parsers, comparison of 2 runs, working";
+    assert_eq!(label("chat:a", cx), said);
     // It is the row of each run, and stays in Active while one of them works.
     cx.update(|_, cx| go(Place::Chat("b".into()), cx));
     settle(cx);

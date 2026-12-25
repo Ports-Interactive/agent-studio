@@ -431,11 +431,6 @@ impl Menu {
             "up" => around(at.map_or(count - 1, |at| at + count - 1), true).find(|at| names[*at].1),
             "home" if !writes => around(0, false).find(|at| names[*at].1),
             "end" if !writes => around(count - 1, true).find(|at| names[*at].1),
-            "tab" => {
-                // Tab stays within the menu, as with a dialog.
-                super::dialog::go_around(&self.focus, key.modifiers.shift, window, cx);
-                return cx.stop_propagation();
-            }
             letter if !writes && letter.chars().count() == 1 && !key.modifiers.modified() => {
                 around(at.map_or(0, |at| at + 1), false).find(|at| {
                     let (name, usable, _) = &names[*at];
@@ -487,7 +482,6 @@ impl Render for Menu {
             .key("menu")
             .role("menu")
             .says(self.now.label.clone())
-            .track_focus(&self.focus)
             .occlude()
             .on_key_down(cx.listener(move |menu, event: &KeyDownEvent, window, cx| {
                 menu.key((&names, &acts), event, window, cx);
@@ -499,7 +493,8 @@ impl Render for Menu {
             Some(wide) => own.style(format!("width:{}px", wide.as_f32())),
             None => own,
         };
-        let own = super::scrolled("menu-scroll", own, window, cx).track_focus(&self.focus);
+        let own = super::scrolled("menu-scroll", own, window, cx);
+        let own = super::dialog::holds_tab(own, &self.focus);
         el("div")
             .key("menu-place")
             .style("position:absolute;inset:0")

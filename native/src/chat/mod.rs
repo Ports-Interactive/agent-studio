@@ -40,7 +40,7 @@ pub use answer::placed;
 pub use story::agent_work;
 #[cfg(test)]
 pub use find::held as search_held;
-pub use find::{Find, FindNext, FindPrevious, open as open_find};
+pub use find::{FindNext, FindPrevious, open as open_find};
 pub use folders::{FolderAsk, ask_for_folder, choose_place, computer_choice};
 pub use instructions::show as show_instructions;
 pub use list::{beside, follow};

@@ -1,23 +1,33 @@
-//! The wire a message travels along from one chat's row to another's (`MessageFlights.svelte`), drawn
-//! over the list by a view of its own, so that a frame of it draws nothing else again.
+//! The wire a message travels along from one chat's row to another's (parts.css, `.wire`), left of the
+//! rows. A view of its own draws it over the list, so that a frame of it draws nothing else again.
 use super::{
-    lines::{Line, chat_key},
+    lines::Line,
     list::Shown,
     mail::Travels,
     state::{Lists, lists},
-    wire::{self, End, Point as At, Stretch, Wire},
 };
 use crate::{
+    kit::{El, el},
     look::HasLook,
     model::HasModel,
     reservations::{self, Message},
-    ui::{marks_move, measured},
 };
 use gpui_kit::{
-    App, Bounds, BoxShadow, Context, Entity, Hsla, IntoElement, ParentElement, PathBuilder, Pixels,
-    Point, Render, SharedString, Styled, Window, canvas, div, fill, point, px,
+    App, Bounds, Context, Entity, IntoElement, Pixels, Point, Render, SharedString, Window, px,
 };
-use std::{cell::RefCell, rc::Rc, time::Instant};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+/// How long a wire is there, as its animation in the sheet takes, and when the message is in, whose
+/// envelope then shows.
+const LASTS: Duration = Duration::from_millis(3700);
+const ARRIVES: Duration = Duration::from_millis(2300);
+/// How high a row counts at most, in whose middle a wire begins or ends.
+const ROW: f32 = 34.;
 
 /// Where the list lay when it was last drawn.
 #[derive(Clone)]
@@ -31,6 +41,11 @@ pub struct Laid {
 #[derive(Default)]
 pub struct Stage {
     pub laid: Option<Laid>,
+    /// Where the prints of the rail lie, by their chats, and the box they show in.
+    pub pegs: HashMap<SharedString, Bounds<Pixels>>,
+    pub rail: Option<Bounds<Pixels>>,
+    /// Where the sidebar itself does.
+    pub side: Bounds<Pixels>,
     pub travels: Travels,
     /// It has more than its room shows at once: a browser then has it, and what stands under it, on
     /// layers of their own (`ui::layered`).
@@ -39,10 +54,49 @@ pub struct Stage {
 
 pub type Shared = Rc<RefCell<Stage>>;
 
+impl Stage {
+    /// The box the rows show in, and where the first of them begins.
+    fn rows(&self) -> Option<(Bounds<Pixels>, Point<Pixels>)> {
+        match (&self.rail, &self.laid) {
+            (Some(rail), _) => Some((*rail, rail.origin)),
+            (None, Some(laid)) => Some((laid.view, laid.origin)),
+            _ => None,
+        }
+    }
+
+    /// How far down the window the row of the chat is, or the heading it is folded away under.
+    fn row_of(&self, id: &str) -> Option<Pixels> {
+        let middle = |top: Pixels, height: f32| top + px(height.min(ROW) / 2.);
+        if self.rail.is_some() {
+            let peg = self.pegs.get(id)?;
+            return Some(middle(peg.top(), peg.size.height.as_f32()));
+        }
+        let laid = self.laid.as_ref()?;
+        let board = laid.shown.board.borrow();
+        let group = board.group_of(laid.shown.scope);
+        let own = |line: &Line| match line {
+            Line::Chat { id: own, .. } | Line::Started(own) | Line::Worker(own) => own == id,
+            _ => false,
+        };
+        let holds = |line: &Line| match line {
+            Line::Folder(at, place) => {
+                let mut chats = group.sections[*at].folders[*place].chats.iter();
+                chats.any(|own| own == id)
+            }
+            Line::Whole(at) => board.past[*at].chats.iter().any(|own| own == id),
+            Line::Pins => group.pinned.iter().any(|own| own.id == id),
+            _ => false,
+        };
+        let lines = &laid.shown.lines;
+        let row = lines.iter().find(|placed| own(&placed.line));
+        let row = row.or_else(|| lines.iter().find(|placed| holds(&placed.line)))?;
+        Some(middle(laid.origin.y + px(row.top), row.height))
+    }
+}
+
 /// A message on its way.
 struct Flight {
-    message: u64,
-    wire: Wire,
+    message: Message,
     began: Instant,
     landed: bool,
 }
@@ -63,24 +117,22 @@ impl Flights {
     }
 
     /// Sends off the messages this window has not shown yet.
-    fn launch(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn launch(&mut self, cx: &mut Context<Self>) {
         let messages = reservations::messages(cx);
         let now = cx.model().clock.read(cx).now();
         let fresh = self.stage.borrow_mut().travels.take(&messages, now);
         if fresh.is_empty() {
             return;
         }
-        let (moves, began) = (marks_move(cx), cx.background_executor().now());
+        let (moves, began) = (moves(cx), cx.background_executor().now());
         for message in fresh {
-            let wire = moves.then(|| self.plan(&message, window, cx)).flatten();
-            match wire {
-                Some(wire) => self.flights.push(Flight {
-                    message: message.id,
-                    wire,
+            match moves && self.ends(&message).is_some() {
+                true => self.flights.push(Flight {
+                    message,
                     began,
                     landed: false,
                 }),
-                None => self.land(message.id, cx),
+                false => self.land(message.id, cx),
             }
         }
     }
@@ -92,163 +144,74 @@ impl Flights {
         cx.defer(move |cx| lists.update(cx, |_, cx| cx.notify()));
     }
 
-    /// How a message travels, from where its rows are now.
-    fn plan(&self, message: &Message, window: &Window, cx: &App) -> Option<Wire> {
+    /// Where a message sets off and where it goes: nowhere one could see where either has no row, or both
+    /// are under one heading.
+    fn ends(&self, message: &Message) -> Option<[Pixels; 2]> {
+        const TOGETHER: Pixels = px(4.);
         let stage = self.stage.borrow();
-        let laid = stage.laid.as_ref()?;
-        let list = (laid.view.top().as_f32(), laid.view.bottom().as_f32());
-        let look = cx.look();
-        let end = |id: &SharedString| -> Option<(End, f32)> {
-            let key = chat_key(id);
-            let board = laid.shown.board.borrow();
-            let row = laid.shown.lines.iter().find(|placed| {
-                matches!(&placed.line, Line::Chat { .. })
-                    && placed.line.key(&board, laid.shown.scope) == key
-            })?;
-            let left = laid.origin.x.as_f32() + laid.shown.left_of(row);
-            let top = laid.origin.y.as_f32() + row.top;
-            let current = cx.model().nav.read(cx).chat() == Some(id);
-            // It plugs into the mark the row starts with, or into the bar of the open chat's row,
-            // which it meets without crossing.
-            let mark = look.control_px(7.).as_f32() + 8. - 9.;
-            let at = At {
-                x: if current { left } else { left + mark },
-                y: top + row.height / 2.,
-            };
-            Some((wire::end(at, (top, top + row.height), list), left))
-        };
-        let (sender, reader) = (end(&message.from), end(&message.to));
-        let shown = |end: &Option<(End, f32)>| {
-            let end = end.as_ref().map(|(end, _)| end);
-            end.filter(|end| end.shown).map(|end| end.at)
-        };
-        let from = match &sender {
-            Some((end, _)) => *end,
-            None => wire::drop_from(shown(&reader)?),
-        };
-        let to = match &reader {
-            Some((end, _)) => *end,
-            None => wire::lift_to(shown(&sender)?),
-        };
-        let lefts: Vec<f32> = [&sender, &reader]
-            .into_iter()
-            .flatten()
-            .map(|(_, left)| *left)
-            .collect();
-        Wire::new(from, to, wire::rail(&lefts), window.scale_factor())
+        let ends = [stage.row_of(&message.from)?, stage.row_of(&message.to)?];
+        ((ends[0] - ends[1]).abs() >= TOGETHER).then_some(ends)
+    }
+
+    fn wire(&self, message: &Message, top: Pixels) -> Option<El> {
+        let [from, to] = self.ends(message)?;
+        let height = (from - to).abs().as_f32();
+        let place = format!("top:{}px;height:{height}px;", (from.min(to) - top).as_f32());
+        Some(
+            el("i.wire")
+                .key(SharedString::from(format!("wire/{}", message.id)))
+                .class_if(to < from, "up")
+                .style(place)
+                .own("--h", format!("{height}px"))
+                .own("--t", "0")
+                .child(el("b").key(SharedString::from(format!("wire/{}/spark", message.id)))),
+        )
     }
 }
 
-/// Draws what of a wire shows `ms` after it set off.
-fn draw(wire: &Wire, ms: f32, color: Hsla, window: &mut Window) {
-    let (tail, head) = wire.shown(ms);
-    let half = wire.line / 2.;
-    let mut along = 0.;
-    for stretch in &wire.stretches {
-        let length = stretch.length();
-        let (from, to) = ((tail - along).max(0.), (head - along).min(length));
-        along += length;
-        if to <= from {
-            continue;
-        }
-        let (a, b) = (stretch.at(from), stretch.at(to));
-        if let Stretch::Straight { .. } = stretch {
-            let level = (a.y - b.y).abs() < 0.01;
-            let (across, down) = if level { (0., half) } else { (half, 0.) };
-            let part = Bounds::from_corners(
-                point(px(a.x.min(b.x) - across), px(a.y.min(b.y) - down)),
-                point(px(a.x.max(b.x) + across), px(a.y.max(b.y) + down)),
-            );
-            window.paint_quad(fill(part, color));
-            continue;
-        }
-        let mut bend = PathBuilder::stroke(px(wire.line));
-        bend.move_to(point(px(a.x), px(a.y)));
-        let steps = 8;
-        for step in 1..=steps {
-            let at = stretch.at(from + (to - from) * step as f32 / steps as f32);
-            bend.line_to(point(px(at.x), px(at.y)));
-        }
-        if let Ok(bend) = bend.build() {
-            window.paint_path(bend, color);
-        }
-    }
-}
-
-/// The bright point that leads it, with a soft glow.
-fn lead(at: At, shows: f32, origin: Point<Pixels>, color: Hsla) -> impl IntoElement {
-    let glow = BoxShadow {
-        color: color.opacity(0.55),
-        offset: point(px(0.), px(0.)),
-        blur_radius: px(6.),
-        spread_radius: px(1.5),
-        inset: false,
-    };
-    let point = div()
-        .size(px(5.))
-        .rounded_full()
-        .bg(color)
-        .shadow(vec![glow])
-        .opacity(shows);
-    div()
-        .absolute()
-        .left(px(at.x) - origin.x - px(2.5))
-        .top(px(at.y) - origin.y - px(2.5))
-        .child(measured("wire", point))
+/// Whether messages are seen on their way.
+fn moves(cx: &App) -> bool {
+    cx.own().row.wire && !cx.reduce_motion()
 }
 
 impl Render for Flights {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.launch(window, cx);
-        let look = cx.look();
+        self.launch(cx);
         let now = cx.background_executor().now();
-        let color = look.accent_strong;
-        let ms = move |began: Instant| now.saturating_duration_since(began).as_secs_f32() * 1000.;
-        for at in 0..self.flights.len() {
-            let flight = &mut self.flights[at];
-            if !flight.landed && ms(flight.began) >= flight.wire.arrives {
+        let passed = |flight: &Flight| now.saturating_duration_since(flight.began);
+        let mut landed = Vec::new();
+        for flight in &mut self.flights {
+            if !flight.landed && passed(flight) >= ARRIVES {
                 flight.landed = true;
-                let message = flight.message;
-                self.land(message, cx);
+                landed.push(flight.message.id);
             }
         }
-        self.flights
-            .retain(|flight| ms(flight.began) < flight.wire.total);
-        if !self.flights.is_empty() {
-            window.request_animation_frame();
+        for message in landed {
+            self.land(message, cx);
         }
-        let heads: Vec<(At, f32)> = self
-            .flights
-            .iter()
-            .filter_map(|flight| flight.wire.head(ms(flight.began)))
-            .collect();
-        let wires: Vec<(Wire, f32)> = self
-            .flights
-            .iter()
-            .map(|flight| (flight.wire.clone(), ms(flight.began)))
-            .collect();
-        // Where the sidebar lies in the window: at its corner, where the wires are measured from.
-        let origin = point(px(0.), px(0.));
-        div()
-            .absolute()
-            .inset_0()
-            .overflow_hidden()
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |_, _, window, _| {
-                        for (wire, ms) in &wires {
-                            draw(wire, *ms, color, window);
-                        }
-                    },
-                )
-                .absolute()
-                .size_full(),
-            )
-            .children(
-                heads
-                    .into_iter()
-                    .map(|(at, shows)| lead(at, shows, origin, color)),
-            )
+        self.flights.retain(|flight| passed(flight) < LASTS);
+        let whole = el("div").key("wires").style("position:absolute;inset:0;pointer-events:none");
+        if self.flights.is_empty() || !moves(cx) {
+            return whole;
+        }
+        window.request_animation_frame();
+        let Some((view, rows)) = self.stage.borrow().rows() else {
+            return whole;
+        };
+        let side = self.stage.borrow().side.origin;
+        let wires = self.flights.iter().filter_map(|flight| self.wire(&flight.message, view.top()));
+        let wires: Vec<El> = wires.collect();
+        let at = view.origin - side;
+        // What the list shows of them, as if they were scrolled with its rows.
+        let room = el("div").style(format!(
+            "position:absolute;overflow:hidden;left:{}px;top:{}px;width:{}px;height:{}px",
+            at.x.as_f32(),
+            at.y.as_f32(),
+            view.size.width.as_f32(),
+            view.size.height.as_f32(),
+        ));
+        let left = (rows.x - view.left()).as_f32();
+        let own = el("div.wires").style(format!("left:{left}px")).children(wires);
+        whole.child(room.child(own))
     }
 }

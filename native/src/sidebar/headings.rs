@@ -14,7 +14,7 @@ use crate::{
 };
 use gpui_kit::{
     App, Entity, FocusHandle, InteractiveElement as _, KeyDownEvent, MouseButton, MouseDownEvent,
-    SharedString, base::input::InputState,
+    SharedString, StatefulInteractiveElement as _, base::input::InputState,
 };
 use std::rc::Rc;
 
@@ -158,6 +158,7 @@ pub(super) fn moves(heading: El, key: &SharedString, list: &Entity<List>) -> El 
     let (pressed, key_of) = (list.clone(), key.clone());
     let (list, key) = (list.clone(), key.clone());
     heading
+        .aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown")
         .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
             pressed.update(cx, |list, _| list.press(&key_of, event));
         })

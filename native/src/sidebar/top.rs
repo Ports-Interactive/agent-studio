@@ -3,19 +3,26 @@
 use super::{
     lights,
     lines::Standing,
+    peek,
     state::lists,
+    watch::watch,
 };
 use crate::{
     composer,
     frame::keys::{self, Does},
-    kit::{El, el, ib, icon, svg},
+    kit::{El, el, ib, icon, many, svg},
     look::{HasLook, arranged::{Find, List}},
     model::{HasModel, Place, Start},
     palette,
     ui::{Drags as _, MACOS_BUTTONS},
     workflows,
 };
-use gpui_kit::{App, InteractiveElement as _, SharedString};
+use gpui_kit::{
+    App, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit::{Live, Role},
+    div,
+};
 
 /// The brand's mark, Agent A.
 pub fn brand(size: f32) -> El {
@@ -147,29 +154,70 @@ pub fn list_of(list: List) -> (&'static str, &'static str) {
     }
 }
 
-/// The row of lists, in the order its reader has them.
-pub(super) fn row_of_lists(cx: &mut App) -> El {
+/// Shows a list, whose tab has the keyboard.
+fn show(list: List, tab: &FocusHandle, window: &mut Window, cx: &mut App) {
+    peek::shut(cx);
+    lists(cx).update(cx, |lists, cx| lists.show_list(list, cx));
+    tab.focus(window, cx);
+}
+
+/// The row of lists, in the order its reader has them. Tab comes to the one that shows, by `tab`, and the
+/// arrows go on to the others.
+pub(super) fn row_of_lists(tab: &FocusHandle, cx: &mut App) -> El {
     let own = cx.own();
     let now = lists(cx).read(cx).list();
     let tabs = own.lists.iter().map(|list| {
         let list = *list;
         let (name, glyph) = list_of(list);
-        el("button")
+        let held = tab.clone();
+        let one = el("button")
             .key(SharedString::from(format!("list/{}", list.word())))
             .role("tab")
             .selected(list == now)
             .title(name)
             .child(el("span").child(name))
             .child(icon(glyph, 15.))
-            .press(move |_, _, cx| {
-                super::peek::shut(cx);
-                lists(cx).update(cx, |lists, cx| lists.show_list(list, cx));
-            })
+            .press(move |_, window, cx| show(list, &held, window, cx));
+        match list == now {
+            true => one.focused_by(&tab.clone().tab_stop(true)),
+            false => one.tab(false),
+        }
     });
+    let tabs: Vec<El> = tabs.collect();
+    let (all, held) = (own.lists.clone(), tab.clone());
     el("div.lists")
         .key("lists")
         .role("tablist")
         .says("Lists")
         .attr("data-part", "lists")
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            let at = all.iter().position(|list| *list == now).unwrap_or(0);
+            let last = all.len().saturating_sub(1);
+            let to = match event.keystroke.key.as_str() {
+                _ if event.keystroke.modifiers.modified() => return,
+                "left" | "up" => at.checked_sub(1).unwrap_or(last),
+                "right" | "down" if at == last => 0,
+                "right" | "down" => at + 1,
+                "home" => 0,
+                "end" => last,
+                _ => return,
+            };
+            cx.stop_propagation();
+            if let Some(list) = all.get(to) {
+                show(*list, &held, window, cx);
+            }
+        })
         .children(tabs)
+}
+
+/// How many chats wait for their user, which assistive technology tells of as it changes.
+pub(super) fn pending(cx: &mut App) -> impl IntoElement + use<> {
+    let count = watch(cx).read(cx).pending();
+    div()
+        .id("pending-chats")
+        .role(Role::Status)
+        .aria_live(Live::Polite)
+        .aria_label(many(count, "chat waits for you", "chats wait for you"))
+        .absolute()
+        .size_0()
 }

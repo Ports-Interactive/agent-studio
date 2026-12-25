@@ -48,19 +48,15 @@ fn says_agents(names: &[&str], staged: &Staged) {
     staged.says("mine-run", vec![json!({ "kind": "tool", "tool": holder })]);
 }
 
-/// The room between the tabs and the foot, in which the list shows.
+/// The box in which the list shows.
 fn view(cx: &mut VisualTestContext) -> Bounds<Pixels> {
-    let (above, below) = (place("lists", cx).unwrap(), place("tools", cx).unwrap());
-    Bounds::from_corners(
-        point(above.left(), above.bottom()),
-        point(above.right(), below.top()),
-    )
+    place("list", cx).unwrap()
 }
 
 /// Where every line of the kind `kind` in sight begins, by its name.
 fn tops(kind: &str, cx: &mut VisualTestContext) -> BTreeMap<String, f32> {
     let view = view(cx);
-    let parts = ["/archive", "/fold", "/mail", "/new"];
+    let parts = ["/archive", "/back", "/new"];
     let lines = places(kind, cx).into_iter();
     let lines = lines.filter(|(name, _)| !parts.iter().any(|part| name.ends_with(part)));
     let seen = lines.filter(|(_, at)| at.bottom() > view.top() && at.top() < view.bottom());
@@ -297,8 +293,8 @@ fn room_goes_as_its_reader_goes_elsewhere(cx: &mut TestAppContext) {
     is_tidy("another chat shows", cx);
     // The list of another tab was looked at, also while the row under the pointer had others go up.
     leaves_room(2, &staged, cx);
-    click("tab-history", cx);
-    click("tab-active", cx);
+    click("list/history", cx);
+    click("list/chats", cx);
     is_tidy("another tab showed", cx);
     point_at("chat:c5", cx);
     agents(&["a", "b"], &staged, cx);
@@ -437,7 +433,7 @@ fn the_last_chat_of_a_folder_leaves_all_above_it_where_it_is(cx: &mut TestAppCon
 fn a_row_put_away_from_its_menu_scrolls_nothing(cx: &mut TestAppContext) {
     let (before, cx) = ten_in_sight(cx);
     ask_menu("chat:a10", cx);
-    click("chat-menu/snooze", cx);
+    click("menu/Snooze", cx);
     let after = chats(cx);
     assert!(!after.contains_key("chat:a10"));
     for own in (1..10).map(|at| format!("chat:a{at}")) {
@@ -509,7 +505,7 @@ fn the_list_stays_as_the_row_with_the_keyboard_ends_by_itself(cx: &mut TestAppCo
         .into_iter()
         .find(|row| row.ends_with(":b"));
     let row = format!("agent:{}", row.expect("its sub-agents are in sight"));
-    click("tab-active", cx);
+    click("list/chats", cx);
     tab_to(&row, cx);
     let before = chats(cx);
     assert!(!before.contains_key("chat:c1"), "{before:?}");
@@ -641,7 +637,7 @@ fn a_deleted_chat_leaves_no_room(cx: &mut TestAppContext) {
     let (_, cx) = at_work(8, cx);
     let before = chats(cx);
     ask_menu("chat:c4", cx);
-    click("chat-menu/delete", cx);
+    click("menu/Delete", cx);
     click("delete-confirm", cx);
     let after = chats(cx);
     assert_eq!(after["chat:c3"], before["chat:c3"]);
@@ -771,47 +767,48 @@ fn a_heading_stays_as_it_folds_at_the_end(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn what_comes_atop_the_list_shows(cx: &mut TestAppContext) {
-    let (staged, cx) = at_work(8, cx);
+    let mut listed: Vec<Value> = (1..=8)
+        .map(|at| chat(&format!("c{at}"), &format!("Chat {at}"), &format!("13:{}", 59 - at), json!({})))
+        .collect();
+    listed.push(chat("away", "Snoozed", "10:00", json!({ "archived": true })));
+    let more = json!({ "appSessions": [{ "id": "now", "environmentId": "win",
+        "startedAt": "2026-12-22T14:00:00.000Z" }] });
+    let (_, cx) = open(workspace(listed, more), "c1", cx);
     let is_atop = |cx: &mut VisualTestContext| {
-        let below = view(cx).top().as_f32() + 4.;
-        (top("title:Workflows", cx) - below).abs() < 2.
+        let below = view(cx).top().as_f32();
+        has("backs", cx) && (top("backs", cx) - below).abs() < 2.
     };
-    // Has the app tell of a run of a workflow, or that there is none any more.
-    let revision = std::cell::Cell::new(0);
-    let runs = |goes: bool, cx: &mut VisualTestContext| {
-        revision.set(revision.get() + 1);
-        let run = json!({ "kind": "run", "status": "running", "revision": revision.get(),
-            "createdAt": "2026-12-22T14:20:00.000Z", "definitionId": "report", "conversations": [] });
-        let mut flows = vec![flow("report", "Nightly report", json!({}))];
-        flows.extend(goes.then(|| flow("run", "Nightly report", run)));
-        let removed = if goes { json!([]) } else { json!(["run"]) };
-        let listed = json!({ "revision": revision.get(), "now": 0, "docs": flows,
-            "removed": removed, "leases": {}, "store": "local" });
-        staged.answers("workflow_store", move |_| Ok(listed.clone()));
-        let told = json!({ "mode": "local", "revision": revision.get() });
-        tell("studio-workflows", told, cx);
+    // Has another device say that a chat was snoozed until this start of the app, or never was.
+    let backs = |is: bool, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let workspace = cx.model().workspace.clone();
+            workspace.update(cx, |workspace, cx| {
+                let snooze = json!({ "conversationId": "away", "lastMessageId": "away-said",
+                    "at": "2026-12-22T13:03:00.000Z" });
+                let snoozes = if is { json!([snooze]) } else { json!([]) };
+                let put = |raw: &mut Map<String, Value>| {
+                    raw.insert("snoozes".into(), snoozes);
+                };
+                workspace.change_settings(put, cx);
+            });
+        });
         settle(cx);
     };
-    let (own, list) = (top("chat:c3", cx), view(cx));
-    runs(true, cx);
-    assert_eq!(
-        view(cx),
-        list,
-        "the count on its tab makes no room for itself"
-    );
+    let own = top("chat:c3", cx);
+    backs(true, cx);
     assert!(is_atop(cx), "it stands atop the list");
     let moved = top("chat:c3", cx);
     assert!(moved > own);
     // As it ends, nothing comes up under it.
-    runs(false, cx);
-    assert!(!has("title:Workflows", cx));
+    backs(false, cx);
+    assert!(!has("backs", cx));
     assert_eq!(top("chat:c3", cx), moved);
     // While the pointer is on a row, that stays, and what came shows once the pointer left.
     cx.update(|_, cx| go(Place::Chat("c4".into()), cx));
     settle(cx);
     assert_eq!(top("chat:c3", cx), own);
     point_at("chat:c3", cx);
-    runs(true, cx);
+    backs(true, cx);
     assert_eq!(top("chat:c3", cx), own);
     point_elsewhere(cx);
     assert!(is_atop(cx));
@@ -940,7 +937,12 @@ fn a_chat_with_more_under_it_passes_the_row_under_the_pointer(cx: &mut TestAppCo
     let before = chats(cx);
     point_at("chat:c2", cx);
     use_again("c3", cx);
-    assert_eq!(rows(cx)[..3], ["c3", "c1", "c2"]);
+    let order = cx.update(|_, cx| {
+        let board = lists(cx).update(cx, |lists, cx| lists.board(cx));
+        let folder = board.borrow().groups.active.sections[0].folders[0].clone();
+        folder.chats
+    });
+    assert_eq!(order[..3], ["c3", "c1", "c2"]);
     let after = chats(cx);
     assert!(!after.contains_key("chat:c3"), "it is above: {after:?}");
     assert_still(&before, &after, "one went atop");
@@ -1092,8 +1094,8 @@ fn what_has_to_move_slides_there(cx: &mut TestAppContext) {
     assert!((top("chat:c1", cx) - on_its_way).abs() < 1.);
     settle(cx);
     assert_eq!(top("chat:c1", cx), end + UNDER);
-    // With Sidebar animations off it is there at once.
-    cx.update(|_, cx| look::set("row.wire", false, cx));
+    // Where nothing moves by itself it is there at once.
+    cx.update(|_, cx| look::set("motion", "off", cx));
     settle(cx);
     says_agents(&["a", "b", "c"], &staged);
     cx.run_until_parked();

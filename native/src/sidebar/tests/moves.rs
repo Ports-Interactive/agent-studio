@@ -1,4 +1,4 @@
-//! Moving chats, folders and computers, with the pointer and with the keyboard.
+//! Moving chats and folders, with the pointer and with the keyboard.
 use super::*;
 use crate::testing::{click, focused, keys};
 use gpui_kit::point;
@@ -125,7 +125,7 @@ fn folders_move_with_their_chats(cx: &mut TestAppContext) {
     );
     assert_eq!(places(&staged, "folders").len(), 2);
     // The keyboard moves it back.
-    click("tab-active", cx);
+    click("list/chats", cx);
     tab_to(&studio, cx);
     keys("alt-down", cx);
     assert_eq!(rows(cx), ["tools", "studio"]);
@@ -135,7 +135,7 @@ fn folders_move_with_their_chats(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_keyboard_moves_a_chat_which_keeps_it(cx: &mut TestAppContext) {
     let (_, cx) = three(cx);
-    click("tab-active", cx);
+    click("list/chats", cx);
     tab_to("chat:first", cx);
     keys("alt-down", cx);
     assert_eq!(rows(cx), ["second", "first", "third"]);
@@ -152,16 +152,19 @@ fn the_keyboard_moves_a_chat_which_keeps_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn nothing_moves_while_a_search_hides_part_of_the_lists(cx: &mut TestAppContext) {
-    let (staged, cx) = three(cx);
-    click("search", cx);
-    cx.simulate_input("chat");
-    settle(cx);
+fn nothing_moves_while_a_search_hides_part_of_history(cx: &mut TestAppContext) {
+    let away = || json!({ "archived": true });
+    let chats = vec![
+        chat("first", "First chat", "14:00", away()),
+        chat("second", "Second chat", "13:00", away()),
+        chat("third", "Third", "12:00", away()),
+    ];
+    let (staged, cx) = open(workspace(chats, json!({})), "", cx);
+    seek("chat", cx);
     tab_to("chat:first", cx);
     keys("alt-down", cx);
-    move_to("chat:third", "chat:first", true, cx);
-    click("clear-search", cx);
-    assert_eq!(rows(cx), ["first", "second", "third"]);
+    move_to("chat:second", "chat:first", true, cx);
+    assert_eq!(rows(cx), ["first", "second"]);
     assert!(places(&staged, "chats").is_empty());
 }
 
@@ -192,7 +195,7 @@ fn pinned_chats_keep_an_order_of_their_own(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn computers_move_by_their_headings(cx: &mut TestAppContext) {
+fn the_folders_of_every_computer_are_one_list(cx: &mut TestAppContext) {
     let mut workspace = workspace(
         vec![
             chat(
@@ -214,10 +217,12 @@ fn computers_move_by_their_headings(cx: &mut TestAppContext) {
     environments.push(json!({ "id": "mac", "computerId": "lap", "name": "macOS",
         "platform": "macos" }));
     let (staged, cx) = open(workspace, "here", cx);
-    assert_eq!(of_kind("section:active/", cx), ["lap", "pc"]);
-    assert!(label("section:active/lap", cx).contains("Laptop"));
-    move_to("section:active/pc", "section:active/lap", true, cx);
-    assert_eq!(of_kind("section:active/", cx), ["pc", "lap"]);
-    assert_eq!(places(&staged, "computers").len(), 2);
+    assert_eq!(rows(cx), ["there", "here"]);
+    let (src, studio) = (folder("/src", cx), folder(STUDIO, cx));
+    // One says which computer it is on, where that is not this one.
+    assert_eq!(label(&src, cx), "src Laptop");
+    assert_eq!(label(&studio, cx), "studio");
+    move_to(&studio, &src, true, cx);
     assert_eq!(rows(cx), ["here", "there"]);
+    assert_eq!(places(&staged, "folders").len(), 2);
 }

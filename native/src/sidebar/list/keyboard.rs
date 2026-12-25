@@ -5,8 +5,8 @@ use crate::{
         lines::{Line, chat_key},
         state::acts_on,
     },
-    ui::stays_out_of_view,
 };
+use agent_studio_markup::stays_out_of_view;
 use gpui_kit::{App, Context, SharedString, Window};
 use std::rc::Rc;
 

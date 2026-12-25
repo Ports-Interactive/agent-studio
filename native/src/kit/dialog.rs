@@ -10,15 +10,36 @@ use crate::{
 use gpui_kit::{
     AnyView, App, AppContext as _, Bounds, Context, ElementId, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    Render, SharedString, Styled as _, Window, canvas,
+    KeyBinding, Render, SharedString, Styled as _, Window, actions, canvas,
 };
 use std::{cell::Cell, rc::Rc};
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
+actions!(kit, [Onward, Backward]);
+
+/// What Tab stays in.
+const HELD: &str = "Held";
+
+pub(super) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", Onward, Some(HELD)),
+        KeyBinding::new("shift-tab", Backward, Some(HELD)),
+    ]);
+}
+
+/// Has Tab stay in `own`, whose place for the keyboard is `focus`.
+pub(super) fn holds_tab(own: El, focus: &FocusHandle) -> El {
+    let (on, back) = (focus.clone(), focus.clone());
+    own.track_focus(focus)
+        .key_context(HELD)
+        .on_action(move |_: &Onward, window, cx| go_around(&on, false, window, cx))
+        .on_action(move |_: &Backward, window, cx| go_around(&back, true, window, cx))
+}
+
 /// Goes on to the next place for the keyboard within `focus`, or to the one before, and around at its
 /// end.
-pub(super) fn go_around(focus: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
+fn go_around(focus: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
     let mut seen: Vec<FocusHandle> = Vec::new();
     loop {
         match back {
@@ -138,17 +159,14 @@ impl Dialog {
         web::look_behind(window, cx);
         let shut = self.close.clone().filter(|_| !self.busy);
         let lies = Rc::new(Cell::new(Bounds::<Pixels>::default()));
-        let (own, around) = (lies.clone(), focus.clone());
+        let own = lies.clone();
         let escapes = shut.clone();
         let keys = move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-            match event.keystroke.key.as_str() {
-                "escape" => {
-                    if let Some(shut) = &escapes {
-                        shut(window, cx);
-                    }
-                }
-                "tab" => go_around(&around, event.keystroke.modifiers.shift, window, cx),
-                _ => return,
+            if event.keystroke.key != "escape" {
+                return;
+            }
+            if let Some(shut) = &escapes {
+                shut(window, cx);
             }
             cx.stop_propagation();
         };
@@ -185,12 +203,12 @@ impl Dialog {
             .key(self.id.clone())
             .role("dialog")
             .says(self.title)
-            .track_focus(&focus)
             .on_key_down(keys)
             .lies(move |bounds, _, _| own.set(bounds))
             .child(header)
             .child(body)
             .children(foot);
+        let panel = holds_tab(panel, &focus);
         // A press beside it closes it, one that only ends there does not.
         let beside = shut.filter(|_| !self.quiet).map(|shut| {
             canvas(

@@ -274,7 +274,10 @@ fn output(
                     .child(lines);
                 el("div.printed.held").put(inside)
             }
-            false => sideways(id("output"), el("div.printed").put(lines), window, cx),
+            false => {
+                let own = el("div.printed").role("label").says(format!("{called}: {text}"));
+                sideways(id("output"), own.put(lines), window, cx)
+            }
         };
         let more = (count > TALL).then(|| {
             let label = match unrolled {

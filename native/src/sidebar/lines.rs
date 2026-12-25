@@ -229,7 +229,6 @@ impl Sizes {
 /// Lays lines one under another, as blocks and columns do in CSS: margins next to each other take
 /// the larger one's room, and gaps add to it.
 struct Laying<'a> {
-    folds: HashMap<SharedString, bool>,
     y: f32,
     margin: f32,
     sizes: &'a Sizes,
@@ -260,15 +259,8 @@ impl Laying<'_> {
         self.y += height;
     }
 
-    /// What lies under the row put last, which folds it by `key`.
-    fn under(&mut self, key: String, nested: Option<Nested>) {
-        let Some(Nested { folded, lines }) = nested else {
-            return;
-        };
-        self.folds.insert(key.into(), folded);
-        if lines.is_empty() {
-            return;
-        }
+    /// What lies under the row put last.
+    fn under(&mut self, lines: Vec<Line>) {
         for line in lines {
             self.put(line);
         }
@@ -279,9 +271,6 @@ impl Laying<'_> {
 pub struct Whole {
     pub lines: Vec<Placed>,
     pub height: f32,
-    /// The rows with others under them, by `chat:`, `run:` or `workflow:` and their id, and whether
-    /// those are folded away.
-    pub folds: HashMap<SharedString, bool>,
 }
 
 /// What the lists are laid out from.
@@ -305,13 +294,6 @@ pub struct Laid<'a> {
     pub now: crate::format::Millis,
 }
 
-/// What lies under a row, whether shown or folded away.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Nested {
-    pub folded: bool,
-    lines: Vec<Line>,
-}
-
 /// Under a row lies what works now alone (requested 2026-12-24: "it should only [show] the currently
 /// running chats rather than everything"). The Sub-chats of a chat's toolbar list the rest
 /// (chat/toolbar/related.rs).
@@ -321,12 +303,15 @@ impl Laid<'_> {
         started::at_work(row) || self.kept.contains(&row.id) || self.open == Some(&row.id)
     }
 
-    /// What lies under the row of the chat `id`, or nothing.
-    pub fn nested(&self, id: &SharedString) -> Option<Nested> {
+    /// What lies under the row of the chat `id`.
+    fn nested(&self, id: &SharedString) -> Vec<Line> {
         let board = self.board;
         let mut lines = Vec::new();
+        let Some(row) = (self.find)(id) else {
+            return lines;
+        };
         if self.agents {
-            let voice = board.compared.voice((self.find)(id)?, self.find, self.now);
+            let voice = board.compared.voice(row, self.find, self.now);
             lines.extend(voice.agents().iter().map(|agent| Line::Agent {
                 chat: id.clone(),
                 message: agent.message.clone(),
@@ -342,7 +327,7 @@ impl Laid<'_> {
         lines.extend(started.map(|row| Line::Started(row.id.clone())));
         let runs = board.places.by_chat.get(id).filter(|_| self.runs);
         lines.extend(self.working(runs.map(Vec::as_slice).unwrap_or_default()));
-        self.folds(format!("chat:{id}"), lines)
+        lines
     }
 
     /// The rows of runs in progress: their chats at work, each once, or a run itself while none is.
@@ -367,25 +352,6 @@ impl Laid<'_> {
         works.map(|row| Line::Worker(row.id.clone())).collect()
     }
 
-    pub fn under_run(&self, id: &str) -> Option<Nested> {
-        let lines = self.workers(self.board.places.by_run.get(id));
-        self.folds(format!("run:{id}"), lines)
-    }
-
-    pub fn under_workflow(&self, id: &str) -> Option<Nested> {
-        let lines = self.workers(self.board.places.by_workflow.get(id));
-        self.folds(format!("workflow:{id}"), lines)
-    }
-
-    /// What lies under the row `key`, if anything, away while its reader folded it.
-    fn folds(&self, key: String, lines: Vec<Line>) -> Option<Nested> {
-        let folded = self.lists.folds_under(&key);
-        (!lines.is_empty()).then(|| Nested {
-            folded,
-            lines: if folded { Vec::new() } else { lines },
-        })
-    }
-
     /// The lines of what the sidebar shows now.
     pub fn lay(&self) -> Whole {
         let (mode, scope) = (self.lists.mode(), self.lists.scope());
@@ -395,7 +361,6 @@ impl Laid<'_> {
             Mode::Workflow => &empty,
         };
         let mut laying = Laying {
-            folds: HashMap::new(),
             y: 0.,
             margin: 0.,
             sizes: self.sizes,
@@ -412,15 +377,13 @@ impl Laid<'_> {
         Whole {
             lines: laying.placed,
             height: laying.y,
-            folds: laying.folds,
         }
     }
 
     fn workflows(&self, laying: &mut Laying) {
         for (at, (workflow, _)) in self.board.workflows.iter().enumerate() {
             laying.put(Line::Workflow(at));
-            let under = self.under_workflow(&workflow.id);
-            laying.under(format!("workflow:{}", workflow.id), under);
+            laying.under(self.workers(self.board.places.by_workflow.get(&workflow.id)));
         }
         if self.board.workflows.is_empty() {
             laying.put(Line::Empty(Empty::Workflows));
@@ -579,7 +542,7 @@ impl Laid<'_> {
             id: id.clone(),
             pinned,
         });
-        laying.under(format!("chat:{id}"), self.nested(id));
+        laying.under(self.nested(id));
     }
 }
 

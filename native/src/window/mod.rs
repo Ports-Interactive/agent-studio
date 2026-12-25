@@ -161,7 +161,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(with_ctrl!("="), ZoomIn, None),
         KeyBinding::new(with_ctrl!("+"), ZoomIn, None),
         KeyBinding::new(with_ctrl!("-"), ZoomOut, None),
-        KeyBinding::new(with_ctrl!("0"), ZoomReset, None),
+        // Its key without Shift leads to Now, and Windows tells of what Shift makes of it.
+        KeyBinding::new(with_ctrl!("shift-0"), ZoomReset, None),
+        KeyBinding::new(with_ctrl!(")"), ZoomReset, None),
     ]);
 }
 

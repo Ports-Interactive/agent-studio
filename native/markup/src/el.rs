@@ -425,7 +425,13 @@ impl El {
 
     /// Calls `lies` with where it is, each time it was laid out.
     pub fn lies(mut self, lies: impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static) -> Self {
-        self.lies = Some(Box::new(lies));
+        self.lies = Some(match self.lies.take() {
+            Some(before) => Box::new(move |bounds, window, cx| {
+                before(bounds, window, cx);
+                lies(bounds, window, cx);
+            }),
+            None => Box::new(lies),
+        });
         self
     }
 
@@ -1056,7 +1062,11 @@ fn changed(
     draw: impl FnOnce(&mut Window),
 ) {
     if computed.opacity <= 0. {
-        return;
+        // Nothing of it shows, and the keyboard and assistive technology find it there as in a browser.
+        let nothing = ContentMask {
+            bounds: Bounds::new(bounds.origin, gpui_kit::Size::default()),
+        };
+        return window.with_content_mask(Some(nothing), draw);
     }
     // What stands out of the box fades with it: its shadows, a hint.
     let around = bounds.dilate(px(64.));
@@ -1113,7 +1123,10 @@ impl Element for El {
     type PrepaintState = Spot;
 
     fn id(&self) -> Option<ElementId> {
-        self.interactivity.as_ref()?;
+        // One with a key has those in it known by that too: they may be called as others elsewhere are.
+        if self.interactivity.is_none() && self.key.is_none() {
+            return None;
+        }
         let known = self.known.get_or_init(|| {
             // One that no other lays out, as the outermost of a view, is the only one of that.
             let path = self.placed.as_ref().map(|placed| placed.path);

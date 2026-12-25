@@ -1,10 +1,8 @@
 //! Where the keyboard goes in the list as the row or the card it was on leaves, or moves elsewhere.
 use super::{List, Shown};
-use crate::{
-    sidebar::{
-        lines::{Line, chat_key},
-        state::acts_on,
-    },
+use crate::sidebar::{
+    lines::{Line, chat_key},
+    state::acts_on,
 };
 use agent_studio_markup::stays_out_of_view;
 use gpui_kit::{App, Context, SharedString, Window};
@@ -19,7 +17,10 @@ pub(super) enum Wanted {
         before: Rc<Shown>,
     },
     /// The chat that is back which took the place of `chat` among those.
-    Card { chat: SharedString, at: usize },
+    Card {
+        chat: SharedString,
+        at: usize,
+    },
     Line {
         key: SharedString,
         reveal: bool,

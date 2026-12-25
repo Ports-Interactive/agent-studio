@@ -185,7 +185,9 @@ pub fn places(text: &str) -> Vec<Place> {
 fn place(line: &str) -> Option<Place> {
     // The drive of a path of Windows has a colon of its own.
     let bytes = line.as_bytes();
-    let drive = bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+    let drive = bytes.len() > 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
         && matches!(bytes[2], b'\\' | b'/');
     let from = if drive { 2 } else { 0 };
     for (at, letter) in line[from..].char_indices() {
@@ -234,13 +236,25 @@ mod tests {
         assert_eq!(counts(cargo), Some((13, 2)));
         let vitest = " Test Files  2 passed (2)\n      Tests  1 failed | 58 passed (59)\n";
         assert_eq!(counts(vitest), Some((58, 1)));
-        assert_eq!(counts("Tests:       2 failed, 10 passed, 12 total"), Some((10, 2)));
+        assert_eq!(
+            counts("Tests:       2 failed, 10 passed, 12 total"),
+            Some((10, 2))
+        );
         let playwright = "Running 5 tests using 4 workers\n\n  1 failed\n  4 passed (12.1s)";
         assert_eq!(counts(playwright), Some((4, 1)));
-        assert_eq!(counts("===== 3 failed, 97 passed in 2.31s ====="), Some((97, 3)));
+        assert_eq!(
+            counts("===== 3 failed, 97 passed in 2.31s ====="),
+            Some((97, 3))
+        );
         assert_eq!(counts("# tests 8\n# pass 7\n# fail 1"), Some((7, 1)));
-        assert_eq!(counts("--- PASS: TestA (0.00s)\n--- FAIL: TestB (0.01s)"), Some((1, 1)));
-        assert_eq!(counts("\u{1b}[32m  12 passed\u{1b}[39m (3s)"), Some((12, 0)));
+        assert_eq!(
+            counts("--- PASS: TestA (0.00s)\n--- FAIL: TestB (0.01s)"),
+            Some((1, 1))
+        );
+        assert_eq!(
+            counts("\u{1b}[32m  12 passed\u{1b}[39m (3s)"),
+            Some((12, 0))
+        );
         // A build that says nothing of tests, and none that ran.
         assert_eq!(counts("Compiling a\nFinished in 3s"), None);
         assert_eq!(counts("test result: ok. 0 passed; 0 failed"), None);
@@ -261,7 +275,10 @@ mod tests {
         let vitest = " × turns at the ebb 5ms\n   → expected 2 to be 3\n ✓ rests\n      Tests  1 failed | 1 passed";
         assert_eq!(
             score(vitest).unwrap().fails,
-            [("turns at the ebb 5ms".to_owned(), "expected 2 to be 3".to_owned())]
+            [(
+                "turns at the ebb 5ms".to_owned(),
+                "expected 2 to be 3".to_owned()
+            )]
         );
         // Another test is no reason.
         let nested = "✗ tide\n  ✗ turns\n  1 failed\n  4 passed (1s)";
@@ -293,7 +310,13 @@ mod tests {
                 told("src/c.rs", None, ""),
             ]
         );
-        assert_eq!(places("41:const a = 1;"), [told("", Some(41), "const a = 1;")]);
-        assert_eq!(places("Found 3 files\nmy-file-2.rs"), [told("my-file-2.rs", None, "")]);
+        assert_eq!(
+            places("41:const a = 1;"),
+            [told("", Some(41), "const a = 1;")]
+        );
+        assert_eq!(
+            places("Found 3 files\nmy-file-2.rs"),
+            [told("my-file-2.rs", None, "")]
+        );
     }
 }

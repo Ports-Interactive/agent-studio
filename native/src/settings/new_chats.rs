@@ -109,7 +109,10 @@ impl NewChats {
         };
         let is_named = named.is_some();
         let settings: Vec<Kept> = vec![
-            (&["preferences", "balanceAccounts"], least.then(|| Value::from(true))),
+            (
+                &["preferences", "balanceAccounts"],
+                least.then(|| Value::from(true)),
+            ),
             (path, named),
         ];
         self.save(settings, cx);
@@ -215,11 +218,10 @@ impl Render for NewChats {
             .draw()
             .key("begins-with");
         let least = balances(cx);
-        let choose = cx.processor(move |card: &mut Self, on, _, cx| card.begin_on(provider, on, cx));
+        let choose =
+            cx.processor(move |card: &mut Self, on, _, cx| card.begin_on(provider, on, cx));
         let (accounts, on) = Self::accounts(provider, cx);
-        let account = pick("Account", on, accounts, choose)
-            .off(self.busy)
-            .draw();
+        let account = pick("Account", on, accounts, choose).off(self.busy).draw();
         let from = least.then(|| {
             let left_out = left_out(cx);
             let fleet = &cx.model().workspace.read(cx).settings().fleet;

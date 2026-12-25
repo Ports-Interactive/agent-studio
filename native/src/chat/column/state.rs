@@ -420,7 +420,10 @@ impl Column {
             at.row -= 1;
             top -= self.groups[at.message].rows[at.row].height;
         }
-        Some((at.message, self.groups[at.message].rows.get(at.row)?.piece.key.clone()))
+        Some((
+            at.message,
+            self.groups[at.message].rows.get(at.row)?.piece.key.clone(),
+        ))
     }
 
     /// The message that shows at `y` below the top of the view.

@@ -486,7 +486,12 @@ mod tests {
         );
         // A thought that folds is one of them.
         let timeline = Timeline::of(&message);
-        let folded = items(&message, &timeline.parts[0], Shows::Steps, Thoughts::Grouped);
+        let folded = items(
+            &message,
+            &timeline.parts[0],
+            Shows::Steps,
+            Thoughts::Grouped,
+        );
         assert_eq!(told(&folded), ["group 9"]);
     }
 

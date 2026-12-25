@@ -1,6 +1,6 @@
 //! The phones and browsers signed in to the relay, which it alone knows of, and whether they are told of
 //! chats (relay/devices.ts). An earlier relay has nothing of either.
-use crate::{client::Client, format::Millis, kit::icon, kit::El};
+use crate::{client::Client, format::Millis, kit::El, kit::icon};
 use futures::{FutureExt as _, future::BoxFuture};
 use gpui_kit::SharedString;
 use serde::Deserialize;
@@ -62,7 +62,10 @@ fn ask(client: &Client, asked: Value) -> BoxFuture<'static, Result<Option<Device
         match status {
             200 => Ok(serde_json::from_value(body).ok()),
             404 => Ok(None),
-            _ => Err(body["error"].as_str().unwrap_or("The relay did not answer.").to_owned()),
+            _ => Err(body["error"]
+                .as_str()
+                .unwrap_or("The relay did not answer.")
+                .to_owned()),
         }
     }
     .boxed()
@@ -75,5 +78,8 @@ pub fn read(client: &Client) -> BoxFuture<'static, Result<Option<Devices>, Strin
 /// Has every device that takes alerts told of chats, or none.
 pub fn tell(client: &Client, on: bool) -> BoxFuture<'static, Result<Option<Devices>, String>> {
     let body = json!({ "on": on });
-    ask(client, json!({ "method": "PUT", "path": "v1/devices/alerts", "body": body }))
+    ask(
+        client,
+        json!({ "method": "PUT", "path": "v1/devices/alerts", "body": body }),
+    )
 }

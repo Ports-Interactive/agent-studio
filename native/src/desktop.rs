@@ -21,7 +21,11 @@ pub fn reveal(path: &str, cx: &mut gpui_kit::App) {
         return crate::kit::tell("The folder is not there.", cx);
     }
     // It answers as it likes, and ends by itself.
-    if std::process::Command::new(program).arg(&path).spawn().is_err() {
+    if std::process::Command::new(program)
+        .arg(&path)
+        .spawn()
+        .is_err()
+    {
         crate::kit::tell("The folder could not be shown.", cx);
     }
 }

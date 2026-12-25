@@ -296,7 +296,11 @@ pub fn waiting(chat: &Entity<Chat>, id: &SharedString, cx: &mut App) -> Option<W
                 return None;
             }
             let request = Rc::new(request.clone());
-            Waits::Answer(Live { asker, request, form })
+            Waits::Answer(Live {
+                asker,
+                request,
+                form,
+            })
         }
     };
     Some(Waiting { blocks, what })
@@ -364,7 +368,11 @@ impl Waiting {
             return false;
         };
         let at = live.form.read(cx).at;
-        let options = live.request.questions.get(at).map_or(0, |own| own.options.len());
+        let options = live
+            .request
+            .questions
+            .get(at)
+            .map_or(0, |own| own.options.len());
         let there = self.blocks && (1..=options).contains(&digit);
         if there {
             live.press(at, digit - 1, window, cx);

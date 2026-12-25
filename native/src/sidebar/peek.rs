@@ -125,7 +125,9 @@ impl Peeks {
         let light = lights::of(chat, cx);
         let used = used(&row, &row, cx);
         let does = lights::says(chat, &light, window, cx).unwrap_or("Quiet".into());
-        let since = row.running().and_then(|reply| crate::format::parse(&reply.created_at));
+        let since = row
+            .running()
+            .and_then(|reply| crate::format::parse(&reply.created_at));
         let since = since.map(|began| time((cx.clock() - began) as f64 / 1000.));
         let now = el("p.peek-now")
             .children(light.draw())
@@ -191,7 +193,8 @@ impl Render for Peeks {
             .key("peek-place")
             .style("position:absolute;inset:0");
         let shown = self.shows.clone();
-        let Some((own, row)) = shown.and_then(|(chat, row)| Some((Self::draw(&chat, window, cx)?, row)))
+        let Some((own, row)) =
+            shown.and_then(|(chat, row)| Some((Self::draw(&chat, window, cx)?, row)))
         else {
             return whole;
         };

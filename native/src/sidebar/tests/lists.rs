@@ -139,13 +139,17 @@ fn a_folder_of_history_begins_a_chat_and_moves(cx: &mut TestAppContext) {
     click("list/history", cx);
     let folders = |cx: &mut VisualTestContext| {
         let all = lines(cx).into_iter();
-        all.filter(|key| key.starts_with("folder:")).collect::<Vec<_>>()
+        all.filter(|key| key.starts_with("folder:"))
+            .collect::<Vec<_>>()
     };
     let all = folders(cx);
     assert_eq!(all.len(), 3);
     // Where it is, in full as the pointer rests on it, and whether that computer answers.
     let told = label(&all[2], cx);
-    assert!(told.contains("tide") && told.contains("Laptop, offline"), "{told}");
+    assert!(
+        told.contains("tide") && told.contains("Laptop, offline"),
+        "{told}"
+    );
     tab_to(&all[0], cx);
     keys("alt-down", cx);
     settle(cx);
@@ -155,7 +159,10 @@ fn a_folder_of_history_begins_a_chat_and_moves(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::look::set("side.past", "folders", cx));
     settle(cx);
     let alone = folders(cx);
-    assert!(alone[0].ends_with("tools") && alone[1].ends_with("studio"), "{alone:?}");
+    assert!(
+        alone[0].ends_with("tools") && alone[1].ends_with("studio"),
+        "{alone:?}"
+    );
     point_at(&alone[0], cx);
     click(&format!("{}/new", alone[0]), cx);
     let begun = cx.update(|_, cx| {

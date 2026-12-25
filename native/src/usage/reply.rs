@@ -82,10 +82,13 @@ pub fn chat_cost(chat: &Chat) -> Option<String> {
     let told = super::chat_total(chat.settings.provider, &chat.messages).cost;
     let worked = || {
         let records = chat.spent();
-        let costs = records.iter().filter_map(|own| worked_out(own.provider, own.weight?));
+        let costs = records
+            .iter()
+            .filter_map(|own| worked_out(own.provider, own.weight?));
         costs.reduce(|all, own| all + own)
     };
-    told.map(|cost| written(cost, false)).or_else(|| Some(written(worked()?, true)))
+    told.map(|cost| written(cost, false))
+        .or_else(|| Some(written(worked()?, true)))
 }
 
 /// What the reply `message` of `chat` used and cost.
@@ -107,7 +110,9 @@ pub fn spend(chat: &Chat, message: &Message, cx: &App) -> Spend {
     let weight = {
         let records = chat.spent();
         let mut records = records.iter().rev();
-        records.find(|record| record.run == *run).and_then(|own| own.weight)
+        records
+            .find(|record| record.run == *run)
+            .and_then(|own| own.weight)
     };
     let own = weight.filter(|_| chat.settings.provider == Provider::Claude);
     let reported = usage.and_then(|usage| usage.cost_usd);

@@ -69,7 +69,10 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
         Place::Result { chat, id } => plain(&panel::result_name(chat, id, cx), "app-window"),
         Place::NewChat => {
             let next = cx.model().next.read(cx);
-            let title = next.scratch().filter(|draft| draft.filled).map(|draft| draft.title.clone());
+            let title = next
+                .scratch()
+                .filter(|draft| draft.filled)
+                .map(|draft| draft.title.clone());
             plain(title.as_deref().unwrap_or("New chat"), "pencil")
         }
         Place::Now => plain("Now", "inbox"),
@@ -92,7 +95,8 @@ impl TopTabs {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let model = cx.model().clone();
         cx.observe(&model.nav, |_, _, cx| cx.notify()).detach();
-        cx.observe(&model.workspace, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model.workspace, |_, _, cx| cx.notify())
+            .detach();
         Self {
             scroll: ScrollHandle::new(),
             lies: Rc::default(),
@@ -111,7 +115,9 @@ impl TopTabs {
         let (id, place) = (tab.id, tab.place.clone());
         let opens = place.clone();
         let own = cx.weak_entity();
-        let moving = self.held.is_some_and(|(held, _, moved)| held == id && moved);
+        let moving = self
+            .held
+            .is_some_and(|(held, _, moved)| held == id && moved);
         let open = el("button")
             .role("tab")
             .selected(on)
@@ -173,9 +179,14 @@ impl TopTabs {
                 tab_menu(id, event.position, window, cx);
             })
             .child(open)
-            .child(ib("x", "Close").class("tt-x").key(("close-tab", id)).press(move |_, _, cx| {
-                Self::close(id, cx);
-            }))
+            .child(
+                ib("x", "Close")
+                    .class("tt-x")
+                    .key(("close-tab", id))
+                    .press(move |_, _, cx| {
+                        Self::close(id, cx);
+                    }),
+            )
     }
 
     /// Follows the pointer while a tab is held: it changes places with those it passes.
@@ -211,7 +222,11 @@ impl TopTabs {
                         };
                         // Only past the middle of the other, so that the two do not change back and forth.
                         let after = lies.get(&id).is_some_and(|held| held.left() < own.left());
-                        let past = if after { at > own.center().x } else { at < own.center().x };
+                        let past = if after {
+                            at > own.center().x
+                        } else {
+                            at < own.center().x
+                        };
                         if past {
                             let nav = cx.model().nav.clone();
                             nav.update(cx, |nav, cx| nav.move_tab(id, *over, cx));
@@ -295,23 +310,34 @@ pub fn to_list(window: &Window, cx: &App) -> Option<El> {
     }
     let on = frame.read(cx).drawer;
     (cx.own().side.kind == SideKind::Hidden).then(|| {
-        ib("menu", "Chats").key("to-list").class_if(on, "is-on").occlude().press(
-            move |_, _, cx| {
+        ib("menu", "Chats")
+            .key("to-list")
+            .class_if(on, "is-on")
+            .occlude()
+            .press(move |_, _, cx| {
                 frame.update(cx, |frame, cx| {
                     frame.drawer = !frame.drawer;
                     cx.notify();
                 });
-            },
-        )
+            })
     })
 }
 
 impl TopTabs {
     /// The bar they stand in, in which they are drawn again only as something of them changes.
     pub fn bar(own: &Entity<Self>, window: &Window, cx: &App) -> El {
-        let fills = StyleRefinement::default().flex().flex_1().h_full().min_w(px(0.));
+        let fills = StyleRefinement::default()
+            .flex()
+            .flex_1()
+            .h_full()
+            .min_w(px(0.));
         let fit = Fit::of(window);
-        let of = (standing(cx), fit.wide.to_bits(), fit.high.to_bits(), window.is_maximized());
+        let of = (
+            standing(cx),
+            fit.wide.to_bits(),
+            fit.high.to_bits(),
+            window.is_maximized(),
+        );
         let of = made_of(of);
         customize::part(el("div.toptabs").key("tabs"), "tabs", 0, true)
             .drags_window()
@@ -324,7 +350,9 @@ impl Render for TopTabs {
         crate::ui::draws("tabs");
         let nav = cx.model().nav.read(cx);
         let (tabs, now) = (nav.tabs().to_vec(), nav.tab());
-        self.lies.borrow_mut().retain(|id, _| tabs.iter().any(|tab| tab.id == *id));
+        self.lies
+            .borrow_mut()
+            .retain(|id, _| tabs.iter().any(|tab| tab.id == *id));
         // The one that shows comes into view as it does, or as others come.
         if self.seen != Some((now, tabs.len())) {
             self.seen = Some((now, tabs.len()));
@@ -336,13 +364,19 @@ impl Render for TopTabs {
             .iter()
             .map(|tab| self.tab(tab, tab.id == now, cx))
             .collect();
-        let new = ib("plus", format!("New chat ({})", frame::keys::of(frame::keys::Does::New, cx)))
-            .key("new-tab")
-            .occlude()
-            .press(|_, _, cx| {
-                composer::new_chat_in_tab(Start::default(), cx);
-            });
-        let own = el("div.tt").role("tablist").says("Open").scrolls(&self.scroll);
+        let new = ib(
+            "plus",
+            format!("New chat ({})", frame::keys::of(frame::keys::Does::New, cx)),
+        )
+        .key("new-tab")
+        .occlude()
+        .press(|_, _, cx| {
+            composer::new_chat_in_tab(Start::default(), cx);
+        });
+        let own = el("div.tt")
+            .role("tablist")
+            .says("Open")
+            .scrolls(&self.scroll);
         el("div.toptabs-in")
             .children(to_list(window, cx))
             .child(own.children(drawn).child(new))

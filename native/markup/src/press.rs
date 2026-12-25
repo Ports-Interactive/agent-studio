@@ -171,7 +171,8 @@ impl Global for Came {}
 /// shows, which stays under it.
 pub fn stays_out_of_view(focus: &FocusHandle, window: &Window, cx: &mut App) {
     let came = cx.default_global::<Came>();
-    came.0.insert(window.window_handle().window_id(), focus.clone());
+    came.0
+        .insert(window.window_handle().window_id(), focus.clone());
 }
 
 /// What takes the keyboard out of sight comes into view, once, as in a browser.

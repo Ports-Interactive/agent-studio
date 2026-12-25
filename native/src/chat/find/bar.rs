@@ -29,9 +29,11 @@ impl Render for Finder {
             ib(mark, name).key(key).disabled(all == 0).press(go(way))
         };
         let closes = finder.clone();
-        let close = ib("x", "Close").key("find-close").press(move |_, window, cx| {
-            closes.update(cx, |finder, cx| finder.close(window, cx));
-        });
+        let close = ib("x", "Close")
+            .key("find-close")
+            .press(move |_, window, cx| {
+                closes.update(cx, |finder, cx| finder.close(window, cx));
+            });
         el("div.finder")
             .key("find")
             .role("search")

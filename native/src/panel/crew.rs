@@ -338,13 +338,7 @@ pub struct Shows {
     finds: Option<Entity<InputState>>,
 }
 
-fn row(
-    chat: &SharedString,
-    one: &Entry,
-    now: Millis,
-    window: &mut Window,
-    cx: &mut App,
-) -> El {
+fn row(chat: &SharedString, one: &Entry, now: Millis, window: &mut Window, cx: &mut App) -> El {
     let does = match &one.what {
         What::Chat(id) if one.says.is_empty() => {
             work::doing_now(id, window, cx).unwrap_or("Working".into())
@@ -379,11 +373,7 @@ fn row(
         (true, ran) => ran.map(|ran| time(secs(ran))),
         (false, _) => one.at.map(|at| ago(at, now)),
     };
-    let says = [
-        Some(one.name.to_string()),
-        Some(does.to_string()),
-        stands,
-    ];
+    let says = [Some(one.name.to_string()), Some(does.to_string()), stands];
     let says: Vec<String> = says.into_iter().flatten().collect();
     let row = el("button.line.crew-line")
         .key(what.key())

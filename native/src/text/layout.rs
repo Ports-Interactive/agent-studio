@@ -226,7 +226,11 @@ pub fn outer(blocks: &[Block], set: &Set, sheet: &Sheet) -> [Margin; 2] {
 }
 
 fn item_margins(blocks: &[Block], set: &Set, sheet: &Sheet) -> [Unit; 2] {
-    let own = if sheet.flat { sheet.px(4.) } else { sheet.chat_px(5.) };
+    let own = if sheet.flat {
+        sheet.px(4.)
+    } else {
+        sheet.chat_px(5.)
+    };
     outer(blocks, set, sheet).map(|margin| margin.whole().max(own))
 }
 

@@ -49,17 +49,25 @@ fn each_step_is_a_line_and_files_read_together_share_one(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn a_command_shows_what_it_prints_once_it_ended(cx: &mut TestAppContext) {
     let mut shown = begun(cx);
-    shown
-        .app
-        .answers("read_tool_output", |_| Ok(output(" M src/app.ts\n M src/b.ts")));
+    shown.app.answers("read_tool_output", |_| {
+        Ok(output(" M src/app.ts\n M src/b.ts"))
+    });
     shown.says(vec![tool(command("git", "git status --short", json!({})))]);
     assert!(shown.app.asked("read_tool_output").is_empty());
-    shown.says(vec![tool(command("git", "git status --short", returned(2)))]);
+    shown.says(vec![tool(command(
+        "git",
+        "git status --short",
+        returned(2),
+    ))]);
     shown.is_read("M src/app.ts");
     let asked = shown.app.asked("read_tool_output");
     assert_eq!(asked.len(), 1, "once alone");
     assert_eq!(
-        (&asked[0]["runId"], &asked[0]["toolId"], &asked[0]["connectionId"]),
+        (
+            &asked[0]["runId"],
+            &asked[0]["toolId"],
+            &asked[0]["connectionId"]
+        ),
         (&json!(RUN), &json!("git"), &json!("c1"))
     );
 }
@@ -125,8 +133,16 @@ fn what_is_new_comes_every_few_seconds_at_most(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_steps_of_a_plan_are_headings_that_fold_by_their_reader(cx: &mut TestAppContext) {
     let blocks = vec![
-        block(command("a", "make a", with(done(1), json!({ "startMs": 1000, "elapsedMs": 2000 })))),
-        block(command("b", "make b", with(done(1), json!({ "startMs": 5000, "elapsedMs": 2000 })))),
+        block(command(
+            "a",
+            "make a",
+            with(done(1), json!({ "startMs": 1000, "elapsedMs": 2000 })),
+        )),
+        block(command(
+            "b",
+            "make b",
+            with(done(1), json!({ "startMs": 5000, "elapsedMs": 2000 })),
+        )),
     ];
     let steps = json!([{ "at": 0, "title": "Read the code" }, { "at": 4000, "title": "Fix it" }]);
     let spent = json!({ "timeSpent": { "version": 1, "revision": 1, "runId": RUN, "spent": {},
@@ -134,7 +150,8 @@ fn the_steps_of_a_plan_are_headings_that_fold_by_their_reader(cx: &mut TestAppCo
     let mut shown = open(vec![asked("ask"), reply("running", blocks, spent)], cx);
     let steps = |shown: &mut Shown| -> Vec<String> {
         let own = shown.entries().into_iter();
-        own.map(|name| name.rsplit('/').next().unwrap_or_default().to_owned()).collect()
+        own.map(|name| name.rsplit('/').next().unwrap_or_default().to_owned())
+            .collect()
     };
     // One that is done says what it came to as the chat opens; the one worked at stays open.
     assert_eq!(steps(&mut shown), ["step-0", "step-1", "call:b"]);
@@ -196,7 +213,11 @@ fn sub_agents_say_what_they_do_where_they_were_started(cx: &mut TestAppContext) 
         agent("running", 1),
         tool(read("within", "C:\\studio\\auth\\session.ts", child)),
     ]);
-    assert_eq!(shown.entries(), ["call:agents"], "its own steps are its own");
+    assert_eq!(
+        shown.entries(),
+        ["call:agents"],
+        "its own steps are its own"
+    );
     shown.is_read("Started 1 agent");
     shown.is_read("Explore the auth flow");
     shown.is_read("session.ts");
@@ -254,10 +275,17 @@ fn what_it_writes_to_another_chat_is_read_where_it_was_sent(cx: &mut TestAppCont
     shown.is_read("The computer is free now.");
     assert!(!shown.has(&part("call:mail")), "it is no line of its own");
     let words = format!("{REPLY}/sent/mail/words");
-    let mut top = |name: &str| place(name, shown.cx).unwrap_or_else(|| panic!("no {name}")).top();
+    let mut top = |name: &str| {
+        place(name, shown.cx)
+            .unwrap_or_else(|| panic!("no {name}"))
+            .top()
+    };
     let (first, second) = (top(&part("call:first")), top(&part("call:second")));
     let mail = top(&format!("{words}/open"));
-    assert!(first < mail && mail < second, "{first:?} {mail:?} {second:?}");
+    assert!(
+        first < mail && mail < second,
+        "{first:?} {mail:?} {second:?}"
+    );
     // It folds with the work it is a part of, and leads to the chat it went to.
     shown.says(vec![tool(command("second", "cargo test", done(3)))]);
     shown.says(vec![json!({ "kind": "text", "text": "All done." })]);
@@ -267,6 +295,8 @@ fn what_it_writes_to_another_chat_is_read_where_it_was_sent(cx: &mut TestAppCont
     shown.is_read("The computer is free now.");
     shown.click(&format!("{words}/open"));
     shown.is_read("Do it");
-    let place = shown.cx.update(|_, cx| cx.model().nav.read(cx).place().clone());
+    let place = shown
+        .cx
+        .update(|_, cx| cx.model().nav.read(cx).place().clone());
     assert_eq!(place, Place::Chat("other".into()));
 }

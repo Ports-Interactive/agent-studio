@@ -210,8 +210,10 @@ fn asks(own: &Entity<Controls>, left: Option<f64>, window: &mut Window, cx: &mut
                 Some(stay) if stay > 0. => format!(" {stay} credits stay."),
                 _ => String::new(),
             };
-            kit::sure("Use one reset credit?", "Use it")
-                .text(format!("The limits of {} start again now.{stay}", whose.name))
+            kit::sure("Use one reset credit?", "Use it").text(format!(
+                "The limits of {} start again now.{stay}",
+                whose.name
+            ))
         }
     };
     let own = own.clone();

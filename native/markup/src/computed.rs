@@ -369,7 +369,9 @@ pub fn compute(said: &[&Declaration], around: Option<&Computed>, setting: &Setti
             What::Own(name) => own.push((name, declaration.value.clone())),
         }
     }
-    let magnified = own.iter().any(|(name, _): &(Name, _)| name.text() == "--magnified");
+    let magnified = own
+        .iter()
+        .any(|(name, _): &(Name, _)| name.text() == "--magnified");
     let own = match (own.is_empty(), around) {
         (true, Some(around)) => around.own.clone(),
         (_, around) => {

@@ -106,7 +106,9 @@ pub(super) fn naming(
         *kept = Some(Naming::new(&row.id, row.title.clone(), window, cx));
     }
     let input = kept.as_ref()?.input.clone();
-    let field = el("div.naming").key("naming").child(typed(&input, "Name of the chat"));
+    let field = el("div.naming")
+        .key("naming")
+        .child(typed(&input, "Name of the chat"));
     Some(field.capture_key_down(|event, _, cx| {
         if event.keystroke.key == "escape" {
             cx.stop_propagation();
@@ -218,12 +220,7 @@ fn project_menu(
 }
 
 /// The head of the chat `row`.
-pub(super) fn head(
-    row: &Row,
-    naming: Option<El>,
-    window: &mut Window,
-    cx: &mut App,
-) -> El {
+pub(super) fn head(row: &Row, naming: Option<El>, window: &mut Window, cx: &mut App) -> El {
     drawn(row, naming, None, window, cx)
 }
 
@@ -284,7 +281,12 @@ fn drawn(
         .children(project)
         .children(slash)
         .child(name)
-        .children((!phone && runs.is_none()).then(|| chips(row, cx)).into_iter().flatten());
+        .children(
+            (!phone && runs.is_none())
+                .then(|| chips(row, cx))
+                .into_iter()
+                .flatten(),
+        );
     let id = row.id.clone();
     let list: Vec<String> = match phone {
         true => vec!["more".into(), "panel".into()],
@@ -293,8 +295,13 @@ fn drawn(
     // Its runs have branches, times and a side panel of their own.
     let of_all = |name: &&String| runs.is_none() || matches!(name.as_str(), "archive" | "more");
     let own = list.iter().filter(of_all);
-    let own: Vec<_> = own.map(|name| (name.clone(), piece(name, row, window, cx))).collect();
-    let runs = runs.into_iter().flatten().map(|own| ("run".to_owned(), Some(own)));
+    let own: Vec<_> = own
+        .map(|name| (name.clone(), piece(name, row, window, cx)))
+        .collect();
+    let runs = runs
+        .into_iter()
+        .flatten()
+        .map(|own| ("run".to_owned(), Some(own)));
     let bar = customize::bar(Bar::Head, runs.chain(own).collect(), cx);
     let whole = el("header.head").key("chat/head");
     customize::part(whole, "header", 0, true)
@@ -324,7 +331,10 @@ fn chips(row: &Row, cx: &mut App) -> Vec<El> {
     let mut chips: Vec<El> = worktrees::chip(row, cx).into_iter().collect();
     let run = workflows::run_of(&row.id, cx);
     if let Some(run) = run.filter(|_| !workflows::read_only(&row.id, cx)) {
-        let (id, mark) = (run.id.clone(), if run.dynamic { "target" } else { "workflow" });
+        let (id, mark) = (
+            run.id.clone(),
+            if run.dynamic { "target" } else { "workflow" },
+        );
         let own = chip("of-workflow", mark, run.title.clone());
         chips.push(own.press(move |_, _, cx| workflows::open(&id, cx)));
     }
@@ -408,32 +418,42 @@ fn piece(name: &str, row: &Row, window: &mut Window, cx: &mut App) -> Option<El>
             .key("fork")
             .disabled(history::is_busy(&id, cx))
             .press(does(|id, cx| history::fork(id, None, cx))),
-        "time" => ib("clock", "Time and cost").key("time").press(opens(Tab::Work, "time")),
+        "time" => ib("clock", "Time and cost")
+            .key("time")
+            .press(opens(Tab::Work, "time")),
         "context" => ib("book-open", "What the model reads")
             .key("context")
             .press(opens(Tab::Work, "context")),
         "instructions" => ib("sliders-horizontal", "Instructions")
             .key("instructions")
             .press(opens(Tab::Details, "")),
-        "find" => ib("search", format!("Find in chat ({})", key(keys::Does::Find, cx)))
-            .key("find")
-            .press(|_, _, cx| open_find(cx)),
-        "more" => ib("ellipsis", "More").key("more").press(move |press, window, cx| {
-            let id = id.clone();
-            menu("chat", press).ends().label("Chat").open(
-                move |window, cx| sidebar::chat_menu(&id, None, Some("header"), window, cx),
-                window,
-                cx,
-            );
-        }),
+        "find" => ib(
+            "search",
+            format!("Find in chat ({})", key(keys::Does::Find, cx)),
+        )
+        .key("find")
+        .press(|_, _, cx| open_find(cx)),
+        "more" => ib("ellipsis", "More")
+            .key("more")
+            .press(move |press, window, cx| {
+                let id = id.clone();
+                menu("chat", press).ends().label("Chat").open(
+                    move |window, cx| sidebar::chat_menu(&id, None, Some("header"), window, cx),
+                    window,
+                    cx,
+                );
+            }),
         "panel" => {
             let fit = Fit::of(window);
             let on = cx.model().frame.read(cx).shows_panel(&id, fit, cx);
-            ib("panel-right", format!("Side panel ({})", key(keys::Does::Panel, cx)))
-                .key("side-panel")
-                .class_if(on, "is-on")
-                .pressed(on)
-                .press(|_, window, cx| frame::toggle_panel(window, cx))
+            ib(
+                "panel-right",
+                format!("Side panel ({})", key(keys::Does::Panel, cx)),
+            )
+            .key("side-panel")
+            .class_if(on, "is-on")
+            .pressed(on)
+            .press(|_, window, cx| frame::toggle_panel(window, cx))
         }
         "customize" => {
             let on = cx.model().frame.read(cx).edit.is_some();

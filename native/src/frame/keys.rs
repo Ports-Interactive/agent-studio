@@ -101,7 +101,10 @@ fn kept(does: Does, cx: &App) -> String {
 pub fn of(does: Does, cx: &App) -> SharedString {
     let key = kept(does, cx);
     match cfg!(target_os = "macos") {
-        true => key.replace("Ctrl ", "\u{2318} ").replace("Alt ", "\u{2325} ").into(),
+        true => key
+            .replace("Ctrl ", "\u{2318} ")
+            .replace("Alt ", "\u{2325} ")
+            .into(),
         false => key.into(),
     }
 }
@@ -123,9 +126,16 @@ pub fn said(key: &Keystroke) -> Option<String> {
         }
     };
     let held = key.modifiers;
-    let main = if cfg!(target_os = "macos") { held.platform } else { held.control };
+    let main = if cfg!(target_os = "macos") {
+        held.platform
+    } else {
+        held.control
+    };
     let parts = [(main, "Ctrl"), (held.alt, "Alt"), (held.shift, "Shift")];
-    let parts = parts.into_iter().filter(|(on, _)| *on).map(|(_, name)| name);
+    let parts = parts
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, name)| name);
     let parts: Vec<&str> = parts.chain([name.as_str()]).collect();
     Some(parts.join(" "))
 }
@@ -172,7 +182,10 @@ fn bound(key: &str) -> String {
 
 /// Has the window hear the keys as they are now, once the look or what it does has changed.
 pub fn follow(cx: &mut App) {
-    let now: Vec<_> = Does::ALL.into_iter().map(|does| (does, kept(does, cx))).collect();
+    let now: Vec<_> = Does::ALL
+        .into_iter()
+        .map(|does| (does, kept(does, cx)))
+        .collect();
     let before = std::mem::replace(&mut cx.default_global::<Bound>().0, now.clone());
     if before == now {
         return;
@@ -195,7 +208,9 @@ pub fn follow(cx: &mut App) {
     let bind = |key: &str, action: Box<dyn Action>, cx: &App| {
         KeyBinding::load(&bound(key), action, None, false, None, cx).ok()
     };
-    let gone = before.iter().filter(|(_, key)| now.iter().all(|(_, own)| own != key));
+    let gone = before
+        .iter()
+        .filter(|(_, key)| now.iter().all(|(_, own)| own != key));
     let gone = gone.filter_map(|(_, key)| bind(key, Box::new(NoAction {}), cx));
     let came = now.iter().filter(|own| !before.contains(own));
     let came = came.filter_map(|(does, key)| bind(key, Box::new(Pressed(*does)), cx));
@@ -316,8 +331,11 @@ pub fn pressed(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool 
     // Alt with a digit chooses a project for a new chat.
     let starts = *cx.model().nav.read(cx).place() == Place::NewChat && !covered;
     let is_free = |cx: &App| Does::ALL.into_iter().all(|does| kept(does, cx) != told);
-    if starts && is_free(cx)
-        && let Some(at) = told.strip_prefix("Alt ").and_then(|key| key.parse::<usize>().ok())
+    if starts
+        && is_free(cx)
+        && let Some(at) = told
+            .strip_prefix("Alt ")
+            .and_then(|key| key.parse::<usize>().ok())
         && at > 0
     {
         return crate::chat::choose_place(at - 1, cx);

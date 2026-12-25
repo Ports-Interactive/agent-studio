@@ -102,7 +102,10 @@ pub fn print(of: &ModelMark, size: f32, account: Option<Hsla>) -> El {
         });
     };
     let text = once(("print", *name, grid), || {
-        let colors: Vec<_> = (0..).zip(colors).map(|(at, own)| format!("--k{at}:{own}")).collect();
+        let colors: Vec<_> = (0..)
+            .zip(colors)
+            .map(|(at, own)| format!("--k{at}:{own}"))
+            .collect();
         let (wide, inside, crisp) = match grid {
             Some((at, own)) => (own, dots[at], r#" shape-rendering="crispEdges""#),
             None => (64, *shapes, ""),

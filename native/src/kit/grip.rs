@@ -128,8 +128,7 @@ impl Grip {
                 let own = state.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     let Held { from, moved } = *own.read(cx);
-                    let Some((from, was)) = from.filter(|_| phase == DispatchPhase::Capture)
-                    else {
+                    let Some((from, was)) = from.filter(|_| phase == DispatchPhase::Capture) else {
                         return;
                     };
                     cx.stop_propagation();

@@ -62,21 +62,25 @@ impl QuestionForm {
         let begun = self.begun.own(&question.id);
         let input = cx.new(|cx| TextareaState::new(window, cx).default_value(begun));
         let of = question.clone();
-        let heard = cx.subscribe_in(&input, window, move |form, input, event, _, cx| match event {
-            InputEvent::Change => {
-                let text = input.read(cx).value();
-                if form.begun.own(&of.id) != text {
-                    form.begun.write(&of, text);
+        let heard = cx.subscribe_in(
+            &input,
+            window,
+            move |form, input, event, _, cx| match event {
+                InputEvent::Change => {
+                    let text = input.read(cx).value();
+                    if form.begun.own(&of.id) != text {
+                        form.begun.write(&of, text);
+                        form.at = at;
+                        form.changed(cx);
+                    }
+                }
+                InputEvent::Focus if form.at != at => {
                     form.at = at;
                     form.changed(cx);
                 }
-            }
-            InputEvent::Focus if form.at != at => {
-                form.at = at;
-                form.changed(cx);
-            }
-            _ => {}
-        });
+                _ => {}
+            },
+        );
         let written = Written {
             input: input.clone(),
             window: here,
@@ -114,7 +118,10 @@ impl QuestionForm {
 
     /// The numbers choose in the first question without an answer.
     pub(super) fn goes_on(&mut self, request: &Question) {
-        let open = request.questions.iter().position(|own| !self.begun.answers(own));
+        let open = request
+            .questions
+            .iter()
+            .position(|own| !self.begun.answers(own));
         self.at = open.unwrap_or(self.at);
     }
 

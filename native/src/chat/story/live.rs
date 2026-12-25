@@ -152,10 +152,15 @@ pub fn head(
     let own = cx.own();
     if own.chat.work != Shows::Read {
         // It says how long the reply takes.
-        does.since = of.read(cx).and_then(|message| format::parse(&message.created_at));
+        does.since = of
+            .read(cx)
+            .and_then(|message| format::parse(&message.created_at));
         return Some(card(of, lane, does, own.chat.live == Live::Line, cx));
     }
-    let mut items = stretches.iter().rev().flat_map(|own| own.items.iter().rev());
+    let mut items = stretches
+        .iter()
+        .rev()
+        .flat_map(|own| own.items.iter().rev());
     let shows = |call: usize| {
         let mut items = items.by_ref().take(64);
         items.any(|item| match &item.what {
@@ -176,29 +181,41 @@ pub fn head(
     if let Some(What::Thought(at)) = last.map(|item| &item.what)
         && does.call.is_none()
         && does.waits.is_none()
-        && of.read(cx).and_then(thinking).is_some_and(|(own, _)| own == *at)
+        && of
+            .read(cx)
+            .and_then(thinking)
+            .is_some_and(|(own, _)| own == *at)
     {
         return None;
     }
     let version = made_of((&does.verb, &does.what, does.since, does.waits));
     Some(
-        leaf(of.key("now"), version, || el("section.en.head-en"), move |own, _, cx| {
-            let mark = match does.waits {
-                Some(name) => el("i.sg-in").child(icon(name, 15.)),
-                None => el("i.light.work"),
-            };
-            let line = el("p.en-sum")
-                .child(does.verb.clone())
-                .children(does.what.clone().map(|what| el("code").child(what)))
-                .children(passed(does.since, cx));
-            let line = match does.hint {
-                Some(hint) => line.title(hint),
-                None => line,
-            };
-            let what = does.what.as_ref().map(|what| format!(" {what}")).unwrap_or_default();
-            let own = own.role("status").says(format!("{}{what}", does.verb));
-            own.child(el("span.sg").child(mark)).child(line)
-        })
+        leaf(
+            of.key("now"),
+            version,
+            || el("section.en.head-en"),
+            move |own, _, cx| {
+                let mark = match does.waits {
+                    Some(name) => el("i.sg-in").child(icon(name, 15.)),
+                    None => el("i.light.work"),
+                };
+                let line = el("p.en-sum")
+                    .child(does.verb.clone())
+                    .children(does.what.clone().map(|what| el("code").child(what)))
+                    .children(passed(does.since, cx));
+                let line = match does.hint {
+                    Some(hint) => line.title(hint),
+                    None => line,
+                };
+                let what = does
+                    .what
+                    .as_ref()
+                    .map(|what| format!(" {what}"))
+                    .unwrap_or_default();
+                let own = own.role("status").says(format!("{}{what}", does.verb));
+                own.child(el("span.sg").child(mark)).child(line)
+            },
+        )
         .told_whole(),
     )
 }
@@ -271,7 +288,10 @@ fn look(does: &Does, lane: &Rc<Lane>, steps: &[Step], cx: &mut App) -> Option<El
     let before: Vec<usize> = {
         let work = lane.work.borrow();
         let calls = work.timeline.calls.iter().rev().copied();
-        calls.filter(|at| Some(*at) != does.call).take(BEFORE).collect()
+        calls
+            .filter(|at| Some(*at) != does.call)
+            .take(BEFORE)
+            .collect()
     };
     let last = before.into_iter().find_map(|at| told(at, cx))?;
     Some(frame(last).class("past"))
@@ -283,7 +303,9 @@ fn card(of: &Of, lane: &Rc<Lane>, does: Does, line: bool, cx: &mut App) -> Leaf 
     let changes = of.read(cx).map_or(0, |message| message.changes);
     let generation = work::generation(&of.message, cx);
     let more = beside(of, cx);
-    let version = made_of((&does.verb, &does.what, does.since, changes, generation, &more));
+    let version = made_of((
+        &does.verb, &does.what, does.since, changes, generation, &more,
+    ));
     let (of, lane) = (of.clone(), lane.clone());
     let sign: fn() -> El = match line {
         true => || apart(el("section.live.as-line")),
@@ -291,7 +313,11 @@ fn card(of: &Of, lane: &Rc<Lane>, does: Does, line: bool, cx: &mut App) -> Leaf 
     };
     leaf(of.key("now"), version, sign, move |own, _, cx| {
         let steps = of.read(cx).and_then(plan::steps).unwrap_or_default();
-        let look = if line { None } else { look(&does, &lane, &steps, cx) };
+        let look = if line {
+            None
+        } else {
+            look(&does, &lane, &steps, cx)
+        };
         let plan = (!steps.is_empty() || more.is_some()).then(|| {
             let class = |status: StepStatus| match status {
                 StepStatus::Complete => "done",
@@ -303,9 +329,8 @@ fn card(of: &Of, lane: &Rc<Lane>, does: Does, line: bool, cx: &mut App) -> Leaf 
                 class => el("i").class_if(true, class),
             });
             let now = steps.iter().find(|step| step.status == StepStatus::Running);
-            let segs = (!steps.is_empty()).then(|| {
-                el("span.segs").children(parts.collect::<Vec<_>>())
-            });
+            let segs =
+                (!steps.is_empty()).then(|| el("span.segs").children(parts.collect::<Vec<_>>()));
             el("button.plan")
                 .key(of.key("now/plan"))
                 .children(segs)

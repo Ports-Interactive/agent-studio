@@ -618,13 +618,7 @@ impl CodeLines {
         }
     }
 
-    fn paint_numbers(
-        &self,
-        of: &Line,
-        origin: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    fn paint_numbers(&self, of: &Line, origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
         let (set, look) = (&self.set, cx.look());
         let mut right = origin.x;
         if let (Some((sign, color)), Some(first)) = (of.sign, set.numbers.first()) {
@@ -634,7 +628,9 @@ impl CodeLines {
             };
             let text = sign.to_string();
             let runs = set.runs(&text, &line, 0, &look);
-            let shaped = window.text_system().shape_line(text.into(), set.size, &runs, None);
+            let shaped = window
+                .text_system()
+                .shape_line(text.into(), set.size, &runs, None);
             let corner = point(origin.x + first.width, origin.y);
             let _ = shaped.paint(corner, set.leading, TextAlign::Left, None, window, cx);
         }

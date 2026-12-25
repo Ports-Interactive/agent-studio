@@ -33,14 +33,27 @@ fn a_message_travels_to_its_reader_whose_envelope_waits_until_it_is_read(cx: &mu
     messages(true, cx);
     pass(200, cx);
     // The wire leads from the middle of the one row to that of the other, left of them.
-    let (first, second) = (place("chat:first", cx).unwrap(), place("chat:second", cx).unwrap());
+    let (first, second) = (
+        place("chat:first", cx).unwrap(),
+        place("chat:second", cx).unwrap(),
+    );
     let wire = place("wire/1", cx).expect("it is on its way");
-    assert!((wire.top() - first.center().y).abs() < px(1.), "{wire:?} {first:?}");
-    assert!((wire.bottom() - second.center().y).abs() < px(1.), "{wire:?} {second:?}");
+    assert!(
+        (wire.top() - first.center().y).abs() < px(1.),
+        "{wire:?} {first:?}"
+    );
+    assert!(
+        (wire.bottom() - second.center().y).abs() < px(1.),
+        "{wire:?} {second:?}"
+    );
     assert!(wire.left() < first.left());
     let spark = |cx: &mut VisualTestContext| place("wire/1/spark", cx).unwrap().center().y;
     let begins = spark(cx);
-    assert_eq!(label("chat:second", cx), "Second chat", "its envelope waits for it");
+    assert_eq!(
+        label("chat:second", cx),
+        "Second chat",
+        "its envelope waits for it"
+    );
     pass(1200, cx);
     assert!(spark(cx) > begins + px(8.), "it leads the way");
     pass(1000, cx);
@@ -65,19 +78,30 @@ fn a_message_goes_to_the_heading_its_reader_is_folded_away_under(cx: &mut TestAp
     messages(true, cx);
     pass(200, cx);
     let (wire, tools) = (place("wire/1", cx).unwrap(), place(&tools, cx).unwrap());
-    assert!((wire.bottom() - tools.center().y).abs() < px(1.), "{wire:?} {tools:?}");
+    assert!(
+        (wire.bottom() - tools.center().y).abs() < px(1.),
+        "{wire:?} {tools:?}"
+    );
 }
 
 #[gpui_kit::test]
 fn nothing_travels_while_its_reader_has_it_so(cx: &mut TestAppContext) {
     let (_, cx) = three(cx);
     for off in ["row.wire", "motion"] {
-        let to: Value = if off == "motion" { "off".into() } else { false.into() };
+        let to: Value = if off == "motion" {
+            "off".into()
+        } else {
+            false.into()
+        };
         cx.update(|_, cx| look::set(off, to, cx));
         messages(true, cx);
         pass(40, cx);
         assert!(!has("wire/1", cx), "{off}");
-        assert_eq!(label("chat:second", cx), HAS_MAIL, "its envelope shows at once");
+        assert_eq!(
+            label("chat:second", cx),
+            HAS_MAIL,
+            "its envelope shows at once"
+        );
         messages(false, cx);
         pass(40, cx);
         assert_eq!(label("chat:second", cx), "Second chat");

@@ -497,11 +497,17 @@ fn a_build_that_waits_can_be_run_now(cx: &mut TestAppContext) {
     opened.staged.answers("pc_run_now", |_| Ok(Value::Null));
     let run = opened.named("hold/run");
     click(&run, opened.cx);
-    assert_eq!(opened.staged.asked("pc_run_now"), [json!({ "id": "slot-7" })]);
+    assert_eq!(
+        opened.staged.asked("pc_run_now"),
+        [json!({ "id": "slot-7" })]
+    );
     let measures = json!({ "id": "r", "conversationId": "bench", "purpose": "Frames",
         "phase": "open", "askedAt": NOW - 60_000 });
     opened.tells(json!({ "slots": [slot], "reservations": [measures], "revision": 2 }));
-    assert!(place(&run, opened.cx).is_none(), "it would spoil the measurement");
+    assert!(
+        place(&run, opened.cx).is_none(),
+        "it would spoil the measurement"
+    );
 }
 
 #[gpui_kit::test]
@@ -509,7 +515,8 @@ fn the_page_runs_a_build_that_waits(cx: &mut TestAppContext) {
     let slot = json!({ "id": "slot-7", "conversationId": "art", "label": "`cargo build`",
         "since": NOW - 10_000, "why": "slots" });
     let page = page(json!({ "slots": [slot] }), Vec::new(), cx);
-    page.staged.answers("pc_run_now", |_| Err("It no longer waits.".into()));
+    page.staged
+        .answers("pc_run_now", |_| Err("It no longer waits.".into()));
     click("pc/slot/0/run", page.cx);
     assert_eq!(page.staged.asked("pc_run_now").len(), 1);
     assert_eq!(told_now(page.cx).as_deref(), Some("It no longer waits."));

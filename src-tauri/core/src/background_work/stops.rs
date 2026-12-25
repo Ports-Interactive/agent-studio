@@ -174,7 +174,10 @@ mod tests {
         let reply = async {
             let line = watch.asked().await;
             let asked: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(asked["request"], json!({"subtype":"stop_task","task_id":"b1"}));
+            assert_eq!(
+                asked["request"],
+                json!({"subtype":"stop_task","task_id":"b1"})
+            );
             watch.observe(&answer(&line, "success"));
         };
         let (ended, ()) = tokio::join!(watch.end("claude:tests", &pool), reply);
@@ -193,7 +196,10 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_request_nobody_answers_is_given_up_and_never_written_later() {
         let watch = watched();
-        assert_eq!(watch.end("tests", &Pool::default()).await, Err(SILENT.into()));
+        assert_eq!(
+            watch.end("tests", &Pool::default()).await,
+            Err(SILENT.into())
+        );
         let later = tokio::time::timeout(Duration::from_secs(60), watch.asked()).await;
         assert!(later.is_err(), "{later:?}");
     }

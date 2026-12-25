@@ -16,7 +16,11 @@ use gpui_kit::{App, Context, SharedString, Window};
 /// The bar at the foot.
 pub fn foot(window: &mut Window, cx: &mut App) -> El {
     let own = cx.own();
-    let pieces = own.foot.iter().map(|piece| (piece.clone(), draw(piece, window, cx))).collect();
+    let pieces = own
+        .foot
+        .iter()
+        .map(|piece| (piece.clone(), draw(piece, window, cx)))
+        .collect();
     let bar = customize::bar(Bar::Foot, pieces, cx);
     customize::part(el("footer.foot").key("tools"), "footer", 0, true).child(bar)
 }
@@ -83,7 +87,9 @@ fn power(cx: &mut App) -> Option<El> {
         let watch = watch.read(cx);
         (watch.is_on(), watch.hint())
     };
-    let button = ib("power", "Shut down when chats finish").says(hint).key("shut-down");
+    let button = ib("power", "Shut down when chats finish")
+        .says(hint)
+        .key("shut-down");
     let button = button.class_if(on, "is-on").pressed(on);
     Some(button.press(move |_, _, cx| watch.update(cx, |watch, cx| watch.toggle(cx))))
 }
@@ -110,7 +116,11 @@ pub fn update(window: &mut Window, cx: &mut App) -> Option<El> {
             format!("Version {} is ready.", version.unwrap_or_default())
         }
     };
-    let label = if installing { "Restarting…" } else { "Restart to update" };
+    let label = if installing {
+        "Restarting…"
+    } else {
+        "Restart to update"
+    };
     let button = el("button.restart")
         .key("sidebar-update")
         .says(label)

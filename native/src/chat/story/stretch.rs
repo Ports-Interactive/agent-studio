@@ -53,18 +53,14 @@ fn calls(items: &[Item]) -> Vec<usize> {
 
 /// The entries of one stretch of a reply's work, open or folded to what it came to, with those of
 /// `cards` that its calls made.
-pub fn entries(
-    lane: &Rc<Lane>,
-    stretch: Stretch,
-    cards: &mut Cards,
-    cx: &mut App,
-) -> Vec<Node> {
+pub fn entries(lane: &Rc<Lane>, stretch: Stretch, cards: &mut Cards, cx: &mut App) -> Vec<Node> {
     let Stretch { key, head, items } = stretch;
     let folded = fold::folded(lane, &key, items.len(), cx);
     // What still waits stays in sight.
-    let (gone, kept): (Vec<_>, Vec<_>) = items.into_iter().enumerate().partition(|(at, item)| {
-        *at < folded && !stays(lane, item, cx)
-    });
+    let (gone, kept): (Vec<_>, Vec<_>) = items
+        .into_iter()
+        .enumerate()
+        .partition(|(at, item)| *at < folded && !stays(lane, item, cx));
     let gone: Vec<Item> = gone.into_iter().map(|(_, item)| item).collect();
     let over = head.as_ref().is_some_and(|head| head.to.is_some());
     let all = over && kept.is_empty() && !gone.is_empty();
@@ -81,7 +77,13 @@ pub fn entries(
     }
     if let Some(head) = head {
         let took = head.to.map(|to| (to - head.from) as f64 / 1000.);
-        let version = made_of((&head.title, over, all, all.then_some(&sum), took.map(f64::to_bits)));
+        let version = made_of((
+            &head.title,
+            over,
+            all,
+            all.then_some(&sum),
+            took.map(f64::to_bits),
+        ));
         let sign_of: fn() -> crate::kit::El = match all {
             true => || el("section.en.chapter.folded"),
             false => || el("section.en.chapter"),
@@ -99,7 +101,9 @@ pub fn entries(
                     return own.child(el("h4.ch-head").child(title));
                 }
                 let (lane, name) = (flips.clone(), name.clone());
-                let turn = icon("chevron-right", 13.).class("turn").class_if(!all, "down");
+                let turn = icon("chevron-right", 13.)
+                    .class("turn")
+                    .class_if(!all, "down");
                 let head = el("button.ch-head")
                     .key(lane.key(&name))
                     .expanded(!all)
@@ -181,9 +185,14 @@ fn grouped(
     let now = live::told(lane, cx);
     let mut nodes: Vec<Node> = Vec::new();
     let mut runs: Vec<usize> = Vec::new();
-    let shows = Shows { free: false, going: false };
+    let shows = Shows {
+        free: false,
+        going: false,
+    };
     let sum = |runs: &mut Vec<usize>, nodes: &mut Vec<Node>, cx: &mut App| {
-        let Some(first) = runs.first().copied() else { return };
+        let Some(first) = runs.first().copied() else {
+            return;
+        };
         if hidden {
             return runs.clear();
         }
@@ -230,7 +239,9 @@ fn sent(lane: &Lane, stand: usize, cx: &mut App) -> Vec<Node> {
         let stand = work.timeline.places.stands.get(stand);
         stand.map(|stand| stand.markers.clone()).unwrap_or_default()
     };
-    let pieces = markers.iter().flat_map(|marker| answer::placed(&lane.of, marker, cx));
+    let pieces = markers
+        .iter()
+        .flat_map(|marker| answer::placed(&lane.of, marker, cx));
     pieces.map(|piece| card(piece, false).into()).collect()
 }
 
@@ -253,9 +264,8 @@ fn goes_on(lane: &Lane, item: &Item, cx: &App) -> bool {
     let (What::Thought(at) | What::Said(at)) = &item.what else {
         return false;
     };
-    let last = |message: &crate::model::Message| {
-        message.is_running() && message.blocks.len() == at + 1
-    };
+    let last =
+        |message: &crate::model::Message| message.is_running() && message.blocks.len() == at + 1;
     lane.message(cx).is_some_and(last)
 }
 

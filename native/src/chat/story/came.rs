@@ -127,7 +127,9 @@ pub fn score(lane: &Lane, message: &Message, tool: &Tool, cx: &App) -> Option<Sc
 /// Lines of what a command printed, in their box.
 pub fn printed(id: SharedString, lines: Printed, window: &mut Window, cx: &mut App) -> El {
     let set = lines.set(cx);
-    let text: Vec<_> = (0..lines.count()).map(|at| lines.text(at).to_owned()).collect();
+    let text: Vec<_> = (0..lines.count())
+        .map(|at| lines.text(at).to_owned())
+        .collect();
     let own = el("div.printed").role("label").says(text.join("\n"));
     let own = own.put(code_lines(format!("{id}/lines"), Rc::new(lines), set));
     sideways(id, own, window, cx)
@@ -204,13 +206,7 @@ pub fn came(
 }
 
 /// The lines each file was changed in.
-fn changes(
-    lane: &Rc<Lane>,
-    tool: &Tool,
-    open: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> Vec<El> {
+fn changes(lane: &Rc<Lane>, tool: &Tool, open: bool, window: &mut Window, cx: &mut App) -> Vec<El> {
     let look = cx.look();
     let most = (!open).then_some(CHANGED);
     let files: Vec<(SharedString, Changed)> = {
@@ -245,7 +241,11 @@ fn changes(
                 .child(many(hidden, "more line", "more lines"))
                 .press(flips(lane, &opened(tool)))
         });
-        let own = el("div.dl").role("group").says(told).put(lines).children(more);
+        let own = el("div.dl")
+            .role("group")
+            .says(told)
+            .put(lines)
+            .children(more);
         parts.push(sideways(id, own, window, cx));
     }
     parts
@@ -362,7 +362,10 @@ fn places(lane: &Rc<Lane>, tool: &Tool, back: &Returned, open: bool) -> Option<E
     let more = (count < found.len()).then(|| {
         el("button.dl-more")
             .key("more")
-            .child(format!("{} more", format::count((found.len() - count) as i64)))
+            .child(format!(
+                "{} more",
+                format::count((found.len() - count) as i64)
+            ))
             .press(flips(lane, &opened(tool)))
     });
     let own = el("div.printed.places-found").children(rows).children(more);
@@ -375,30 +378,35 @@ fn pages(tool: &Tool, open: bool) -> Option<El> {
         return None;
     }
     let count = if open { tool.sources.len() } else { PAGES };
-    let rows = tool.sources.iter().take(count).enumerate().map(|(at, page)| {
-        let site = links::site(&page.url);
-        let title = if page.title.is_empty() {
-            page.url.clone()
-        } else {
-            page.title.clone()
-        };
-        let url = page.url.clone();
-        let press = move |_: &Press, _: &mut Window, cx: &mut App| {
-            crate::work::open_link(&url, cx);
-        };
-        el("li")
-            .child(
-                el("button")
-                    .key(("page", at))
-                    .title(page.url.clone())
-                    .child(el("b").child(title))
-                    .press(press),
-            )
-            .children(site.map(|site| {
-                let own = site.origin.split_once("://").map_or("", |(_, own)| own);
-                el("span").child(own.trim_start_matches("www.").to_owned())
-            }))
-    });
+    let rows = tool
+        .sources
+        .iter()
+        .take(count)
+        .enumerate()
+        .map(|(at, page)| {
+            let site = links::site(&page.url);
+            let title = if page.title.is_empty() {
+                page.url.clone()
+            } else {
+                page.title.clone()
+            };
+            let url = page.url.clone();
+            let press = move |_: &Press, _: &mut Window, cx: &mut App| {
+                crate::work::open_link(&url, cx);
+            };
+            el("li")
+                .child(
+                    el("button")
+                        .key(("page", at))
+                        .title(page.url.clone())
+                        .child(el("b").child(title))
+                        .press(press),
+                )
+                .children(site.map(|site| {
+                    let own = site.origin.split_once("://").map_or("", |(_, own)| own);
+                    el("span").child(own.trim_start_matches("www.").to_owned())
+                }))
+        });
     Some(el("ul.found-pages").children(rows.collect::<Vec<_>>()))
 }
 

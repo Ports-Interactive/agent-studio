@@ -82,7 +82,8 @@ fn paints(runs: Vec<Run>) -> Vec<(Range<usize>, Paint)> {
         from = run.end;
         (range, run.paint)
     });
-    own.filter(|(_, paint)| *paint != Paint::default()).collect()
+    own.filter(|(_, paint)| *paint != Paint::default())
+        .collect()
 }
 
 impl Changed {
@@ -123,7 +124,10 @@ impl Changed {
 
     /// The change as Git writes one.
     pub fn told(&self) -> String {
-        let rows = self.rows.iter().map(|row| format!("{}{}", char::from(row.sign), row.text));
+        let rows = self
+            .rows
+            .iter()
+            .map(|row| format!("{}{}", char::from(row.sign), row.text));
         rows.collect::<Vec<_>>().join("\n")
     }
 
@@ -212,7 +216,10 @@ impl Printed {
                 let line = printed.text(*at).trim();
                 line.is_empty() || line.starts_with(NOTE)
             };
-            let end = (0..all).rev().find(|at| !says_nothing(at)).map_or(0, |at| at + 1);
+            let end = (0..all)
+                .rev()
+                .find(|at| !says_nothing(at))
+                .map_or(0, |at| at + 1);
             printed.count = most.min(end);
             printed.from = end - printed.count;
         }
@@ -325,11 +332,24 @@ fn tells(line: &str, well: bool) -> Tells {
     let holds = |words: &[&str]| words.iter().any(|word| low.contains(word));
     let wrong = || {
         let fine = holds(&["0 errors", "no errors", "0 failed", "0 failures"]);
-        let begins = ["error:", "error[", "fatal:", "npm err!", "traceback (most recent"];
+        let begins = [
+            "error:",
+            "error[",
+            "fatal:",
+            "npm err!",
+            "traceback (most recent",
+        ];
         let begins = begins.iter().any(|mark| low.starts_with(mark));
         let speaks = || {
             low.starts_with("error")
-                || holds(&["error:", "error[", " denied", "refused", "etimedout", "fatal:"])
+                || holds(&[
+                    "error:",
+                    "error[",
+                    " denied",
+                    "refused",
+                    "etimedout",
+                    "fatal:",
+                ])
                 || holds(&["panicked at", "traceback (most recent", " failed"])
         };
         !fine && (begins || !well && speaks())
@@ -372,7 +392,8 @@ pub fn path(own: El, path: &str) -> El {
     let at = whole.rfind(['/', '\\']).map_or(0, |at| at + 1);
     let (folders, name) = path.split_at(at);
     let folders = (!folders.is_empty()).then(|| el("i").child(folders.to_owned()));
-    own.children(folders).child(el("span").child(name.to_owned()))
+    own.children(folders)
+        .child(el("span").child(name.to_owned()))
 }
 
 /// The name of a file, without its folders.
@@ -397,7 +418,10 @@ mod tests {
         assert_eq!(bad("✓ built in 3s"), Tells::Right);
         assert_eq!(bad("Compiling serde"), Tells::Nothing);
         // What went well only speaks of errors, unless a line begins as one.
-        assert_eq!(tells("- a worktree whose merge was refused", true), Tells::Nothing);
+        assert_eq!(
+            tells("- a worktree whose merge was refused", true),
+            Tells::Nothing
+        );
         assert_eq!(tells("error: two of them", true), Tells::Wrong);
     }
 
@@ -465,6 +489,9 @@ mod tests {
         let printed = Printed::new(noted(), Some(5), &look);
         let lines: Vec<_> = (0..printed.count()).map(|at| printed.text(at)).collect();
         assert_eq!(lines, ["one", "two"]);
-        assert!(Printed::new(noted(), None, &look).count() > 3, "all of it is all of it");
+        assert!(
+            Printed::new(noted(), None, &look).count() > 3,
+            "all of it is all of it"
+        );
     }
 }

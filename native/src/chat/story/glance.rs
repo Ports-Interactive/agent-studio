@@ -44,7 +44,10 @@ fn written(lane: &Rc<Lane>, tool: &Tool, cx: &App) -> Option<El> {
     let message = lane.message(cx)?;
     let work = lane.work.borrow();
     let edit = work.edit(message, &tool.id)?;
-    let hunks = edit.files.iter().flat_map(|file| file.hunks.iter().flatten());
+    let hunks = edit
+        .files
+        .iter()
+        .flat_map(|file| file.hunks.iter().flatten());
     let lines = hunks.flat_map(|hunk| &hunk.lines).take(LINES);
     let rows = lines.map(|line| {
         let class = match line.as_bytes().first() {
@@ -52,7 +55,9 @@ fn written(lane: &Rc<Lane>, tool: &Tool, cx: &App) -> Option<El> {
             Some(b'-') => "del",
             _ => "",
         };
-        el("span").class_if(!class.is_empty(), class).child(some(line))
+        el("span")
+            .class_if(!class.is_empty(), class)
+            .child(some(line))
     });
     let rows: Vec<El> = rows.collect();
     (!rows.is_empty()).then(|| el("pre.diff").children(rows))
@@ -60,7 +65,11 @@ fn written(lane: &Rc<Lane>, tool: &Tool, cx: &App) -> Option<El> {
 
 /// An empty line is as high as any.
 fn some(line: &str) -> String {
-    if line.trim().is_empty() { " ".into() } else { line.to_owned() }
+    if line.trim().is_empty() {
+        " ".into()
+    } else {
+        line.to_owned()
+    }
 }
 
 fn numbered(rows: impl Iterator<Item = (Option<u64>, String)>) -> Option<El> {
@@ -98,12 +107,18 @@ fn found(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<El> {
 
 fn pages(tool: &Tool) -> Option<El> {
     let rows = tool.sources.iter().take(ROWS).map(|page| {
-        let title = if page.title.is_empty() { &page.url } else { &page.title };
+        let title = if page.title.is_empty() {
+            &page.url
+        } else {
+            &page.title
+        };
         let site = links::site(&page.url).map(|site| {
             let own = site.origin.split_once("://").map_or("", |(_, own)| own);
             el("small").child(own.trim_start_matches("www.").to_owned())
         });
-        let row = el("li").child(icon("globe", 13.)).child(el("span").child(title.clone()));
+        let row = el("li")
+            .child(icon("globe", 13.))
+            .child(el("span").child(title.clone()));
         row.children(site)
     });
     let rows: Vec<El> = rows.collect();
@@ -118,12 +133,18 @@ fn printed(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<El> {
     for code in streams.iter().rev() {
         let left = LINES - lines.len();
         let from = code.count().saturating_sub(left);
-        lines.splice(0..0, (from..code.count()).map(|at| code.line(at).text.to_owned()));
+        lines.splice(
+            0..0,
+            (from..code.count()).map(|at| code.line(at).text.to_owned()),
+        );
         if lines.len() == LINES {
             break;
         }
     }
-    let rows: Vec<El> = lines.iter().map(|line| el("span").child(some(line))).collect();
+    let rows: Vec<El> = lines
+        .iter()
+        .map(|line| el("span").child(some(line)))
+        .collect();
     (!rows.is_empty()).then(|| el("pre.look-out").children(rows))
 }
 
@@ -166,7 +187,10 @@ fn helpers(lane: &Rc<Lane>, tool: &Tool, cx: &App) -> Option<El> {
 pub fn mark(lane: &Lane, message: &Message, agent: &Agent, cx: &App) -> ModelMark {
     let provider = message.settings.as_ref().map(|own| own.provider);
     let provider = provider.unwrap_or(lane.of.chat.read(cx).settings.provider);
-    let model = agent.model.clone().unwrap_or_else(|| names::reply_model_name(message));
+    let model = agent
+        .model
+        .clone()
+        .unwrap_or_else(|| names::reply_model_name(message));
     ModelMark::of(provider, &model)
 }
 
@@ -192,7 +216,9 @@ fn ending(text: &str) -> &str {
 
 /// The first of the steps that show: the one before the one it is at.
 fn first(steps: &[Step]) -> usize {
-    let now = steps.iter().position(|step| step.status == StepStatus::Running);
+    let now = steps
+        .iter()
+        .position(|step| step.status == StepStatus::Running);
     let at = now.unwrap_or(steps.len());
     at.saturating_sub(1).min(steps.len().saturating_sub(ROWS))
 }
@@ -222,7 +248,10 @@ mod tests {
         // It begins at the same place while more of it is written.
         let one = "é".repeat(THOUGHT);
         let more = format!("{one}é");
-        assert_eq!(one.len() - ending(&one).len(), more.len() - ending(&more).len());
+        assert_eq!(
+            one.len() - ending(&one).len(),
+            more.len() - ending(&more).len()
+        );
     }
 
     #[test]
@@ -238,7 +267,10 @@ mod tests {
         };
         assert_eq!(shown(&[]), 0);
         assert_eq!(shown(&[Running, Pending]), 0);
-        assert_eq!(shown(&[Complete, Complete, Running, Pending, Pending, Pending]), 1);
+        assert_eq!(
+            shown(&[Complete, Complete, Running, Pending, Pending, Pending]),
+            1
+        );
         assert_eq!(shown(&[Complete; 6]), 2);
     }
 }

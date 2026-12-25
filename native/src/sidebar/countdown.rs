@@ -32,11 +32,14 @@ impl Render for Countdown {
         };
         // The computer is turning off: nothing is left to cancel.
         let asked = state == State::Shutting { asked: true };
-        let (cancels, escapes, shuts) =
-            (self.shutdown.clone(), self.shutdown.clone(), self.shutdown.clone());
-        let count = el("div.count")
-            .child(el("b").child(left))
-            .child(el("p").child("Every chat has finished. Unsaved work in other apps will be lost."));
+        let (cancels, escapes, shuts) = (
+            self.shutdown.clone(),
+            self.shutdown.clone(),
+            self.shutdown.clone(),
+        );
+        let count = el("div.count").child(el("b").child(left)).child(
+            el("p").child("Every chat has finished. Unsaved work in other apps will be lost."),
+        );
         dialog(Self::NAME, "Shutting down")
             .size("small")
             .quiet()

@@ -49,7 +49,12 @@ fn forks(id: &str, cx: &App) -> bool {
 
 /// Whether something may lie under the row of the chat `id`: a sub-agent of it, or a chat it started.
 fn has_below(id: &SharedString, row: &Row, cx: &mut App) -> bool {
-    let started = board(cx).borrow().under.rows.get(id).is_some_and(|own| !own.is_empty());
+    let started = board(cx)
+        .borrow()
+        .under
+        .rows
+        .get(id)
+        .is_some_and(|own| !own.is_empty());
     started || !row.agents().is_empty()
 }
 
@@ -91,7 +96,9 @@ pub fn of_chat(
         move |_: &mut Window, cx: &mut App| match &list {
             Some(list) => {
                 let act = act.clone();
-                list.update(cx, |list, cx| list.leave(&id, cx, move |id, cx| act(id, cx)));
+                list.update(cx, |list, cx| {
+                    list.leave(&id, cx, move |id, cx| act(id, cx))
+                });
             }
             None => act(&id, cx),
         }
@@ -115,7 +122,13 @@ pub fn of_chat(
             cx.notify();
         });
     });
-    all.push(item("Rename").icon("pencil").keys("F2").press(rename).into());
+    all.push(
+        item("Rename")
+            .icon("pencil")
+            .keys("F2")
+            .press(rename)
+            .into(),
+    );
     let pins = {
         let (id, list) = (id.clone(), list.cloned());
         move |window: &mut Window, cx: &mut App| {
@@ -125,24 +138,37 @@ pub fn of_chat(
             }
         }
     };
-    all.push(item(if pinned { "Unpin" } else { "Pin" }).icon("pin").press(pins).into());
-    all.push(match snoozed {
-        true => item("Do not snooze").icon("alarm-clock").press(does(actions::end_snooze)),
-        false => item("Snooze")
-            .icon("alarm-clock")
-            .off(running)
-            .press(leaves(|id, cx| _ = actions::snooze(id, cx))),
-    }
-    .into());
-    all.push(match away {
-        true => item("Back to Chats").icon("inbox").press(does(actions::bring_back)),
-        false => item("Move to history")
-            .icon("archive")
-            .off(!actions::can_archive(id, cx))
-            .keys(keys::of(keys::Does::Away, cx))
-            .press(leaves(|id, cx| _ = actions::archive(id, cx))),
-    }
-    .into());
+    all.push(
+        item(if pinned { "Unpin" } else { "Pin" })
+            .icon("pin")
+            .press(pins)
+            .into(),
+    );
+    all.push(
+        match snoozed {
+            true => item("Do not snooze")
+                .icon("alarm-clock")
+                .press(does(actions::end_snooze)),
+            false => item("Snooze")
+                .icon("alarm-clock")
+                .off(running)
+                .press(leaves(|id, cx| _ = actions::snooze(id, cx))),
+        }
+        .into(),
+    );
+    all.push(
+        match away {
+            true => item("Back to Chats")
+                .icon("inbox")
+                .press(does(actions::bring_back)),
+            false => item("Move to history")
+                .icon("archive")
+                .off(!actions::can_archive(id, cx))
+                .keys(keys::of(keys::Does::Away, cx))
+                .press(leaves(|id, cx| _ = actions::archive(id, cx))),
+        }
+        .into(),
+    );
     let entry = |name: &'static str, icon: &str| -> Item { item(name).icon(icon) };
     let (key, below) = (under_key(id), has_below(id, &row, cx));
     let folded = lists(cx).read(cx).is_folded(&key);
@@ -188,19 +214,38 @@ pub fn of_chat(
             .into(),
     );
     let work = arranged::Tab::Work;
-    all.push(entry("Time and cost", "clock").press(panel(work, "time")).into());
-    all.push(entry("What the model reads", "book-open").press(panel(work, "context")).into());
+    all.push(
+        entry("Time and cost", "clock")
+            .press(panel(work, "time"))
+            .into(),
+    );
+    all.push(
+        entry("What the model reads", "book-open")
+            .press(panel(work, "context"))
+            .into(),
+    );
     let details = panel(arranged::Tab::Details, "");
-    all.push(entry("Instructions", "sliders-horizontal").press(details).into());
+    all.push(
+        entry("Instructions", "sliders-horizontal")
+            .press(details)
+            .into(),
+    );
     if composer::can_compact(id, cx) {
-        all.push(entry("Compact", "fold-vertical").press(does(composer::compact)).into());
+        all.push(
+            entry("Compact", "fold-vertical")
+                .press(does(composer::compact))
+                .into(),
+        );
     }
     if here {
         let reads = cx.own().chat.work == arranged::Work::Read;
         let to = if reads { "steps" } else { "read" };
         let own = entry("Its work to read", "list-checks");
         let own = if reads { own.on(true) } else { own };
-        all.push(own.press(move |_, cx| look::set("chat.work", to, cx)).into());
+        all.push(
+            own.press(move |_, cx| look::set("chat.work", to, cx))
+                .into(),
+        );
     }
     all.push(line());
     if let Some(removable) = worktrees::removable(id, cx) {

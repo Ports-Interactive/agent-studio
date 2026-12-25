@@ -43,7 +43,11 @@ fn words_are_looked_for_in_a_chat_alone(cx: &mut TestAppContext) {
         click(from, cx);
         let before = on(cx);
         keys("ctrl-f", cx);
-        assert_eq!(on(cx).as_deref(), Some("TextInput Find in chat"), "from {from}");
+        assert_eq!(
+            on(cx).as_deref(),
+            Some("TextInput Find in chat"),
+            "from {from}"
+        );
         keys("escape", cx);
         assert_eq!(on(cx), before);
         assert!(place("find-close", cx).is_none());

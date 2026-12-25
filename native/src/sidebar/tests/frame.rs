@@ -4,7 +4,14 @@ use crate::testing::{click, focused, keys};
 
 /// A key with Ctrl, or with Command on macOS.
 fn ctrl(key: &str) -> String {
-    format!("{}-{key}", if cfg!(target_os = "macos") { "cmd" } else { "ctrl" })
+    format!(
+        "{}-{key}",
+        if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        }
+    )
 }
 
 #[gpui_kit::test]
@@ -72,7 +79,11 @@ fn each_key_can_be_another_one(cx: &mut TestAppContext) {
     cx.update(|_, cx| look::set("keys.new", "Ctrl J", cx));
     settle(cx);
     keys(&ctrl("n"), cx);
-    assert_eq!(shown(cx).as_deref(), Some("first"), "that key does nothing any more");
+    assert_eq!(
+        shown(cx).as_deref(),
+        Some("first"),
+        "that key does nothing any more"
+    );
     keys(&ctrl("j"), cx);
     assert_eq!(place_of(cx), Place::NewChat);
     // The one that leads to Now, and back to the chat before by another.
@@ -136,7 +147,8 @@ fn the_sidebar_is_as_wide_as_it_was_left(cx: &mut TestAppContext) {
     assert!(!has("list/chats", cx));
     pull(200., cx);
     assert!(width(cx) > 200. && has("list/chats", cx));
-    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
     settle(cx);
     let kept = staged.asked("change_device_settings");
     assert!(!kept.is_empty(), "this device keeps it");

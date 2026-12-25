@@ -85,7 +85,9 @@ fn the_chat_in_the_place_of_a_deleted_one_is_ready_to_be_written_in(cx: &mut Tes
 #[gpui_kit::test]
 fn a_new_chat_in_a_chosen_folder_is_written_at_once(cx: &mut TestAppContext) {
     let cx = two(cx);
-    let folder = places("folder:", cx).into_iter().find(|(name, _)| name.ends_with("/new"));
+    let folder = places("folder:", cx)
+        .into_iter()
+        .find(|(name, _)| name.ends_with("/new"));
     click(&folder.expect("a folder has a + of its own").0, cx);
     assert_eq!(shown(cx), Place::NewChat);
     assert_eq!(on(cx).as_deref(), Some(COMPOSER));

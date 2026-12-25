@@ -173,13 +173,22 @@ fn a_row_of_a_grid_is_as_high_as_what_is_in_it(cx: &mut TestAppContext) {
         |_, _, _| {
             let code = el("pre.w-code").key("code").child("one\ntwo\nthree");
             let text = el("p.w-text").key("text").child("A line of its own.");
-            vec![el("div.w-in").style("width:300px").child(text).child(code).into()]
+            vec![
+                el("div.w-in")
+                    .style("width:300px")
+                    .child(text)
+                    .child(code)
+                    .into(),
+            ]
         },
         cx,
     );
     let (text, code) = (place("text", cx).unwrap(), place("code", cx).unwrap());
     assert!(text.size.height > px(14.), "{text:?}");
-    assert!(code.size.height > px(50.) && code.top() > text.bottom(), "{code:?}");
+    assert!(
+        code.size.height > px(50.) && code.top() > text.bottom(),
+        "{code:?}"
+    );
 }
 
 #[gpui_kit::test]

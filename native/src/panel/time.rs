@@ -427,7 +427,11 @@ fn calls(message: &Message, folder: Option<&str>, took: f64) -> Vec<Ran> {
         // What a command is for, in its agent's words, says more than how it begins.
         let why = tool.detail.as_ref().filter(|_| tool.command.is_some());
         let why = why.filter(|why| !why.is_empty()).map(ToString::to_string);
-        let does_what = || format!("{} {}", does.verb, short(&target)).trim().to_owned();
+        let does_what = || {
+            format!("{} {}", does.verb, short(&target))
+                .trim()
+                .to_owned()
+        };
         Some(Ran {
             id: tool.id.clone(),
             says: why.unwrap_or_else(does_what),
@@ -724,7 +728,11 @@ fn heading(
                 kit::tell("Copied.", cx);
             })
     };
-    let ran = !of.chat.read(cx).message(&all[at]).is_some_and(Message::is_running);
+    let ran = !of
+        .chat
+        .read(cx)
+        .message(&all[at])
+        .is_some_and(Message::is_running);
     el("h4")
         .child(name)
         .child(el("span.gap"))
@@ -777,7 +785,10 @@ fn replies(of: &Of, first: &SharedString, chosen: &SharedString, now: Millis, cx
             })
     });
     let rows = el("div.replies").children(rows.collect::<Vec<_>>());
-    [rows].into_iter().chain(rest_of(of, ALL_REPLIES, count, cx)).collect()
+    [rows]
+        .into_iter()
+        .chain(rest_of(of, ALL_REPLIES, count, cx))
+        .collect()
 }
 
 /// Where the time of the chat went and what it cost, then that of the reply `first`, of its last one
@@ -843,7 +854,11 @@ pub fn draw(of: &Of, first: &SharedString, window: &mut Window, cx: &mut App) ->
     if let Some(at) = at {
         all.push(heading(of, first, at, &ids, &reads, cx).into());
         if ids.len() > 1 && of.side.read(cx).time.open.contains(REPLIES) {
-            all.extend(replies(of, first, &ids[at], now, cx).into_iter().map(Child::from));
+            all.extend(
+                replies(of, first, &ids[at], now, cx)
+                    .into_iter()
+                    .map(Child::from),
+            );
         }
         all.extend(reply(of, &ids[at], &reads, now, window, cx));
     }
@@ -1004,7 +1019,11 @@ fn reply(
     let replies = |some: &[Message]| some.iter().filter(|message| message.is_reply()).count();
     if replies(until) > 1 && replies(after) > 0 {
         let so_far = time(Spent::of(until, now).all() / 1000.);
-        all.push(el("small").child(format!("The chat up to here: {so_far}")).into());
+        all.push(
+            el("small")
+                .child(format!("The chat up to here: {so_far}"))
+                .into(),
+        );
     }
     let tokens = |name: &str, count: Option<f64>| {
         Some((name.to_owned(), format!("{} tokens", kit::tokens(count?))))

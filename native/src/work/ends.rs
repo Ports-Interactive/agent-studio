@@ -18,12 +18,16 @@ pub fn can_end(chat: &str, cx: &App) -> bool {
 pub fn end(chat: &SharedString, id: &SharedString, cx: &mut App) {
     let model = cx.model().clone();
     let workspace = model.workspace.read(cx);
-    let connection = workspace.row(chat).and_then(|row| row.settings.connection_id.clone());
+    let connection = workspace
+        .row(chat)
+        .and_then(|row| row.settings.connection_id.clone());
     let host = workspace.host_of(connection.as_deref());
     let asked = serde_json::json!({
         "conversationId": chat, "connectionId": connection, "id": id,
     });
-    let asked = model.client.at::<IgnoredAny>(&host, "stop_background_work", asked);
+    let asked = model
+        .client
+        .at::<IgnoredAny>(&host, "stop_background_work", asked);
     cx.spawn(async move |cx| {
         if let Err(error) = asked.await {
             cx.update(|cx| kit::tell(error, cx));

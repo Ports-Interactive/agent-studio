@@ -32,12 +32,20 @@ fn ended(cx: &mut TestAppContext) -> Shown<'_> {
 #[gpui_kit::test]
 fn work_history_opens_and_is_found_as_it_was_left(cx: &mut TestAppContext) {
     let mut shown = ended(cx);
-    shown.app.answers("read_tool_output", |_| Ok(output("clean")));
+    shown
+        .app
+        .answers("read_tool_output", |_| Ok(output("clean")));
     assert_eq!(shown.entries(), ["history"]);
     shown.is_read("The source is fine.");
     assert!(!shown.reads("I will read the source."));
     shown.click(&part("history"));
-    let all = ["history", "progress:plan", "call:one", "call:git", "collapse"];
+    let all = [
+        "history",
+        "progress:plan",
+        "call:one",
+        "call:git",
+        "collapse",
+    ];
     assert_eq!(shown.entries(), all);
     shown.go("other");
     shown.go(CHAT);
@@ -91,12 +99,16 @@ fn a_page_that_cannot_be_opened_is_told(cx: &mut TestAppContext) {
     shown.click(&part("history"));
     shown.is_read("Tides");
     let toast = |shown: &mut Shown| {
-        shown.cx.update(|_, cx| crate::kit::over(cx).read(cx).toast().is_some())
+        shown
+            .cx
+            .update(|_, cx| crate::kit::over(cx).read(cx).toast().is_some())
     };
     let page = |shown: &mut Shown| {
         let places = testing::places("", shown.cx);
         let mut names = places.into_iter().map(|(name, _)| name);
-        names.find(|name| name.contains("page")).expect("the page it found")
+        names
+            .find(|name| name.contains("page"))
+            .expect("the page it found")
     };
     let name = page(&mut shown);
     shown.click(&name);
@@ -139,12 +151,19 @@ fn a_sub_agents_work_reads_as_a_replys(cx: &mut TestAppContext) {
         let pieces = pieces.iter().map(|piece| (piece.draw)(window, cx));
         let pieces: Vec<_> = pieces.collect();
         let page = crate::kit::page(cx);
-        page.put(div().flex().flex_col().children(pieces)).into_any_element()
+        page.put(div().flex().flex_col().children(pieces))
+            .into_any_element()
     });
     settle(cx);
     let read = testing::reads(cx);
-    assert!(read.iter().any(|line| line.contains("I will read them.")), "{read:#?}");
-    assert!(read.iter().any(|line| line.contains("Read 2 files")), "{read:#?}");
+    assert!(
+        read.iter().any(|line| line.contains("I will read them.")),
+        "{read:#?}"
+    );
+    assert!(
+        read.iter().any(|line| line.contains("Read 2 files")),
+        "{read:#?}"
+    );
     click("reply/work/agent/reader/looks:one", cx);
     assert!(place("reply/work/agent/reader/tool:two", cx).is_some());
 }

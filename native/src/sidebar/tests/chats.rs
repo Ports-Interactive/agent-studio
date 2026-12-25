@@ -199,7 +199,10 @@ fn a_snoozed_chat_waits_atop_active_once_the_app_started_again(cx: &mut TestAppC
     let (staged, cx) = due(cx);
     let shown_first = lines(cx);
     assert_eq!(shown_first[..3], ["card:one", "card:two", "card:three"]);
-    assert_eq!(label("card:one/open", cx), "First snoozed, snoozed until now");
+    assert_eq!(
+        label("card:one/open", cx),
+        "First snoozed, snoozed until now"
+    );
     assert_eq!(label("card:one/again", cx), "Snooze again");
     assert_eq!(label("card:one/close", cx), "Leave it in History");
     // It opens where it is: its card stays, marked as the open chat's, and so does the tab.
@@ -361,7 +364,11 @@ fn a_chat_is_deleted_without_a_question_where_its_reader_wants_none(cx: &mut Tes
     click("menu/Delete", cx);
     assert!(!has("delete-chat", cx));
     assert!(staged.chat("open").is_none());
-    assert_eq!(shown(cx).as_deref(), Some("other"), "the next of its folder shows");
+    assert_eq!(
+        shown(cx).as_deref(),
+        Some("other"),
+        "the next of its folder shows"
+    );
     // What a worktree holds would be lost: that is asked all the same.
     ask_menu("chat:mine", cx);
     click("menu/Delete", cx);
@@ -513,7 +520,11 @@ fn a_comparison_is_deleted_whole(cx: &mut TestAppContext) {
     click("delete-confirm", cx);
     assert_eq!(rows(cx), ["c"]);
     let next = Some("c".into());
-    assert_eq!(shown(cx), next, "the run that was read gave way to the next chat");
+    assert_eq!(
+        shown(cx),
+        next,
+        "the run that was read gave way to the next chat"
+    );
     assert!(staged.chat("b").is_none());
     assert_eq!(staged.settings()["comparisons"], json!([]));
     assert_eq!(staged.asked("remove_comparison_worktrees").len(), 1);
@@ -569,7 +580,11 @@ fn a_draft_is_discarded_by_its_button_or_from_its_menu(cx: &mut TestAppContext) 
     assert_eq!(rows(cx).len(), 3, "a draft is no chat");
     click("draft:b", cx);
     assert_eq!(shown(cx), None);
-    assert_eq!(of_kind("draft:", cx), ["a", "b"], "it stays as it is opened");
+    assert_eq!(
+        of_kind("draft:", cx),
+        ["a", "b"],
+        "it stays as it is opened"
+    );
     assert_eq!(read("draft:b", cx).unwrap()["selected"], true);
     // Its button discards it at once, and its menu asks first.
     point_at("draft:a", cx);

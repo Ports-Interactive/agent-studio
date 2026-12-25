@@ -18,8 +18,7 @@ use crate::{
         command::apart,
         lane::Lane,
         outcome::{self, Outcome},
-        outputs,
-        subagents,
+        outputs, subagents,
         visual::does,
     },
 };
@@ -32,7 +31,9 @@ const TALL: usize = 18;
 /// The language of what a call is given as text of its own.
 fn json(text: &SharedString) -> Code {
     let whole = serde_json::from_str::<serde_json::Value>(text);
-    let written = whole.ok().and_then(|value| serde_json::to_string_pretty(&value).ok());
+    let written = whole
+        .ok()
+        .and_then(|value| serde_json::to_string_pretty(&value).ok());
     let text = written.map_or(text.clone(), SharedString::from);
     let paints = highlight::language("json").map(|language| highlight::runs(language, &text));
     Code::new(text).painted(paints.unwrap_or_default())
@@ -147,21 +148,21 @@ fn boxed(
             .child(lines);
         return el("div.printed.held").put(inside).child(copy);
     }
-    let own = el("div.printed").role("label").says(format!("{called}: {text}"));
+    let own = el("div.printed")
+        .role("label")
+        .says(format!("{called}: {text}"));
     let own = sideways(id, own.put(lines), window, cx);
     el("div.printed-box").child(own).child(copy)
 }
 
 /// All there is of the step `told`.
-pub fn inside(
-    lane: &Rc<Lane>,
-    told: &Told,
-    window: &mut Window,
-    cx: &mut App,
-) -> Vec<El> {
+pub fn inside(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> Vec<El> {
     let tool = &told.tool;
     let id = |part: &str| lane.key(format_args!("in/{}/{part}", tool.id));
-    let Some(holds) = lane.message(cx).map(|message| Holds::of(lane, message, told, cx)) else {
+    let Some(holds) = lane
+        .message(cx)
+        .map(|message| Holds::of(lane, message, told, cx))
+    else {
         return Vec::new();
     };
     let back = returned(lane, tool, cx);
@@ -172,14 +173,20 @@ pub fn inside(
     }
     parts.extend(holds.notes.into_iter().map(note));
     if !holds.facts.is_empty() {
-        let rows = holds.facts.into_iter().enumerate().flat_map(|(at, (label, value))| {
-            let value = selectable(id(&format!("fact-{at}")), value);
-            [el("dt").child(label), el("dd").put(value)]
-        });
+        let rows = holds
+            .facts
+            .into_iter()
+            .enumerate()
+            .flat_map(|(at, (label, value))| {
+                let value = selectable(id(&format!("fact-{at}")), value);
+                [el("dt").child(label), el("dd").put(value)]
+            });
         parts.push(el("dl.in-facts").children(rows.collect::<Vec<_>>()));
     }
     // Whole, where the call's record shortened it.
-    let whole = shown.as_ref().and_then(|shown| shown.output.command.clone());
+    let whole = shown
+        .as_ref()
+        .and_then(|shown| shown.output.command.clone());
     if let Some(command) = whole.or(tool.command.clone()) {
         let code = Rc::new(shell(&command, tool.shell.as_deref()));
         let set = code::given(cx);
@@ -201,11 +208,20 @@ pub fn inside(
 fn silent(lane: &Lane, told: &Told, cx: &App) -> Option<&'static str> {
     let tool = &told.tool;
     if told.runs() {
-        return tool.command.is_some().then_some("What it prints comes once it ends.");
+        return tool
+            .command
+            .is_some()
+            .then_some("What it prints comes once it ends.");
     }
     if tool.output.is_some() {
-        let lost = lane.message(cx).is_some_and(|message| message.run_id.is_none());
-        return Some(if lost { "Its output is not kept." } else { "No output." });
+        let lost = lane
+            .message(cx)
+            .is_some_and(|message| message.run_id.is_none());
+        return Some(if lost {
+            "Its output is not kept."
+        } else {
+            "No output."
+        });
     }
     let aside = tool.background == Some(true) || matches!(told.outcome, Outcome::Left);
     (tool.command.is_some() && !aside).then_some("Its output was not recorded.")
@@ -253,7 +269,10 @@ fn output(
             true => {
                 let set = code::read(&shown.stdout, cx);
                 let high = set.leading * TALL as f32;
-                (code_lines(id("output/lines"), shown.stdout.clone(), set), high)
+                (
+                    code_lines(id("output/lines"), shown.stdout.clone(), set),
+                    high,
+                )
             }
             false => {
                 let well = told.sort == Sort::Run && told.outcome != Outcome::Error;
@@ -263,7 +282,11 @@ fn output(
                 (code_lines(id("output/lines"), Rc::new(printed), set), high)
             }
         };
-        let called = if file { "File content text" } else { "Output text" };
+        let called = if file {
+            "File content text"
+        } else {
+            "Output text"
+        };
         let copy = copies(text.clone());
         let own = match count > TALL && !unrolled {
             true => {
@@ -275,7 +298,9 @@ fn output(
                 el("div.printed.held").put(inside)
             }
             false => {
-                let own = el("div.printed").role("label").says(format!("{called}: {text}"));
+                let own = el("div.printed")
+                    .role("label")
+                    .says(format!("{called}: {text}"));
                 sideways(id("output"), own.put(lines), window, cx)
             }
         };
@@ -341,7 +366,10 @@ fn output(
 /// The text of what the open step `told` holds, as `inside` draws it.
 pub fn said(lane: &Rc<Lane>, told: &Told, cx: &mut App) -> Vec<Said> {
     let tool = &told.tool;
-    let Some(holds) = lane.message(cx).map(|message| Holds::of(lane, message, told, cx)) else {
+    let Some(holds) = lane
+        .message(cx)
+        .map(|message| Holds::of(lane, message, told, cx))
+    else {
         return Vec::new();
     };
     let back = returned(lane, tool, cx);
@@ -349,11 +377,17 @@ pub fn said(lane: &Rc<Lane>, told: &Told, cx: &mut App) -> Vec<Said> {
     let words = holds.detail.into_iter();
     let words = words.chain(holds.facts.into_iter().map(|(_, value)| value));
     let mut said: Vec<Said> = words.map(Said::plain).collect();
-    let whole = shown.as_ref().and_then(|shown| shown.output.command.clone());
+    let whole = shown
+        .as_ref()
+        .and_then(|shown| shown.output.command.clone());
     let command = whole.or(tool.command.clone());
     said.extend(command.map(|command| Code::new(apart(&command).1.to_owned()).said()));
     let whole = shown.as_ref().and_then(|shown| shown.output.input.clone());
-    said.extend(whole.or(tool.input.clone()).map(|input| json(&input).said()));
+    said.extend(
+        whole
+            .or(tool.input.clone())
+            .map(|input| json(&input).said()),
+    );
     if let Some(back) = back.filter(|back| back.shown.is_some()) {
         let streams = back.streams();
         match streams.as_slice() {

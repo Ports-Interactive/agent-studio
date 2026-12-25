@@ -1,8 +1,8 @@
 //! What works for a chat or a run now, under its row: sub-agents, chats their agents started, and the
 //! chats of runs. What has ended is on the Work tab of the chat.
 use super::{
-    Drawing, act, answers, began, button, chat::open as open_row, flows::open_run, named, of_account,
-    peeked, print_of, runs, used,
+    Drawing, act, answers, began, button, chat::open as open_row, flows::open_run, named,
+    of_account, peeked, print_of, runs, used,
 };
 use crate::{
     customize,
@@ -73,13 +73,7 @@ pub(in crate::sidebar) fn agent(
 }
 
 /// A chat under another: one its agent started, or one of a run it works for.
-fn chat_under(
-    id: &SharedString,
-    kind: &str,
-    held: &FocusHandle,
-    of: &Drawing,
-    cx: &mut App,
-) -> El {
+fn chat_under(id: &SharedString, kind: &str, held: &FocusHandle, of: &Drawing, cx: &mut App) -> El {
     let Some(row) = cx.model().workspace.read(cx).row(id).cloned() else {
         return sub(id, false);
     };
@@ -116,9 +110,15 @@ fn chat_under(
     let away = archivable.then(|| {
         let own = id.clone();
         let says = format!("Move {} to history", row.title);
-        act(format!("started:{id}/archive"), "archive", "Move to history", says, move |_, cx| {
-            actions::archive(&own, cx);
-        })
+        act(
+            format!("started:{id}/archive"),
+            "archive",
+            "Move to history",
+            says,
+            move |_, cx| {
+                actions::archive(&own, cx);
+            },
+        )
     });
     let whole = sub(id, current).child(face).children(away);
     let whole = match kind {

@@ -65,7 +65,8 @@ fn retried(of: &Of, message: &Message, busy: bool, cx: &App) -> bool {
 /// Whether the reply `of` can be tried again.
 pub fn retries(of: &Of, cx: &App) -> bool {
     let busy = of.chat.read(cx).running().is_some();
-    of.read(cx).is_some_and(|message| retried(of, message, busy, cx))
+    of.read(cx)
+        .is_some_and(|message| retried(of, message, busy, cx))
 }
 
 /// The line under the reply, once it ended.
@@ -169,7 +170,11 @@ fn fill(of: &Of, line: El, cx: &mut App) -> El {
         .children(changed)
         .children(remembered)
         .children(steps)
-        .children(offers.undone.then(|| el("span.stopped").child("Edits undone")))
+        .children(
+            offers
+                .undone
+                .then(|| el("span.stopped").child("Edits undone")),
+        )
         .children(again)
         .child(
             el("span.hovered")

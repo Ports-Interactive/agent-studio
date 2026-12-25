@@ -115,7 +115,10 @@ impl Begun {
     /// The answer that leaves to the agent what has none yet. One that asked without waiting goes on by
     /// itself, and hears nothing where nothing was chosen.
     pub fn left(&self, request: &Question) -> QuestionAnswer {
-        let answered = request.questions.iter().any(|question| self.answers(question));
+        let answered = request
+            .questions
+            .iter()
+            .any(|question| self.answers(question));
         if request.nonblocking == Some(true) && !answered {
             return QuestionAnswer {
                 request_id: request.id.clone(),
@@ -133,7 +136,10 @@ impl Begun {
     /// stand beside that of the question at `at`.
     pub fn with(&self, request: &Question, at: usize, words: &str) -> QuestionAnswer {
         let ready = self.answers_all(request);
-        let now = request.questions.get(at).map(|question| question.id.clone());
+        let now = request
+            .questions
+            .get(at)
+            .map(|question| question.id.clone());
         self.told(request, |question| {
             let mut values = self.values(question);
             if !self.answers(question) {
@@ -142,7 +148,8 @@ impl Begun {
             if !ready || now.as_ref() != Some(&question.id) {
                 return values;
             }
-            let own = |value: &SharedString| !question.options.iter().any(|own| own.label == *value);
+            let own =
+                |value: &SharedString| !question.options.iter().any(|own| own.label == *value);
             let beside = match question.multi_select {
                 false => Some(0),
                 true => values.iter().position(own),
@@ -228,7 +235,8 @@ mod tests {
 
     fn all(answer: &QuestionAnswer) -> Vec<Vec<String>> {
         let answers = answer.answers.iter();
-        let said = |values: &QuestionValues| values.values.iter().map(ToString::to_string).collect();
+        let said =
+            |values: &QuestionValues| values.values.iter().map(ToString::to_string).collect();
         answers.map(said).collect()
     }
 

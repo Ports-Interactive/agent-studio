@@ -54,7 +54,11 @@ fn shown(chat: &str, rows: &[Row], runs: &[Listed], cx: &mut TestAppContext) -> 
             let key = one.what.key();
             let on = if one.on { "+" } else { "" };
             // Its row says what a chat does that works.
-            let says = if one.says.is_empty() { "Working" } else { &one.says };
+            let says = if one.says.is_empty() {
+                "Working"
+            } else {
+                &one.says
+            };
             format!("{on}{} {says}", key.trim_start_matches("crew/"))
         };
         all.iter().map(line).collect()

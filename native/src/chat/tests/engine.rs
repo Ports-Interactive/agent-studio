@@ -52,9 +52,15 @@ fn the_menu_of_who_answers_checks_accounts_now_and_then(cx: &mut TestAppContext)
 fn a_limited_chat_goes_on_with_another_account(cx: &mut TestAppContext) {
     let mut shown = open(pictured(), Place::Chat(id(204).into()), cx);
     let reply = shown.app.chat(&id(204)).unwrap()["messages"][1]["id"].clone();
-    click(&format!("{}/limit/account", reply.as_str().unwrap()), shown.cx);
+    click(
+        &format!("{}/limit/account", reply.as_str().unwrap()),
+        shown.cx,
+    );
     assert!(shown.place("engine-menu").is_some() && shown.place("tab/Codex").is_none());
-    assert!(shown.place("menu/Least used").is_none(), "that is for a new chat");
+    assert!(
+        shown.place("menu/Least used").is_none(),
+        "that is for a new chat"
+    );
     click("menu/Work", shown.cx);
     keys("escape", shown.cx);
     assert_eq!(shown.next().0["connectionId"], id(123));

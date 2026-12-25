@@ -2685,7 +2685,9 @@ async fn a_build_that_waits_starts_once_its_user_asks() {
     let came = tokio::time::timeout(Duration::from_secs(5), waiting);
     let came = came.await.unwrap().unwrap().unwrap();
     assert!(came.starts_with("A build slot is free for you"), "{came}");
-    assert!(broker.gate("bench", "cargo build", None, "pc_wait").is_none());
+    assert!(broker
+        .gate("bench", "cargo build", None, "pc_wait")
+        .is_none());
     // The one before it waits on, and what is gone cannot be asked for.
     assert!(!slot("art").unwrap().granted);
     assert_eq!(broker.run_now(&last).unwrap_err(), "It no longer waits.");

@@ -512,13 +512,7 @@ impl Column {
     }
 
     /// The chat is on its way to its end.
-    fn glided(
-        &self,
-        glide: &Glide,
-        turn: Option<f64>,
-        at: At,
-        y: f64,
-    ) -> Result<Laid, Step> {
+    fn glided(&self, glide: &Glide, turn: Option<f64>, at: At, y: f64) -> Result<Laid, Step> {
         if self.follows == Follows::AtOnce {
             return self.at_its_end();
         }

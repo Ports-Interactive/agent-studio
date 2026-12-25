@@ -42,7 +42,8 @@ pub use opened::{arrived, generation, opened};
 use crate::{
     chat::Of,
     model::{
-        ActivityStatus, Agent, Block, HasModel, Message, Tool, background::RunKind, limits::limit_of,
+        ActivityStatus, Agent, Block, HasModel, Message, Tool, background::RunKind,
+        limits::limit_of,
     },
 };
 use gpui_kit::{App, SharedString};
@@ -97,8 +98,12 @@ pub fn agent_does(message: &Message, agent: &Agent) -> Option<SharedString> {
 
 /// The first line of a text that says something, without the marks of its Markdown.
 pub fn first_line(text: &str) -> Option<SharedString> {
-    let lines = text.lines().map(|line| line.trim().trim_start_matches(['#', '*', '-', '>', ' ']));
-    let line = lines.map(|line| line.replace(['`', '*'], "")).find(|line| !line.is_empty())?;
+    let lines = text
+        .lines()
+        .map(|line| line.trim().trim_start_matches(['#', '*', '-', '>', ' ']));
+    let line = lines
+        .map(|line| line.replace(['`', '*'], ""))
+        .find(|line| !line.is_empty())?;
     Some(line.into())
 }
 

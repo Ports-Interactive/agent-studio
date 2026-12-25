@@ -213,7 +213,11 @@ impl Shown {
             banners.push(line("told/failed", said.into(), true).child(again));
         }
         let trouble = workspace.trouble.clone();
-        banners.extend(trouble.clone().map(|trouble| line("told/trouble", trouble, true)));
+        banners.extend(
+            trouble
+                .clone()
+                .map(|trouble| line("told/trouble", trouble, true)),
+        );
         // What is still wrong is not told twice.
         let told = model.nav.read(cx).notice().cloned();
         if let Some(told) = told.filter(|told| Some(told) != trouble.as_ref()) {

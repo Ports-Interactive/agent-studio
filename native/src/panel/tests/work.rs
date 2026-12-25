@@ -131,8 +131,11 @@ fn one_thing_that_goes_on_is_ended_alone(cx: &mut TestAppContext) {
         "background": true, "detail": "Preview server", "startMs": 0, "elapsedMs": 4000 } });
     let agents = json!([{ "id": "gaps", "name": "Gaps in the wind", "status": "running",
         "task": "Find the harbours without wind.", "startMs": 1000 }]);
-    let running = reply("one", json!({ "status": "running", "durationMs": null,
-        "blocks": [serves, holder(agents, "running")] }));
+    let running = reply(
+        "one",
+        json!({ "status": "running", "durationMs": null,
+        "blocks": [serves, holder(agents, "running")] }),
+    );
     let mut desk = open(json!([running]), cx);
     let asked = |desk: &Desk| -> Vec<Value> {
         let all = desk.staged.asked("stop_background_work").into_iter();
@@ -399,7 +402,9 @@ fn the_cost_of_a_codex_chat_comes_of_its_credits(cx: &mut TestAppContext) {
     };
     let costs = |desk: &mut Desk| {
         let seen = desk.sees();
-        seen.into_iter().filter(|line| line.contains('$')).collect::<Vec<_>>()
+        seen.into_iter()
+            .filter(|line| line.contains('$'))
+            .collect::<Vec<_>>()
     };
     let nothing = || -> Rc<Main> { Rc::new(|_, _, _| Vec::new()) };
     let spent = of(json!({ "scope": "reply", "replyCredits": 50 }));
@@ -451,26 +456,27 @@ fn planned() -> Value {
             "createdAt": "2026-12-22T11:00:00.000Z",
             "blocks": [{ "type": "markdown", "text": text }] })
     };
-    let note = |id: &str, text: &str| {
-        json!({ "type": "activity", "text": text, "progress": { "id": id, "revision": 1 } })
-    };
+    let note = |id: &str, text: &str| json!({ "type": "activity", "text": text, "progress": { "id": id, "revision": 1 } });
     json!([
         asks("a", "**Draw** the wind\n\nUnder the tide."),
-        reply("one", json!({
-            "createdAt": "2026-12-22T12:00:00.000Z", "durationMs": 120_000,
-            "blocks": [note("n1", "First the wind."), note("n2", "Then the tests."),
-                { "type": "markdown", "text": "Done." }],
-            "plan": { "revision": 1, "explanation": "The wind comes first.", "steps": [
-                { "id": "1", "title": "Draw the wind", "status": "complete" },
-                { "id": "2", "title": "Mend the tests", "status": "running" },
-                { "id": "3", "title": "Show it", "status": "error" },
-            ] },
-            "timeSpent": { "version": 1, "revision": 1, "runId": "run-one",
-                "spent": { "thinking": 80_000, "commands": 40_000 },
-                "timeline": { "kinds": ["thinking", "commands"], "runs": [0, 80_000, 1, 40_000] },
-                "steps": [{ "at": 0, "title": "Draw the wind" }, { "at": 70_000, "title": "Mend the tests" }],
-                "notes": [{ "at": 0, "id": "n1" }, { "at": 50_000, "id": "n2" }] },
-        })),
+        reply(
+            "one",
+            json!({
+                "createdAt": "2026-12-22T12:00:00.000Z", "durationMs": 120_000,
+                "blocks": [note("n1", "First the wind."), note("n2", "Then the tests."),
+                    { "type": "markdown", "text": "Done." }],
+                "plan": { "revision": 1, "explanation": "The wind comes first.", "steps": [
+                    { "id": "1", "title": "Draw the wind", "status": "complete" },
+                    { "id": "2", "title": "Mend the tests", "status": "running" },
+                    { "id": "3", "title": "Show it", "status": "error" },
+                ] },
+                "timeSpent": { "version": 1, "revision": 1, "runId": "run-one",
+                    "spent": { "thinking": 80_000, "commands": 40_000 },
+                    "timeline": { "kinds": ["thinking", "commands"], "runs": [0, 80_000, 1, 40_000] },
+                    "steps": [{ "at": 0, "title": "Draw the wind" }, { "at": 70_000, "title": "Mend the tests" }],
+                    "notes": [{ "at": 0, "id": "n1" }, { "at": 50_000, "id": "n2" }] },
+            })
+        ),
         asks("b", "And the map?"),
         reply("two", json!({ "durationMs": 60_000 })),
         asks("c", "Thanks."),
@@ -543,6 +549,9 @@ fn the_steps_of_a_reply_are_told_by_its_plan_or_its_notes(cx: &mut TestAppContex
     desk.is_seen("First the wind.");
     desk.is_told("the notes of a reply");
     desk.click("tab/Plan");
-    let notes = desk.sees().iter().any(|text| text.contains("First the wind."));
+    let notes = desk
+        .sees()
+        .iter()
+        .any(|text| text.contains("First the wind."));
     assert!(!notes);
 }

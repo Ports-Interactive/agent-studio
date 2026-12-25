@@ -105,9 +105,14 @@ fn a_chat_knows_the_runs_its_agent_started(cx: &mut TestAppContext) {
             body["createdBy"] = json!({ "kind": "agent", "conversationId": CHAT });
         });
     }
-    let started = shown.cx.update(|_, cx| crate::workflows::started_by(CHAT, cx));
+    let started = shown
+        .cx
+        .update(|_, cx| crate::workflows::started_by(CHAT, cx));
     let mut ids: Vec<_> = started.iter().map(|run| run.id.clone()).collect();
-    assert!(started.is_sorted_by_key(|run| run.began), "the first one first");
+    assert!(
+        started.is_sorted_by_key(|run| run.began),
+        "the first one first"
+    );
     ids.sort();
     let mut own = runs.to_vec();
     own.sort();

@@ -286,10 +286,7 @@ impl El {
     }
 
     /// As `press`, where there may be nothing to do.
-    pub fn press_if(
-        self,
-        press: Option<impl Fn(&Press, &mut Window, &mut App) + 'static>,
-    ) -> Self {
+    pub fn press_if(self, press: Option<impl Fn(&Press, &mut Window, &mut App) + 'static>) -> Self {
         match press {
             Some(press) => self.press(press),
             None => self,
@@ -588,7 +585,10 @@ impl El {
         // It is called by the text in it, and a mark alone by what shows as the pointer rests on it.
         let says = self.says.clone().or_else(|| {
             let words = (called && listens).then(|| self.words(true));
-            let words = words.as_deref().map(str::trim).filter(|words| !words.is_empty());
+            let words = words
+                .as_deref()
+                .map(str::trim)
+                .filter(|words| !words.is_empty());
             words.map(|words| words.to_owned().into())
         });
         let says = says.or(self.title.clone());
@@ -1368,13 +1368,7 @@ impl Element for El {
         if computed.contains {
             // Of what is in it, as `@container` measures.
             let inside = paint::inside(&computed, bounds, window).size.width;
-            note_room(
-                &placed,
-                inside.as_f32(),
-                computed.letters.size,
-                window,
-                cx,
-            );
+            note_room(&placed, inside.as_f32(), computed.letters.size, window, cx);
         }
         note(self.note, bounds);
         if let Some(lies) = &self.lies {
@@ -1554,8 +1548,8 @@ fn sets_nothing(computed: &Computed) -> bool {
     let same = around.is_some_and(|around| {
         let around = around.computed();
         // The same ones may have been worked out more than once.
-        let as_around = Rc::ptr_eq(&around.letters, &computed.letters)
-            || around.letters == computed.letters;
+        let as_around =
+            Rc::ptr_eq(&around.letters, &computed.letters) || around.letters == computed.letters;
         as_around && !around.cuts_text()
     });
     same && !computed.cuts_text() && computed.underline.is_none() && !computed.strikes

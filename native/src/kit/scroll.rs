@@ -1,8 +1,8 @@
 //! What scrolls: an element whose sheet cuts what does not fit scrolls that by the wheel, the keys and
 //! a thumb that lies over it and takes no room.
 use super::El;
-use crate::ui::{self, Scrolls};
 pub use crate::ui::ScrollsBy;
+use crate::ui::{self, Scrolls};
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _, ScrollHandle,
     SharedString, Styled as _, Window, div,

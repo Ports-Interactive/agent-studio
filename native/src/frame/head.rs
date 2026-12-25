@@ -10,13 +10,7 @@ use gpui_kit::{App, InteractiveElement as _, SharedString, Window};
 /// The head of a page with what stands in it: its `title`, an element of its own where it is more than a
 /// name, and what comes after that. `ends` says whether the window's own buttons belong to it, rather
 /// than to the head of a panel beside the page.
-pub fn head_of(
-    title: Vec<El>,
-    acts: Vec<El>,
-    ends: bool,
-    window: &Window,
-    cx: &App,
-) -> El {
+pub fn head_of(title: Vec<El>, acts: Vec<El>, ends: bool, window: &Window, cx: &App) -> El {
     let top = !tabbed(window, cx);
     let own = el("header.head").key("head");
     let own = if top { own.drags_window() } else { own };

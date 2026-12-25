@@ -98,7 +98,11 @@ pub fn fold_above(of: &Of, first: &str, cx: &mut App) -> bool {
     let lane = Lane::reading(of, &work, part.key.clone(), true);
     let all = stretches(&lane, part, cx);
     let holds = |stretch: &Stretch| {
-        let mut own = stretch.items.iter().map(|item| &item.key).chain([&stretch.key]);
+        let mut own = stretch
+            .items
+            .iter()
+            .map(|item| &item.key)
+            .chain([&stretch.key]);
         own.any(|key| *lane.key(key) == *first)
     };
     // The view begins with something else, so that nobody knows what of it is above.
@@ -120,7 +124,9 @@ pub fn fold_above(of: &Of, first: &str, cx: &mut App) -> bool {
             let whole = over && cut == count;
             // One or two that fold would only change the line above them.
             if cut > had && (cut - had > 2 || whole) {
-                work.reads.cuts.insert(stretch.key, if whole { ALL } else { cut });
+                work.reads
+                    .cuts
+                    .insert(stretch.key, if whole { ALL } else { cut });
                 did = true;
             }
         }
@@ -153,7 +159,10 @@ pub fn paced(of: &Of, stretches: Vec<Stretch>, cx: &mut App) -> (Vec<Stretch>, b
         return (stretches, false);
     }
     if work.reads.waits.is_none() {
-        let (chat, left) = (of.chat_id.clone(), EVERY - now.saturating_duration_since(since));
+        let (chat, left) = (
+            of.chat_id.clone(),
+            EVERY - now.saturating_duration_since(since),
+        );
         work.reads.waits = Some(cx.spawn(async move |cx| {
             cx.background_executor().timer(left).await;
             cx.update(|cx| changed(&chat, cx));

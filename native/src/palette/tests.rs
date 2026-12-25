@@ -13,7 +13,8 @@ fn found(cx: &mut VisualTestContext) -> Vec<String> {
     let from = all.iter().position(|line| line.ends_with(" Found"));
     let from = from.unwrap_or_else(|| panic!("nothing is listed: {all:#?}"));
     let rows = all[from + 1..].iter();
-    rows.filter_map(|line| line.strip_prefix("Button ").map(str::to_owned)).collect()
+    rows.filter_map(|line| line.strip_prefix("Button ").map(str::to_owned))
+        .collect()
 }
 
 /// Writes `words` in the field, in place of what it holds.
@@ -52,7 +53,12 @@ fn a_chat_is_found_by_its_agent_its_account_and_where_it_is(cx: &mut TestAppCont
     // What is called so comes before what only has it around.
     let found = look_for("claude", cx);
     assert!(found[0].starts_with("Compact Claude chats at"), "{found:?}");
-    assert!(found.iter().any(|own| own.starts_with("The tide of the week")), "{found:?}");
+    assert!(
+        found
+            .iter()
+            .any(|own| own.starts_with("The tide of the week")),
+        "{found:?}"
+    );
 }
 
 #[gpui_kit::test]
@@ -65,7 +71,10 @@ fn a_draft_is_found_and_goes_on(cx: &mut TestAppContext) {
         ..Scratch::default()
     };
     cx.update(|_, cx| {
-        let drafts = vec![draft("a", "Water the plants", true), draft("b", "New chat", false)];
+        let drafts = vec![
+            draft("a", "Water the plants", true),
+            draft("b", "New chat", false),
+        ];
         let next = cx.model().next.clone();
         next.update(cx, |next, cx| next.restore(drafts, cx));
     });

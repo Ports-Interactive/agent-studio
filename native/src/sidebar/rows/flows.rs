@@ -37,11 +37,17 @@ pub(in crate::sidebar) fn draft(
         .press(move |_, _, cx| actions::open_draft(&opened, cx));
     let (list, own) = (of.list.clone(), id.clone());
     let says = format!("Discard draft: {name}");
-    let away = act(format!("draft:{id}/archive"), "x", "Discard draft", says, move |_, cx| {
-        list.update(cx, |list, cx| {
-            list.leave(&own, cx, |id, cx| composer::discard(id, cx));
-        });
-    });
+    let away = act(
+        format!("draft:{id}/archive"),
+        "x",
+        "Discard draft",
+        says,
+        move |_, cx| {
+            list.update(cx, |list, cx| {
+                list.leave(&own, cx, |id, cx| composer::discard(id, cx));
+            });
+        },
+    );
     let whole = el("div.row.draft").class_if(current, "on");
     answers(whole.child(face).child(away), Of::Draft(id.clone()), of)
 }
@@ -62,7 +68,9 @@ fn why(listed: &workflows::Listed, run: Option<&workflows::Listed>, cx: &App) ->
     let next = workflows::next_start(&listed.id, cx).map(|next| format!(", next {next}"));
     let next = next.unwrap_or_default();
     let runs = workflows::all_runs(cx);
-    let own = runs.iter().filter(|run| run.definition.as_ref() == Some(&listed.id));
+    let own = runs
+        .iter()
+        .filter(|run| run.definition.as_ref() == Some(&listed.id));
     let Some(last) = own.max_by_key(|run| run.began) else {
         return format!("Never ran{next}").into();
     };

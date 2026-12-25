@@ -47,9 +47,15 @@ fn laid_with(
     kept: &[&str],
 ) -> (Vec<Placed>, f32) {
     let kept = kept.iter().map(|id| (*id).to_owned().into()).collect();
-    lay(board, lists, rows, open, &kept, &Arranged::default(), &|_| {
-        None
-    })
+    lay(
+        board,
+        lists,
+        rows,
+        open,
+        &kept,
+        &Arranged::default(),
+        &|_| None,
+    )
 }
 
 /// The same as the window is arranged by `own`, whose chats do what `state` says.
@@ -436,14 +442,19 @@ fn the_folders_and_chats_of_history_stand_where_their_reader_placed_them() {
     ];
     let (mut board, lists) = past(days);
     let mut own = Arranged::default();
-    let ids = |items: &[Item]| -> Vec<String> {
-        items.iter().map(|item| item.id.to_string()).collect()
-    };
+    let ids =
+        |items: &[Item]| -> Vec<String> { items.iter().map(|item| item.id.to_string()).collect() };
     // Within its session, whose folders move among themselves.
     let (lines, _) = arranged(&board, &lists, &own, &|_| None);
-    let at = lines.iter().position(|own| own.line == Line::Folder(1, 1)).unwrap();
+    let at = lines
+        .iter()
+        .position(|own| own.line == Line::Folder(1, 1))
+        .unwrap();
     let (space, items, at) = items_of(&lines, at, &board, Scope::History).unwrap();
-    assert_eq!((space, at, ids(&items)), (Space::Folders, 1, vec!["one".into(), "three".into()]));
+    assert_eq!(
+        (space, at, ids(&items)),
+        (Space::Folders, 1, vec!["one".into(), "three".into()])
+    );
     // As folders alone they are one list, and so are the chats of each.
     own.side.past = Past::Folders;
     let ranks = |ids: &[(&str, &str)]| {
@@ -459,16 +470,29 @@ fn the_folders_and_chats_of_history_stand_where_their_reader_placed_them() {
     let (lines, _) = arranged(&board, &lists, &own, &|_| None);
     let of = |id: &str| {
         let line = format!("folder:{id}");
-        let found = lines.iter().position(|own| own.line.key(&board, Scope::History) == line);
+        let found = lines
+            .iter()
+            .position(|own| own.line.key(&board, Scope::History) == line);
         found.or_else(|| {
             let line = format!("chat:{id}");
-            lines.iter().position(|own| own.line.key(&board, Scope::History) == line)
+            lines
+                .iter()
+                .position(|own| own.line.key(&board, Scope::History) == line)
         })
     };
     let (space, items, _) = items_of(&lines, of("one").unwrap(), &board, Scope::History).unwrap();
-    assert_eq!((space, ids(&items)), (Space::Folders, vec!["two".into(), "three".into(), "one".into()]));
+    assert_eq!(
+        (space, ids(&items)),
+        (
+            Space::Folders,
+            vec!["two".into(), "three".into(), "one".into()]
+        )
+    );
     let (space, items, at) = items_of(&lines, of("a").unwrap(), &board, Scope::History).unwrap();
-    assert_eq!((space, at, ids(&items)), (Space::Chats, 1, vec!["c".into(), "a".into()]));
+    assert_eq!(
+        (space, at, ids(&items)),
+        (Space::Chats, 1, vec!["c".into(), "a".into()])
+    );
 }
 
 #[test]

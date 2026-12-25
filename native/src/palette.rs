@@ -1,7 +1,7 @@
 //! The field that finds everything: chats, places, settings and what can be done, by the words of it.
 //! The arrows go through what is found and Enter opens it, in a tab of its own with Ctrl.
 use crate::{
-    composer, comparisons,
+    comparisons, composer,
     frame::{self, keys},
     history,
     kit::{self, Child, El, el, icon, print, scrolled_by, typed},
@@ -115,19 +115,51 @@ impl Found {
         if words.iter().all(|word| own.contains(word)) {
             return Some(Near::Named);
         }
-        let all = words.iter().all(|word| own.contains(word) || self.around.contains(word));
+        let all = words
+            .iter()
+            .all(|word| own.contains(word) || self.around.contains(word));
         all.then_some(Near::Around)
     }
 }
 
 /// The pages of Settings, by the name of each with the words it is found by.
 pub const SETTINGS: [(&str, &str, &str, &str); 7] = [
-    ("accounts", "Accounts and computers", "plug", "connections sign in login wsl servers"),
-    ("agents", "Agents", "bot", "new chats instructions auto-compaction idle compaction least used"),
-    ("look", "Look and behavior", "paintbrush", "appearance theme colors fonts customize shortcuts"),
-    ("alerts", "Alerts", "bell", "notifications chime sound phone"),
-    ("computer", "This computer", "laptop", "background tray worktrees reservations updates start"),
-    ("data", "Sync and data", "refresh-cw", "import export relay workspaces administration pairing"),
+    (
+        "accounts",
+        "Accounts and computers",
+        "plug",
+        "connections sign in login wsl servers",
+    ),
+    (
+        "agents",
+        "Agents",
+        "bot",
+        "new chats instructions auto-compaction idle compaction least used",
+    ),
+    (
+        "look",
+        "Look and behavior",
+        "paintbrush",
+        "appearance theme colors fonts customize shortcuts",
+    ),
+    (
+        "alerts",
+        "Alerts",
+        "bell",
+        "notifications chime sound phone",
+    ),
+    (
+        "computer",
+        "This computer",
+        "laptop",
+        "background tray worktrees reservations updates start",
+    ),
+    (
+        "data",
+        "Sync and data",
+        "refresh-cw",
+        "import export relay workspaces administration pairing",
+    ),
     ("about", "About", "info", "version changelog license"),
 ];
 
@@ -209,7 +241,9 @@ fn around(row: &crate::model::Row, cx: &App) -> String {
     let location = row.location.as_ref();
     let computer = location.map(|own| fleet.computer_of(own));
     let views = fleet.computer_views();
-    let computer = views.iter().find(|view| Some(&view.id) == computer.as_ref());
+    let computer = views
+        .iter()
+        .find(|view| Some(&view.id) == computer.as_ref());
     let worktree = row.worktree.as_ref();
     let all = [
         Some(row.settings.provider.name()),
@@ -231,7 +265,9 @@ fn everything(cx: &mut App) -> Vec<Found> {
         })
     };
     let usage = |name: &'static str, icon, page: &'static str| {
-        Found::new("Go to", name, icon, move |_, _, cx| frame::go_usage(page, cx))
+        Found::new("Go to", name, icon, move |_, _, cx| {
+            frame::go_usage(page, cx)
+        })
     };
     all.push(place("Now", "inbox", Place::Now).keys(keys::Does::Now, cx));
     all.push(
@@ -262,23 +298,33 @@ fn everything(cx: &mut App) -> Vec<Found> {
     for (page, name, icon, words) in SETTINGS {
         all.push(Found {
             words,
-            ..Found::new("Settings", name, icon, move |_, _, cx| frame::go_setting(page, cx))
+            ..Found::new("Settings", name, icon, move |_, _, cx| {
+                frame::go_setting(page, cx)
+            })
         });
     }
     for (name, page) in SINGLE {
         let Some((_, on, icon, _)) = SETTINGS.iter().find(|own| own.0 == page) else {
             continue;
         };
-        let own = Found::new("Settings", name, icon, move |_, _, cx| frame::go_setting(page, cx));
+        let own = Found::new("Settings", name, icon, move |_, _, cx| {
+            frame::go_setting(page, cx)
+        });
         all.push(own.note(*on).deep());
     }
     let does = |name: &'static str, icon, act: fn(&mut Window, &mut App)| {
         Found::new("Do", name, icon, move |_, window, cx| act(window, cx))
     };
-    all.push(does("Customize the window", "paintbrush", |_, cx| frame::customize("", cx)));
-    all.push(does("Customize what it does", "mouse-pointer-2", |_, cx| {
-        frame::customize("do", cx);
+    all.push(does("Customize the window", "paintbrush", |_, cx| {
+        frame::customize("", cx)
     }));
+    all.push(does(
+        "Customize what it does",
+        "mouse-pointer-2",
+        |_, cx| {
+            frame::customize("do", cx);
+        },
+    ));
     all.push(does("Plan first", "list-checks", |_, cx| {
         composer::toggle_plan(cx);
     }));
@@ -289,11 +335,19 @@ fn everything(cx: &mut App) -> Vec<Found> {
         };
         all.push(on("Compact this chat", "fold-vertical", composer::compact));
         all.push(on("Snooze this chat", "alarm-clock", sidebar::snooze));
-        all.push(on("Fork this chat", "git-fork", |chat, cx| history::fork(chat, None, cx)));
-        all.push(on("Rewind this chat", "undo-2", |chat, cx| history::rewind(chat, None, cx)));
+        all.push(on("Fork this chat", "git-fork", |chat, cx| {
+            history::fork(chat, None, cx)
+        }));
+        all.push(on("Rewind this chat", "undo-2", |chat, cx| {
+            history::rewind(chat, None, cx)
+        }));
     }
-    all.push(does("Compare models", "columns-3", |_, cx| comparisons::toggle(cx)));
-    all.push(does("Import chats", "download", |_, cx| history::import(cx)));
+    all.push(does("Compare models", "columns-3", |_, cx| {
+        comparisons::toggle(cx)
+    }));
+    all.push(does("Import chats", "download", |_, cx| {
+        history::import(cx)
+    }));
     // Nobody sits at a server to turn it on again.
     let server = cx.model().workspace.read(cx).installation();
     if server.and_then(|here| here.server) != Some(true) {
@@ -316,13 +370,17 @@ fn everything(cx: &mut App) -> Vec<Found> {
     for own in &LOOKS {
         let wears = own.own;
         let name = format!("Look: {}", own.name);
-        let own = Found::new("Looks", name, "paintbrush", move |_, _, cx| look::wear(&wears(), cx));
+        let own = Found::new("Looks", name, "paintbrush", move |_, _, cx| {
+            look::wear(&wears(), cx)
+        });
         all.push(own.deep());
     }
     for own in look::mine(cx).iter() {
         let wears = own.look.clone();
         let name = format!("Look: {}", own.name);
-        let own = Found::new("Looks", name, "paintbrush", move |_, _, cx| look::wear(&wears, cx));
+        let own = Found::new("Looks", name, "paintbrush", move |_, _, cx| {
+            look::wear(&wears, cx)
+        });
         all.push(own.deep());
     }
     all
@@ -340,9 +398,8 @@ struct Palette {
 
 impl Palette {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("A chat, a setting, a command")
-        });
+        let field =
+            cx.new(|cx| InputState::new(window, cx).placeholder("A chat, a setting, a command"));
         let hears = cx.subscribe(&field, |own: &mut Self, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 own.look(cx);
@@ -373,7 +430,10 @@ impl Palette {
         let near: Vec<_> = all.filter_map(|(at, own)| Some((at, fits(own)?))).collect();
         // What has the words in its name comes before the chats that have them around it.
         let of = |near: &[(usize, Near)], how| -> Vec<usize> {
-            near.iter().filter(|own| own.1 == how).map(|own| own.0).collect()
+            near.iter()
+                .filter(|own| own.1 == how)
+                .map(|own| own.0)
+                .collect()
         };
         self.found = [of(&near, Near::Named), of(&near, Near::Around)].concat();
         (self.at, self.drawn) = (0, AT_ONCE);
@@ -383,7 +443,11 @@ impl Palette {
 
     fn step(&mut self, on: bool, cx: &mut Context<Self>) {
         let count = self.found.len().max(1);
-        self.at = if on { (self.at + 1) % count } else { (self.at + count - 1) % count };
+        self.at = if on {
+            (self.at + 1) % count
+        } else {
+            (self.at + count - 1) % count
+        };
         self.drawn = self.drawn.max(self.at + 2);
         cx.notify();
     }
@@ -485,8 +549,7 @@ impl Palette {
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focus = self.field.focus_handle(cx);
-        let standing =
-            crate::ui::stands_with(&"palette-stands".into(), Some(&focus), window, cx);
+        let standing = crate::ui::stands_with(&"palette-stands".into(), Some(&focus), window, cx);
         let lies: Rc<Cell<gpui_kit::Bounds<Pixels>>> = Rc::default();
         let (own, beside) = (lies.clone(), lies);
         let outside = canvas(
@@ -501,9 +564,11 @@ impl Render for Palette {
             },
         )
         .absolute();
-        let label = el("label")
-            .child(icon("search", 16.))
-            .child(el("input").key("command").child(typed(&self.field, "Search or run")));
+        let label = el("label").child(icon("search", 16.)).child(
+            el("input")
+                .key("command")
+                .child(typed(&self.field, "Search or run")),
+        );
         let list = self.list(window, cx);
         let panel = el("div.palette")
             .key("palette")

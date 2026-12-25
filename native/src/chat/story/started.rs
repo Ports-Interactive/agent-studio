@@ -6,7 +6,10 @@ use crate::{
     chat::{Of, notes::open_chat, recall},
     format,
     kit::{El, el, icon, print, time},
-    model::{HasModel, Message, Row, started::{Standing, standing}},
+    model::{
+        HasModel, Message, Row,
+        started::{Standing, standing},
+    },
     sidebar,
     ui::made_of,
     workflows::{self, Listed},
@@ -69,22 +72,33 @@ pub fn cards(of: &Of, over: bool, cx: &mut App) -> Vec<Leaf> {
     let more = folds.then(|| {
         let (chat, name, count) = (of.chat_id.clone(), key.clone(), done.len());
         let version = made_of((open, count));
-        leaf(key, version, || el("div.more-cards"), move |line, _, _| {
-            let says = match open {
-                true => "Show less".into(),
-                false => format!("Show {count} more"),
-            };
-            let (chat, name) = (chat.clone(), name.clone());
-            let button = el("button.quiet").key(name.clone()).expanded(open).child(says);
-            line.child(button.press(move |_, _, cx| recall::set_open(&chat, &name, !open, cx)))
-        })
+        leaf(
+            key,
+            version,
+            || el("div.more-cards"),
+            move |line, _, _| {
+                let says = match open {
+                    true => "Show less".into(),
+                    false => format!("Show {count} more"),
+                };
+                let (chat, name) = (chat.clone(), name.clone());
+                let button = el("button.quiet")
+                    .key(name.clone())
+                    .expanded(open)
+                    .child(says);
+                line.child(button.press(move |_, _, cx| recall::set_open(&chat, &name, !open, cx)))
+            },
+        )
     });
     let own = all.into_iter().map(|id| {
         let key = of.key(format_args!("started/{id}"));
         let name = key.clone();
-        leaf(key, made_of(&id), || el("button.card"), move |card, window, cx| {
-            draw(&id, card.key(name.clone()), window, cx)
-        })
+        leaf(
+            key,
+            made_of(&id),
+            || el("button.card"),
+            move |card, window, cx| draw(&id, card.key(name.clone()), window, cx),
+        )
     });
     own.collect::<Vec<_>>().into_iter().chain(more).collect()
 }
@@ -101,7 +115,8 @@ fn runs_of(of: &Of, cx: &App) -> Vec<Listed> {
     let (began, next) = (at(&messages[own]), messages[own + 1..].iter().find_map(at));
     let mut runs = workflows::started_by(&of.chat_id, cx);
     runs.retain(|run| {
-        let within = |at| began.is_some_and(|began| at >= began) && next.is_none_or(|next| at < next);
+        let within =
+            |at| began.is_some_and(|began| at >= began) && next.is_none_or(|next| at < next);
         run.began.is_some_and(within)
     });
     runs
@@ -112,15 +127,17 @@ pub fn runs(of: &Of, cx: &App) -> Vec<Leaf> {
     let own = runs_of(of, cx).into_iter().map(|run| {
         let key = of.key(format_args!("started/{}", run.id));
         let (name, id) = (key.clone(), run.id.clone());
-        leaf(key, made_of(&run.id), || el("button.card"), move |card, _, cx| {
-            draw_run(&id, card.key(name.clone()), cx)
-        })
+        leaf(
+            key,
+            made_of(&run.id),
+            || el("button.card"),
+            move |card, _, cx| draw_run(&id, card.key(name.clone()), cx),
+        )
     });
     own.collect()
 }
 
 fn draw_run(id: &SharedString, card: El, cx: &mut App) -> El {
-
     let Some(run) = workflows::run(id, cx) else {
         return card;
     };

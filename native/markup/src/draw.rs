@@ -435,7 +435,9 @@ fn looks(marks: &[Mark], one: bool) -> u64 {
         }
         let ways = (
             mark.fill.as_ref().map(|(_, even_odd)| *even_odd),
-            mark.stroke.as_ref().map(|(_, stroke)| format!("{stroke:?}")),
+            mark.stroke
+                .as_ref()
+                .map(|(_, stroke)| format!("{stroke:?}")),
         );
         ways.hash(&mut hash);
     }
@@ -580,7 +582,9 @@ fn made_of_color(looks: u64, one: Option<Hsla>) -> u64 {
     let mut hash = FxHasher::default();
     looks.hash(&mut hash);
     if let Some(color) = one {
-        [color.h, color.s, color.l].map(f32::to_bits).hash(&mut hash);
+        [color.h, color.s, color.l]
+            .map(f32::to_bits)
+            .hash(&mut hash);
     }
     hash.finish()
 }
@@ -620,7 +624,9 @@ impl Shown {
         // as it moves: it stays the same picture then.
         let bounds = Bounds::new(
             bounds.origin,
-            bounds.size.map(|side| px((side.as_f32() * 64.).round() / 64.)),
+            bounds
+                .size
+                .map(|side| px((side.as_f32() * 64.).round() / 64.)),
         );
         let laid = bounds.size.map(|side| side.as_f32());
         // What reaches past its box, in whole pixels of the display.
@@ -1030,7 +1036,10 @@ mod tests {
             || {
                 let ring = |color: &str| el("p").style(format!("color: {color}")).child(svg(RING));
                 let faint = el("p").style("stroke-width: 3").child(svg(RING));
-                el("div").child(ring("#ff0000")).child(el("div").child(ring("#00ff00"))).child(faint)
+                el("div")
+                    .child(ring("#ff0000"))
+                    .child(el("div").child(ring("#00ff00")))
+                    .child(faint)
             },
             cx,
         );
@@ -1039,7 +1048,9 @@ mod tests {
             let page = cx.global::<crate::Page>();
             let drawn = page.drawn.by.borrow();
             let shown = drawn.values();
-            names.borrow_mut().extend(shown.map(|shown| shown.name.clone()));
+            names
+                .borrow_mut()
+                .extend(shown.map(|shown| shown.name.clone()));
         });
         let mut names = names.take();
         assert_eq!(names.len(), 3);

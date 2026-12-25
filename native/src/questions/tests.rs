@@ -70,7 +70,8 @@ fn open(more: Value, cx: &mut TestAppContext) -> Window_<'_> {
         let drawn = pieces.iter().map(|piece| (piece.draw)(window, cx));
         let drawn: Vec<_> = drawn.collect();
         let page = crate::kit::page(cx);
-        page.put(div().w(px(600.)).children(drawn)).into_any_element()
+        page.put(div().w(px(600.)).children(drawn))
+            .into_any_element()
     });
     Window_ { staged, shows, cx }
 }
@@ -146,10 +147,7 @@ impl Window_<'_> {
     }
 
     /// What the message box is told of what waits.
-    fn waiting<R>(
-        &mut self,
-        ask: impl FnOnce(&Waiting, &mut Window, &mut App) -> R,
-    ) -> Option<R> {
+    fn waiting<R>(&mut self, ask: impl FnOnce(&Waiting, &mut Window, &mut App) -> R) -> Option<R> {
         let chat = self.chat();
         let told = self.cx.update(|window, cx| {
             let waiting = waiting(&chat, &"chat".into(), cx)?;
@@ -205,14 +203,22 @@ fn questions_are_answered_together_and_nothing_goes_before_send(cx: &mut TestApp
     settle(window.cx);
     window.is_read("2 of 3 answered");
     window.click("send");
-    assert!(window.answers().is_empty(), "nothing goes without every answer");
+    assert!(
+        window.answers().is_empty(),
+        "nothing goes without every answer"
+    );
     window.click("2/text");
-    window.cx.simulate_input("Keep literal <script> and $(text)");
+    window
+        .cx
+        .simulate_input("Keep literal <script> and $(text)");
     // Enter sends there, once all have an answer, and with Shift it begins another line.
     keys("shift-enter", window.cx);
     window.cx.simulate_input("Second line");
     settle(window.cx);
-    assert!(!window.reads("3 of 3 answered"), "that is told by Send alone");
+    assert!(
+        !window.reads("3 of 3 answered"),
+        "that is told by Send alone"
+    );
     // An answer can be another until then.
     window.click("text");
     window.cx.simulate_input("Custom format");
@@ -267,7 +273,11 @@ fn the_keyboard_answers_a_question(cx: &mut TestAppContext) {
     window.cx.simulate_input("None");
     keys("enter", window.cx);
     let answer = window.answers().remove(0);
-    let expected = [json!(["Detailed"]), json!(["Intro", "Examples", "1 more"]), json!(["None"])];
+    let expected = [
+        json!(["Detailed"]),
+        json!(["Intro", "Examples", "1 more"]),
+        json!(["None"]),
+    ];
     assert_eq!(values(&answer), expected);
 }
 
@@ -276,8 +286,8 @@ fn the_message_box_answers_what_waits(cx: &mut TestAppContext) {
     let mut window = open(json!({}), cx);
     assert!(window.waiting(|_, _, _| ()).is_none());
     window.asks(three_questions());
-    let digit = |digit: usize| move |waiting: &Waiting, window: &mut Window, cx: &mut App| {
-        waiting.digit(digit, window, cx)
+    let digit = |digit: usize| {
+        move |waiting: &Waiting, window: &mut Window, cx: &mut App| waiting.digit(digit, window, cx)
     };
     // The numbers choose in the first question without an answer, and go on to the next by themselves.
     assert_eq!(window.waiting(digit(3)), Some(false));
@@ -285,7 +295,10 @@ fn the_message_box_answers_what_waits(cx: &mut TestAppContext) {
     assert_eq!(window.waiting(digit(1)), Some(true));
     window.is_read("2 of 3 answered");
     // Nothing goes before all have one: Enter goes on to what is open, which has no options.
-    assert_eq!(window.waiting(|waiting, _, cx| waiting.enter(cx)), Some(true));
+    assert_eq!(
+        window.waiting(|waiting, _, cx| waiting.enter(cx)),
+        Some(true)
+    );
     assert_eq!(window.waiting(digit(1)), Some(false));
     assert!(window.answers().is_empty());
     // Words written there answer what is open, and leave the rest as it is.
@@ -299,7 +312,9 @@ fn the_message_box_answers_what_waits(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_answer_can_go_as_it_is_pressed(cx: &mut TestAppContext) {
     let mut window = open(json!({}), cx);
-    window.cx.update(|_, cx| crate::look::set("do.answers", "once", cx));
+    window
+        .cx
+        .update(|_, cx| crate::look::set("do.answers", "once", cx));
     let two: Vec<Value> = three_questions().as_array().unwrap()[..2].to_vec();
     window.asks(two.into());
     window.click("option-1");
@@ -584,9 +599,8 @@ fn an_mcp_page_opens_only_as_asked_and_is_answered_apart(cx: &mut TestAppContext
         })));
     });
     window.is_asked("url");
-    let goes_on = |window: &mut Window_| {
-        place(&format!("elicitation/{FORM}/continue"), window.cx).is_some()
-    };
+    let goes_on =
+        |window: &mut Window_| place(&format!("elicitation/{FORM}/continue"), window.cx).is_some();
     assert!(!goes_on(&mut window), "not before its page was opened");
     assert!(opened.borrow().is_empty());
     // One that did not open was not seen.
@@ -649,7 +663,10 @@ fn plan_mode_changes_only_as_the_user_decides(cx: &mut TestAppContext) {
         .iter()
         .map(|sent| sent["answer"]["answers"][0]["values"].clone())
         .collect();
-    assert_eq!(decided, [json!(["Approve"]), json!(["Approve"]), json!(["Approve"])]);
+    assert_eq!(
+        decided,
+        [json!(["Approve"]), json!(["Approve"]), json!(["Approve"])]
+    );
     // One nobody decided closes with its reply.
     window.asks_about_a_plan("late", "exit");
     window.ends("cancelled");
@@ -661,13 +678,25 @@ fn plan_mode_changes_only_as_the_user_decides(cx: &mut TestAppContext) {
 fn a_plan_goes_back_with_what_is_written_in_the_message_box(cx: &mut TestAppContext) {
     let mut window = open(json!({}), cx);
     window.asks_about_a_plan("exit", "exit");
-    assert_eq!(window.waiting(|waiting, _, _| waiting.is_plan()), Some(true));
+    assert_eq!(
+        window.waiting(|waiting, _, _| waiting.is_plan()),
+        Some(true)
+    );
     // An empty box sends nothing by itself.
-    assert_eq!(window.waiting(|waiting, _, cx| waiting.enter(cx)), Some(false));
+    assert_eq!(
+        window.waiting(|waiting, _, cx| waiting.enter(cx)),
+        Some(false)
+    );
     click("plan/exit/change", window.cx);
-    assert_eq!(window.waiting(|waiting, _, cx| waiting.is_changing(cx)), Some(true));
+    assert_eq!(
+        window.waiting(|waiting, _, cx| waiting.is_changing(cx)),
+        Some(true)
+    );
     window.waiting(|waiting, _, cx| waiting.stop_changing(cx));
-    assert_eq!(window.waiting(|waiting, _, cx| waiting.is_changing(cx)), Some(false));
+    assert_eq!(
+        window.waiting(|waiting, _, cx| waiting.is_changing(cx)),
+        Some(false)
+    );
     assert!(window.answers().is_empty());
     window.waiting(|waiting, _, cx| waiting.says(" Greet twice. ", cx));
     window.is_read("Plan sent back: add a greeting");

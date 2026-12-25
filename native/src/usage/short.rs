@@ -12,7 +12,11 @@ use gpui_kit::{App, SharedString};
 /// The limit of its account that would stop the chat first, with how much of it is used.
 pub fn tightest(row: &Row, cx: &App) -> Option<SharedString> {
     let usage = match &row.settings.connection_id {
-        Some(own) => readings::reading(row.settings.provider, own, cx).reading.snapshot,
+        Some(own) => {
+            readings::reading(row.settings.provider, own, cx)
+                .reading
+                .snapshot
+        }
         None => {
             let accounts = cx.model().accounts.read(cx);
             accounts.usage(&UsageKey::of(&row.settings)).value

@@ -729,7 +729,8 @@ impl Next {
             return;
         }
         let open = self.scratch().filter(|scratch| !scratch.filled).cloned();
-        let Some((open, location)) = open.and_then(|open| Some((open.clone(), open.location?))) else {
+        let Some((open, location)) = open.and_then(|open| Some((open.clone(), open.location?)))
+        else {
             return;
         };
         let connection = self.preferred(open.settings.provider, &location, None, cx);

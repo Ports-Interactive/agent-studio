@@ -28,7 +28,11 @@ impl Live {
         let Some(question) = self.request.questions.get(at) else {
             return;
         };
-        let Some(label) = question.options.get(option).map(|option| option.label.clone()) else {
+        let Some(label) = question
+            .options
+            .get(option)
+            .map(|option| option.label.clone())
+        else {
             return;
         };
         let once = cx.own().acts.answers == Answers::Once && !question.multi_select;
@@ -100,7 +104,10 @@ pub fn over(request: &Question, sent: Option<&QuestionAnswer>) -> El {
                 _ => "No answer".into(),
             };
         };
-        let answer = response.answers.iter().find(|answer| answer.id == question.id);
+        let answer = response
+            .answers
+            .iter()
+            .find(|answer| answer.id == question.id);
         match answer.filter(|_| !response.skipped) {
             Some(answer) => {
                 let values: Vec<&str> = answer.values.iter().map(|value| &**value).collect();
@@ -127,21 +134,35 @@ fn open(request: &Question, live: Option<&Live>, window: &mut Window, cx: &mut A
     let error = form.map(|form| form.error.clone()).unwrap_or_default();
     let begun = form.map(|form| form.begun.clone()).unwrap_or_default();
     let ready = live.is_some() && begun.answers_all(request);
-    let answered = request.questions.iter().filter(|own| begun.answers(own)).count();
+    let answered = request
+        .questions
+        .iter()
+        .filter(|own| begun.answers(own))
+        .count();
     let id = super::name("question", &request.id);
     let part = |name: &str| format!("{id}/{name}");
 
     let mut asked: Vec<El> = Vec::with_capacity(count);
     for (place, question) in request.questions.iter().enumerate() {
         let now = place == at;
-        asked.push(ask(&id, place, question, &begun, [now, busy], live, window, cx));
+        asked.push(ask(
+            &id,
+            place,
+            question,
+            &begun,
+            [now, busy],
+            live,
+            window,
+            cx,
+        ));
     }
     let send = go(if busy { "Sending…" } else { "Send" })
         .key(part("send"))
         .disabled(!ready || busy)
-        .press_if(live.cloned().map(|live| {
-            move |_: &Press, _: &mut Window, cx: &mut App| live.send(cx)
-        }));
+        .press_if(
+            live.cloned()
+                .map(|live| move |_: &Press, _: &mut Window, cx: &mut App| live.send(cx)),
+        );
     let told = match live {
         None => Some("Writing…".to_owned()),
         Some(_) if count > 1 && !ready => Some(format!("{answered} of {count} answered")),
@@ -155,9 +176,10 @@ fn open(request: &Question, live: Option<&Live>, window: &mut Window, cx: &mut A
         .key(part("leave"))
         .disabled(busy || live.is_none())
         .child(leaves)
-        .press_if(live.cloned().map(|live| {
-            move |_: &Press, _: &mut Window, cx: &mut App| live.leave(cx)
-        }));
+        .press_if(
+            live.cloned()
+                .map(|live| move |_: &Press, _: &mut Window, cx: &mut App| live.leave(cx)),
+        );
     el("div.ask")
         .key(id.clone())
         .attr("data-ask", "")
@@ -166,7 +188,11 @@ fn open(request: &Question, live: Option<&Live>, window: &mut Window, cx: &mut A
         .says("Agent questions")
         .children(asked)
         .children((!error.is_empty()).then(|| {
-            el("p.aside.is-bad").key(part("error")).role("alert").says(error.clone()).child(error)
+            el("p.aside.is-bad")
+                .key(part("error"))
+                .role("alert")
+                .says(error.clone())
+                .child(error)
         }))
         .child(
             el("div.acts")
@@ -179,7 +205,10 @@ fn open(request: &Question, live: Option<&Live>, window: &mut Window, cx: &mut A
 
 /// One question with its options and the room for the user's own words. `now` is the one the numbers
 /// choose in.
-#[allow(clippy::too_many_arguments, reason = "each says one thing of the question")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each says one thing of the question"
+)]
 fn ask(
     id: &str,
     at: usize,
@@ -198,8 +227,8 @@ fn ask(
     };
     let options = question.options.iter().enumerate().map(|(number, option)| {
         let on = begun.is_chosen(question, &option.label);
-        let described = (!option.description.is_empty())
-            .then(|| el("small").child(option.description.clone()));
+        let described =
+            (!option.description.is_empty()).then(|| el("small").child(option.description.clone()));
         let presses = live.filter(|_| !busy).cloned();
         let says = match option.description.is_empty() {
             true => option.label.to_string(),
@@ -233,9 +262,22 @@ fn ask(
     el("div.asked")
         .key(part("asked".into()))
         .attr_if(now, "data-now")
-        .child(el("p").role("heading").style("white-space:pre-line").child(question.question.clone()))
+        .child(
+            el("p")
+                .role("heading")
+                .style("white-space:pre-line")
+                .child(question.question.clone()),
+        )
         .children(listed)
-        .child(own(part("text".into()), at, question, busy, live, window, cx))
+        .child(own(
+            part("text".into()),
+            at,
+            question,
+            busy,
+            live,
+            window,
+            cx,
+        ))
 }
 
 /// Where the user's own words for `question` are written: Enter sends them, with Shift it begins another
@@ -254,9 +296,13 @@ fn own(
         false => "Or in your own words",
     };
     let Some(live) = live else {
-        return el("div.field.own").key(key).child(el("span.faint").child(hint));
+        return el("div.field.own")
+            .key(key)
+            .child(el("span.faint").child(hint));
     };
-    let field = live.form.update(cx, |form, cx| form.field(at, question, window, cx));
+    let field = live
+        .form
+        .update(cx, |form, cx| form.field(at, question, window, cx));
     if field.read(cx).presentation().is_disabled() != busy {
         field.update(cx, |field, cx| field.set_disabled(busy, cx));
     }
@@ -275,5 +321,10 @@ fn own(
             cx.stop_propagation();
             sends.send(cx);
         })
-        .child(Child::from(typed_area(&field, label).grows(px(MOST)).spelled().hint(hint)))
+        .child(Child::from(
+            typed_area(&field, label)
+                .grows(px(MOST))
+                .spelled()
+                .hint(hint),
+        ))
 }

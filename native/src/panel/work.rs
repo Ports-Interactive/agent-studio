@@ -10,8 +10,7 @@ use crate::{
         arranged::{Tab, Tile},
     },
     model::{HasModel, Message, Status, StepStatus, background::RunKind},
-    panels,
-    sidebar,
+    panels, sidebar,
     usage::panel::{Shown, context_tile, limits_tile},
     work::{self, plan},
 };
@@ -94,7 +93,11 @@ fn now_line(of: &Of, cx: &mut App) -> Option<El> {
     let running = of.chat.read(cx).running()?;
     let (began, now) = (format::parse(&running.created_at), work::does(running));
     let light = sidebar::light_of(&of.id, cx);
-    let does = if light.waits() { light.brief.clone() } else { now };
+    let does = if light.waits() {
+        light.brief.clone()
+    } else {
+        now
+    };
     let since = began.map(|began| (cx.clock() - began).max(0));
     let light = light.draw().unwrap_or_else(|| el("i.light.work"));
     let line = el("div.now-line")

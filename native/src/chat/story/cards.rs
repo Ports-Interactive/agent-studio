@@ -36,10 +36,17 @@ enum Kind {
 
 impl Kind {
     fn of(tool: &Tool) -> Option<Self> {
-        if tool.parent_id.as_ref().is_some_and(|parent| !parent.is_empty()) {
+        if tool
+            .parent_id
+            .as_ref()
+            .is_some_and(|parent| !parent.is_empty())
+        {
             return None;
         }
-        let name = tool.name.strip_prefix("mcp__agent_studio__").unwrap_or(&tool.name);
+        let name = tool
+            .name
+            .strip_prefix("mcp__agent_studio__")
+            .unwrap_or(&tool.name);
         Some(match name {
             "studio_ask_user" => Self::Question,
             name if asks_the_user(name) => Self::Question,
@@ -87,7 +94,11 @@ impl Cards {
         let apart = !runs && !shows;
         let mut waits = Vec::new();
         for asked in questions::asked(of, cx) {
-            let kind = if asked.plan { Kind::Plan } else { Kind::Question };
+            let kind = if asked.plan {
+                Kind::Plan
+            } else {
+                Kind::Question
+            };
             let mut own = vec![card(asked.card, apart).into()];
             if asked.waits {
                 waits.append(&mut own);
@@ -96,7 +107,9 @@ impl Cards {
         }
         if runs || shows {
             let sent: Vec<Tool> = of.read(cx).map_or_else(Vec::new, |message| {
-                let sent = message.tools().filter(|tool| Kind::of(tool) == Some(Kind::Mail));
+                let sent = message
+                    .tools()
+                    .filter(|tool| Kind::of(tool) == Some(Kind::Mail));
                 let sent = sent.filter(|tool| tool.status == ActivityStatus::Complete);
                 sent.cloned().collect()
             });
@@ -119,9 +132,17 @@ impl Cards {
         let started = started::cards(of, !runs, cx).into_iter();
         let started = started.map(|own| (Kind::Chat, placed(own, !runs).into()));
         let calls_one = |tool: &Tool| Kind::of(tool) == Some(Kind::Flow);
-        let flows = of.read(cx).is_some_and(|message| message.tools().any(calls_one));
-        let flows = if flows { started::runs(of, cx) } else { Vec::new() };
-        let flows = flows.into_iter().map(|own| (Kind::Flow, placed(own, !runs).into()));
+        let flows = of
+            .read(cx)
+            .is_some_and(|message| message.tools().any(calls_one));
+        let flows = if flows {
+            started::runs(of, cx)
+        } else {
+            Vec::new()
+        };
+        let flows = flows
+            .into_iter()
+            .map(|own| (Kind::Flow, placed(own, !runs).into()));
         let made: Vec<(Kind, Node)> = made.chain(started).chain(flows).collect();
         if !runs {
             cards.end.extend(others);
@@ -132,7 +153,9 @@ impl Cards {
             cards.add(kind, vec![own]);
         }
         let holds = reservations::pieces(of, cx).into_iter();
-        cards.end.extend(holds.map(|piece| card(piece, false).into()));
+        cards
+            .end
+            .extend(holds.map(|piece| card(piece, false).into()));
         cards.end.extend(others);
         // What waits comes last, where a reader who follows the chat sees it.
         cards.end.extend(waits);
@@ -163,7 +186,10 @@ impl Cards {
     /// Those no call was met of, then what waits.
     pub fn rest(self) -> Vec<Node> {
         let folds = self.folds;
-        let left = self.by.into_iter().filter(|(kind, _)| !(folds && kind.folds()));
+        let left = self
+            .by
+            .into_iter()
+            .filter(|(kind, _)| !(folds && kind.folds()));
         let left = left.flat_map(|(_, own)| own).flatten();
         left.chain(self.end).collect()
     }

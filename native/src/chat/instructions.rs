@@ -161,7 +161,9 @@ impl Instructions {
             });
         let mut all: Vec<Child> = vec![opt("Answer as JSON", None, vec![tick.into()]).into()];
         if json {
-            let area = area(&self.schema, "JSON schema", 5).key("instructions/schema").class("code");
+            let area = area(&self.schema, "JSON schema", 5)
+                .key("instructions/schema")
+                .class("code");
             all.push(area.into());
             all.extend(self.schema(cx).err().map(|why| error(why).into()));
         }
@@ -191,8 +193,11 @@ impl Render for Instructions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let can_save = self.written(cx).is_some();
         let own = cx.entity();
-        let mut fields: Vec<Child> =
-            vec![area(&self.text, "Instructions", 7).key("instructions/text").into()];
+        let mut fields: Vec<Child> = vec![
+            area(&self.text, "Instructions", 7)
+                .key("instructions/text")
+                .into(),
+        ];
         if self.provider != Provider::Gemini {
             fields.extend(self.shape(cx));
         }

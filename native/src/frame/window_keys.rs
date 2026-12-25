@@ -54,8 +54,18 @@ pub fn window_keys(window: &Window) -> Option<El> {
         el("span.winkeys.real")
             .role("group")
             .says("Window controls")
-            .child(button("minimize", "Minimize window", Some("Minimize"), WindowControlArea::Min))
+            .child(button(
+                "minimize",
+                "Minimize window",
+                Some("Minimize"),
+                WindowControlArea::Min,
+            ))
             .child(button("maximize", says, title, WindowControlArea::Max))
-            .child(button("close", "Close window", Some("Close"), WindowControlArea::Close)),
+            .child(button(
+                "close",
+                "Close window",
+                Some("Close"),
+                WindowControlArea::Close,
+            )),
     )
 }

@@ -311,7 +311,8 @@ impl Sheet {
                     0 => &rule.selector.last,
                     at => &before[at - 1].1,
                 };
-                if matches!(combinator, Combinator::Next | Combinator::After) && may_be(next, sign) {
+                if matches!(combinator, Combinator::Next | Combinator::After) && may_be(next, sign)
+                {
                     always.before = true;
                 }
             }
@@ -352,7 +353,11 @@ impl Asked {
             if all.has(one.asks) {
                 continue;
             }
-            let reach = if one.how == Combinator::Child { 1 } else { usize::MAX };
+            let reach = if one.how == Combinator::Child {
+                1
+            } else {
+                usize::MAX
+            };
             if around().take(reach).any(|sign| may_be(&one.of, sign)) {
                 all.add(one.asks);
             }
@@ -815,7 +820,10 @@ mod tests {
         let chart = sign("div", "chart");
         assert!(!hovers(&box_, &[list.clone(), page.clone()]));
         assert!(hovers(&box_, &[chart.clone(), page.clone()]));
-        assert!(!hovers(&box_, &[box_.clone(), chart, page.clone()]), "it stands right in it");
+        assert!(
+            !hovers(&box_, &[box_.clone(), chart, page.clone()]),
+            "it stands right in it"
+        );
         let button = sign("button", "");
         assert!(hovers(&button, &[box_.clone(), list, page.clone()]));
         assert!(!hovers(&button, &[box_, page.clone()]));

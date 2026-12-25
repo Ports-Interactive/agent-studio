@@ -13,7 +13,9 @@ use super::{ChatPage, column::Handle};
 use crate::{
     format::{self, Millis},
     model::{HasModel, Letter, Model, Place, staged::Staged, user_message},
-    testing::{choose, choose_all, click, focused, keys, place, places, reads, settle, stage, turn, wheel},
+    testing::{
+        choose, choose_all, click, focused, keys, place, places, reads, settle, stage, turn, wheel,
+    },
     ui::typing,
 };
 use gpui_kit::{
@@ -200,7 +202,9 @@ fn a_bubble_is_as_wide_as_its_words(cx: &mut TestAppContext) {
     chat["messages"][0] = message("said", "user", "Which one?", json!({}));
     let workspace = json!({ "conversations": [chat] });
     let shown = open(workspace, Place::Chat("one".into()), cx);
-    let bubble = place("said/mine/words/bubble", shown.cx).expect("the bubble").size;
+    let bubble = place("said/mine/words/bubble", shown.cx)
+        .expect("the bubble")
+        .size;
     assert!(bubble.width < px(140.), "{bubble:?}");
 }
 
@@ -451,7 +455,10 @@ fn a_chat_is_read_to_who_cannot_see_it(cx: &mut TestAppContext) {
     shown.send("one", "Go on");
     settle(shown.cx);
     let read = reads(shown.cx);
-    assert!(read.iter().any(|line| line.starts_with("Status Thinking")), "{read:#?}");
+    assert!(
+        read.iter().any(|line| line.starts_with("Status Thinking")),
+        "{read:#?}"
+    );
 }
 
 /// An alert opens its chat at its end, wherever that was read.
@@ -557,12 +564,16 @@ fn many_started_chats_fold_once_they_are_done(cx: &mut TestAppContext) {
     let mut shown = open(workspace, Place::Chat("one".into()), cx);
     let cards = |shown: &mut Shown<'_>| {
         let name = |at: usize| format!("a/started/helper-{at}");
-        (0..8).filter(|at| shown.place(&name(*at)).is_some()).collect::<Vec<_>>()
+        (0..8)
+            .filter(|at| shown.place(&name(*at)).is_some())
+            .collect::<Vec<_>>()
     };
     assert_eq!(cards(&mut shown), [0, 1, 2, 3]);
     let says = |cx: &mut VisualTestContext| {
         let all = reads(cx);
-        all.into_iter().find(|line| line.starts_with("Button Show")).unwrap()
+        all.into_iter()
+            .find(|line| line.starts_with("Button Show"))
+            .unwrap()
     };
     assert_eq!(says(shown.cx), "Button Show 4 more");
     click("a/started", shown.cx);

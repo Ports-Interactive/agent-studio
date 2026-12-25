@@ -146,7 +146,10 @@ impl Deletion {
         match started.len() {
             0 => {}
             1 => said.push("1 chat it started goes with it.".to_owned()),
-            several => said.push(format!("{} it started go with it.", many(several, "chat", "chats"))),
+            several => said.push(format!(
+                "{} it started go with it.",
+                many(several, "chat", "chats")
+            )),
         }
         if is_running(&id, cx) || compared.iter().any(|run| is_running(run, cx)) {
             said.push("Its reply is stopped first.".to_owned());
@@ -346,7 +349,10 @@ async fn remove(
         let workspace = cx.model().workspace.read(cx);
         let gone = id.clone();
         let forgets = move |raw: &mut serde_json::Map<String, Value>| forget(raw, &gone);
-        (workspace.delete_chats(std::slice::from_ref(id), forgets), next)
+        (
+            workspace.delete_chats(std::slice::from_ref(id), forgets),
+            next,
+        )
     });
     let deleted = deleted.await;
     cx.update(|cx| {
@@ -392,7 +398,10 @@ impl Render for Deletion {
             let along = along.into_iter().map(|line| el("li").child(line));
             el("ul.d-list").children(along)
         });
-        let error = self.error.clone().map(|error| el("p.aside.is-bad").role("alert").child(error));
+        let error = self
+            .error
+            .clone()
+            .map(|error| el("p.aside.is-bad").role("alert").child(error));
         let waits = self.deleting || self.worktree == Worktree::Reading;
         let own = cx.entity();
         let yes = go(if self.deleting { "Deleting…" } else { act })

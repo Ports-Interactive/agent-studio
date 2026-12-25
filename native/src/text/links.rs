@@ -250,7 +250,13 @@ impl Picture {
                 let color = u32::from(color) * 255 / u32::from(alpha).max(1);
                 color.min(255) as u8
             };
-            let shown = |color: u8| if turned { 255 - full(color) } else { full(color) };
+            let shown = |color: u8| {
+                if turned {
+                    255 - full(color)
+                } else {
+                    full(color)
+                }
+            };
             Rgba([shown(blue), shown(green), shown(red), alpha])
         });
         let mut whole = RgbaImage::new(side, side);

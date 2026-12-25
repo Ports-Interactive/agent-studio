@@ -486,11 +486,7 @@ pub(super) mod tests {
             let (line, height) = line(name);
             let above = |before: &Placed| before.bottom() + room(&before.line, &line);
             let top = lines.last().map_or(4., above);
-            lines.push(Placed {
-                line,
-                top,
-                height,
-            });
+            lines.push(Placed { line, top, height });
         }
         let height = lines.last().map_or(4., Placed::bottom) + 8.;
         (lines, height)

@@ -126,10 +126,13 @@ fn began(reply: &Message) -> Option<format::Millis> {
 /// opens that, a press may become a drag, and Alt with the arrows moves it.
 fn answers(row: El, what: Of, of: &Drawing) -> El {
     let (list, menu) = (of.list.clone(), what.clone());
-    let row = row.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
-        cx.stop_propagation();
-        open_menu(&menu, pointed(event.position), &list, window, cx);
-    });
+    let row = row.on_mouse_down(
+        MouseButton::Right,
+        move |event: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            open_menu(&menu, pointed(event.position), &list, window, cx);
+        },
+    );
     let moved = match &what {
         Of::Chat(id) => Some((super::lines::chat_key(id), id.clone())),
         _ => None,
@@ -156,7 +159,10 @@ fn answers(row: El, what: Of, of: &Drawing) -> El {
 
 /// Has a short look at the chat show while the pointer rests on its row.
 fn peeked(row: El, id: &SharedString) -> El {
-    let (id, lies) = (id.clone(), Rc::new(std::cell::Cell::new(Default::default())));
+    let (id, lies) = (
+        id.clone(),
+        Rc::new(std::cell::Cell::new(Default::default())),
+    );
     let own = lies.clone();
     row.lies(move |bounds, _, _| own.set(bounds))
         .on_hover(move |on, window, cx| peek::hovers(&id, lies.get(), *on, window, cx))

@@ -24,8 +24,8 @@ pub mod tree;
 
 pub use agent::agent_work;
 pub use code::path;
-pub use people::addressed;
 pub use fold::{Reads, fold_above, fold_done};
+pub use people::addressed;
 pub use people::{mine, others};
 
 use super::{
@@ -35,13 +35,13 @@ use super::{
     switches::switch_at,
 };
 use crate::{
+    client::Host,
     composer, format,
     kit::{El, el, icon, print, soft, time},
     look::{
         HasLook,
         arranged::{Folds, Marks, Work as Shows},
     },
-    client::Host,
     model::{Chat, HasModel, Message, limits, names},
     ui::{ModelMark, made_of},
     work::{self, lane::Lane},
@@ -94,11 +94,19 @@ pub fn awaits(chat: &Entity<Chat>, cx: &mut App) -> bool {
     }
     let calls: Vec<usize> = {
         let work = work.borrow();
-        work.timeline.calls.iter().rev().take(LAST).copied().collect()
+        work.timeline
+            .calls
+            .iter()
+            .rev()
+            .take(LAST)
+            .copied()
+            .collect()
     };
     let mut waits = false;
     for at in calls {
-        let tool = lane.message(cx).and_then(|message| Some(lane.call(message, at)?.into_owned()));
+        let tool = lane
+            .message(cx)
+            .and_then(|message| Some(lane.call(message, at)?.into_owned()));
         let Some(tool) = tool.filter(|tool| Sort::of(tool).prints()) else {
             continue;
         };
@@ -134,7 +142,9 @@ pub fn reply(of: &Of, at: usize, cx: &mut App) -> Option<Around> {
                 .style("height:0")
                 .child(print(&mark, 28., None))
                 .children((!version.is_empty()).then(|| el("small").child(version.clone())));
-            el("article.reply.tiled").attr("data-reply", &id).child(tile)
+            el("article.reply.tiled")
+                .attr("data-reply", &id)
+                .child(tile)
         });
     }
     let mut story = around(move || if reads { el("div.story") } else { el("div") });
@@ -153,7 +163,16 @@ pub fn reply(of: &Of, at: usize, cx: &mut App) -> Option<Around> {
         let lane = Lane::reading(of, &work, part.key.clone(), open && last);
         if open && last {
             let cards = std::mem::take(&mut cards);
-            trail(of, part, &lane, &divided.answer, &mut shown, cards, &mut story, cx);
+            trail(
+                of,
+                part,
+                &lane,
+                &divided.answer,
+                &mut shown,
+                cards,
+                &mut story,
+                cx,
+            );
         } else {
             past(part, &lane, &mut cards, &mut story, cx);
             let mut outs = around(|| el("div.outs"));
@@ -198,9 +217,13 @@ fn who(of: &Of, cx: &App) -> Option<Leaf> {
     let at = clock(&message.created_at);
     let (mark, _) = mark_of(of, message, cx);
     let version = made_of((&name, &at, marks));
-    let says = at.as_ref().map_or(name.to_string(), |at| format!("{name}, {at}"));
+    let says = at
+        .as_ref()
+        .map_or(name.to_string(), |at| format!("{name}, {at}"));
     let draw = move |own: El, _: &mut Window, _: &mut App| {
-        own.role("heading").says(says.clone()).children((marks == Marks::Print).then(|| print(&mark, 16., None)))
+        own.role("heading")
+            .says(says.clone())
+            .children((marks == Marks::Print).then(|| print(&mark, 16., None)))
             .child(el("b").child(name.clone()))
             .children(at.clone().map(|at| el("time").child(at)))
     };
@@ -214,7 +237,8 @@ fn switched(of: &Of, at: usize, cx: &App) -> Option<Leaf> {
     let words = SharedString::from(format!("Switched to {}", switch.words));
     let version = made_of(&words);
     let draw = move |own: El, _: &mut Window, _: &mut App| {
-        own.child(icon("arrow-right-left", 14.)).child(words.clone())
+        own.child(icon("arrow-right-left", 14.))
+            .child(words.clone())
     };
     Some(leaf(of.key("switch"), version, || el("p.aside"), draw).told_whole())
 }
@@ -258,7 +282,11 @@ fn prose(pieces: Vec<Piece>, free: bool) -> Vec<Node> {
     };
     for piece in pieces {
         if piece.words {
-            words.push(Leaf::holding(piece, || el("div"), |own, held| own.put(held)));
+            words.push(Leaf::holding(
+                piece,
+                || el("div"),
+                |own, held| own.put(held),
+            ));
         } else {
             gather(&mut words, &mut all);
             all.push(within(card(piece, free).into()));
@@ -269,7 +297,10 @@ fn prose(pieces: Vec<Piece>, free: bool) -> Vec<Node> {
 }
 
 /// The work of the part of the reply that runs, with its answer as that comes, and what it does now.
-#[allow(clippy::too_many_arguments, reason = "each says one thing of the reply")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each says one thing of the reply"
+)]
 fn trail(
     of: &Of,
     part: &Part,
@@ -340,7 +371,9 @@ fn past(part: &Part, lane: &Rc<Lane>, cards: &mut Cards, story: &mut Around, cx:
             || el("button.past-head"),
             move |own, _, cx| {
                 let (lane, name) = (flips.clone(), name.clone());
-                let turn = icon("chevron-right", 14.).class("turn").class_if(open, "down");
+                let turn = icon("chevron-right", 14.)
+                    .class("turn")
+                    .class_if(open, "down");
                 own.key(lane.key("history"))
                     .focused_by(&lane.focus(cx))
                     .expanded(open)
@@ -408,7 +441,8 @@ fn ended(
 pub fn day(of: &Of, day: Day) -> Leaf {
     let version = made_of((&day.name, &day.date));
     let draw = move |own: El, _: &mut Window, _: &mut App| {
-        own.title(day.date.clone()).child(el("span").child(day.name.clone()))
+        own.title(day.date.clone())
+            .child(el("span").child(day.name.clone()))
     };
     leaf(of.key("day"), version, || el("div.day"), draw).told_whole()
 }
@@ -417,12 +451,20 @@ pub fn day(of: &Of, day: Day) -> Leaf {
 /// and what it compacted and left.
 pub fn compact(of: &Of, cx: &mut App) -> Option<Leaf> {
     let message = of.read(cx)?;
-    let version = made_of((message.changes, of.last, of.chat.read(cx).running().is_some()));
+    let version = made_of((
+        message.changes,
+        of.last,
+        of.chat.read(cx).running().is_some(),
+    ));
     let own = of.clone();
     let draw = move |line: El, _: &mut Window, cx: &mut App| {
         let Some((row, runs, began)) = own.read(cx).map(|message| {
             let row = work::compaction::row(message, limits::limit_of(message));
-            (row, message.is_running(), format::parse(&message.created_at))
+            (
+                row,
+                message.is_running(),
+                format::parse(&message.created_at),
+            )
         }) else {
             return line;
         };
@@ -498,7 +540,11 @@ pub fn moment(of: &Of, at: u64, cx: &mut App) -> Option<SharedString> {
             if head.is_some() {
                 found = Some((lane.clone(), stretch.key.clone(), stretch.key.clone()));
             }
-            for item in stretch.items.iter().filter(|item| item.from.is_none_or(|own| own <= at)) {
+            for item in stretch
+                .items
+                .iter()
+                .filter(|item| item.from.is_none_or(|own| own <= at))
+            {
                 found = Some((lane.clone(), stretch.key.clone(), item.key.clone()));
             }
         }

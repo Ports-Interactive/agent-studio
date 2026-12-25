@@ -165,9 +165,8 @@ pub fn approval(
     let (busy, sent, open) = (state.busy, state.sent, state.open);
     let failed = error(&key, &state.error);
     let waits = asker.is_waited_for(request) && sent.is_none();
-    let plan = |text: &SharedString| {
-        el("div").put(markdown(format!("{key}/text"), text.clone()).card())
-    };
+    let plan =
+        |text: &SharedString| el("div").put(markdown(format!("{key}/text"), text.clone()).card());
     if !waits {
         let answered = request.response.as_ref().and_then(|response| {
             if response.skipped {
@@ -188,12 +187,17 @@ pub fn approval(
             (Some(APPROVE), false, None) => "Plan approved".to_owned(),
             (_, false, None) => "Plan sent back".to_owned(),
         };
-        let line = |own: El| own.child(icon("list-checks", 14.)).child(el("span").child(became));
+        let line = |own: El| {
+            own.child(icon("list-checks", 14.))
+                .child(el("span").child(became))
+        };
         let Some(text) = &approval.text else {
             return line(el("p.aside").key(key.clone()).role("status"));
         };
         let flips = decision.clone();
-        let head = line(el("button.aside")).key(format!("{key}/decided")).expanded(open);
+        let head = line(el("button.aside"))
+            .key(format!("{key}/decided"))
+            .expanded(open);
         return el("div.asides")
             .key(key.clone())
             .role("status")
@@ -207,9 +211,13 @@ pub fn approval(
     }
     let decides = |own: El, name: &str, value: &'static str| {
         let (asker, id, decision) = (asker.clone(), request.id.clone(), decision.clone());
-        own.key(format!("{key}/{name}")).disabled(busy).press(move |_, _, cx| {
-            decision.update(cx, |decision, cx| decision.send(&asker, &id, value, None, cx));
-        })
+        own.key(format!("{key}/{name}"))
+            .disabled(busy)
+            .press(move |_, _, cx| {
+                decision.update(cx, |decision, cx| {
+                    decision.send(&asker, &id, value, None, cx)
+                });
+            })
     };
     let (changes, chat) = (decision.clone(), asker.chat.clone());
     let other = match enters {
@@ -232,7 +240,11 @@ pub fn approval(
         .children(enters.then(|| el("p").child("Claude wants to enter plan mode.")))
         .children(approval.text.as_ref().map(plan))
         .children(failed)
-        .child(el("div.acts").child(decides(yes, "approve", APPROVE)).child(other))
+        .child(
+            el("div.acts")
+                .child(decides(yes, "approve", APPROVE))
+                .child(other),
+        )
 }
 
 /// Has the message box of `chat` take what should change, wherever that was asked for: Now is no chat.
@@ -284,7 +296,10 @@ mod tests {
     #[test]
     fn a_plan_is_called_by_its_first_heading() {
         let named = |plan: &str| title(plan).to_string();
-        assert_eq!(named("Some words first.\n\n# Fix the login\n\n1. Look"), "fix the login");
+        assert_eq!(
+            named("Some words first.\n\n# Fix the login\n\n1. Look"),
+            "fix the login"
+        );
         assert_eq!(named("## Plan: Move the lamp\n"), "move the lamp");
         assert_eq!(named("# API keys rotate"), "API keys rotate");
         assert_eq!(named("**Do this:**\n- a"), "do this");

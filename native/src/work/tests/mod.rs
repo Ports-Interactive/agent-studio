@@ -12,8 +12,8 @@ use crate::{
     testing::{self, click, place, settle, stage},
 };
 use gpui_kit::{
-    AppContext as _, Entity, IntoElement, ParentElement, Styled, TestAppContext,
-    VisualTestContext, div, px, size,
+    AppContext as _, Entity, IntoElement, ParentElement, Styled, TestAppContext, VisualTestContext,
+    div, px, size,
 };
 use serde_json::{Value, json};
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -221,7 +221,14 @@ impl Shown<'_> {
             .into_iter()
             .filter_map(|(name, at)| {
                 let name = name.strip_prefix(&part(""))?.to_owned();
-                let kinds = ["call:", "progress:", "reasoning:", "shown:", "compaction:", "note:"];
+                let kinds = [
+                    "call:",
+                    "progress:",
+                    "reasoning:",
+                    "shown:",
+                    "compaction:",
+                    "note:",
+                ];
                 let is = kinds.iter().any(|kind| name.starts_with(kind))
                     || name.ends_with("/sum")
                     || name.contains("/step-")
@@ -235,7 +242,9 @@ impl Shown<'_> {
 
     /// So much time goes by in the window, as frames follow one another.
     fn passes(&mut self, seconds: u64) {
-        self.cx.executor().advance_clock(Duration::from_secs(seconds));
+        self.cx
+            .executor()
+            .advance_clock(Duration::from_secs(seconds));
         settle(self.cx);
     }
 

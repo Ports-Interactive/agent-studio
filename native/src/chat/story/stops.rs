@@ -64,7 +64,9 @@ fn passed(of: &Of, cx: &mut App) -> Option<Leaf> {
     let draw = move |line: El, _: &mut Window, cx: &mut App| {
         let Some(limit) = &limit else {
             let words = selectable(own.key("error/words"), whole.clone());
-            return line.child(icon("circle-alert", 14.)).child(el("span").put(words));
+            return line
+                .child(icon("circle-alert", 14.))
+                .child(el("span").put(words));
         };
         let of = own.read(cx).and_then(|message| account(&own, message, cx));
         let mut said = el("span").child(called(limit).unwrap_or_else(|| limit.to_string()));
@@ -72,10 +74,15 @@ fn passed(of: &Of, cx: &mut App) -> Option<Leaf> {
             said = said.child(" on ").child(dot).child(format!(" {name}"));
         }
         said = match went_on(&own, cx) {
-            Some((dot, name)) => said.child(". Went on with ").child(dot).child(format!(" {name}.")),
+            Some((dot, name)) => said
+                .child(". Went on with ")
+                .child(dot)
+                .child(format!(" {name}.")),
             None => said.child(". Went on."),
         };
-        line.child(icon("gauge", 14.)).title(limit.clone()).child(said)
+        line.child(icon("gauge", 14.))
+            .title(limit.clone())
+            .child(said)
     };
     let line = leaf(of.key("ended"), version, || el("p.aside"), draw);
     Some(line.says(move |_| said.clone().map(Said::one).unwrap_or_default()))
@@ -127,7 +134,10 @@ fn limited(of: &Of, limit: &SharedString, card: El, cx: &mut App) -> El {
     let plan = limits::continuation(message).filter(|_| of.last);
     let named = account(of, message, cx);
     // Another model has room where the limit is of this one alone.
-    let family = message.model_name.as_ref().and_then(|name| name.split(' ').next());
+    let family = message
+        .model_name
+        .as_ref()
+        .and_then(|name| name.split(' ').next());
     let alone = family.is_some_and(|family| {
         family.len() > 2 && limit.to_lowercase().contains(&family.to_lowercase())
     });
@@ -137,7 +147,10 @@ fn limited(of: &Of, limit: &SharedString, card: El, cx: &mut App) -> El {
         true => (plan.at <= now).then(|| "the limit reset".to_owned()),
         false => {
             let says = continue_label(plan.at, now);
-            Some(says.replace("Continues", "goes on by itself").replace("Waiting", "waiting"))
+            Some(
+                says.replace("Continues", "goes on by itself")
+                    .replace("Waiting", "waiting"),
+            )
         }
     });
     let said: Vec<String> = goes_on.into_iter().collect();
@@ -152,8 +165,13 @@ fn limited(of: &Of, limit: &SharedString, card: El, cx: &mut App) -> El {
     let light = sidebar::light_of(&of.chat_id, cx).draw();
     let light = light.unwrap_or_else(|| el("i.light.wait").own("--left", "100%"));
     let short = called(limit).map(SharedString::from);
-    let words = selectable(of.key("limit/words"), short.unwrap_or_else(|| limit.clone()));
-    let words = el("span").child(el("b").title(limit.clone()).put(words)).child(more);
+    let words = selectable(
+        of.key("limit/words"),
+        short.unwrap_or_else(|| limit.clone()),
+    );
+    let words = el("span")
+        .child(el("b").title(limit.clone()).put(words))
+        .child(more);
     let ours = of.last && !of.read_only;
     let idle = ours && of.chat.read(cx).running().is_none();
     let switches = idle && !cx.model().next.read(cx).switchable(cx).is_empty();

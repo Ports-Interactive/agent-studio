@@ -83,7 +83,8 @@ pub fn run_it_now(chat: &str, key: impl Into<SharedString>, cx: &App) -> Option<
     let now = cx.model().reservations.read(cx).now();
     let measured = now.reservations.iter();
     let mut measured = measured.filter(|own| own.phase == reservations::Phase::Open);
-    if measured.any(|own| own.scope == reservations::Scope::Computer && own.conversation_id != chat) {
+    if measured.any(|own| own.scope == reservations::Scope::Computer && own.conversation_id != chat)
+    {
         return None;
     }
     let mut slots = now.slots.iter();

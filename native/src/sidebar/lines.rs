@@ -198,7 +198,11 @@ impl Sizes {
         let row = own.row_height();
         Self {
             row,
-            chat: if own.row.lines == 2 { row + SECOND } else { row },
+            chat: if own.row.lines == 2 {
+                row + SECOND
+            } else {
+                row
+            },
             air: match own.density {
                 Density::Compact => 0.75,
                 Density::Normal => 1.,
@@ -215,7 +219,9 @@ impl Sizes {
             Line::Seek => SEEK.iter().sum(),
             Line::Backs(chats) => {
                 // One that was snoozed says no more than its name.
-                let rows = chats.iter().map(|(_, reset)| if *reset { SECOND } else { 0. });
+                let rows = chats
+                    .iter()
+                    .map(|(_, reset)| if *reset { SECOND } else { 0. });
                 heading + self.row * chats.len() as f32 + rows.sum::<f32>() + BACKS[0]
             }
             Line::Section(_) => DAY + heading,
@@ -437,9 +443,12 @@ impl Laid<'_> {
             laying.margin(BACKS[1]);
         }
         self.pinned(group, laying);
-        let folders = || board.folders.iter().map(|(at, place)| {
-            (*at, *place, &group.sections[*at].folders[*place])
-        });
+        let folders = || {
+            board
+                .folders
+                .iter()
+                .map(|(at, place)| (*at, *place, &group.sections[*at].folders[*place]))
+        };
         match self.own.side.group {
             By::Project => {
                 for (at, place, folder) in folders() {
@@ -604,7 +613,9 @@ pub fn items_of(
         _ => return None,
     };
     let from = match space {
-        Space::Pinned => lines[..at].iter().rposition(|placed| placed.line == Line::Pins)?,
+        Space::Pinned => lines[..at]
+            .iter()
+            .rposition(|placed| placed.line == Line::Pins)?,
         // The folders of Active are one list, whichever computer they are on.
         Space::Folders => {
             let within = lines[..at].iter().rposition(|placed| ends(&placed.line));

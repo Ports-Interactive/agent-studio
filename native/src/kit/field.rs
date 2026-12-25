@@ -7,8 +7,7 @@ use crate::{
 };
 use gpui_kit::{
     App, Edges, Entity, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _,
-    Pixels, RenderOnce, Role, SharedString, Styled as _, Window,
+    ParentElement as _, Pixels, RenderOnce, Role, SharedString, Styled as _, Window,
     base::input::{Input, InputAccessibility, InputState, Textarea, TextareaState},
     div,
     prelude::FluentBuilder as _,
@@ -104,7 +103,8 @@ impl RenderOnce for Typed {
             state.set_editor_style(colors);
             state.on_context_menu(menu);
             let read = InputAccessibility::new(Some(Role::TextInput));
-            let hint = Some(state.presentation().placeholder().clone()).filter(|own| !own.is_empty());
+            let hint =
+                Some(state.presentation().placeholder().clone()).filter(|own| !own.is_empty());
             state.set_accessibility(read.with_label(Some(self.label)).with_placeholder(hint));
         });
         let disabled = self.state.read(cx).presentation().is_disabled();
@@ -274,7 +274,8 @@ impl RenderOnce for TypedArea {
                         move |_, window, cx| {
                             let now = state.read(cx).display_map().wrap_row_count();
                             if now.clamp(own.0, own.1) != lines {
-                                window.defer(cx, move |_, cx| state.update(cx, |_, cx| cx.notify()));
+                                window
+                                    .defer(cx, move |_, cx| state.update(cx, |_, cx| cx.notify()));
                             }
                         }
                     },

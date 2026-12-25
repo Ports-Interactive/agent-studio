@@ -186,7 +186,9 @@ mod tests {
         assert_eq!(first["--r3"], "12px");
         assert_eq!(first["--line"], first["--border"]);
         assert_eq!(first["--ui"], "'Geist', 'Geist', system-ui, sans-serif");
-        let pixels = of(&Arranged::of(&serde_json::json!({"game": 1, "lines": "strong"})));
+        let pixels = of(&Arranged::of(
+            &serde_json::json!({"game": 1, "lines": "strong"}),
+        ));
         assert_eq!(pixels["--r3"], "var(--p)");
         assert_eq!(pixels["--line"], pixels["--border-hover"]);
         assert!(pixels["--ui"].starts_with("'Saira'"));

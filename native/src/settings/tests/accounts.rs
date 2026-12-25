@@ -82,14 +82,26 @@ fn new_chats_begin_with_a_model_on_the_account_last_used_or_the_least_used(
     );
     // Or on one alone, whichever is used last.
     let account = |cx: &mut VisualTestContext| {
-        next.read_with(cx, |next, _| next.scratches()[0].settings.connection_id.clone())
+        next.read_with(cx, |next, _| {
+            next.scratches()[0].settings.connection_id.clone()
+        })
     };
     choose("balance", "Work", cx);
-    assert_eq!(preference("startByProvider", cx), Some(json!({ "claude": "two" })));
-    assert_eq!(account(cx).as_deref(), Some("two"), "the new chat that is open takes it at once");
+    assert_eq!(
+        preference("startByProvider", cx),
+        Some(json!({ "claude": "two" }))
+    );
+    assert_eq!(
+        account(cx).as_deref(),
+        Some("two"),
+        "the new chat that is open takes it at once"
+    );
     next.update(cx, |next, cx| {
         let settings = next.scratches()[0].settings.clone();
-        let other = ChatSettings { connection_id: Some("one".into()), ..settings };
+        let other = ChatSettings {
+            connection_id: Some("one".into()),
+            ..settings
+        };
         next.change(other, Some(Picked::Agent), cx);
         next.start(Start::default(), cx);
     });

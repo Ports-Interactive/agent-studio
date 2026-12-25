@@ -7,10 +7,11 @@ use crate::{
     look::{self, HasLook},
     model::{HasModel, Place, Row, started},
     sidebar::{
-        actions, lights, peek,
+        actions, lights,
         lines::Standing,
         marks::Progress,
         menus::Of,
+        peek,
         state::{is_open, lists, under_key},
     },
 };
@@ -31,7 +32,9 @@ fn does(
     }
     let row = cx.model().workspace.read(cx).row(id)?;
     let location = row.location.as_ref().filter(|own| own.has_folder());
-    Some(location.map_or("No folder".into(), |own| crate::model::folder_name(&own.path).into()))
+    Some(location.map_or("No folder".into(), |own| {
+        crate::model::folder_name(&own.path).into()
+    }))
 }
 
 /// Opens the chat of a row: in a tab of its own with Ctrl or the middle button, and with the keyboard in
@@ -77,7 +80,10 @@ pub(in crate::sidebar) fn chat(
         let board = of.shown.board.borrow();
         let workspace = model.workspace.read(cx);
         let compared = board.compared.of(id).map(|own| own.runs.len());
-        let voice = board.compared.voice(&row, |id| workspace.row(id), now).clone();
+        let voice = board
+            .compared
+            .voice(&row, |id| workspace.row(id), now)
+            .clone();
         let mail = board.mail.get(id).cloned().unwrap_or_default();
         (compared, voice, mail)
     };
@@ -142,25 +148,39 @@ pub(in crate::sidebar) fn chat(
         .class_if(current, "on")
         .class_if(two, "two")
         .on_mouse_down(MouseButton::Middle, |_, window, _| window.prevent_default())
-        .on_mouse_up(MouseButton::Middle, move |_, window, cx| open(&middle, true, window, cx))
+        .on_mouse_up(MouseButton::Middle, move |_, window, cx| {
+            open(&middle, true, window, cx)
+        })
         .child(face);
     let back = row.archived.then(|| {
         let own = id.clone();
         let says = format!("Move {} back to Chats", row.title);
-        act(format!("chat:{id}/back"), "inbox", "Back to Chats", says, move |_, cx| {
-            actions::bring_back(&own, cx);
-        })
+        act(
+            format!("chat:{id}/back"),
+            "inbox",
+            "Back to Chats",
+            says,
+            move |_, cx| {
+                actions::bring_back(&own, cx);
+            },
+        )
     });
     let away = archivable.then(|| {
         let (list, own) = (of.list.clone(), id.clone());
         let says = format!("Move {} to history", row.title);
-        act(format!("chat:{id}/archive"), "archive", "Move to history", says, move |_, cx| {
-            list.update(cx, |list, cx| {
-                list.leave(&own, cx, |id, cx| {
-                    actions::archive(id, cx);
+        act(
+            format!("chat:{id}/archive"),
+            "archive",
+            "Move to history",
+            says,
+            move |_, cx| {
+                list.update(cx, |list, cx| {
+                    list.leave(&own, cx, |id, cx| {
+                        actions::archive(id, cx);
+                    });
                 });
-            });
-        })
+            },
+        )
     });
     let whole = whole.children(back).children(away);
     peeked(answers(whole, Of::Chat(id.clone()), of), id)
@@ -188,11 +208,13 @@ pub(in crate::sidebar) fn peg(
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
             cx.stop_propagation();
             let id = menu.clone();
-            crate::kit::menu_here("chat", event.position).label("Chat").open(
-                move |window, cx| super::super::chat_menu(&id, None, Some("row"), window, cx),
-                window,
-                cx,
-            );
+            crate::kit::menu_here("chat", event.position)
+                .label("Chat")
+                .open(
+                    move |window, cx| super::super::chat_menu(&id, None, Some("row"), window, cx),
+                    window,
+                    cx,
+                );
         });
     peeked(own, id)
 }
@@ -212,7 +234,10 @@ pub(in crate::sidebar) fn backs(
             .child(icon("alarm-clock", 15.))
             .child(el("span").child("Back again")),
     );
-    let mut group = el("section.group.backs").role("group").says("Back again").child(heading);
+    let mut group = el("section.group.backs")
+        .role("group")
+        .says("Back again")
+        .child(heading);
     for (id, reset) in chats {
         let Some(row) = cx.model().workspace.read(cx).row(id).cloned() else {
             continue;

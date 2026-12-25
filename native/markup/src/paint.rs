@@ -511,7 +511,13 @@ fn paint_in(
         }
         Paint::Conic { stops } => {
             let slice = |from: f32, to: f32, color: Hsla, window: &mut Window| {
-                slice(bounds, (from, to), computed.hollow, lit(color, computed), window);
+                slice(
+                    bounds,
+                    (from, to),
+                    computed.hollow,
+                    lit(color, computed),
+                    window,
+                );
             };
             if let Some((color, at)) = places(stops, 1.).first()
                 && *at > 0.
@@ -893,7 +899,14 @@ fn shaped(computed: &Computed, shape: &Outline, bounds: Bounds<Pixels>, window: 
     }
     let clear = gpui_kit::transparent_black();
     let square = Corners::default();
-    window.paint_quad(quad(bounds, square, clear, widths, line, BorderStyle::Solid));
+    window.paint_quad(quad(
+        bounds,
+        square,
+        clear,
+        widths,
+        line,
+        BorderStyle::Solid,
+    ));
 }
 
 #[cfg(test)]

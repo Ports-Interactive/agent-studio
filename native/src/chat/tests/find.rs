@@ -300,7 +300,9 @@ fn a_dialog_over_the_chat_keeps_the_keys_to_itself(cx: &mut TestAppContext) {
     let workspace = json!({ "conversations": [long("one", 2)] });
     let mut shown = open(workspace, Place::Chat("one".into()), cx);
     let sure = crate::kit::sure("Undo the changes?", "Undo");
-    shown.cx.update(|window, cx| sure.ask(|_, _| {}, window, cx));
+    shown
+        .cx
+        .update(|window, cx| sure.ask(|_, _| {}, window, cx));
     settle(shown.cx);
     shown.opens();
     keys("f3", shown.cx);
@@ -366,13 +368,17 @@ fn a_match_in_sight_leaves_the_view_where_it_is(cx: &mut TestAppContext) {
     let stand = |shown: &mut Shown| {
         let top = shown.column().viewport_bounds().top().as_f32() as f64;
         let rows = shown.rows().into_iter();
-        rows.map(|(key, y)| (key, (y + top).round())).collect::<Vec<_>>()
+        rows.map(|(key, y)| (key, (y + top).round()))
+            .collect::<Vec<_>>()
     };
     let before = stand(&mut shown);
     shown.look_for("question 39");
     assert_eq!(shown.count().as_deref(), Some("1 of 1"));
     let after = stand(&mut shown);
-    assert!(after.iter().all(|row| before.contains(row)), "{before:?} {after:?}");
+    assert!(
+        after.iter().all(|row| before.contains(row)),
+        "{before:?} {after:?}"
+    );
     assert!(shown.column().with(|column| column.is_at_its_end()));
 }
 
@@ -428,7 +434,9 @@ fn the_bar_opens_on_what_is_chosen_or_the_last_words(cx: &mut TestAppContext) {
     shown.opens();
     let words = reads(shown.cx);
     assert!(
-        words.iter().any(|line| line == "TextInput Find in chat Question"),
+        words
+            .iter()
+            .any(|line| line == "TextInput Find in chat Question"),
         "{words:#?}"
     );
 }
@@ -493,7 +501,11 @@ fn what_a_reply_goes_on_to_say_is_found_and_the_view_stays(cx: &mut TestAppConte
     shown.look_for("answer 3");
     assert_eq!(shown.count().as_deref(), Some("1 of 1"));
     let before = shown.rows();
-    for text in ["It is.\n", "It is answer 3.\n", "It is answer 3 and answer 3.\n"] {
+    for text in [
+        "It is.\n",
+        "It is answer 3.\n",
+        "It is answer 3 and answer 3.\n",
+    ] {
         shown.writes(&run, text);
         shown.finish();
     }

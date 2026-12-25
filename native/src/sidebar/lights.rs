@@ -38,11 +38,7 @@ pub struct Light {
 }
 
 impl Light {
-    fn new(
-        state: Option<State>,
-        why: impl Into<SharedString>,
-        mail: Option<SharedString>,
-    ) -> Self {
+    fn new(state: Option<State>, why: impl Into<SharedString>, mail: Option<SharedString>) -> Self {
         let why = why.into();
         let brief = why.clone();
         Self {

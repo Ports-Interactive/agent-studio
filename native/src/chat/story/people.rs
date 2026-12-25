@@ -50,28 +50,33 @@ pub fn mine(of: &Of, cx: &App) -> Option<Leaf> {
     let free = !of.read_only && !runs && !history::is_held(&of.chat_id, cx);
     let version = made_of((message.changes, free, cx.own().chat.mine));
     let (own, said) = (of.clone(), text.clone());
-    let row = leaf(of.key("mine"), version, || el("div.mine-row"), move |row, _, cx| {
-        let of = &own;
-        let images = images(of, None, cx);
-        let name = match &sent {
-            Some(sent) => format!("You, {sent}"),
-            None => "You".into(),
-        };
-        let words = bubble(of.key("mine/words"), &text, &images, cx);
-        let copied = text.clone();
-        let copies = ib("copy", "Copy")
-            .key(of.key("mine/copy"))
-            .press(move |_, _, cx| copy(copied.to_string(), cx));
-        let rewinds = free.then(|| {
-            let (chat, message) = (of.chat_id.clone(), of.message.clone());
-            ib("undo-2", "Rewind here")
-                .key(of.key("rewind"))
-                .press(move |_, _, cx| history::rewind(&chat, Some(&message), cx))
-        });
-        let row = row.role("article").says(name);
-        row.child(words)
-            .child(el("span.mine-acts").child(copies).children(rewinds))
-    });
+    let row = leaf(
+        of.key("mine"),
+        version,
+        || el("div.mine-row"),
+        move |row, _, cx| {
+            let of = &own;
+            let images = images(of, None, cx);
+            let name = match &sent {
+                Some(sent) => format!("You, {sent}"),
+                None => "You".into(),
+            };
+            let words = bubble(of.key("mine/words"), &text, &images, cx);
+            let copied = text.clone();
+            let copies = ib("copy", "Copy")
+                .key(of.key("mine/copy"))
+                .press(move |_, _, cx| copy(copied.to_string(), cx));
+            let rewinds = free.then(|| {
+                let (chat, message) = (of.chat_id.clone(), of.message.clone());
+                ib("undo-2", "Rewind here")
+                    .key(of.key("rewind"))
+                    .press(move |_, _, cx| history::rewind(&chat, Some(&message), cx))
+            });
+            let row = row.role("article").says(name);
+            row.child(words)
+                .child(el("span.mine-acts").child(copies).children(rewinds))
+        },
+    );
     Some(row.told_whole().says(move |_| Said::one(said.clone())))
 }
 
@@ -100,7 +105,9 @@ pub fn steered(of: &Of, part: &Part, cx: &App) -> Option<Leaf> {
                 None => "Steering message, you".into(),
             };
             let words = own.key(format_args!("steer/{id}/words"));
-            let by = el("small.by").child(icon("ship-wheel", 13.)).child("Steered");
+            let by = el("small.by")
+                .child(icon("ship-wheel", 13.))
+                .child("Steered");
             row.role("group")
                 .says(name)
                 .child(by)
@@ -226,7 +233,15 @@ pub fn sent(of: &Of, tool: &Tool, cx: &App) -> Option<Leaf> {
     let version = made_of((&text, &to));
     let words = SharedString::from(format!("{id}/words"));
     let draw = move |row: El, _: &mut Window, cx: &mut App| {
-        mail("out", to.clone(), name.clone(), text.clone(), words.clone(), row, cx)
+        mail(
+            "out",
+            to.clone(),
+            name.clone(),
+            text.clone(),
+            words.clone(),
+            row,
+            cx,
+        )
     };
     let own = leaf(id, version, || el("div.mail"), draw);
     Some(own.says(move |cx| vec![Said::markdown(&said, Default::default(), cx)]))
@@ -255,7 +270,12 @@ fn letter(
         let (from, name, text) = (from.clone(), name.clone(), text.clone());
         mail("in", from, name, text, id.clone(), row, cx)
     };
-    let row = leaf(of.key("sender"), message.changes, || el("div.mail.as-item"), draw);
+    let row = leaf(
+        of.key("sender"),
+        message.changes,
+        || el("div.mail.as-item"),
+        draw,
+    );
     row.says(move |cx| vec![Said::markdown(&said, Default::default(), cx)])
 }
 
@@ -312,12 +332,19 @@ fn update(of: &Of, message: &Message, text: SharedString) -> Leaf {
             .press(move |_, _, cx| recall::set_open(&kept, &name, !open, cx));
         let words = SharedString::from(format!("{key}/words"));
         let words = open.then(|| el("p").put(selectable(words, text.clone())));
-        let by = el("small.by").child(icon("workflow", 13.)).child("Workflow");
+        let by = el("small.by")
+            .child(icon("workflow", 13.))
+            .child("Workflow");
         let own = el("div.mine").class("bubble").child(head).children(words);
         row.child(by).child(own)
     };
     // It opens and closes with nothing of the message changed.
-    let row = leaf(of.key("sender"), message.changes, || el("div.mine-row"), draw);
+    let row = leaf(
+        of.key("sender"),
+        message.changes,
+        || el("div.mine-row"),
+        draw,
+    );
     row.says(move |cx| match recall::is_open(&within, &name, cx) {
         true => Said::one(said.clone()),
         false => Vec::new(),

@@ -32,5 +32,7 @@ pub fn agent_work(of: &Of, id: &SharedString, cx: &mut App) -> Vec<Piece> {
     let entries: Vec<_> = entries.collect();
     let trail = around(|| el("div.trail")).children(entries);
     let story = around(|| el("div.story")).child(trail);
-    around(|| el("article.reply")).child(story).pieces([false; 2])
+    around(|| el("article.reply"))
+        .child(story)
+        .pieces([false; 2])
 }

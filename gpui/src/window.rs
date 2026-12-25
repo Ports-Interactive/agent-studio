@@ -1685,6 +1685,8 @@ pub struct Window {
     rem_size_override_stack: SmallVec<[Pixels; 8]>,
     pub(crate) viewport_size: Size<Pixels>,
     layout_engine: Option<TaffyLayoutEngine>,
+    pub(crate) measured_baseline: Option<Pixels>,
+    root_baseline: Option<Pixels>,
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: ElementIdStack,
     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
@@ -2952,6 +2954,8 @@ impl Window {
             rem_size_override_stack: SmallVec::new(),
             viewport_size: content_size,
             layout_engine: Some(TaffyLayoutEngine::new()),
+            measured_baseline: None,
+            root_baseline: None,
             root: None,
             element_id_stack: ElementIdStack::default(),
             text_style_stack: Vec::new(),
@@ -7022,7 +7026,20 @@ impl Window {
 
         let mut layout_engine = self.layout_engine.take().unwrap();
         layout_engine.compute_layout(layout_id, available_space, self, cx);
+        self.root_baseline = layout_engine.baseline(layout_id, self.scale_factor());
         self.layout_engine = Some(layout_engine);
+    }
+
+    /// How far beneath the top of what [`Self::compute_layout`] laid out last its first line of text
+    /// stands, if it has one: what stands in a line of text stands there by it, as CSS has it.
+    pub fn root_baseline(&self) -> Option<Pixels> {
+        self.root_baseline
+    }
+
+    /// Tells how far beneath the top of what a measure function measures its first line of text
+    /// stands, which rows aligned by their baselines go by. For such a function alone.
+    pub fn tell_baseline(&mut self, baseline: Option<Pixels>) {
+        self.measured_baseline = baseline;
     }
 
     /// Obtain the bounds computed for the given LayoutId relative to the window. This method will usually be invoked by

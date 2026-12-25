@@ -332,6 +332,7 @@ version = "=0.16.1"
 features = [
     "std",
     "taffy_tree",
+    "calc",
     "flexbox",
     "grid",
     "block_layout",

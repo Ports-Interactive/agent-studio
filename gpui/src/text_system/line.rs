@@ -578,7 +578,7 @@ pub(crate) fn grown_line_height(
 }
 
 /// How far below the top of its line text stands.
-fn baseline_offset(line_height: Pixels, layout: &LineLayout, window: &Window) -> Pixels {
+pub(crate) fn baseline_offset(line_height: Pixels, layout: &LineLayout, window: &Window) -> Pixels {
     if uses_browser_layout() {
         let [(ascent, descent), all] = reach(layout, window);
         if all != (ascent, descent) && fits(line_height, all) {

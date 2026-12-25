@@ -146,6 +146,74 @@ fn sounds_play_one_at_a_time_and_go_where_the_keys_say(cx: &mut TestAppContext) 
     assert_eq!(one.heard("retry").len(), 1);
 }
 
+/// What a call that is under way is to show stands where that will, and gives way to it.
+#[gpui_kit::test]
+fn what_is_still_made_has_a_card_of_its_own(cx: &mut TestAppContext) {
+    let (_, _, cx) = show(vec![reply("only", "", Vec::new())], cx);
+    let calls = std::cell::Cell::new(0);
+    let call = |name: &str, more: Value| -> crate::model::Tool {
+        calls.set(calls.get() + 1);
+        let mut call = json!({
+            "id": format!("call-{}", calls.get()), "revision": 1, "category": "tool", "name": name, "status": "running",
+            "facts": [], "sources": [], "agents": [],
+        });
+        for (key, value) in more.as_object().unwrap() {
+            call[key] = value.clone();
+        }
+        serde_json::from_value(call).unwrap()
+    };
+    let sends = |name: &str, files: Value, status: &str| {
+        let input = json!({ "files": files }).to_string();
+        call(name, json!({ "input": input, "status": status }))
+    };
+    let own = "mcp__agent_studio__send_files";
+    let calls = [
+        sends(own, json!(["C:\\shots\\after.png"]), "running"),
+        sends(own, json!(["/a/one.png", "/a/two.JPG"]), "running"),
+        sends(
+            "mcp__agent_studio__compare_files",
+            json!(["/a/one.glb", "/a/two.png"]),
+            "running",
+        ),
+        call(
+            "Generate image",
+            json!({
+                "operation": "generateImage", "facts": [{ "label": "Prompt", "value": "A lantern" }],
+            }),
+        ),
+        // Those that are there show themselves, and a visual does as it is written.
+        sends(own, json!(["/a/one.png"]), "complete"),
+        call("mcp__agent_studio__visualize", json!({})),
+        call("Read", json!({ "operation": "read" })),
+    ];
+    let (_, cx) = stage(cx, move |window, cx| {
+        let of = of(&CHAT.into(), &"only".into(), cx).unwrap();
+        let cards = calls.iter().filter_map(|call| coming(&of, call));
+        let cards: Vec<_> = cards.collect();
+        let cards: Vec<_> = cards.iter().map(|piece| (piece.draw)(window, cx)).collect();
+        let page = cards
+            .into_iter()
+            .fold(crate::kit::page(cx), |page, card| page.put(card));
+        page.into_any_element()
+    });
+    settle(cx);
+    let told = crate::testing::reads(cx);
+    let cards: Vec<_> = told
+        .iter()
+        .filter(|line| line.starts_with("Status"))
+        .collect();
+    assert_eq!(
+        cards,
+        [
+            "Status after.png, Sending",
+            "Status 2 pictures, Sending",
+            "Status 2 files, Sending",
+            "Status A lantern, Drawing",
+        ]
+    );
+    assert_eq!(crate::testing::silent(cx), Vec::<String>::new());
+}
+
 /// Every control of a card is reached and pressed from the keyboard, and a menu gives it back.
 #[gpui_kit::test]
 fn the_cards_are_worked_with_from_the_keyboard(cx: &mut TestAppContext) {

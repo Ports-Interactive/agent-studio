@@ -6,6 +6,7 @@
 //! covers the window (viewer.rs) show the same one.
 mod beside;
 mod card;
+mod coming;
 mod compare;
 mod compare_card;
 mod corners;
@@ -53,6 +54,7 @@ use gpui_kit::{AnyElement, AnyView, App, Entity, IntoElement, Pixels, SharedStri
 use std::rc::Rc;
 
 pub use card::{round, waits};
+pub use coming::{coming, is_coming, sending};
 pub use drawings::answer_devices;
 pub use result::{ResultImage, result_image};
 

@@ -43,7 +43,7 @@ pub use folders::{FolderAsk, ask_for_folder, choose_place, computer_choice};
 pub use instructions::show as show_instructions;
 pub use list::{beside, follow};
 pub use notes::open_chat;
-pub use page::{Card, ChatPage};
+pub use page::ChatPage;
 pub use story::{addressed, agent_work, awaits, path};
 
 use crate::{
@@ -60,9 +60,6 @@ use std::{
 
 /// Draws something afresh with every frame.
 pub type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
-
-/// What a press does.
-type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Tells the text of each element that draws some.
 type Texts = Rc<dyn Fn(&mut App) -> Vec<Said>>;
@@ -96,8 +93,6 @@ pub struct Piece {
     words: bool,
     /// What it stands within, worked out once it is drawn, and by which it is drawn again too.
     stands: Option<Rc<Stands>>,
-    /// The room it asks for above and below (`margins`).
-    margins: [f32; 2],
     says: Option<Says>,
     /// The message whose pointed reader sees more of it (`shows_more`).
     points: Option<SharedString>,
@@ -139,7 +134,6 @@ impl Piece {
             key: key.into(),
             version,
             draw: Rc::new(draw),
-            margins: [0.; 2],
             says: None,
             points: None,
             slides: false,
@@ -204,13 +198,6 @@ impl Piece {
     /// written, of which each word changes the last alone.
     pub fn told_whole(mut self) -> Self {
         self.made = made_of(("whole", self.version));
-        self
-    }
-
-    /// The room it asks for above and below itself, as a block's margins in CSS: between two pieces of
-    /// a reply the larger of the two that meet counts, and not their sum.
-    pub fn margins(mut self, above: f32, below: f32) -> Self {
-        self.margins = [above, below];
         self
     }
 }

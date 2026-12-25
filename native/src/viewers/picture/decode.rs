@@ -354,7 +354,7 @@ mod tests {
 
     /// The color at a share of the picture's width and height, red first.
     fn color(picture: &Picture, across: f32, down: f32) -> [u8; 4] {
-        let level = &picture.levels()[0];
+        let level = picture.level(0);
         let at = |share: f32, length: u32| ((share * length as f32) as u32).min(length - 1);
         let [b, g, r, a] = level.pixel(at(across, level.width), at(down, level.height));
         [r, g, b, a]
@@ -411,7 +411,7 @@ mod tests {
             assert!(picture.is_opaque());
             near(color(&picture, 0.25, 0.5), [200, 20, 20, 255], 8);
             near(color(&picture, 0.75, 0.5), [20, 20, 200, 255], 8);
-            let finest = &picture.levels()[0];
+            let finest = picture.level(0);
             (finest.width, finest.height)
         };
         assert_eq!(sizes(0), (803, 601));

@@ -2,7 +2,6 @@
 //! that box and what is left of its account. A comparison's grid takes their place while it shows, and
 //! a workflow's page lays the chat out as a part of its own.
 use super::{
-    Act,
     column::Lies,
     find::{self, Ask},
     head::{self, Naming},
@@ -27,22 +26,13 @@ use gpui_kit::{
     StyleRefinement, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 
-/// How the chat lies beside a workflow's graph, whose page gives it its place.
-#[derive(Clone)]
-pub struct Card {
-    /// What its × does: none for a workflow that has yet to be made, whose chat stays.
-    pub close: Option<Act>,
-    /// In a chat a run started, the way back to the one that leads its workflow: that chat's name
-    /// there, `Assistant` or `Orchestrator`, and what shows it.
-    pub home: Option<(SharedString, Act)>,
-}
-
 pub struct ChatPage {
     composer: Entity<Composer>,
     /// The messages of the chat the window shows.
     pub(super) messages: Option<Entity<MessageList>>,
     moved: Option<Subscription>,
-    card: Option<Card>,
+    /// It lies beside a workflow's graph, whose page gives it its place.
+    beside: bool,
     /// The name of the chat, while that is being changed.
     pub(super) naming: Option<Naming>,
     /// Something else has the chat's place.
@@ -98,7 +88,7 @@ impl ChatPage {
             composer: cx.new(|cx| Composer::new(window, cx)),
             messages: None,
             moved: None,
-            card: None,
+            beside: false,
             naming: None,
             filled: false,
             welcome: ScrollHandle::new(),
@@ -114,19 +104,13 @@ impl ChatPage {
         finder.is_done().then(|| finder.count())
     }
 
-    /// Lays the chat out as a part of a workflow's page, or with none as the window's own again. That
-    /// page calls it before it draws the chat.
-    pub fn lie_in(&mut self, card: Option<Card>, cx: &mut Context<Self>) {
-        let was = self.card.is_some();
-        let is = card.is_some();
-        self.card = card;
-        if was != is {
+    /// Lays the chat out beside a workflow's graph, or as the window's own again. The workflow's page
+    /// calls it before it draws the chat.
+    pub fn lies_beside(&mut self, beside: bool, cx: &mut Context<Self>) {
+        if self.beside != beside {
+            self.beside = beside;
             cx.notify();
         }
-    }
-
-    pub(super) fn card(&self) -> Option<&Card> {
-        self.card.as_ref()
     }
 
     /// The chat the window shows, held whole.
@@ -152,10 +136,9 @@ impl ChatPage {
     /// comparison.
     pub(super) fn find(&self, ask: Ask, cx: &mut App) {
         let nav = cx.model().nav.read(cx);
-        let in_card = self.card.is_some();
         let shows = match nav.place() {
-            Place::NewChat | Place::Chat(_) => in_card || !self.filled,
-            Place::Workflow(_) => in_card,
+            Place::NewChat | Place::Chat(_) => self.beside || !self.filled,
+            Place::Workflow(_) => self.beside,
             _ => false,
         };
         let messages = self.messages.clone().filter(|_| shows);
@@ -177,20 +160,11 @@ impl ChatPage {
         }
     }
 
-    /// What stands in the message box's place in a chat that takes nothing from the user: whose it is, or
-    /// the way back to the chat that leads its workflow.
+    /// What stands in the message box's place in a chat that takes nothing from the user: whose it is.
     fn owned(&self, chat: &Chat, cx: &App) -> El {
         let run = workflows::run_of(&chat.id, cx);
         let title = run.as_ref().map(|run| run.title.clone());
         let line = el("div.strip").role("note");
-        if let Some((name, go)) = self.card().and_then(|card| card.home.clone()) {
-            let back = el("button.quiet")
-                .key("workflow-home")
-                .child(icon("arrow-left", 14.));
-            let back = back.child(name).press(move |_, window, cx| go(window, cx));
-            let of = title.map_or(String::new(), |title| title.to_string());
-            return line.child(back).child(el("span").child(of));
-        }
         let mark = match run.is_some_and(|run| run.dynamic) {
             true => "target",
             false => "workflow",
@@ -294,13 +268,13 @@ impl Render for ChatPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         draws("chat");
         let id = cx.model().nav.read(cx).chat().cloned();
-        let compared = id.as_ref().filter(|_| self.card.is_none());
+        let compared = id.as_ref().filter(|_| !self.beside);
         let compared = compared.and_then(|chat| comparisons::grid(chat, window, cx));
         let compares = compared.is_some();
         if !compares {
             self.follow(cx);
         }
-        self.filled = self.card.is_some() || compares;
+        self.filled = self.beside || compares;
         let view = el("div.view").key("chat").role("region").says("Chat");
         if let Some(grid) = compared {
             let lead = id.as_ref().map(|id| comparisons::listed_by(id, cx));
@@ -313,8 +287,8 @@ impl Render for ChatPage {
             return view.children(head).put(grid);
         }
         let Some(chat) = self.shown_chat(cx).cloned() else {
-            return match self.card {
-                Some(_) => {
+            return match self.beside {
+                true => {
                     let wide = frame::page_wide(window, cx);
                     view.child(start::begin(
                         &self.composer,
@@ -324,12 +298,12 @@ impl Render for ChatPage {
                         cx,
                     ))
                 }
-                None => start::start(&self.composer, &self.welcome, window, cx),
+                false => start::start(&self.composer, &self.welcome, window, cx),
             };
         };
         let id = chat.read(cx).id.clone();
         let listed = cx.model().workspace.read(cx).row(&id).is_some();
-        let head = (self.card.is_none() && listed).then(|| {
+        let head = (!self.beside && listed).then(|| {
             // What it is drawn from beside what it reads.
             let fit = Fit::of(window);
             let of = (

@@ -23,12 +23,11 @@ mod tests;
 mod timeline;
 mod words;
 
-pub use begin::{Binding, Convertible, address, convert, from_chat, place, runs_on};
-pub use flows::{Flows, Look, Parts, Tab};
+pub use begin::{Binding, Convertible, address, convert, runs_on};
+pub use flows::{Flows, Parts, Tab};
 pub use going::{choose_kind, new_chat, open, open_chat, start_preset};
-pub use preferences::{WorkflowAgent, agent, highest, remember};
+pub use preferences::{agent, highest, remember};
 pub use presets::Preset;
-pub use words::run_time;
 
 use crate::{
     chat::ChatPage,
@@ -114,7 +113,10 @@ pub fn next_start(id: &str, cx: &App) -> Option<String> {
     let mut all = flows.summaries().filter(|summary| !summary.is_run());
     let own = all.find(|summary| summary.id == id)?;
     let now = cx.now();
-    let clocks = own.schedules.iter().filter(|_| own.automatic != Some(false));
+    let clocks = own
+        .schedules
+        .iter()
+        .filter(|_| own.automatic != Some(false));
     let next = clocks.filter_map(|clock| {
         let times = beside::next_times(&[clock.schedule()], clock.hours.as_ref(), now, 1);
         times.first().copied()
@@ -136,15 +138,6 @@ pub fn started_by(chat: &str, cx: &App) -> Vec<Listed> {
     runs.retain(|run| run.caller.as_deref() == Some(chat));
     runs.sort_by_key(|run| run.began);
     runs
-}
-
-/// Whether the agent of the chat `chat` ever started a run.
-pub fn started_any(chat: &str, cx: &App) -> bool {
-    let flows = cx.model().flows.read(cx);
-    let mut callers = flows
-        .summaries()
-        .filter_map(|summary| flows.caller(summary));
-    callers.any(|caller| caller == chat)
 }
 
 /// The workflow or run the chat `chat` is shown in, whose list the sidebar then shows

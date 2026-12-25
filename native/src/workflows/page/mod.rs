@@ -24,7 +24,7 @@ use super::{
     words::run_time,
 };
 use crate::{
-    chat::{Card, ChatPage},
+    chat::ChatPage,
     format,
     frame::{Fit, head_of},
     kit::{Child, El, el, ib, icon, menu_here},
@@ -117,7 +117,7 @@ pub fn around(
     cx: &mut App,
 ) -> Option<AnyView> {
     let Some(shows) = Shows::of(place, cx) else {
-        chat.update(cx, |chat, cx| chat.lie_in(None, cx));
+        chat.update(cx, |chat, cx| chat.lies_beside(false, cx));
         return None;
     };
     let first = (chat.clone(), shows.clone());
@@ -629,11 +629,7 @@ impl Page {
 
     /// The window's chat, laid out as what stands in the panel.
     fn chat(&self, cx: &mut Context<Self>) -> AnyElement {
-        let card = Card {
-            close: None,
-            home: None,
-        };
-        self.chat.update(cx, |chat, cx| chat.lie_in(Some(card), cx));
+        self.chat.update(cx, |chat, cx| chat.lies_beside(true, cx));
         self.chat.clone().into_any_element()
     }
 

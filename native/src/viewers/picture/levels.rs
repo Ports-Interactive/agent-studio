@@ -271,11 +271,6 @@ impl Picture {
         self.opaque
     }
 
-    /// Its halves, the finest first.
-    pub fn levels(&self) -> &[Arc<Level>] {
-        &self.levels
-    }
-
     /// The half `level`, or the nearest one it holds.
     pub fn level(&self, level: usize) -> &Arc<Level> {
         &self.levels[level.clamp(self.first, self.last()) - self.first]
@@ -381,7 +376,7 @@ mod tests {
         let picture = Picture::new((1200, 700), 0, plain(1200, 700), 1);
         assert_eq!((picture.first(), picture.last()), (1, 6));
         let sizes = picture
-            .levels()
+            .levels
             .iter()
             .map(|level| (level.width, level.height));
         assert_eq!(

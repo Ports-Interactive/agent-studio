@@ -4,7 +4,7 @@ use super::{
     appearance::Appearance,
     colors::Rgb,
     fonts::{Face, Role},
-    sheet::{Look, Mode, Values, color},
+    sheet::{Look, Mode, Values},
 };
 use gpui_kit::{App, BoxShadow, Corners, Hsla, Pixels, Rgba, px};
 use std::time::Duration;
@@ -453,11 +453,6 @@ impl Tokens {
         self.interface.line(size, self.scale)
     }
 
-    /// How far beneath the top of such a line its letters stand.
-    pub fn baseline(&self, size: Pixels) -> Pixels {
-        self.interface.baseline(size, self.scale)
-    }
-
     /// A length that holds interface text, written in pixels at its usual size.
     pub fn text_px(&self, pixels: f32) -> Pixels {
         px(pixels * self.text_scale)
@@ -468,11 +463,6 @@ impl Tokens {
         px(pixels * self.control_scale)
     }
 
-    /// The width of a page or a dialog, which smaller text leaves alone.
-    pub fn page_px(&self, pixels: f32) -> Pixels {
-        px(pixels * self.page_scale)
-    }
-
     pub fn chat_px(&self, pixels: f32) -> Pixels {
         px(pixels * self.chat_scale)
     }
@@ -480,22 +470,14 @@ impl Tokens {
     pub fn radius_px(&self, pixels: f32) -> Pixels {
         px(pixels * self.radius_scale)
     }
-
-    /// The color a provider's or model's glyph is drawn in, legible in light looks too.
-    pub fn provider_ink(&self, color: Hsla) -> Hsla {
-        // The sheet writes the share as a percentage.
-        mix(self.text, color, self.provider_ink_mix / 100.0)
-    }
-}
-
-/// A color a page keeps as text, such as an account's, or the fallback where it is none.
-pub fn parsed(text: &str, otherwise: Hsla) -> Hsla {
-    color(text).unwrap_or(otherwise)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{super::sheet::sheet, *};
+    use super::{
+        super::sheet::{color, sheet},
+        *,
+    };
 
     #[test]
     fn elements_can_draw_with_every_token_of_the_sheet() {

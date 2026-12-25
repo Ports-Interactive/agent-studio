@@ -244,7 +244,7 @@ fn a_chat_becomes_the_assistant_of_a_workflow(cx: &mut TestAppContext) {
     assert!(can.dynamic && !can.busy);
     shown
         .cx
-        .update(|_, cx| workflows::from_chat(&chat, false, cx));
+        .update(|_, cx| workflows::convert(&chat, "", false, cx));
     settle(shown.cx);
     let asked = shown.app.asked("send_message");
     let ask = &asked.last().expect("the workflow writes to it")["ask"];
@@ -273,7 +273,7 @@ fn a_chat_becomes_the_orchestrator_of_what_it_asked_for(cx: &mut TestAppContext)
     let chat = own_chat(&mut shown);
     shown
         .cx
-        .update(|_, cx| workflows::from_chat(&chat, true, cx));
+        .update(|_, cx| workflows::convert(&chat, "", true, cx));
     settle(shown.cx);
     let run = shown.new_runs().pop().expect("it was started");
     let made = shown.run(&run);

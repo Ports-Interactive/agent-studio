@@ -128,40 +128,6 @@ fn reset(reply: &Message, provider: Provider) -> Option<Millis> {
     named_reset(&limit_of(reply)?, agent.id(), stopped(reply)?)
 }
 
-/// A chat's wait for the limit that stopped its reply: from then until it is over.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Wait {
-    pub from: Millis,
-    pub until: Millis,
-}
-
-/// The wait of a reply a usage limit stopped, which the limit's icon shows running out: until its
-/// chat goes on by itself or, where it will not, until the limit resets (`limitWait`). None where
-/// neither its plan nor the provider's line says when.
-pub fn wait(reply: &Message, provider: Provider) -> Option<Wait> {
-    let from = stopped(reply)?;
-    let reset = reset(reply, provider)?;
-    let goes_on = reply
-        .auto_continue
-        .as_ref()
-        .is_some_and(|plan| on(plan) && !held(plan));
-    Some(Wait {
-        from,
-        until: if goes_on { reset + SETTLE } else { reset },
-    })
-}
-
-impl Wait {
-    /// How much of it is left, in whole percent: some of it until it is over (`limitLeft`).
-    pub fn left(self, now: Millis) -> u32 {
-        if now >= self.until {
-            return 0;
-        }
-        let left = 100. * (self.until - now) as f64 / (self.until - self.from) as f64;
-        left.ceil().clamp(1., 100.) as u32
-    }
-}
-
 /// Until when a usage limit holds a chat back, or none where none does (`limitedUntil`). One that
 /// goes on by itself is held back until it does, or until it is late, and one that will not waits
 /// for its user from the reset: one put away, one whose continuing was cancelled, a fork, and one
@@ -239,10 +205,13 @@ pub fn held_until(chat: &Row) -> Option<Millis> {
 /// those do.
 pub fn named(text: &str) -> Option<String> {
     let line = text.lines().next()?;
-    let from = ["hit your ", "reached your "].into_iter().find_map(|before| {
-        line.find(before).map(|at| at + before.len())
-    })?;
-    let name = line[from..].split(" limit").next().filter(|name| name.len() < 30)?;
+    let from = ["hit your ", "reached your "]
+        .into_iter()
+        .find_map(|before| line.find(before).map(|at| at + before.len()))?;
+    let name = line[from..]
+        .split(" limit")
+        .next()
+        .filter(|name| name.len() < 30)?;
     if line[from..].len() == name.len() || name.is_empty() {
         return None;
     }
@@ -427,40 +396,6 @@ mod tests {
         assert_eq!(goes_on(planned_plan()), Some((at, false)));
         assert_eq!(goes_on(with(planned_plan(), "held")), Some((at, true)));
         assert_eq!(goes_on(with(planned_plan(), "off")), None);
-    }
-
-    #[test]
-    fn the_wait_runs_out_from_when_the_reply_stopped() {
-        let wait_of = |plan: Value| {
-            let row = chat(json!([said(), limited(plan, LINE)]), false);
-            wait(row.last().unwrap(), Provider::Claude).unwrap()
-        };
-        let goes_on = Wait {
-            from: noon(),
-            until: reset_at() + MINUTE,
-        };
-        assert_eq!(wait_of(planned_plan()), goes_on);
-        // Its time is the one the provider's line names until its computer worked it out.
-        assert_eq!(wait_of(json!({ "changedAt": "x" })), goes_on);
-        for plan in [
-            with(planned_plan(), "off"),
-            with(planned_plan(), "held"),
-            Value::Null,
-        ] {
-            let stays = Wait {
-                until: reset_at(),
-                ..goes_on
-            };
-            assert_eq!(wait_of(plan), stays);
-        }
-        let wait = Wait {
-            from: 0,
-            until: 1000,
-        };
-        assert_eq!(
-            [-5, 0, 1, 500, 999, 1000, 2000].map(|now| wait.left(now)),
-            [100, 100, 100, 50, 1, 0, 0]
-        );
     }
 
     #[test]

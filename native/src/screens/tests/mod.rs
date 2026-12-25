@@ -171,7 +171,8 @@ impl Window_<'_> {
     }
 
     fn count(&mut self) -> Option<usize> {
-        self.cx.update(|_, cx| count(cx))
+        self.cx
+            .update(|_, cx| Some(Shelves::get(cx)?.read(cx).screens().count()))
     }
 
     /// Where the open menu has the entry `name`.

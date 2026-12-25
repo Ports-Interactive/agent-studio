@@ -30,7 +30,7 @@ mod wheel;
 use crate::client::Client;
 use agent_studio_core::diagnostics;
 pub use browser::{Browser, Live, Opening, Taken, Told};
-pub use files::{Lent, built, file_address, model_address};
+pub use files::{Lent, file_address, model_address};
 use gpui_kit::{AnyWindowHandle, App};
 pub use page::{Content, Left, Named, PageEvent, Phase, Site, Source, WebPage};
 use pool::Pool;

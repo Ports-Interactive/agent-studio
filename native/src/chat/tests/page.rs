@@ -1,15 +1,17 @@
 //! The page of a chat: its head, with its name, its project and the pieces its user put there, and how it
 //! stands beside a workflow.
 use super::*;
-use crate::{chat::Card, look};
-use std::cell::Cell;
-
+use crate::look;
 #[gpui_kit::test]
 fn a_chat_is_renamed_in_its_head(cx: &mut TestAppContext) {
     let mut chat = long("one", 1);
     chat["titleStatus"] = "pending".into();
     let used = chat["updatedAt"].clone();
-    let mut shown = open(json!({ "conversations": [chat] }), Place::Chat("one".into()), cx);
+    let mut shown = open(
+        json!({ "conversations": [chat] }),
+        Place::Chat("one".into()),
+        cx,
+    );
     click("name", shown.cx);
     assert!(shown.place("naming").is_some());
     choose_all(shown.cx);
@@ -34,10 +36,16 @@ fn a_chat_is_renamed_in_its_head(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_head_has_the_pieces_its_user_put_there(cx: &mut TestAppContext) {
-    let mut shown = open(json!({ "conversations": [long("one", 1)] }), Place::Chat("one".into()), cx);
+    let mut shown = open(
+        json!({ "conversations": [long("one", 1)] }),
+        Place::Chat("one".into()),
+        cx,
+    );
     assert!(shown.place("archive").is_some() && shown.place("more").is_some());
     assert!(shown.place("find").is_none());
-    shown.cx.update(|_, cx| look::set("head", json!(["find", "more"]), cx));
+    shown
+        .cx
+        .update(|_, cx| look::set("head", json!(["find", "more"]), cx));
     settle(shown.cx);
     assert!(shown.place("archive").is_none());
     click("find", shown.cx);
@@ -62,23 +70,16 @@ fn a_limited_chat_says_when_it_goes_on_and_can_be_kept_from_it(cx: &mut TestAppC
 #[gpui_kit::test]
 fn a_chat_beside_a_workflows_graph_has_no_head_of_its_own(cx: &mut TestAppContext) {
     let mut shown = open(pictured(), Place::Chat(id(201).into()), cx);
-    let lie_in = |card: Option<Card>, shown: &mut Shown<'_>| {
+    let lies_beside = |beside: bool, shown: &mut Shown<'_>| {
         shown
             .page
-            .update(shown.cx, |page, cx| page.lie_in(card, cx));
+            .update(shown.cx, |page, cx| page.lies_beside(beside, cx));
         settle(shown.cx);
     };
     assert!(shown.place("chat/head").is_some());
-    let closes: Rc<Cell<bool>> = Rc::default();
-    let own = closes.clone();
-    let card = Card {
-        close: Some(Rc::new(move |_, _| own.set(true))),
-        home: None,
-    };
-    lie_in(Some(card), &mut shown);
+    lies_beside(true, &mut shown);
     assert!(shown.place("chat/head").is_none());
     assert!(shown.place("message-box").is_some());
-    lie_in(None, &mut shown);
+    lies_beside(false, &mut shown);
     assert!(shown.place("chat/head").is_some());
-    assert!(!closes.get());
 }

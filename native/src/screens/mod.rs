@@ -36,11 +36,6 @@ pub fn begin(cx: &mut App) {
     Shelves::of(cx);
 }
 
-/// How many screens there are, once a computer told of its own.
-pub fn count(cx: &App) -> Option<usize> {
-    Shelves::get(cx)?.read(cx).count()
-}
-
 /// The screens kept on the computer `environment`, as it last listed them, each by its id and title.
 pub fn kept(environment: &str, cx: &App) -> Vec<(SharedString, SharedString)> {
     let Some(shelves) = Shelves::get(cx) else {

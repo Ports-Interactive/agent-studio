@@ -49,7 +49,7 @@ fn words_are_looked_for_in_a_chat_alone(cx: &mut TestAppContext) {
         assert_eq!(on(cx), before);
         assert!(place("find-close", cx).is_none());
     }
-    for page in [Place::Settings, Place::Usage, Place::Connections] {
+    for page in [Place::Settings, Place::Usage, Place::Now] {
         cx.update(|_, cx| go(page, cx));
         settle(cx);
         keys("ctrl-f f3", cx);

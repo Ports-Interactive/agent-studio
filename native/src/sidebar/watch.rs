@@ -146,6 +146,15 @@ impl Watch {
         self.finished.is_marked(chat)
     }
 
+    /// Has these chats finished while their reader looked elsewhere, for pictures and tests.
+    #[cfg(any(test, feature = "pictures", feature = "checks"))]
+    pub fn holds_unread(&mut self, chats: Vec<SharedString>, cx: &mut Context<Self>) {
+        for chat in chats {
+            self.finished.mark(chat);
+        }
+        cx.notify();
+    }
+
     /// Whether a chat an agent started holds an answer to its user that they have not seen: what it
     /// did for its starter is that chat's to tell.
     pub fn answered_unseen(&self, chat: &Row, now: Millis) -> bool {

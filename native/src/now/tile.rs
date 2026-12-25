@@ -6,7 +6,8 @@ use crate::{
     kit::{El, dot, el, icon, item, menu, print, rich, soft},
     look::HasLook,
     model::{
-        HasModel, Location, Place, Provider, Row, StepStatus, folder_name, limits,
+        HasModel, Location, Place, Provider, Row, StepStatus, background::RunKind, folder_name,
+        limits,
     },
     questions, sidebar,
     sidebar::{Light, LightState},
@@ -77,6 +78,14 @@ fn steps(row: &Row) -> Option<El> {
     })
 }
 
+/// What the one Monitor of `chat` watches, as its agent called it.
+fn watched(chat: &str, cx: &App) -> Option<SharedString> {
+    let runs = &cx.model().background.read(cx).of(chat)?.runs;
+    let mut watches = runs.iter().filter(|run| run.kind == RunKind::Monitor);
+    let first = watches.next()?;
+    watches.next().is_none().then(|| first.label.clone())
+}
+
 /// The accounts a chat stopped at a limit can go on with.
 fn other_accounts(row: &Row, cx: &App) -> Vec<(SharedString, SharedString)> {
     let settings = cx.model().workspace.read(cx).settings();
@@ -145,11 +154,10 @@ impl Now {
     }
 
     /// What went wrong, with going over it again.
-    fn failed(row: &Row, cx: &App) -> El {
+    fn failed(row: &Row) -> El {
         let last = row.last().and_then(|last| last.error.clone());
         let says = last.filter(|says| !says.is_empty()).unwrap_or_else(|| "The reply failed.".into());
         let (again, opened) = (row.id.clone(), row.id.clone());
-        let _ = cx;
         el("div.ask.bad").child(el("p").children(rich(&says))).child(
             el("div.acts")
                 .child(
@@ -177,9 +185,21 @@ impl Now {
     }
 
     fn waits(row: &Row, light: &Light, cx: &mut App) -> Vec<El> {
-        let line = el("p.does").children(light.draw()).child(el("span").child(light.why.clone()));
         let now = cx.model().clock.read(cx).now();
-        if !limits::at_limit(row, now) {
+        let until = limits::limited_until(row).filter(|until| *until > now);
+        // What it waits for in a few words, all of it on hover.
+        let does = match until {
+            Some(until) => format!("Usage limit, back {}", usage::at(until, now)),
+            None => match watched(&row.id, cx) {
+                Some(watched) => watched.to_string(),
+                None => light.why.split(": ").next().unwrap_or_default().to_owned(),
+            },
+        };
+        let line = el("p.does")
+            .title(light.why.clone())
+            .children(light.draw())
+            .child(el("span").child(does));
+        if until.is_none() {
             return vec![line];
         }
         let id = row.id.clone();
@@ -251,7 +271,7 @@ impl Now {
                 let asked = self.asked(&row, window, cx);
                 tile.class("is-needs").children(asked)
             }
-            LightState::Failed => tile.class("is-needs").class("is-bad").child(Self::failed(&row, cx)),
+            LightState::Failed => tile.class("is-needs").class("is-bad").child(Self::failed(&row)),
             LightState::Works => tile.class("is-work").children(Self::works(&row, light, cx)),
             LightState::Waits(_) => tile.class("is-wait").children(Self::waits(&row, light, cx)),
             LightState::Done => tile.class("is-done").children(Self::done(&row)),
@@ -262,8 +282,8 @@ impl Now {
     pub(super) fn flow(run: &workflows::Listed, cx: &App) -> El {
         let own = run.id.clone();
         let glyph = if run.dynamic { "target" } else { "workflow" };
-        let began = run.began.map(|at| format!("Workflow, started {}", usage::at(at, format::now())));
-        let _ = cx;
+        let now = cx.model().clock.read(cx).now();
+        let began = run.began.map(|at| format!("Workflow, started {}", usage::at(at, now)));
         let head = el("button.tile-head")
             .key(SharedString::from(format!("now/open/{own}")))
             .child(el("span.tile-icon").child(icon(glyph, 16.)))

@@ -39,6 +39,11 @@ fn own_lines(name: &str) -> String {
     inside.unwrap_or_default()
 }
 
+/// Whether there is an icon `name`, for one whose name comes from elsewhere.
+pub fn has_icon(name: &str) -> bool {
+    ICONS.binary_search_by(|(own, ..)| (*own).cmp(name)).is_ok() || crate::assets::has_icon(name)
+}
+
 /// The icon `name`, `size` wide and high.
 pub fn icon(name: &str, size: f32) -> El {
     let pixels = in_pixels();

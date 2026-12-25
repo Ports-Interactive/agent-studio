@@ -1,8 +1,6 @@
 //! The scenes, each laid out as the page of its name in ../page/scenes.
-mod administration;
 mod bars;
 mod buttons;
-mod cards;
 mod choices;
 mod colors;
 mod context;
@@ -17,7 +15,6 @@ mod pickers;
 mod prose;
 mod questions;
 mod reservations;
-mod resources;
 mod screens;
 mod scrolling;
 mod template_fields;
@@ -31,11 +28,13 @@ mod worktrees;
 
 use crate::shot::Shot;
 use agent_studio_native::{
-    format,
+    format, frame,
     look::{self, HasLook},
     model::{HasModel, Model, Place, staged::Staged},
+    now::{self, News, Of},
     settings,
     shell::Shell,
+    sidebar,
     ui::TextStyles,
 };
 use gpui_kit::{
@@ -87,6 +86,7 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
     let workspace = shot.workspace.clone().unwrap_or_else(|| json!({}));
     settings::Played::stand_in(&workspace["answers"], cx);
     let images = workspace["images"].clone();
+    let (feed, unread) = (workspace["feed"].clone(), workspace["unread"].clone());
     let staged = Model::stage(workspace, now, cx);
     cx.set_global(Staging(staged.clone()));
     if images.is_object() {
@@ -107,16 +107,24 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
     agent_studio_native::screens::begin(cx);
     let place = match shot.place.as_deref() {
         None => Place::NewChat,
-        Some("connections") => Place::Connections,
         Some("settings") => Place::Settings,
-        Some("costs" | "usage") => Place::Usage,
+        Some("usage") => Place::Usage,
         Some("now") => Place::Now,
-        Some(place) => match place.strip_prefix("workflow:") {
-            Some(id) => {
+        // A page of Usage or of Settings, as `usage/costs`.
+        Some(place) => match place.split_once(['/', ':']) {
+            Some(("usage", page)) => {
+                frame::go_usage(page.to_owned(), cx);
+                Place::Usage
+            }
+            Some(("settings", page)) => {
+                frame::go_setting(page.to_owned(), cx);
+                Place::Settings
+            }
+            Some(("workflow", id)) => {
                 workflows::open(id.to_owned(), cx);
                 Place::NewChat
             }
-            None => Place::Chat(place.to_owned().into()),
+            _ => Place::Chat(place.to_owned().into()),
         },
     };
     let nav = cx.model().nav.clone();
@@ -125,6 +133,20 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
         nav.highlighted = shot.highlight.clone().map(Into::into);
     });
     let shell = cx.new(|cx| Shell::new(window, cx));
+    let unread = serde_json::from_value(unread).unwrap_or_default();
+    let watch = sidebar::pending_watch(cx);
+    watch.update(cx, |watch, cx| watch.holds_unread(unread, cx));
+    let news = feed.as_array().into_iter().flatten();
+    let news = news.filter_map(|own| {
+        Some(News {
+            at: format::parse(own["at"].as_str()?)?,
+            icon: own["icon"].as_str()?.to_owned().leak(),
+            of: Of::Chat(own["chat"].as_str()?.to_owned().into()),
+            says: own["says"].as_str()?.to_owned().into(),
+        })
+    });
+    let news = news.collect();
+    now::feed(cx).update(cx, |feed, cx| feed.hold(news, cx));
     let draw: Draw =
         Box::new(move |_, _| div().size_full().child(shell.clone()).into_any_element());
     Some(cx.new(|_| Scene(draw)))
@@ -140,11 +162,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
         "usage-panel" => {
             usage::stage(cx);
             Box::new(usage::panel)
-        }
-        "usage-lists" => {
-            usage::stage(cx);
-            usage::read_all(cx);
-            Box::new(usage::lists)
         }
         "usage-time" | "usage-time-end" | "usage-time-short" => {
             usage::stage_time(cx);
@@ -182,10 +199,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
         "scrolling" => {
             let state = cx.new(|cx| scrolling::State::new(window, cx));
             Box::new(move |window, cx| scrolling::draw(&state, window, cx))
-        }
-        "cards" => {
-            let cards = cards::open(cx);
-            Box::new(move |window, cx| cards::draw(&cards, window, cx))
         }
         "ink" => Box::new(ink::draw),
         "icons" => Box::new(icons::draw),
@@ -261,26 +274,15 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
         }
         "reservation-holds" => reservations::cards("holds", 2, [740., 310.], cx),
         "reservation-actives" => reservations::cards("underWay", 3, [420., 390.], cx),
-        "reservation-marks" => Box::new(reservations::marks),
-        "reservation-gauge" => reservations::gauge(cx),
-        "reservations-now" | "reservations-end" => reservations::window("now", cx),
-        "reservations-past" => reservations::window("past", cx),
-        "reservations-empty" => reservations::window("empty", cx),
         "bars" => bars::draw(cx),
-        "resource-meters" => resources::meters(cx),
-        "resources" => resources::window(cx),
         name if name.starts_with("context") => {
             context::open(name, cx);
             Box::new(context::draw)
         }
         "rewind" | "undo-files" | "undone-files" | "undo-checking" | "undo-failed"
-        | "import-chats" | "import-reading" | "import-empty" => {
+        => {
             history::open(name, cx);
             Box::new(history::draw)
-        }
-        "administration" => {
-            administration::open(cx);
-            Box::new(administration::draw)
         }
         "swatches" => {
             let state = cx.new(web::Swatches::new);

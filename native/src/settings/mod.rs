@@ -46,6 +46,9 @@ use std::collections::HashMap;
 /// A part of a page, by its name.
 type Part = (&'static str, AnyView);
 
+/// How wide what a page holds is at most (`.settings .narrow`).
+const WIDEST: f32 = 620.;
+
 /// Everything the page shows.
 pub struct Settings {
     find: Entity<InputState>,
@@ -184,14 +187,15 @@ impl Render for Settings {
         let phone = frame::Fit::of(window).phone();
         let expected = frame::page_wide(window, cx) - if phone { 28. } else { 280. };
         let id = ElementId::from("settings");
-        let (wide, measures) = container_width_of(&id, px(expected.min(620.)), window, cx);
+        let (wide, measures) = container_width_of(&id, px(expected), window, cx);
+        let wide = wide.min(px(WIDEST));
         let name = SETTINGS.iter().find(|(id, ..)| *id == now).map_or("", |own| own.1);
         let parts: Vec<Child> = parts.into_iter().map(|part| Self::slides(part, wide, cx)).collect();
         let column = el("div.narrow")
             .key(SharedString::from(format!("setting/{now}/page")))
             .child(el("h3").child(name))
-            .child(el("div").put(measures))
             .children(parts);
+        let column = el("div").put(measures).child(column);
         let page = el("div.page.settings").child(self.list(now, cx)).child(column);
         let scrolls = SharedString::from(format!("settings/{now}/scroll"));
         el("div.view")

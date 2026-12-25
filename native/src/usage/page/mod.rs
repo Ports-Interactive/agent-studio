@@ -2,6 +2,8 @@
 //! and what this computer is at. One shows at a time, and each stays as it was left.
 mod computer;
 mod limits;
+#[cfg(test)]
+mod tests;
 mod time;
 
 pub use limits::{at, limit_cards, purses, read_all, stands};
@@ -14,7 +16,7 @@ use crate::{
     ui::{container_width_of, draws},
 };
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, ElementId, InteractiveElement as _, IntoElement,
+    AnyView, App, AppContext as _, Context, ElementId, IntoElement,
     Pixels, Render, ScrollHandle, SharedString, Task, Window, px,
 };
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
@@ -143,7 +145,7 @@ impl Render for UsagePage {
         let (view, scroll) = self.view(window, cx);
         let list = PAGES.map(|(id, name)| (id, SharedString::from(name), None));
         let choose = tabs("Usage", &now, list.into(), |page, _, cx| frame::go_usage(page, cx));
-        let does = vec![choose.occlude().into(), el("span.gap").into()];
+        let does = vec![choose, el("span.gap")];
         let head = frame::page_head("Usage", Some("chart-column"), does, window, cx);
         let page = el("div.page").key(SharedString::from(format!("usage/{now}/page"))).put(view);
         let scrolls = SharedString::from(format!("usage/{now}/scroll"));

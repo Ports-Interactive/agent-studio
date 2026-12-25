@@ -2,7 +2,7 @@
 //! docs/PERFORMANCE.md). It counts the parts drawn rather than the time they take, so it tells the same
 //! on a busy computer. scripts/native-speed.mjs tells the time.
 use crate::{
-    format,
+    format, frame,
     identity::VERSION,
     look::{self, HasLook},
     model::{HasModel, Model, Place, Reading, staged::Staged},
@@ -10,8 +10,7 @@ use crate::{
     shell::Shell,
     testing::{place, settle, shapes, stage},
     ui::{
-        self, Button, Measures, TITLE_BAR, drawn, icon, kept, measured, scroll_box, sliding,
-        spinner,
+        self, Button, Measures, drawn, icon, kept, measured, scroll_box, sliding, spinner,
     },
 };
 use gpui_kit::{
@@ -121,10 +120,17 @@ fn over(
     (staged, cx)
 }
 
+/// A workspace the pictures of the window are of, by its name there.
+fn sample(name: &str) -> Value {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/pictures/workspaces");
+    let text = std::fs::read_to_string(format!("{folder}/{name}.json")).unwrap();
+    serde_json::from_str(&text.replace("$version", VERSION)).unwrap()
+}
+
 /// Turns the wheel at the side of a page, where nothing answers the pointer, a frame after another as
 /// it glides, and answers what those frames drew.
 fn scrolled(by: f32, cx: &mut VisualTestContext) -> BTreeMap<String, usize> {
-    let beside = point(px(256.), px(500.));
+    let beside = point(px(296.), px(500.));
     cx.simulate_mouse_move(beside, None, Modifiers::default());
     frames(cx);
     drawn();
@@ -144,34 +150,29 @@ fn scrolled(by: f32, cx: &mut VisualTestContext) -> BTreeMap<String, usize> {
 /// A page that scrolls moves its parts as they were drawn, whatever shows on it.
 #[gpui_kit::test]
 fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
-    let full = concat!(env!("CARGO_MANIFEST_DIR"), "/pictures/workspaces/full.json");
-    let full = std::fs::read_to_string(full)
-        .unwrap()
-        .replace("$version", VERSION);
-    let (_, cx) = over(serde_json::from_str(&full).unwrap(), Place::Connections, cx);
+    let (_, cx) = over(sample("world"), Place::Now, cx);
     let pages = [
-        (Place::Connections, "connections"),
-        (Place::Settings, "settings"),
-        (Place::Usage, "costs"),
+        ("now", "now"),
+        ("usage/limits", "usage/limits"),
+        ("usage/costs", "costs"),
+        ("settings/accounts", "settings"),
     ];
     for (page, holds) in pages {
-        cx.update(|_, cx| {
-            let nav = cx.model().nav.clone();
-            nav.update(cx, |nav, cx| nav.go(page.clone(), cx));
+        cx.update(|_, cx| match page.split_once('/') {
+            Some(("settings", page)) => frame::go_setting(page, cx),
+            Some((_, page)) => frame::go_usage(page, cx),
+            None => {}
         });
         settle(cx);
         frames(cx);
         // Never as far as an end, where it would come to rest and be drawn anew.
         for by in [31., -29., 23.] {
-            let mut drew = scrolled(by, cx);
-            // The sample of Settings lies on whole pixels from where it begins to stay in sight.
-            let sample = drew.remove("appearance/sample").unwrap_or(0);
-            assert!(sample <= 1, "it was drawn {sample} times");
+            let drew = scrolled(by, cx);
             // The page itself, around its parts.
-            assert!(drew[holds] >= 10, "{page:?} by {by}: {drew:?}");
-            let around = |name: &str| name == holds || AROUND.contains(&name);
+            assert!(drew[holds] >= 10, "{page} by {by}: {drew:?}");
+            let around = |name: &str| [holds, "usage"].contains(&name) || AROUND.contains(&name);
             let parts: Vec<_> = drew.keys().filter(|name| !around(name)).collect();
-            assert!(parts.is_empty(), "{page:?} by {by}: {drew:?}");
+            assert!(parts.is_empty(), "{page} by {by}: {drew:?}");
         }
     }
 }
@@ -180,11 +181,7 @@ fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
 /// is drawn beyond what shows either.
 #[gpui_kit::test]
 fn what_is_read_aloud_is_drawn_where_it_shows(cx: &mut TestAppContext) {
-    let full = concat!(env!("CARGO_MANIFEST_DIR"), "/pictures/workspaces/full.json");
-    let full = std::fs::read_to_string(full)
-        .unwrap()
-        .replace("$version", VERSION);
-    let (_, cx) = over(serde_json::from_str(&full).unwrap(), Place::Connections, cx);
+    let (_, cx) = over(sample("world"), Place::Settings, cx);
     // How much the frame draws, in sight or not.
     let draws = |cx: &mut VisualTestContext| {
         scrolled(40., cx);
@@ -197,112 +194,34 @@ fn what_is_read_aloud_is_drawn_where_it_shows(cx: &mut TestAppContext) {
     assert!(in_sight * 3 < whole * 2, "{in_sight} of {whole}");
 }
 
-/// The pointer picks what lies under it in a chart that moved with its page, and what tells of that
-/// stays within what scrolls.
+/// What a page shows of the accounts is drawn anew as they change, and not as chats do, which is all
+/// the time.
 #[gpui_kit::test]
-fn a_chart_that_slid_is_picked_where_it_lies(cx: &mut TestAppContext) {
-    let full = concat!(env!("CARGO_MANIFEST_DIR"), "/pictures/workspaces/full.json");
-    let full = std::fs::read_to_string(full)
-        .unwrap()
-        .replace("$version", VERSION);
-    let (_, cx) = over(serde_json::from_str(&full).unwrap(), Place::Usage, cx);
-    frames(cx);
-    let hours = |cx: &mut VisualTestContext| {
-        cx.update(|window, _| window.debug_bounds().get("week").copied())
-            .expect("the hours of the week show")
-    };
-    // Turns the page until the hours lie so far from its top, without its coming to rest.
-    let shifts = |to: f32, cx: &mut VisualTestContext| {
-        let by = hours(cx).top().as_f32() - to;
-        cx.simulate_event(ScrollEvent {
-            position: point(px(256.), px(280.)),
-            delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
-            ..ScrollEvent::default()
+fn a_chat_that_changes_draws_nothing_of_the_accounts(cx: &mut TestAppContext) {
+    let (_, cx) = over(sample("world"), Place::Settings, cx);
+    for (page, part) in [("accounts", "settings/accounts"), ("limits", "usage/limits/agent")] {
+        cx.update(|_, cx| match page {
+            "limits" => frame::go_usage(page, cx),
+            page => frame::go_setting(page, cx),
+        });
+        settle(cx);
+        frames(cx);
+        drawn();
+        cx.update(|_, cx| {
+            let accounts = cx.model().accounts.clone();
+            accounts.update(cx, |_, cx| cx.notify());
         });
         cx.run_until_parked();
-    };
-    // Points at the same hour wherever the page is, and answers what is told of it.
-    let told = |cx: &mut VisualTestContext| {
-        let hours = hours(cx);
-        let at = hours.origin + point(hours.size.width * 0.5, px(4.));
-        cx.simulate_mouse_move(at, None, Modifiers::default());
+        let drew = counts();
+        assert!(drew.contains_key(part), "{page}: {drew:?}");
+        cx.update(|_, cx| {
+            let workspace = cx.model().workspace.clone();
+            workspace.update(cx, |_, cx| cx.notify());
+        });
         cx.run_until_parked();
-        cx.update(|window, _| {
-            let texts = window.drawn_texts().into_iter();
-            texts
-                .map(|(text, _)| text)
-                .find(|text| text.starts_with("Monday, "))
-        })
-    };
-    // A short window, which can bring them to its top.
-    cx.simulate_resize(size(px(1380.), px(300.)));
-    settle(cx);
-    frames(cx);
-    shifts(200., cx);
-    frames(cx);
-    let first = told(cx);
-    assert!(first.is_some());
-    cx.simulate_mouse_move(point(px(256.), px(280.)), None, Modifiers::default());
-    frames(cx);
-    shifts(150., cx);
-    assert_eq!(told(cx), first, "the page moved, and the hour with it");
-    // It goes on under the pointer, until the hour lies over the window's title.
-    let card = cx.update(|window, _| window.debug_bounds()["shown Costs"].top() + px(TITLE_BAR));
-    shifts(20., cx);
-    cx.update(|window, _| {
-        let tip = window.debug_bounds()["tip"];
-        let week = window.debug_bounds()["week"];
-        assert!(
-            tip.top() < card,
-            "the tip begins over the title: {tip:?} {card:?} {week:?}"
-        );
-        let top = card.as_f32() * window.scale_factor();
-        let quads = window.rendered_scene().quads.iter();
-        let over = quads.filter(|quad| {
-            let shows = quad.bounds.intersect(&quad.content_mask.bounds);
-            let within = quad.bounds.origin.y.as_f32()
-                >= tip.top().as_f32() * window.scale_factor() - 1.
-                && quad.bounds.origin.x.as_f32()
-                    >= tip.left().as_f32() * window.scale_factor() - 1.
-                && quad.bounds.right()
-                    <= tip.right().scale(window.scale_factor()) + gpui_kit::ScaledPixels::from(1.);
-            within && !shows.is_empty() && shows.origin.y.as_f32() < top - 1.
-        });
-        assert_eq!(over.count(), 0, "and is cut where the page is");
-    });
-}
-
-/// What an account's usage says draws that account anew, and none of the others beside it.
-#[gpui_kit::test]
-fn a_reading_draws_its_account_alone(cx: &mut TestAppContext) {
-    let full = concat!(env!("CARGO_MANIFEST_DIR"), "/pictures/workspaces/full.json");
-    let full = std::fs::read_to_string(full)
-        .unwrap()
-        .replace("$version", VERSION);
-    let (_, cx) = over(serde_json::from_str(&full).unwrap(), Place::Connections, cx);
-    frames(cx);
-    drawn();
-    cx.update(|_, cx| {
-        let accounts = cx.model().accounts.clone();
-        accounts.update(cx, |accounts, cx| {
-            let status = accounts.status("connection-3", cx).cloned().unwrap();
-            accounts.learn(&"connection-3".into(), status, cx);
-        });
-    });
-    cx.run_until_parked();
-    let drew = counts();
-    assert_eq!(drew.get("connections/account"), Some(&1), "{drew:?}");
-    // What its agent's accounts used together may be another with it.
-    assert_eq!(drew.get("connections/agent"), Some(&1), "{drew:?}");
-    // A chat that changes is no news here.
-    cx.update(|_, cx| {
-        let workspace = cx.model().workspace.clone();
-        workspace.update(cx, |_, cx| cx.notify());
-    });
-    cx.run_until_parked();
-    let drew = counts();
-    let page = drew.keys().filter(|name| name.starts_with("connections/"));
-    assert_eq!(page.count(), 0, "{drew:?}");
+        let drew = counts();
+        assert_eq!(drew.get(part), None, "{page}: {drew:?}");
+    }
 }
 
 /// Lets the window draw what asks for it.

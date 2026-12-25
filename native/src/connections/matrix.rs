@@ -170,7 +170,6 @@ impl Matrix {
         let standing = Standing::of(cx);
         let names = short_names(computers).into_iter();
         let columns = computers.iter().zip(names).map(|(view, name)| {
-            let server = view.wsl || standing.is_server(view);
             let (state, up) = standing.state(view);
             let system = view.name.split(" · ").nth(1).map(ToOwned::to_owned);
             let system = system.or_else(|| {
@@ -193,7 +192,7 @@ impl Matrix {
                 .key(SharedString::from(format!("computer/{}", view.id)))
                 .says(format!("{}, {state}", view.name))
                 .title(format!("{}, {state}", view.name))
-                .child(icon(if server { "server" } else { "laptop" }, 15.))
+                .child(icon(standing.icon(view), 15.))
                 .child(el("b").child(name))
                 .child(el("small").child(first_large(&says)))
                 .press(move |press, window, cx| {
@@ -277,15 +276,21 @@ impl Matrix {
         let sign_ins = cx.model().sign_ins.read(cx);
         let cell = match own {
             None => {
-                let connectable = standing.connectable(account);
-                if !connectable.iter().any(|own| own.id == view.id) {
+                // Antigravity keeps no accounts apart but on Windows.
+                let never = account.provider == Provider::Gemini
+                    && !view.environments.iter().any(|place| place.platform == "windows");
+                if never {
                     return el("span.mx");
                 }
+                let connectable = standing.connectable(account);
+                let off = !connectable.iter().any(|own| own.id == view.id);
+                let (state, _) = standing.state(view);
+                let why = if off { format!(": {}", first_small(state)) } else { String::new() };
                 Cell {
                     class: "",
                     mark: plus(),
-                    says: format!("Sign {} in on {}", account.name, view.name),
-                    off: false,
+                    says: format!("Sign {} in on {}{why}", account.name, view.name),
+                    off,
                 }
             }
             Some(own) if sign_ins.waits(&own.id) => Cell {
@@ -450,6 +455,12 @@ impl Matrix {
         }
         troubles
     }
+}
+
+fn first_small(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().into_iter().flat_map(char::to_lowercase);
+    first.chain(letters).collect()
 }
 
 fn first_large(text: &str) -> String {

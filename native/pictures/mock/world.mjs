@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { chromium } from 'playwright';
 import { servePage } from './dump.mjs';
-import { answersOf, earlier, usageOf, versionOf } from './machine.mjs';
+import { answersOf, catalogOf, clisOf, earlier, usageOf, versionOf } from './machine.mjs';
 
 /** The page's clock stands at 11:58 of this day as it opens. */
 const NOW = '2026-12-24T11:58:00-03:00';
@@ -100,9 +100,12 @@ function workspace(world) {
     const asks = entry.parts.filter((part) => part.k === 'ask' && !part.done);
     const questions = asks.map((part) => ({
       id: part.id,
+      revision: 1,
       status: 'pending',
       questions: part.list.map((q) => ({ id: q.ask, header: q.ask.slice(0, 12), question: q.ask, multiSelect: !!q.several, options: q.options.map(([label, description]) => ({ label, description: description ?? '' })) })),
     }));
+    // A plan it waits to have approved.
+    for (const part of entry.parts.filter((part) => part.k === 'approve' && !part.done)) questions.push({ id: part.id, revision: 1, status: 'pending', questions: [], planApproval: { action: 'exit', text: `# ${part.title}\n\n${part.steps.map((step, index) => `${index + 1}. ${step}`).join('\n')}` } });
     // What stopped it: a failure, or a limit of its account that resets later.
     const failed = entry.parts.find((part) => part.k === 'fail' && !part.done);
     const limited = entry.parts.find((part) => part.k === 'limit' && !part.done);
@@ -111,8 +114,8 @@ function workspace(world) {
       id: id(entry.id), role: 'assistant', blocks, status: stopped ? 'error' : running ? 'running' : 'complete', createdAt: iso(at), runId: id(`run ${entry.id}`),
       settings: settings({ ...chat, m: entry.m ?? chat.m, a: entry.a ?? chat.a }), modelName: world.MODELS[entry.m ?? chat.m].name, executionLabel: 'Desktop / Windows',
       ...(running && !stopped ? {} : { durationMs: Math.round((entry.end?.took ?? 48) * 1000) }), ...(questions.length ? { questions } : {}),
-      ...(failed ? { error: failed.text } : {}), ...(limited ? { usageLimit: { text: "You've hit your weekly limit" }, autoContinue: { at: iso(now + 3.4 * 3600e3), changedAt: iso(at) } } : {}),
-      ...(chat.steps && running ? { plan: { steps: chat.steps.map(([text, state]) => ({ text, status: state === 'done' ? 'complete' : state === 'now' ? 'running' : 'pending' })) } } : {}),
+      ...(failed ? { error: failed.text } : {}), ...(limited ? { usageLimit: { revision: 1, text: "You've hit your weekly limit" }, autoContinue: { at: iso(now + 3.4 * 3600e3), changedAt: iso(at) } } : {}),
+      ...(chat.steps && running ? { plan: { revision: 1, steps: chat.steps.map(([text, state], step) => ({ id: `step-${step}`, title: text, status: state === 'done' ? 'complete' : state === 'now' ? 'running' : 'pending' })) } } : {}),
     };
   };
   const conversations = [];
@@ -137,7 +140,7 @@ function workspace(world) {
     });
     conversations.push({
       id: id(chat.id), title: chat.title, titleStatus: 'generated', settings: settings(chat), location: location(chat.p), createdAt: iso(last - 60e3), updatedAt: iso(last), messages,
-      ...(chat.in === 'history' ? { archived: true } : {}), ...(chat.under ? { startedBy: { conversationId: id(chat.under) } } : {}),
+      ...(chat.in === 'history' ? { archived: true } : {}), ...(chat.under ? { startedBy: { chatId: id(chat.under) } } : {}),
     });
     place.set(chat.id, conversations.length - 1);
   }
@@ -183,10 +186,14 @@ function workspace(world) {
     folderIcons: world.PROJECTS.filter((own) => own.path).map((own) => ({ environmentId: id(envs[own.on]), path: own.path, icon: own.icon, chosenAt: iso(now - 86400e3) })),
     pins: world.CHATS.filter((own) => own.pin).map((own) => ({ conversationId: id(own.id), at: iso(now - 86400e3) })),
     appSessions: sessions,
-    preferences: { lastProvider: 'claude', modelByProvider: { claude: 'opus', codex: 'gpt-6.3-astra', gemini: 'gemini-4-neon' }, reasoningByProvider: { claude: 'max' }, recentLocations: world.PROJECTS.filter((own) => own.path).map((own) => location(own.id)) },
+    preferences: { lastProvider: 'claude', modelByProvider: { claude: 'opus', codex: 'gpt-6.3-astra', gemini: 'gemini-4-neon' }, reasoningByProvider: { claude: { opus: 'max', fable: 'max', sonnet: 'high', haiku: 'high' }, codex: { 'gpt-6.3-astra': 'high' } }, balanceAccounts: true, idleCompactTokens: 200000, recentLocations: world.PROJECTS.filter((own) => own.path).map((own) => location(own.id)) },
+    autoCompactDefaults: { claude: 400000 },
     conversations,
-    accounts: { clis: ['claude', 'codex', 'gemini'].map((own) => ({ id: own, installed: true, version: versionOf(own), auth: 'ready', detail: 'Signed in', location: 'Windows' })), statuses, usage: usageOf(accounts.map((own) => ({ ...own, key: id(own.id) })), connections, now), presence: [{ environmentId: id('vps'), online: true, connections: connections.filter((own) => own.environmentId === id('vps')).map((own) => ({ connectionId: own.id, ...statuses[own.id] })), features: ['accounts', 'usage'], queues: true, repositories: true }] },
+    accounts: { clis: ['claude', 'codex', 'gemini'].map((own) => ({ id: own, installed: true, version: versionOf(own), auth: 'ready', detail: 'Signed in', location: 'Windows' })), statuses, models: Object.fromEntries(connections.map((own) => [own.id, catalogOf(world, accounts.find((one) => id(one.id) === own.accountId).agent, MODEL, LEVEL)])), usage: usageOf(accounts.map((own) => ({ ...own, key: id(own.id) })), connections, now), presence: [{ environmentId: id('vps'), online: true, connections: connections.filter((own) => own.environmentId === id('vps')).map((own) => ({ connectionId: own.id, ...statuses[own.id] })), features: ['signIn', 'usage'], queues: true, repositories: true }], ...clisOf(id) },
     answers: { installed_fonts: [{ family: 'Consolas', mono: true }], ...answersOf(world, now, id) },
+    // The chats that ended while their reader looked elsewhere.
+    unread: world.CHATS.filter((own) => own.in === 'chats' && (own.state === 'done' || own.log.at(-1)?.parts?.some((part) => part.k === 'fail' && !part.done))).map((own) => id(own.id)),
+    feed: world.FEED.map((own) => ({ at: iso(now + own.at * 1000), icon: own.icon, chat: id(own.c), says: own.text })),
     names: Object.fromEntries(world.CHATS.map((own) => [own.id, id(own.id)])),
   };
 }

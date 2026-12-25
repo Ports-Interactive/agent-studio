@@ -646,6 +646,63 @@ mod tests {
         assert_eq!(at(2600), shows(1.));
     }
 
+    /// A kept view that lies elsewhere is drawn anew as it is placed, after everything was laid out.
+    #[gpui_kit::test]
+    fn a_view_that_is_drawn_as_it_is_placed_has_the_letters_around_it(cx: &mut TestAppContext) {
+        struct Tells(Rc<RefCell<Vec<f32>>>);
+        impl Render for Tells {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let size = window.text_style().font_size.to_pixels(window.rem_size());
+                self.0.borrow_mut().push(size.as_f32());
+                el("b")
+            }
+        }
+        let sizes = Rc::new(RefCell::new(Vec::new()));
+        let lower = Rc::new(Cell::new(false));
+        let view = cx.new(|_| Tells(sizes.clone()));
+        let own = lower.clone();
+        let cx = window(
+            move || {
+                let kept = view.clone().kept(px(80.), 0).into_any_element();
+                let letters = el("div").style("font-size: 11px").child(el("div").put(kept));
+                let above = own.get().then(|| el("div").style("height: 7.5px"));
+                el("div").children(above).child(letters)
+            },
+            cx,
+        );
+        passes(cx, 0);
+        lower.set(true);
+        passes(cx, 0);
+        let sizes = sizes.borrow();
+        assert!(sizes.len() > 1, "it was not drawn again");
+        assert!(sizes.iter().all(|size| *size == 11.), "{sizes:?}");
+    }
+
+    /// Text is set as the sheet has it, whatever stands between two of its elements sets.
+    #[gpui_kit::test]
+    fn an_element_in_a_view_has_the_letters_of_the_sheet(cx: &mut TestAppContext) {
+        use gpui_kit::{ParentElement as _, Styled as _};
+        let size = Rc::new(Cell::new(0.));
+        let told = size.clone();
+        let cx = window(
+            move || {
+                let told = told.clone();
+                let probe = gpui_kit::canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        let size = window.text_style().font_size.to_pixels(window.rem_size());
+                        told.set(size.as_f32());
+                    },
+                );
+                let view = gpui_kit::div().text_size(px(30.)).child(el("b").put(probe));
+                el("div").style("font-size: 11px").put(view)
+            },
+            cx,
+        );
+        passes(cx, 0);
+        assert_eq!(size.get(), 11.);
+    }
+
     #[gpui_kit::test]
     fn an_element_knows_what_it_holds_by_its_place(cx: &mut TestAppContext) {
         let first = Rc::new(Cell::new(true));

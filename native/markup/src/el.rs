@@ -162,6 +162,23 @@ pub fn svg(text: &str) -> El {
     el
 }
 
+/// What the sheets make of an element as `signs` write it, each in the one before it, were it to stand here:
+/// for what a view paints by itself in the look its elements would have.
+pub fn stands_as(signs: &[&'static str], window: &mut Window, cx: &mut App) -> Rc<Computed> {
+    let Some((first, more)) = signs.split_first() else {
+        return around().map_or_else(
+            || stands_as(&["div"], window, cx),
+            |own| own.computed().clone(),
+        );
+    };
+    let mut own = el(first).key(SharedString::from(format!("as {first}")));
+    let placed = own.place(window, cx);
+    match more.is_empty() {
+        true => placed.computed().clone(),
+        false => within(&placed, own.kinds(), || stands_as(more, window, cx)),
+    }
+}
+
 impl El {
     fn new(sign: Rc<Sign>) -> Self {
         Self {
@@ -672,6 +689,8 @@ struct Kid {
     above: i32,
     /// The how manieth of its siblings it is, for what the window draws by itself.
     at: u32,
+    /// It is no element of the sheet's, such as a view.
+    foreign: bool,
 }
 
 impl Kid {
@@ -682,6 +701,7 @@ impl Kid {
             order: 0,
             above: 0,
             at: 0,
+            foreign: false,
         }
     }
 
@@ -694,6 +714,7 @@ impl Kid {
             order: computed.order,
             above: computed.above * 2 + i32::from(over),
             at: 0,
+            foreign: false,
         }
     }
 }
@@ -709,6 +730,8 @@ pub struct Laid {
     /// The color those in it take from it, while that is on its way.
     tint: Option<(gpui_kit::Hsla, gpui_kit::Hsla)>,
     pulse: Option<gpui_kit::TimedTransformation>,
+    /// How text is set in it, for a view in it: one that is kept is drawn anew only as it is placed.
+    text: Option<gpui_kit::TextStyleRefinement>,
     ids: SmallVec<[LayoutId; 8]>,
 }
 
@@ -834,6 +857,7 @@ impl Sorting<'_> {
                 let at = pass_over();
                 self.kids.push(Kid {
                     at,
+                    foreign: true,
                     ..Kid::plain(element)
                 });
             }
@@ -1085,6 +1109,7 @@ impl Element for El {
         let mut laid = Laid {
             tint,
             pulse: now.pulse,
+            text: None,
             ids: SmallVec::new(),
             placed: placed.clone(),
             computed: computed.clone(),
@@ -1131,7 +1156,12 @@ impl Element for El {
         if let Some(adjust) = self.adjust.take() {
             adjust(&mut refinement);
         }
-        if sets_nothing(&computed) {
+        if laid.kids.iter().any(|kid| kid.foreign) {
+            let mut text = refinement.text.clone();
+            text.color = Some(tinted(computed.letters.color));
+            laid.text = Some(text);
+        }
+        if !placed.in_view && sets_nothing(&computed) {
             refinement.text = Default::default();
         } else if tint.is_none() {
             refinement.text.color = Some(tinted(computed.letters.color));
@@ -1243,8 +1273,11 @@ impl Element for El {
                             } else {
                                 by + offset - scrolled
                             };
-                            window.with_element_offset(offset, |window| {
-                                kid.element.prepaint(window, cx);
+                            let text = laid.text.clone().filter(|_| kid.foreign);
+                            window.with_text_style(text, |window| {
+                                window.with_element_offset(offset, |window| {
+                                    kid.element.prepaint(window, cx);
+                                });
                             });
                         }
                     })
@@ -1364,7 +1397,8 @@ impl Element for El {
     }
 }
 
-/// Whether text in an element is set as it is around that, so that it says nothing of it.
+/// Whether text in an element is set as it is around that, so that it says nothing of it. What a view
+/// between the two sets is not known here.
 fn sets_nothing(computed: &Computed) -> bool {
     let around = around();
     let same = around.is_some_and(|around| {

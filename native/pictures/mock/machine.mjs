@@ -150,14 +150,28 @@ export const answersOf = (world, now, id) => ({
   resource_usage: resources(world, now, id),
   pc_state: reservations(world, now, id),
   pc_history: measured(id, now),
+  background_work: world.CHATS.filter((own) => own.watch).map((own) => ({ kind: 'snapshot', conversationId: id(own.id), monitored: true, runs: own.back.map((run) => ({ id: run.id, runId: id(`run ${own.log.at(-1).id}`), kind: 'monitor', label: own.watch, elapsedMs: run.t * 1000 })) })),
   pc_settings: { lullMinutes: 3 },
   worktree_folder: { chosen: 'C:\\Projects', path: 'C:\\Projects\\worktrees' },
   desktop_notification_settings: { enabled: true, sound: true },
   window_behavior: { closeToTray: true, starts: false },
   app_update_status: { phase: 'current', channel: 'beta', checkedAt: now - 240_000 },
-  cli_update_status: { automatic: { claude: true, codex: true, gemini: true }, statuses: [] },
+  cli_update_status: { automatic: { claude: true, codex: true, gemini: true }, statuses: Object.keys(VERSIONS).flatMap((provider) => ['win', 'wsl', 'vps'].map((place) => ({ provider, environmentId: id(place), phase: 'current', version: VERSIONS[provider], checkedAt: now - 600_000 }))) },
   relay_resume: 'https://sync.example',
+  relay_sync: { left: 0, notice: '' },
 });
+
+/** The distribution there is, and the CLIs in each place of this computer. */
+export const clisOf = (id) => {
+  const there = (folder) => Object.fromEntries(Object.keys(VERSIONS).map((own) => [own, { id: own, installed: true, version: VERSIONS[own], auth: 'ready', detail: 'Signed in', location: folder, path: `${folder}/${own}` }]));
+  return {
+    wsl: { distributions: [{ id: id('wsl'), name: 'Ubuntu', running: true }], warning: null },
+    inventories: Object.fromEntries([['win', 'C:/CLIs'], ['wsl', '/usr/bin']].map(([place, folder]) => [id(place), Object.values(there(folder))])),
+  };
+};
+
+/** The models an account of `agent` offers. */
+export const catalogOf = (world, agent, MODEL, LEVEL) => Object.entries(world.MODELS).filter(([, own]) => own.agent === agent).map(([key, own]) => ({ id: MODEL[key], name: own.name, reasoningLevels: own.levels.map((level) => LEVEL[level]).filter((level) => level && level !== 'persistent'), defaultReasoning: '', contextWindow: 400000, fastMode: !!own.fast, persistent: own.levels.includes('Persistent') }));
 
 /** The version of an agent's CLI. */
 export const versionOf = (provider) => VERSIONS[provider];

@@ -1,13 +1,15 @@
 //! Administering a relay's private workspaces, over a relay that is played here.
 use crate::{
+    kit,
     model::{HasModel, Model, Place, staged::Staged},
-    testing::{click, keys, place, settle, stage},
+    testing::{choose, click, keys, place, settle, stage},
 };
-use gpui_kit::{
-    IntoElement, ParentElement, Styled, TestAppContext, VisualTestContext, div, px, size,
-};
+use gpui_kit::{IntoElement, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 const KEY: &str = "a-new-key-of-more-than-thirty-two-letters";
 
@@ -81,7 +83,8 @@ fn staged<'a>(
         let over: Vec<_> = nav.over().map(|(_, view)| view.clone()).collect();
         let shown = *nav.place() == Place::Settings;
         let card = shown.then(|| super::card(window, cx)).flatten();
-        let page = div().size_full().children(card).children(over);
+        let page = card.into_iter().fold(kit::page(cx), |page, card| page.put(card));
+        let page = over.into_iter().fold(page, |page, view| page.put(view));
         page.into_any_element()
     });
     cx.simulate_resize(size(px(1000.), px(900.)));
@@ -117,13 +120,13 @@ fn is_shown(name: &str, cx: &mut VisualTestContext) -> bool {
 fn a_member_sees_nothing_of_it(cx: &mut TestAppContext) {
     let (staged, cx) = staged("ana", cx);
     assert!(!staged.asked("relay_request").is_empty());
-    assert!(!is_shown("administration/create", cx) && !is_shown("workspace/owner", cx));
+    assert!(!is_shown("administration/create", cx) && !is_shown("administration/owner/manage", cx));
 }
 
 #[gpui_kit::test]
 fn a_new_workspaces_key_shows_once(cx: &mut TestAppContext) {
     let (staged, cx) = staged("owner", cx);
-    assert!(is_shown("workspace/ana", cx) && is_shown("workspace/owner", cx));
+    assert!(is_shown("administration/ana/manage", cx) && is_shown("administration/owner/manage", cx));
     click("administration/create", cx);
     assert!(
         !is_shown("administration/role", cx),
@@ -135,15 +138,15 @@ fn a_new_workspaces_key_shows_once(cx: &mut TestAppContext) {
     keys("enter", cx);
     let wants = json!({ "name": "Guest", "role": "member" });
     assert_eq!(changes(&staged), [("POST ".to_owned(), wants)]);
-    assert!(is_shown("administration/key/box", cx));
+    assert!(is_shown("administration/key", cx));
     click("administration/copy", cx);
     let copied = cx.read_from_clipboard().and_then(|copied| copied.text());
     assert_eq!(copied.as_deref(), Some(KEY));
     click("administration/done", cx);
     assert!(!is_shown("workspace-administration", cx));
-    assert!(is_shown("workspace/new", cx));
+    assert!(is_shown("administration/new/manage", cx));
     click("administration/new/manage", cx);
-    assert!(!is_shown("administration/key/box", cx));
+    assert!(!is_shown("administration/key", cx));
     // Another key is asked for, and confirmed.
     click("administration/rotate", cx);
     assert_eq!(changes(&staged).len(), 1);
@@ -152,7 +155,7 @@ fn a_new_workspaces_key_shows_once(cx: &mut TestAppContext) {
     click("administration/rotate", cx);
     click("administration/confirm", cx);
     assert_eq!(changes(&staged)[1].0, "POST /new/rotate");
-    assert!(is_shown("administration/key/box", cx));
+    assert!(is_shown("administration/key", cx));
 }
 
 #[gpui_kit::test]
@@ -170,10 +173,9 @@ fn a_workspace_is_renamed_and_closed(cx: &mut TestAppContext) {
     assert_eq!(changes(&staged)[1].0, "POST /ana/disable");
     // One that is closed can only be given another key.
     click("administration/ana/manage", cx);
-    click("administration/disable", cx);
-    assert!(is_shown("administration/name", cx));
+    assert!(is_shown("administration/rotate", cx) && !is_shown("administration/disable", cx));
     // This computer's own keeps its key.
-    click("administration/cancel", cx);
+    keys("escape", cx);
     click("administration/owner/manage", cx);
     click("administration/rotate", cx);
     assert!(is_shown("administration/name", cx));
@@ -184,14 +186,13 @@ fn a_workspace_is_renamed_and_closed(cx: &mut TestAppContext) {
 fn handing_the_administration_over_is_confirmed_and_ends_it_here(cx: &mut TestAppContext) {
     let (staged, cx) = staged("owner", cx);
     click("administration/ana/manage", cx);
-    click("administration/role", cx);
-    click("administration/role/options/admin", cx);
+    choose("administration/role", "Administrator", cx);
     click("administration/save", cx);
     assert!(changes(&staged).is_empty(), "it asks first");
     click("administration/confirm", cx);
     let wants = json!({ "name": "Ana", "role": "admin" });
     assert_eq!(changes(&staged), [("PUT /ana".to_owned(), wants)]);
-    assert!(!is_shown("workspace-administration", cx) && !is_shown("workspace/ana", cx));
+    assert!(!is_shown("workspace-administration", cx) && !is_shown("administration/ana/manage", cx));
     assert!(
         is_shown("administration/feedback", cx),
         "it says what became of it"
@@ -208,12 +209,12 @@ fn a_key_that_comes_after_this_relay_was_left_shows_nowhere(cx: &mut TestAppCont
     let link = cx.update(|_, cx| cx.model().link.clone());
     link.update(cx, |link, cx| link.disconnect(cx).detach());
     settle(cx);
-    assert!(!is_shown("workspace-administration", cx) && !is_shown("workspace/ana", cx));
+    assert!(!is_shown("workspace-administration", cx) && !is_shown("administration/ana/manage", cx));
     let made = json!({ "id": "late", "name": "Late", "role": "member", "enabled": true });
     let answer = json!({ "status": 201, "body": { "workspace": made, "token": KEY } });
     staged.release("relay_request", Ok(answer));
     settle(cx);
-    assert!(!is_shown("administration/key/box", cx) && !is_shown("workspace/late", cx));
+    assert!(!is_shown("administration/key", cx) && !is_shown("administration/late/manage", cx));
 }
 
 #[gpui_kit::test]
@@ -223,7 +224,9 @@ fn nothing_changes_while_the_access_is_not_confirmed(cx: &mut TestAppContext) {
         "relay_request",
         |_| Err("The relay does not answer.".into()),
     );
-    click("administration/again", cx);
+    // It looks again by itself every quarter of a minute.
+    cx.executor().advance_clock(Duration::from_secs(16));
+    settle(cx);
     assert!(is_shown("administration/warning", cx));
     click("administration/create", cx);
     assert!(!is_shown("workspace-administration", cx));
@@ -231,7 +234,7 @@ fn nothing_changes_while_the_access_is_not_confirmed(cx: &mut TestAppContext) {
         Ok(json!({ "status": 403, "body": {} }))
     });
     click("administration/verify", cx);
-    assert!(!is_shown("workspace/ana", cx));
+    assert!(!is_shown("administration/ana/manage", cx));
 }
 
 #[gpui_kit::test]

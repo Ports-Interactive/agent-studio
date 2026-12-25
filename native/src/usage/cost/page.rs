@@ -222,7 +222,7 @@ impl CostPage {
         let every = chart.columns.len().div_ceil(14).max(1);
         let from_end = if chart.from_start { 0 } else { (chart.columns.len() + every - 1) % every };
         let columns = chart.columns.iter().enumerate().map(|(at, column)| {
-            let parts = column_parts(chart, column);
+            let parts = column_parts(column);
             let bars = parts.iter().filter(|(_, value)| *value > 0.).map(|(series, value)| {
                 let color = css(chart.series[*series].color.color(look));
                 el("i").style(format!("height:{}px;background:{color}", value / most * HIGH))
@@ -366,7 +366,7 @@ impl CostPage {
 
 /// What each series had of a column, by its place among them, in the order they are drawn: one alone has
 /// all of it.
-fn column_parts(chart: &Chart, column: &Column) -> Vec<(usize, f64)> {
+fn column_parts(column: &Column) -> Vec<(usize, f64)> {
     match column.parts.is_empty() {
         true => column.total.into_iter().map(|total| (0, total)).collect(),
         false => column.parts.iter().copied().enumerate().collect(),

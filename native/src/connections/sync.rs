@@ -148,10 +148,9 @@ impl Sync {
     fn computers(cx: &App) -> Vec<El> {
         let standing = Standing::of(cx);
         let lines = standing.computers().into_iter().filter(|view| !view.wsl).map(|view| {
-            let server = standing.is_server(&view);
             let (state, _) = standing.state(&view);
             el("div.line")
-                .child(icon(if server { "server" } else { "laptop" }, 16.))
+                .child(icon(standing.icon(&view), 16.))
                 .child(el("span.name").child(el("span").child(view.name.clone())))
                 .child(el("small").child(state))
         });

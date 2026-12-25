@@ -21,14 +21,11 @@ mod tests;
 pub mod words;
 
 use crate::{
-    look::HasLook,
     model::{HasModel, reservations},
     screens,
-    ui::icon,
     workflows,
 };
-use gpui_kit::{AnyElement, App, ElementId, IntoElement, SharedString};
-use signs::{Reading, Tool};
+use gpui_kit::{AnyElement, App, SharedString};
 use words::Job;
 
 pub use reply::{Live, LiveSign, live_label, pieces, takes_row};
@@ -72,33 +69,6 @@ pub fn marks(chats: &[&str], cx: &App) -> Vec<Mark> {
         return Vec::new();
     }
     standing::marks(standing.now(), chats, &|id| title(id, cx))
-}
-
-/// The sign of `mark` at the end of its chat's row, as large and in the color the row has it. `id`
-/// is the row's own: the sign moves on for as long as the row has one of its kind.
-pub fn sign(id: impl Into<ElementId>, mark: &Mark, cx: &App) -> AnyElement {
-    const SIDE: f32 = 14.;
-    let look = cx.look();
-    let id = ElementId::from((id.into(), "standing"));
-    if let Some(tool) = Tool::of_mark(mark.kind) {
-        return signs::work(id, tool, SIDE, look.accent_strong).into_any_element();
-    }
-    match mark.kind {
-        MarkKind::Reserving if mark.measuring => {
-            signs::gauge(id, Reading::Measuring, SIDE, look.accent_strong).into_any_element()
-        }
-        MarkKind::Reserving => {
-            signs::gauge(id, Reading::Waiting, SIDE, look.warning).into_any_element()
-        }
-        MarkKind::Waiting => signs::hourglass(id, SIDE, look.warning).into_any_element(),
-        _ => icon("flag", SIDE).color(look.text_muted).into_any_element(),
-    }
-}
-
-/// The gauge while nothing is reserved, for native/pictures.
-#[cfg(any(feature = "pictures", feature = "checks"))]
-pub fn still_gauge(id: &'static str, side: f32, color: gpui_kit::Hsla) -> AnyElement {
-    signs::gauge(id, Reading::Still, side, color).into_any_element()
 }
 
 /// How many chats wait for the computer, a build slot or room.

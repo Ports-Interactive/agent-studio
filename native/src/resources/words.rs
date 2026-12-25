@@ -124,27 +124,14 @@ pub enum Column {
     Cpu,
     Memory,
     Gpu,
-    GpuMemory,
 }
 
 impl Column {
-    pub const ALL: [Self; 4] = [Self::Cpu, Self::Memory, Self::Gpu, Self::GpuMemory];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Cpu => "CPU",
-            Self::Memory => "Memory",
-            Self::Gpu => "GPU",
-            Self::GpuMemory => "GPU memory",
-        }
-    }
-
     fn of(self, uses: &Use) -> f64 {
         match self {
             Self::Cpu => uses.cpu,
             Self::Memory => uses.memory,
             Self::Gpu => uses.gpu.unwrap_or(0.),
-            Self::GpuMemory => uses.gpu_memory.unwrap_or(0.),
         }
     }
 
@@ -152,7 +139,7 @@ impl Column {
         let value = self.of(uses);
         match self {
             Self::Cpu | Self::Gpu => percent(value),
-            Self::Memory | Self::GpuMemory => memory(value),
+            Self::Memory => memory(value),
         }
     }
 }

@@ -1,14 +1,12 @@
 //! What a user sees and does of what uses this computer, over an app a test plays: the checks of 1.x's
-//! tests/resources.spec.ts that are the window's own.
-use super::*;
+//! tests/resources.spec.ts that are the window's own, on the page Usage has for this computer.
 use crate::{
-    model::{Model, Place, staged::Staged},
-    testing::{click, keys, place, reads, settle, stage},
+    frame,
+    model::{HasModel, Model, Place, staged::Staged},
+    testing::{click, reads, settle, silent, stage_page},
+    usage,
 };
-use gpui_kit::{
-    AnyView, Modifiers, ParentElement, Styled, TestAppContext, VisualTestContext, div, point,
-    prelude::*, px, size,
-};
+use gpui_kit::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -92,19 +90,13 @@ fn reading() -> Value {
     })
 }
 
-const SAYS: [&str; 3] = [
-    "CPU 23% · Agent Studio 9.1%",
-    "Memory 26.0 GB of 64.0 GB · Agent Studio 4.2 GB",
-    "GPU 12% · Agent Studio 3.0%",
-];
-
-/// A window that holds the meters and what lies over them.
+/// The page of this computer, which the app reads so.
 struct Opened<'a> {
     staged: Staged,
     cx: &'a mut VisualTestContext,
 }
 
-fn opened<'a>(answer: Value, style: &'static str, cx: &'a mut TestAppContext) -> Opened<'a> {
+fn opened(answer: Value, cx: &mut TestAppContext) -> Opened<'_> {
     let staged = cx.update(|cx| {
         let settings = json!({ "provider": "claude", "model": "", "reasoning": "",
             "instructions": "" });
@@ -116,77 +108,38 @@ fn opened<'a>(answer: Value, style: &'static str, cx: &'a mut TestAppContext) ->
         });
         let staged = Model::stage(workspace, NOW, cx);
         staged.answers("resource_usage", move |_| Ok(answer.clone()));
+        staged.answers("pc_history", |_| Ok(json!([])));
+        frame::go_usage("computer", cx);
         staged
     });
-    let (_, cx) = stage(cx, |_, cx| {
-        let meters = match meters(cx) {
-            Some(Meters::Bars(row)) => vec![div().w(px(232.)).child(row).into_any_element()],
-            Some(Meters::Button(button)) => vec![div().flex().child(button).into_any_element()],
-            None => Vec::new(),
-        };
-        let over: Vec<AnyView> = {
-            let over = cx.model().nav.read(cx).over();
-            over.map(|(_, view)| view.clone()).collect()
-        };
-        div()
-            .size_full()
-            .children(meters)
-            .children(over)
-            .into_any_element()
-    });
-    cx.simulate_resize(size(px(1000.), px(1100.)));
+    let cx = stage_page(cx, usage::page);
     let mut opened = Opened { staged, cx };
-    opened.shows_as(style);
+    opened.passes(3);
     opened
 }
 
 impl Opened<'_> {
-    /// Shows the meters as Settings → Appearance has them.
-    fn shows_as(&mut self, style: &'static str) {
-        self.cx.update(|_, cx| {
-            let shows = style != "off";
-            look::change(cx, |own| {
-                own.foot.retain(|piece| piece != "meters");
-                if shows {
-                    own.foot.push("meters".into());
-                }
-            });
-        });
-        settle(self.cx);
-    }
-
+    #[track_caller]
     fn reads(&mut self, expected: &[&str]) {
         let read = reads(self.cx);
         let mut left = read.iter();
         for line in expected {
             assert!(
-                left.any(|read| read == line),
+                left.any(|read| read.contains(line)),
                 "{line:?} is not read after what stands before it in {read:#?}"
             );
         }
     }
 
-    /// The names of the table's lines of one kind: its owners, or its programs.
-    fn lines(&mut self, programs: bool) -> Vec<String> {
-        let read = reads(self.cx);
-        let mut lines = Vec::new();
-        for (at, line) in read.iter().enumerate() {
-            let Some(row) = line.strip_prefix("Row ") else {
-                continue;
-            };
-            let next = read.get(at + 1);
-            let owner = next.is_some_and(|next| next.starts_with("Button Programs of"));
-            if owner != programs {
-                let name = row.split(',').next().unwrap_or(row);
-                lines.push(name.to_owned());
-            }
-        }
-        lines
-    }
-
-    fn is_open(&mut self) -> bool {
-        self.cx
-            .update(|_, cx| cx.model().nav.read(cx).is_open("resources"))
+    /// The names of those that use the computer, as they are listed.
+    fn owners(&mut self) -> Vec<String> {
+        let read = reads(self.cx).into_iter();
+        let rows = read.filter(|line| line.contains(", CPU ") && line.contains(", Graphics "));
+        rows.map(|line| {
+            let name = line.split(", CPU ").next().unwrap_or_default();
+            name.trim_start_matches("Button ").to_owned()
+        })
+        .collect()
     }
 
     fn passes(&mut self, seconds: u64) {
@@ -195,51 +148,77 @@ impl Opened<'_> {
             settle(self.cx);
         }
     }
+
+    fn asked(&self) -> Vec<Value> {
+        self.staged.asked("resource_usage")
+    }
 }
 
 #[gpui_kit::test]
-fn the_meters_show_as_settings_have_them_and_open_who_uses_what(cx: &mut TestAppContext) {
-    let mut opened = opened(reading(), "bars", cx);
-    let says = format!("Button Resources: {}", SAYS.join("; "));
-    opened.reads(&[&says]);
-    let wide = place("resources-meters", opened.cx).unwrap().size;
-    assert_eq!(wide.width, px(232.), "a row of its own");
-    opened.shows_as("compact");
-    opened.reads(&[&says]);
-    let small = place("resources-meters", opened.cx).unwrap().size;
-    assert_eq!((small.width, small.height), (px(34.), px(34.)));
-    opened.shows_as("button");
-    opened.reads(&["Button Resources"]);
-    click("resources-button", opened.cx);
-    assert!(opened.is_open());
-    keys("escape", opened.cx);
-    assert!(!opened.is_open());
+fn the_page_tells_what_the_computer_is_at_and_who_uses_it(cx: &mut TestAppContext) {
+    let mut opened = opened(reading(), cx);
+    opened.reads(&[
+        "Group CPU 23%. Agent Studio 9.1%, everything else 14%. At most 30% in the last 10 minutes",
+        "Group Memory 26 of 64 GB. Agent Studio 4.2 GB, everything else 21.8 GB.",
+        "Group Graphics 12%.",
+        "Programs",
+        "NVIDIA GeForce RTX 5080",
+        "Agent Studio 3.0%, 6.0 GB of 16.0 GB of memory, 1.8 GB of it Agent Studio’s, 3D 12%, \
+         Video decode 1.5%",
+    ]);
+    assert!(!reads(opened.cx).iter().any(|line| line.contains("Copy")), "it does nothing");
+    assert_eq!(silent(opened.cx), Vec::<String>::new());
+    // Whoever takes the most leads, by the column that is chosen.
+    let by_cpu = ["Your programs", "Level art", "System", "Agent Studio", "Codex outside Agent Studio"];
+    assert_eq!(opened.owners(), by_cpu);
+    click("uses/by Memory", opened.cx);
+    let by_memory =
+        ["Codex outside Agent Studio", "Your programs", "Level art", "System", "Agent Studio"];
+    assert_eq!(opened.owners(), by_memory);
 
-    // Off: nothing shows and, once what shows was read for the last time, nothing is read.
-    opened.shows_as("off");
+    // A press shows the programs of whoever is no chat, the first of a long list until all are asked for.
+    let program = |at: usize, opened: &mut Opened| {
+        let name = format!("program-{at}.exe");
+        reads(opened.cx).iter().any(|line| line.contains(&name))
+    };
+    assert!(!program(9, &mut opened));
+    click("uses/user", opened.cx);
+    assert!(program(9, &mut opened) && !program(0, &mut opened));
+    opened.reads(&["program-9.exe ×10", "Show all 10"]);
+    click("uses/user/more", opened.cx);
+    assert!(program(0, &mut opened));
+    click("uses/user", opened.cx);
+    assert!(!program(9, &mut opened));
+}
+
+#[gpui_kit::test]
+fn a_chat_opens_from_its_row(cx: &mut TestAppContext) {
+    let opened = opened(reading(), cx);
+    click("uses/chat:art", opened.cx);
+    let shown = opened.cx.update(|_, cx| cx.model().nav.read(cx).place().clone());
+    assert_eq!(shown, Place::Chat("art".into()));
+}
+
+#[gpui_kit::test]
+fn who_uses_what_is_asked_for_only_while_the_page_shows(cx: &mut TestAppContext) {
+    let mut opened = opened(reading(), cx);
+    let last = opened.asked().last().cloned();
+    assert_eq!(last, Some(json!({ "history": false, "details": true })));
+    // Another page of Usage reads no computer.
+    click("Usage/Limits", opened.cx);
     opened.passes(3);
-    let asked = opened.staged.asked("resource_usage").len();
+    let asked = opened.asked().len();
     opened.passes(6);
-    assert_eq!(opened.staged.asked("resource_usage").len(), asked);
-    assert!(
-        !reads(opened.cx)
-            .iter()
-            .any(|line| line.contains("Resources"))
-    );
+    assert_eq!(opened.asked().len(), asked);
+    click("Usage/Computer", opened.cx);
+    opened.passes(3);
+    assert!(opened.asked().len() > asked);
 }
 
 #[gpui_kit::test]
-fn a_computer_that_cannot_be_read_shows_no_meters(cx: &mut TestAppContext) {
-    let mut opened = opened(Value::Null, "bars", cx);
-    assert_eq!(
-        opened.staged.asked("resource_usage")[0],
-        json!({ "history": true, "details": false })
-    );
-    assert!(
-        !reads(opened.cx)
-            .iter()
-            .any(|line| line.contains("Resources"))
-    );
+fn a_computer_that_cannot_be_read_says_so(cx: &mut TestAppContext) {
+    let mut opened = opened(Value::Null, cx);
+    opened.reads(&["Reads this computer…"]);
     // One whose GPU cannot be read shows its CPU and memory.
     let mut rest = reading();
     rest.as_object_mut().unwrap().remove("gpu");
@@ -247,125 +226,6 @@ fn a_computer_that_cannot_be_read_shows_no_meters(cx: &mut TestAppContext) {
         .staged
         .answers("resource_usage", move |_| Ok(rest.clone()));
     opened.passes(4);
-    opened.reads(&[&format!("Button Resources: {}", SAYS[..2].join("; "))]);
-}
-
-#[gpui_kit::test]
-fn who_uses_what_is_asked_for_only_while_the_window_is_open(cx: &mut TestAppContext) {
-    let mut opened = opened(reading(), "bars", cx);
-    let last = |opened: &Opened| opened.staged.asked("resource_usage").last().cloned();
-    opened.passes(4);
-    assert_eq!(
-        last(&opened),
-        Some(json!({ "history": false, "details": false }))
-    );
-    click("resources-meters", opened.cx);
-    opened.passes(4);
-    assert_eq!(
-        last(&opened),
-        Some(json!({ "history": false, "details": true }))
-    );
-    keys("escape", opened.cx);
-    opened.passes(4);
-    assert_eq!(
-        last(&opened),
-        Some(json!({ "history": false, "details": false }))
-    );
-}
-
-#[gpui_kit::test]
-fn the_window_tells_who_uses_what(cx: &mut TestAppContext) {
-    let mut opened = opened(reading(), "bars", cx);
-    click("resources-meters", opened.cx);
-    opened.passes(3);
-    opened.reads(&[
-        "Label CPU 23%",
-        "Image CPU, last 10 minutes: at most 30%",
-        "Label Agent Studio 9.1%",
-        "Label Everything else 14%",
-        "Label Memory 26.0 GB of 64.0 GB",
-        "Label GPU 12%",
-        "Heading Agent Studio",
-        "Row Level art ×3, CPU 8.0%, Memory 3.0 GB, GPU 2.5%, GPU memory 1.5 GB",
-        "Heading Everything else",
-        "Heading GPUs",
-        "Label NVIDIA GeForce RTX 5080 12%",
-        "Label Agent Studio 3.0%",
-        "Label Memory 6.0 GB of 16.0 GB",
-        "Label Agent Studio's memory 1.8 GB",
-        "Label 3D 12%",
-        "Label Video decode 1.5%",
-    ]);
-    assert!(!reads(opened.cx).iter().any(|line| line.contains("Copy")));
-    // Agent Studio's chats and the app, then everything else, by CPU.
-    let owners = |opened: &mut Opened| opened.lines(false);
-    assert_eq!(
-        owners(&mut opened),
-        [
-            "Level art ×3",
-            "App ×9",
-            "Your programs ×120",
-            "System ×150",
-            "Codex outside Agent Studio ×6",
-        ]
-    );
-
-    // A chat's programs, those in WSL marked, and what processes that ended used.
-    click("chat:art/programs", opened.cx);
-    assert_eq!(
-        opened.lines(true),
-        [
-            "UnrealEditor.exe",
-            "claude.exe ×2",
-            "Ubuntu WSL ×12",
-            "Ended processes"
-        ]
-    );
-    click("chat:art/programs", opened.cx);
-    assert_eq!(opened.lines(true), [""; 0]);
-
-    // By another column, which orders the programs too.
-    click("sort-1", opened.cx);
-    assert_eq!(
-        owners(&mut opened),
-        [
-            "Level art ×3",
-            "App ×9",
-            "Codex outside Agent Studio ×6",
-            "Your programs ×120",
-            "System ×150",
-        ]
-    );
-    // A long list of programs shows its first ones, and all on asking.
-    click("user/programs", opened.cx);
-    let programs = opened.lines(true);
-    assert_eq!(
-        (programs.len(), programs[0].as_str()),
-        (8, "program-9.exe ×10")
-    );
-    opened.reads(&["Button Show all 10"]);
-    click("user/more", opened.cx);
-    assert_eq!(opened.lines(true).len(), 10);
-    opened.reads(&["Button Show fewer"]);
-}
-
-#[gpui_kit::test]
-fn a_chat_opens_from_its_row_and_a_press_beside_the_window_closes_it(cx: &mut TestAppContext) {
-    let mut opened = opened(reading(), "bars", cx);
-    let press = |cx: &mut VisualTestContext| {
-        cx.simulate_click(point(px(5.), px(1090.)), Modifiers::default());
-        settle(cx);
-    };
-    click("resources-meters", opened.cx);
-    opened.passes(3);
-    press(opened.cx);
-    assert!(!opened.is_open());
-    click("resources-meters", opened.cx);
-    opened.passes(3);
-    click("chat:art/open", opened.cx);
-    assert!(!opened.is_open());
-    let shown = opened
-        .cx
-        .update(|_, cx| cx.model().nav.read(cx).place().clone());
-    assert_eq!(shown, Place::Chat("art".into()));
+    opened.reads(&["Group CPU 23%", "Group Memory"]);
+    assert!(!reads(opened.cx).iter().any(|line| line.starts_with("Group Graphics")));
 }

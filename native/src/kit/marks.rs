@@ -21,11 +21,16 @@ pub fn dot(color: Hsla, size: Option<f32>) -> El {
 
 /// A button that is an icon alone, whose name shows as the pointer rests on it.
 pub fn ib(name: &str, title: impl Into<SharedString>) -> El {
+    ib_of(name, 16., title)
+}
+
+/// The same with an icon of another size than the usual one.
+pub fn ib_of(name: &str, size: f32, title: impl Into<SharedString>) -> El {
     let title = title.into();
     el("button.ib")
         .title(title.clone())
         .says(title)
-        .child(icon(name, 16.))
+        .child(icon(name, size))
 }
 
 /// A quiet button with words.

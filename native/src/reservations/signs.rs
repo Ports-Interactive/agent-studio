@@ -1,179 +1,14 @@
-//! The marks of what a chat does with this computer, at the end of its row, in its running reply's
-//! cards and in the Reservations window: an hourglass whose sand runs while it waits
-//! (HourglassMark.svelte), the gauge of a chat that reserves the computer (GaugeMark.svelte), and
-//! what it has under way (WorkMark.svelte): a hammer that strikes while it builds, a flask that
+//! The marks of what a chat has under way on this computer, in its running reply's cards
+//! (WorkMark.svelte): a hammer that strikes while it builds, a flask that
 //! bubbles while it runs tests, a gamepad that rocks while it runs a game, and a train that rolls
 //! while its branch lands.
-use super::{active, standing::MarkKind};
+use super::active;
 use crate::{
     motion::{EASE_IN_OUT, eased},
-    ui::{EASE_OUT, Key, LINEAR, LiveMark, Part, Pose, cycle, keyed, live_mark, mark_part, sway},
+    ui::{EASE_OUT, Key, LINEAR, LiveMark, Pose, cycle, keyed, live_mark, mark_part, sway},
 };
 use gpui_kit::{ElementId, Hsla};
 use std::time::Duration;
-
-/// What the gauge shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reading {
-    /// Nothing is reserved.
-    Still,
-    /// The needle rests low and sways until the window opens.
-    Waiting,
-    /// It swings up and keeps reading.
-    Measuring,
-}
-
-/// The gauge, `side` pixels large.
-pub fn gauge(id: impl Into<ElementId>, reading: Reading, side: f32, color: Hsla) -> LiveMark {
-    let needle = mark_part("gauge-needle");
-    let needle = match reading {
-        Reading::Still => needle,
-        Reading::Waiting => needle
-            .still(needle_at(LOW))
-            .moves(|passed, side| waiting(passed).on(side)),
-        Reading::Measuring => needle.moves(|passed, side| measuring(passed).on(side)),
-    };
-    // Its motion begins anew with each reading.
-    let id = ElementId::from((id.into(), format!("{reading:?}")));
-    live_mark(id, side, color, [mark_part("gauge-dial"), needle])
-}
-
-/// Where the needle rests while the window waits to open.
-const LOW: f32 = -120.;
-
-/// It turns about the dial's centre, where it starts.
-fn needle_at(turn: f32) -> Pose {
-    Pose {
-        about: [0.5, 14. / 24.],
-        turn,
-        ..Pose::REST
-    }
-}
-
-fn waiting(passed: Duration) -> Pose {
-    needle_at(-128. + 20. * eased(EASE_IN_OUT, sway(passed, 2.6)))
-}
-
-fn measuring(passed: Duration) -> Pose {
-    const RISE: Duration = Duration::from_millis(700);
-    const READS: [Key; 7] = [
-        (0., 0., EASE_IN_OUT),
-        (0.14, 12., EASE_IN_OUT),
-        (0.3, -10., EASE_IN_OUT),
-        (0.46, 7., EASE_IN_OUT),
-        (0.62, -7., EASE_IN_OUT),
-        (0.8, 14., EASE_IN_OUT),
-        (1., 0., EASE_IN_OUT),
-    ];
-    let Some(reads) = passed.checked_sub(RISE) else {
-        let risen = passed.as_secs_f32() / RISE.as_secs_f32();
-        return needle_at(LOW * (1. - eased([0.34, 1.45, 0.64, 1.], risen)));
-    };
-    needle_at(keyed(&READS, cycle(reads, 1.9)))
-}
-
-/// The hourglass, `side` pixels large.
-pub fn hourglass(id: impl Into<ElementId>, side: f32, color: Hsla) -> LiveMark {
-    const PARTS: [Part; 4] = [
-        mark_part("hourglass-frame").moves(|passed, side| {
-            let whole = glass(passed);
-            Pose {
-                whole,
-                ..Pose::REST
-            }
-            .on(side)
-        }),
-        mark_part("hourglass-top")
-            .still(sand(ABOVE, 0.7))
-            .moves(|passed, side| above(passed).on(side)),
-        mark_part("hourglass-stream").moves(|passed, side| stream(passed).on(side)),
-        mark_part("hourglass-pile")
-            .still(sand(BELOW, 0.7))
-            .moves(|passed, side| below(passed).on(side)),
-    ];
-    live_mark(id, side, color, PARTS)
-}
-
-/// How long the sand takes to run and the glass to turn over.
-const RUNS: f64 = 3.;
-/// How far down the tip of the sand above is, and the middle of the foot of the pile below.
-const ABOVE: f32 = 10. / 24.;
-const BELOW: f32 = 20.6 / 24.;
-
-const fn sand(down: f32, scale: f32) -> Pose {
-    Pose {
-        about: [0.5, down],
-        scale,
-        ..Pose::REST
-    }
-}
-
-/// How far the glass has turned: over, once the sand has run.
-fn glass(passed: Duration) -> f32 {
-    const TURNS: [Key; 3] = [
-        (0.72, 0., [0.65, 0., 0.35, 1.]),
-        (0.92, 180., LINEAR),
-        (1., 180., LINEAR),
-    ];
-    keyed(&TURNS, cycle(passed, RUNS))
-}
-
-/// The sand above shrinks as the square root of the time left, so that it runs evenly.
-fn above(passed: Duration) -> Pose {
-    const DRAINS: [Key; 7] = [
-        (0., 1., LINEAR),
-        (0.175, 0.866, LINEAR),
-        (0.35, 0.707, LINEAR),
-        (0.525, 0.5, LINEAR),
-        (0.63, 0.316, LINEAR),
-        (0.7, 0., LINEAR),
-        (1., 0., LINEAR),
-    ];
-    let scale = keyed(&DRAINS, cycle(passed, RUNS));
-    Pose {
-        whole: glass(passed),
-        ..sand(ABOVE, scale)
-    }
-}
-
-fn stream(passed: Duration) -> Pose {
-    const SHOWS: [Key; 5] = [
-        (0., 0., LINEAR),
-        (0.03, 1., LINEAR),
-        (0.64, 1., LINEAR),
-        (0.7, 0., LINEAR),
-        (1., 0., LINEAR),
-    ];
-    Pose {
-        opacity: keyed(&SHOWS, cycle(passed, RUNS)),
-        whole: glass(passed),
-        ..Pose::REST
-    }
-}
-
-/// The pile grows, and slides to the neck as the glass turns: full, it is the sand above turned
-/// over, so each turn begins as the last one did.
-fn below(passed: Duration) -> Pose {
-    const FILLS: [Key; 6] = [
-        (0., 0., LINEAR),
-        (0.175, 0.5, LINEAR),
-        (0.35, 0.707, LINEAR),
-        (0.525, 0.866, LINEAR),
-        (0.7, 1., LINEAR),
-        (1., 1., LINEAR),
-    ];
-    const SLIDES: [Key; 3] = [
-        (0.82, 0., [0.55, 0., 1., 0.45]),
-        (0.92, -0.158_33, LINEAR),
-        (1., -0.158_33, LINEAR),
-    ];
-    let share = cycle(passed, RUNS);
-    Pose {
-        down: keyed(&SLIDES, share),
-        whole: glass(passed),
-        ..sand(BELOW, keyed(&FILLS, share))
-    }
-}
 
 /// What stands for work under way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,17 +28,6 @@ impl Tool {
             active::Kind::Game => Self::Gamepad,
             active::Kind::Train => Self::Train,
             active::Kind::Measuring | active::Kind::Turn => return None,
-        })
-    }
-
-    /// What stands for a row's mark, where that is of work under way.
-    pub fn of_mark(kind: MarkKind) -> Option<Self> {
-        Some(match kind {
-            MarkKind::Build => Self::Hammer,
-            MarkKind::Tests => Self::Flask,
-            MarkKind::Game => Self::Gamepad,
-            MarkKind::Train => Self::Train,
-            MarkKind::Reserving | MarkKind::Waiting | MarkKind::Turn => return None,
         })
     }
 }

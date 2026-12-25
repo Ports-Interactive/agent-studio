@@ -1,96 +1,12 @@
-//! What the report's charts and choices do under the pointer and the keyboard.
-use super::{
-    chart::columns,
-    colors::Tint,
-    rows::{Measure, Series},
-    view::{Chart, Column, Says},
-};
+//! What the page of costs does under the pointer: what is chosen is what everything on it tells.
 use crate::{
-    format,
-    model::{HasModel, Model, Place},
-    testing::{click, keys, place, reads, settle, stage},
+    format, frame,
+    model::{Model, Place, HasModel},
+    testing::{click, reads, settle, silent, stage_page},
     usage,
 };
-use gpui_kit::{
-    IntoElement, Modifiers, MouseButton, ParentElement, Styled, TestAppContext, VisualTestContext,
-    div, point, px, size,
-};
+use gpui_kit::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
-use std::{cell::Cell, rc::Rc};
-
-fn chart(totals: &[f64]) -> Chart {
-    let columns = totals.iter().enumerate().map(|(at, total)| Column {
-        mark: format!("{at}").into(),
-        title: format!("Day {at}").into(),
-        total: Some(*total),
-        ..Column::default()
-    });
-    Chart {
-        label: "Cost by day".into(),
-        columns: columns.collect(),
-        series: vec![Series {
-            key: Some("one".into()),
-            name: "Cost".into(),
-            color: Tint::ONE,
-        }],
-        says: Says::Amount(Measure::Cost),
-        height: 190.,
-        labelled: true,
-        from_start: false,
-        middle: None,
-    }
-}
-
-/// Which of seven columns the tip lies beside, each a hundred wide after an axis of fifty.
-fn told(cx: &mut VisualTestContext) -> Option<usize> {
-    let tip = place("tip", cx)?;
-    let left = f32::from(tip.left()) - 50.;
-    // After the column's middle while it has room, else before it.
-    let after = (left - 24. - 50.) / 100.;
-    let before = (left + f32::from(tip.size.width) + 24. - 50.) / 100.;
-    let near = |at: f32| (at - at.round()).abs() < 0.02;
-    [after, before]
-        .into_iter()
-        .find(|at| near(*at))
-        .map(|at| at.round() as usize)
-}
-
-#[gpui_kit::test]
-fn the_pointer_and_the_keys_pick_a_column(cx: &mut TestAppContext) {
-    let chart = Rc::new(chart(&[3., 1., 4., 1., 5., 9., 2.]));
-    let (_, cx) = stage(cx, move |_, _| {
-        let chart = columns("chart", chart.clone(), [px(50.), px(0.)], px(700.));
-        div().w(px(750.)).child(chart).into_any_element()
-    });
-    assert_eq!(told(cx), None);
-    let over = |x: f32| point(px(x), px(100.));
-    cx.simulate_mouse_move(over(270.), None, Modifiers::default());
-    settle(cx);
-    assert_eq!(told(cx), Some(2));
-    cx.simulate_mouse_move(over(20.), None, Modifiers::default());
-    settle(cx);
-    assert_eq!(told(cx), Some(0), "the nearest one beside the axis");
-    cx.simulate_mouse_move(over(820.), None, Modifiers::default());
-    settle(cx);
-    assert_eq!(told(cx), None, "away from it");
-
-    // A press takes the keyboard, whose arrows go on from what it picked.
-    cx.simulate_mouse_move(over(370.), None, Modifiers::default());
-    cx.simulate_mouse_down(over(370.), MouseButton::Left, Modifiers::default());
-    cx.simulate_mouse_up(over(370.), MouseButton::Left, Modifiers::default());
-    settle(cx);
-    assert_eq!(told(cx), Some(3));
-    keys("left", cx);
-    assert_eq!(told(cx), Some(2));
-    keys("left", cx);
-    assert_eq!(told(cx), Some(1));
-    keys("end", cx);
-    assert_eq!(told(cx), Some(6));
-    keys("home right", cx);
-    assert_eq!(told(cx), Some(1));
-    keys("escape", cx);
-    assert_eq!(told(cx), None);
-}
 
 fn read(at: f64, week: f64) -> Value {
     json!({ "checkedAt": at as i64, "balance": null, "extraUsed": null, "currency": null, "windows": [
@@ -160,67 +76,41 @@ fn what_is_chosen_is_what_everything_tells(cx: &mut TestAppContext) {
     cx.update(|cx| {
         format::set_locale("en-US");
         Model::stage(workspace(), now(), cx);
-        let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| nav.go(Place::Usage, cx));
+        frame::go_usage("costs", cx);
     });
-    let mut page = None;
-    let shows = Rc::new(Cell::new(true));
-    let shown = shows.clone();
-    let (_, cx) = stage(cx, move |window, cx| {
-        if !shown.get() {
-            page = None;
-            return div().into_any_element();
-        }
-        let page = page.get_or_insert_with(|| usage::cost_report(window, cx));
-        div().size_full().child(page.clone()).into_any_element()
-    });
-    cx.simulate_resize(size(px(1100.), px(1600.)));
-    settle(cx);
-    let week = lines(cx);
-    assert!(week.contains(&"Main: $60.00, share 75%".into()), "{week:?}");
-    assert!(
-        week.contains(&"Fable 5.2: $20.00, share 25%".into()),
-        "{week:?}"
-    );
+    let cx = stage_page(cx, usage::page);
+    let has = |cx: &mut VisualTestContext, line: &str| {
+        let lines = lines(cx);
+        assert!(lines.iter().any(|own| own == line), "{line} is not in {lines:#?}");
+    };
+    has(cx, "Main: $60.00, Share 75%");
+    has(cx, "Fable 5.2: $20.00, Share 25%");
+    assert_eq!(silent(cx), Vec::<String>::new());
     // An account chosen, everything else is about it.
-    click("account/claude:main", cx);
-    let main = lines(cx);
-    assert!(
-        main.contains(&"Opus 5.5: $60.00, share 100%".into()),
-        "{main:?}"
-    );
-    assert!(
-        !main.iter().any(|line| line.starts_with("Fable")),
-        "{main:?}"
-    );
-    assert!(
-        main.contains(&"Other: $20.00, share 25%".into()),
-        "to choose it instead: {main:?}"
-    );
+    click("costs/account/claude:main", cx);
+    has(cx, "Opus 5.5: $60.00, Share 100%");
+    assert!(!lines(cx).iter().any(|line| line.starts_with("Fable")), "{:?}", lines(cx));
+    // To choose it instead.
+    has(cx, "Other: $20.00, Share 25%");
+    click("only account", cx);
+    has(cx, "Fable 5.2: $20.00, Share 25%");
+    click("costs/account/claude:main", cx);
     // The points of a limit in place of dollars, in all and for what they cost.
-    click("tile/Weekly limit", cx);
-    assert!(
-        lines(cx).contains(&"Main: 6%, share 60%".into()),
-        "{:?}",
-        lines(cx)
-    );
+    click("costs/Weekly limits", cx);
+    has(cx, "Main: 6%, Share 60%");
     click("Amounts/Per $100", cx);
+    has(cx, "Other: 20%, Full limit $500");
     let rates = lines(cx);
-    assert!(
-        rates.contains(&"Other: 20%, full limit $500".into()),
-        "{rates:?}"
-    );
-    // The reader's choices are there again once the report is.
-    shows.set(false);
-    settle(cx);
-    shows.set(true);
-    settle(cx);
+    // The reader's choices are there again once the page is.
+    let goes = |place: Place, cx: &mut VisualTestContext| {
+        let nav = cx.update(|_, cx| cx.model().nav.clone());
+        nav.update(cx, |nav, cx| nav.go(place, cx));
+        settle(cx);
+    };
+    goes(Place::NewChat, cx);
+    goes(Place::Usage, cx);
     assert_eq!(lines(cx), rates);
-    click("account/claude:main", cx);
+    click("costs/account/claude:main", cx);
     click("Period/Today", cx);
-    assert!(
-        lines(cx).iter().all(|line| !line.starts_with("Opus")),
-        "{:?}",
-        lines(cx)
-    );
+    assert!(lines(cx).iter().all(|line| !line.starts_with("Opus")), "{:?}", lines(cx));
 }

@@ -148,6 +148,8 @@ pub struct Placed {
     pub asks: Asks,
     /// How wide the nearest box around it is whose rules go by that, and how large its letters are.
     room: Option<Room>,
+    /// Something that is no element of the sheet's, such as a view, stands between it and that.
+    pub(crate) in_view: bool,
 }
 
 impl Placed {
@@ -488,6 +490,7 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
         worked,
         asks,
         room,
+        in_view: inside != 0,
     });
     if let Some(step) = &step {
         *step.last.borrow_mut() = Some(placed.clone());

@@ -77,6 +77,15 @@ pub(super) fn label(label: &str) -> Vec<Child> {
     parts.collect()
 }
 
+/// The name of a line: a command alone is the line itself, in which no other letters stand.
+fn named(mut says: Vec<Child>) -> El {
+    let name = el("span.name");
+    match says.as_slice() {
+        [Child::El(_)] => name.children(says.pop()),
+        _ => name.child(el("span").children(says)),
+    }
+}
+
 /// A line: what it is, a few words under that, and what stands at its end.
 pub(super) struct Line {
     sign: El,
@@ -124,9 +133,7 @@ impl Line {
         let says = [&self.says, &self.under, self.stands].map(ToString::to_string);
         let says = says.into_iter().chain(self.since.clone());
         let says = says.filter(|part: &String| !part.is_empty()).collect::<Vec<_>>().join(", ");
-        let name = el("span.name")
-            .child(el("span").children(self.name))
-            .child(el("small").child(self.under));
+        let name = named(self.name).child(el("small").child(self.under));
         let line = match &chat {
             Some(_) => el("button.line"),
             None => el("div.line").role("listitem"),
@@ -415,11 +422,10 @@ impl Kept {
     }
 
     fn record(&self, at: usize, record: &Record, cx: &App) -> El {
-        let beside = match (record.contaminated, record.ran_beside.len()) {
-            (Some(true), 1) => ", something heavy ran beside it",
-            (Some(true), _) => ", heavy work ran beside it",
-            (Some(false), _) => ", nothing ran beside it",
-            (None, _) => ", never opened",
+        let beside = match record.contaminated {
+            Some(true) => ", other work ran beside it",
+            Some(false) => ", nothing ran beside it",
+            None => ", never opened",
         };
         let when = when(record.asked_at, self.read_at);
         let whose = title(&record.conversation_id, cx);
@@ -431,11 +437,7 @@ impl Kept {
             .says(says)
             .title(whose)
             .child(sign("gauge"))
-            .child(
-                el("span.name")
-                    .child(el("span").children(label(&record.purpose)))
-                    .child(el("small").child(format!("{when}{beside}"))),
-            )
+            .child(named(label(&record.purpose)).child(el("small").child(format!("{when}{beside}"))))
             .child(el("span.nums").child(if record.window_ms.is_some() { "Measured" } else { "Waited" }))
             .child(el("time").child(time(record.window_ms.unwrap_or(record.waited()) as f64 / 1000.)))
             .press(move |_, window, cx| record::open(history.clone(), at, read_at, window, cx))
@@ -458,7 +460,7 @@ impl Kept {
     }
 
     /// What its reservations took together.
-    fn together(&self) -> Option<El> {
+    fn together(&self) -> Option<String> {
         let totals = totals(&self.history.records);
         if totals.count < 2 {
             return None;
@@ -476,7 +478,7 @@ impl Kept {
                 plural(totals.refused, "command", "commands")
             ));
         }
-        Some(el("p.none").key("pc/together").child(says.join(", ")))
+        Some(says.join(", "))
     }
 }
 
@@ -506,14 +508,15 @@ impl Render for Kept {
         let builds = now.builds.as_ref();
         let slots = builds.map(|builds| builds.slots).or(now.build_slots).filter(|slots| *slots > 0);
         let head = el("h4").child("Builds, tests and measurements");
-        let head = match slots {
-            Some(slots) => {
-                let free = builds.and_then(|builds| builds.available);
-                let free = free.map(|free| format!(", {} free", format::bytes(free)));
-                let once = plural(slots, "build", "builds");
-                head.title(format!("{once} at once{}", free.unwrap_or_default()))
-            }
-            None => head,
+        let once = slots.map(|slots| {
+            let free = builds.and_then(|builds| builds.available);
+            let free = free.map(|free| format!(", {} free", format::bytes(free)));
+            format!("{} at once{}", plural(slots, "build", "builds"), free.unwrap_or_default())
+        });
+        let says: Vec<String> = once.into_iter().chain(self.together()).collect();
+        let head = match says.is_empty() {
+            true => head,
+            false => head.key("pc/all").title(says.join("\n")),
         };
         el("div.sections")
             .key("reservations")
@@ -521,7 +524,6 @@ impl Render for Kept {
             .children(live)
             .children(records)
             .children(self.more(List::Records, history.records.len(), cx))
-            .children(self.together())
             .children(turns)
             .children(self.more(List::Turns, history.turns.len(), cx))
             .children(none.map(|says| el("p.none").child(says)))

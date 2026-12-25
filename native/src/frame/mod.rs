@@ -7,7 +7,7 @@ pub mod keys;
 mod tabs;
 mod window_keys;
 
-pub use head::page_head;
+pub use head::{head_of, page_head};
 pub use tabs::{TopTabs, to_list};
 pub use window_keys::window_keys;
 
@@ -293,6 +293,12 @@ pub fn page_wide(window: &Window, cx: &App) -> f32 {
     if with_panel { lay.beside } else { lay.page }
 }
 
+/// How wide what is read and written is on a page `page` wide: the column of a chat.
+pub fn column_wide(page: f32, window: &Window, cx: &App) -> f32 {
+    let aside = if Fit::of(window).phone() { 28. } else { 40. };
+    (page - aside).min(cx.own().chat_width()).max(0.)
+}
+
 /// Whether the tabs stand above the page.
 pub fn tabbed(window: &Window, cx: &App) -> bool {
     cx.own().top.tabs && !Fit::of(window).phone()
@@ -359,10 +365,11 @@ pub fn toggle_panel(window: &Window, cx: &mut App) {
 }
 
 /// Goes to a page of Usage: `limits`, `costs`, `time` or `computer`.
-pub fn go_usage(page: &'static str, cx: &mut App) {
+pub fn go_usage(page: impl Into<SharedString>, cx: &mut App) {
     let model = cx.model().clone();
+    let page = page.into();
     model.frame.update(cx, |frame, cx| {
-        frame.usage = page.into();
+        frame.usage = page;
         cx.notify();
     });
     model.nav.update(cx, |nav, cx| nav.go(Place::Usage, cx));

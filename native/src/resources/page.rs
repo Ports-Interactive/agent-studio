@@ -23,6 +23,7 @@ const FIRST: usize = 8;
 /// How wide and high a wave is drawn, and how much of that a whole takes.
 const WAVE: [f64; 2] = [120., 28.];
 const WHOLE: f64 = 26.;
+const GB: f64 = 1_073_741_824.;
 
 /// The last ten minutes of something, each reading a share of its whole.
 fn wave(history: &[Point], share: impl Fn(&Point) -> Option<f64>) -> El {
@@ -82,10 +83,9 @@ pub fn figures(cx: &mut App) -> El {
     };
     let held = usage.memory;
     let all = if held.total > 0. { held.total } else { 1. };
-    let size = |bytes: f64| memory(bytes);
     let cpu = figure(
         "CPU",
-        percent(usage.cpu.total),
+        whole(usage.cpu.total),
         [own(usage.cpu, percent), most(|point| Some(point.cpu.total), percent)],
         wave(&history, |point| Some(point.cpu.total / 100.)),
     );
@@ -95,14 +95,14 @@ pub fn figures(cx: &mut App) -> El {
     };
     let ram = figure(
         "Memory",
-        format!("{} of {}", whole_size(held.used), size(held.total)),
+        format!("{:.0} of {:.0} GB", held.used / GB, held.total / GB),
         [own(of_memory, memory), most(|point| Some(point.memory.total), memory)],
         wave(&history, move |point| Some(point.memory.total / all)),
     );
     let gpu = usage.gpu.map(|gpu| {
         figure(
             "Graphics",
-            percent(gpu.total),
+            whole(gpu.total),
             [own(gpu, percent), most(|point| Some(point.gpu?.total), percent)],
             wave(&history, |point| Some(point.gpu?.total / 100.)),
         )
@@ -110,12 +110,12 @@ pub fn figures(cx: &mut App) -> El {
     el("div.figures").child(cpu).child(ram).children(gpu)
 }
 
-/// A size before the one it is of: `26`, where that is in gigabytes too.
-fn whole_size(bytes: f64) -> String {
-    let said = memory(bytes);
-    match said.strip_suffix(" GB") {
-        Some(size) => size.strip_suffix(".0").unwrap_or(size).to_owned(),
-        None => said,
+/// What something takes of the memory, all of a column in one unit but for the least.
+fn size(bytes: f64) -> String {
+    match bytes / GB {
+        0. => "0 GB".into(),
+        share if share < 0.05 => "<0.1 GB".into(),
+        share => format!("{share:.1} GB"),
     }
 }
 
@@ -156,6 +156,20 @@ pub struct Programs {
     all: HashSet<SharedString>,
 }
 
+/// A share as the page has it, in whole percent.
+fn whole(share: f64) -> String {
+    format!("{}%", share.round())
+}
+
+/// What `uses` has of `column`, as a number that is read at a glance.
+fn figure_of(column: Column, uses: &Use) -> String {
+    match column {
+        Column::Cpu => whole(uses.cpu),
+        Column::Memory => size(uses.memory),
+        Column::Gpu => whole(uses.gpu.unwrap_or(0.)),
+    }
+}
+
 /// The columns, by the names the page has for them.
 const COLUMNS: [(Column, &str); 3] = [
     (Column::Cpu, "CPU"),
@@ -165,12 +179,11 @@ const COLUMNS: [(Column, &str); 3] = [
 
 fn numbers(uses: &Use) -> Vec<El> {
     let cell = |column: Column| {
-        let cell = el("span").child(column.says(uses));
         let held = uses.gpu_memory.filter(|held| column == Column::Gpu && *held > 0.);
-        match held {
-            Some(held) => cell.title(format!("{} of its memory", memory(held))),
-            None => cell,
-        }
+        let of_it = held.map(|held| format!(", {} of its memory", memory(held)));
+        el("span")
+            .title(format!("{}{}", column.says(uses), of_it.unwrap_or_default()))
+            .child(figure_of(column, uses))
     };
     COLUMNS.map(|(column, _)| cell(column)).into()
 }
@@ -188,7 +201,7 @@ impl Programs {
         let has_any = !owner.programs.is_empty();
         let open = self.open.contains(&id) && has_any;
         let chat = owner_chat(&owner.owner).cloned();
-        let several = (owner.processes > 1).then(|| format!(" ×{}", owner.processes));
+        let several = (owner.processes > 1).then(|| format!("{} processes", owner.processes));
         let own = cx.weak_entity();
         let toggles = {
             let id = id.clone();
@@ -206,11 +219,10 @@ impl Programs {
             .says(says)
             .expanded(open)
             .disabled(!has_any && chat.is_none())
-            .child(
-                el("span")
-                    .child(name.clone())
-                    .children(several.map(|several| el("small").child(several))),
-            )
+            .child(match several {
+                Some(several) => el("span").title(several).child(name.clone()),
+                None => el("span").child(name.clone()),
+            })
             .children(numbers(&owner.uses))
             // A chat opens, and any other shows its programs, which a chat's menu does.
             .press(move |_, _, cx| match &opens {

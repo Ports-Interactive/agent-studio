@@ -61,9 +61,24 @@ pub fn slides<V: 'static>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> Child {
+    slides_but_for(name, id, width, (ui::made_of(of), &[]), draw, window, cx)
+}
+
+/// As `slides`, though not drawn again as the entities of `of` change, whose number tells as much of
+/// them as the part shows.
+pub fn slides_but_for<V: 'static>(
+    name: &'static str,
+    id: impl Into<ElementId>,
+    width: Pixels,
+    (of, but_for): (u64, &[EntityId]),
+    draw: impl Fn(&mut V, &mut Window, &mut Context<V>) -> El + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> Child {
     let view = cx.entity();
     let draw = move |window: &mut Window, cx: &mut App| {
         view.update(cx, |view, cx| draw(view, window, cx).into_any_element())
     };
-    sliding(name, id, width, of, draw, window, cx)
+    let of = (ui::made_of((of, standing(cx))), but_for);
+    Child::Any(ui::sliding_but_for(name, id, width, of, draw, window, cx))
 }

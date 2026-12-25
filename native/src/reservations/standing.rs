@@ -1,11 +1,11 @@
 //! Where each chat stands with this computer, which its row in the sidebar marks (`pcMarks` in
-//! src/lib/pc-reservations.ts), and what the gauge at the sidebar's foot says of all of them.
+//! src/lib/pc-reservations.ts).
 use super::{
     active::{self, active},
     hold::{self, hold},
-    words::{described, named, plural},
+    words::described,
 };
-use crate::model::reservations::{Phase, Reservation, Snapshot, Weight};
+use crate::model::reservations::{Phase, Snapshot};
 use gpui_kit::SharedString;
 
 /// What a chat has under way on this computer or waits for, as its row marks it.

@@ -94,8 +94,12 @@ mod name_tests {
     fn a_computer_is_named_as_shortly_as_it_can_be_told() {
         let of = |names: &[&str]| {
             let views = names.iter().map(|name| ComputerView {
+                id: SharedString::default(),
+                computer_id: SharedString::default(),
                 name: (*name).to_owned().into(),
-                ..ComputerView::default()
+                environments: Vec::new(),
+                wsl: false,
+                host_name: SharedString::default(),
             });
             short_names(&views.collect::<Vec<_>>())
         };

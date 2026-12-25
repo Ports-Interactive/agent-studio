@@ -126,6 +126,12 @@ impl Finished {
         self.marks.contains_key(chat)
     }
 
+    /// Has `chat` finished while its reader looked elsewhere, for pictures and tests.
+    #[cfg(any(test, feature = "pictures", feature = "checks"))]
+    pub fn mark(&mut self, chat: SharedString) {
+        self.marks.insert(chat.clone(), chat);
+    }
+
     /// The chat was read. Answers whether it was marked.
     pub fn read(&mut self, chat: &str) -> bool {
         self.marks.remove(chat).is_some()

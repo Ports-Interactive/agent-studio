@@ -7,7 +7,7 @@ mod standing;
 mod swaps;
 
 use crate::{
-    format,
+    format, frame,
     identity::VERSION,
     model::{Model, Place, staged::Staged},
     settings::Played,
@@ -95,12 +95,20 @@ fn scene<'a>(
     let flow = place.and_then(|place| place.strip_prefix("workflow:"));
     let at = match place.filter(|_| flow.is_none()) {
         None => Place::NewChat,
-        Some("connections") => Place::Connections,
-        Some("settings") => Place::Settings,
-        Some("costs") => Place::Usage,
+        Some("now") => Place::Now,
+        Some(page) if page.starts_with("settings") => Place::Settings,
+        Some(page) if page.starts_with("usage") => Place::Usage,
         Some(chat) => Place::Chat(chat.to_owned().into()),
     };
     let (staged, cx) = open(workspace(app), at, cx);
+    // One of their pages, as `usage/costs`.
+    if let Some((of, page)) = place.and_then(|place| place.split_once('/')) {
+        cx.update(|_, cx| match of {
+            "settings" => frame::go_setting(page.to_owned(), cx),
+            _ => frame::go_usage(page.to_owned(), cx),
+        });
+        settle(cx);
+    }
     if let Some(flow) = flow {
         cx.update(|_, cx| match flow {
             "new" => workflows::new_chat(cx),

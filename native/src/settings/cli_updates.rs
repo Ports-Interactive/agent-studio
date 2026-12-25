@@ -104,7 +104,8 @@ impl Render for CliUpdates {
             let change = cx.processor(move |card: &mut Self, automatic, _, cx| {
                 card.act(cx, |held, cx| held.set_automatic(provider, automatic, cx));
             });
-            let name = format!("Update {} by itself", cli_name(provider));
+            let name = cli_name(provider).trim_end_matches(" CLI");
+            let name = format!("Update {name} by itself");
             let own = switch(name, note.map(Into::into), on, !self.busy, change)
                 .key(SharedString::from(format!("update-{}", provider.id())));
             match says.is_empty() {

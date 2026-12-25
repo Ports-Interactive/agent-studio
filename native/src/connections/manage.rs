@@ -319,10 +319,7 @@ impl ManageAccount {
             form.sources.insert(id.clone(), source);
             cx.notify();
         });
-        let label = match computer {
-            Some(computer) => format!("Instructions, skills and servers on {computer} from"),
-            None => "Instructions, skills and servers from".into(),
-        };
+        let label = "Instructions, skills and servers from";
         let picks = pick("Context", chosen.clone(), choices, choose)
             .unknown("Its source is gone")
             .off(self.busy || running)
@@ -342,6 +339,12 @@ impl ManageAccount {
                     clis.update(cx, |clis, cx| clis.allow_sharing(cx));
                 })
         });
+        // Which computer's it is, where the account is on several.
+        let note = match (computer, note) {
+            (Some(computer), Some(note)) => Some(format!("On {computer}. {note}").into()),
+            (Some(computer), None) => Some(format!("On {computer}").into()),
+            (None, note) => note,
+        };
         let line = opt(label, note, vec![picks.into()]);
         let allow = allow.map(|allow| el("div.acts").child(allow));
         let refused = refused.filter(|_| asks).map(|error| trouble(&error));
@@ -355,10 +358,7 @@ impl ManageAccount {
             standing.connectable(account).into_iter().map(|own| own.id).collect();
         let computers = standing.computers().into_iter();
         let lines = computers.map(|computer| {
-            let glyph = match computer.wsl || standing.is_server(&computer) {
-                true => "server",
-                false => "laptop",
-            };
+            let glyph = standing.icon(&computer);
             let own = standing.connections_on(&account.id, Some(&computer.id));
             let first = own.first().copied();
             let status = first.map(|own| standing.status(own));

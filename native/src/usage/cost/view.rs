@@ -207,7 +207,6 @@ pub struct View {
     pub measure: Measure,
     pub names: Names,
     pub tiles: Vec<Tile>,
-    pub unit: Unit,
     pub time: Chart,
     pub accounts: Vec<Row>,
     pub models: Vec<Row>,

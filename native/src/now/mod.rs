@@ -10,7 +10,7 @@ pub use feed::{Feed, News, Of, feed};
 use crate::{
     format::Millis,
     frame,
-    kit::{Child, El, Tone, el, icon, item, menu_here, meter, scrolled_by, slides, switch, time},
+    kit::{El, Tone, el, icon, item, menu_here, meter, scrolled_by, slides, switch, time},
     look::{HasLook, arranged::NowKind},
     model::{Chat, HasModel, Place, Resources, resources::Split},
     sidebar::{self, Standing},
@@ -215,8 +215,7 @@ impl Render for Now {
         draws("now");
         let own = cx.own().now.clone();
         let shutdown = sidebar::shutdown(cx);
-        let power = Self::power(cx).occlude();
-        let does: Vec<Child> = vec![el("span.gap").into(), power.into()];
+        let does = vec![el("span.gap"), Self::power(cx)];
         let head = frame::page_head("Now", Some("inbox"), does, window, cx);
         let (wide, measures) = usage::wide_in("now", window, cx);
         let shown = shutdown.read(cx).is_on();

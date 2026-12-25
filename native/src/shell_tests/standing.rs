@@ -6,6 +6,7 @@ use super::{
     workspace,
 };
 use crate::{
+    frame,
     model::{HasModel, Place, staged::Staged},
     panels::{self, Beside},
     testing::{place, settle},
@@ -163,31 +164,14 @@ fn a_page_rests_while_another_place_shows(cx: &mut TestAppContext) {
     assert!(is_reported(tour.cx));
     tour.ends();
 
-    // Connections reads what the accounts used as their CLIs were looked at.
-    let looks = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
-            let clis = cx.model().clis.clone();
-            clis.update(cx, |clis, cx| clis.refresh(cx));
-        });
-        settle(cx);
-    };
-    cx.update(|_, cx| go(Place::Connections, cx));
-    settle(cx);
-    let before = reads("its");
-    looks(cx);
-    assert!(reads("its") > before, "it shows");
-    cx.update(|_, cx| go(at("one"), cx));
-    settle(cx);
-    let before = reads("its");
-    looks(cx);
-    assert_eq!(reads("its"), before, "a chat of another account shows");
-
-    // Settings reads it each minute.
-    cx.update(|_, cx| go(Place::Settings, cx));
+    // Limits reads what the accounts used each minute, and Alerts how those are told.
+    cx.update(|_, cx| frame::go_usage("limits", cx));
     settle(cx);
     let before = reads("its");
     minutes(cx);
     assert!(reads("its") > before, "it shows");
+    cx.update(|_, cx| frame::go_setting("alerts", cx));
+    settle(cx);
     cx.update(|_, cx| go(at("one"), cx));
     settle(cx);
     let (before, notified) = (
@@ -198,7 +182,7 @@ fn a_page_rests_while_another_place_shows(cx: &mut TestAppContext) {
     assert_eq!(reads("its"), before, "a chat of another account shows");
     let asked = staged.asked("desktop_notification_settings").len();
     assert_eq!(asked, notified);
-    cx.update(|_, cx| go(Place::Settings, cx));
+    cx.update(|_, cx| frame::go_usage("limits", cx));
     settle(cx);
     assert!(reads("its") > before, "it shows again");
 }
@@ -298,7 +282,7 @@ fn a_place_that_stands_fades_in_to_its_end(cx: &mut TestAppContext) {
     };
     // From a page to a chat, and on to another before that has come all the way.
     for from in [Place::Settings, at("six")] {
-        cx.update(|_, cx| go(Place::Connections, cx));
+        cx.update(|_, cx| go(Place::Usage, cx));
         settle(cx);
         cx.update(|_, cx| go(from.clone(), cx));
         for _ in 0..10 {

@@ -80,7 +80,7 @@ fn listed(cx: &mut VisualTestContext) -> usize {
 /// Whether the chat `key` is listed above `other`.
 fn is_above(key: &str, other: &str, cx: &mut VisualTestContext) -> bool {
     let mut top = |key: &str| {
-        place(&format!("import/{key}/chosen/box"), cx)
+        place(&format!("import/{key}/chosen"), cx)
             .unwrap()
             .top()
     };
@@ -88,7 +88,7 @@ fn is_above(key: &str, other: &str, cx: &mut VisualTestContext) -> bool {
 }
 
 fn choose(key: &str, cx: &mut VisualTestContext) {
-    click(&format!("import/{key}/chosen/box"), cx);
+    click(&format!("import/{key}/chosen"), cx);
 }
 
 fn read_as(asked: &Value) -> Value {
@@ -128,7 +128,7 @@ fn the_chats_of_every_place_are_listed_the_newest_first(cx: &mut TestAppContext)
         "a session shows once, and what the app started not at all"
     );
     assert!(is_above("codex", "mesher", cx));
-    click("import/studio/box", cx);
+    click("import/studio", cx);
     assert_eq!(listed(cx), 3);
     click("import/search", cx);
     cx.simulate_input("VOXEL mesher");
@@ -138,10 +138,14 @@ fn the_chats_of_every_place_are_listed_the_newest_first(cx: &mut TestAppContext)
     crate::testing::choose_all(cx);
     keys("backspace", cx);
     // One account at a time.
-    click("import/account", cx);
-    click(&format!("import/account/options/{}", WORK[1]), cx);
+    crate::testing::choose("import/account", "Work", cx);
     assert_eq!(listed(cx), 1);
-    assert!(place("import/codex/chosen/box", cx).is_some());
+    assert!(place("import/codex/chosen", cx).is_some());
+    crate::testing::choose("import/account", "All accounts", cx);
+    // Or one agent.
+    click("Agent/Claude Code", cx);
+    assert_eq!(listed(cx), 2);
+    assert!(place("import/codex/chosen", cx).is_none());
 }
 
 #[gpui_kit::test]
@@ -159,7 +163,7 @@ fn chosen_chats_go_into_history_and_a_failed_one_can_be_tried_again(cx: &mut Tes
         _ => Err("This chat is no longer in its CLI profile".into()),
     });
     // One that is here already can only be opened.
-    click("import/all/box", cx);
+    click("import/all", cx);
     click("import/confirm", cx);
     let asked = staged.asked("import_chat");
     let keys: Vec<_> = asked
@@ -200,7 +204,7 @@ fn a_chat_no_window_could_read_is_not_imported(cx: &mut TestAppContext) {
         read["messages"][1]["status"] = "paused".into();
         Ok(read)
     });
-    click("import/all/box", cx);
+    click("import/all", cx);
     click("import/confirm", cx);
     let asked = staged.asked("import_chat");
     let id = asked[0]["conversationId"].as_str().unwrap();
@@ -262,7 +266,7 @@ fn an_import_stops_after_the_chat_it_is_at_and_is_not_closed_before(cx: &mut Tes
     let at = "2026-09-01T10:00:00Z";
     let chats = json!([chat("a", "A", at, json!({})), chat("b", "B", at, json!({}))]);
     let (staged, cx) = open([chats, json!([])], cx);
-    click("import/all/box", cx);
+    click("import/all", cx);
     staged.holds("import_chat");
     click("import/confirm", cx);
     keys("escape", cx);

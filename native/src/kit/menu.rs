@@ -31,6 +31,8 @@ pub struct MenuAt {
     above: bool,
     calm: bool,
     wide: Option<Pixels>,
+    /// What in it has the keyboard first, as a field to find by.
+    first: Option<FocusHandle>,
 }
 
 /// A menu at the element that was pressed. `kind` is its class in the sheets, `m-kind`.
@@ -44,6 +46,15 @@ pub fn menu(kind: &'static str, press: &Press) -> MenuAt {
         above: false,
         calm: false,
         wide: None,
+        first: None,
+    }
+}
+
+/// A menu at the element that lies at `at`, which a command opens rather than a press.
+pub fn menu_at(kind: &'static str, at: Bounds<Pixels>) -> MenuAt {
+    MenuAt {
+        at,
+        ..menu_here(kind, at.origin)
     }
 }
 
@@ -58,6 +69,7 @@ pub fn menu_here(kind: &'static str, at: Point<Pixels>) -> MenuAt {
         above: false,
         calm: false,
         wide: None,
+        first: None,
     }
 }
 
@@ -89,6 +101,12 @@ impl MenuAt {
     /// Is as wide as this.
     pub fn wide(mut self, wide: Pixels) -> Self {
         self.wide = Some(wide);
+        self
+    }
+
+    /// Has the keyboard begin at `focus` rather than at an entry.
+    pub fn first(mut self, focus: &FocusHandle) -> Self {
+        self.first = Some(focus.clone());
         self
     }
 
@@ -189,6 +207,8 @@ pub struct Item {
     danger: bool,
     off: bool,
     stays: bool,
+    class: Vec<&'static str>,
+    whole: Option<Vec<Child>>,
     press: Option<Act>,
 }
 
@@ -204,6 +224,8 @@ pub fn item(name: impl Into<SharedString>) -> Item {
         danger: false,
         off: false,
         stays: false,
+        class: Vec::new(),
+        whole: None,
         press: None,
     }
 }
@@ -253,6 +275,18 @@ impl Item {
         self
     }
 
+    /// Looks as the sheets have an entry of this class.
+    pub fn class(mut self, class: &'static str) -> Self {
+        self.class.push(class);
+        self
+    }
+
+    /// Holds these in place of its icon, name, note and keys.
+    pub fn whole(mut self, whole: Vec<Child>) -> Self {
+        self.whole = Some(whole);
+        self
+    }
+
     /// Leaves the menu open.
     pub fn stays(mut self) -> Self {
         self.stays = true;
@@ -276,6 +310,7 @@ impl From<Item> for Child {
         let own = el("button.item")
             .class_if(item.danger, "danger")
             .disabled(item.off);
+        let own = item.class.iter().fold(own, |own, class| own.class(class));
         let own = match item.on {
             None => own.role("menuitem"),
             Some(on) => own.role("menuitemradio").ticked(on),
@@ -290,13 +325,17 @@ impl From<Item> for Child {
         };
         let on = item.on == Some(true);
         let (press, stays) = (item.press, item.stays);
-        own.says(item.name.clone())
-            .children(item.icon)
-            .child(el("span").child(item.name))
-            .children(item.note.map(|note| el("small").child(note)))
-            .children(on.then(|| icon("check", 14.)))
-            .children(item.keys.map(|keys| el("kbd").child(keys)))
-            .press(move |_, window, cx| {
+        let own = own.says(item.name.clone()).key(SharedString::from(format!("menu/{}", item.name)));
+        let own = match item.whole {
+            Some(whole) => own.children(whole),
+            None => own
+                .children(item.icon)
+                .child(el("span").child(item.name))
+                .children(item.note.map(|note| el("small").child(note)))
+                .children(on.then(|| icon("check", 14.)))
+                .children(item.keys.map(|keys| el("kbd").child(keys))),
+        };
+        own.press(move |_, window, cx| {
                 if !stays {
                     close_menu(window, cx);
                 }
@@ -399,7 +438,7 @@ impl Render for Menu {
             let chosen = built.names.iter().position(|own| own.2 && own.1);
             let first = chosen.or_else(|| built.names.iter().position(|own| own.1));
             let first = first.map_or(&self.focus, |at| &self.places[at]);
-            first.focus(window, cx);
+            self.now.first.as_ref().unwrap_or(first).focus(window, cx);
         }
         let names = Rc::new(built.names);
         let lies = self.lies.clone();

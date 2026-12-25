@@ -6,7 +6,7 @@ use agent_studio_native::{
     chat::Of,
     look::HasLook,
     model::{HasModel, Model, Place, Provider, accounts::UsageKey},
-    ui::{TextStyles, measured},
+    ui::measured,
     usage,
 };
 use gpui_kit::{
@@ -157,76 +157,4 @@ pub fn time_cards(window: &mut Window, cx: &mut App) -> AnyElement {
         cards.push(div().pt(px(6.)).child(card));
     }
     at(20., 20.).w(px(700.)).children(cards).into_any_element()
-}
-
-/// Accounts as the Agent picker lists them, Settings' pool, and Connections' pool and cards.
-pub fn lists(window: &mut Window, cx: &mut App) -> AnyElement {
-    let look = cx.look();
-    let connections: Vec<SharedString> = (121..=125).map(|n| id(&n.to_string())).collect();
-    let provider = |connection: &SharedString, cx: &App| {
-        let fleet = &cx.model().workspace.read(cx).settings().fleet;
-        fleet
-            .account_of(connection)
-            .map_or(Provider::Claude, |account| account.provider)
-    };
-    let accounts: Vec<(Provider, SharedString)> = connections
-        .iter()
-        .map(|connection| (provider(connection, cx), connection.clone()))
-        .collect();
-    let columns = usage::columns(&accounts, cx);
-    let mut rows = Vec::new();
-    for (provider, connection) in &accounts {
-        let bars = usage::bars_in(&columns, *provider, connection, cx);
-        rows.push(div().min_h(px(30.)).children(bars));
-    }
-    let list = div()
-        .flex()
-        .flex_col()
-        .gap(px(12.))
-        .w(columns.width(cx))
-        .children(rows);
-    let claude = [
-        connections[0].clone(),
-        connections[2].clone(),
-        connections[4].clone(),
-    ];
-    let together = usage::together(Provider::Claude, &claude, window, cx);
-    let here = vec![id("102")];
-    let overall = usage::overall(here, Provider::Claude);
-    let card = |connection: &SharedString, unavailable: Option<SharedString>| {
-        div()
-            .p(px(16.))
-            .border_1()
-            .border_color(look.border)
-            .rounded(look.radius_xl)
-            .child(usage::account(connection.clone(), unavailable))
-    };
-    let cards = div()
-        .flex()
-        .flex_col()
-        .gap(px(14.))
-        .w(px(680.))
-        .child(
-            div()
-                .border_1()
-                .border_color(look.border)
-                .rounded(look.radius_xl)
-                .child(overall),
-        )
-        .child(card(&connections[0], None))
-        .child(card(&connections[1], None))
-        .child(card(&connections[2], None))
-        .child(card(&connections[4], Some("Sign in to read usage.".into())));
-    div()
-        .size_full()
-        .relative()
-        .interface_text(&look)
-        .child(at(20., 20.).child(measured("list", list)))
-        .child(
-            at(20., 300.)
-                .w(px(320.))
-                .child(measured("together", div().children(together))),
-        )
-        .child(at(500., 20.).child(measured("cards", cards)))
-        .into_any_element()
 }

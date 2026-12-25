@@ -3,7 +3,7 @@
 use super::parts::{alert, first, section, then};
 use crate::{
     chat::{FolderAsk, ask_for_folder},
-    kit::{el, opt, soft},
+    kit::{opt, soft},
     model::{HasModel, Location, settings::Environment},
 };
 use gpui_kit::{
@@ -128,8 +128,8 @@ impl Render for Worktrees {
                     let _ = default.update(cx, |card, cx| card.use_default(cx));
                 })
             });
-            let does = el("span.acts").children(default).child(change);
-            opt("Worktrees", Some(folder.path), vec![does.into()])
+            let does = default.into_iter().chain([change]).map(Into::into).collect();
+            opt("Worktrees", Some(folder.path), does)
         });
         section("worktrees")
             .children(folder)

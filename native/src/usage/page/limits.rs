@@ -6,7 +6,7 @@ use crate::{
     connections::{self, Standing},
     format::{self, Look, Millis},
     kit::{
-        self, Child, Choice, El, Tone, dot, el, icon, meter, pick, print, slides, soft, tabs,
+        self, Child, Choice, El, Tone, dot, el, icon, meter, pick, print, slides_but_for, soft, tabs,
     },
     look::HasLook,
     model::{
@@ -15,7 +15,7 @@ use crate::{
         settings::ComputerView,
     },
     settings, sidebar,
-    ui::account_color,
+    ui::{account_color, made_of},
     usage::{
         controls::{self, Whose},
         credits,
@@ -29,7 +29,7 @@ use crate::{
     workflows,
 };
 use gpui_kit::{
-    App, Context, IntoElement, Render, SharedString, Task, Window,
+    App, Context, EntityId, IntoElement, Render, SharedString, Task, Window,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -79,6 +79,12 @@ impl Kind {
             _ => None,
         }
     }
+}
+
+/// What a limit is called: as its column is, or as its CLI has it.
+fn named(window: &LimitWindow, provider: Provider) -> SharedString {
+    let kind = Kind::of(window, provider);
+    kind.map_or_else(|| window.label.clone(), |kind| kind.name().into())
 }
 
 /// An account as the table and the bars of Now have it.
@@ -229,7 +235,7 @@ pub fn stands(provider: Provider, connection: &str, cx: &mut App) -> Option<Shar
     };
     let limit = rows.iter().find(own)?.tightest()?;
     let used = limit.used()?.round();
-    Some(format!("{} {used}%", limit.window.label).into())
+    Some(format!("{} {used}%", named(&limit.window, provider)).into())
 }
 
 /// The limits of an account by the best reading there is of it, a card each.
@@ -251,7 +257,7 @@ pub fn limit_cards(account: &str, cx: &mut App) -> Vec<El> {
             .attr("data-tone", stands.word())
             .child(
                 el("span")
-                    .child(el("b").child(limit.window.label.clone()))
+                    .child(el("b").child(named(&limit.window, row.provider)))
                     .children(resets.map(|says| el("small").child(says))),
             )
             .child(meter(used, limit.pace.recommended(), stands))
@@ -387,7 +393,8 @@ impl LimitsView {
         let mut lines: Vec<El> = Vec::new();
         for limit in &row.limits {
             let says = Self::left(limit, now);
-            lines.push(el("p").child(el("b").child(limit.window.label.clone())).child(el("span").child(says)));
+            let name = named(&limit.window, row.provider);
+            lines.push(el("p").child(el("b").child(name)).child(el("span").child(says)));
         }
         let snapshot = row.stands.reading.snapshot.as_ref();
         let credits = credits::reading(row.provider, snapshot);
@@ -672,15 +679,21 @@ impl Render for LimitsView {
             .child(places.class("small"))
             .child(order.draw().key("limits/order"));
         let rows = self.rows(cx);
+        // The chats count for what an account tells alone.
+        let workspace = cx.model().workspace.clone();
+        let settings = workspace.read(cx).settings().number();
+        let but_for: Vec<EntityId> =
+            self.open.is_empty().then(|| workspace.entity_id()).into_iter().collect();
         let sections: Vec<Child> = AGENTS
             .into_iter()
             .filter(|agent| rows.iter().any(|row| row.provider == *agent))
             .map(|agent| {
                 let id = SharedString::from(format!("limits/{}/part", agent.id()));
-                let of = (self.on.clone(), self.least_first);
-                slides("usage/limits", id, wide, of, move |view: &mut Self, window, cx| {
+                let of = made_of((&self.on, self.least_first, settings));
+                let draw = move |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                     view.agent(agent, window, cx)
-                }, window, cx)
+                };
+                slides_but_for("usage/limits/agent", id, wide, (of, &but_for), draw, window, cx)
             })
             .collect();
         let none = sections.is_empty().then(|| el("p.none").child("No accounts here."));

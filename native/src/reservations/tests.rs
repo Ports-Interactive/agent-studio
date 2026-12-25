@@ -5,11 +5,11 @@ use crate::{
     chat::{Of, Piece},
     format::{self, Look},
     model::{Model, Place, staged::Staged},
-    testing::{click, keys, place, reads, settle, stage},
+    testing::{click, keys, place, reads, settle, silent, stage, stage_page},
+    usage,
 };
 use gpui_kit::{
-    AnyView, Modifiers, ParentElement, Styled, TestAppContext, VisualTestContext, div, point,
-    prelude::*, px, size,
+    AnyView, ParentElement, Styled, TestAppContext, VisualTestContext, div, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -40,7 +40,7 @@ fn workspace() -> Value {
     ] })
 }
 
-/// A window that holds the gauge, the cards of the reply of `Level art` and what lies over them.
+/// The page of this computer, or a window with the cards of the reply of `Level art`.
 struct Opened<'a> {
     staged: Staged,
     cx: &'a mut VisualTestContext,
@@ -72,11 +72,24 @@ fn opened<'a>(state: Value, history: Vec<Value>, cx: &'a mut TestAppContext) -> 
         };
         div()
             .size_full()
-            .children(button(cx))
             .child(div().w(px(560.)).children(cards))
             .children(over)
             .into_any_element()
     });
+    let mut opened = Opened { staged, cx };
+    opened.tells(state);
+    opened
+}
+
+/// The page Usage has for this computer, whose app tells so of it.
+fn page(state: Value, history: Vec<Value>, cx: &mut TestAppContext) -> Opened<'_> {
+    let staged = cx.update(|cx| {
+        let staged = Model::stage(workspace(), NOW, cx);
+        open(cx);
+        staged
+    });
+    keeps(&staged, history);
+    let cx = stage_page(cx, usage::page);
     let mut opened = Opened { staged, cx };
     opened.tells(state);
     opened
@@ -93,16 +106,6 @@ impl Opened<'_> {
         self.cx
             .update(|_, cx| cx.model().client.clone().tell("studio-pc", &state, cx));
         settle(self.cx);
-    }
-
-    fn opens(&mut self) {
-        self.cx.update(|_, cx| open(cx));
-        settle(self.cx);
-    }
-
-    fn is_open(&mut self) -> bool {
-        self.cx
-            .update(|_, cx| cx.model().nav.read(cx).is_open("reservations"))
     }
 
     /// The control whose name ends so.
@@ -128,7 +131,7 @@ impl Opened<'_> {
         let mut left = read.iter();
         for line in expected {
             assert!(
-                left.any(|read| read == line),
+                left.any(|read| read.contains(line)),
                 "{line:?} is not read after what stands before it in {read:#?}"
             );
         }
@@ -137,7 +140,7 @@ impl Opened<'_> {
     /// Fails if this is read.
     fn never(&mut self, line: &str) {
         let read = reads(self.cx);
-        assert!(!read.iter().any(|read| read == line), "{line:?} is read");
+        assert!(!read.iter().any(|read| read.contains(line)), "{line:?} is read");
     }
 
     /// What `of` answers of the running reply.
@@ -156,7 +159,7 @@ impl Opened<'_> {
 
 /// How the window writes the time a measurement was asked for.
 fn when(at: i64) -> String {
-    format!("{} {}", format::day(at, NOW), format::time(at, Look::Time2))
+    format!("{} {}", format::day(at, NOW), format::time(at, Look::Time24))
 }
 
 fn measured() -> Value {
@@ -274,130 +277,95 @@ fn busy() -> Value {
 }
 
 #[gpui_kit::test]
-fn the_window_tells_who_holds_the_computer_and_what_waits(cx: &mut TestAppContext) {
-    let mut opened = opened(busy(), Vec::new(), cx);
+fn the_page_tells_who_holds_the_computer_and_what_waits(cx: &mut TestAppContext) {
+    let mut opened = page(busy(), Vec::new(), cx);
     opened.reads(&[
-        "Button Computer reserved: Benchmark again · Chunk benchmark · Waiting for 1 command and 1 \
-         chat to hand over · 1 chat waits · 1 build runs · 1 build waits for a slot · 1 chat waits \
-         for a turn",
+        "Builds, tests and measurements",
+        "Benchmark again, Chunk benchmark, other chats’ new commands wait until what they run ends, \
+         Waits, 5s",
+        "npm test, Level art, the measurement waits for it, Runs, 5s",
+        "Level art, asked to hand over what it holds, Runs",
+        "Run the physics tests npm test -- physics, Physics tuning, waits for the measurement, 4s",
+        "Build the editor Tools/Build.ps1 -Editor, Chunk benchmark, 12 GB set aside, Runs, 2m 00s",
+        "A build of yours: cl.exe with 6 compilers",
+        "Tools/Build.ps1, Level art",
+        "Landing of github.com/simpx-tech/bluevox",
+        "Holds it, 1m 00s",
     ]);
-    click("reservations-gauge", opened.cx);
-    opened.reads(&[
-        "Region The computer",
-        "Heading The computer",
-        "Label Waiting to start",
-        "Label Reserved by Chunk benchmark",
-        "Label Reserved for 5.0s",
-        "Button Open chat",
-        "Label Benchmark again",
-        "Label Other chats' new commands and tool calls wait. It measures once the work below ends.",
-        "Heading Its measurement waits for",
-        "ListItem Level art npm test 5s",
-        "Button Open Level art",
-        "ListItem Level art Asked to hand over what it holds",
-        "Heading Waiting for it · 1",
-        "ListItem Physics tuning Run the physics tests npm test -- physics 4s",
-        "Region Builds and runs",
-        "Heading Builds and runs · 1 build at once · 6.0 GB free",
-        "Heading Running · 2",
-        "ListItem Chunk benchmark Build the editor Tools/Build.ps1 -Editor 12 GB 2m 0s",
-        "ListItem A build of yours: cl.exe with 6 compilers",
-        "Heading Waiting · 1",
-        "ListItem Level art Tools/Build.ps1 One build runs at a time here 10s",
-        "Region Landing of github.com/simpx-tech/bluevox",
-        "Label Held",
-        "Label By Chunk benchmark",
-        "Label Held for 1m 0s",
-        "Label Final pipeline and push",
-        "Heading Waiting for it · 1",
-        "ListItem Level art Final pipeline and push 30s",
-    ]);
-    opened.never("Label No reservations yet.");
+    opened.never("Nothing runs now.");
+    assert_eq!(silent(opened.cx), Vec::<String>::new());
+    // A line of a chat opens it.
+    click("pc/pc-3", opened.cx);
+    assert_eq!(opened.place(), Place::Chat("bench".into()));
 }
 
 #[gpui_kit::test]
 fn each_measurement_it_kept_opens_and_tells_why_it_waited(cx: &mut TestAppContext) {
-    let mut opened = opened(json!({}), history(), cx);
-    opened.opens();
+    let mut opened = page(json!({}), history(), cx);
     let (first, second) = (when(THEN + 60_000), when(THEN));
-    let row = |purpose: &str, when: &str, ends: &str| {
-        format!("Button {purpose} · Chunk benchmark · {when} {ends}")
-    };
-    let turn = when(THEN + 100_000);
     opened.reads(&[
-        "ListItem Measurements 2 20.8s measuring",
-        "ListItem Ran beside other work 1 of 2",
-        "ListItem Waited to start 39.1s",
-        "ListItem Other chats waited 19.4s 2 commands",
-        "Heading History",
-        &row("Benchmark of chunk meshing", &first, "30.0s 40%"),
-        &row("Profile the build", &second, "30.0s"),
-        "Heading Turns",
-        &format!(
-            "ListItem Landing of github.com/simpx-tech/bluevox Level art · Merge and push · {turn} \
-             · held 55.0s · waited 5.0s"
-        ),
+        &format!("Benchmark of chunk meshing, Chunk benchmark, {first}, other work ran beside it"),
+        &format!("Profile the build, Chunk benchmark, {second}, never opened"),
+        "Landing of github.com/simpx-tech/bluevox, Level art, Merge and push",
+        "waited 5s, Held, 55s",
     ]);
 
     // One: why it waited, who handed over, what was stopped, how busy it all was.
-    click("record-0", opened.cx);
+    click("record/0", opened.cx);
     opened.reads(&[
-        "Button All",
-        "Button Earlier reservation",
-        "Label 2 of 2",
-        "Button Later reservation",
-        "Label Benchmark of chunk meshing",
-        &format!("Label Chunk benchmark · {first} · Released"),
-        "Button Open chat",
-        "ListItem Waited to start 9.1s",
-        "ListItem Measuring 20.8s",
-        "ListItem Other chats waited 19.4s 1 chat · 2 commands",
-        "ListItem Other programs' CPU 40% 52% at most",
-        "ListItem Measurement Ran beside other work",
-        "Heading Ran beside it",
-        "ListItem Level art · Level step 3 npm test 3.0s",
-        "ListItem Claude Code outside Agent Studio · cl.exe 8.0s 41%",
-        "Heading Before it opened",
-        "ListItem Level art · handing over 6.3s",
-        "ListItem Level art · Level step 2 Start-Sleep -Seconds 15 4.7s",
-        "Heading Hand-overs",
-        "ListItem Level art Handed over after 6.3s · read after 1.9s · UnrealEditor.exe closed",
-        "Heading Stopped",
-        "ListItem Another chat node.exe ended, background work stopped",
-        "Heading Held until it ended",
-        "ListItem Level art ShaderCompileWorker.exe ×3",
-        "Heading While it was open",
-        "ListItem CPU 42% · 55% at most",
-        "ListItem This chat 2.8% · with WSL",
-        "ListItem Everything else 40% · 52% at most",
-        "ListItem Memory 33 GB of 64 GB",
-        "ListItem cl.exe ×2 · Yours 5.1% · 21% 2.0 GB",
-        "ListItem UnrealEditor.exe · Level art 2.0% · 4.0% 14 GB",
-        "ListItem vmmemWSL · WSL 1.0% · 3.0% 6.0 GB",
-        "Heading Other chats' idle work",
-        "ListItem Level art python3 watch-pr-comments.py 5201 · 12.0s",
-        "Heading Why other chats waited",
-        "ListItem Level art · handing over 5.0s",
+        "Dialog Benchmark of chunk meshing",
+        &format!("Chunk benchmark, {first}. Released. Other work ran beside it."),
+        "Waited to start",
+        "Measured",
+        "Other chats waited",
+        "Ran beside it",
+        "Level art · Level step 3 npm test, 3s",
+        "Claude Code outside Agent Studio · cl.exe, 41% of the CPU, 8s",
+        "Before it opened",
+        "Level art, handing over, 6",
+        "Level step 2 Start-Sleep -Seconds 15, Level art, 4",
+        "Handed over",
+        "UnrealEditor.exe closed",
+        "Stopped",
+        "Another chat, node.exe ended, background work stopped",
+        "Held until it ended",
+        "Level art, ShaderCompileWorker.exe ×3",
+        "While it was open",
+        "CPU, 55% at most, 42%",
+        "This chat, with WSL, 2.8%",
+        "Everything else, 52% at most, 40%",
+        "Memory, of 64 GB, 33 GB",
+        "cl.exe ×2, Yours, 21% at most, 2.0 GB of memory, 5.1%",
+        "Other chats’ idle work",
+        "python3 watch-pr-comments.py 5201, Level art, 12s",
+        "Why other chats waited",
+        "Level art, handing over, 5s",
     ]);
+    assert_eq!(silent(opened.cx), Vec::<String>::new());
 
-    // The one before, which never opened, and back to all.
+    // The one before, which never opened.
     click("earlier", opened.cx);
     opened.reads(&[
-        "Label 1 of 2",
-        "Label Profile the build",
-        &format!("Label Chunk benchmark · {second} · Its reply ended"),
-        "ListItem Measuring Never opened",
-        "ListItem Level art · cargo build 30.0s",
+        "Dialog Profile the build",
+        &format!("Chunk benchmark, {second}. Its reply ended."),
+        "Never opened",
+        "cargo build, Level art, 30s",
     ]);
-    opened.never("Heading While it was open");
-    click("all", opened.cx);
-    opened.reads(&["Heading History"]);
+    opened.never("While it was open");
+    click("earlier", opened.cx);
+    opened.reads(&["Dialog Profile the build"]);
+    click("later", opened.cx);
+    opened.reads(&["Dialog Benchmark of chunk meshing"]);
+    keys("escape", opened.cx);
+    opened.never("Dialog");
+    click("record/0", opened.cx);
+    click("record/chat", opened.cx);
+    assert_eq!(opened.place(), Place::Chat("bench".into()));
 }
 
 #[gpui_kit::test]
 fn one_that_ends_joins_the_history(cx: &mut TestAppContext) {
-    let mut opened = opened(busy(), history(), cx);
-    opened.opens();
+    let mut opened = page(busy(), history(), cx);
     let asked = opened.staged.asked("pc_history").len();
     let mut again = measured();
     again["id"] = json!("pc-3");
@@ -407,60 +375,24 @@ fn one_that_ends_joins_the_history(cx: &mut TestAppContext) {
     keeps(&opened.staged, [history(), vec![again]].concat());
     opened.tells(json!({ "reservations": [] }));
     assert_eq!(opened.staged.asked("pc_history").len(), asked + 1);
-    let first = format!(
-        "Button Benchmark again · Chunk benchmark · {} 30.0s 40%",
-        when(THEN + 120_000)
-    );
-    opened.reads(&[
-        "Button Reservations",
-        "ListItem Measurements 3 41.7s measuring",
-        &first,
-    ]);
-    opened.never("Region The computer");
+    let last = format!("Benchmark again, Chunk benchmark, {}", when(THEN + 120_000));
+    opened.reads(&[&last, "Benchmark of chunk meshing"]);
+    opened.never("other chats’ new commands wait");
     // Nothing ended since: nothing is read again.
     opened.tells(json!({ "reservations": [], "waiting": ["art"] }));
     assert_eq!(opened.staged.asked("pc_history").len(), asked + 1);
 }
 
 #[gpui_kit::test]
-fn a_chat_it_names_opens_in_its_place(cx: &mut TestAppContext) {
-    let mut opened = opened(json!({}), history(), cx);
-    opened.opens();
-    click("record-0", opened.cx);
-    let open = opened.named("/open");
-    click(&open, opened.cx);
-    assert!(!opened.is_open());
-    assert_eq!(opened.place(), Place::Chat("bench".into()));
-}
-
-#[gpui_kit::test]
-fn escape_its_button_and_a_press_beside_it_close_it(cx: &mut TestAppContext) {
-    let mut opened = opened(json!({}), Vec::new(), cx);
-    click("reservations-gauge", opened.cx);
-    assert!(opened.is_open());
-    opened.reads(&["Label No reservations yet."]);
-    keys("escape", opened.cx);
-    assert!(!opened.is_open());
-    click("reservations-gauge", opened.cx);
-    let press = |cx: &mut VisualTestContext| {
-        cx.simulate_click(point(px(3.), px(690.)), Modifiers::default());
-        settle(cx);
-    };
-    press(opened.cx);
-    assert!(!opened.is_open());
-    click("reservations-gauge", opened.cx);
-    click("reservations/close", opened.cx);
-    assert!(!opened.is_open());
-}
-
-#[gpui_kit::test]
-fn a_history_that_cannot_be_read_is_said(cx: &mut TestAppContext) {
-    let mut opened = opened(json!({}), history(), cx);
+fn nothing_kept_and_a_history_that_cannot_be_read_are_said(cx: &mut TestAppContext) {
+    let mut opened = page(json!({}), Vec::new(), cx);
+    opened.reads(&["Nothing runs now."]);
     opened
         .staged
         .answers("pc_history", |_| Err("The file is locked.".into()));
-    opened.opens();
-    opened.reads(&["Label The history could not be read."]);
+    opened.tells(busy());
+    opened.tells(json!({}));
+    opened.reads(&["The history could not be read."]);
 }
 
 #[gpui_kit::test]
@@ -577,14 +509,4 @@ fn a_chat_named_in_a_card_opens(cx: &mut TestAppContext) {
     let name = opened.named("/physics");
     click(&name, opened.cx);
     assert_eq!(opened.place(), Place::Chat("physics".into()));
-}
-
-#[gpui_kit::test]
-fn a_long_window_scrolls_and_stays_within_the_app(cx: &mut TestAppContext) {
-    let mut opened = opened(busy(), history(), cx);
-    opened.opens();
-    let window = size(px(900.), px(700.));
-    let panel = place("reservations", opened.cx).expect("it is open");
-    assert_eq!(panel.size.height, window.height * 0.92);
-    assert!(panel.left() >= px(17.) && panel.right() <= window.width - px(17.));
 }

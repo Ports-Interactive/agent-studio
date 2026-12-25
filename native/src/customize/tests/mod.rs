@@ -1,4 +1,7 @@
 //! Customize as its reader uses it, over the whole window.
+mod does;
+mod draws;
+
 use super::*;
 use crate::{
     frame,

@@ -153,7 +153,7 @@ pub fn shapes(window: &Window) -> Vec<String> {
 }
 
 /// What the window shows once nothing more comes of what was done but with time.
-fn drawn(cx: &mut VisualTestContext) -> Vec<String> {
+pub fn drawn(cx: &mut VisualTestContext) -> Vec<String> {
     // Some things are known only once a frame laid them out, and come with the one after it.
     const FRAMES: usize = 6;
     comes_to_rest(cx);

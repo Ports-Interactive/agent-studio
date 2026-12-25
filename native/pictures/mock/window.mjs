@@ -41,6 +41,19 @@ const pictured = (names) =>
     const images = [{ id: name, name: `${name}.png`, mediaType: 'image/png', hash: createHash('sha256').update(name).digest('hex'), bytes: 4 }];
     return { ...one, messages: one.messages.map((message, place) => (place === at ? { ...message, images } : message)) };
   });
+/** The chat whose reply runs, once that ended, with `more` in place of what the reply has. */
+const ended = (more = {}) =>
+  world.conversations.map((one) => {
+    if (one.id !== chat('tide')) return one;
+    const messages = one.messages.map((message, at, all) => (at === all.length - 1 ? { ...message, status: 'complete', ...more } : message));
+    return { ...one, messages };
+  });
+/** What its computer answers to an Undo of it, once some of them are undone or not. */
+const undoes = (undone) => {
+  const files = world.conversations.find((one) => one.id === chat('tide')).messages.at(-1).fileChanges.edits.flatMap((edit) => edit.files.map((file) => file.path));
+  const parts = files.map((name) => ({ name, paths: [name], undone: undone.includes(name), changed: false }));
+  return { files, undone: false, parts, receipt: 'it' };
+};
 /** What the workspace of a place holds beside the sample world. */
 const MORE = {
   runs: { comparisons: [comparison] },
@@ -51,6 +64,8 @@ const MORE = {
 const toEnd = [['wheel', 'account/' + account('harbor.keeper.dev', 'claude'), 60]];
 /** A new chat, begun as its button does. */
 const start = [chat('tide'), ['click', 'new-chat']];
+MORE.undo = { conversations: ended(), answers: { ...world.answers, undo_files: undoes([]) } };
+MORE.undone = { ...MORE.undo, conversations: ended({ undoneEdits: { revision: 1, files: ['src/lib/Wind.svelte'] } }) };
 /** Where the window opens for a place of the page, and what is done there. */
 const PLACES = {
   chat: [chat('tide')],
@@ -86,6 +101,8 @@ const PLACES = {
   runs: [compared[0].id],
   queue: [chat('tide'), ['click', 'message'], ['type', 'Take the wind of the station']],
   images: [...start, ['click', 'plus'], ['click', 'menu/Images']],
+  undo: [chat('tide'), ['click', 'tab/Changes'], ['click', 'changes/undo'], ['away']],
+  undone: [chat('tide'), ['click', 'tab/Changes'], ['away']],
   looks: [chat('tide'), ['customize', '']],
   colors: [chat('tide'), ['customize', ''], ['click', 'tab/Colors']],
   letters: [chat('tide'), ['customize', ''], ['click', 'tab/Letters']],

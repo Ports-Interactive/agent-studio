@@ -50,6 +50,7 @@ impl Composer {
                     composer.trouble = Some(why.into());
                     return cx.notify();
                 }
+                composer.went(&chat, cx);
                 composer.clear(window, cx);
                 composer.focus(window, cx);
             },

@@ -484,6 +484,31 @@ fn the_first_branch_found_is_taken_by_enter(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_new_chat_can_start_on_a_branch_that_is_made_for_it(cx: &mut TestAppContext) {
+    let mut app = open(vec![], cx);
+    app.click("start/branch");
+    // One that was looked for and is none is made under those words.
+    app.cx.simulate_input("sea");
+    settle(app.cx);
+    assert!(app.shows("menu/New branch"), "there is one like it");
+    app.cx.simulate_input(" wind");
+    settle(app.cx);
+    assert!(!app.shows("menu/feature/search"));
+    app.click("menu/New branch “sea wind”");
+    let begun = app.calls("branch");
+    assert_eq!((&begun[0]["path"], &begun[0]["name"]), (&json!(STUDIO), &json!("sea-wind")));
+    assert_eq!(app.scratch().branch.as_deref(), Some("sea-wind"));
+    // Or its maker names it.
+    app.click("start/branch");
+    app.click("menu/New branch");
+    app.cx.simulate_input("moon");
+    settle(app.cx);
+    app.click("name/yes");
+    assert_eq!(app.calls("branch")[1]["name"], "moon");
+    assert_eq!(app.scratch().branch.as_deref(), Some("moon"));
+}
+
+#[gpui_kit::test]
 fn a_worktree_is_removed_while_its_chat_stays(cx: &mut TestAppContext) {
     let path = r"C:\data\fix-1a2b3c";
     let chats = vec![

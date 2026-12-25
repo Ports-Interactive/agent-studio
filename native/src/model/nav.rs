@@ -191,6 +191,13 @@ impl Nav {
         self.keep_tab(self.tab, cx);
     }
 
+    /// The same in `place`, which its reader may have left meanwhile.
+    pub fn keep_place(&mut self, place: &Place, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.place == *place) {
+            self.keep_tab(tab.id, cx);
+        }
+    }
+
     pub fn keep_tab(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id && !tab.keeps) {
             tab.keeps = true;

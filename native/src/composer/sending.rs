@@ -15,7 +15,7 @@ use crate::{
     model::{HasModel, Place, Scratch},
     worktrees::{self, Prepared},
 };
-use gpui_kit::{App, Context, Window};
+use gpui_kit::{App, Context, SharedString, Window};
 
 impl Composer {
     fn post(&self, carried: Carried) -> Post {
@@ -209,6 +209,7 @@ impl Composer {
         let post = self.post(carried);
         if let Some(chat) = standing.chat.as_ref().filter(|_| post.compact) {
             if send::compact_as(chat, post, cx) {
+                self.went(chat, cx);
                 self.clear(window, cx);
             }
             return;
@@ -246,11 +247,24 @@ impl Composer {
             move |composer, post, window, cx| match standing.chat {
                 Some(chat) => {
                     send::post(&chat, post, cx);
+                    composer.went(&chat, cx);
                     composer.clear(window, cx);
                 }
                 None => composer.start(post, window, cx),
             },
         );
+    }
+
+    /// Something was sent in `chat`, whose tab stays from now on: the one shown, or its own where its reader
+    /// went on meanwhile.
+    pub(super) fn went(&self, chat: &SharedString, cx: &mut Context<Self>) {
+        let shown = self.standing.as_ref().and_then(|standing| standing.chat.as_ref());
+        let shown = shown == Some(chat) && cx.model().nav.read(cx).shows_chat();
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| match shown {
+            true => nav.keep(cx),
+            false => nav.keep_place(&Place::Chat(chat.clone()), cx),
+        });
     }
 
     /// Goes on with `post` once this computer, and for a reply `elsewhere` the relay, holds its
@@ -337,7 +351,7 @@ impl Composer {
         }
         self.trouble = None;
         let (key, elsewhere) = (standing.key.clone(), self.is_elsewhere(cx));
-        let of = key.clone();
+        let (of, chat) = (key.clone(), standing.chat.clone());
         self.kept(
             post,
             key,
@@ -353,6 +367,9 @@ impl Composer {
                     let _ = composer.update_in(cx, |composer, window, cx| {
                         let run = running.run.unwrap_or_default();
                         composer.steers.answered(&run, answer.is_ok());
+                        if let (Ok(()), Some(chat)) = (&answer, &chat) {
+                            composer.went(chat, cx);
+                        }
                         let shown = composer.standing.as_ref().is_some_and(|it| it.key == of);
                         match answer {
                             // A draft written meanwhile is the next message.

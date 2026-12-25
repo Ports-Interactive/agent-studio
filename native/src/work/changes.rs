@@ -54,6 +54,8 @@ pub struct Changed {
     pub counts: Option<(u64, u64)>,
     /// Why there is no diff of it.
     pub unavailable: Option<&'static str>,
+    /// What was done to it is undone.
+    pub undone: bool,
 }
 
 impl Changed {
@@ -562,6 +564,43 @@ pub struct Edits {
     recorded: Option<FileChanges>,
     /// The files a reply saved before edits were recorded names.
     older: Vec<FilePatch>,
+    undone: Undone,
+}
+
+/// Which files of a reply are undone.
+#[derive(Clone, Debug, Default)]
+pub struct Undone {
+    all: bool,
+    files: Vec<String>,
+}
+
+impl Undone {
+    pub fn of(message: &Message) -> Self {
+        let edits = message.undone_edits.as_ref();
+        let files = edits.map_or(&[][..], |edits| &edits.files);
+        Self {
+            all: message.all_undone(),
+            files: files.iter().map(|file| path_key(file)).collect(),
+        }
+    }
+
+    pub fn holds(&self, path: &str) -> bool {
+        let path = path_key(path);
+        // A checkpoint of an earlier release names a file from its folder on.
+        let ends = |file: &String| {
+            let before = path.strip_suffix(file.as_str());
+            before.is_some_and(|before| before.is_empty() || before.ends_with('/'))
+        };
+        self.all || self.files.iter().any(ends)
+    }
+}
+
+impl Message {
+    /// Whether every edit of the reply is undone.
+    pub fn all_undone(&self) -> bool {
+        let edits = self.undone_edits.as_ref();
+        edits.map_or(self.files_undone, |edits| edits.all)
+    }
 }
 
 impl Edits {
@@ -573,6 +612,7 @@ impl Edits {
                 None => unrecorded(message),
             },
             recorded,
+            undone: Undone::of(message),
         }
     }
 
@@ -585,12 +625,19 @@ impl Edits {
     }
 }
 
-/// What the edits of some replies come to (`summarizeFileChanges`), by the names of their files.
+/// What the edits of some replies come to (`summarizeFileChanges`), by the names of their files. A file whose
+/// edits are all undone comes with what they were.
 pub fn summarized(replies: &[Edits]) -> Changes {
     let mut changes = Changes::default();
-    // Each file's edits, by what it is called now.
+    // Each file's edits, by what it is called now, and apart from them those that are undone.
     let mut files: HashMap<String, Vec<Step>> = HashMap::new();
-    for Edits { recorded, older } in replies {
+    let mut gone: HashMap<String, Vec<Step>> = HashMap::new();
+    for Edits {
+        recorded,
+        older,
+        undone,
+    } in replies
+    {
         let recorded = recorded.as_ref();
         changes.recorded |= recorded.is_some();
         changes.limited |= recorded.is_some_and(|changes| changes.limited == Some(true));
@@ -599,6 +646,10 @@ pub fn summarized(replies: &[Edits]) -> Changes {
         for patch in edited.chain(older) {
             let was = path_key(patch.previous_path.as_ref().unwrap_or(&patch.path));
             let is = path_key(&patch.path);
+            let files = match undone.holds(&patch.path) {
+                true => &mut gone,
+                false => &mut files,
+            };
             let mut steps = files.remove(&was).unwrap_or_default();
             // A rename onto a file with edits of its own tells nothing of either.
             let hunks = patch.hunks.as_ref().filter(|_| !files.contains_key(&is));
@@ -607,6 +658,12 @@ pub fn summarized(replies: &[Edits]) -> Changes {
         }
     }
     changes.files = files.values().filter_map(|steps| combined(steps)).collect();
+    let gone = gone.iter().filter(|(name, _)| !files.contains_key(*name));
+    let gone = gone.filter_map(|(_, steps)| combined(steps));
+    changes.files.extend(gone.map(|file| Changed {
+        undone: true,
+        ..file
+    }));
     changes
         .files
         .sort_by_cached_key(|file| name_order(&path_key(&file.path)));
@@ -625,16 +682,7 @@ pub struct Edited {
 /// out away from the window's thread where that may be much.
 pub fn edited(messages: &[Message]) -> Edited {
     let edits: Vec<Edits> = messages.iter().map(Edits::of).collect();
-    let files = summarized(&edits).files;
-    let counts = files.iter().filter_map(|file| file.counts);
-    let (added, removed) = counts.fold((0, 0), |(added, removed), (more, fewer)| {
-        (added + more, removed + fewer)
-    });
-    Edited {
-        files: files.len(),
-        added,
-        removed,
-    }
+    summarized(&edits).edited()
 }
 
 impl Changes {
@@ -653,11 +701,27 @@ impl Changes {
         (of(files), of(memory))
     }
 
+    /// The files whose edits stand.
+    pub fn standing(&self) -> impl Iterator<Item = &Changed> {
+        self.files.iter().filter(|file| !file.undone)
+    }
+
+    /// What they come to.
+    pub fn edited(&self) -> Edited {
+        self.standing().fold(Edited::default(), |sum, file| {
+            let (added, removed) = file.counts.unwrap_or_default();
+            Edited {
+                files: sum.files + 1,
+                added: sum.added + added,
+                removed: sum.removed + removed,
+            }
+        })
+    }
+
     /// Lines added to and removed from the files that were there before.
     pub fn counts(&self) -> (u64, u64) {
         let there = self
-            .files
-            .iter()
+            .standing()
             .filter(|file| file.kind != ChangeKind::Added);
         there.fold((0, 0), |(added, removed), file| {
             let (more, fewer) = file.counts.unwrap_or_default();

@@ -220,6 +220,29 @@ fn what_changed_is_of_one_reply_or_of_the_chat(cx: &mut TestAppContext) {
     assert!(desk.is_shown("file/src/tide.ts") && desk.is_shown("file/src/wind.ts"));
 }
 
+/// A file whose edits are undone is told so, counts for nothing, and is there to open no more.
+#[gpui_kit::test]
+fn undone_files_are_told_and_counted_apart(cx: &mut TestAppContext) {
+    let mut messages = worked();
+    messages[1]["undoneEdits"] = json!({ "revision": 1, "files": ["src\\wind.ts"] });
+    let mut desk = open(messages, cx);
+    desk.is_seen("+2");
+    desk.click("tab/Changes");
+    let told = |desk: &mut Desk, file: &str| {
+        let read = crate::testing::reads(desk.cx);
+        let lines = read.into_iter().filter(|line| line.contains(&format!("Button {file}")));
+        lines.collect::<Vec<_>>()
+    };
+    assert_eq!(told(&mut desk, "wind.ts"), ["Button wind.ts, New, Undone, +2"]);
+    assert_eq!(told(&mut desk, "readme.md"), ["Button readme.md, +1"]);
+    assert!(desk.is_shown("file/readme.md/whole") && !desk.is_shown("file/src/wind.ts/whole"));
+    desk.is_seen("+1");
+    assert!(desk.is_shown("changes/undo"));
+    desk.click("tab/Whole chat");
+    assert_eq!(told(&mut desk, "wind.ts"), ["Button wind.ts, New, Undone, +2"]);
+    assert!(desk.is_shown("file/src/tide.ts/whole"));
+}
+
 #[gpui_kit::test]
 fn edits_are_undone_and_a_pull_request_asked_for(cx: &mut TestAppContext) {
     let mut desk = open(worked(), cx);

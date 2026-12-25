@@ -42,8 +42,8 @@ impl Offers {
         let edits = edits.is_some_and(|changes| !changes.edits.is_empty());
         let ours = !of.read_only;
         Self {
-            undone: message.files_undone,
-            undo: ours && edits && message.run_id.is_some() && !message.files_undone,
+            undone: message.all_undone(),
+            undo: ours && edits && message.run_id.is_some() && !message.all_undone(),
             fork: ours,
             retry: retried(of, message, busy, cx),
             busy: busy || waits || history::is_busy(&of.chat_id, cx),

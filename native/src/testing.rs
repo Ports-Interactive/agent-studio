@@ -58,9 +58,8 @@ pub fn stage_over(cx: &mut TestAppContext) -> &mut VisualTestContext {
         let nav = cx.model().nav.read(cx);
         let over: Vec<_> = nav.over().map(|(_, view)| view.clone()).collect();
         let page = crate::kit::page(cx);
-        over.into_iter()
-            .fold(page, |page, view| page.put(view))
-            .into_any_element()
+        let page = over.into_iter().fold(page, |page, view| page.put(view));
+        page.put(crate::kit::over(cx)).into_any_element()
     });
     cx.simulate_resize(size(px(1200.), px(1000.)));
     settle(cx);

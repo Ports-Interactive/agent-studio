@@ -863,6 +863,17 @@ pub struct FileChanges {
     pub limited: Option<bool>,
 }
 
+/// Which of a reply's edits are undone (src/lib/undone-edits.ts), under a revision of its own: of two copies
+/// the later stands.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct UndoneEdits {
+    pub revision: u64,
+    /// The files as the edits name them.
+    pub files: Vec<SharedString>,
+    #[serde(default, skip_serializing_if = "no")]
+    pub all: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FileEdit {
     pub id: SharedString,
@@ -1198,8 +1209,16 @@ pub struct Message {
         skip_serializing_if = "Option::is_none"
     )]
     pub file_changes: Option<Box<FileChanges>>,
+    /// Every one of those edits is undone, as releases before `undone_edits` tell it: read it through
+    /// `all_undone`.
     #[serde(default, skip_serializing_if = "no")]
     pub files_undone: bool,
+    #[serde(
+        default,
+        deserialize_with = "maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub undone_edits: Option<UndoneEdits>,
     #[serde(
         default,
         deserialize_with = "maybe",

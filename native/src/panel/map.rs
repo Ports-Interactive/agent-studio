@@ -300,9 +300,8 @@ pub fn draw(of: &Of, _: &mut Window, cx: &mut App) -> Vec<Child> {
     let place = |file: &Changed| relative_path(&file.path, Some(&path)).replace('\\', "/");
     let changed: HashMap<String, Option<(u64, u64)>> = parted
         .files
-        .files
-        .iter()
-        .chain(&parted.memories.files)
+        .standing()
+        .chain(parted.memories.standing())
         .map(|file| (place(file), file.counts))
         .collect();
     let read = read(of, &path, cx);

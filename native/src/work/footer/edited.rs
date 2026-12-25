@@ -62,10 +62,12 @@ pub fn let_go(chat: &Entity<Chat>, cx: &mut App) {
     }
 }
 
-fn edits_of(message: &Message) -> (u64, bool) {
+/// What the edits of the reply are known by, and which of them are undone.
+fn edits_of(message: &Message) -> (u64, Option<u64>, bool) {
     let recorded = message.file_changes.as_ref();
     let revision = recorded.map_or(message.changes, |changes| changes.revision);
-    (revision, message.files_undone)
+    let undone = message.undone_edits.as_ref().map(|edits| edits.revision);
+    (revision, undone, message.files_undone)
 }
 
 /// What the edits of the reply came to. While many of them are added up the last sum stands.
@@ -73,7 +75,7 @@ pub fn of_reply(of: &Of, cx: &mut App) -> Rc<Parted> {
     let Some(message) = of.read(cx) else {
         return Rc::default();
     };
-    let made_of = made_of((edits_of(message).0, message.is_running()));
+    let made_of = made_of((edits_of(message), message.is_running()));
     if let Some(known) = known(&of.message, made_of, cx) {
         return known;
     }
@@ -84,12 +86,12 @@ pub fn of_reply(of: &Of, cx: &mut App) -> Rc<Parted> {
     add_up(of, of.message.clone(), made_of, edits, cx)
 }
 
-/// What the edits of every reply of its chat came to, but for those taken back.
+/// What the edits of every reply of its chat came to, with the files whose edits are all undone.
 pub fn of_chat(of: &Of, cx: &mut App) -> Rc<Parted> {
     let messages = &of.chat.read(cx).messages;
     let made_of = messages.iter().filter(|message| message.is_reply());
-    let made_of: Vec<(&str, (u64, bool))> = made_of
-        .map(|message| (message.id.as_ref(), edits_of(message)))
+    let made_of: Vec<_> = made_of
+        .map(|message| (message.id.as_ref() as &str, edits_of(message)))
         .collect();
     let made_of = made_of_all(made_of);
     let name: SharedString = format!("chat/{}", of.chat_id).into();
@@ -97,9 +99,7 @@ pub fn of_chat(of: &Of, cx: &mut App) -> Rc<Parted> {
         return known;
     }
     let messages = &of.chat.read(cx).messages;
-    let replies = messages
-        .iter()
-        .filter(|message| message.is_reply() && !message.files_undone);
+    let replies = messages.iter().filter(|message| message.is_reply());
     let edits: Vec<Edits> = replies.map(Edits::of).collect();
     add_up(of, name, made_of, edits, cx)
 }

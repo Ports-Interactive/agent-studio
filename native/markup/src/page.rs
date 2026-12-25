@@ -540,26 +540,57 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
     placed
 }
 
-/// How wide the boxes are whose rules go by that, as they were laid out last.
+/// How wide the boxes are whose rules go by that, as they were laid out last: each by its path, and the last
+/// of those of a kind.
 #[derive(Default)]
-struct Rooms(RefCell<FxHashMap<u64, f32>>);
+struct Rooms {
+    own: RefCell<FxHashMap<u64, f32>>,
+    kinds: RefCell<FxHashMap<u64, f32>>,
+}
 
 impl Global for Rooms {}
 
-/// The room `placed` gives what is in it, where rules go by that and it was laid out before.
+/// A number for what `placed` is, whichever of those like it: its tag and classes, and those of what it stands
+/// in.
+fn kind_of(placed: &Placed) -> u64 {
+    let mut hash = DefaultHasher::new();
+    let mut at = Some(placed);
+    for _ in 0..3 {
+        let Some(own) = at else { break };
+        (own.sign.tag, &own.sign.classes).hash(&mut hash);
+        at = own.parent.as_deref();
+    }
+    hash.finish()
+}
+
+/// The room `placed` gives what is in it, where rules go by that: what it had as it was laid out before. One
+/// that comes for the first time is taken to be as wide as the last of its kind, as each row of a chat is, so
+/// that it is not drawn once without its rules and then again.
 fn own_room(placed: &Placed, cx: &App) -> Option<Room> {
     if !placed.worked.own.contains {
         return None;
     }
-    let wide = *cx.try_global::<Rooms>()?.0.borrow().get(&placed.path)?;
+    let rooms = cx.try_global::<Rooms>()?;
+    let mut own = rooms.own.borrow_mut();
+    let wide = match own.get(&placed.path) {
+        Some(wide) => *wide,
+        None => {
+            let wide = *rooms.kinds.borrow().get(&kind_of(placed))?;
+            own.insert(placed.path, wide);
+            wide
+        }
+    };
     Some((wide, placed.worked.own.letters.size))
 }
 
 /// Notes how wide a box came out whose rules go by that. Where that changes them, the view it is of is
 /// drawn again before the frame shows, and with it what is kept in it (`standing`).
-pub fn note_room(path: u64, width: f32, em: f32, window: &mut Window, cx: &mut App) {
+pub fn note_room(placed: &Placed, width: f32, em: f32, window: &mut Window, cx: &mut App) {
     let rooms = cx.default_global::<Rooms>();
-    let before = rooms.0.borrow_mut().insert(path, width);
+    let before = rooms.own.borrow_mut().insert(placed.path, width);
+    if before != Some(width) {
+        rooms.kinds.borrow_mut().insert(kind_of(placed), width);
+    }
     let page = cx.global::<Page>();
     let holds = |width: f32| {
         let asked = page.bounds.iter();

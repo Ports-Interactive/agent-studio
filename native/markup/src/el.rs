@@ -1369,7 +1369,7 @@ impl Element for El {
             // Of what is in it, as `@container` measures.
             let inside = paint::inside(&computed, bounds, window).size.width;
             note_room(
-                placed.path,
+                &placed,
                 inside.as_f32(),
                 computed.letters.size,
                 window,

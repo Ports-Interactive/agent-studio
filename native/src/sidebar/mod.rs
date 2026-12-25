@@ -154,10 +154,19 @@ pub struct Sidebar {
     flights: Entity<Flights>,
 }
 
-/// What the list of the window's sidebar says of itself.
-struct OnScreen(flights::Shared);
+/// Whether the list has more than its room shows at once, which the card beside it hears of.
+struct Scrolls(Entity<bool>);
 
-impl Global for OnScreen {}
+impl Global for Scrolls {}
+
+fn scrolls_of(cx: &mut App) -> Entity<bool> {
+    if let Some(Scrolls(scrolls)) = cx.try_global::<Scrolls>() {
+        return scrolls.clone();
+    }
+    let scrolls = cx.new(|_| false);
+    cx.set_global(Scrolls(scrolls.clone()));
+    scrolls
+}
 
 /// Whether the chat `id` is a comparison's, which its first run stands for.
 pub fn is_comparison(id: &SharedString, cx: &App) -> bool {
@@ -168,15 +177,13 @@ pub fn is_comparison(id: &SharedString, cx: &App) -> bool {
 
 /// Whether the list has more than its room shows at once: a browser then draws what comes after it,
 /// as the chat does, on a layer (`ui::layered`).
-pub fn scrolls(cx: &App) -> bool {
-    let list = cx.try_global::<OnScreen>();
-    list.is_some_and(|list| list.0.borrow().scrolls)
+pub fn scrolls(cx: &mut App) -> bool {
+    *scrolls_of(cx).read(cx)
 }
 
 impl Sidebar {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let stage = Rc::new(RefCell::new(flights::Stage::default()));
-        cx.set_global(OnScreen(stage.clone()));
         let tab = cx.focus_handle();
         let list = cx.new(|cx| List::new(&stage, &tab, window, cx));
         // What it draws around the list goes by these.
@@ -304,7 +311,13 @@ impl Render for Sidebar {
         // Drawn again only as what is in it changes, not with what is around it.
         let fills = StyleRefinement::default().w_full().flex_1().min_h(px(0.));
         let list = self.list.clone().cached_while(fills, standing(cx));
-        self.lies(customize::part(el("aside.side"), "sidebar", 0, true))
+        // Not by the sheet's own value, by which every element in it would be worked out again for each width.
+        let whole = customize::part(el("aside.side"), "sidebar", 0, true);
+        let whole = match phone {
+            true => whole,
+            false => whole.adjust(move |style| style.size.width = Some(inner.into())),
+        };
+        self.lies(whole)
             .class_if(own.side.kind == SideKind::Hidden && !phone, "drawer")
             .child(top)
             .children(lights)

@@ -47,9 +47,6 @@ pub struct Stage {
     /// Where the sidebar itself does.
     pub side: Bounds<Pixels>,
     pub travels: Travels,
-    /// It has more than its room shows at once: a browser then has it, and what stands under it, on
-    /// layers of their own (`ui::layered`).
-    pub scrolls: bool,
 }
 
 pub type Shared = Rc<RefCell<Stage>>;
@@ -190,7 +187,9 @@ impl Render for Flights {
             self.land(message, cx);
         }
         self.flights.retain(|flight| passed(flight) < LASTS);
-        let whole = el("div").key("wires").style("position:absolute;inset:0;pointer-events:none");
+        let whole = el("div")
+            .key("wires")
+            .style("position:absolute;inset:0;pointer-events:none");
         if self.flights.is_empty() || !moves(cx) {
             return whole;
         }
@@ -199,7 +198,10 @@ impl Render for Flights {
             return whole;
         };
         let side = self.stage.borrow().side.origin;
-        let wires = self.flights.iter().filter_map(|flight| self.wire(&flight.message, view.top()));
+        let wires = self
+            .flights
+            .iter()
+            .filter_map(|flight| self.wire(&flight.message, view.top()));
         let wires: Vec<El> = wires.collect();
         let at = view.origin - side;
         // What the list shows of them, as if they were scrolled with its rows.
@@ -211,7 +213,9 @@ impl Render for Flights {
             view.size.height.as_f32(),
         ));
         let left = (rows.x - view.left()).as_f32();
-        let own = el("div.wires").style(format!("left:{left}px")).children(wires);
+        let own = el("div.wires")
+            .style(format!("left:{left}px"))
+            .children(wires);
         whole.child(room.child(own))
     }
 }

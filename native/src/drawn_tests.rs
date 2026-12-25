@@ -382,6 +382,39 @@ fn a_call_draws_its_own_line_alone(cx: &mut TestAppContext) {
     assert!(counts["row"] <= 4, "only what it is about: {counts:?}");
 }
 
+/// Rows that come for the first time are drawn with the room they have, not without it and then again.
+#[gpui_kit::test]
+fn a_chat_that_opens_draws_each_of_its_rows_once(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx);
+    let nav = cx.update(|_, cx| cx.model().nav.clone());
+    for to in ["c1", "c2"] {
+        nav.update(cx, |nav, cx| nav.go(Place::Chat(to.into()), cx));
+        cx.run_until_parked();
+        let counts = counts();
+        assert!(counts["row"] <= 8, "it has eight of them: {counts:?}");
+        for part in ["chat/head", "composer", "panel", "sidebar/list"] {
+            assert_eq!(counts[part], 1, "{part} of {counts:?}");
+        }
+    }
+    frames(cx);
+    parts();
+    frames(cx);
+    assert_eq!(parts(), BTreeSet::new(), "and then lies still");
+}
+
+#[gpui_kit::test]
+fn an_edge_that_is_dragged_draws_what_it_gives_room(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx);
+    cx.update(|_, cx| look::set("panel.width", 440., cx));
+    frames(cx);
+    parts();
+    cx.update(|_, cx| look::set("panel.width", 460., cx));
+    cx.run_until_parked();
+    let counts = counts();
+    let sidebar = counts.keys().any(|part| part.starts_with("sidebar/"));
+    assert!(counts["panel"] == 1 && !sidebar, "{counts:?}");
+}
+
 #[gpui_kit::test]
 fn the_pointer_draws_what_it_passes_over(cx: &mut TestAppContext) {
     let (_, cx) = open(cx);

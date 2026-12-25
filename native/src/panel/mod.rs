@@ -364,8 +364,7 @@ pub fn side_box(window: &mut Window, cx: &mut App) -> Option<El> {
         // Pulled until it closed, it comes back as it is pulled out again before one lets go.
         let chat = cx.model().nav.read(cx).chat().cloned().filter(|_| held)?;
         let edge = edge(&chat, window, cx);
-        let place = el("div.panel-box").key("panel-box").own("--panel-w", "0px");
-        return Some(place.child(edge));
+        return Some(el("div.panel-box").key("panel-box").child(edge));
     };
     SidePanels::of(cx).update(cx, |sides, _| sides.lay_out(window));
     // They are read from now on, for its tabs and the head's chip.
@@ -398,10 +397,14 @@ pub fn side_box(window: &mut Window, cx: &mut App) -> Option<El> {
         true => div().size_full().child(panel),
         false => div().w(px(lay.right)).h_full().child(panel),
     };
-    let place = el("div.panel-box")
-        .key("panel-box")
-        .class_if(over, "over")
-        .own("--panel-w", format!("{}px", lay.right));
+    let place = el("div.panel-box").key("panel-box").class_if(over, "over");
+    let place = match below {
+        true => {
+            let high = px(own.panel.high);
+            place.adjust(move |style| style.size.height = Some(high.into()))
+        }
+        false => place,
+    };
     Some(place.children(edge).put(panel))
 }
 

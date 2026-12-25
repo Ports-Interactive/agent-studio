@@ -214,7 +214,7 @@ impl List {
         lines: Option<bool>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let (scroll, stage) = (self.scroll.clone(), self.stage.clone());
+        let (scroll, shown) = (self.scroll.clone(), super::scrolls_of(cx));
         let (holds, list) = (self.keeps.holds_in(), cx.weak_entity());
         canvas(
             move |_, window, cx| {
@@ -225,9 +225,13 @@ impl List {
                     });
                 }
                 let scrolls = lines.unwrap_or_else(|| scroll.max_offset().y > px(0.));
-                let before = std::mem::replace(&mut stage.borrow_mut().scrolls, scrolls);
-                if before != scrolls {
-                    window.on_next_frame(|window, _| window.refresh());
+                if *shown.read(cx) != scrolls {
+                    window.defer(cx, move |_, cx| {
+                        shown.update(cx, |shown, cx| {
+                            *shown = scrolls;
+                            cx.notify();
+                        });
+                    });
                 }
             },
             |_, _, _, _| {},

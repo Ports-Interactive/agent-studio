@@ -146,6 +146,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::ui::draws("shell");
         look::follow(window, cx);
+        look::goes_by_edges(cx);
         keys::follow(cx);
         let (fit, own) = (Fit::of(window), cx.own());
         customize::note_fit(fit);

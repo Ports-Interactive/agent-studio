@@ -20,7 +20,7 @@ pub use tokens::{Curve, Tokens, mix};
 
 use appearance::{Appearance, Preference, ZOOM_STEPS};
 use gpui_kit::{
-    App, Global, Window, WindowAppearance,
+    App, AppContext as _, Entity, Global, Window, WindowAppearance,
     base::{ReduceMotionPreference, set_reduce_motion_preference},
 };
 use serde_json::{Value, json};
@@ -265,10 +265,43 @@ pub fn drift(cx: &mut App, change: impl FnOnce(&mut Arranged)) {
     let shown = cx.global_mut::<Shown>();
     let before = shown.own.clone();
     change(Rc::make_mut(&mut shown.own));
-    if before != shown.own {
-        show(cx);
-        keep_soon(cx);
+    let now = shown.own.clone();
+    if before == now {
+        return;
     }
+    let mut dragged = Arranged::clone(&before);
+    dragged.side.width = now.side.width;
+    dragged.panel.width = now.panel.width;
+    dragged.panel.high = now.panel.high;
+    match dragged == *now {
+        true => edges(cx).update(cx, |_, cx| cx.notify()),
+        false => show(cx),
+    }
+    keep_soon(cx);
+}
+
+/// How wide the sidebar is and how large the side panel, which change with every move of the pointer that
+/// drags their edges: nothing else of the look does, and nothing is drawn again but what goes by that.
+struct Edges;
+
+struct Dragged(Entity<Edges>);
+
+impl Global for Dragged {}
+
+fn edges(cx: &mut App) -> Entity<Edges> {
+    if let Some(Dragged(edges)) = cx.try_global::<Dragged>() {
+        return edges.clone();
+    }
+    let edges = cx.new(|_| Edges);
+    cx.set_global(Dragged(edges.clone()));
+    edges
+}
+
+/// Has the view drawn now drawn again as an edge is dragged: the window, which lays its parts out and gives
+/// each its room.
+pub fn goes_by_edges(cx: &mut App) {
+    let edges = edges(cx);
+    let _ = edges.read(cx);
 }
 
 /// Has it be as something else keeps it, which is no choice of the reader's to take back.

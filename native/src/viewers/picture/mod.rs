@@ -23,6 +23,8 @@ pub enum Fit {
     Fill,
     /// Whole, in the middle, `object-fit: contain`.
     Contain,
+    /// As much of its middle as fills the box, `object-fit: cover`.
+    Cover,
 }
 
 /// A picture in the box that holds it, once it was read.
@@ -85,11 +87,16 @@ impl Shown {
     }
 }
 
-/// Where a picture of `size` lies whole in the middle of `within`.
-fn contained(size: (u32, u32), within: Bounds<Pixels>) -> Area {
+/// Where a picture of `size` lies in the middle of `within`: whole, or over all of that.
+fn fitted(size: (u32, u32), within: Bounds<Pixels>, covers: bool) -> Area {
     let room = Area::from(within);
     let (width, height) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
-    let scale = (room.width / width).min(room.height / height);
+    let (across, down) = (room.width / width, room.height / height);
+    let scale = if covers {
+        across.max(down)
+    } else {
+        across.min(down)
+    };
     let (width, height) = (width * scale, height * scale);
     Area {
         x: room.x + (room.width - width) / 2.,
@@ -110,7 +117,8 @@ impl RenderOnce for Shown {
         let (size, picture) = (state.size(), state.picture().cloned());
         let pieces = self.pixelated.then(|| state.pieces().clone());
         let area = move |bounds: Bounds<Pixels>| match (self.fit, size) {
-            (Fit::Contain, Some(size)) => contained(size, bounds),
+            (Fit::Contain, Some(size)) => fitted(size, bounds, false),
+            (Fit::Cover, Some(size)) => fitted(size, bounds, true),
             _ => bounds.into(),
         };
         let needs = area;
@@ -146,7 +154,8 @@ impl RenderOnce for Shown {
                 };
                 drawing.paint(window, cx);
                 // The corners are its box's, whatever of it the picture leaves.
-                if let Some(around) = self.around.filter(|_| !whole) {
+                let cut = !whole || self.fit == Fit::Cover;
+                if let Some(around) = self.around.filter(|_| cut) {
                     cover_corners(bounds, self.corners.top_left, around, window, cx);
                 }
             },

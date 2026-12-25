@@ -3,14 +3,12 @@ mod bars;
 mod buttons;
 mod choices;
 mod colors;
-mod context;
 mod fields;
 mod history;
 mod icons;
 mod ink;
 mod marks;
 mod overlays;
-mod panels;
 mod pickers;
 mod prose;
 mod screens;
@@ -82,6 +80,7 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
     let workspace = shot.workspace.clone().unwrap_or_else(|| json!({}));
     settings::Played::stand_in(&workspace["answers"], cx);
     let told = workspace["told"].clone();
+    let given = workspace["answers"]["read_context"].clone();
     let images = workspace["images"].clone();
     let (feed, unread) = (workspace["feed"].clone(), workspace["unread"].clone());
     let staged = Model::stage(workspace, now, cx);
@@ -98,7 +97,7 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
         });
     }
     if told.is_object() {
-        answers(told, &staged);
+        answers(told, given, &staged);
     }
     if shot.workspace.is_none() {
         return open(&shot.scene, window, cx);
@@ -153,8 +152,8 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
 }
 
 /// Has the sample world answer what the message box asks its computers: their folders, the branches of
-/// their repositories, an agent's commands and the files of a project.
-fn answers(told: Value, staged: &Staged) {
+/// their repositories, an agent's commands beside what else it is `given`, and the files of a project.
+fn answers(told: Value, given: Value, staged: &Staged) {
     let of = told.clone();
     staged.answers("list_folders", move |asked| {
         let path = asked["path"].as_str().unwrap_or_default();
@@ -172,8 +171,11 @@ fn answers(told: Value, staged: &Staged) {
     });
     let of = told.clone();
     staged.answers("read_context", move |asked| {
-        let provider = asked["provider"].as_str().unwrap_or("claude");
-        Ok(json!({ "provider": provider, "entries": [], "commands": of["commands"] }))
+        let mut given = given.as_object().cloned().unwrap_or_default();
+        given.entry("entries").or_insert_with(|| json!([]));
+        given.insert("provider".into(), asked["provider"].as_str().unwrap_or("claude").into());
+        given.insert("commands".into(), of["commands"].clone());
+        Ok(Value::Object(given))
     });
     staged.answers("search_mentions", move |asked| {
         let query = asked["query"].as_str().unwrap_or_default().to_lowercase();
@@ -195,13 +197,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             usage::stage(cx);
             Box::new(usage::panel)
         }
-        "usage-time" | "usage-time-end" | "usage-time-short" => {
-            usage::stage_time(cx);
-            Box::new(usage::time)
-        }
-        "usage-time-card" => {
-            usage::stage_time(cx);
-            Box::new(usage::time_cards)
         }
         "choices" => {
             let state = cx.new(|_| choices::State::new());
@@ -238,11 +233,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             let canvases = workflows::canvases(window, cx);
             Box::new(move |_, cx| workflows::draw(&canvases, cx))
         }
-        "artifact" | "visual-large" | "claude-page" | "subagent" => {
-            cx.set_global(Ready(panels::is_shown));
-            let state = panels::open(name, window, cx);
-            Box::new(move |window, cx| panels::draw(&state, window, cx))
-        }
         "screen" | "screen-states" => {
             if name == "screen" {
                 cx.set_global(Ready(screens::is_shown));
@@ -250,12 +240,7 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             let state = screens::open(name, window, cx);
             Box::new(move |window, cx| screens::draw(&state, window, cx))
         }
-        "pages" => {
-            let state = panels::open(name, window, cx);
-            Box::new(move |window, cx| panels::draw_cards(&state, window, cx))
-        }
-        "images" | "files" | "compared" | "viewer" | "media" | "broken" | "reading" | "far"
-        | "photo" => {
+        "images" | "files" | "compared" | "media" | "broken" | "reading" | "far" | "photo" => {
             let state = viewers::State::new(name, cx);
             Box::new(move |window, cx| viewers::draw(&state, window, cx))
         }
@@ -268,10 +253,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             Box::new(move |_, cx| viewers::draw_attached(&state, cx))
         }
         "bars" => bars::draw(cx),
-        name if name.starts_with("context") => {
-            context::open(name, cx);
-            Box::new(context::draw)
-        }
         "rewind" | "undo-files" | "undone-files" | "undo-checking" | "undo-failed"
         => {
             history::open(name, cx);

@@ -47,6 +47,16 @@ impl Found {
         }
     }
 
+    /// The name its agent gave it, for one a tool made.
+    pub fn name(&self) -> Option<&SharedString> {
+        self.record.as_ref().map(|record| &record.id)
+    }
+
+    /// The message that holds it, for one a tool made.
+    pub fn message(&self) -> Option<&SharedString> {
+        self.record.as_ref().map(|record| &record.message)
+    }
+
     /// The page the reply showed under the name `id`.
     pub fn shown(message: &Message, id: &str) -> Option<Self> {
         let record = message.artifacts.iter().find(|record| record.id == id)?;

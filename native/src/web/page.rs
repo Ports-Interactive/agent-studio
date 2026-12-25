@@ -350,6 +350,11 @@ impl WebPage {
         &self.entry
     }
 
+    /// Its last picture, for what shows it small elsewhere.
+    pub fn last_picture(&self) -> Option<Arc<Picture>> {
+        self.still.as_ref()?.picture.clone()
+    }
+
     /// Its last picture, while that is what shows.
     pub(super) fn still(&self) -> Option<Arc<Picture>> {
         let live = self.phase == Phase::Shown && !self.covered;

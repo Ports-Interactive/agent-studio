@@ -209,7 +209,7 @@ fn a_page_beside_the_chat_shows_until_the_next_place_does(cx: &mut TestAppContex
         passes_by(&[chat], tour.cx);
         let what = Beside::Page {
             message: format!("{chat}-said").into(),
-            page: serde_json::from_value(page(id)).unwrap(),
+            id: id.into(),
         };
         tour.cx
             .update(|_, cx| panels::open(&chat.to_owned().into(), what, cx));

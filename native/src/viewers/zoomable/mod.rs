@@ -154,7 +154,6 @@ impl Zoomable {
     }
 
     /// How large it shows, as a share of its own pixels.
-    #[cfg(test)]
     pub fn scale(&self) -> f64 {
         self.view.scale
     }

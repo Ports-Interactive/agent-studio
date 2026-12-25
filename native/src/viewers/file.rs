@@ -75,19 +75,6 @@ impl File {
         Self::Comparison(held(&of.chat_id, &key, make, cx))
     }
 
-    /// What it is, in the viewer's own words.
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Image(_) => "image",
-            Self::Model(_) => "model",
-            Self::Comparison(_) => "comparison",
-            Self::Table(_) => "table",
-            Self::Document(_) => "document",
-            Self::Video(_) => "video",
-            Self::Sound(_) => "audio",
-        }
-    }
-
     pub fn name(&self, cx: &App) -> SharedString {
         match self {
             Self::Image(image) => image.name.clone(),

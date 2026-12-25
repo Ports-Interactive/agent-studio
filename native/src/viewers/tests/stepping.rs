@@ -14,7 +14,7 @@ fn it_steps_through_everything_the_chat_shows_in_its_order(cx: &mut TestAppConte
     click("first/", OPEN, cx);
     // Where the answer places them, before those it does not; one this version cannot open is none.
     assert_eq!(shown(cx), ("before.png".into(), Some(0), 5));
-    crate::testing::click("previous", cx);
+    crate::testing::click("v-prev", cx);
     assert_eq!(name(cx), "before.png", "there is none before the first");
     let mut stepped = Vec::new();
     for key in ["right", "right", "right", "right", "right"] {
@@ -24,7 +24,7 @@ fn it_steps_through_everything_the_chat_shows_in_its_order(cx: &mut TestAppConte
     let after = ["table.csv", "after.png", "notes.md", "one.png vs two.png"];
     assert_eq!(stepped[..4], after);
     assert_eq!(stepped[4], after[3], "there is none after the last");
-    crate::testing::click("previous", cx);
+    crate::testing::click("v-prev", cx);
     assert_eq!(shown(cx), ("notes.md".into(), Some(3), 5));
     // With a key held the arrows are something else's.
     keys("ctrl-left shift-left", cx);
@@ -45,9 +45,9 @@ fn escape_close_and_a_press_beside_the_file_close_it(cx: &mut TestAppContext) {
     // The keyboard is back where the file was opened from.
     assert!(focused(cx).is_some_and(|name| name.ends_with(OPEN)));
     open(cx);
-    crate::testing::click("close", cx);
+    crate::testing::click("viewer/close", cx);
     assert!(!is_open(cx));
-    // The picture is 400 by 200 in the middle of what the controls leave of 900 by 700.
+    // The picture is 400 by 200 in the middle of what its heading leaves of 900 by 700.
     let (on, beside) = (point(px(450.), px(340.)), point(px(450.), px(120.)));
     open(cx);
     press_at(on, cx);
@@ -225,7 +225,7 @@ fn an_image_nobody_told_the_size_of_is_read_as_it_opens(cx: &mut TestAppContext)
     settle(cx);
     assert_eq!(staged.asked("read_tool_output_image").len(), 1);
     // Its controls come with it.
-    crate::testing::click("zoom-bar/Zoom in", cx);
+    crate::testing::click("viewer/larger", cx);
     assert!(is_open(cx));
 }
 
@@ -250,11 +250,8 @@ fn what_the_chat_s_own_page_shows_opens_large(cx: &mut TestAppContext) {
             .borrow_mut()
             .get_or_insert_with(|| cx.new(|cx| ChatPage::new(window, cx)))
             .clone();
-        div()
-            .size_full()
-            .child(div().flex().flex_col().size_full().child(page))
-            .children(over(cx))
-            .into_any_element()
+        let page = div().flex().flex_col().size_full().child(page);
+        over(crate::kit::page(cx).put(page), cx).into_any_element()
     });
     settle(cx);
     click("document/", "/expand", cx);

@@ -30,7 +30,7 @@ pub mod visual;
 
 pub use agent::agent_part;
 pub use changes::{Edited, edited};
-pub use footer::{Aside, agents, asides, edited_by};
+pub use footer::{Aside, Parted, agents, asides, edited_by, edited_in};
 pub use kept::{gone_through, let_go, work as worked_out};
 pub use marks::drawing;
 #[cfg(test)]

@@ -34,7 +34,8 @@ pub struct Share {
 impl Share {
     /// Its share as it is written: `63%`.
     pub fn percent(&self) -> String {
-        self.used.map_or("–".into(), |used| format!("{}%", used.round()))
+        self.used
+            .map_or("–".into(), |used| format!("{}%", used.round()))
     }
 
     pub fn is_full(&self) -> bool {
@@ -138,7 +139,9 @@ pub fn context_of(chat: &SharedString, settings: &ChatSettings, cx: &mut App) ->
     let listed = models.iter().find(|listed| listed.id == settings.model);
     let snapshot = model.accounts.read(cx).usage(&UsageKey::of(settings)).value;
     let window = meter::Window {
-        read: snapshot.as_ref().and_then(|snapshot| snapshot.context.as_ref()),
+        read: snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.context.as_ref()),
         listed: listed.and_then(|listed| Some(listed.context_window? as f64)),
         listed_by: listed.and_then(|listed| listed.context_source.as_deref()),
     };

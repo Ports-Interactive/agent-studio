@@ -23,6 +23,11 @@ pub enum Place {
         environment: SharedString,
         id: SharedString,
     },
+    /// A page an agent of the chat made, by what the side panel knows it by.
+    Result {
+        chat: SharedString,
+        id: SharedString,
+    },
 }
 
 impl Place {
@@ -43,6 +48,9 @@ impl Place {
             Self::Screen { environment, id } => {
                 json!({"page": "screen", "id": id.as_ref(), "on": environment.as_ref()})
             }
+            Self::Result { chat, id } => {
+                json!({"page": "result", "id": id.as_ref(), "of": chat.as_ref()})
+            }
         }
     }
 
@@ -58,6 +66,10 @@ impl Place {
             "workflow" => Self::Workflow(text("id")?),
             "screen" => Self::Screen {
                 environment: text("on")?,
+                id: text("id")?,
+            },
+            "result" => Self::Result {
+                chat: text("of")?,
                 id: text("id")?,
             },
             _ => return None,

@@ -49,7 +49,6 @@ fn sets(scene: &str) -> &'static [&'static [&'static str]] {
         "reading" => &[&["table"], &["document"], &["pair"]],
         "far" => &[&["far"]],
         "photo" => &[&["photo"]],
-        "viewer" => &[&["lone"], &["table"], &["document"], &["pair"]],
         "visual" => &[],
         _ => &[&["media"]],
     }

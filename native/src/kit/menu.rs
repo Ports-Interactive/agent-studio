@@ -329,7 +329,10 @@ impl From<Item> for Child {
         };
         let on = item.on == Some(true);
         let (press, stays) = (item.press, item.stays);
-        let own = own.says(item.name.clone());
+        let own = own.says(match &item.note {
+            Some(note) => format!("{}, {note}", item.name).into(),
+            None => item.name.clone(),
+        });
         let own = match item.whole {
             Some(whole) => own.children(whole),
             None => own
@@ -477,8 +480,7 @@ impl Render for Menu {
             )
             .absolute()
         };
-        // Tab stays within the menu, as with a dialog.
-        let own = super::dialog::keeps_the_keyboard(el("div.menu"), &self.focus)
+        let own = el("div.menu")
             .class(&format!("m-{}", self.now.kind))
             .key("menu")
             .role("menu")
@@ -496,6 +498,8 @@ impl Render for Menu {
             None => own,
         };
         let own = super::scrolled("menu-scroll", own, window, cx).track_focus(&self.focus);
+        // Tab stays within the menu, as with a dialog.
+        let own = super::holds_tab(own, &self.focus, cx);
         el("div")
             .key("menu-place")
             .style("position:absolute;inset:0")

@@ -68,21 +68,6 @@ impl MeterBar {
     }
 }
 
-/// The key of the open chat's part, beside its value (`.chat-share-key`).
-pub fn chat_key(cx: &App) -> impl IntoElement {
-    let look = cx.look();
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let shape = Bar::draw(bounds, FULL, look.pace_muted, window).shape(window);
-            CHAT.paint(&[shape], look.quota_share_stripe, window);
-        },
-    )
-    .flex_none()
-    .w(px(14.))
-    .h(px(7.))
-}
-
 /// The part of a bar from `from` percent on, `wide` percent of it.
 fn part(bar: Bounds<Pixels>, from: f64, wide: f64) -> Bounds<Pixels> {
     let share = |percent: f64| bar.size.width * (percent.clamp(0., 100.) / 100.) as f32;

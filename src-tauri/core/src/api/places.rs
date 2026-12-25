@@ -11,6 +11,8 @@ pub(super) const CALLS: &[Entry] = entries![
     Acts comparison_changes,
     Acts remove_comparison_worktrees,
     Acts manage_repository,
+    Acts manage_pulls,
+    Reads read_project,
     Acts run_in_console,
     Reads manage_screen,
     Reads prune_leases,
@@ -59,6 +61,18 @@ async fn remove_comparison_worktrees(app: App, call: Call) -> Result<Answer, Str
 async fn manage_repository(app: App, call: Call) -> Result<Answer, String> {
     arguments!(call, environment_id: String, request: worktrees::chats::Request);
     json(worktrees::chats::manage(app, environment_id, request).await)
+}
+
+/// The pull requests of a chat on GitHub (worktrees/pulls.rs).
+async fn manage_pulls(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, environment_id: String, request: worktrees::pulls::Request);
+    json(worktrees::pulls::manage(app, environment_id, request).await)
+}
+
+/// The files of a chat's project, or the text of one (worktrees/files.rs).
+async fn read_project(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, environment_id: String, request: worktrees::files::Request);
+    json(worktrees::files::manage(app, environment_id, request).await)
 }
 
 /// Opens a console window on this computer, in a chat's working folder, and runs the code of one

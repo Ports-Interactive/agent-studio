@@ -16,7 +16,7 @@ use crate::{
         arranged::{Edge, SideKind},
     },
     model::HasModel,
-    now,
+    now, panel,
     sidebar::{self, Sidebar},
     usage, window as app_window,
 };
@@ -165,7 +165,12 @@ impl Render for Shell {
         let side = shows_side.then(|| self.side(fit, window, cx));
         let sheet = (!phone || deep).then(|| {
             let main = el("main.main").key("main").put(self.shown.clone());
-            el("div.sheet").key("sheet").child(main)
+            let beside = panel::side_box(window, cx);
+            el("div.sheet")
+                .key("sheet")
+                .class_if(beside.is_some() && !fit.slim(), "with-panel")
+                .child(main)
+                .children(beside)
         });
         let win = el("div.win")
             .key("win")

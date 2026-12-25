@@ -311,7 +311,7 @@ pub fn open_connections(connection: Option<SharedString>, cx: &mut App) {
 }
 
 /// Shows the entry of the reply `of` that began last before `at`, in milliseconds into it.
-fn go_to_moment(of: &Of, at: u64, cx: &mut App) {
+pub fn go_to_moment(of: &Of, at: u64, cx: &mut App) {
     let list = page::shown(cx).and_then(|page| page.read(cx).messages.clone());
     if let Some(list) = list {
         list.update(cx, |list, cx| list.go_to_moment(of, at, cx));
@@ -319,6 +319,6 @@ fn go_to_moment(of: &Of, at: u64, cx: &mut App) {
 }
 
 /// The chip of the pull request of the chat `row`, in its head.
-fn pulls(_: &crate::model::Row, _: &mut App) -> Option<crate::kit::El> {
-    None
+fn pulls(row: &crate::model::Row, cx: &mut App) -> Option<crate::kit::El> {
+    crate::panel::pulls::chip(row, cx)
 }

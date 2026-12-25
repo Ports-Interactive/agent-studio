@@ -6,9 +6,12 @@
 //! names a comparison and a run, never a path. The branch or worktree a chat starts in is in
 //! `branches` and `chats` (docs/WORKTREES.md). On this computer's own system the user can keep new
 //! worktrees in a folder of their own instead, on a disk with room for them (Settings →
-//! Worktrees), and none starts that cannot fit (`room`).
+//! Worktrees), and none starts that cannot fit (`room`). What else is known of a chat's folder by
+//! its git is here too: its files (`files`) and its pull requests on GitHub (`pulls`).
 mod branches;
 pub mod chats;
+pub mod files;
+pub mod pulls;
 mod room;
 
 use serde::{Deserialize, Serialize};

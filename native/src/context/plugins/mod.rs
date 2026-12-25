@@ -4,7 +4,7 @@
 //! nothing.
 mod view;
 
-use super::{inspector::is_running, parts::entered};
+use super::{is_running, parts::entered};
 use crate::{
     client::Host,
     model::{HasModel, Provider, sources::Selection},
@@ -151,13 +151,11 @@ pub struct Plugins {
     forms: Option<Forms>,
     /// What the CLI said of the temporary sources, for the forms once they are made.
     sources: Option<[String; 3]>,
-    confirming: Option<SharedString>,
     detailed: Option<(SharedString, Vec<SharedString>)>,
     /// The plugin to evaluate, whether it is trusted, and the evaluation under way.
     evaluates: Option<SharedString>,
     trusted: bool,
     evaluation: Option<SharedString>,
-    temporary_open: bool,
     /// The CLI did what it was asked, so the name of what to install goes.
     installed: bool,
 }
@@ -180,12 +178,10 @@ impl Plugins {
             busy: false,
             forms: None,
             sources: None,
-            confirming: None,
             detailed: None,
             evaluates: None,
             trusted: false,
             evaluation: None,
-            temporary_open: false,
             installed: false,
         };
         if plugins.is_supported() {
@@ -287,7 +283,6 @@ impl Plugins {
             _ => {
                 self.notice = Some(answer.message);
                 self.installed = true;
-                self.confirming = None;
                 self.evaluates = None;
                 self.trusted = false;
                 return true;

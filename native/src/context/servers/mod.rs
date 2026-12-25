@@ -70,10 +70,7 @@ pub struct Servers {
     /// How a server to add is reached: `http`, `sse` or `stdio`.
     transport: SharedString,
     forms: Option<Forms>,
-    /// The server whose saved sign-in is about to be cleared.
-    leaving: Option<SharedString>,
     callback_open: bool,
-    session_open: bool,
     /// The sign-in its CLI waits for, which goes with the tab.
     waits: Option<SharedString>,
     polls: Option<Task<()>>,
@@ -99,11 +96,9 @@ impl Servers {
             answer: None,
             error: None,
             adding: false,
-            transport: "http".into(),
+            transport: "stdio".into(),
             forms: None,
-            leaving: None,
             callback_open: false,
-            session_open: false,
             waits: None,
             polls: None,
         }
@@ -162,7 +157,6 @@ impl Servers {
                     Some(operation) => self.poll_in(POLLS, operation, cx),
                     None if answer.status == "complete" => {
                         self.adding = false;
-                        self.leaving = None;
                         cx.emit(Done);
                     }
                     None => {}
@@ -218,7 +212,7 @@ impl Servers {
             let adds = |servers: &mut Self, _: &mut Window, cx: &mut Context<Self>| servers.add(cx);
             self.forms = Some(Forms {
                 name: entered("", adds, window, cx),
-                endpoint: entered("https://example.com/mcp", adds, window, cx),
+                endpoint: entered("npx", adds, window, cx),
                 arguments: area("", "[\"-y\", \"my-mcp-server\"]", window, cx),
                 session: area("{}", "", window, cx),
                 callback: entered("", |servers, _, cx| servers.finish(cx), window, cx),
@@ -287,7 +281,7 @@ impl Servers {
     }
 
     fn is_running(&self, cx: &App) -> bool {
-        super::inspector::is_running(self.selection.chat.as_deref(), cx)
+        super::is_running(self.selection.chat.as_deref(), cx)
     }
 
     /// Whether nothing of the servers can be changed now.

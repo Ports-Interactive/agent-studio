@@ -9,32 +9,12 @@ use crate::{
 };
 use gpui_kit::{
     AnyView, App, AppContext as _, Bounds, Context, ElementId, FocusHandle, HitboxBehavior,
-    InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Render, SharedString, Styled as _, Window, actions, canvas,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Render, SharedString, Styled as _, Window, canvas,
 };
 use std::{cell::Cell, rc::Rc};
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
-
-actions!(around, [Onward, Back]);
-
-/// Where Tab is heard before the window's own way through all of it.
-const AROUND: &str = "Around";
-
-pub(super) fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("tab", Onward, Some(AROUND)),
-        KeyBinding::new("shift-tab", Back, Some(AROUND)),
-    ]);
-}
-
-/// Has Tab stay within `own`, whose place for the keyboard is `focus`.
-pub(super) fn keeps_the_keyboard(own: El, focus: &FocusHandle) -> El {
-    let (onward, back) = (focus.clone(), focus.clone());
-    own.key_context(AROUND)
-        .on_action(move |_: &Onward, window, cx| go_around(&onward, false, window, cx))
-        .on_action(move |_: &Back, window, cx| go_around(&back, true, window, cx))
-}
 
 /// Goes on to the next place for the keyboard within `focus`, or to the one before, and around at its
 /// end.
@@ -52,6 +32,30 @@ fn go_around(focus: &FocusHandle, back: bool, window: &mut Window, cx: &mut App)
             return;
         }
         seen.push(now);
+    }
+}
+
+/// Keeps Tab within `own`, whose place for the keyboard `focus` is: the window goes by the order of all
+/// that is drawn before a key is heard by what has the keyboard.
+pub fn holds_tab(own: El, focus: &FocusHandle, cx: &App) -> El {
+    let ways = [("root::Tab", false), ("root::TabPrev", true)].into_iter();
+    ways.fold(own, |own, (name, back)| match cx.build_action(name, None) {
+        Ok(action) => {
+            let focus = focus.clone();
+            own.on_boxed_action(&*action, move |_, window, cx| {
+                go_around(&focus, back, window, cx);
+            })
+        }
+        Err(_) => own,
+    })
+}
+
+/// Goes on to the next place for the keyboard, or `back` to the one before, as Tab does, for what takes
+/// that key itself.
+pub fn goes_on(back: bool, window: &mut Window, cx: &mut App) {
+    let name = if back { "root::TabPrev" } else { "root::Tab" };
+    if let Ok(tab) = cx.build_action(name, None) {
+        window.dispatch_action(tab, cx);
     }
 }
 
@@ -178,10 +182,10 @@ impl Dialog {
             })
         };
         let header = el("header")
-            .children(
-                self.back
-                    .map(|back| leads("arrow-left", "Back", Some(back))),
-            )
+            .children(self.back.map(|back| {
+                let named = format!("{}/back", ui::name_of(&self.id));
+                leads("arrow-left", "Back", Some(back)).key(SharedString::from(named))
+            }))
             .child(el("h2").child(self.title.clone()))
             .children(self.head)
             .children((!self.quiet).then(|| {
@@ -201,7 +205,7 @@ impl Dialog {
             Some(class) => panel.class(class),
             None => panel,
         };
-        let panel = keeps_the_keyboard(panel, &focus)
+        let panel = holds_tab(panel, &focus, cx)
             .key(self.id.clone())
             .role("dialog")
             .says(self.title)

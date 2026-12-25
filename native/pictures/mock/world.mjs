@@ -9,6 +9,7 @@ import process from 'node:process';
 import { chromium } from 'playwright';
 import { servePage } from './dump.mjs';
 import { answersOf, outside, catalogOf, clisOf, earlier, usageOf, versionOf } from './machine.mjs';
+import { draws, made, madeOf } from './made.mjs';
 import { extras, replyOf } from './replies.mjs';
 
 /** The page's clock stands at 11:58 of this day as it opens. */
@@ -67,7 +68,8 @@ function workspace(world) {
   };
   // What each call printed, by its id.
   const outputs = {};
-  const reply = (entry, chat, at, running) => replyOf(entry, chat, at, running, { id, iso, now, settings, root: projects.get(chat.p)?.path ?? '', world, outputs });
+  const panel = madeOf(world, { id, iso, now, timeOf, MODEL });
+  const reply = (entry, chat, at, running) => panel.reply(replyOf(entry, chat, at, running, { id, iso, now, settings, root: projects.get(chat.p)?.path ?? '', world, outputs }), entry, chat);
   /** The reply that started a chat, or wrote to it. */
   const starts = (chat) => {
     const from = world.CHATS.find((own) => own.id === chat.under);
@@ -166,7 +168,7 @@ function workspace(world) {
     inputTemplates: world.TEMPLATES.map((own) => ({ id: id(own.id), name: own.name, body: own.text })),
     told,
     accounts: { clis: ['claude', 'codex', 'gemini'].map((own) => ({ id: own, installed: true, version: versionOf(own), auth: 'ready', detail: 'Signed in', location: 'Windows' })), statuses, models: Object.fromEntries(connections.map((own) => [own.id, catalogOf(world, accounts.find((one) => id(one.id) === own.accountId).agent, MODEL, LEVEL)])), usage: usageOf(accounts.map((own) => ({ ...own, key: id(own.id) })), connections, now), presence: [{ environmentId: id('vps'), online: true, connections: connections.filter((own) => own.environmentId === id('vps')).map((own) => ({ connectionId: own.id, ...statuses[own.id] })), features: ['signIn', 'usage'], queues: true, repositories: true }], ...clisOf(id) },
-    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], read_tool_output: { $by: 'toolId', ...outputs }, ...answersOf(world, now, id), ...outside(world, now, id, { connection, location, on: (own) => (projects.get(own.p) ?? projects.get('')).on }) },
+    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], read_tool_output: { $by: 'toolId', ...outputs }, ...answersOf(world, now, id), ...outside(world, now, id, { connection, location, on: (own) => (projects.get(own.p) ?? projects.get('')).on }), ...panel.answers(conversations) },
     // The chats that ended while their reader looked elsewhere.
     unread: world.CHATS.filter((own) => own.in === 'chats' && (own.state === 'done' || own.log.at(-1)?.parts?.some((part) => part.k === 'fail' && !part.done))).map((own) => id(own.id)),
     feed: world.FEED.map((own) => ({ at: iso(now + own.at * 1000), icon: own.icon, chat: id(own.c), says: own.text })),
@@ -181,7 +183,8 @@ try {
   const page = await browser.newPage();
   await page.goto(`${served.address}test.html`);
   await page.waitForFunction("typeof drawn !== 'undefined' && typeof startOver !== 'undefined' && document.querySelector('.as')");
-  const world = await page.evaluate(`(() => { S.pace = 0; startOver(true); return { ...(${read})(), EXTRAS: (${extras})() }; })()`);
+  const world = await page.evaluate(`(() => { S.pace = 0; startOver(true); return { ...(${read})(), EXTRAS: (${extras})(), ...JSON.parse(JSON.stringify((${made})())) }; })()`);
+  world.DRAWN = await page.evaluate(`(${draws})()`);
   await writeFile(out, `${JSON.stringify(workspace(world), null, 1)}\n`);
   console.log(`${world.CHATS.length} chats, ${world.SESSIONS.length} sessions in ${out}`);
 } finally {

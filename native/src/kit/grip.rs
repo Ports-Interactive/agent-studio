@@ -57,6 +57,13 @@ struct Held {
     moved: bool,
 }
 
+/// Whether the one of `of` is held now, which may lie where nothing of it shows for that long.
+pub fn grip_held(of: &str, window: &mut Window, cx: &mut App) -> bool {
+    let name = SharedString::from(format!("grip/{of}"));
+    let held = window.use_keyed_state(name, cx, |_, _| Held::default());
+    held.read(cx).from.is_some()
+}
+
 impl Grip {
     /// What it is of gets longer to the left, or upwards.
     pub fn flip(mut self, flip: bool) -> Self {

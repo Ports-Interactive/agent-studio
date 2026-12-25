@@ -27,7 +27,11 @@ pub fn open(_: &ClickEvent, window: &mut Window, cx: &mut App) {
     show(window, cx);
 }
 
+/// Those of an open chat stand in its side panel, and a new one's in a dialog until it begins.
 pub fn show(window: &mut Window, cx: &mut App) {
+    if let Some(chat) = cx.model().nav.read(cx).chat().cloned() {
+        return crate::panel::show_details(&chat, cx);
+    }
     let settings = cx.model().next.read(cx).settings(cx);
     let editor = cx.new(|cx| Instructions::new(settings, window, cx));
     let nav = cx.model().nav.clone();

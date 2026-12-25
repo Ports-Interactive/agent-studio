@@ -65,6 +65,8 @@ fn asked_as(name: &str) -> Option<&'static str> {
         "steer_run" => "steer",
         "manage_screen" => "screens",
         "manage_repository" => "repository",
+        "manage_pulls" => "pulls",
+        "read_project" => "project",
         "undo_files" => "undoFiles",
         "release_conversation" => "release",
         "sign_in" => "signIn",

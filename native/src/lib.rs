@@ -27,6 +27,7 @@ pub mod model;
 pub mod motion;
 pub mod now;
 pub mod palette;
+pub mod panel;
 pub mod panels;
 pub mod pictures;
 pub mod questions;

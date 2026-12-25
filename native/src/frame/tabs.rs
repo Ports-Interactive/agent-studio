@@ -7,7 +7,7 @@ use crate::{
     kit::{Child, El, el, ib, icon, item, menu_here, print},
     look::{self, HasLook, arranged::SideKind},
     model::{HasModel, Place, Start, Tab},
-    screens, sidebar,
+    panel, screens, sidebar,
     ui::Drags as _,
     workflows,
 };
@@ -60,6 +60,7 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
             name: screens::title(id, cx),
             end: None,
         },
+        Place::Result { chat, id } => plain(&panel::result_name(chat, id, cx), "app-window"),
         Place::NewChat => {
             let next = cx.model().next.read(cx);
             let title = next.scratch().filter(|draft| draft.filled).map(|draft| draft.title.clone());

@@ -67,6 +67,7 @@ pub(crate) fn role_of(role: &str) -> Role {
         "cell" => Role::Cell,
         "checkbox" => Role::CheckBox,
         "columnheader" => Role::ColumnHeader,
+        "complementary" => Role::Complementary,
         "dialog" => Role::Dialog,
         "form" => Role::Form,
         "group" => Role::Group,

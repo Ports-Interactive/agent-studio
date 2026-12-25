@@ -10,7 +10,7 @@ use crate::{
     look::HasLook,
     model::{Chat, HasModel, Phase as Opened, Place, Reading},
     motion::entering,
-    now, screens, settings, sidebar,
+    now, panel, screens, settings, sidebar,
     ui::{
         Button, TextStyles as _, bar_room, error_banner, faded, icon, layered, measured, notice,
         spinner,
@@ -156,6 +156,7 @@ impl Shown {
             Place::Screen { environment, id } => {
                 screens::page(environment.clone(), id.clone(), window, cx)
             }
+            Place::Result { chat, id } => panel::result_page(chat, id, cx),
         })
     }
 
@@ -185,6 +186,7 @@ impl Shown {
             Place::Usage => "Usage".into(),
             Place::Workflow(id) => workflows::name(id, cx),
             Place::Screen { id, .. } => screens::title(id, cx),
+            Place::Result { chat, id } => panel::result_name(chat, id, cx),
         }
     }
 

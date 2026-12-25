@@ -4,7 +4,7 @@
 //!
 //! A `WebPage` is one piece of it, whatever draws it now: a live view while it is on screen, and a
 //! still of it, its last picture, where a live one would cost too much or could not be drawn over,
-//! as under a dialog, which blurs what lies beneath it. `web_view` is the element that shows one.
+//! as under what blurs all that lies beneath it. `web_view` is the element that shows one.
 //! The pages share a pool (pool.rs) that keeps few of them live, so a chat full of visuals scrolls
 //! as one of text does. What a page shows is 1.x's own, by its own modules (native/web).
 mod browser;

@@ -6,6 +6,7 @@ use crate::{
     testing::{reads, shapes},
 };
 use gpui_kit::{Bounds, Modifiers, MouseButton, Pixels};
+use std::collections::BTreeSet;
 
 const HOME: &str = "00000000-0000-4000-8000-000000000124";
 
@@ -86,14 +87,15 @@ fn who_answers_is_chosen_in_one_menu_that_stays(cx: &mut TestAppContext) {
     assert_eq!(focused(stand.cx).as_deref(), Some("engine"));
 }
 
-/// How many marks of even use are drawn, each on a bar of the accounts.
+/// How many marks of even use are drawn, each on a bar of the accounts. The round corners of one are
+/// drawn apart from the rest of it.
 fn even_marks(stand: &mut Stand) -> usize {
     let lines = stand.cx.update(|window, _| shapes(window));
-    let of = lines
+    let places = lines
         .iter()
         .filter_map(|line| line.split("content_mask").next());
-    of.filter(|own| own.contains("size: Size { 4px (scaled) × 16px (scaled) }"))
-        .count()
+    let marks = places.filter(|own| own.contains("size: Size { 4px (scaled) × 16px (scaled) }"));
+    marks.collect::<BTreeSet<_>>().len()
 }
 
 /// Every limit an account reports has a bar, with where even use would be by now.

@@ -152,7 +152,7 @@ const PLACES = {
   who: [chat('forecast'), ['click', 'engine']],
   out: [chat('forecast'), ['click', 'engine']],
   other: [chat('tide'), ['click', 'tab/Details'], ['click', 'details/account']],
-  busy: [chat('forecast'), ['click', 'tab/Details'], ['click', 'details/more'], ['click', 'fallback/0'], ['click', 'menu/Sonnet 5.6']],
+  busy: [chat('forecast'), ['click', 'tab/Details'], ['click', 'details/more'], ['click', 'fallback/0'], ['click', 'menu/Haiku 5.5']],
   runs: [compared[0].id],
   queue: [chat('tide'), ['click', 'message'], ['type', 'Take the wind of the station']],
   images: [...start, ['click', 'plus'], ['click', 'menu/Images']],

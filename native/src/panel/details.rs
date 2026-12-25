@@ -234,7 +234,7 @@ fn more(of: &Of, own: &ChatSettings, window: &mut Window, cx: &mut App) -> Vec<C
                 own.fallback_model = Some(models).filter(|models| !models.is_empty());
             });
         };
-        all.extend(fallbacks(&own, &saved, runs, choose, cx));
+        all.extend(fallbacks(own, &saved, runs, choose, cx));
         let text = budget.read(cx).value().trim().to_owned();
         let wrong = !text.is_empty() && whole(&text).is_none();
         let line = field(&budget, "Tokens it may think").style("width:110px");

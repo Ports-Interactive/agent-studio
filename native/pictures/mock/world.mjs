@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { chromium } from 'playwright';
 import { servePage } from './dump.mjs';
+import { answersOf, earlier, usageOf, versionOf } from './machine.mjs';
 
 /** The page's clock stands at 11:58 of this day as it opens. */
 const NOW = '2026-12-24T11:58:00-03:00';
@@ -116,6 +117,15 @@ function workspace(world) {
   };
   const conversations = [];
   const place = new Map();
+  // Each account's replies of the last weeks stand in an old chat of its own.
+  const spent = new Set();
+  const before = (own) => {
+    if (spent.has(own.a)) return [];
+    spent.add(own.a);
+    const account = world.ACCOUNTS[own.a];
+    const models = { Claude: ['fable', 'opus', 'opus', 'sonnet'], Codex: ['astra', 'sol'], Gemini: ['neon'] }[account.agent];
+    return earlier(account, models, (m) => settings({ ...own, m, lvl: 'High' }), now, id);
+  };
   for (const chat of world.CHATS) {
     const messages = [];
     let last = now - 3600e3;
@@ -142,6 +152,7 @@ function workspace(world) {
       conversations.push({
         id: id(old.id), title: old.title, titleStatus: 'generated', settings: settings(chat), location: location(old.p), createdAt: iso(at), updatedAt: iso(at), archived: true,
         messages: [
+          ...before(old),
           { id: id(`${old.id} asked`), role: 'user', blocks: [{ type: 'markdown', text: old.title }], status: 'complete', createdAt: iso(at - 60e3) },
           { id: id(`${old.id} said`), role: 'assistant', blocks: [{ type: 'markdown', text: old.said ?? 'Done.' }], status: 'complete', createdAt: iso(at), runId: id(`run ${old.id}`), settings: settings(chat), modelName: world.MODELS[old.m].name, durationMs: 48000 },
         ],
@@ -152,7 +163,7 @@ function workspace(world) {
   const connections = accounts.flatMap((own) => own.on.map((on) => ({ id: connection(own.id, on), environmentId: id(envs[on]), accountId: id(own.id), profile: own.name.includes('CLI login') ? 'existing' : 'isolated' })));
   const statuses = Object.fromEntries(connections.map((own) => {
     const account = accounts.find((one) => id(one.id) === own.accountId);
-    return [own.id, { id: PROVIDER[account.agent], installed: true, version: '1.2.3', auth: 'ready', detail: 'Signed in', location: 'Windows', account: account.name }];
+    return [own.id, { id: PROVIDER[account.agent], installed: true, version: versionOf(PROVIDER[account.agent]), auth: 'ready', detail: 'Signed in', location: 'Windows', account: account.name }];
   }));
   return {
     version: 3,
@@ -174,8 +185,8 @@ function workspace(world) {
     appSessions: sessions,
     preferences: { lastProvider: 'claude', modelByProvider: { claude: 'opus', codex: 'gpt-6.3-astra', gemini: 'gemini-4-neon' }, reasoningByProvider: { claude: 'max' }, recentLocations: world.PROJECTS.filter((own) => own.path).map((own) => location(own.id)) },
     conversations,
-    accounts: { clis: ['claude', 'codex', 'gemini'].map((own) => ({ id: own, installed: true, version: '1.2.3', auth: 'ready', detail: 'Signed in', location: 'Windows' })), statuses },
-    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], resource_usage: null },
+    accounts: { clis: ['claude', 'codex', 'gemini'].map((own) => ({ id: own, installed: true, version: versionOf(own), auth: 'ready', detail: 'Signed in', location: 'Windows' })), statuses, usage: usageOf(accounts.map((own) => ({ ...own, key: id(own.id) })), connections, now), presence: [{ environmentId: id('vps'), online: true, connections: connections.filter((own) => own.environmentId === id('vps')).map((own) => ({ connectionId: own.id, ...statuses[own.id] })), features: ['accounts', 'usage'], queues: true, repositories: true }] },
+    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], ...answersOf(world, now, id) },
     names: Object.fromEntries(world.CHATS.map((own) => [own.id, id(own.id)])),
   };
 }

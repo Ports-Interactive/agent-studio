@@ -332,7 +332,7 @@ impl Making<'_> {
         shown.map(tile).collect()
     }
 
-    fn time(&self, shown_name: &str, room: i64, now: Millis) -> (Unit, Chart) {
+    fn time(&self, shown_name: &str, room: i64, now: Millis) -> Chart {
         let split = self.choices.parts().filter(|_| !self.choices.rate);
         let parted = split.map(|split| (split, self.series(split, self.shown, usize::MAX)));
         let parted = parted.filter(|(_, series)| series.len() > 1);
@@ -372,7 +372,7 @@ impl Making<'_> {
             from_start: unit == Unit::Hour,
             middle: None,
         };
-        (unit, chart)
+        chart
     }
 
     /// The accounts or the models, each within the other's choice, `always` ones listed whatever
@@ -599,7 +599,6 @@ impl View {
         Self {
             measure,
             tiles: making.tiles(),
-            unit,
             time,
             accounts: making.accounts(),
             models: making.list(Split::Model, &model),

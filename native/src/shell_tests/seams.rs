@@ -72,7 +72,7 @@ fn a_held_chat_goes_on_from_its_own_card_and_comes_back(cx: &mut TestAppContext)
     );
     let (staged, cx) = open(workspace, is("held"), cx);
     assert!(archived(&staged, "held"));
-    click("held-said/continue", cx);
+    click("held-said/limit/continue", cx);
     let sent = staged.asked("send_message");
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0]["ask"]["conversationId"], "held");

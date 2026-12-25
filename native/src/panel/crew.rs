@@ -121,7 +121,7 @@ fn plain(text: &str) -> SharedString {
     text.replace(['`', '*'], "").into()
 }
 
-fn of_chat(row: &Row, cx: &App) -> Entry {
+fn of_chat(row: &Row) -> Entry {
     let stands = standing(row);
     let on = matches!(stands, Standing::Working | Standing::Asking);
     let reply = row.latest_reply();
@@ -134,7 +134,8 @@ fn of_chat(row: &Row, cx: &App) -> Entry {
     };
     let says = match stands {
         Standing::Asking => "Waits for you".into(),
-        Standing::Working => work::doing_now(&row.id, cx).unwrap_or("Working".into()),
+        // Its row says what.
+        Standing::Working => SharedString::default(),
         Standing::Error => "Failed".into(),
         Standing::Cancelled => "Stopped".into(),
         Standing::Limited => "At a usage limit".into(),
@@ -192,7 +193,7 @@ fn of_run(run: &Listed) -> Entry {
 
 /// Everything but the sub-agents: the chats the agent of `chat` started and those theirs started, and
 /// the workflows they started with the chats of each.
-fn chats_and_runs(chat: &str, rows: &[&Row], runs: &[Listed], cx: &App) -> Vec<Entry> {
+fn chats_and_runs(chat: &str, rows: &[&Row], runs: &[Listed]) -> Vec<Entry> {
     let by_id: HashMap<&str, &Row> = rows.iter().map(|row| (row.id.as_ref(), *row)).collect();
     let mut listed: HashSet<&str> = HashSet::from([chat]);
     // One that stands apart is listed, but what its own agent started is its own.
@@ -206,7 +207,7 @@ fn chats_and_runs(chat: &str, rows: &[&Row], runs: &[Listed], cx: &App) -> Vec<E
             let Some(by) = by.filter(|_| listed.insert(&row.id)) else {
                 continue;
             };
-            started.push(of_chat(row, cx));
+            started.push(of_chat(row));
             if by.apart != Some(true) {
                 callers.push(&row.id);
             }
@@ -228,7 +229,7 @@ fn chats_and_runs(chat: &str, rows: &[&Row], runs: &[Listed], cx: &App) -> Vec<E
             if let Some(row) = by_id.get(id.as_ref())
                 && listed.insert(&row.id)
             {
-                started.push(of_chat(row, cx));
+                started.push(of_chat(row));
             }
         }
         waiting.extend(runs.iter().filter(|child| {
@@ -250,22 +251,6 @@ fn agents_of(message: &Message) -> impl Iterator<Item = (Provider, &Agent)> {
     })
 }
 
-/// What a sub-agent at work does now, by its latest call, or by what it said last.
-fn does_now(message: &Message, agent: &Agent) -> Option<SharedString> {
-    let own = |tool: &&crate::model::Tool| tool.parent_id.as_ref() == Some(&agent.id);
-    let does = message.tools().rev().find(own).map(work::doing);
-    does.filter(|does| !does.is_empty()).or_else(|| {
-        let mut said = agent.messages.iter().flatten().rev();
-        said.find_map(|own| first_line(&own.text))
-    })
-}
-
-/// The first line of what was said, without its marks.
-fn first_line(text: &str) -> Option<SharedString> {
-    let line = text.lines().find(|line| !line.trim().is_empty())?;
-    Some(plain(line.trim().trim_start_matches(['#', '-', ' '])))
-}
-
 fn sub_agents(chat: &Chat) -> Vec<Entry> {
     let mut agents: Vec<Entry> = Vec::new();
     for message in &chat.messages {
@@ -278,9 +263,9 @@ fn sub_agents(chat: &Chat) -> Vec<Entry> {
             let from = began.map(|began| began + agent.start_ms.unwrap_or(0) as Millis);
             let took = agent.elapsed_ms.map(|took| took as Millis);
             let model = subagents::runs(agent).model;
-            let result = || first_line(&subagents::result(agent)?);
+            let result = || work::first_line(&subagents::result(agent)?);
             let says = match came {
-                _ if on => does_now(message, agent).unwrap_or("Working".into()),
+                _ if on => work::agent_does(message, agent).unwrap_or("Working".into()),
                 Outcome::Complete => result().unwrap_or("Finished".into()),
                 came => came.label().into(),
             };
@@ -303,6 +288,8 @@ fn sub_agents(chat: &Chat) -> Vec<Entry> {
             });
         }
     }
+    // Of those that began at once, the last comes first too.
+    agents.reverse();
     agents
 }
 
@@ -346,7 +333,7 @@ fn native_runs(chat: &Chat) -> Vec<Entry> {
 pub fn started(id: &str, chat: Option<&Chat>, cx: &App) -> Vec<Entry> {
     let workspace = cx.model().workspace.read(cx);
     let rows: Vec<&Row> = workspace.rows().collect();
-    let mut all = chats_and_runs(id, &rows, &workflows::all_runs(cx), cx);
+    let mut all = chats_and_runs(id, &rows, &workflows::all_runs(cx));
     if let Some(chat) = chat {
         all.extend(sub_agents(chat));
         all.extend(native_runs(chat));
@@ -364,7 +351,19 @@ pub struct Shows {
     finds: Option<Entity<InputState>>,
 }
 
-fn row(chat: &SharedString, one: &Entry, now: Millis, cx: &mut App) -> El {
+fn row(
+    chat: &SharedString,
+    one: &Entry,
+    now: Millis,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let does = match &one.what {
+        What::Chat(id) if one.says.is_empty() => {
+            work::doing_now(id, window, cx).unwrap_or("Working".into())
+        }
+        _ => one.says.clone(),
+    };
     let light = match &one.what {
         What::Chat(id) => sidebar::light_of(id, cx),
         What::Run(id) => sidebar::flow_light_of(id, cx),
@@ -391,7 +390,7 @@ fn row(chat: &SharedString, one: &Entry, now: Millis, cx: &mut App) -> El {
     };
     let name = el("span.name")
         .child(el("span").child(one.name.clone()))
-        .child(el("small").child(one.says.clone()));
+        .child(el("small").child(does.clone()));
     let (what, chat) = (one.what.clone(), chat.clone());
     let stands = match (one.on, ran.filter(|ran| *ran >= 1000)) {
         (true, ran) => ran.map(|ran| time(secs(ran))),
@@ -399,7 +398,7 @@ fn row(chat: &SharedString, one: &Entry, now: Millis, cx: &mut App) -> El {
     };
     let says = [
         Some(one.name.to_string()),
-        Some(one.says.to_string()),
+        Some(does.to_string()),
         stands,
     ];
     let says: Vec<String> = says.into_iter().flatten().collect();
@@ -446,7 +445,7 @@ pub fn list(
     };
     if !on.is_empty() {
         shown.push(heading("At work", on.len()).into());
-        let rows = on.iter().map(|one| row(chat, one, now, cx));
+        let rows = on.iter().map(|one| row(chat, one, now, window, cx));
         let rows: Vec<El> = rows.collect();
         shown.push(el("div.crew-rows").children(rows).into());
     }
@@ -515,7 +514,7 @@ pub fn list(
     };
     let rows: Vec<El> = listed[..few]
         .iter()
-        .map(|one| row(chat, one, now, cx))
+        .map(|one| row(chat, one, now, window, cx))
         .collect();
     let none = rows
         .is_empty()

@@ -919,32 +919,55 @@
         "sources": [],
         "agents": [
          {
-          "id": "h221",
-          "name": "Heights against the table",
+          "id": "h224",
+          "name": "What screen readers say",
           "status": "complete",
-          "task": "Compare the curve with the printed table of the harbour master, hour by hour.",
+          "task": "Listen to the page the way a screen reader reads it.",
           "startMs": 120500,
-          "elapsedMs": 64000,
+          "elapsedMs": 87000,
+          "model": "Sonnet 5.6",
+          "reasoning": "high",
+          "messages": [
+           {
+            "id": "h224-0",
+            "text": "Reads the page",
+            "complete": true
+           },
+           {
+            "id": "h224-1",
+            "text": "Lists what has no name",
+            "complete": true
+           },
+           {
+            "id": "h224-2",
+            "text": "Writes what to add",
+            "complete": true
+           }
+          ],
+          "result": "The chart had no name. It says “Tide of the day” now."
+         },
+         {
+          "id": "h223",
+          "name": "Names on a phone",
+          "status": "complete",
+          "task": "Do the names of the hours fit at 390 pixels?",
+          "startMs": 120500,
+          "elapsedMs": 41000,
           "model": "Haiku 5.5",
           "reasoning": "high",
           "messages": [
            {
-            "id": "h221-0",
-            "text": "Reads the table",
+            "id": "h223-0",
+            "text": "Opens the page",
             "complete": true
            },
            {
-            "id": "h221-1",
-            "text": "Measures the curve",
-            "complete": true
-           },
-           {
-            "id": "h221-2",
-            "text": "Compares 24 hours",
+            "id": "h223-1",
+            "text": "Takes 4 pictures",
             "complete": true
            }
           ],
-          "result": "The curve stays within **3 cm** of the printed table on every hour."
+          "result": "They fit down to 380 pixels."
          },
          {
           "id": "h222",
@@ -980,58 +1003,35 @@
           "result": "Half a cosine is as close as a spline and three times as short to write."
          },
          {
-          "id": "h223",
-          "name": "Names on a phone",
+          "id": "h221",
+          "name": "Heights against the table",
           "status": "complete",
-          "task": "Do the names of the hours fit at 390 pixels?",
+          "task": "Compare the curve with the printed table of the harbour master, hour by hour.",
           "startMs": 120500,
-          "elapsedMs": 41000,
+          "elapsedMs": 64000,
           "model": "Haiku 5.5",
           "reasoning": "high",
           "messages": [
            {
-            "id": "h223-0",
-            "text": "Opens the page",
+            "id": "h221-0",
+            "text": "Reads the table",
             "complete": true
            },
            {
-            "id": "h223-1",
-            "text": "Takes 4 pictures",
+            "id": "h221-1",
+            "text": "Measures the curve",
+            "complete": true
+           },
+           {
+            "id": "h221-2",
+            "text": "Compares 24 hours",
             "complete": true
            }
           ],
-          "result": "They fit down to 380 pixels."
-         },
-         {
-          "id": "h224",
-          "name": "What screen readers say",
-          "status": "complete",
-          "task": "Listen to the page the way a screen reader reads it.",
-          "startMs": 120500,
-          "elapsedMs": 87000,
-          "model": "Sonnet 5.6",
-          "reasoning": "high",
-          "messages": [
-           {
-            "id": "h224-0",
-            "text": "Reads the page",
-            "complete": true
-           },
-           {
-            "id": "h224-1",
-            "text": "Lists what has no name",
-            "complete": true
-           },
-           {
-            "id": "h224-2",
-            "text": "Writes what to add",
-            "complete": true
-           }
-          ],
-          "result": "The chart had no name. It says “Tide of the day” now."
+          "result": "The curve stays within **3 cm** of the printed table on every hour."
          }
         ],
-        "id": "k205",
+        "id": "claude:agents",
         "startMs": 120500,
         "elapsedMs": 74000,
         "name": "Agents"
@@ -1603,28 +1603,6 @@
         "sources": [],
         "agents": [
          {
-          "id": "h264",
-          "name": "The page at 390 pixels",
-          "status": "running",
-          "task": "Take pictures of the page at 390 pixels and say what breaks.",
-          "startMs": 26000,
-          "elapsedMs": 27000,
-          "model": "Sonnet 5.6",
-          "reasoning": "high",
-          "messages": [
-           {
-            "id": "h264-0",
-            "text": "Opens the page",
-            "complete": true
-           },
-           {
-            "id": "h264-1",
-            "text": "Takes 6 pictures",
-            "complete": false
-           }
-          ]
-         },
-         {
           "id": "h263",
           "name": "Gaps in the wind",
           "status": "running",
@@ -1650,9 +1628,31 @@
             "complete": false
            }
           ]
+         },
+         {
+          "id": "h264",
+          "name": "The page at 390 pixels",
+          "status": "running",
+          "task": "Take pictures of the page at 390 pixels and say what breaks.",
+          "startMs": 26000,
+          "elapsedMs": 27000,
+          "model": "Sonnet 5.6",
+          "reasoning": "high",
+          "messages": [
+           {
+            "id": "h264-0",
+            "text": "Opens the page",
+            "complete": true
+           },
+           {
+            "id": "h264-1",
+            "text": "Takes 6 pictures",
+            "complete": false
+           }
+          ]
          }
         ],
-        "id": "k261",
+        "id": "claude:agents",
         "startMs": 26000,
         "elapsedMs": 1000,
         "name": "Agents"
@@ -2200,7 +2200,7 @@
    ],
    "startedBy": {
     "chatId": "00000000-0000-4000-8000-000000000021",
-    "runId": "00000000-0000-4000-8000-000000000020"
+    "runId": "00000000-0000-4000-8000-000000000010"
    }
   },
   {
@@ -2345,7 +2345,7 @@
    ],
    "startedBy": {
     "chatId": "00000000-0000-4000-8000-000000000021",
-    "runId": "00000000-0000-4000-8000-000000000020"
+    "runId": "00000000-0000-4000-8000-000000000010"
    }
   },
   {
@@ -3300,10 +3300,10 @@
      },
      "usageLimit": {
       "revision": 1,
-      "text": "You've hit your weekly limit"
+      "text": "You've hit your Fable weekly limit"
      },
      "autoContinue": {
-      "at": "2026-12-24T18:22:00.000Z",
+      "at": "2026-12-24T17:00:00.000Z",
       "changedAt": "2026-12-24T14:57:30.000Z"
      },
      "timeSpent": {
@@ -72125,7 +72125,7 @@
   "repositories": {
    "C:\\Projects\\tidepool": {
     "repository": true,
-    "current": "main",
+    "current": "wind-under-tide",
     "commit": "4f1c2aa",
     "default": "main",
     "branches": [
@@ -72169,7 +72169,7 @@
    },
    "C:\\Projects\\logbook": {
     "repository": true,
-    "current": "main",
+    "current": "pdf-last-line",
     "commit": "4f1c2aa",
     "default": "main",
     "branches": [
@@ -75032,6 +75032,32 @@
   }
  },
  "answers": {
+  "load_drafts": {
+   "version": 1,
+   "drafts": [
+    {
+     "key": "scratch:00000000-0000-4000-8000-000000002171",
+     "text": "Find words in old entries, also in the photos of pages",
+     "updatedAt": 1798117080000,
+     "scratch": {
+      "computerId": "00000000-0000-4000-8000-000000000006",
+      "location": {
+       "computerId": "00000000-0000-4000-8000-000000000006",
+       "environmentId": "00000000-0000-4000-8000-000000000007",
+       "path": "C:\\Projects\\logbook"
+      },
+      "settings": {
+       "provider": "claude",
+       "model": "opus",
+       "reasoning": "max",
+       "instructions": "",
+       "connectionId": "00000000-0000-4000-8000-000000002172"
+      },
+      "createdAt": 1798117080000
+     }
+    }
+   ]
+  },
   "installed_fonts": [
    {
     "family": "Consolas",
@@ -78720,7 +78746,7 @@
    },
    {
     "conversationId": "00000000-0000-4000-8000-000000000076",
-    "monitored": false,
+    "monitored": true,
     "runs": [
      {
       "id": "b342",
@@ -78728,6 +78754,13 @@
       "kind": "command",
       "label": "tail -f radio.log",
       "elapsedMs": 4700000
+     },
+     {
+      "id": "watch radio",
+      "runId": "00000000-0000-4000-8000-000000000075",
+      "kind": "monitor",
+      "label": "Listens to the radio",
+      "elapsedMs": 1800000
      }
     ]
    }
@@ -89014,7 +89047,7 @@
  "screens": {
   "list": [
    {
-    "id": "00000000-0000-4000-8000-000000002171",
+    "id": "00000000-0000-4000-8000-000000002173",
     "revision": 1,
     "title": "Road to 2.0",
     "description": "",
@@ -89029,11 +89062,11 @@
     "tools": 0,
     "allowed": true,
     "running": 0,
-    "group": "00000000-0000-4000-8000-000000002172",
+    "group": "00000000-0000-4000-8000-000000002174",
     "html": "<h1>Road to 2.0</h1>"
    },
    {
-    "id": "00000000-0000-4000-8000-000000002173",
+    "id": "00000000-0000-4000-8000-000000002175",
     "revision": 1,
     "title": "Run tidepool",
     "description": "",
@@ -89048,11 +89081,11 @@
     "tools": 0,
     "allowed": true,
     "running": 0,
-    "group": "00000000-0000-4000-8000-000000002172",
+    "group": "00000000-0000-4000-8000-000000002174",
     "html": "<h1>Run tidepool</h1>"
    },
    {
-    "id": "00000000-0000-4000-8000-000000002174",
+    "id": "00000000-0000-4000-8000-000000002176",
     "revision": 1,
     "title": "Harbours at a glance",
     "description": "",
@@ -89067,11 +89100,11 @@
     "tools": 0,
     "allowed": true,
     "running": 0,
-    "group": "00000000-0000-4000-8000-000000002172",
+    "group": "00000000-0000-4000-8000-000000002174",
     "html": "<h1>Harbours at a glance</h1>"
    },
    {
-    "id": "00000000-0000-4000-8000-000000002175",
+    "id": "00000000-0000-4000-8000-000000002177",
     "revision": 1,
     "title": "My day",
     "description": "",
@@ -89089,7 +89122,7 @@
     "html": "<h1>My day</h1>"
    },
    {
-    "id": "00000000-0000-4000-8000-000000002176",
+    "id": "00000000-0000-4000-8000-000000002178",
     "revision": 1,
     "title": "Room on the server",
     "description": "",
@@ -89107,7 +89140,7 @@
     "html": "<h1>Room on the server</h1>"
    },
    {
-    "id": "00000000-0000-4000-8000-000000002177",
+    "id": "00000000-0000-4000-8000-000000002179",
     "revision": 1,
     "title": "What screens are made of",
     "description": "",
@@ -89115,7 +89148,7 @@
     "environmentId": "00000000-0000-4000-8000-000000000007",
     "project": "",
     "folder": "",
-    "conversationId": "00000000-0000-4000-8000-000000002178",
+    "conversationId": "00000000-0000-4000-8000-000000002180",
     "createdAt": "2026-12-24T09:53:00.000Z",
     "updatedAt": "2026-12-24T14:43:00.000Z",
     "commands": 0,
@@ -89127,21 +89160,21 @@
   ],
   "groups": [
    {
-    "id": "00000000-0000-4000-8000-000000002172",
+    "id": "00000000-0000-4000-8000-000000002174",
     "name": "tidepool",
     "environmentId": "00000000-0000-4000-8000-000000000007",
     "createdAt": "2026-12-24T08:18:00.000Z"
    }
   ],
   "jobs": {
-   "00000000-0000-4000-8000-000000002171": [],
    "00000000-0000-4000-8000-000000002173": [],
-   "00000000-0000-4000-8000-000000002174": [],
    "00000000-0000-4000-8000-000000002175": [],
-   "00000000-0000-4000-8000-000000002176": [
+   "00000000-0000-4000-8000-000000002176": [],
+   "00000000-0000-4000-8000-000000002177": [],
+   "00000000-0000-4000-8000-000000002178": [
     {
      "job": {
-      "id": "00000000-0000-4000-8000-000000002179",
+      "id": "00000000-0000-4000-8000-000000002181",
       "label": "Measure the folders",
       "params": {},
       "keep": true,
@@ -89153,7 +89186,7 @@
      "text": "/srv/photos  38 GB\n/var/log  6.1 GB\n/srv/site  1.2 GB\n"
     }
    ],
-   "00000000-0000-4000-8000-000000002177": []
+   "00000000-0000-4000-8000-000000002179": []
   }
  },
  "names": {

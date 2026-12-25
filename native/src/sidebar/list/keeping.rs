@@ -49,6 +49,8 @@ struct Which {
     /// What its chats stand under.
     by: (Group, Past),
     sizes: Sizes,
+    /// Whether the workflows were read, whose chats leave it then: nobody has begun to use it before.
+    settled: bool,
 }
 
 /// What the list stays where it is by.
@@ -457,6 +459,7 @@ impl List {
             under: [agents, runs],
             by: (own.side.group, own.side.past),
             sizes,
+            settled: model.flows.read(cx).settled(),
         };
         let ordered = std::mem::take(&mut self.keeps.ordered);
         let before = self.shown.clone();

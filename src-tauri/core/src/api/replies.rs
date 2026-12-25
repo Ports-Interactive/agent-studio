@@ -150,8 +150,8 @@ async fn release_conversation(app: App, call: Call) -> Result<Answer, String> {
     json(requests::release(&app, &conversation_id, closed == Some(true)).await)
 }
 
-/// Takes back the files a reply edited, or tells which it would. The interface that asked marks its
-/// own copy of the chat; the others hear of it.
+/// Takes back files a reply edited, brings them back, or tells which it would. The interface that asked
+/// marks its own copy of the chat; the others hear of it.
 async fn undo_files(app: App, call: Call) -> Result<Answer, String> {
     arguments!(
         call,
@@ -159,9 +159,21 @@ async fn undo_files(app: App, call: Call) -> Result<Answer, String> {
         run_id: String,
         connection_id: Option<String>,
         commit: bool,
+        files: Option<Vec<String>>,
+        whole: Option<bool>,
+        back: Option<String>,
     );
     let by = By::Interface(call.interface());
-    json(requests::undo_files(app, conversation_id, run_id, connection_id, commit, by).await)
+    let undo = requests::Undo {
+        conversation_id,
+        run_id,
+        connection_id,
+        commit,
+        files,
+        whole,
+        back,
+    };
+    json(requests::undo_files(app, undo, by).await)
 }
 
 async fn answer_question(app: App, call: Call) -> Result<Answer, String> {

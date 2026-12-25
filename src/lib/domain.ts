@@ -24,6 +24,7 @@ import {
 } from './sent-files.ts';
 import { screenCardsSchema, type ScreenCard } from './screens.ts';
 import { fileChangesSchema, type FileChanges } from './file-changes.ts';
+import { anyUndone, undoneEditsSchema } from './undone-edits.ts';
 import { reasoningBlockSchema } from './reasoning.ts';
 import { questionsSchema, questionHistory, type QuestionRequest } from './questions.ts';
 import type { QuestionDraft } from './question-drafts.ts';
@@ -318,7 +319,10 @@ export const messageSchema = z
     compact: z.boolean().optional(),
     compactions: compactionsSchema.optional(),
     fileChanges: fileChangesSchema.optional(),
+    // Every one of those edits is undone, as releases before undoneEdits tell it.
     filesUndone: z.boolean().optional(),
+    // Which of them are, until they are brought back.
+    undoneEdits: undoneEditsSchema.optional(),
     workflow: workflowProgressSchema.optional(),
     workflowDefinition: workflowSchema.optional(),
     nativeWorkflows: nativeWorkflowsSchema.optional(),
@@ -667,7 +671,7 @@ export function historyFor(conversation: Conversation): RunRequest['messages'] {
         : m.fromChat
           ? peerHistory(m.fromChat, messageText(m))
           : (m.role === 'assistant' && m.status !== 'complete' ? '' : messageText(m)) +
-            (m.filesUndone ? filesUndoneMark : '') +
+            (anyUndone(m) ? filesUndoneMark : '') +
             (m.role === 'assistant'
               ? questionHistory(m.questions) +
                 steeringHistory(m.steering) +

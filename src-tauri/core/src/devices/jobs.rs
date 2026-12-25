@@ -676,25 +676,9 @@ async fn answer(app: &App, request: &Arc<Request>, asked: Asked) -> Result<Value
             written(requests::output_file(app, o.run_id, o.tool_id, o.index).await?)
         }
         "undoFiles" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct Undo {
-                conversation_id: String,
-                run_id: String,
-                connection_id: String,
-                commit: bool,
-            }
-            let undo: Undo = read(args)?;
-            let undone = requests::undo_files(
-                app.clone(),
-                undo.conversation_id,
-                undo.run_id,
-                Some(undo.connection_id),
-                undo.commit,
-                crate::chats::By::App,
-            )
-            .await?;
-            if undone.undone {
+            let undo: requests::Undo = read(args)?;
+            let undone = requests::undo_files(app.clone(), undo, crate::chats::By::App).await?;
+            if undone.undone || !undone.went.is_empty() {
                 crate::reply_record::publish_now(app);
             }
             written(undone)

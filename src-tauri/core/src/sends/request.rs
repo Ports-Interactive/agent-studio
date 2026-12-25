@@ -15,6 +15,7 @@ use crate::{
         artifact_tool::ArtifactRecord, sessions::LastReply, visualize::Visualization, ChatImage,
         ChatMessage, SkillReference,
     },
+    relay_sync::undone,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -29,6 +30,9 @@ const ANSWERED: &str = "\n\nUser question responses (earlier context):\n";
 const PLAN_NOTE: &str = "Historical decision for that reply only; not permission for this reply.";
 const STEERED: &str = "\n\nUser steering accepted during this reply (earlier context):\n";
 const PLANS: &str = "\n\nPreviously proposed plans (context only, not approval to execute):\n";
+const PUBLISHED: &str = "\n\n[Artifact on claude.ai: ";
+/// What a history adds to a reply's own text, by how each begins.
+pub(crate) const ADDED: [&str; 4] = [ANSWERED, STEERED, PLANS, PUBLISHED];
 /// Why a chat whose text cannot be taken apart takes no message.
 pub const UNREADABLE: &str = "This chat could not be read.";
 
@@ -66,6 +70,8 @@ struct Message<'a> {
     artifacts: Option<Vec<ArtifactRecord>>,
     #[serde(default)]
     files_undone: Option<bool>,
+    #[serde(default)]
+    undone_edits: Option<undone::Edits>,
     #[serde(default)]
     from_work: Option<serde::de::IgnoredAny>,
     #[serde(default)]
@@ -276,7 +282,7 @@ fn plan_history(plans: &[ProposedPlan]) -> String {
 fn published_history(published: &[Published]) -> String {
     published
         .iter()
-        .map(|item| format!("\n\n[Artifact on claude.ai: {} — {}]", item.title, item.url))
+        .map(|item| format!("{PUBLISHED}{} — {}]", item.title, item.url))
         .collect()
 }
 
@@ -413,7 +419,7 @@ fn entry(message: &Message, ended: Option<&str>) -> Option<ChatMessage> {
         } else {
             message_text(message)
         };
-        if message.files_undone == Some(true) {
+        if undone::is_undone(message.files_undone, message.undone_edits.as_ref()) {
             text.push_str(FILES_UNDONE);
         }
         if assistant {

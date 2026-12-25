@@ -61,6 +61,7 @@
   import ModelMark from './ModelMark.svelte';
   import LimitMark from './LimitMark.svelte';
   import { separateMemory, summarizeFileChanges, type SeparatedChanges } from '$lib/file-changes';
+  import { allUndone, anyUndone } from '$lib/undone-edits';
   import ToolActivity from './ToolActivity.svelte';
   import { closingComment, replyParts } from '$lib/activity-groups';
   import { placedSteering } from '$lib/steering';
@@ -756,12 +757,13 @@
     {openedSubagent}
     scope={message.id}
   />
-  {#if message.status !== 'running' && (fork || (canRetry && !message.workflowDefinition) || linkError || undoEdits || message.filesUndone)}<div
+  {#if message.status !== 'running' && (fork || (canRetry && !message.workflowDefinition) || linkError || undoEdits || anyUndone(message))}<div
       class="message-actions"
     >
       {#if linkError}<span role="alert">{linkError}</span>{/if}
-      {#if message.filesUndone}<span class="muted">File edits undone</span>
-      {:else if undoEdits}<button class="text-button" disabled={historyDisabled} onclick={undoEdits}
+      {#if allUndone(message)}<span class="muted">File edits undone</span>
+      {:else if anyUndone(message)}<span class="muted">Some file edits undone</span>{/if}
+      {#if undoEdits && !allUndone(message)}<button class="text-button" disabled={historyDisabled} onclick={undoEdits}
           ><Undo2 size={13} />Undo edits</button
         >{/if}
       {#if fork}<button

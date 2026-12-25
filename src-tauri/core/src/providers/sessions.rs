@@ -28,6 +28,8 @@ pub(crate) const REPORT_MESSAGE: &str = "\n\nBackground work reported (earlier c
 pub(crate) const FILES_UNDONE_MARK: &str = "\n\n[The user undid this response’s recorded file edits after the response. Check the current files before continuing.]";
 /// The notes a session that kept its context reads once, in the words the Claude app uses.
 const FILES_UNDONE_NOTE: &str = "The user restored files to how they were at an earlier point in this conversation, without rewinding the conversation to that point. Edits described in messages after that point may no longer be on disk. Check git status or the diff before relying on them, and do not redo those edits unless the user asks.";
+/// What a session reads once whose user took such a restore back again.
+const FILES_BACK_NOTE: &str = "The user had restored files to how they were at an earlier point in this conversation, and has now put your edits back. They are on disk again. Check git status or the diff before relying on them.";
 const REWOUND_NOTE: &str = "The user rewound this conversation to an earlier point. Files on disk were not reverted, so edits from the discarded turns may still be present; check git status or the diff before assuming file contents.";
 const FORKED_NOTE: &str = "This session is a fork of another conversation, resumed at this point of its transcript. The working tree may not match what the transcript implies (it can hold changes made after this point, or lack uncommitted ones); check git status or the diff before assuming file contents.";
 const FORK_FOLDER_NOTE: &str = "This fork works in a new folder of its own. Paths in earlier messages and tool results may name the folder of the chat it was forked from, whose files are not here.";
@@ -125,6 +127,13 @@ struct Record {
     /// undone too, and no saved text tells of those.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     files_undone: bool,
+    /// The replies whose edits that Undo took back, so that one brought back before the session heard of it
+    /// is not told of. A run an earlier release undid has no name here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    undone_runs: Vec<String>,
+    /// Edits the session was told are undone came back since its last reply started.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    files_back: bool,
     /// The messages this session received by itself since its last reply started, in turns its
     /// parked CLI began on its own (`peer_replies`): those other chats' sessions sent it and the
     /// reports of its background work. Each is the fingerprint of a user message of that text, as a
@@ -388,19 +397,45 @@ fn holds_received(
         return Ok(false);
     }
     for (index, seen) in received.iter().enumerate() {
-        if &history[index] == seen {
-            continue;
-        }
-        if !messages[index].text.contains(FILES_UNDONE_MARK) {
-            return Ok(false);
-        }
-        let mut unmarked = messages[index].clone();
-        unmarked.text = unmarked.text.replacen(FILES_UNDONE_MARK, "", 1);
-        if &fingerprint(&unmarked)? != seen {
+        if &history[index] != seen
+            && !marked_since(seen, &messages[index])?
+            && !unmarked_since(seen, &messages[index])?
+        {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// Whether the session received `message` before edits of it were undone.
+fn marked_since(seen: &str, message: &super::ChatMessage) -> Result<bool, String> {
+    if !message.text.contains(FILES_UNDONE_MARK) {
+        return Ok(false);
+    }
+    let mut unmarked = message.clone();
+    unmarked.text = unmarked.text.replacen(FILES_UNDONE_MARK, "", 1);
+    Ok(fingerprint(&unmarked)? == seen)
+}
+
+/// Whether the session received `message` while edits of it were undone that came back since. The mark
+/// stood after the reply's own text, before what the history adds to it.
+fn unmarked_since(seen: &str, message: &super::ChatMessage) -> Result<bool, String> {
+    if message.role != "assistant" || message.text.contains(FILES_UNDONE_MARK) {
+        return Ok(false);
+    }
+    let added = crate::sends::request::ADDED.iter();
+    let mut places: Vec<usize> = added
+        .flat_map(|added| message.text.match_indices(added).map(|(at, _)| at))
+        .collect();
+    places.push(message.text.len());
+    for at in places {
+        let mut marked = message.clone();
+        marked.text.insert_str(at, FILES_UNDONE_MARK);
+        if fingerprint(&marked)? == seen {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The sessions of the chats a fork was copied from, nearest chat first, on this computer and in
@@ -496,9 +531,16 @@ fn moved_from(
     Ok(before.location.matches(&record.location).then_some(from))
 }
 
-/// Records a file Undo for the conversation's native session, whose next reply is told of it. A
+/// Records for the conversation's native session that files the reply `run` edited were undone, or came
+/// `back`, which its next reply is told once; `left`: some of that reply's files are undone still. A
 /// conversation without a session has nothing to tell.
-pub fn note_files_undone(root: &Path, conversation: &str) -> Result<(), String> {
+pub fn note_files(
+    root: &Path,
+    conversation: &str,
+    run: &str,
+    back: bool,
+    left: bool,
+) -> Result<(), String> {
     let conversation =
         uuid::Uuid::parse_str(conversation).map_err(|_| "Invalid conversation id")?;
     let path = root
@@ -509,7 +551,24 @@ pub fn note_files_undone(root: &Path, conversation: &str) -> Result<(), String> 
     };
     let mut record: Record =
         serde_json::from_slice(&bytes).map_err(|_| "The native session binding is unreadable")?;
-    record.files_undone = true;
+    let untold = record.undone_runs.iter().position(|known| known == run);
+    match (back, untold) {
+        (false, untold) => {
+            if record.files_undone && record.undone_runs.is_empty() {
+                record.undone_runs.push(String::new());
+            }
+            if untold.is_none() {
+                record.undone_runs.push(run.into());
+            }
+            record.files_undone = true;
+        }
+        (true, Some(at)) if !left => {
+            record.undone_runs.remove(at);
+            record.files_undone = !record.undone_runs.is_empty();
+        }
+        (true, Some(_)) => {}
+        (true, None) => record.files_back = true,
+    }
     write_record(&path, &record)
 }
 
@@ -680,6 +739,7 @@ impl Session {
         // The history is what the session received, as a retried message's is.
         let mut repeats = false;
         let mut files_undone = false;
+        let mut files_back = false;
         let mut missed = Vec::new();
         if import.is_some() {
             // Its first reply forks the imported session, unless a rewind since the import
@@ -718,6 +778,11 @@ impl Session {
                     message.text.contains(FILES_UNDONE_MARK)
                         && previous.history.get(index) != Some(&history[index])
                 });
+            files_back = previous.files_back;
+            for (index, seen) in previous.history.iter().enumerate().take(history.len()) {
+                files_back |=
+                    &history[index] != seen && unmarked_since(seen, &request.messages[index])?;
+            }
             // Ordinary follow-ups add the previous final answer (or answered
             // question context after interruption), followed by one human input. A message
             // another chat sent came to the session itself, before the reply it began. The reply
@@ -828,6 +893,8 @@ impl Session {
                 turns: Vec::new(),
                 rewound_at: None,
                 files_undone: false,
+                undone_runs: Vec::new(),
+                files_back: false,
                 peer_messages: Vec::new(),
                 reports: Vec::new(),
             })
@@ -856,6 +923,7 @@ impl Session {
             native_fork: None,
             notes: [
                 files_undone.then_some(FILES_UNDONE_NOTE),
+                files_back.then_some(FILES_BACK_NOTE),
                 previous
                     .as_ref()
                     .is_some_and(Record::before_sub_agents_rule)
@@ -905,6 +973,8 @@ impl Session {
                 turns,
                 rewound_at: None,
                 files_undone: false,
+                undone_runs: Vec::new(),
+                files_back: false,
                 peer_messages: Vec::new(),
                 reports,
             },
@@ -3414,7 +3484,8 @@ mod tests {
         told.bind(&original, true).unwrap();
         drop(told);
         // Undoing a stopped reply's edits marks no saved text: the host records it instead.
-        note_files_undone(root.path(), r.conversation_id.as_deref().unwrap()).unwrap();
+        let chat = r.conversation_id.clone().unwrap();
+        note_files(root.path(), &chat, "stopped", false, true).unwrap();
         r.history_revision = 2;
         r.messages.push(message("user", "After stopping"));
         let stopped = Session::prepare(root.path(), &r).unwrap().unwrap();
@@ -3432,6 +3503,53 @@ mod tests {
         r.messages[1].text = format!("Another answer{FILES_UNDONE_MARK}");
         let changed = Session::prepare(other.path(), &r).unwrap().unwrap();
         assert!(changed.history_rewritten && !changed.resumed);
+    }
+    #[test]
+    fn edits_that_came_back_keep_the_session_which_hears_of_them_once() {
+        let root = tempfile::tempdir().unwrap();
+        let mut r = request();
+        let chat = r.conversation_id.clone().unwrap();
+        // The mark stands before what a history adds to a reply's own text.
+        let answered = format!("{}[]", crate::sends::request::ADDED[0]);
+        let undone = format!("Answer{FILES_UNDONE_MARK}{answered}");
+        r.messages
+            .extend([message("assistant", &undone), message("user", "Continue")]);
+        let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+        let original = session.id().to_string();
+        session.bind(&original, true).unwrap();
+        drop(session);
+        r.history_revision = 1;
+        r.messages[1].text = format!("Answer{answered}");
+        r.messages
+            .extend([message("assistant", "Done"), message("user", "Next")]);
+        let back = Session::prepare(root.path(), &r).unwrap().unwrap();
+        assert!(back.resumed && !back.history_rewritten);
+        assert_eq!(back.notes, [FILES_BACK_NOTE]);
+        back.bind(&original, true).unwrap();
+        drop(back);
+        let mut next = |text: &str| {
+            r.messages
+                .extend([message("assistant", "So"), message("user", text)]);
+            let session = Session::prepare(root.path(), &r).unwrap().unwrap();
+            assert!(session.resumed);
+            let notes = session.notes.clone();
+            session.bind(&original, true).unwrap();
+            notes
+        };
+        assert!(next("Told").is_empty());
+        // One brought back before the session heard of it is nothing to tell, but for what of it is left.
+        note_files(root.path(), &chat, "a", false, true).unwrap();
+        note_files(root.path(), &chat, "a", true, false).unwrap();
+        assert!(next("None of it").is_empty());
+        note_files(root.path(), &chat, "a", false, true).unwrap();
+        note_files(root.path(), &chat, "b", false, true).unwrap();
+        note_files(root.path(), &chat, "a", true, true).unwrap();
+        note_files(root.path(), &chat, "b", true, false).unwrap();
+        assert_eq!(next("Some of it"), [FILES_UNDONE_NOTE]);
+        // It heard of that one, and hears that it came back.
+        note_files(root.path(), &chat, "a", true, false).unwrap();
+        assert_eq!(next("Back"), [FILES_BACK_NOTE]);
+        assert!(next("Told again").is_empty());
     }
     #[test]
     fn a_rewound_message_sent_again_is_no_retry_even_after_a_failed_start() {
@@ -3747,14 +3865,18 @@ mod tests {
             let data = tempfile::tempdir().unwrap();
             let app = crate::App::headless(data.path());
             let here = crate::profiles::installation(&app).unwrap().id;
-            let [account, connection] =
-                std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
+            let [account, connection] = std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
             let fleet = json!({"accounts":[{"id":account,"provider":provider}],"connections":[{"id":connection,"environmentId":here,"accountId":account,"profile":"isolated","sharedContext":"none"}]});
             let workspace = json!({"conversations":[],"fleet":fleet}).to_string();
             std::fs::write(data.path().join("workspace.json"), workspace).unwrap();
             let root = data.path().join("chat-runtime");
             let place = |path: &str| -> Option<crate::folders::ChatLocation> {
-                Some(serde_json::from_value(json!({"computerId":here,"environmentId":here,"path":path})).unwrap())
+                Some(
+                    serde_json::from_value(
+                        json!({"computerId":here,"environmentId":here,"path":path}),
+                    )
+                    .unwrap(),
+                )
             };
             worktree(data.path(), &here, "C:/work", "C:/trees/work/fix");
             let mut r = request();
@@ -3777,9 +3899,13 @@ mod tests {
                     let file = folder.join(format!("rollout-2026-12-25-{first}.jsonl"));
                     std::fs::write(file, format!("{line}\n")).unwrap();
                 }
-                r.messages.extend([message("assistant", "READY"), message("user", "Continue")]);
+                r.messages
+                    .extend([message("assistant", "READY"), message("user", "Continue")]);
                 r.location = place("C:/other");
-                assert!(Session::prepare(&root, &r).is_err(), "a folder it was never in");
+                assert!(
+                    Session::prepare(&root, &r).is_err(),
+                    "a folder it was never in"
+                );
                 r.location = place("C:/trees/work/fix");
                 let asked = bound_id(&root, &conversation, provider, r.location.as_ref());
                 let error = asked.unwrap_err();
@@ -3797,7 +3923,8 @@ mod tests {
                 moved.bind(&second, true).unwrap();
                 drop(moved);
                 // From then on it is a session of the worktree like any other.
-                r.messages.extend([message("assistant", "Again"), message("user", "More")]);
+                r.messages
+                    .extend([message("assistant", "Again"), message("user", "More")]);
                 let resumed = Session::prepare(&root, &r).unwrap().unwrap();
                 assert!(resumed.resumed && !resumed.moved() && !resumed.switched_account);
                 assert_eq!(resumed.id(), second);

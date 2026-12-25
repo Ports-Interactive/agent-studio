@@ -5,7 +5,7 @@
 // window's thread spent that time. It prints no text of a chat.
 //
 //   REAL_CHATS=<copy of the app's data> node scripts/native-speed.mjs [part …]
-//     [--profile [--seconds 6]] [--built] [--scale 1.5] [--as <name>] [--again] [--heap]
+//     [--profile [--seconds 6]] [--built] [--scale 1.5] [--as <name>] [--again] [--keep] [--heap]
 //   node scripts/native-speed.mjs --pages <workspace> [part …]
 //
 // --pages goes through the pages and the windows over them instead, and from one place to the next. Its
@@ -13,11 +13,13 @@
 // fleet it takes with what its accounts last reported and without its chats. No account is asked.
 // --heap writes who holds the memory of the heap after each part to <part>.heap, in kilobytes, which
 // native-profile.mjs reads as it does the stacks of --profile. It slows what it watches.
-// --again starts over the folder the last run left, as a second start of the app does: `start kept`
-// first, which waits until what the chats were lightened to is kept, then `start --again`.
+// --again starts over the folder a run with --keep left, as a second start of the app does:
+// `start kept --keep` first, which waits until what the chats were lightened to is kept, then
+// `start --again`.
 //
-// The copy stays as it is: the app works on a folder of its own that shares its files. Numbers count
-// only from a computer with nothing else at work.
+// The copy stays as it is: the app works on a folder of its own beside it that shares its files, and
+// goes with the run unless it is to be kept. Numbers count only from a computer with nothing else at
+// work.
 import { execFileSync, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import {
@@ -51,7 +53,7 @@ const [scale, as] = [option('--scale') ?? '1.5', option('--as')];
 /** For how many seconds of each part --profile looks. */
 const sampled = option('--seconds') ?? '6';
 const [built, profile, again] = [flag('--built'), flag('--profile'), flag('--again')];
-const heap = flag('--heap');
+const [heap, keep] = [flag('--heap'), flag('--keep')];
 const pages = option('--pages');
 const chats = process.env.REAL_CHATS;
 assert(
@@ -69,7 +71,7 @@ if (!built)
 
 /** A folder that shares every file of the copy: what the app saves goes into files of its own. */
 function shared() {
-  const data = join(out, 'data');
+  const data = `${resolve(chats)}-speed`;
   if (again) return data;
   rmSync(data, { recursive: true, force: true });
   mkdirSync(join(data, 'chats'), { recursive: true });
@@ -77,14 +79,20 @@ function shared() {
     if (statSync(join(chats, name)).isFile()) copyFileSync(join(chats, name), join(data, name));
   for (const name of readdirSync(join(chats, 'chats'))) {
     const [from, to] = [chats, data].map((folder) => join(folder, 'chats', name));
-    // Another drive cannot share them.
-    try {
-      linkSync(from, to);
-    } catch {
-      copyFileSync(from, to);
-    }
+    linkSync(from, to);
   }
   return data;
+}
+
+/** Removes the folder of an app that ended, which holds its files a moment longer. */
+async function gone(data) {
+  for (let turn = 0; turn < 40; turn++)
+    try {
+      return rmSync(data, { recursive: true, force: true });
+    } catch {
+      await new Promise((next) => setTimeout(next, 250));
+    }
+  console.log(`note - something still holds ${data}`);
 }
 
 /** The workspace the pages stand over, which stays in the folder of what this check writes. */
@@ -178,6 +186,7 @@ try {
   if (runs()) process.kill(id);
 } finally {
   desktop.close();
+  if (data && !keep) await gone(data);
 }
 const lines = said();
 if (as)

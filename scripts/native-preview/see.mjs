@@ -72,6 +72,7 @@ try {
   }
   says('window', window.title, `${window.width}x${window.height}`);
   await desktop.place(window.window, 0, 0, ...size);
+  await desktop.activate(window.window);
   await sleep(2500);
   for (const step of steps) {
     const [kind, ...rest] = step.split(':');

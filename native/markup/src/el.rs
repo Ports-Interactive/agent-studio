@@ -162,6 +162,23 @@ pub fn svg(text: &str) -> El {
     el
 }
 
+/// What the sheets make of an element as `signs` write it, each in the one before it, were it to stand here:
+/// for what a view paints by itself in the look its elements would have.
+pub fn stands_as(signs: &[&'static str], window: &mut Window, cx: &mut App) -> Rc<Computed> {
+    let Some((first, more)) = signs.split_first() else {
+        return around().map_or_else(
+            || stands_as(&["div"], window, cx),
+            |own| own.computed().clone(),
+        );
+    };
+    let mut own = el(first).key(SharedString::from(format!("as {first}")));
+    let placed = own.place(window, cx);
+    match more.is_empty() {
+        true => placed.computed().clone(),
+        false => within(&placed, own.kinds(), || stands_as(more, window, cx)),
+    }
+}
+
 impl El {
     fn new(sign: Rc<Sign>) -> Self {
         Self {

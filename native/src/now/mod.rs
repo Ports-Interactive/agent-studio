@@ -15,11 +15,11 @@ use crate::{
     model::{Chat, HasModel, Place, Resources, resources::Split},
     sidebar::{self, Standing},
     ui::{draws, made_of},
-    usage, workflows,
+    usage, work, workflows,
 };
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    MouseButton, Render, ScrollHandle, SharedString, Task, Window,
+    MouseButton, Render, ScrollHandle, SharedString, Subscription, Task, Window,
 };
 use std::{collections::HashMap, time::Duration};
 
@@ -28,10 +28,24 @@ const AGAIN: Duration = Duration::from_secs(60);
 /// How much of what happened shows.
 const NEWS: usize = 6;
 
+/// A chat Now shows more of than the lists hold.
+struct Held {
+    chat: Entity<Chat>,
+    /// What its running reply does.
+    does: Option<SharedString>,
+    _follows: Subscription,
+}
+
+fn does(chat: &Chat) -> Option<SharedString> {
+    chat.running().map(work::does)
+}
+
 pub struct Now {
     scroll: ScrollHandle,
-    /// The chats that ask something, held whole while they do.
-    held: HashMap<SharedString, Entity<Chat>>,
+    /// The chats that ask something or work, held whole while they do.
+    held: HashMap<SharedString, Held>,
+    /// Counts what they went on to do: every word of theirs would have the board drawn again.
+    turns: usize,
     _rounds: Task<()>,
 }
 
@@ -80,20 +94,30 @@ impl Now {
         Self {
             scroll: ScrollHandle::new(),
             held: HashMap::new(),
+            turns: 0,
             _rounds: rounds,
         }
     }
 
-    /// The chat `id` whole, for what it asks.
-    fn hold(&mut self, id: &SharedString, cx: &mut Context<Self>) -> Option<Entity<Chat>> {
-        if let Some(chat) = self.held.get(id) {
-            return Some(chat.clone());
+    /// The chat `id` whole, for what it asks or does.
+    fn hold(&mut self, id: &SharedString, cx: &mut Context<Self>) -> Option<&Held> {
+        if !self.held.contains_key(id) {
+            let workspace = cx.model().workspace.clone();
+            let chat = workspace.update(cx, |workspace, cx| workspace.hold(id, cx))?;
+            let own = id.clone();
+            let follows = cx.observe(&chat, move |now, chat, cx| {
+                let does = does(chat.read(cx));
+                if let Some(held) = now.held.get_mut(&own).filter(|held| held.does != does) {
+                    held.does = does;
+                    now.turns += 1;
+                    cx.notify();
+                }
+            });
+            let does = does(chat.read(cx));
+            let held = Held { chat, does, _follows: follows };
+            self.held.insert(id.clone(), held);
         }
-        let workspace = cx.model().workspace.clone();
-        let chat = workspace.update(cx, |workspace, cx| workspace.hold(id, cx))?;
-        cx.observe(&chat, |_, _, cx| cx.notify()).detach();
-        self.held.insert(id.clone(), chat.clone());
-        Some(chat)
+        self.held.get(id)
     }
 
     /// This computer and the accounts at a glance.
@@ -137,7 +161,8 @@ impl Now {
     fn board(&mut self, window: &mut Window, cx: &mut Context<Self>) -> El {
         let lit = sidebar::lit(cx);
         self.held.retain(|id, _| {
-            lit.iter().any(|(what, own, _)| *what == Standing::Needs && own == id)
+            let shows = |what: &Standing| matches!(what, Standing::Needs | Standing::Works);
+            lit.iter().any(|(what, own, _)| shows(what) && own == id)
         });
         let asks: Vec<workflows::Listed> =
             workflows::running(cx).into_iter().filter(|run| run.asks).collect();
@@ -227,7 +252,7 @@ impl Render for Now {
         // Each is drawn again for what it shows alone, not for this page, which is drawn as it scrolls.
         let but_for = &[cx.entity_id()][..];
         let glance = (made_of((own.computer, own.accounts)), but_for);
-        let board = (made_of((shown, own.kind == NowKind::List)), but_for);
+        let board = (made_of((shown, own.kind == NowKind::List, self.turns)), but_for);
         let parts = [
             (own.computer || own.accounts).then(|| {
                 let name = "now/glance";

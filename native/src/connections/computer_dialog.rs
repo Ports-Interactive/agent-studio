@@ -141,7 +141,8 @@ impl Render for AddComputer {
         };
         let address = address.clone();
         let copied = address.clone();
-        let copy = soft("Copy").key("add-computer/copy").press(move |_, _, cx| {
+        let copy = el("button.soft").child(icon("copy", 14.)).child("Copy");
+        let copy = copy.key("add-computer/copy").press(move |_, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
             kit::tell("Copied.", cx);
         });
@@ -150,7 +151,7 @@ impl Render for AddComputer {
         dialog
             .child(el("p").child(does))
             .child(el("pre.d-text").child(address))
-            .child(el("div.acts").child(copy.child(icon("copy", 14.))))
+            .child(el("div.acts").child(copy))
             .child(
                 el("p.does")
                     .child(el("i.light.work"))

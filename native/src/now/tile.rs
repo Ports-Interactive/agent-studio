@@ -131,7 +131,8 @@ impl Now {
                 .press(move |_, _, cx| sidebar::open(&id, cx))
         };
         let reply = row.running().filter(|reply| reply.awaits_answer()).map(|own| own.id.clone());
-        let Some((chat, message)) = self.hold(id, cx).zip(reply) else {
+        let chat = self.hold(id, cx).map(|held| held.chat.clone());
+        let Some((chat, message)) = chat.zip(reply) else {
             // A run of a comparison asks, which its own column answers.
             return vec![el("div.acts").child(opens())];
         };
@@ -177,8 +178,10 @@ impl Now {
         )
     }
 
-    fn works(row: &Row, light: &Light, cx: &mut App) -> Vec<El> {
-        let does = work::doing_now(&row.id, cx).unwrap_or_else(|| light.why.clone());
+    fn works(&mut self, row: &Row, light: &Light, cx: &mut Context<Self>) -> Vec<El> {
+        let does = self.hold(&row.id, cx).and_then(|held| held.does.clone());
+        let does = does.or_else(|| work::doing_now(&row.id, cx));
+        let does = does.unwrap_or_else(|| light.why.clone());
         let began = row.running().and_then(|reply| format::parse(&reply.created_at));
         let line = el("p.does")
             .child(el("i.light.work"))
@@ -275,7 +278,7 @@ impl Now {
                 tile.class("is-needs").children(asked)
             }
             LightState::Failed => tile.class("is-needs").class("is-bad").child(Self::failed(&row)),
-            LightState::Works => tile.class("is-work").children(Self::works(&row, light, cx)),
+            LightState::Works => tile.class("is-work").children(self.works(&row, light, cx)),
             LightState::Waits(_) => tile.class("is-wait").children(Self::waits(&row, light, cx)),
             LightState::Done => tile.class("is-done").children(Self::done(&row)),
         })

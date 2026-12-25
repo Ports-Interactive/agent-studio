@@ -189,6 +189,61 @@ fn a_question_is_answered_in_place(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), Place::Chat("asks".into()));
 }
 
+/// What a chat does is told as its agent goes on from one thing to the next, and not with every word.
+#[gpui_kit::test]
+fn a_chat_that_works_tells_what_it_does(cx: &mut TestAppContext) {
+    let chats = vec![chat("works", "Move the store", "14:55", runs(json!({})))];
+    let (staged, cx) = open(chats, json!({}), cx);
+    is_read("Thinking", cx);
+    let runs = json!({ "id": "call", "revision": 1, "category": "tool", "name": "Bash",
+        "status": "running", "operation": "command", "commandRun": true, "command": "npm test",
+        "facts": [], "sources": [], "agents": [] });
+    staged.says("works-run", vec![json!({ "kind": "tool", "tool": runs })]);
+    settle(cx);
+    is_read("npm test", cx);
+    let writes = |text: &str| staged.says("works-run", vec![json!({ "kind": "text", "text": text })]);
+    writes("It keeps");
+    settle(cx);
+    is_read("Writing", cx);
+    crate::ui::drawn();
+    writes(" them.");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    let drew = crate::ui::drawn();
+    assert_eq!(drew.get("now/board"), None, "{drew:?}");
+}
+
+/// A plan is approved here, and what should change of it is written in its chat.
+#[gpui_kit::test]
+fn a_plan_is_approved_in_place_or_changed_in_its_chat(cx: &mut TestAppContext) {
+    let plan = |id: &str| {
+        json!([{ "id": id, "revision": 1, "status": "pending",
+            "planApproval": { "action": "exit", "text": "# Keep them apart\n1. Read\n2. Write" },
+            "questions": [{ "id": "approval", "header": "Plan mode", "question": "Approve?",
+                "multiSelect": false, "options": [{ "label": "Approve", "description": "" },
+                    { "label": "Decline", "description": "" }] }] }])
+    };
+    let chats = vec![
+        chat("one", "Move the store", "14:55", runs(json!({ "questions": plan("first") }))),
+        chat("two", "Name the store", "14:58", runs(json!({ "questions": plan("second") }))),
+    ];
+    let (staged, cx) = open(chats, json!({}), cx);
+    is_read("Keep them apart", cx);
+    let named = |end: &str, cx: &mut VisualTestContext| {
+        let names = crate::testing::places("", cx).into_iter().map(|(name, _)| name);
+        let mut names = names.filter(|name| name.ends_with(end));
+        names.next().unwrap_or_else(|| panic!("there is no {end}"))
+    };
+    let approve = named("first/approve", cx);
+    click(&approve, cx);
+    assert_eq!(staged.asked("answer_question").len(), 1);
+    assert_eq!(shown(cx), Place::Now);
+    let change = named("second/change", cx);
+    click(&change, cx);
+    assert_eq!(shown(cx), Place::Chat("two".into()));
+}
+
 #[gpui_kit::test]
 fn one_that_failed_is_tried_again_and_one_that_finished_is_put_away(cx: &mut TestAppContext) {
     let chats = vec![

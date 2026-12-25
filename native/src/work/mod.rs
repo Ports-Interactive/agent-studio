@@ -40,7 +40,7 @@ pub use links::{failing, open as open_link};
 
 use crate::{
     chat::Of,
-    model::{ActivityStatus, Block, HasModel, Tool, background::RunKind, limits::limit_of},
+    model::{ActivityStatus, Block, HasModel, Message, Tool, background::RunKind, limits::limit_of},
 };
 use gpui_kit::{App, SharedString};
 use timeline::Timeline;
@@ -82,10 +82,15 @@ pub fn doing(tool: &Tool) -> SharedString {
     words.join(" ").into()
 }
 
-/// What the running reply of the chat `chat` does now, in a few words, and nothing while none runs.
+/// What the running reply of the chat `chat` does now, in a few words, and nothing while none runs: as far
+/// as the lists tell, which hold a reply without its calls (`does` reads those of a chat held whole).
 pub fn doing_now(chat: &str, cx: &App) -> Option<SharedString> {
     let workspace = cx.model().workspace.read(cx);
-    let reply = workspace.row(chat)?.running()?;
+    Some(does(workspace.row(chat)?.running()?))
+}
+
+/// What the running reply `reply` does now, in a few words.
+pub fn does(reply: &Message) -> SharedString {
     let last = reply.blocks.iter().rev().find_map(|block| match block {
         Block::Activity(own) => {
             let tool = own.tool.as_ref()?;
@@ -94,7 +99,7 @@ pub fn doing_now(chat: &str, cx: &App) -> Option<SharedString> {
         Block::Reasoning(_) => Some("Thinking".into()),
         Block::Markdown { .. } => Some("Writing".into()),
     });
-    Some(last.unwrap_or("Thinking".into()))
+    last.unwrap_or("Thinking".into())
 }
 
 /// Whether a later reply that runs took the message over: its sub-agents and its background work

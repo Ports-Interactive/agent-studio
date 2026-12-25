@@ -77697,6 +77697,8 @@
    ]
   },
   "relay_resume": "https://sync.example",
+  "relay_disconnect": null,
+  "work_for_devices": [],
   "relay_sync": {
    "left": 0,
    "notice": ""

@@ -158,6 +158,8 @@ export const answersOf = (world, now, id) => ({
   app_update_status: { phase: 'current', channel: 'beta', checkedAt: now - 240_000 },
   cli_update_status: { automatic: { claude: true, codex: true, gemini: true }, statuses: Object.keys(VERSIONS).flatMap((provider) => ['win', 'wsl', 'vps'].map((place) => ({ provider, environmentId: id(place), phase: 'current', version: VERSIONS[provider], checkedAt: now - 600_000 }))) },
   relay_resume: 'https://sync.example',
+  relay_disconnect: null,
+  work_for_devices: [],
   relay_sync: { left: 0, notice: '' },
 });
 

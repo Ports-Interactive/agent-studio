@@ -2,7 +2,7 @@
 //! there is one. Menus and dialogs lie over it by `Nav`, the last opened in front.
 use super::{El, el};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Global, IntoElement, Render, SharedString, Task, Window,
+    App, AppContext as _, Context, Entity, Global, InteractiveElement as _, IntoElement, Render, SharedString, Task, Window,
 };
 use std::{rc::Rc, time::Duration};
 
@@ -59,7 +59,7 @@ impl Over {
 
     fn line(&self, cx: &mut Context<Self>) -> Option<El> {
         let toast = self.toast.as_ref()?;
-        let line = el("div.toast").role("status").says(toast.text.clone());
+        let line = el("div.toast").occlude().role("status").says(toast.text.clone());
         let line = line.child(el("span").child(toast.text.clone()));
         Some(match toast.way.clone() {
             None => line,

@@ -8,7 +8,7 @@ use crate::{
     web,
 };
 use gpui_kit::{
-    AnyView, App, AppContext as _, Bounds, Context, ElementId, FocusHandle,
+    AnyView, App, AppContext as _, Bounds, Context, ElementId, FocusHandle, HitboxBehavior,
     InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
     Pixels, Render, SharedString, Styled as _, Window, actions, canvas,
 };
@@ -208,15 +208,15 @@ impl Dialog {
             .child(header)
             .child(body)
             .children(foot);
-        // A press beside it closes it, one that only ends there does not, nor one on a menu that reaches out
-        // of it or on what lies over it.
+        // A press beside it closes it: one that only ends there does not, nor one on what lies over it, as
+        // a menu that reaches out of it or a line that tells what was done.
         let beside = shut.filter(|_| !self.quiet && topmost).map(|shut| {
             canvas(
-                |_, _, _| {},
-                move |_, _, window, _| {
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |_, veil, window, _| {
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                         let left = phase.bubble() && event.button == MouseButton::Left;
-                        let within = lies.get().contains(&event.position);
+                        let within = lies.get().contains(&event.position) || !veil.is_hovered(window);
                         if left && !within && super::menu::open_menu(cx).is_none() {
                             shut(window, cx);
                         }
@@ -224,6 +224,7 @@ impl Dialog {
                 },
             )
             .absolute()
+            .inset_0()
         });
         let veil = el("div.veil.center").occlude();
         let veil = beside.into_iter().fold(veil, El::beneath);

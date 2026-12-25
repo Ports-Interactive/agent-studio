@@ -158,6 +158,8 @@ const diskSchema = z.object({
   version: z.literal(1),
   keyId: z.string(),
   keys: z.object({ publicKey: base64(65), privateKey: base64(32) }),
+  // No device is told of anything until this is taken back, as one of the user's computers asked.
+  muted: z.literal(true).optional(),
   subscribers: z.array(subscriberSchema),
   seen: z.array(z.tuple([z.string().max(120), z.number()])).max(4000),
   // An alert this version cannot read is dropped rather than making the whole file, and
@@ -437,6 +439,8 @@ export function pushService({
     }
     const notice = build();
     next.seen = [...next.seen.slice(-3999), [receipt, now() + day]];
+    // Nor later, once alerts are wanted again.
+    if (next.muted && notice.kind !== 'test') return;
     const monitor = keeper(notice.kind, notice.conversationId);
     // Record the receipt even when read in foreground; never replay it on blur. A chat its Monitors
     // keep at work has not finished yet, so whoever reads it now has not read its end.
@@ -815,7 +819,17 @@ export function pushService({
         unavailable,
         deliveryFailed: subscriber?.lastError ?? false,
         lastSent: subscriber?.lastSent,
+        ...(state.muted ? { muted: true } : {}),
       };
+    },
+    /** The sessions whose devices take alerts. */
+    subscribed: () => new Set(pruned().subscribers.map((s) => s.session)),
+    /** Whether the devices are told of chats. */
+    tells: () => !state.muted,
+    /** Has every device told of chats again, or none. */
+    tell(on: boolean) {
+      const { muted: _, ...next } = pruned();
+      save(on ? next : { ...next, muted: true, pending: [] });
     },
     subscribe(session: string, actor: string, value: unknown, origin: string) {
       const subscription = subscriptionSchema.parse(value);

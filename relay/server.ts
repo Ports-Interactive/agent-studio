@@ -19,6 +19,7 @@ import { savedState, type RelayState } from './saved-state.ts';
 import { stateParts, type State } from '../scripts/vps/state-file.ts';
 import { lightChat, messagesById, restoreChat } from '../src/lib/light-chats.ts';
 import { jobAwaitsAnswer, pushService, type PushSender } from './push.ts';
+import { signedInDevices } from './devices.ts';
 import { listedPendingCount, quietRun } from '../src/lib/comparisons.ts';
 import { worksForStarter } from '../src/lib/started-chats.ts';
 import { MonitorReports } from '../src/lib/monitored-chats.ts';
@@ -115,6 +116,7 @@ const jobInput = z
       'elicitation',
       'steer',
       'release',
+      'stopWork',
       'screens',
       'repository',
       'pulls',
@@ -161,6 +163,15 @@ const jobInput = z
         .safeParse(job.args).success
     )
       ctx.addIssue({ code: 'custom', message: 'Invalid release request' });
+    // One background command, Monitor or sub-agent of a chat there, by the call that started it.
+    if (
+      job.method === 'stopWork' &&
+      !z
+        .object({ conversationId: uuid, connectionId: uuid, id: z.string().min(1) })
+        .strict()
+        .safeParse(job.args).success
+    )
+      ctx.addIssue({ code: 'custom', message: 'Invalid stop request' });
     // A sign-in opened from another device, and the code its page showed there.
     if (
       job.method === 'signIn' &&
@@ -427,6 +438,11 @@ export function createRelay({
     const images = imageStore(directory, now);
     // What the devices' composers hold and have not sent, beside it too (relay/drafts.ts).
     const drafts = relayDrafts(directory, now, images.renew);
+    const devices = signedInDevices({
+      directory,
+      now,
+      sessionActive: (identity) => active() && sessions.active(identity),
+    });
     // The chats each computer's Monitors keep at work, which have not finished.
     const monitors = new MonitorReports(now());
     const push = pushService({
@@ -690,6 +706,7 @@ export function createRelay({
         return;
       }
       expire();
+      if (sessionIdentity) devices.seen(sessionIdentity, req.headers['user-agent']);
       try {
         const url = new URL(req.url ?? '/', 'http://relay.local');
         if (
@@ -762,6 +779,33 @@ export function createRelay({
                 error: 'Workspace administration storage is unavailable. Please try again shortly.',
               });
           }
+          return;
+        }
+        // The phones and browsers signed in here, and whether they are told of chats.
+        if (url.pathname === '/v1/devices' || url.pathname === '/v1/devices/alerts') {
+          const changes = url.pathname === '/v1/devices/alerts';
+          if (req.method !== (changes ? 'PUT' : 'GET')) {
+            send(405, { error: 'Method not allowed.' });
+            return;
+          }
+          if (changes) {
+            const asked = z.object({ on: z.boolean() }).strict();
+            const value = asked.safeParse(await body(req, authorized));
+            if (!value.success) {
+              send(400, { error: 'Say whether they are told.' });
+              return;
+            }
+            push.tell(value.data.on);
+          }
+          const subscribed = push.subscribed();
+          send(200, {
+            alerts: push.tells(),
+            devices: devices.list().map(({ session, ...device }) => ({
+              ...device,
+              id: session.slice(0, 16),
+              alerts: subscribed.has(session),
+            })),
+          });
           return;
         }
         if (url.pathname === '/v1/notification-view' && req.method === 'POST') {

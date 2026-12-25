@@ -8,6 +8,7 @@ pub use self::shown::page_width;
 #[cfg(test)]
 use crate::chat::ChatPage;
 use crate::{
+    customize::{self, Over, Studio},
     frame::{self, Fit, TopTabs, keys},
     kit::{self, Child, El, el, grip},
     look::{
@@ -32,6 +33,9 @@ pub struct Shell {
     sidebar: Entity<Sidebar>,
     tabs: Entity<TopTabs>,
     shown: Entity<Shown>,
+    studio: Entity<Studio>,
+    /// What Customize lays over the window.
+    over: Entity<Over>,
     focus: FocusHandle,
 }
 
@@ -45,7 +49,11 @@ impl Shell {
         usage::start(cx);
         keys::follow(cx);
         let frame = cx.model().frame.clone();
-        cx.observe(&frame, |_, _, cx| cx.notify()).detach();
+        cx.observe(&frame, |_, _, cx| {
+            customize::follow(cx);
+            cx.notify();
+        })
+        .detach();
         cx.observe_window_activation(window, |_, window, cx| {
             let rounds = cx.model().rounds.clone();
             let active = window.is_window_active();
@@ -62,6 +70,8 @@ impl Shell {
             sidebar: cx.new(|cx| Sidebar::new(window, cx)),
             tabs: cx.new(TopTabs::new),
             shown: cx.new(|cx| Shown::new(window, cx)),
+            studio: cx.new(Studio::new),
+            over: cx.new(Over::new),
             focus: cx.focus_handle(),
         }
     }
@@ -137,6 +147,7 @@ impl Render for Shell {
         look::follow(window, cx);
         keys::follow(cx);
         let (fit, own) = (Fit::of(window), cx.own());
+        customize::note_fit(fit);
         let (deep, drawer, editing, picking) = {
             let frame = cx.model().frame.read(cx);
             (frame.deep, frame.drawer, frame.edit.is_some(), frame.picking)
@@ -159,7 +170,8 @@ impl Render for Shell {
             .class_if(!shows_side, "no-side")
             .children(side)
             .children(tabbed.then(|| Child::Any(self.tabs.clone().into_any_element())))
-            .children(sheet);
+            .children(sheet)
+            .children(editing.then(|| Child::Any(self.studio.clone().into_any_element())));
         let page = kit::page(cx)
             .attr_if(tabbed, "data-tabs")
             .attr_if(editing, "data-editing")
@@ -188,6 +200,7 @@ impl Render for Shell {
                 }
             }))
             .child(win);
+        let page = if editing { page.put(self.over.clone()) } else { page };
         let page = over.into_iter().fold(page, El::put);
         page.put(sidebar::peeks(cx))
             .put(kit::over(cx))

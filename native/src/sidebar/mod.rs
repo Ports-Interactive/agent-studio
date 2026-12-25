@@ -40,7 +40,7 @@ mod watch;
 pub use actions::{bring_back, can_archive, dismiss, end_snooze, go_on, pin, pinned, snoozed, stay};
 pub use deletion::{ask_to_delete, delete_chats};
 pub use lights::{
-    Light, State as LightState, next_that_needs, of as light_of, of_flow as flow_light_of, step,
+    Light, active_chats, State as LightState, next_that_needs, of as light_of, of_flow as flow_light_of, step,
 };
 pub use lines::Standing;
 pub use menus::of_chat as chat_menu;
@@ -51,7 +51,7 @@ pub use snoozes::Standing as Snoozed;
 pub use watch::look_again;
 
 use crate::{
-    composer,
+    composer, customize,
     frame::{self, Fit, RAIL},
     kit::{El, el, ib, kept, scrolled, standing},
     look::{HasLook, arranged::SideKind},
@@ -67,6 +67,11 @@ use list::List;
 use state::{Scope, lists};
 use std::{cell::RefCell, rc::Rc};
 pub use top::{brand, list_of, lit};
+
+/// Has the list `list` stand in the sidebar.
+pub fn show_list(list: crate::look::arranged::List, cx: &mut App) {
+    lists(cx).update(cx, |lists, cx| lists.show_list(list, cx));
+}
 
 /// The icons models chose for folders.
 pub fn folder_icons(cx: &mut App) -> crate::model::folder_icons::FolderIcons {
@@ -200,7 +205,7 @@ impl Sidebar {
         let stage = self.stage.clone();
         let list = el("div.scroll").child(el("div.rows").children(pegs));
         let list = list.lies(move |bounds, _, _| stage.borrow_mut().rail = Some(bounds));
-        self.lies(el("aside.side.rail"))
+        self.lies(customize::part(el("aside.side.rail"), "sidebar", 0, true))
             .drags_window()
             .child(top::logo())
             .child(top::find_button(cx))
@@ -230,7 +235,6 @@ impl Sidebar {
     fn lies(&self, own: El) -> El {
         let stage = self.stage.clone();
         own.key("sidebar")
-            .attr("data-part", "sidebar")
             .lies(move |bounds, _, _| stage.borrow_mut().side = bounds)
     }
 }
@@ -257,7 +261,7 @@ impl Render for Sidebar {
         // Drawn again only as what is in it changes, not with what is around it.
         let fills = StyleRefinement::default().w_full().flex_1().min_h(px(0.));
         let list = self.list.clone().cached_while(fills, standing(cx));
-        self.lies(el("aside.side"))
+        self.lies(customize::part(el("aside.side"), "sidebar", 0, true))
             .class_if(own.side.kind == SideKind::Hidden && !phone, "drawer")
             .child(top::top(cx))
             .children(own.side.lights.then(|| top::fleet(cx)))

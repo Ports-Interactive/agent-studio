@@ -38,7 +38,7 @@ pub fn sheet() -> Rc<Sheet> {
 }
 
 /// The families of a font, the first of them the one chosen.
-fn stack(family: &str) -> String {
+pub fn stack(family: &str) -> String {
     let rest = match family {
         own if own.contains("Mono") => "ui-monospace, Consolas, monospace",
         own if own.contains("Serif") => "Georgia, serif",

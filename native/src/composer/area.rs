@@ -2,7 +2,7 @@
 //! and its row of tools, then under it where a new chat starts and what is left of its account.
 use super::{images::Source, view::Composer};
 use crate::{
-    comparisons,
+    comparisons, customize,
     frame::{self, keys::{self, Does}},
     kit::{self, El, Press, el, item, typed_area},
     look::{
@@ -277,11 +277,10 @@ impl Composer {
     fn form(&self, window: &mut Window, cx: &mut Context<Self>) -> El {
         let own = cx.own();
         let lies = self.lies.clone();
-        el("form.composer")
-            .key("composer")
+        let whole = el("form.composer").key("composer");
+        customize::part(whole, "composer", 0, true)
             .class(&format!("c-{}", own.composer.word()))
             .class_if(self.is_big(), "big")
-            .attr("data-part", "composer")
             .role("form")
             .says("Message")
             .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {

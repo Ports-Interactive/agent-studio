@@ -17,7 +17,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-/// How often a running reply reports its ledger, so that one cut off keeps most of it.
+/// How often a running reply reports its ledger, so that one cut off keeps most of it. It does as its
+/// plan goes on to another step too, which a window reads its work by.
 const REPORT_EVERY: Duration = Duration::from_secs(60);
 
 /// How finely the saved timeline tells a reply's time apart: stretches shorter than this share
@@ -573,6 +574,7 @@ impl Ledger {
         if works {
             self.start(now);
         }
+        let mut goes_on = false;
         let pending = |set: &mut HashSet<String>, id: String, waits: bool| {
             if waits {
                 set.insert(id);
@@ -619,6 +621,7 @@ impl Ledger {
                         title: step.clone(),
                     });
                     self.step = step;
+                    goes_on = true;
                 }
             }
             // A note of the model's own begins a stretch of the reply's work. Agent Studio's
@@ -636,7 +639,7 @@ impl Ledger {
         let due = self
             .reported
             .is_some_and(|at| now.saturating_duration_since(at) >= REPORT_EVERY);
-        due.then(|| self.report(now))
+        (due || goes_on).then(|| self.report(now))
     }
 
     fn report(&mut self, now: Instant) -> TimeSpent {
@@ -1174,13 +1177,18 @@ mod tests {
         };
         run.wait(2000)
             .stream(block(0, json!({"type":"thinking","thinking":""})));
-        run.wait(3000).event(plan(["running", "pending"]));
+        // It is told at once: a window reads the reply's work by the step it was done for.
+        let now = run.wait(3000).now;
+        let told = run.ledger.event_at(&plan(["running", "pending"]), now);
+        assert_eq!(told.expect("a report").steps.len(), 1);
         run.event(note("msg-1", 1));
         run.wait(4000).event(plan(["complete", "running"]));
         // The same note written on, Agent Studio's own notice, and a plan that says the same.
         run.event(note("msg-1", 2));
         run.event(note("studio-session-missing", 1));
-        run.event(plan(["complete", "running"]));
+        let now = run.now;
+        let told = run.ledger.event_at(&plan(["complete", "running"]), now);
+        assert_eq!(told, None);
         run.wait(500).event(note("msg-2", 1));
         run.wait(500).event(plan(["complete", "complete"]));
         let report = run.ledger.end_at(run.now).unwrap();

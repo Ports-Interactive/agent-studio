@@ -12,11 +12,13 @@ pub use tabs::{TopTabs, to_list};
 pub use window_keys::window_keys;
 
 use crate::{
+    composer,
     look::{
         self, HasLook,
-        arranged::{Edge, PanelAt, PanelOf, SideKind, Tab},
+        arranged::{Edge, PanelAt, PanelOf, SideKind, Start, Tab},
     },
     model::{Device, HasModel, How, Nav, Place},
+    sidebar,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Window};
 use std::collections::HashMap;
@@ -364,31 +366,59 @@ pub fn go_setting(page: impl Into<SharedString>, cx: &mut App) {
     model.nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
 }
 
+/// Opens the tabs of the last time again, once the chats are read, on what the app is to open on.
+/// Whoever went somewhere or wrote something meanwhile stays there.
+pub fn open_again(cx: &mut App) {
+    let model = cx.model().clone();
+    let before = model.frame.update(cx, |frame, _| frame.before.take());
+    let went = !model.nav.read(cx).is_new() || !composer::is_empty(cx);
+    let stays = went.then(|| model.nav.read(cx).place().clone());
+    let workspace = model.workspace.clone();
+    let shown = model.nav.update(cx, |nav, cx| {
+        let chats: Vec<SharedString> = {
+            let rows = workspace.read(cx).rows();
+            rows.map(|row| row.id.clone()).collect()
+        };
+        let there = |place: &Place| match place {
+            Place::Chat(id) => chats.contains(id),
+            _ => true,
+        };
+        nav.read_tabs(&before?, there, cx)
+    });
+    let to = match look::acts(cx).start {
+        _ if stays.is_some() => stays.clone().unwrap_or(Place::NewChat),
+        Start::Last => {
+            let first = || sidebar::active_chats(cx).into_iter().next().map(Place::Chat);
+            shown.or_else(first).unwrap_or(Place::NewChat)
+        }
+        Start::New => Place::NewChat,
+        Start::Now => Place::Now,
+    };
+    let writes = stays.is_none() && matches!(to, Place::Chat(_) | Place::NewChat);
+    model.nav.update(cx, |nav, cx| nav.go(to, cx));
+    if writes {
+        composer::focus(cx);
+    }
+}
+
 /// Opens Customize, on the part of the window or the half of it that is named, or puts it away where
 /// neither is.
 pub fn customize(part: &str, cx: &mut App) {
     let frame = cx.model().frame.clone();
+    let open = frame.read(cx).edit.is_some();
+    match part {
+        "" if open => return crate::customize::close(cx),
+        "" | "do" => {}
+        part => return crate::customize::choose(part, cx),
+    }
     frame.update(cx, |frame, cx| {
-        if frame.edit.is_some() && part.is_empty() {
-            frame.edit = None;
-            frame.picking = false;
-            return cx.notify();
-        }
         let edit = frame.edit.get_or_insert(Edit {
             look: true,
             tab: "looks".into(),
             part: "sidebar".into(),
             beside: false,
         });
-        match part {
-            "" => {}
-            "do" => edit.look = false,
-            part => {
-                edit.look = true;
-                edit.tab = "parts".into();
-                edit.part = part.to_owned().into();
-            }
-        }
+        edit.look = part != "do";
         cx.notify();
     });
 }

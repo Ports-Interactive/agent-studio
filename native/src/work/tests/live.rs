@@ -240,3 +240,33 @@ fn summed_up_its_calls_are_lines_that_open_to_each(cx: &mut TestAppContext) {
     shown.click(&part("work:one"));
     assert!(shown.has(&part("tool:one")) && shown.has(&part("tool:git")));
 }
+
+#[gpui_kit::test]
+fn what_it_writes_to_another_chat_is_read_where_it_was_sent(cx: &mut TestAppContext) {
+    let mut shown = open(vec![asked("ask"), reply("running", vec![], json!({}))], cx);
+    let input = json!({ "chat": "Other", "message": "The computer is **free** now." });
+    let sent = json!({ "name": "mcp__agent_studio__chat_message", "input": input.to_string() });
+    shown.says(vec![
+        tool(command("first", "cargo build", done(2))),
+        tool(with(call("mail", sent), done(2))),
+        tool(command("second", "cargo test", json!({}))),
+    ]);
+    shown.is_read("The computer is free now.");
+    assert!(!shown.has(&part("call:mail")), "it is no line of its own");
+    let words = format!("{REPLY}/sent/mail/words");
+    let mut top = |name: &str| place(name, shown.cx).unwrap_or_else(|| panic!("no {name}")).top();
+    let (first, second) = (top(&part("call:first")), top(&part("call:second")));
+    let mail = top(&format!("{words}/open"));
+    assert!(first < mail && mail < second, "{first:?} {mail:?} {second:?}");
+    // It folds with the work it is a part of, and leads to the chat it went to.
+    shown.says(vec![tool(command("second", "cargo test", done(3)))]);
+    shown.says(vec![json!({ "kind": "text", "text": "All done." })]);
+    shown.ends("complete");
+    assert!(!shown.reads("The computer is free now."));
+    shown.click(&part("history"));
+    shown.is_read("The computer is free now.");
+    shown.click(&format!("{words}/open"));
+    shown.is_read("Do it");
+    let place = shown.cx.update(|_, cx| cx.model().nav.read(cx).place().clone());
+    assert_eq!(place, Place::Chat("other".into()));
+}

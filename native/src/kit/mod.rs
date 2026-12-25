@@ -18,6 +18,7 @@ mod pick;
 mod prints;
 mod rich;
 mod scroll;
+mod slider;
 #[cfg(test)]
 mod tests;
 mod words;
@@ -42,6 +43,7 @@ pub use over::{Over, Toast, copy, over, tell, tell_with};
 pub use pick::{Choice, Pick, pick};
 pub use rich::{marked, rich, rich_marked};
 pub use scroll::{ScrollsBy, scrolled, scrolled_by, scrolled_with, sideways};
+pub use slider::{follows, slider};
 pub use words::{dollars, many, minus, time, tokens};
 
 use crate::{

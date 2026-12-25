@@ -13,7 +13,7 @@ use super::{
 use crate::{
     comparisons,
     composer::{self, Composer},
-    frame,
+    customize, frame,
     kit::{El, el, icon, standing},
     model::{Chat, HasModel, Place, Start, Told, replies::Sends},
     ui::draws,
@@ -330,7 +330,7 @@ impl Render for ChatPage {
             Some(messages) => {
                 let filling = StyleRefinement::default().size_full();
                 let own = el("div.chat.pages").key("messages/box");
-                own.put(messages.clone().cached_while(filling, standing(cx)))
+                customize::part(own, "messages", 0, true).put(messages.clone().cached_while(filling, standing(cx)))
             }
             // It is being read.
             None => el("div.chat").key("messages/box"),

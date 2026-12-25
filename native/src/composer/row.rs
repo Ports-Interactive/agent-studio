@@ -3,6 +3,7 @@
 use super::view::Composer;
 use crate::{
     comparisons,
+    customize::{self, Bar},
     frame::keys::{self, Does},
     kit::{Child, El, Press, el, ib, icon},
     look::{self, HasLook, arranged::Working},
@@ -37,8 +38,8 @@ impl Composer {
 
     pub(super) fn row(&self, window: &mut Window, cx: &mut Context<Self>) -> El {
         let pieces = cx.own().tools.clone();
-        let tools: Vec<El> = pieces.iter().filter_map(|piece| self.piece(piece, cx)).collect();
-        let bar = el("div.bar").attr("data-bar", "tools").children(tools);
+        let tools = pieces.iter().map(|piece| (piece.clone(), self.piece(piece, cx))).collect();
+        let bar = customize::bar(Bar::Tools, tools, cx);
         let begins = self.standing.as_ref().is_some_and(|standing| standing.begins_flow());
         let driver = begins.then(|| workflows::driver(window, cx)).flatten();
         el("div.tools")

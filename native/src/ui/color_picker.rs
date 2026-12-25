@@ -157,70 +157,9 @@ impl RenderOnce for ColorPicker {
         let value = self.value;
         let hex: SharedString = value.hex().into();
         let first = hex.clone();
-        let picking = window.use_keyed_state((held.id.clone(), "picking"), cx, |window, cx| {
-            let text = cx.new(|cx| InputState::new(window, cx).default_value(first.clone()));
-            let typed = cx.subscribe_in(
-                &text,
-                window,
-                |this: &mut Picking, text, event, window, cx| {
-                    let whole = matches!(event, InputEvent::Blur);
-                    if !whole && !matches!(event, InputEvent::Change) {
-                        return;
-                    }
-                    let typed = text.read(cx).value();
-                    let typed = typed.trim();
-                    // Three digits may be the start of six, so those wait until the field is left.
-                    let digits = typed.trim_start_matches('#').len();
-                    if (whole || digits == 6)
-                        && let Some(color) = Rgb::parse(typed)
-                        && let Some(apply) = this.apply.clone()
-                        && color.hex() != *this.written
-                    {
-                        apply(&color.hex(), window, cx);
-                    }
-                    if whole {
-                        this.written = SharedString::default();
-                        cx.notify();
-                    }
-                },
-            );
-            Picking {
-                open: false,
-                picked: Hsv {
-                    h: 0.,
-                    s: 0.,
-                    v: 0.,
-                },
-                area: cx.focus_handle(),
-                dragging: false,
-                text,
-                written: first,
-                apply: None,
-                _typed: typed,
-            }
-        });
-        let change: OnChange = {
-            let on_change = self.on_change;
-            let now = value.hex();
-            Rc::new(move |color, window, cx| {
-                if color != now
-                    && let Some(on_change) = &on_change
-                {
-                    on_change(color, window, cx);
-                }
-            })
-        };
-        let (area_focus, text) = {
-            let picking = picking.read(cx);
-            (picking.area.clone(), picking.text.clone())
-        };
-        picking.update(cx, |picking, _| picking.apply = Some(change.clone()));
-        let typing = text.focus_handle(cx).is_focused(window);
-        if !typing && picking.read(cx).written != hex {
-            picking.update(cx, |picking, _| picking.written = hex.clone());
-            let next = hex.clone();
-            text.update(cx, |text, cx| text.set_value(next, window, cx));
-        }
+        let picking = kept(&held.id, first, window, cx);
+        let change = changing(value, self.on_change);
+        let (area_focus, text) = follow(&picking, &hex, change.clone(), window, cx);
         let open = picking.read(cx).open;
         let at = standing(picking.read(cx).picked, value);
 
@@ -299,16 +238,7 @@ impl RenderOnce for ColorPicker {
             let id = held.id.clone();
             let (label, suggestions) = (self.label, self.suggestions);
             let (on_reset, shown) = (self.on_reset, self.shown);
-            let pick: Pick = {
-                let (picking, change) = (picking.clone(), change.clone());
-                Rc::new(move |to, window, cx| {
-                    picking.update(cx, |picking, cx| {
-                        picking.picked = to;
-                        cx.notify();
-                    });
-                    change(&Rgb::from(to).hex(), window, cx);
-                })
-            };
+            let pick = picks(&picking, change.clone());
             let set = set.clone();
             let least = look.control_px(244.);
             popover(part(&held.id, "popover"), least, move |room, window, cx| {
@@ -323,18 +253,7 @@ impl RenderOnce for ColorPicker {
                     window,
                     cx,
                 );
-                let hue = {
-                    let pick = pick.clone();
-                    value_slider(
-                        part(&id, "hue"),
-                        "Hue",
-                        at.h.round() % 360.,
-                        [0., 359., 1.],
-                        format!("{}°", at.h.round() % 360.),
-                    )
-                    .hue(hsla(at.h as f32 / 360., 1., 0.5, 1.))
-                    .on_change(move |h, window, cx| pick(Hsv { h, ..at }, window, cx))
-                };
+                let hue = hues(&id, at, pick.clone());
                 let entry = {
                     let done = set.clone();
                     div()
@@ -446,6 +365,159 @@ impl RenderOnce for ColorPicker {
         });
         div().relative().min_w(px(0.)).child(well).children(panel)
     }
+}
+
+/// What a color is picked with, without the button that opens it: saturation across and brightness up, the
+/// hue below, and the color as text.
+#[derive(IntoElement)]
+pub struct ColorBody {
+    id: ElementId,
+    label: SharedString,
+    value: Rgb,
+    change: OnChange,
+}
+
+pub fn color_body(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    value: Rgb,
+    change: impl Fn(&str, &mut Window, &mut App) + 'static,
+) -> ColorBody {
+    ColorBody {
+        id: id.into(),
+        label: label.into(),
+        value,
+        change: Rc::new(change),
+    }
+}
+
+impl RenderOnce for ColorBody {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let look = cx.look();
+        let Self {
+            id,
+            label,
+            value,
+            change,
+        } = self;
+        let hex: SharedString = value.hex().into();
+        let picking = kept(&id, hex.clone(), window, cx);
+        let change = changing(value, Some(change));
+        let (focus, text) = follow(&picking, &hex, change.clone(), window, cx);
+        let at = standing(picking.read(cx).picked, value);
+        let pick = picks(&picking, change);
+        let area = area(&id, &picking, at, value, &focus, pick.clone(), window, cx);
+        let hue = hues(&id, at, pick);
+        let entry = div()
+            .font(look.code.font(gpui_kit::FontWeight(400.)))
+            .child(field(part(&id, "text"), format!("{label} as text"), &text).slim(look.text_sm));
+        div()
+            .flex()
+            .flex_col()
+            .p(px(6.))
+            .gap(px(10.))
+            .child(area)
+            .child(div().flex().flex_none().child(hue))
+            .child(entry)
+    }
+}
+
+/// What a picker keeps from one frame to the next.
+fn kept(id: &ElementId, first: SharedString, window: &mut Window, cx: &mut App) -> Entity<Picking> {
+    window.use_keyed_state((id.clone(), "picking"), cx, |window, cx| {
+        let text = cx.new(|cx| InputState::new(window, cx).default_value(first.clone()));
+        let typed = cx.subscribe_in(
+            &text,
+            window,
+            |this: &mut Picking, text, event, window, cx| {
+                let whole = matches!(event, InputEvent::Blur);
+                if !whole && !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let typed = text.read(cx).value();
+                let typed = typed.trim();
+                // Three digits may be the start of six, so those wait until the field is left.
+                let digits = typed.trim_start_matches('#').len();
+                if (whole || digits == 6)
+                    && let Some(color) = Rgb::parse(typed)
+                    && let Some(apply) = this.apply.clone()
+                    && color.hex() != *this.written
+                {
+                    apply(&color.hex(), window, cx);
+                }
+                if whole {
+                    this.written = SharedString::default();
+                    cx.notify();
+                }
+            },
+        );
+        Picking {
+            open: false,
+            picked: Hsv {
+                h: 0.,
+                s: 0.,
+                v: 0.,
+            },
+            area: cx.focus_handle(),
+            dragging: false,
+            text,
+            written: first,
+            apply: None,
+            _typed: typed,
+        }
+    })
+}
+
+/// Tells `on_change` of a color that is another than `value`.
+fn changing(value: Rgb, on_change: Option<OnChange>) -> OnChange {
+    let now = value.hex();
+    Rc::new(move |color, window, cx| {
+        if color != now
+            && let Some(on_change) = &on_change
+        {
+            on_change(color, window, cx);
+        }
+    })
+}
+
+/// Has the picker go by the color that shows: answers where the keyboard is in its square, and its text.
+fn follow(
+    picking: &Entity<Picking>,
+    hex: &SharedString,
+    change: OnChange,
+    window: &mut Window,
+    cx: &mut App,
+) -> (FocusHandle, Entity<InputState>) {
+    let (area, text) = {
+        let picking = picking.read(cx);
+        (picking.area.clone(), picking.text.clone())
+    };
+    picking.update(cx, |picking, _| picking.apply = Some(change));
+    let typing = text.focus_handle(cx).is_focused(window);
+    if !typing && picking.read(cx).written != *hex {
+        picking.update(cx, |picking, _| picking.written = hex.clone());
+        let next = hex.clone();
+        text.update(cx, |text, cx| text.set_value(next, window, cx));
+    }
+    (area, text)
+}
+
+fn picks(picking: &Entity<Picking>, change: OnChange) -> Pick {
+    let picking = picking.clone();
+    Rc::new(move |to, window, cx| {
+        picking.update(cx, |picking, cx| {
+            picking.picked = to;
+            cx.notify();
+        });
+        change(&Rgb::from(to).hex(), window, cx);
+    })
+}
+
+fn hues(id: &ElementId, at: Hsv, pick: Pick) -> impl IntoElement + use<> {
+    let hue = at.h.round() % 360.;
+    value_slider(part(id, "hue"), "Hue", hue, [0., 359., 1.], format!("{hue}°"))
+        .hue(hsla(at.h as f32 / 360., 1., 0.5, 1.))
+        .on_change(move |h, window, cx| pick(Hsv { h, ..at }, window, cx))
 }
 
 /// Told of each color picked in the panel.

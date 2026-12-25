@@ -46,6 +46,8 @@ pub struct Mine {
 /// The look now, and what it follows from.
 struct Shown {
     own: Rc<Arranged>,
+    /// What shows in its place while the reader looks at the design's own.
+    first: Option<Rc<Arranged>>,
     /// The reader's own themes and looks, the newest last.
     themes: Rc<Vec<Theme>>,
     mine: Rc<Vec<Mine>>,
@@ -84,7 +86,8 @@ impl HasLook for App {
     }
 
     fn own(&self) -> Rc<Arranged> {
-        self.global::<Shown>().own.clone()
+        let shown = self.global::<Shown>();
+        shown.first.as_ref().unwrap_or(&shown.own).clone()
     }
 }
 
@@ -137,6 +140,7 @@ pub fn init(kept: &BTreeMap<String, String>, keep: Option<Keep>, cx: &mut App) {
     vars::show(&own, mode, &themes, cx);
     cx.set_global(Shown {
         own: Rc::new(own),
+        first: None,
         themes: Rc::new(themes),
         mine: Rc::new(mine),
         past: Vec::new(),
@@ -166,6 +170,27 @@ pub fn keep_waiting(cx: &mut App) {
 pub fn acts(cx: &App) -> arranged::Acts {
     let shown = cx.try_global::<Shown>();
     shown.map_or_else(|| Arranged::default().acts, |shown| shown.own.acts.clone())
+}
+
+/// The reader's own arrangement, whatever shows in its place for a moment.
+pub fn chosen(cx: &App) -> Rc<Arranged> {
+    cx.global::<Shown>().own.clone()
+}
+
+/// Shows the design's own look for as long as it is `on`. What the window does stays the reader's.
+pub fn show_first(on: bool, cx: &mut App) {
+    let shown = cx.global_mut::<Shown>();
+    if shown.first.is_some() == on {
+        return;
+    }
+    shown.first = on.then(|| {
+        Rc::new(Arranged {
+            acts: shown.own.acts.clone(),
+            keys: shown.own.keys.clone(),
+            ..Arranged::default()
+        })
+    });
+    show(cx);
 }
 
 /// The look as 1.x's settings say it, for what goes by those.
@@ -244,6 +269,20 @@ pub fn drift(cx: &mut App, change: impl FnOnce(&mut Arranged)) {
         show(cx);
         keep_soon(cx);
     }
+}
+
+/// Has it be as something else keeps it, which is no choice of the reader's to take back.
+pub fn learn(cx: &mut App, change: impl Fn(&mut Arranged)) {
+    let shown = cx.global_mut::<Shown>();
+    for own in shown.past.iter_mut().chain(&mut shown.ahead) {
+        change(Rc::make_mut(own));
+    }
+    drift(cx, change);
+}
+
+/// Calls `does` whenever the reader's own arrangement may be another.
+pub fn on_change(cx: &mut App, does: impl FnMut(&mut App) + 'static) {
+    cx.observe_global::<Shown>(does).detach();
 }
 
 /// Whether there is something to take back, and to do again.
@@ -330,8 +369,8 @@ pub fn step_zoom(up: Option<bool>, cx: &mut App) {
 }
 
 fn show(cx: &mut App) {
-    let shown = cx.global::<Shown>();
-    let (own, themes, scale) = (shown.own.clone(), shown.themes.clone(), shown.scale);
+    let (own, shown) = (cx.own(), cx.global::<Shown>());
+    let (themes, scale) = (shown.themes.clone(), shown.scale);
     if own.preference() == Preference::System {
         // Windows with an appearance of their own hear nothing of the system's.
         cx.set_window_appearance(None);
@@ -481,6 +520,11 @@ mod tests {
             assert_eq!(width(cx), 400.);
             assert_eq!(steps(cx), (false, true));
             redo(cx);
+            assert_eq!(width(cx), 430.);
+            // The design's own shows for a moment, and nothing of the reader's is lost.
+            show_first(true, cx);
+            assert_eq!((width(cx), chosen(cx).panel.width), (400., 430.));
+            show_first(false, cx);
             assert_eq!(width(cx), 430.);
             // A look is taken on whole, and what the window does stays.
             set("do.enter", "line", cx);

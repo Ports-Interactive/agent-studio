@@ -125,7 +125,7 @@ pub struct El {
     goes_on: [bool; 2],
     /// What GPUI knows it by, the same from the first time that is asked: before it is placed for one no
     /// other lays out.
-    known: std::cell::OnceCell<ElementId>,
+    known: std::cell::OnceCell<Option<ElementId>>,
 }
 
 /// The sign `tag.class.class` writes.
@@ -1123,17 +1123,18 @@ impl Element for El {
     type PrepaintState = Spot;
 
     fn id(&self) -> Option<ElementId> {
-        // One with a key has those in it known by that too: they may be called as others elsewhere are.
-        if self.interactivity.is_none() && self.key.is_none() {
-            return None;
-        }
         let known = self.known.get_or_init(|| {
-            // One that no other lays out, as the outermost of a view, is the only one of that.
             let path = self.placed.as_ref().map(|placed| placed.path);
+            // One that no other lays out, as the outermost of a view, is the only one of that. Whether
+            // it answers or tells something is known only as it is placed. One with a key has those in
+            // it known by that too: they may be called as others elsewhere are.
+            if path.is_some() && self.key.is_none() {
+                self.interactivity.as_ref()?;
+            }
             let own = self.key.clone().or(path.map(ElementId::Integer));
-            own.unwrap_or(ElementId::Name("root".into()))
+            Some(own.unwrap_or(ElementId::Name("root".into())))
         });
-        Some(known.clone())
+        known.clone()
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {

@@ -42,7 +42,7 @@ fn workspace(name: &str) -> Value {
 
 /// A chat of the folder atlas called after its id, whose last reply ended at `used` on the day the
 /// tests take place, with `more` in place of what it has.
-fn chat(id: &str, used: &str, more: Value) -> Value {
+pub fn chat(id: &str, used: &str, more: Value) -> Value {
     let at = format!("2026-12-22T{used}:00.000Z");
     let title = format!("{}{}", id[..1].to_uppercase(), &id[1..]);
     let mut chat = json!({
@@ -64,7 +64,7 @@ fn chat(id: &str, used: &str, more: Value) -> Value {
 }
 
 /// A workspace of these chats on one computer, with `more` beside them.
-fn chats_of(chats: Vec<Value>, more: Value) -> Value {
+pub fn chats_of(chats: Vec<Value>, more: Value) -> Value {
     let mut workspace = json!({
         "installation": { "id": "win", "computerId": "pc", "name": "Desktop",
             "platform": "windows" },
@@ -112,7 +112,7 @@ fn scene<'a>(
 }
 
 /// The window over `workspace`, showing `place`, while assistive technology reads it.
-fn open(
+pub fn open(
     workspace: Value,
     place: Place,
     cx: &mut TestAppContext,

@@ -76,7 +76,8 @@ impl Shown<'_> {
     fn expands(&mut self, id: &str) {
         let places = testing::places("compare-bar", self.cx);
         let mut names = places.into_iter().map(|(name, _)| name);
-        let own = |name: &String| name.contains(&card(id)) && name.ends_with("As large as the window");
+        let own =
+            |name: &String| name.contains(&card(id)) && name.ends_with("As large as the window");
         let name = names.find(own).expect("a comparison can be opened");
         self.click(&name);
     }

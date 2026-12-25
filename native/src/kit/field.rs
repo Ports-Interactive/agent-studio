@@ -10,10 +10,12 @@ use gpui_kit::{
     ParentElement as _,
     Pixels, RenderOnce, Role, SharedString, Styled as _, Window,
     base::input::{Input, InputAccessibility, InputState, Textarea, TextareaState},
-    div,
+    canvas, div,
     prelude::FluentBuilder as _,
     px,
 };
+
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// One line to type in, called `label`.
 pub fn field(state: &Entity<InputState>, label: impl Into<SharedString>) -> El {
@@ -222,8 +224,8 @@ impl RenderOnce for TypedArea {
             state.set_editor_paddings(Edges::default());
             state.set_scrollbar_renderer(Some(bars));
         });
-        let lines = self.state.read(cx).display_map().wrap_row_count();
-        let lines = lines.clamp(own.0, own.1);
+        let rows = self.state.read(cx).display_map().wrap_row_count();
+        let lines = rows.clamp(own.0, own.1);
         let empty = self.state.read(cx).value().is_empty();
         let hint = self.hint.filter(|_| empty).map(|hint| {
             let hint = div().absolute().inset_0().overflow_hidden().child(hint);
@@ -263,5 +265,45 @@ impl RenderOnce for TypedArea {
                     .right(px(-KEPT) - hangs)
                     .child(ui::told_disabled(disabled, Textarea::new(&self.state))),
             )
+            .child(as_high(&self.state, rows, window, cx))
     }
+}
+
+/// How long a text was, and how often it was drawn again for each width of its field.
+type Drawn = Rc<RefCell<(usize, HashMap<u32, u8>)>>;
+
+/// Has a text whose field was drawn for `rows` lines drawn again where it takes others, which only shows
+/// once it is laid out as wide as it is. It stands after the text.
+pub(crate) fn as_high(
+    state: &Entity<TextareaState>,
+    rows: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    // How long the text was, and how often it was drawn again for each width: one that is laid out in two
+    // places at once would never come to an end.
+    let known = ("as-high", state.entity_id());
+    let known = window.use_keyed_state(known, cx, |_, _| Drawn::default());
+    let (known, state) = (known.read(cx).clone(), state.clone());
+    canvas(
+        move |bounds, _, cx| {
+            let own = state.read(cx);
+            if own.display_map().wrap_row_count() == rows {
+                return;
+            }
+            let (long, wide) = (own.value().len(), bounds.size.width.as_f32().to_bits());
+            let mut known = known.borrow_mut();
+            if known.0 != long {
+                *known = (long, HashMap::new());
+            }
+            let times = known.1.entry(wide).or_default();
+            if *times < 2 {
+                *times += 1;
+                cx.defer(move |cx| state.update(cx, |_, cx| cx.notify()));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }

@@ -837,6 +837,9 @@ impl Kid {
 }
 
 pub struct Laid {
+    /// It stands in something the window draws by itself, which may have set text otherwise than the
+    /// element around that.
+    alone: bool,
     placed: Rc<Placed>,
     computed: Rc<Computed>,
     kids: Vec<Kid>,
@@ -1161,6 +1164,7 @@ impl Element for El {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Laid) {
+        let alone = self.placed.is_none();
         let placed = self.place(window, cx);
         let computed = placed.computed().clone();
         let kinds = self.kinds();
@@ -1228,6 +1232,7 @@ impl Element for El {
         let (to, own) = (target.letters.color, computed.letters.color);
         let tint = (to != own).then_some((to, own));
         let mut laid = Laid {
+            alone,
             tint,
             pulse: now.pulse,
             ids: SmallVec::new(),
@@ -1276,7 +1281,7 @@ impl Element for El {
         if let Some(adjust) = self.adjust.take() {
             adjust(&mut refinement);
         }
-        if sets_nothing(&computed) {
+        if !alone && sets_nothing(&computed) {
             refinement.text = Default::default();
         } else if tint.is_none() {
             refinement.text.color = Some(tinted(computed.letters.color));
@@ -1376,6 +1381,7 @@ impl Element for El {
             false => bounds.size,
         };
         let (tint, scrolled) = (laid.tint, self.scrolled);
+        let laid_as = (laid.alone, laid.tint);
         let mut draw = |offset: Point<Pixels>, window: &mut Window, cx: &mut App| {
             window.with_content_mask(mask, |window| {
                 in_tint(tint, || {
@@ -1397,7 +1403,7 @@ impl Element for El {
             })
         };
         // As it was laid out with, for what the window draws in it by itself.
-        let text = written(&computed, laid.tint);
+        let text = written(&computed, laid_as);
         let hitbox = match &mut self.interactivity {
             Some(own) => own.prepaint(
                 id,
@@ -1448,6 +1454,7 @@ impl Element for El {
         let mask = clip(&computed, bounds, window.scale_factor());
         let round = mask.is_some().then(|| paint::radii(&computed, bounds));
         let (tint, pulse) = (laid.tint, laid.pulse);
+        let laid_as = (laid.alone, laid.tint);
         let seen = cut(&computed, bounds);
         let mut draw = |window: &mut Window, cx: &mut App| {
             window.with_content_mask(mask, |window| {
@@ -1462,7 +1469,7 @@ impl Element for El {
                 })
             })
         };
-        let text = written(&computed, laid.tint);
+        let text = written(&computed, laid_as);
         let interactivity = &mut self.interactivity;
         let shown = self.drawing.as_ref().zip(laid.shown.as_ref());
         let whole = |window: &mut Window| {
@@ -1521,9 +1528,9 @@ fn sets_nothing(computed: &Computed) -> bool {
 /// How text in an element is set, for whatever draws some of its own in it.
 fn written(
     computed: &Computed,
-    tint: Option<(gpui_kit::Hsla, gpui_kit::Hsla)>,
+    (alone, tint): (bool, Option<(gpui_kit::Hsla, gpui_kit::Hsla)>),
 ) -> Option<gpui_kit::TextStyleRefinement> {
-    (!sets_nothing(computed)).then(|| {
+    (alone || !sets_nothing(computed)).then(|| {
         let mut text = computed.style.text.clone();
         if tint.is_none() {
             text.color = Some(tinted(computed.letters.color));

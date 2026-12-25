@@ -382,27 +382,20 @@ pub fn go_setting(page: impl Into<SharedString>, cx: &mut App) {
 /// neither is.
 pub fn customize(part: &str, cx: &mut App) {
     let frame = cx.model().frame.clone();
+    let open = frame.read(cx).edit.is_some();
+    match part {
+        "" if open => return crate::customize::close(cx),
+        "" | "do" => {}
+        part => return crate::customize::choose(part, cx),
+    }
     frame.update(cx, |frame, cx| {
-        if frame.edit.is_some() && part.is_empty() {
-            frame.edit = None;
-            frame.picking = false;
-            return cx.notify();
-        }
         let edit = frame.edit.get_or_insert(Edit {
             look: true,
             tab: "looks".into(),
             part: "sidebar".into(),
             beside: false,
         });
-        match part {
-            "" => {}
-            "do" => edit.look = false,
-            part => {
-                edit.look = true;
-                edit.tab = "parts".into();
-                edit.part = part.to_owned().into();
-            }
-        }
+        edit.look = part != "do";
         cx.notify();
     });
 }

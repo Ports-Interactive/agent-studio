@@ -2,7 +2,7 @@
 //! it has been at it. And the chats that are back, atop the list.
 use super::{Drawing, act, answers, began, button, named, peeked, print_of, runs, used};
 use crate::{
-    composer, frame,
+    composer, customize, frame,
     kit::{El, el, ib, icon},
     look::{self, HasLook},
     model::{HasModel, Place},
@@ -118,8 +118,7 @@ pub(in crate::sidebar) fn chat(
         });
     let middle = id.clone();
     let archivable = !row.archived && actions::can_archive(id, cx);
-    let whole = el("div.row")
-        .attr("data-part", "row")
+    let whole = customize::part(el("div.row"), "row", customize::of(id), current)
         .class_if(current, "on")
         .class_if(two, "two")
         .on_mouse_down(MouseButton::Middle, |_, window, _| window.prevent_default())

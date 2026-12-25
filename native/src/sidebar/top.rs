@@ -6,7 +6,7 @@ use super::{
     state::lists,
 };
 use crate::{
-    composer,
+    composer, customize,
     frame::keys::{self, Does},
     kit::{El, el, ib, icon, svg},
     look::{HasLook, arranged::{Find, List}},
@@ -122,8 +122,7 @@ pub(super) fn fleet(cx: &mut App) -> El {
             .class_if(light.state == Some(lights::State::Failed), "bad")
     });
     let on = *cx.model().nav.read(cx).place() == Place::Now;
-    el("button.fleet")
-        .key("now")
+    customize::part(el("button.fleet").key("now"), "now", 0, true)
         .class_if(on, "on")
         .title(says.join(", "))
         .says(format!("Now, {}", says.join(", ")))
@@ -166,9 +165,8 @@ pub(super) fn row_of_lists(cx: &mut App) -> El {
                 lists(cx).update(cx, |lists, cx| lists.show_list(list, cx));
             })
     });
-    el("div.lists")
+    customize::part(el("div.lists"), "lists", 0, true)
         .role("tablist")
         .says("Lists")
-        .attr("data-part", "lists")
         .children(tabs)
 }

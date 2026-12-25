@@ -11,6 +11,7 @@ pub mod comparisons;
 pub mod composer;
 pub mod connections;
 pub mod context;
+pub mod customize;
 pub mod desktop;
 #[cfg(test)]
 mod drawn_tests;

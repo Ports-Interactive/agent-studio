@@ -42,7 +42,7 @@ mod wire;
 pub use actions::{bring_back, can_archive, dismiss, end_snooze, go_on, pin, pinned, snoozed, stay};
 pub use deletion::{ask_to_delete, delete_chats};
 pub use lights::{
-    Light, State as LightState, next_that_needs, of as light_of, of_flow as flow_light_of, step,
+    Light, active_chats, State as LightState, next_that_needs, of as light_of, of_flow as flow_light_of, step,
 };
 pub use lines::Standing;
 pub use menus::of_chat as chat_menu;
@@ -52,7 +52,7 @@ pub use snoozes::Standing as Snoozed;
 pub use watch::look_again;
 
 use crate::{
-    composer,
+    composer, customize,
     frame::{self, Fit, RAIL},
     kit::{El, el, ib, kept, scrolled},
     look::{HasLook, arranged::SideKind},
@@ -68,6 +68,11 @@ use list::List;
 use state::{Scope, lists};
 use std::{cell::RefCell, rc::Rc};
 pub use top::{brand, list_of, lit};
+
+/// Has the list `list` stand in the sidebar.
+pub fn show_list(list: crate::look::arranged::List, cx: &mut App) {
+    lists(cx).update(cx, |lists, cx| lists.show_list(list, cx));
+}
 
 actions!(sidebar, [NewConversation]);
 
@@ -219,9 +224,7 @@ impl Sidebar {
             .collect();
         let on = *cx.model().nav.read(cx).place() == crate::model::Place::Settings;
         let list = el("div.scroll").child(el("div.rows").children(pegs));
-        el("aside.side.rail")
-            .key("sidebar")
-            .attr("data-part", "sidebar")
+        customize::part(el("aside.side.rail").key("sidebar"), "sidebar", 0, true)
             .drags_window()
             .child(top::logo())
             .child(top::find_button(cx))
@@ -265,9 +268,7 @@ impl Render for Sidebar {
             cx,
         );
         let list = self.list.clone();
-        el("aside.side")
-            .key("sidebar")
-            .attr("data-part", "sidebar")
+        customize::part(el("aside.side").key("sidebar"), "sidebar", 0, true)
             .class_if(own.side.kind == SideKind::Hidden && !phone, "drawer")
             .child(top::top(cx))
             .children(own.side.lights.then(|| top::fleet(cx)))

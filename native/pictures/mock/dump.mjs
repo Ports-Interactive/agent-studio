@@ -29,6 +29,8 @@ export const PLACES = {
   looks: 'customize()',
   colors: 'customize();S.edit.tab="colors";draw()',
   letters: 'customize();S.edit.tab="letters";draw()',
+  shape: 'customize();S.edit.tab="shape";draw()',
+  box: 'customize("composer")',
   start: 'newStart()',
   folder: 'dialog("folder",{run(){}})',
   templates: 'dialog("templates")',

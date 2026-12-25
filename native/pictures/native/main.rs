@@ -89,6 +89,11 @@ fn picture(
                 }
             }
             "type" => stage.write(on)?,
+            // Customize, on a part of the window or on what that does.
+            "customize" => {
+                stage.update(|_, cx| agent_studio_native::frame::customize(on, cx))?;
+                stage.frame()?;
+            }
             // What a running reply reports, by its run.
             "says" => {
                 let news = step.get(2).and_then(|news| news.as_array());

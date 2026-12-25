@@ -1,0 +1,311 @@
+//! Customize as its reader uses it, over the whole window.
+use super::*;
+use crate::{
+    look::{self, arranged::Limits},
+    model::Place,
+    shell_tests::{chat, chats_of, open},
+    testing::{click, focused, keys, place, reads, settle},
+};
+use gpui_kit::{Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px, size};
+use serde_json::{Value, json};
+use std::rc::Rc;
+
+fn window(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    let chats = vec![chat("first", "10:00", json!({})), chat("second", "14:00", json!({}))];
+    let (_, cx) = open(chats_of(chats, json!({})), Place::Chat("second".into()), cx);
+    cx.simulate_resize(size(px(1500.), px(1000.)));
+    settle(cx);
+    cx
+}
+
+fn customize(part: &'static str, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| crate::frame::customize(part, cx));
+    settle(cx);
+}
+
+fn own(cx: &mut VisualTestContext) -> Rc<look::Arranged> {
+    cx.update(|_, cx| look::chosen(cx))
+}
+
+fn shows(name: &str, cx: &mut VisualTestContext) -> bool {
+    place(name, cx).is_some()
+}
+
+/// Holds the button at `from`, goes to `to` in some steps and lets go there.
+fn drag(from: Point<gpui_kit::Pixels>, to: Point<gpui_kit::Pixels>, cx: &mut VisualTestContext) {
+    let none = Modifiers::default();
+    cx.simulate_mouse_move(from, None, none);
+    cx.simulate_mouse_down(from, MouseButton::Left, none);
+    settle(cx);
+    for step in 1..=4 {
+        let share = step as f32 / 4.;
+        let at = from + point((to.x - from.x) * share, (to.y - from.y) * share);
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), none);
+        settle(cx);
+    }
+    cx.simulate_mouse_up(to, MouseButton::Left, none);
+    settle(cx);
+}
+
+#[gpui_kit::test]
+fn a_part_is_chosen_on_the_drawing_and_framed_in_the_window(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("", cx);
+    assert!(shows("studio", cx) && shows("look/studio", cx));
+    click("tab/Parts", cx);
+    // The arrows go along the parts as the drawing has them.
+    click("map/sidebar", cx);
+    keys("right", cx);
+    assert_eq!(focused(cx).as_deref(), Some("map/now"));
+    assert_eq!(cx.update(|_, cx| cx.model().nav.read(cx).place().clone()), Place::Now);
+    // One of a chat leads back to it.
+    click("map/composer", cx);
+    assert_eq!(cx.update(|_, cx| cx.model().nav.read(cx).chat().cloned()), Some("second".into()));
+    // The pointer on the drawing frames the part in the window, and what is there goes on working.
+    let map = place("map/composer", cx).unwrap().center();
+    cx.simulate_mouse_move(map, None, Modifiers::default());
+    settle(cx);
+    assert_eq!(cx.update(|_, cx| over::framed(cx)), Some("composer"));
+    let (framed, composer) = (place("framed", cx).unwrap(), place("composer", cx).unwrap());
+    assert_eq!(framed, composer);
+    click("message", cx);
+    assert_eq!(cx.update(|_, cx| over::framed(cx)), None);
+    cx.simulate_input("Still here");
+    settle(cx);
+    assert!(reads(cx).iter().any(|line| line.contains("Still here")));
+}
+
+#[gpui_kit::test]
+fn a_press_picks_a_part_of_the_window_and_does_nothing_else(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("", cx);
+    click("customize/pick", cx);
+    // The row of another chat: it is the row that is chosen, and its chat does not open.
+    let row = place("chat:first", cx).unwrap().center();
+    cx.simulate_mouse_move(row, None, Modifiers::default());
+    settle(cx);
+    assert_eq!(cx.update(|_, cx| over::framed(cx)), Some("row"));
+    cx.simulate_click(row, Modifiers::default());
+    settle(cx);
+    assert_eq!(cx.update(|_, cx| cx.model().nav.read(cx).chat().cloned()), Some("second".into()));
+    let edit = cx.update(|_, cx| cx.model().frame.read(cx).edit.clone()).unwrap();
+    assert_eq!((&*edit.tab, &*edit.part), ("parts", "row"));
+    // It is done with: a press does what it does again.
+    cx.simulate_click(row, Modifiers::default());
+    settle(cx);
+    assert_eq!(cx.update(|_, cx| cx.model().nav.read(cx).chat().cloned()), Some("first".into()));
+    // Escape ends it without a choice, and then Customize where the keyboard is in it.
+    click("customize/pick", cx);
+    keys("escape", cx);
+    assert!(!cx.update(|_, cx| cx.model().frame.read(cx).picking));
+    assert!(shows("studio", cx));
+    click("customize/pick", cx);
+    click("customize/pick", cx);
+    keys("escape", cx);
+    assert!(!shows("studio", cx));
+}
+
+#[gpui_kit::test]
+fn what_is_chosen_shows_at_once_and_can_be_taken_back(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("composer", cx);
+    click("choice/limits/bars", cx);
+    assert_eq!(own(cx).limits, Limits::Bars);
+    click("choice/limits/ring", cx);
+    click("customize/undo", cx);
+    assert_eq!(own(cx).limits, Limits::Bars);
+    // The part as it was, in one step.
+    click("choice/composer/tall", cx);
+    click("customize/restore", cx);
+    assert_eq!((own(cx).limits, own(cx).composer.word()), (Limits::Line, "card"));
+    click("customize/undo", cx);
+    assert_eq!((own(cx).limits, own(cx).composer.word()), (Limits::Bars, "tall"));
+    // The design's own shows for as long as the button is held.
+    let holds = place("customize/first", cx).unwrap().center();
+    cx.simulate_mouse_move(holds, None, Modifiers::default());
+    cx.simulate_mouse_down(holds, MouseButton::Left, Modifiers::default());
+    settle(cx);
+    assert_eq!(cx.update(|_, cx| cx.own().limits), Limits::Line);
+    assert_eq!(own(cx).limits, Limits::Bars);
+    cx.simulate_mouse_up(holds, MouseButton::Left, Modifiers::default());
+    settle(cx);
+    assert_eq!(cx.update(|_, cx| cx.own().limits), Limits::Bars);
+    click("customize/reset", cx);
+    assert_eq!(*own(cx), look::Arranged::default());
+}
+
+#[gpui_kit::test]
+fn the_buttons_of_a_bar_are_dragged_in_the_window(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("composer", cx);
+    // One that shows nowhere is pressed into its bar.
+    click("tray/templates", cx);
+    assert_eq!(own(cx).tools, ["plus", "templates"]);
+    // Another is dragged between them.
+    let from = place("tray/attach", cx).unwrap().center();
+    let to = place("piece/templates", cx).unwrap();
+    drag(from, point(to.left() + px(2.), to.center().y), cx);
+    assert_eq!(own(cx).tools, ["plus", "attach", "templates"]);
+    // One goes behind the others, out of its bar where it is let go of elsewhere, and by its cross.
+    let from = place("piece/plus", cx).unwrap().center();
+    let last = place("piece/templates", cx).unwrap();
+    drag(from, point(last.right(), last.center().y), cx);
+    assert_eq!(own(cx).tools, ["attach", "templates", "plus"]);
+    let from = place("piece/templates", cx).unwrap().center();
+    drag(from, from - point(px(0.), px(300.)), cx);
+    assert_eq!(own(cx).tools, ["attach", "plus"]);
+    let piece = place("piece/attach", cx).unwrap().center();
+    cx.simulate_mouse_move(piece, None, Modifiers::default());
+    settle(cx);
+    click("piece/attach/away", cx);
+    assert_eq!(own(cx).tools, ["plus"]);
+    // What is only pressed does what it does.
+    let plus = place("piece/plus", cx).unwrap().center();
+    cx.simulate_click(plus, Modifiers::default());
+    settle(cx);
+    assert!(shows("menu/Templates", cx));
+}
+
+#[gpui_kit::test]
+fn lists_are_put_in_order_and_taken_away(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("sidebar", cx);
+    let word = |cx: &mut VisualTestContext| -> Vec<&'static str> {
+        own(cx).lists.iter().map(|list| list.word()).collect()
+    };
+    let from = place("order/lists/chats/move", cx).unwrap().center();
+    let to = place("order/lists/screens", cx).unwrap().center();
+    drag(from, point(from.x, to.y), cx);
+    assert_eq!(word(cx), ["history", "screens", "chats", "flows"]);
+    // With the arrows as well.
+    click("order/lists/chats/move", cx);
+    keys("up", cx);
+    assert_eq!(word(cx)[..2], ["history", "chats"]);
+    keys("up", cx);
+    assert_eq!(word(cx)[..2], ["chats", "history"], "the keyboard goes with it");
+    click("order/lists/flows/shows", cx);
+    assert_eq!(word(cx).len(), 3);
+    assert!(!shows("list/flows", cx));
+    click("order/lists/flows/shows", cx);
+    assert_eq!(word(cx)[3], "flows");
+}
+
+#[gpui_kit::test]
+fn a_changed_color_becomes_a_theme_of_ones_own(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("", cx);
+    click("tab/Colors", cx);
+    click("theme/nord", cx);
+    click("accent/Orange", cx);
+    assert_eq!(own(cx).dark.colors["accent"], "#fca864");
+    click("theme-keep", cx);
+    click("name/yes", cx);
+    let mine = cx.update(|_, cx| look::themes(cx));
+    assert_eq!((mine.len(), mine[0].name.as_str()), (1, "My Nord"));
+    assert_eq!(mine[0].from.as_deref(), Some("nord"));
+    assert_eq!(own(cx).dark, look::arranged::Paint::of(mine[0].id.clone()));
+    // A color of it is changed by its text, and saved into it.
+    click("color/text", cx);
+    click("color-text", cx);
+    keys("ctrl-a", cx);
+    cx.simulate_input("ffffff");
+    settle(cx);
+    assert_eq!(own(cx).dark.colors["text"], "#ffffff");
+    keys("escape", cx);
+    click("color/text/back", cx);
+    assert!(own(cx).dark.colors.is_empty());
+    click("accent/Teal", cx);
+    click("theme-save", cx);
+    let mine = cx.update(|_, cx| look::themes(cx));
+    assert_eq!(mine[0].colors.accent.hex(), "#5fd3cf");
+    // Copied as text it comes back as another.
+    click("theme-copy", cx);
+    let text = cx.read_from_clipboard().and_then(|copied| copied.text()).unwrap();
+    click("theme-import", cx);
+    cx.simulate_input("no theme");
+    settle(cx);
+    click("look-use", cx);
+    assert!(shows("look-bad", cx));
+    click("look-text", cx);
+    keys("ctrl-a", cx);
+    cx.simulate_input(&text.replace('\n', " "));
+    settle(cx);
+    click("look-use", cx);
+    let mine = cx.update(|_, cx| look::themes(cx));
+    assert_eq!(mine.iter().map(|own| own.name.as_str()).collect::<Vec<_>>(), ["My Nord", "My Nord 2"]);
+    // One that is deleted can come back, and what showed it shows the app's own.
+    let id = mine[1].id.clone();
+    let card = place(&format!("theme/{id}"), cx).unwrap().center();
+    cx.simulate_mouse_move(card, None, Modifiers::default());
+    settle(cx);
+    click(&format!("theme/{id}/delete"), cx);
+    assert_eq!(own(cx).dark.theme, "graphite");
+    click("toast-way", cx);
+    assert_eq!(own(cx).dark.theme, id);
+}
+
+#[gpui_kit::test]
+fn a_slider_is_dragged_and_stepped_as_one_change(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("", cx);
+    click("tab/Letters", cx);
+    let slider = place("choice/text", cx).unwrap();
+    let at = |share: f32| point(slider.left() + px(8.) + (slider.size.width - px(16.)) * share, slider.center().y);
+    drag(at(0.3), at(1.), cx);
+    assert_eq!(own(cx).text, 17.);
+    click("customize/undo", cx);
+    assert_eq!(own(cx).text, 13., "the whole drag is one step");
+    click("choice/font/Inter", cx);
+    assert_eq!((own(cx).font.as_str(), own(cx).chat_letters()), ("Inter", "Inter"));
+}
+
+#[gpui_kit::test]
+fn a_key_is_pressed_anew(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("do", cx);
+    let wheel = |cx: &mut VisualTestContext| crate::testing::wheel("customize/body", 4000., cx);
+    wheel(cx);
+    click("key/away", cx);
+    keys("ctrl-j", cx);
+    assert_eq!(own(cx).keys["away"], "Ctrl J");
+    // Another that has the same says so, and Escape leaves it as it is.
+    click("key/needs", cx);
+    keys("ctrl-j", cx);
+    let texts = cx.update(|window, _| window.drawn_texts());
+    assert!(texts.iter().any(|(text, _)| text.contains("also Move to history")));
+    click("key/needs", cx);
+    keys("escape", cx);
+    assert_eq!(own(cx).keys["needs"], "Ctrl J");
+    assert!(shows("studio", cx));
+    click("key/needs/back", cx);
+    assert!(!own(cx).keys.contains_key("needs"));
+    // A press elsewhere waits no more.
+    click("key/new", cx);
+    click("key/find", cx);
+    keys("ctrl-g", cx);
+    assert_eq!(own(cx).keys.get("new"), None);
+    assert_eq!(own(cx).keys["find"], "Ctrl G");
+}
+
+#[gpui_kit::test]
+fn a_look_is_worn_kept_and_forgotten(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("", cx);
+    assert!(!shows("look-keep", cx), "it is one of them");
+    click("look/terminal", cx);
+    assert!(own(cx).is_pixels());
+    cx.update(|_, cx| look::set("corners", Value::from("soft"), cx));
+    settle(cx);
+    click("look-keep", cx);
+    click("name/yes", cx);
+    let mine = cx.update(|_, cx| look::mine(cx));
+    assert_eq!((mine.len(), mine[0].name.as_str()), (1, "My look"));
+    assert!(!shows("look-keep", cx));
+    let card = place(&format!("look/{}", mine[0].id), cx).unwrap().center();
+    cx.simulate_mouse_move(card, None, Modifiers::default());
+    settle(cx);
+    click(&format!("look/{}/delete", mine[0].id), cx);
+    assert!(cx.update(|_, cx| look::mine(cx)).is_empty());
+    click("toast-way", cx);
+    assert_eq!(cx.update(|_, cx| look::mine(cx)).len(), 1);
+}

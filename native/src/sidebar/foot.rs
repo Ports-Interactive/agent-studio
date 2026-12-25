@@ -2,6 +2,7 @@
 //! pieces there are.
 use super::shutdown::shutdown;
 use crate::{
+    customize::{self, Bar},
     frame,
     kit::{El, el, ib, icon},
     look::HasLook,
@@ -15,9 +16,9 @@ use gpui_kit::{App, Context, SharedString, Window};
 /// The bar at the foot.
 pub fn foot(window: &mut Window, cx: &mut App) -> El {
     let own = cx.own();
-    let pieces: Vec<El> = own.foot.iter().filter_map(|piece| draw(piece, window, cx)).collect();
-    let bar = el("div.bar").attr("data-bar", "foot").children(pieces);
-    el("footer.foot").key("tools").attr("data-part", "footer").child(bar)
+    let pieces = own.foot.iter().map(|piece| (piece.clone(), draw(piece, window, cx))).collect();
+    let bar = customize::bar(Bar::Foot, pieces, cx);
+    customize::part(el("footer.foot").key("tools"), "footer", 0, true).child(bar)
 }
 
 /// The button of the page `of`, which leads back to the chat while its page shows.

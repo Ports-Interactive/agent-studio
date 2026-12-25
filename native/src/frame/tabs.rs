@@ -3,7 +3,7 @@
 //! moves it among the others.
 use super::{Fit, window_keys};
 use crate::{
-    composer, frame,
+    composer, customize, frame,
     kit::{Child, El, el, ib, icon, item, menu_here, print},
     look::{self, HasLook, arranged::SideKind},
     model::{HasModel, Place, Start, Tab},
@@ -323,9 +323,7 @@ impl Render for TopTabs {
                 composer::new_chat_in_tab(Start::default(), cx);
             });
         let own = el("div.tt").role("tablist").says("Open").scrolls(&self.scroll);
-        el("div.toptabs")
-            .key("tabs")
-            .attr("data-part", "tabs")
+        customize::part(el("div.toptabs").key("tabs"), "tabs", 0, true)
             .drags_window()
             .children(to_list(window, cx))
             .child(own.children(drawn).child(new))

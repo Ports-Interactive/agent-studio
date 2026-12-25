@@ -139,11 +139,17 @@ pub const ELSEWHERE_FROM: usize = 5;
 /// where the highest asked 8.8, for 3.1 taken, and is too little for 9% of them rather than 6%, by
 /// 1.6 GB in the median either way. None before any is known.
 pub fn build_need(peaks: &[u64]) -> Option<u64> {
-    let mut highest = peaks.to_vec();
+    usual_most(peaks).map(with_spare)
+}
+
+/// The most that work of a kind usually takes, by what its last ones took: the highest, or the second
+/// highest of `OUTLIER_FROM` or more. None before any is known.
+pub fn usual_most(last: &[u64]) -> Option<u64> {
+    let mut highest = last.to_vec();
     highest.sort_unstable_by(|a, b| b.cmp(a));
     highest
-        .get(usize::from(peaks.len() >= OUTLIER_FROM))
-        .map(|most| with_spare(*most))
+        .get(usize::from(last.len() >= OUTLIER_FROM))
+        .copied()
 }
 
 /// What a build needs whose kind was never measured in its repository, such as a new clone's, from
@@ -363,51 +369,113 @@ pub fn signature(command: &str) -> Option<String> {
         .find_map(|part| match core(part)? {
             Core::Line(line) => signature(line),
             Core::Words(words) => {
-                if core_weight(&words) != Some(Weight::Run) {
-                    return None;
-                }
-                let program = light::program_name(words[0]);
-                let name = if script(words[0]) {
-                    program
-                        .rsplit_once('.')
-                        .map_or(program.as_str(), |(stem, _)| stem)
-                } else {
-                    program.as_str()
-                };
-                let rest: Vec<String> = words[1..].iter().map(|w| w.to_ascii_lowercase()).collect();
-                let mut flags: Vec<String> = vec![];
-                for (index, word) in rest.iter().enumerate() {
-                    let (flag, value) = match word.split_once(['=', ':']) {
-                        Some((flag, value)) => (flag, Some(value.to_string())),
-                        None => (word.as_str(), None),
-                    };
-                    if !SIGNATURE_FLAGS.contains(&flag) {
-                        continue;
-                    }
-                    let value = SIGNATURE_VALUES.contains(&flag).then(|| {
-                        value.or_else(|| {
-                            rest.get(index + 1)
-                                .filter(|next| !next.starts_with('-'))
-                                .cloned()
-                        })
-                    });
-                    let flag = match value.flatten() {
-                        Some(value) => format!("{flag} {value}"),
-                        None => flag.to_string(),
-                    };
-                    if !flags.contains(&flag) {
-                        flags.push(flag);
-                    }
-                }
-                flags.sort();
-                Some(
-                    std::iter::once(name.to_string())
-                        .chain(flags)
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                )
+                (core_weight(&words) == Some(Weight::Run)).then(|| run_signature(&words))
             }
         })
+}
+
+/// The kind of the run `words` are (`core_weight` tells they run): `signature`.
+fn run_signature(words: &[&String]) -> String {
+    let program = light::program_name(words[0]);
+    let rest: Vec<String> = words[1..].iter().map(|w| w.to_ascii_lowercase()).collect();
+    let mut flags: Vec<String> = vec![];
+    for (index, word) in rest.iter().enumerate() {
+        let (flag, value) = match word.split_once(['=', ':']) {
+            Some((flag, value)) => (flag, Some(value.to_string())),
+            None => (word.as_str(), None),
+        };
+        if !SIGNATURE_FLAGS.contains(&flag) {
+            continue;
+        }
+        let value = SIGNATURE_VALUES.contains(&flag).then(|| {
+            value.or_else(|| {
+                rest.get(index + 1)
+                    .filter(|next| !next.starts_with('-'))
+                    .cloned()
+            })
+        });
+        let flag = match value.flatten() {
+            Some(value) => format!("{flag} {value}"),
+            None => flag.to_string(),
+        };
+        if !flags.contains(&flag) {
+            flags.push(flag);
+        }
+    }
+    flags.sort();
+    let name = match script(words[0]) {
+        true => stem(&program),
+        false => &program,
+    };
+    std::iter::once(name.to_string())
+        .chain(flags)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A build or a run a command makes, by how long it takes (`paces`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pace {
+    /// A run's kind (`signature`), a build's compiler driver and subcommand (`build_signature`), or
+    /// the name of a project's own build script or of Unreal's tools, which no grant sizes but whose
+    /// time tells as much: `build -check` for a build of a few files.
+    pub kind: String,
+    /// It runs an engine rather than builds, or whatever it built, which may be a game or a server.
+    pub run: bool,
+    /// A game or an editor: its program may stay once its command has returned.
+    pub stays: bool,
+}
+
+/// What `command` builds and runs, by how long that takes (requested 2026-12-25), each kind once and in
+/// order. Nothing for a command that neither builds nor runs.
+pub fn paces(command: &str) -> Vec<Pace> {
+    let mut paces = vec![];
+    add_paces(command, &mut paces);
+    paces
+}
+
+fn add_paces(command: &str, paces: &mut Vec<Pace>) {
+    for part in light::statements(command) {
+        let words = match core(&part) {
+            Some(Core::Line(line)) => {
+                add_paces(line, paces);
+                continue;
+            }
+            Some(Core::Words(words)) => words,
+            None => continue,
+        };
+        let pace = match core_weight(&words) {
+            Some(Weight::Run) => Pace {
+                kind: run_signature(&words),
+                run: true,
+                stays: run_kind(&line_of(&words)) != Some("tests"),
+            },
+            Some(weight) => {
+                let program = light::program_name(words[0]);
+                let few = match weight {
+                    Weight::Light => " -check",
+                    _ => "",
+                };
+                let kind = driver_kind(&words);
+                let kind = kind.unwrap_or_else(|| format!("{}{few}", stem(&program)));
+                Pace {
+                    // As `cargo run` does.
+                    run: kind.split(' ').nth(1) == Some("run"),
+                    kind,
+                    stays: false,
+                }
+            }
+            None => continue,
+        };
+        if !paces.contains(&pace) {
+            paces.push(pace);
+        }
+    }
+}
+
+/// A script's or program's name without its extension.
+fn stem(program: &str) -> &str {
+    program.rsplit_once('.').map_or(program, |(stem, _)| stem)
 }
 
 /// What the run `command` is, which the window calls it (requested 2026-12-16): `tests` of an
@@ -930,6 +998,89 @@ mod tests {
     use crate::reservations::jobs::{Ancestor, Members};
     use crate::reservations::machine::Process;
     use std::time::Instant;
+
+    #[test]
+    fn work_is_timed_by_what_builds_and_runs_in_it() {
+        for (command, kinds) in [
+            (
+                "cd game && cargo test -p voxel water 2>&1 | tail -5",
+                &["cargo test"][..],
+            ),
+            (
+                "cargo clippy -q && cargo build --release",
+                &["cargo clippy", "cargo build --release"],
+            ),
+            ("cargo test a; cargo test b", &["cargo test"]),
+            // A project's own scripts, which no kind of memory names, by their name.
+            (
+                "& \"D:\\game\\Tools\\Build.ps1\" 2>&1 | Select-Object -Last 40",
+                &["build"],
+            ),
+            (
+                "pwsh -NoProfile -File Tools/Build.ps1 -Check",
+                &["build -check"],
+            ),
+            (
+                "bash scratchpad/build-tests.sh 80; echo done",
+                &["build-tests"],
+            ),
+            ("bash -lc \"make -j8 && ctest\"", &["make"]),
+            ("npm run tauri build -- --debug", &["tauri build --debug"]),
+            ("npx vitest run && node tools/check.mjs", &[]),
+            ("git status", &[]),
+        ] {
+            let paces = paces(command);
+            let found: Vec<&str> = paces.iter().map(|pace| pace.kind.as_str()).collect();
+            assert_eq!(found, kinds, "{command}");
+            assert!(paces.iter().all(|pace| !pace.run && !pace.stays));
+        }
+        for (command, build, kind, stays) in [
+            (
+                "Tools/Run-Tests.ps1 -Filter Water -Name a",
+                false,
+                "run-tests -filter",
+                false,
+            ),
+            (
+                "Tools/Build.ps1; Tools/Run-Game.ps1 -Mode net",
+                true,
+                "run-game -mode net",
+                true,
+            ),
+            ("Tools/Run-Editor.ps1", false, "run-editor", true),
+            (
+                "cargo build && cargo r -r -- --world w1",
+                true,
+                "cargo run --release",
+                false,
+            ),
+            ("dotnet run --project Server", false, "dotnet run", false),
+            (
+                "UnrealEditor-Cmd.exe Game.uproject -ExecCmds=\"Automation RunTests Water\" -NullRHI",
+                false,
+                "unrealeditor-cmd -nullrhi",
+                false,
+            ),
+        ] {
+            let paces = paces(command);
+            assert_eq!(paces.len(), usize::from(build) + 1, "{command}");
+            let run = Pace {
+                kind: kind.into(),
+                run: true,
+                stays,
+            };
+            assert_eq!(paces.last(), Some(&run), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_kind_usually_takes_its_most_but_for_one_of_five() {
+        assert_eq!(usual_most(&[]), None);
+        assert_eq!(usual_most(&[4, 9, 2]), Some(9));
+        assert_eq!(usual_most(&[4, 9, 2, 3]), Some(9));
+        assert_eq!(usual_most(&[4, 9, 2, 3, 1]), Some(4));
+        assert_eq!(usual_most(&[4, 9, 2, 9, 1]), Some(9));
+    }
 
     #[test]
     fn a_server_goes_on_until_it_is_stopped_and_a_build_or_a_test_run_ends() {

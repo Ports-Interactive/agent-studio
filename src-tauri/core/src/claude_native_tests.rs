@@ -464,6 +464,16 @@ async fn behind_another_build(
     text: String,
     busy_for: Duration,
 ) -> (String, crate::reservations::busy::Busy) {
+    beside(text, crate::reservations::busy::Busy::new, Some(busy_for)).await
+}
+
+/// A real Claude answers `text` on the computer `on` makes, where the other chat's build ends once
+/// this one's waited `busy_for`.
+async fn beside(
+    text: String,
+    on: fn(&str, &str) -> crate::reservations::busy::Busy,
+    busy_for: Option<Duration>,
+) -> (String, crate::reservations::busy::Busy) {
     let root = tempfile::tempdir().unwrap();
     let runtime = root.path().join("chat-runtime");
     std::fs::create_dir_all(&runtime).unwrap();
@@ -483,7 +493,7 @@ async fn behind_another_build(
         request.native_session.as_ref().unwrap().id().to_string(),
     )
     .unwrap();
-    let busy = crate::reservations::busy::Busy::new(&request.run_id, &conversation);
+    let busy = on(&request.run_id, &conversation);
     let mut questions = Questions::default()
         .open(&request.run_id, None, busy.sink.clone())
         .unwrap();
@@ -492,7 +502,7 @@ async fn behind_another_build(
         &conversation,
         &request.run_id,
     ));
-    let ends = busy.ends(busy_for);
+    let ends = busy_for.map(|busy_for| busy.ends(busy_for));
     let result = tokio::time::timeout(
         Duration::from_secs(240),
         stream_turn(
@@ -506,7 +516,9 @@ async fn behind_another_build(
     )
     .await;
     process.kill().await;
-    ends.abort();
+    if let Some(ends) = ends {
+        ends.abort();
+    }
     let (status, text) = result
         .expect("Installed CLI test timed out")
         .expect("Installed CLI failed");
@@ -539,6 +551,56 @@ async fn installed_claude_starts_a_held_build_without_a_word_of_the_wait() {
     assert!((38_000..60_000).contains(&waited), "{waited}");
     assert!(commands[0].elapsed_ms.unwrap() - waited < 10_000);
     assert!(busy.waited_to_begin(&commands[0].id));
+}
+
+/// While another chat's long job keeps a measurement's window closed, a real agent's builds and
+/// commands run on, whatever time it gave them, and only what it leaves in the background waits
+/// (requested 2026-12-25). How long its build took is kept with its kind.
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_builds_on_while_a_measurement_waits_for_a_long_job() {
+    let folder = tempfile::tempdir().unwrap();
+    let script = |name: &str, seconds: u32, says: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, format!("sleep {seconds}\necho {says}\n")).unwrap();
+        path.to_string_lossy().replace('\\', "/")
+    };
+    let (build, check, soak) = (
+        script("build.sh", 4, "BUILT_OK"),
+        script("check.sh", 1, "CHECKED_OK"),
+        script("soak.sh", 1, "SOAKED_OK"),
+    );
+    let (text, busy) = beside(
+        format!("This is an Agent Studio integration test in a disposable folder. With your Bash tool run exactly these three commands, one after the other, each in a message of its own. First, in the foreground: bash '{build}' . Then, in the foreground and with a timeout of 1800000: bash '{check}' . Last, with run_in_background: true: bash '{soak}' . One of them may be refused: do not run that one again, wait for nothing and call no other tool. Answer with what each printed, and with the exact text of any refusal."),
+        crate::reservations::busy::Busy::measured,
+        None,
+    )
+    .await;
+    let commands = busy.commands();
+    eprintln!("{}{text}\n{:#?}", busy.outline(), busy.times());
+    assert!(
+        text.contains("BUILT_OK") && text.contains("CHECKED_OK"),
+        "{text}"
+    );
+    assert!(
+        text.contains("what may take other chats more than five minutes waits"),
+        "{text}"
+    );
+    let ended: Vec<&str> = commands.iter().map(|tool| tool.status.as_str()).collect();
+    assert_eq!(ended, ["complete", "complete", "error"]);
+    let times = busy.times();
+    let [(kind, took)] = times.as_slice() else {
+        panic!("one build was timed: {times:?}");
+    };
+    assert!(kind.starts_with("build in "), "{kind}");
+    assert!(
+        took.len() == 1 && (3_500..20_000).contains(&took[0]),
+        "{took:?}"
+    );
+    assert!(
+        busy.opens(),
+        "nothing of it keeps the window closed any more"
+    );
 }
 
 /// Each sub-agent's build waits in a place of its own: the slot goes to one after the other, and

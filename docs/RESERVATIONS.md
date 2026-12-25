@@ -24,9 +24,9 @@ What a chat waits for costs it as little as it can, in time and in attention (re
 concerned may "unfocus" the model on what they're doing"). A month of refusals (25 November to 24
 December) showed where the time went, and 2.0 was changed for it: a call that has not begun counts
 as no work, a command that only reads never waits, a build or a test run waits at the gate without
-a word for up to two minutes, only what may outlast the work a measurement waits for waits before
-its window opens, builds are sized by what they usually take, and each sub-agent has a place in line
-of its own. Each is told where it belongs below.
+a word for up to two minutes, only what usually takes more than five minutes waits before a
+measurement's window opens, builds are sized by what they usually take, and each sub-agent has a place
+in line of its own. Each is told where it belongs below.
 
 The native broker is `src-tauri/core/src/reservations.rs`, with `reservations/tools.rs` (the agents'
 tools and the gate), `reservations/light.rs` (light commands), `reservations/machine.rs`
@@ -34,7 +34,8 @@ tools and the gate), `reservations/light.rs` (light commands), `reservations/mac
 `reservations/programs.rs` (programs chats left running, and stopping them, with
 `wsl-programs.sh` and `wsl-stop.sh` inside WSL), `reservations/hold.rs` (processes that wait
 for a window to end), `reservations/behind.rs` (what chats run in the background while another
-measures), `reservations/builds.rs` (build slots), `reservations/named.rs` (named
+measures), `reservations/soon.rs` (what they still start until its window opens),
+`reservations/builds.rs` (build slots), `reservations/named.rs` (named
 reservations and landing turns) and `reservations/train.rs` (merge trains). Every Windows chat and the WSL distributions this computer manages share
 one broker, since they share the computer.
 
@@ -51,9 +52,9 @@ one broker, since they share the computer.
    reservation, so the wait for other chats' work is paid once): `pc_reserve` with a purpose and,
    optionally, the minutes the measurement takes. The answer lists what still runs. A reply that
    reserves again within ten minutes of releasing hears that one reservation covers a series.
-   First in line, the reservation waits for a lull (below); once its wait runs out, other chats'
-   new heavy work waits ([Until the window opens](#until-the-window-opens)), and once its window
-   opens all their new commands and MCP tool calls do, except light ones. With
+   First in line, the reservation waits for a lull (below); once its wait runs out, other chats
+   start only what usually ends soon ([Until the window opens](#until-the-window-opens)), and once
+   its window opens all their new commands and MCP tool calls wait, except light ones. With
    `scope: "gpu"`, for a measurement that reads only the GPU's own clock (what a pass costs, a GPU
    capture), only what renders waits or keeps the window closed (`builds::renders`, requested
    2026-11-27, after a measurement of frame times held every other chat's builds and test runs): a
@@ -106,19 +107,79 @@ before holding the others (`lullMs` in the history).
 ### Until the window opens
 
 Once its wait for a lull ran out, a reservation waits for the work begun before that, which may be a
-test run of ten minutes. Until 2026-12-24 every command of the other chats but the light ones waited
-all that time: in the month before, 62.7 of the 192.4 hours chats were held passed before any window
-had opened, for commands that took 3 seconds in the median once they ran. A command that ends before
-the older work does keeps no window closed. So while any of that work runs, only what may outlast it
-waits (`Load`, `Reservation::waits_for_older_work`): builds, tests, games and editors
-(`builds::weight`, `builds::renders`), MCP tool calls, and the commands whose agent expects them to
-take long, left in the background or given more than the two minutes a command gets unasked
-(`tools::brief`). Of 62,600 commands of the month with neither, 98% ended within 30 seconds and 0.9%
-took longer than a minute; of the 21,100 given more time a quarter did. Once the older work has
-ended every new command waits, so the window opens as the last of the brief ones ends. Work that
-paused, and was idle meanwhile, is as old as it was. Codex tells
-its hook neither, so a Codex chat's commands wait as they did, and a workflow's do. A refusal,
-`pc_wait` and the Reservations window say which of the two holds.
+test run of half an hour. What ends before that **older work** does keeps no window closed. So while
+any of it runs, other chats go on with whatever **usually ends soon**, within five minutes, and only
+the rest waits. Once the older work has ended every new command waits, and the window opens as the
+last of what was let in ends (`reservations/soon.rs`, `Load`, `Reservation::waits_for_older_work`).
+A refusal, `pc_status` and `pc_reserve`'s answer say which of the two holds now.
+
+What ends soon (`Broker::load`):
+
+- **A build or a test run of a kind that usually does.** How long each kind takes is kept as its calls
+  end (`Broker::keep_time`; `reservations/times.json` in app data), its last ten times. What it
+  usually takes at most is the second longest of them, or the longest of fewer than five. Work that
+  failed counts only where it took longer than that, since a compiler's error, or its user's Stop,
+  which Claude Code reports as a failure too, says nothing of how long it takes. A kind is what of
+  the command builds or runs (`builds::paces`: `cargo test`, `build -check`, `run-tests -filter`), in
+  its repository, or in its folder where this computer reads none, as inside WSL. Several in one
+  command go by what each takes until they were timed together five times: the last of them may not
+  have run.
+- **A build nobody timed yet** whose agent waits for it. An engine's tests, and what `cargo run`
+  starts, wait until they were timed five times: where fewer times said that such tests end soon, 2 runs
+  of 18 took longer, and 10 of 698 where more did.
+- **Any other command its agent waits for**, browser tests among them, whatever time it gave it, but a
+  server (`builds::lasts`). Codex's hook does not say whether its agent waits, and its commands count
+  as waited for.
+
+What is left in the background waits, unless its kind is known to end soon. So do games and editors,
+whose program may stay as their command returns, Monitors, MCP tool calls and a workflow's commands. A
+chat that handed over starts nothing more.
+
+The older work is what running replies ran as the reservation began to hold the others, never what a
+chat had left running, which wakes as that chat replies again. It counts only while it works by itself,
+or no window would open. Whether work is idle is told of a chat, not of its commands: a
+chat's idle server would wake with each build the chat was let in, and let in the next one. So only the
+readings made while its chat ran nothing newer tell (`Alone`). Over about the last minute they must
+have found no pause of ten seconds, beside which a window opens, or found the work busy for half of the
+time at least. A long job that waits for something counts on once it works again. A watcher soon counts
+no more, nor does what no reading could tell of for five minutes, since its chat ran something newer all
+that time. A window that opened once lets nothing in, though it closes again for a chat asked to hand
+over.
+
+An agent refused in such a pause hears from its `pc_wait` once what it wanted may start after all
+(`Reservation::turned_away`).
+
+Four more things keep a window from opening beside what still runs:
+
+- What the gate lets start counts from its answer on (`soon::count`). Codex reports a command a moment
+  later. Until then it counts while its chat works, for five minutes at most, and takes a build slot by
+  its compilers alone.
+- What a sub-agent runs goes on counting with the reply of the message that took over its own
+  (`Broker::routed`), and ends with the sub-agent where that was stopped in it. What it sends to the
+  background after that is followed by nobody.
+- A build or a test run counts though its chat is idle, for five minutes from its start
+  (`Call::may_go_on`): it may wait for a lock that other work holds, and compile as that ends.
+- The builds of the chat that measures go before the others' in line, as the window waits for theirs.
+
+The rule was judged on what agents ran from 25 November to 25 December 2026. 95% of the 13,900 builds
+and 74% of the 3,100 runs ended within five minutes. Knowing what each kind had taken before it, the
+rule lets 75% of them in, of which 2.5% took longer than that and 0.5% twice as long. Of 89,000
+commands that neither build nor run and whose agent waited for them 1% took longer than five minutes;
+of 4,000 left in the background 44% did, and what the same script took before did not tell which.
+
+Then the 101 measurements of the whole computer that had held a Claude chat before their window were
+replayed, each of the 476 agents they held going on with the commands it really ran afterwards, at
+their real length. Until 2026-12-24 every command but the light ones waited all that time: the agents
+waited 129 hours, 148 times for twenty minutes or more. Letting run what neither builds, tests nor
+draws, with no raised timeout, leaves 105 hours and 115 such waits, because an agent held on a short
+command wants a build or a test within half a minute in the median. This rule leaves 80 hours and 74
+waits (requested 2026-12-25, hours after nineteen chats had waited 35 minutes for another's test run
+of 30: 18 hours that morning, 8 with the first of the two, 5 with both). The windows open 1.5 minutes
+later on average and 12 at most, and that is counted in. The replay knows no pauses: it takes the older
+work to have worked until it ended. The rule pays off until that takes 1.7 times as long for what runs
+beside it, and before any time is known it leaves 84 hours. Three or eight
+minutes instead of five spare less, as does letting builds in only once the hold lasted some minutes,
+or again while one that was let in ran over.
 
 ### Idle work
 
@@ -137,7 +198,8 @@ progress that has kept less than a quarter of a core busy (`machine::IDLE_CORE`)
 of the last ten seconds (`IDLE_FOR`) is idle, so a watcher between its polls, a server waiting for
 requests or a command waiting on the network does not keep the window closed. A call is judged by the
 readings since it began (`State::began`): until 2026-12-24 a chat that had been thinking counted as
-idle in the second its test run began, and a window could open beside it. A reading older
+idle in the second its test run began, and a window could open beside it. A build or a test run is not
+idle in its first five minutes, whatever the readings say ([above](#until-the-window-opens)). A reading older
 than fifteen seconds (`STALE`), or one that could not read the chat, tells nothing, and the window
 waits for that work again (inside WSL, WSL's virtual machine then judges it, below). `pc_status` marks idle work, the holder's answers list it apart, and
 the window that opens says it goes on beside it. Idle work that a reading then finds busy counts
@@ -194,7 +256,7 @@ chat waits in `pc_wait` for that measurement, or in line behind it to measure. T
 hears a minute later (`UNANSWERED`), when its window still waits for that work, and whether the other
 has read what it was told, so that it asks for a hand-over, waits on or releases. What counts for
 nothing: work the last reading found idle, which lets the window open a moment later, and other
-chats' brief commands, which come and go meanwhile. Each chat hears of the same work once. What it
+chats' short commands, which come and go meanwhile. Each chat hears of the same work once. What it
 has not read is taken back once that work keeps the window closed no more, and said again where it
 does again (`forget_stale`). The history keeps who was told, when, and when it read it (`told`).
 
@@ -516,8 +578,9 @@ memory, which the broker holds for it until it ends.
   the gate (below) starts, and an agent that was refused has its `pc_wait` return, so that it runs its
   command again. While a measurement holds the computer, only the
   measuring chat gets a slot (any chat, beside one of GPU work alone), whatever waits in line before
-  it: a place its window holds is in nobody's way until it ends, and a slot kept for one is given
-  back (`Reservation::holds`; found 2026-12-24: two days before, a measuring chat had waited behind four
+  it, and until its window opens a build that usually ends soon, while older work keeps that closed:
+  a place it holds is in nobody's way until it ends, and a slot kept for one is given
+  back (`Reservation::holds_place`; found 2026-12-24: two days before, a measuring chat had waited behind four
   builds its own window held, with 19 chats waiting for it, until it gave its measurement up). A place
   in line ends with its chat's reply.
 
@@ -541,7 +604,8 @@ it: its command starts later. Before, each such wait gave it a refusal to read, 
 and its command to run again, for something it could do nothing about. Of the month's waits 57% had
 ended within 30 seconds and 81% within two minutes, 27 seconds in the median. A longer one is told,
 so that the agent works on something else meanwhile. A measurement's hold is always told, since
-nobody knows how long it lasts: one that begins to hold the build ends the wait at once.
+nobody knows how long it lasts: one that begins to hold the build ends the wait at once, for a build
+that usually ends soon as the older work its window waits for has ended.
 
 - **Claude Code** waits for a hook as long as its `timeout` says, 180 seconds here
   (`GATE_TIMEOUT_SECONDS`). With 2.1.358 a command whose hook was
@@ -928,9 +992,12 @@ by the same owners ([RESOURCES.md](RESOURCES.md)).
 reservation:
 
 - when the window opened after the reservation, and how long it stayed open;
-- what kept it closed, each chat's command with how long it ran meanwhile, and the chats asked
-  to hand over, or told that the window waited for their background work alone, with when they read
-  that, how and when it ended, and what their CLI stopped;
+- what kept it closed, each chat's command with how long it ran meanwhile. What came and went beside
+  older work kept nothing closed: the history counts it (`meanwhile`: its commands and chats, and how
+  long they alone kept the window closed), and lists of it only what ran while no older work did, for
+  that time (`Reservation::kept_closed`);
+- the chats asked to hand over, or told that the window waited for their background work alone, with
+  when they read that, how and when it ended, and what their CLI stopped;
 - what was stopped for it, and by which chat: a chat's stops go to the reservation it holds,
   or to the one it makes next in the same reply, since a chat clears the computer before it
   reserves as often as after;

@@ -158,6 +158,19 @@ impl ToolActivity {
     pub fn runs_command(&self) -> bool {
         self.command_run
     }
+    /// Claude Code's sub-agent that made the call, by the call that started it.
+    pub fn claude_agent(&self) -> Option<&str> {
+        let agent = self.parent_id.as_deref();
+        agent.filter(|_| self.id.starts_with("claude:"))
+    }
+    /// Claude Code's sub-agents that ended, by the same, where this is their record.
+    pub fn ended_claude_agents(&self) -> Vec<&str> {
+        let agents = self.agents.iter();
+        agents
+            .filter(|agent| self.id == "claude:agents" && agent.status != "running")
+            .map(|agent| agent.id.as_str())
+            .collect()
+    }
     /// What the reply waits for while this record runs. Nothing for a sub-agent's own calls,
     /// which its sub-agent stands for, nor for work that went on in the background.
     pub fn wait(&self) -> Option<Wait> {

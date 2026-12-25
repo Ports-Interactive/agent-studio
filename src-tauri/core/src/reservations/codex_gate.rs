@@ -523,12 +523,13 @@ fn decide(
         folders: cwd.map(Into::into).into_iter().collect(),
         call: call.map(String::from),
         wait: "pc_wait",
-        // Codex's hook tells neither how long its command may take nor whether its agent waits.
-        brief: false,
+        // Codex's hook does not say whether its agent waits: 0.2% of its commands that neither
+        // build, test nor serve took longer than five minutes (46,783 in a month).
+        awaited: true,
     };
     let refusal = match crate::protocol::activity::mcp_tool(tool) {
         Some((server, called)) => broker
-            .gate_call(asker.chat, server, called, call, shell.wait)
+            .gate_call(asker, server, called, call, shell.wait)
             .map(|reason| super::Refusal {
                 reason,
                 place: None,
@@ -837,6 +838,17 @@ mod tests {
             .unwrap()
             .starts_with("This command did not run"));
         assert!(deny("Bash", "git status").is_none());
+        // What a sub-agent wants is that one's to wait for.
+        let sub_agent = super::super::Asker {
+            chat: "api",
+            agent: Some("child"),
+        };
+        let tool = "mcp__unreal-mcp__execute_python";
+        assert!(decide(&broker, sub_agent, tool, "", None, None).is_some());
+        let state = broker.lock();
+        let turned_away = &state.queue[0].turned_away;
+        assert!(turned_away.contains_key(&("api".into(), Some("child".into()))));
+        assert!(!turned_away.contains_key(&("api".into(), None)));
     }
 
     #[test]
@@ -1054,6 +1066,33 @@ mod tests {
         let refused = other.await.unwrap().deny.unwrap();
         assert!(refused.starts_with("This build did not run"), "{refused}");
         assert!(broker.snapshot().slots.is_empty());
+    }
+
+    /// Until 2026-12-25 every command of a Codex chat waited beside the older work of a measurement,
+    /// since its hook does not say whether its agent waits for it.
+    #[tokio::test]
+    async fn what_ends_soon_starts_beside_older_work_for_codex_as_well() {
+        let broker = super::super::Broker::new(
+            Box::new(|_| {}),
+            Box::new(|_| None),
+            Box::new(Vec::new),
+            None,
+        );
+        let settings = super::super::Settings { lull_minutes: 0.0 };
+        broker.set_settings(settings).unwrap();
+        broker.run_started("run-ui", "ui");
+        let (fuzz, _) = super::super::tests::command("fuzz", "node fuzz.mjs");
+        broker.tool("run-ui", &fuzz);
+        broker.run_started("run-bench", "bench");
+        broker.reserve("run-bench", "bench", "Benchmark", None);
+        broker.run_started("run-art", "art");
+        let asks = |command| decide(&broker, "art".into(), "Bash", command, None, None);
+        for command in ["cargo check", "node a.mjs", "npx playwright test"] {
+            assert!(asks(command).is_none(), "{command}");
+        }
+        for command in ["npm run dev", "pwsh -File Tools/Run-Tests.ps1"] {
+            assert!(asks(command).is_some(), "{command}");
+        }
     }
 
     #[cfg(windows)]

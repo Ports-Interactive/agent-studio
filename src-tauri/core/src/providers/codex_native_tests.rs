@@ -1387,6 +1387,20 @@ struct BesideAnother {
 /// another chat's build keeps busy for `busy_for` after it asked.
 #[cfg(windows)]
 async fn builds_beside_another(seconds: u32, busy_for: Duration) -> BesideAnother {
+    builds_beside(
+        crate::reservations::busy::Busy::new,
+        seconds,
+        Some(busy_for),
+    )
+    .await
+}
+/// The same on the computer `on` makes, where that chat's build ends only with `busy_for`.
+#[cfg(windows)]
+async fn builds_beside(
+    on: fn(&str, &str) -> crate::reservations::busy::Busy,
+    seconds: u32,
+    busy_for: Option<Duration>,
+) -> BesideAnother {
     let root = tempfile::tempdir().unwrap();
     let runtime = root.path().join("chat-runtime");
     std::fs::create_dir_all(&runtime).unwrap();
@@ -1401,7 +1415,7 @@ async fn builds_beside_another(seconds: u32, busy_for: Duration) -> BesideAnothe
     request.conversation_id = Some(conversation.clone());
     request.native_session =
         crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
-    let busy = crate::reservations::busy::Busy::new(&request.run_id, &conversation);
+    let busy = on(&request.run_id, &conversation);
     crate::reservations::codex_gate::serve(busy.broker.clone());
     let exe = crate::providers::resolve("codex").await.unwrap();
     let mut command = crate::providers::chat_command(&request, &runtime, &exe)
@@ -1427,7 +1441,8 @@ async fn builds_beside_another(seconds: u32, busy_for: Duration) -> BesideAnothe
         &conversation,
         &request.run_id,
     ));
-    let (ends, watched) = (busy.ends(busy_for), busy.watched());
+    let ends = busy_for.map(|busy_for| busy.ends(busy_for));
+    let watched = busy.watched();
     let result = tokio::time::timeout(
         Duration::from_secs(280),
         run(
@@ -1460,10 +1475,9 @@ async fn builds_beside_another(seconds: u32, busy_for: Duration) -> BesideAnothe
         .map(|entry| entry.unwrap().metadata().unwrap().modified().unwrap())
         .collect();
     ran.sort();
-    let freed = if ends.is_finished() {
-        ends.await.ok()
-    } else {
-        None
+    let freed = match ends.filter(|ends| ends.is_finished()) {
+        Some(ends) => ends.await.ok(),
+        None => None,
     };
     BesideAnother {
         answer,
@@ -1490,6 +1504,30 @@ async fn installed_codex_starts_a_held_build_without_a_word_of_the_wait() {
     eprintln!("It began {after:?} after the slot was free");
     assert!(after.is_ok(), "it ran before its slot was free");
     assert!(beside.busy.broker.snapshot().slots.is_empty());
+}
+
+/// While another chat's long job keeps a measurement's window closed, a Codex chat's builds run on, as
+/// a Claude chat's do (requested 2026-12-25), and how long its build took is kept with its kind.
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "Opt-in installed Codex CLI test; uses subscription capacity and a model's tool choice, and needs agent-studio-server built beside it, which answers as the gate."]
+async fn installed_codex_builds_on_while_a_measurement_waits_for_a_long_job() {
+    let measured = crate::reservations::busy::Busy::measured;
+    let beside = builds_beside(measured, 3, None).await;
+    assert!(beside.answer.contains("BUILT_OK"), "{}", beside.answer);
+    assert!(!beside.busy.told(), "its agent was told to wait");
+    assert_eq!((beside.busy.commands().len(), beside.ran.len()), (1, 1));
+    let times = beside.busy.times();
+    eprintln!("{times:?}");
+    let [(kind, took)] = times.as_slice() else {
+        panic!("one build was timed: {times:?}");
+    };
+    assert!(kind.starts_with("build in "), "{kind}");
+    assert!(
+        took.len() == 1 && (2_500..20_000).contains(&took[0]),
+        "{took:?}"
+    );
+    assert!(beside.busy.opens(), "nothing of it keeps the window closed");
 }
 
 /// Codex waits 30 seconds for its hook, then runs the command all the same: the gate, whose question

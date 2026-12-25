@@ -13,7 +13,7 @@ use crate::{
     format,
     look::HasLook,
     model::{Block, Reasoning},
-    text::{Artifacts, Said, markdown},
+    text::{Artifacts, Said, TextBlock, markdown},
     ui::{Hinted, TextStyles, icon, measured, selectable, spinner},
 };
 use gpui_kit::{
@@ -44,14 +44,14 @@ pub fn text_of(lane: &Lane, entry: &Entry, cx: &mut App) -> Vec<Said> {
             reasoning.map(|reasoning| (reasoning.text.clone(), Artifacts::Code))
         }
         Entry::Note(at) => return Said::one(noted(lane, *at, cx)),
-        Entry::Calls(_) | Entry::Compaction(_) => None,
+        Entry::Calls(_) | Entry::Compaction(_) | Entry::Shown(_) => None,
     };
     let said = words.map(|(text, artifacts)| Said::markdown(&text, artifacts, cx));
     said.into_iter().collect()
 }
 
 /// What the agent said of its progress, and how the pages in it show.
-fn commented(lane: &Lane, at: usize, cx: &App) -> Option<(SharedString, Artifacts)> {
+pub fn commented(lane: &Lane, at: usize, cx: &App) -> Option<(SharedString, Artifacts)> {
     let message = lane.message(cx)?;
     let Some(Block::Activity(activity)) = message.blocks.get(at) else {
         return None;
@@ -98,6 +98,22 @@ fn progress(
     let words = markdown(id.clone(), text).comment().artifacts(artifacts);
     let words = words.on_failure(links::failing(lane));
     measured(id, div().w_full().child(words)).into_any_element()
+}
+
+/// Some blocks of a comment one below the other, between what its markers place.
+pub fn words(
+    lane: &Rc<Lane>,
+    name: &SharedString,
+    blocks: &[TextBlock],
+    artifacts: Artifacts,
+) -> AnyElement {
+    let blocks = blocks.iter().map(|block| {
+        let words = block.draw(SharedString::from(format!("{name}/{}", block.key())));
+        let words = words.comment().artifacts(artifacts).apart(true, true);
+        words.on_failure(links::failing(lane))
+    });
+    let column = div().flex().flex_col().w_full().children(blocks);
+    measured(name.clone(), column).into_any_element()
 }
 
 /// Something the reply noted of itself.

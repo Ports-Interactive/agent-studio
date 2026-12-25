@@ -5,6 +5,8 @@ paths:
   - "src/lib/{sent-files,shown-places,shown-hosts,model-scene,model-viewer,image-zoom,comparison,tables,wheel-focus,native-drag,dialog-backdrop,visualizations,visualization-preview,media-time}.ts"
   - "src/lib/{shown-files,file-viewer,model-lighting,model-pane,audio-player}.svelte.ts"
   - "src/lib/components/{FileViewer,FileCard,ShownCard,SentFilesView,ModelView,ModelStage,CompareView,CompareImage,CompareModel,ComparePane,ZoomableImage,ViewedImage,TableView,TableGrid,DocumentView,VideoView,AudioView,UnknownFile,VisualizationView}.svelte"
+  - "native/src/work/timeline/places.rs"
+  - "native/src/viewers/shown.rs"
 ---
 
 # Sent files, comparisons of files and visuals

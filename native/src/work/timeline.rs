@@ -4,17 +4,23 @@
 //!
 //! A running reply reports many times a second and can hold thousands of calls, so what is worked
 //! out of it is kept, and an event moves the group it concerns alone.
+mod places;
 mod said;
 #[cfg(test)]
 mod tests;
 
+pub use places::{Places, Stand};
 pub use said::{LIMIT_NOTE, answer, note};
 
-use crate::model::{
-    Block, Message, Status, Tool,
-    limits::{is_saved_line, limit_of},
+use crate::{
+    model::{
+        Block, Message, Status, Tool,
+        limits::{is_saved_line, limit_of},
+    },
+    text::Marker,
 };
 use gpui_kit::SharedString;
+use places::Marked;
 use said::is_limit;
 use std::collections::{HashMap, HashSet, hash_map};
 
@@ -39,6 +45,8 @@ pub enum Entry {
     Compaction(usize),
     /// Something a sub-agent said, by its place among its messages.
     Said(usize),
+    /// What the calls above sent the user, below them: its place in `Places::stands`.
+    Shown(usize),
 }
 
 /// The call that stands for the sub-agents a sub-agent started, among those of its conversation.
@@ -67,6 +75,8 @@ pub struct Told {
     pub id: SharedString,
     pub text: SharedString,
     pub at: Option<SharedString>,
+    /// What was sent right before it, which no text of the reply places.
+    pub rest: Vec<Marker>,
 }
 
 /// A reply's work from one steer, or one message to its user, to the next.
@@ -193,6 +203,9 @@ pub struct Timeline {
     pub calls_of: HashMap<SharedString, Vec<usize>>,
     /// The call that holds each sub-agent.
     pub agents: HashMap<SharedString, usize>,
+    /// Where what the agent sent the user on the way shows.
+    pub places: Places,
+    marked: Marked,
     /// The blocks that changed since they were last asked for (`take_touched`).
     touched: Vec<usize>,
     /// Moves with every change.
@@ -227,17 +240,21 @@ pub enum Followed {
 impl Timeline {
     pub fn of(message: &Message) -> Self {
         let mut timeline = Self::default();
-        timeline.build(message);
+        timeline.follow(message);
         timeline
     }
 
     /// Takes in what changed of the message.
     pub fn follow(&mut self, message: &Message) -> Followed {
-        if self.advance(message).is_some() {
+        // What shows elsewhere now divides the work anew.
+        let places = Places::of(message, &mut self.marked);
+        let stays = places == self.places;
+        if stays && self.advance(message).is_some() {
             return Followed::On;
         }
         let blocks = &message.blocks;
         let known = self.seen.len() <= blocks.len() && self.knows(blocks);
+        self.places = places;
         self.build(message);
         if known {
             Followed::Anew
@@ -519,6 +536,8 @@ impl Timeline {
         *self = Self {
             shape: Shape::of(message),
             buffer: message.blocks.as_ptr() as usize,
+            places: std::mem::take(&mut self.places),
+            marked: std::mem::take(&mut self.marked),
             stamp: self.stamp,
             trails: trails(message, length),
             parts: vec![Part::default()],
@@ -548,7 +567,7 @@ impl Timeline {
                 }
                 recorded += 1;
             }
-            match told(block, message) {
+            match self.told(at, block, message) {
                 Some(told) => {
                     self.see(block);
                     let next = Part {
@@ -559,12 +578,47 @@ impl Timeline {
                     self.last_part().told = Some(told);
                     self.parts.push(next);
                 }
-                None => self.place(at, block),
+                None => {
+                    self.place(at, block);
+                    self.shown_below(at, message);
+                }
             }
         }
         marks.for_each(|(_, mark)| self.divide(message, mark));
         // Worked out anew, all of it is new to whoever kept something of it.
         self.touched = (0..message.blocks.len()).collect();
+    }
+
+    /// Lays down what the calls that end with the one at `at` sent the user, where no text of the reply
+    /// places it.
+    fn shown_below(&mut self, at: usize, message: &Message) {
+        let mut stands = self.places.stands.iter();
+        let Some(number) = stands.position(|stand| stand.after == at) else {
+            return;
+        };
+        let first = tool_at(message, self.places.stands[number].first);
+        if let Some(first) = first {
+            self.push(format!("shown:{}", first.id).into(), Entry::Shown(number));
+        }
+    }
+
+    /// The message to the user that the comment at `at` is, if it is one, or stands for.
+    fn told(&self, at: usize, block: &Block, message: &Message) -> Option<Told> {
+        let Block::Activity(activity) = block else {
+            return None;
+        };
+        let progress = activity
+            .progress
+            .as_ref()
+            .filter(|_| activity.tool.is_none())?;
+        let told = message.interim.iter().find(|told| told.id == progress.id);
+        let is_one = told.is_some() || self.places.report == Some(at);
+        (is_one && !activity.text.trim().is_empty()).then(|| Told {
+            id: progress.id.clone(),
+            text: activity.text.clone(),
+            at: told.and_then(|told| told.at.clone()),
+            rest: self.places.messages.get(&at).cloned().unwrap_or_default(),
+        })
     }
 
     fn divide(&mut self, message: &Message, mark: Mark) {
@@ -586,23 +640,6 @@ impl Timeline {
             }
         }
     }
-}
-
-/// The message to the user that a comment is, if it is one.
-fn told(block: &Block, message: &Message) -> Option<Told> {
-    let Block::Activity(activity) = block else {
-        return None;
-    };
-    let progress = activity
-        .progress
-        .as_ref()
-        .filter(|_| activity.tool.is_none())?;
-    let told = message.interim.iter().find(|told| told.id == progress.id)?;
-    (!activity.text.trim().is_empty()).then(|| Told {
-        id: told.id.clone(),
-        text: activity.text.clone(),
-        at: told.at.clone(),
-    })
 }
 
 /// What divides the work, in the order it does. A compaction and a steer at the same place keep the

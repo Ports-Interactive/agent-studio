@@ -59,7 +59,7 @@ pub fn pieces(of: &Of, at: usize, cx: &mut App) -> Vec<Piece> {
     // The first part that shows opens the reply.
     let opening = divided.parts.iter().position(Part::shows);
     let opening = opening.unwrap_or(count - 1);
-    let mut told = answer::Shown::default();
+    let mut told = answer::Shown::beside(&divided.places);
     // Whether a steer stands right above, and nothing of the reply since.
     let mut after_steer = false;
     for (index, part) in divided.parts.iter().enumerate() {
@@ -171,7 +171,7 @@ fn part_pieces(
     );
     if let Some(told_now) = &part.told {
         let key = format!("told/{}", told_now.id);
-        let said = answer::told(of, &key, &told_now.text, told, cx);
+        let said = answer::told(of, &key, told_now, last, told, cx);
         pieces.extend(said.into_iter().map(Piece::beside));
     }
     if last {
@@ -186,8 +186,9 @@ fn part_pieces(
 /// When a part began, as its heading shows it: a message to the user by the time it was sent.
 fn began(of: &Of, part: &Part, cx: &App) -> Option<SharedString> {
     let created = &of.read(cx)?.created_at;
-    let at = match &part.told {
-        Some(told) => told.at.as_ref()?,
+    let sent = part.told.as_ref().and_then(|told| told.at.as_ref());
+    let at = match sent {
+        Some(at) => at,
         None if part.key.is_empty() => return clock(created),
         None => part.since.as_ref()?,
     };

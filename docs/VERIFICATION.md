@@ -1,5 +1,17 @@
 # Verification — 2026-09-08
 
+## What an agent sends on the way, in the window of 2.0 — 2026-12-24
+
+What the user reported and what comes of it are in the entry below, for 1.x's page and the Viewer. The window of 2.0 follows the same rule, worked out again in `native/src/work/timeline/places.rs`, whose tests have the cases of `shown-places.test.ts`. It reads a chat whole before it shows any of it, so nothing waits for its work here.
+
+- What is sent stands in rows of its own among the work, which fade in, move and fold as the others do. Find reads the words around it, and the file viewer steps to nothing that a closed Work history holds. Each file and visual is kept by what it is, not by where it stands, so it comes along as its reader left it.
+- In a real window, on a desktop nobody sees, over WebView2: `native-web-smoke chat` has a new step, in which a press turns a visual green below its call. It stays green as the work goes on under it, as a comment places it and in the answer, so one page shows it all the way.
+- Pictures beside 1.x's page: two new scenes, `shown-running` and `shown-report`, and 131 others that show chats, work, files or texts, 597 in all, none with a part out of place.
+- Found by the new scenes, and there before: what follows a message to the user that ends in a list stood 5 px too high. A text keeps the margin of its last item now where nothing larger follows it.
+- Time, over a reply of 15,000 blocks that runs, beside other chats' builds (`work::measures`): with 40 comparisons in its work an event takes 0.62 ms instead of 0.34 to 0.36 until its rows are made, and the frame after it no longer than without them (3.3 and 3.6 ms, in the middle, as a call begins).
+- Checks on the final code: 1,613 native tests, 17 of them new; `cargo fmt --check`; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `native-web-smoke` for chats and files. Of the core, its 1,287 tests as this window builds it, of which one waits 20 seconds for a real process, ran out of them beside two builds, and passed alone. Of the page as it is on this branch, `npm run check`, 1,772 unit tests, and 114 browser tests, two of which ran out of time as well and passed alone.
+- Not exercised: the installed app, a Mac, and a real agent that sends files with the new guidance.
+
 ## What an agent sends on the way stands where it sent it — 2026-12-24
 
 The user wrote, with a picture of a reply of three hours that had two comparisons at its end, below the card of what it waited for: "I noticed some images showing at the bottom even thought the chat didn't finished yet, sometimes I even feel they send some of these by mistake because some of them are grouped at the end with no text there (but it's just a suspicion)".

@@ -8,7 +8,7 @@ use super::{
     image::{Pictured, Row, Side, Tile, gallery_row, thumbnail, widest, widest_gallery},
     model_card, picture, player,
     shelf::{Kept, found, held},
-    shown::{self, Run, Shown, aspect, gallery_rows, is_comparison, placed},
+    shown::{self, Run, Shown, Together, aspect, gallery_rows, is_comparison, placed},
     surface::Stands,
     table_card, video, viewer,
 };
@@ -18,6 +18,7 @@ use crate::{
     look::HasLook,
     model::{FileKind, SentFiles},
     ui::{TextStyles, icon, measured, part, spoken},
+    work,
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, ElementId, Entity, IntoElement, ParentElement, SharedString,
@@ -35,10 +36,19 @@ const AFTER: f32 = 14.;
 /// Files that stand together: those of one call, or images of several placed side by side.
 pub struct Set {
     pub ids: Vec<SharedString>,
+    /// Where in the reply's work they stand (`shown::Together`).
+    within: Option<usize>,
     pub groups: Vec<Rc<SentFiles>>,
     pub runs: Vec<Run>,
     /// They stand side by side, one beside the other in what they show.
     pub compares: bool,
+}
+
+impl Set {
+    /// Whether its reader has it in the chat: what stands in the work of a reply folds away with that.
+    pub fn is_in_sight(&self, of: &Of, cx: &mut App) -> bool {
+        self.within.is_none_or(|at| work::in_sight(of, at, cx))
+    }
 }
 
 /// The files of one message, worked out once for each change of it.
@@ -66,11 +76,13 @@ pub fn sets(of: &Of, cx: &mut App) -> Vec<Rc<Set>> {
     if known.read(cx).changes == Some(changes) {
         return known.read(cx).sets.clone();
     }
+    let places = work::timeline_of(of, cx, |timeline| timeline.places.clone());
     let Some(message) = of.read(cx) else {
         return Vec::new();
     };
     let files = message.files();
-    let sets = placed(message).into_iter().map(|ids| {
+    let placed = placed(message, &places.unwrap_or_default()).into_iter();
+    let sets = placed.map(|Together { ids, within }| {
         let group = |id: &SharedString| files.iter().find(|group| group.id == *id);
         let groups: Vec<_> = ids
             .iter()
@@ -80,6 +92,7 @@ pub fn sets(of: &Of, cx: &mut App) -> Vec<Rc<Set>> {
             compares: groups.len() == 1 && is_comparison(&groups[0]),
             runs: shown::runs(&groups),
             ids,
+            within,
             groups,
         })
     });
@@ -95,7 +108,8 @@ pub fn sets(of: &Of, cx: &mut App) -> Vec<Rc<Set>> {
 /// not on screen: the nearest to one that is, or else from the end of a message `above` the view and
 /// from the beginning of another. Answers how many do. It costs a view of the browser each.
 pub fn get_ready(of: &Of, above: bool, most: usize, window: &mut Window, cx: &mut App) -> usize {
-    let sets = sets(of, cx);
+    let mut sets = sets(of, cx);
+    sets.retain(|set| set.is_in_sight(of, cx));
     let runs = sets.iter().flat_map(|set| &set.runs);
     let played = runs.filter_map(|run| match run {
         Run::One(FileKind::Video | FileKind::Audio, shown) => File::of(of, shown, Stands::Over, cx),

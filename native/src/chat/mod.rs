@@ -41,6 +41,7 @@ mod tests;
 mod toolbar;
 mod welcome;
 
+pub use answer::placed;
 #[cfg(test)]
 pub use find::held as search_held;
 pub use find::{Find, FindNext, FindPrevious};
@@ -56,7 +57,10 @@ use crate::{
     text::{Blocks, Passage, Said},
     ui::made_of,
 };
-use gpui_kit::{AnyElement, App, Entity, IntoElement as _, SharedString, Window, div};
+use gpui_kit::{
+    AnyElement, App, Entity, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    Window, div, px,
+};
 use recall::Recalls;
 use std::{cell::Cell, rc::Rc};
 
@@ -147,11 +151,40 @@ impl Piece {
         self
     }
 
+    /// It as `draw` draws it, in all else what it was.
+    pub fn drawn_by(self, draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Self {
+        let made = Self::new(self.key.clone(), self.version, draw);
+        Self {
+            made: made.made,
+            draw: made.draw,
+            ..self
+        }
+    }
+
     /// The room it asks for above and below itself, as a block's margins in CSS: between two pieces of
     /// a reply the larger of the two that meet counts, and not their sum.
     pub fn margins(mut self, above: f32, below: f32) -> Self {
         self.margins = [above, below];
         self
+    }
+
+    /// The room it asks for around itself, of which the pieces beside it share nothing: `above` and
+    /// `below` in place of the first of its margins and the last.
+    pub fn inset(self, above: f32, below: f32) -> Self {
+        let [over, under] = self.margins;
+        let draw = self.draw.clone();
+        let margins = [
+            if above > 0. { 0. } else { over },
+            if below > 0. { 0. } else { under },
+        ];
+        let version = made_of((self.version, above.to_bits(), below.to_bits()));
+        let mut piece = self.drawn_by(move |window, cx| {
+            let drawn = draw(window, cx);
+            let room = div().w_full().pt(px(above)).pb(px(below));
+            room.child(drawn).into_any_element()
+        });
+        (piece.margins, piece.version) = (margins, version);
+        piece
     }
 
     /// It may draw as far as `below` under itself, beside what follows, and is drawn for as long as that

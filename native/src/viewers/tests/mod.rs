@@ -218,6 +218,11 @@ fn name(cx: &mut VisualTestContext) -> String {
     shown(cx).0
 }
 
+/// As `shown`, where a viewer is open.
+pub fn viewer_shows(cx: &mut VisualTestContext) -> Option<(String, Option<usize>, usize)> {
+    is_open(cx).then(|| shown(cx))
+}
+
 /// A chat whose replies show an image, a table, a file of no known kind, a document and a comparison.
 fn everything() -> Vec<Value> {
     let sheet = "text/csv";

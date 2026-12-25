@@ -37,25 +37,6 @@ impl Icon {
         self
     }
 
-    /// Turns it by a share of a whole turn, about its middle.
-    pub fn turned(mut self, turn: f32) -> Self {
-        self.turned = turn;
-        self
-    }
-
-    /// Turns it once a second while something is under way, as Spinner.svelte turns the icon it is
-    /// given: the window does it at each frame without drawing anything again.
-    pub fn spins(mut self, spins: bool) -> Self {
-        self.spins = spins;
-        self
-    }
-
-    /// Keeps its size whatever the interface text's.
-    pub fn unscaled(mut self) -> Self {
-        self.unscaled = true;
-        self
-    }
-
     /// How large it is drawn.
     pub fn drawn_size(&self, cx: &App) -> Pixels {
         let look = cx.look();

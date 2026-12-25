@@ -424,11 +424,13 @@ fn calls(message: &Message, folder: Option<&str>, took: f64) -> Vec<Ran> {
             Some("pcWait" | "workflowWait") => Family::Hold,
             _ => Family::Work,
         };
+        // What a command is for, in its agent's words, says more than how it begins.
+        let why = tool.detail.as_ref().filter(|_| tool.command.is_some());
+        let why = why.filter(|why| !why.is_empty()).map(ToString::to_string);
+        let does_what = || format!("{} {}", does.verb, short(&target)).trim().to_owned();
         Some(Ran {
             id: tool.id.clone(),
-            says: format!("{} {}", does.verb, short(&target))
-                .trim()
-                .to_owned(),
+            says: why.unwrap_or_else(does_what),
             whole: format!("{} {target}, {}", does.verb, time((ran / 1000.).max(1.))),
             family,
             from,

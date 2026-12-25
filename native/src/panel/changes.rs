@@ -128,8 +128,8 @@ pub fn tile(of: &Of, cx: &mut App) -> Vec<Child> {
     let [added, removed] = sums(files);
     let sum = el("b.tile-nums")
         .child(el("span.add").child(format!("+{added}")))
-        .child(" ")
-        .child(el("span.del").child(crate::kit::minus(removed)));
+        .children((removed > 0).then(|| el("span").child(" ")))
+        .children((removed > 0).then(|| el("span.del").child(crate::kit::minus(removed))));
     vec![
         name.into(),
         sum.into(),

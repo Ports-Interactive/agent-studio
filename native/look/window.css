@@ -67,7 +67,7 @@
 /* ---------- the chat ---------- */
 .as .day { display: flex; justify-content: center; margin: 4px 0 -6px; color: var(--text-faint); font: 400 var(--fs-s) / 1.4 var(--ui); }
 .as .story > .aside { padding: 0 0 6px 32px; } .as .aside.is-warn { color: var(--warning); } .as .aside.is-bad { color: var(--danger); } .as .aside > span { min-width: 0; } .as .asides { display: grid; gap: 4px; }
-.as .after b.del { color: var(--danger); } .as .after { margin-left: -7px; } .as .story > .after { margin-left: 25px; } .as .after > button:first-of-type { margin-left: 0; } .as .after > .stopped:first-child { padding-left: 7px; } .as .after > .stopped + button:first-of-type { margin-left: -7px; } .as .more-cards { display: flex; } .as .look[aria-pressed='true'] .look-pic { box-shadow: 0 0 0 1px var(--border-hover), 0 0 0 3px var(--accent-strong); } .as .hovered.on { opacity: 1; } .as .thought { min-width: 0; } .as .en > div { min-width: 0; }
+.as .after b.del { color: var(--danger); } .as .after { margin-left: -7px; } .as .story > .after { margin-left: 25px; } .as .after > button:first-of-type { margin-left: 0; } .as .after > .stopped:first-child { padding-left: 7px; } .as .after > .stopped + button:first-of-type { margin-left: -7px; } .as .more-cards { display: flex; margin-left: -7px; } .as .look[aria-pressed='true'] .look-pic { box-shadow: 0 0 0 1px var(--border-hover), 0 0 0 3px var(--accent-strong); } .as .hovered.on { opacity: 1; } .as .thought { min-width: 0; } .as .en > div { min-width: 0; }
 .as .mine > .st-head { min-width: 180px; }
 .as .mail-from { display: block; border-radius: var(--r1); text-align: left; } .as .mail-from:hover b { color: var(--text); }
 .as .naming > div { flex: 1; }

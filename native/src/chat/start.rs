@@ -33,7 +33,7 @@ pub fn start(
         .on_drop(move |own: &ExternalText, window, cx| {
             text.update(cx, |composer, cx| composer.drop_text(own, window, cx));
         })
-        .child(frame::head("New chat", None, Vec::new(), window, cx))
+        .child(frame::page_head("New chat", None, Vec::new(), window, cx))
         .child(begin(composer, wide, scroll, window, cx))
         .children(drops)
 }

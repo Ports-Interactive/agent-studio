@@ -36,6 +36,8 @@ pub struct Line<'a> {
     pub ground: Option<Hsla>,
     /// Its number in each column of them.
     pub numbers: [Option<u64>; 2],
+    /// A sign in place of its second number, at the beginning of that column.
+    pub sign: Option<(char, Hsla)>,
     /// It stands across the columns of numbers, with room above and below, as a heading among the
     /// lines does.
     pub heads: bool,
@@ -618,14 +620,25 @@ impl CodeLines {
 
     fn paint_numbers(
         &self,
-        numbers: [Option<u64>; 2],
+        of: &Line,
         origin: Point<Pixels>,
         window: &mut Window,
         cx: &mut App,
     ) {
         let (set, look) = (&self.set, cx.look());
         let mut right = origin.x;
-        for (column, number) in set.numbers.iter().zip(numbers) {
+        if let (Some((sign, color)), Some(first)) = (of.sign, set.numbers.first()) {
+            let line = Line {
+                color: Some(color),
+                ..Line::default()
+            };
+            let text = sign.to_string();
+            let runs = set.runs(&text, &line, 0, &look);
+            let shaped = window.text_system().shape_line(text.into(), set.size, &runs, None);
+            let corner = point(origin.x + first.width, origin.y);
+            let _ = shaped.paint(corner, set.leading, TextAlign::Left, None, window, cx);
+        }
+        for (column, number) in set.numbers.iter().zip(of.numbers) {
             right += column.width;
             let Some(number) = number else { continue };
             let line = Line {
@@ -792,7 +805,7 @@ impl Element for CodeLines {
                         continue;
                     }
                     let (y, room) = row(at);
-                    self.paint_numbers(line.numbers, point(left, y + room), window, cx);
+                    self.paint_numbers(&line, point(left, y + room), window, cx);
                 }
             });
         }

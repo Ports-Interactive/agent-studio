@@ -310,7 +310,6 @@ impl From<Item> for Child {
         let own = el("button.item")
             .class_if(item.danger, "danger")
             .disabled(item.off);
-        let own = own.key(SharedString::from(format!("menu/{}", item.name)));
         let own = item.class.iter().fold(own, |own, class| own.class(class));
         let own = match item.on {
             None => own.role("menuitem"),

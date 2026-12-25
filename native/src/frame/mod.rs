@@ -7,7 +7,7 @@ pub mod keys;
 mod tabs;
 mod window_keys;
 
-pub use head::head;
+pub use head::{head_of, page_head};
 pub use tabs::{TopTabs, to_list};
 pub use window_keys::window_keys;
 

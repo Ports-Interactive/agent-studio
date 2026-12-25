@@ -8,7 +8,7 @@ use crate::{
     sidebar::{
         flights::{Laid, Shared},
         headings::{self, Heading},
-        lines::Line,
+        lines::{Empty, Line},
         rows::{self, Drawing},
         state::{Scope, folder_key, lists, section_key},
     },
@@ -83,7 +83,18 @@ fn draw(
             let field = list.read(cx).seek().clone();
             headings::seek(&field)
         }
-        Line::Empty(what) => headings::empty(*what),
+        Line::Empty(what) => {
+            // Nothing is known of them until they were read.
+            let model = cx.model().clone();
+            let read = match what {
+                Empty::Workflows => model.flows.read(cx).settled(),
+                _ => model.workspace.read(cx).is_ready(),
+            };
+            match read {
+                true => headings::empty(*what),
+                false => el("div.empty").key("empty"),
+            }
+        }
         Line::Backs(chats) => {
             let list = list.clone();
             let place = move |id: &SharedString, cx: &mut App| {

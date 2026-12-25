@@ -324,7 +324,8 @@ fn place(of: &Of, cx: &mut App) -> El {
         .filter(|path| !path.is_empty())
     {
         // Its end tells more than its beginning.
-        let own = el("dd.path").title(path.clone()).child(path.clone());
+        let own = el("dd.path").title(path.clone());
+        let own = crate::chat::path(own, &path);
         rows.push(el("div").child(el("dt").child("Folder")).child(own));
     }
     let branch = Pulls::get(cx).and_then(|pulls| pulls.read(cx).branch(&of.id).cloned());

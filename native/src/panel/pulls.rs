@@ -278,6 +278,11 @@ pub fn makes_one(tool: &crate::model::Tool) -> bool {
     done && (named || asked(&tool.command) || asked(&tool.input) || asked(&tool.detail))
 }
 
+/// Whether the agent of a chat opened a pull request, as far as the chat tells.
+pub fn names_one(of: &super::Of, cx: &App) -> bool {
+    !made(&of.chat.read(cx).messages).is_empty()
+}
+
 /// The addresses of pull requests in `text`.
 fn addresses(text: &str) -> impl Iterator<Item = SharedString> + '_ {
     text.match_indices("https://").filter_map(|(at, _)| {

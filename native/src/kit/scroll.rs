@@ -3,7 +3,10 @@
 use super::El;
 use crate::ui::{self, Scrolls};
 pub use crate::ui::ScrollsBy;
-use gpui_kit::{App, ElementId, InteractiveElement as _, ScrollHandle, Window};
+use gpui_kit::{
+    App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _, ScrollHandle,
+    SharedString, Styled as _, Window, div,
+};
 
 fn within(own: El, scrolls: Scrolls) -> El {
     let Scrolls {
@@ -50,9 +53,17 @@ pub fn scrolled_by(
     scrolled_with(id, by, own, window, cx)
 }
 
-/// `own` scrolled sideways alone.
+/// `own` scrolled sideways alone. Its bar comes with the pointer: one under every wide thing in sight would
+/// be all one sees.
 pub fn sideways(id: impl Into<ElementId>, own: El, window: &mut Window, cx: &mut App) -> El {
-    let by = ScrollsBy::default();
-    let scrolls = ui::scrolls(id.into(), [true, false], by, window, cx);
-    within(own, scrolls)
+    let id = id.into();
+    let group = SharedString::from(format!("{id:?}/sideways"));
+    let mut scrolls = ui::scrolls(id, [true, false], ScrollsBy::default(), window, cx);
+    let bars = std::mem::take(&mut scrolls.bars).into_iter().map(|bar| {
+        let own = div().absolute().inset_0().invisible();
+        let own = own.group_hover(group.clone(), |own| own.visible());
+        own.child(bar).into_any_element()
+    });
+    scrolls.bars = bars.collect();
+    within(own.group(group.clone()), scrolls)
 }

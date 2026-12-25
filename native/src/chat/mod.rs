@@ -38,7 +38,7 @@ mod tests;
 
 pub use answer::placed;
 pub use days::said_at;
-pub use story::agent_work;
+pub use story::{addressed, agent_work, path};
 #[cfg(test)]
 pub use find::held as search_held;
 pub use find::{FindNext, FindPrevious, open as open_find};

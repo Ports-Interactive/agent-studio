@@ -251,7 +251,7 @@ impl Now {
     }
 
     fn done(row: &Row) -> Vec<El> {
-        let said = row.last().and_then(crate::model::Message::last_line);
+        let said = row.last().and_then(crate::model::Message::first_words);
         let said = said.unwrap_or_else(|| "Its answer is ready.".into());
         let (read, away) = (row.id.clone(), row.id.clone());
         let key = |what: &str| SharedString::from(format!("now/{what}/{}", row.id));

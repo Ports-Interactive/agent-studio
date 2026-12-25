@@ -102,7 +102,6 @@ pub fn tabs<T: Clone + PartialEq + 'static>(
             .key(SharedString::from(format!("tab/{name}")))
             .role("tab")
             .selected(own == *value)
-            .title(name.clone())
             .child(name)
             .children(more.map(|more| el("small").child(more)))
             .press(move |_, window, cx| choose(to.clone(), window, cx))

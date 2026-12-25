@@ -228,10 +228,7 @@ fn mail(of: &Of, cx: &App) -> Vec<Mail> {
             let Some(text) = text.map(|fact| fact.value.clone()) else {
                 continue;
             };
-            let row = workspace.row(&to).or_else(|| {
-                let mut rows = workspace.rows();
-                rows.find(|row| row.title == to)
-            });
+            let row = crate::chat::addressed(&to, workspace);
             own.push(Mail {
                 id: tool.id.clone(),
                 out: true,

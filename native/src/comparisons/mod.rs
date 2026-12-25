@@ -93,6 +93,13 @@ pub fn stands_beside(chat: &SharedString, cx: &App) -> bool {
     runs.is_some_and(|runs| runs.len() > 1 && runs.contains(chat))
 }
 
+/// What can be done with the comparison of the chat `chat` as a whole, for its head.
+pub fn acts(chat: &str, cx: &App) -> Vec<El> {
+    let settings = cx.model().workspace.read(cx).settings();
+    let comparison = list::of(&settings.comparisons, chat);
+    comparison.map(|comparison| Grid::acts(comparison, cx)).unwrap_or_default()
+}
+
 /// The runs over the message's text while a new chat compares.
 pub fn chips(cx: &mut App) -> Option<El> {
     chips::chips(cx)

@@ -135,6 +135,11 @@ fn limited(of: &Of, limit: &SharedString, card: El, cx: &mut App) -> El {
     let wait = limits::wait(message, provider);
     let plan = limits::continuation(message).filter(|_| of.last);
     let named = account(of, message, cx);
+    // Another model has room where the limit is of this one alone.
+    let family = message.model_name.as_ref().and_then(|name| name.split(' ').next());
+    let alone = family.is_some_and(|family| {
+        family.len() > 2 && limit.to_lowercase().contains(&family.to_lowercase())
+    });
     // The time is read only while something here changes with it.
     let counts = wait.is_some() || plan.is_some();
     let now = if counts { cx.clock() } else { 0 };
@@ -174,6 +179,11 @@ fn limited(of: &Of, limit: &SharedString, card: El, cx: &mut App) -> El {
             .child(icon("chevron-down", 13.))
             .press(|_, _, cx| pick_account(cx))
     });
+    let models = (idle && alone).then(|| {
+        soft("Another model")
+            .key(of.key("limit/model"))
+            .press(|press, window, cx| composer::pick_model(press, window, cx))
+    });
     let (held, waits) = match &plan {
         Some(plan) if ours => (plan.held && plan.at <= now, !plan.held),
         _ => (false, false),
@@ -182,6 +192,7 @@ fn limited(of: &Of, limit: &SharedString, card: El, cx: &mut App) -> El {
         .child(light)
         .child(words)
         .children(another)
+        .children(models)
         .children(held.then(|| act("continue", "Go on", sidebar::go_on)))
         .children(held.then(|| act("dismiss", "Dismiss", sidebar::dismiss)))
         .children(waits.then(|| act("cancel", "Stop here", sidebar::stay)))

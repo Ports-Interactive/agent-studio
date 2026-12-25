@@ -2,6 +2,7 @@
 //! written, its lists, sending, steering and stopping, images and templates. Ported from 1.x's
 //! browser tests.
 mod acts;
+mod asked;
 mod drafts;
 mod engine;
 mod images;

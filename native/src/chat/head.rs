@@ -221,6 +221,28 @@ pub(super) fn head(
     window: &mut Window,
     cx: &mut App,
 ) -> El {
+    drawn(row, naming, None, window, cx)
+}
+
+/// The head of the comparison whose runs show side by side, by its first run: what can be done with it
+/// comes before what can be done with any chat.
+pub(super) fn head_of_runs(
+    row: &Row,
+    naming: Option<El>,
+    acts: Vec<El>,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    drawn(row, naming, Some(acts), window, cx)
+}
+
+fn drawn(
+    row: &Row,
+    naming: Option<El>,
+    runs: Option<Vec<El>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
     let phone = Fit::of(window).phone();
     let tabbed = frame::tabbed(window, cx);
     let own = cx.own();
@@ -259,16 +281,20 @@ pub(super) fn head(
         .children(project)
         .children(slash)
         .child(name)
-        .children((!phone).then(|| chips(row, cx)).into_iter().flatten());
+        .children((!phone && runs.is_none()).then(|| chips(row, cx)).into_iter().flatten());
     let id = row.id.clone();
     let list: Vec<String> = match phone {
         true => vec!["more".into(), "panel".into()],
         false => own.head.clone(),
     };
-    let pieces: Vec<El> = list
+    // Its runs have branches, times and a side panel of their own.
+    let of_all = |name: &&String| runs.is_none() || matches!(name.as_str(), "archive" | "more");
+    let own: Vec<El> = list
         .iter()
+        .filter(of_all)
         .filter_map(|name| piece(name, row, window, cx))
         .collect();
+    let pieces: Vec<El> = runs.into_iter().flatten().chain(own).collect();
     el("header.head")
         .key("chat/head")
         .attr("data-part", "header")

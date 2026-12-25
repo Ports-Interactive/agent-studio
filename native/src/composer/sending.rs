@@ -109,6 +109,9 @@ impl Composer {
     /// Sends what is written as its button does, or with `other` the other way while a reply runs:
     /// after that, or into it. What a reply cannot take waits for the next one either way.
     pub(super) fn submit(&mut self, other: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.answers(cx) {
+            return self.answer(cx);
+        }
         let runs = self.standing.as_ref().is_some_and(|it| it.running.is_some());
         let steers = self.steers_first(cx) != other;
         if runs && steers && self.can_reach() && !self.is_held() && self.has_content() {

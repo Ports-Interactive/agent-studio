@@ -301,7 +301,14 @@ impl Render for ChatPage {
         self.filled = self.card.is_some() || compares;
         let view = el("div.view").key("chat").role("region").says("Chat");
         if let Some(grid) = compared {
-            return view.put(grid);
+            let lead = id.as_ref().map(|id| comparisons::listed_by(id, cx));
+            let row = lead.and_then(|id| cx.model().workspace.read(cx).row(&id).cloned());
+            let head = row.map(|row| {
+                let naming = head::naming(&mut self.naming, &row, window, cx);
+                let acts = comparisons::acts(&row.id, cx);
+                head::head_of_runs(&row, naming, acts, window, cx)
+            });
+            return view.children(head).put(grid);
         }
         let Some(chat) = self.shown_chat(cx).cloned() else {
             return match self.card {

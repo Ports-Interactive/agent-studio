@@ -9,9 +9,8 @@ use crate::window::Stage;
 use agent_studio_native::{
     assets::Assets,
     chat::{FolderAsk, ask_for_folder},
-    context, format, look,
+    context, format, frame, look,
     model::{HasModel, Model, Place, staged::Staged},
-    reservations, resources,
     settings::Played,
     shell::Shell,
     ui, usage, web,
@@ -25,13 +24,16 @@ use windows_sys::Win32::UI::{Input::KeyboardAndMouse::SetActiveWindow, Shell::Se
 
 /// Everything it can do, in this order.
 const PARTS: &[&str] = &[
-    "connections",
-    "settings",
+    "now",
+    "accounts",
+    "looks",
+    "about",
+    "limits",
     "costs",
+    "hours",
+    "computer",
     "long-chat",
     "time",
-    "reservations",
-    "resources",
     "context",
     "folders",
     "swaps",
@@ -95,7 +97,7 @@ pub fn run(
     Ok(())
 }
 
-/// Has what the windows list be as long as it gets: hundreds of reservations, programs and folders.
+/// Has what the pages list be as long as it gets: hundreds of reservations, programs and folders.
 fn fill(staged: &Staged) {
     const TIMES: usize = 40;
     let sample = |name: &str| -> Value {
@@ -103,11 +105,8 @@ fn fill(staged: &Staged) {
         let text = std::fs::read(format!("{file}{name}.json")).unwrap_or_default();
         serde_json::from_slice(&text).unwrap_or_default()
     };
-    let window = sample("reservations-window");
-    let past = window["past"]["history"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
+    let world = &sample("world")["answers"];
+    let past = world["pc_history"].as_array().cloned().unwrap_or_default();
     let history = (0..TIMES).flat_map(|turn| {
         past.iter().map(move |record| {
             let mut record = record.clone();
@@ -117,9 +116,9 @@ fn fill(staged: &Staged) {
     });
     let history: Vec<Value> = history.collect();
     staged.answers("pc_history", move |_| Ok(history.clone().into()));
-    let state = window["now"]["state"].clone();
+    let state = world["pc_state"].clone();
     staged.answers("pc_state", move |_| Ok(state.clone()));
-    let mut used = sample("resources")["usage"].clone();
+    let mut used = world["resource_usage"].clone();
     if let Some(owners) = used["details"]["owners"].as_array_mut() {
         for owner in owners {
             let programs = owner["programs"].as_array().cloned().unwrap_or_default();
@@ -170,21 +169,27 @@ impl Pages {
 
     async fn does(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {
         match part {
-            "connections" => self.scrolls(part, Place::Connections, cx).await,
-            "settings" => self.scrolls(part, Place::Settings, cx).await,
-            "costs" => self.scrolls(part, Place::Usage, cx).await,
+            "now" => self.scrolls(part, Place::Now, cx).await,
+            "accounts" | "looks" | "about" => {
+                let page = if part == "looks" { "look" } else { part }.to_owned();
+                cx.update(|cx| frame::go_setting(page, cx));
+                self.wheel(part, cx).await
+            }
+            "limits" | "costs" | "hours" | "computer" => {
+                let page = if part == "hours" { "time" } else { part }.to_owned();
+                cx.update(|cx| frame::go_usage(page, cx));
+                self.wheel(part, cx).await
+            }
             "long-chat" => self.scrolls(part, Place::Chat(self.long()?), cx).await,
             "time" => {
                 let chat = self.long()?;
                 self.over(part, move |_, cx| usage::time_report(&chat, None, cx), cx)
                     .await
             }
-            "reservations" => self.over(part, |_, cx| reservations::open(cx), cx).await,
-            "resources" => self.over(part, |_, cx| resources::open(cx), cx).await,
             "context" => self.over(part, |_, cx| context::open(cx), cx).await,
             "folders" => self.over(part, folders, cx).await,
             "swaps" => {
-                let pages = [Place::Connections, Place::Settings, Place::Usage];
+                let pages = [Place::Now, Place::Settings, Place::Usage];
                 self.swaps(part, pages.to_vec(), cx).await
             }
             "swap-chats" => {
@@ -194,7 +199,7 @@ impl Pages {
             "resize-chat" | "resize-page" => {
                 let place = match part {
                     "resize-chat" => Place::Chat(self.long()?),
-                    _ => Place::Connections,
+                    _ => Place::Settings,
                 };
                 self.goes(place, cx);
                 self.stage.rest(900, cx).await;

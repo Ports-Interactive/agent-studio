@@ -507,11 +507,11 @@ pub fn pulsing() -> Option<TimedTransformation> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{El, Face, Own, el};
     use gpui_kit::{
-        Context, FontFallbacks, FontFeatures, IntoElement, Render, TestAppContext,
+        AppContext as _, Context, FontFallbacks, FontFeatures, IntoElement, Render, TestAppContext,
         VisualTestContext,
     };
     use std::cell::Cell;
@@ -524,6 +524,9 @@ mod tests {
         .goes { height: 20px; background: #ff0000; animation: goes 2.6s ease-in-out infinite }
         @keyframes comes { from { opacity: 0; translate: 0 10px } }
         @keyframes goes { 50% { opacity: 0.4 } }
+        .room { container-type: inline-size }
+        .room i { display: block; height: 10px }
+        @container (max-width: 100px) { .room i { height: 30px } }
         .lists b:first-child { width: 7px }
         .lists:has(> i:first-child) { height: 40px }
     ";
@@ -546,7 +549,8 @@ mod tests {
         })
     }
 
-    fn window(shows: impl Fn() -> El + 'static, cx: &mut TestAppContext) -> &mut VisualTestContext {
+    /// A window that shows what `shows` makes, by a sheet of these tests.
+    pub(crate) fn window(shows: impl Fn() -> El + 'static, cx: &mut TestAppContext) -> &mut VisualTestContext {
         cx.update(|cx| {
             let sheet = Rc::new(Page::read(&[SHEET]));
             Page::show(sheet, Rc::new(Own::default()), Rc::new(face), cx);
@@ -555,7 +559,7 @@ mod tests {
         cx
     }
 
-    fn passes(cx: &mut VisualTestContext, milliseconds: u64) {
+    pub(crate) fn passes(cx: &mut VisualTestContext, milliseconds: u64) {
         cx.executor()
             .advance_clock(Duration::from_millis(milliseconds));
         cx.update(|window, _| window.refresh());

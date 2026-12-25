@@ -18,7 +18,12 @@ use gpui_kit::{
 };
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+    sync::Arc,
+};
 use tiny_skia::{
     Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, Path, PathBuilder,
     Pixmap, Point, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
@@ -417,8 +422,8 @@ impl Drawing {
         self.gather(placed, &self.parts, 1., &mut marks, window, cx);
         let shown = Rc::new(Shown {
             one: one_color(&marks),
+            name: format!("drawing-{}-{:x}", self.id, form_of(&marks)).into(),
             marks,
-            name: format!("drawing-{}-{:x}", self.id, key.0).into(),
             pictures: RefCell::default(),
         });
         let page = cx.global::<Page>();
@@ -524,6 +529,28 @@ impl Drawing {
     }
 }
 
+/// A number for how `marks` come out whatever color they are in, the same wherever that is: a mask is
+/// rasterized once for all of the window.
+fn form_of(marks: &[Mark]) -> u64 {
+    let mut hash = DefaultHasher::new();
+    let strength = |shade: &Shade| match shade {
+        Shade::Plain(color) => color.a.to_bits(),
+        Shade::Along { .. } => 0,
+    };
+    for mark in marks {
+        Rc::as_ptr(&mark.path).hash(&mut hash);
+        let fill = mark.fill.as_ref();
+        fill.map(|(shade, even_odd)| (strength(shade), *even_odd))
+            .hash(&mut hash);
+        let stroke = mark.stroke.as_ref();
+        stroke
+            .map(|(shade, stroke)| (strength(shade), format!("{stroke:?}")))
+            .hash(&mut hash);
+        (mark.opacity.to_bits(), mark.fixed).hash(&mut hash);
+    }
+    hash.finish()
+}
+
 /// The color all of `marks` are drawn in, if it is one.
 fn one_color(marks: &[Mark]) -> Option<Hsla> {
     let mut one = None;
@@ -540,6 +567,44 @@ fn one_color(marks: &[Mark]) -> Option<Hsla> {
         }
     }
     one
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        el,
+        motion::tests::{passes, window},
+        svg,
+    };
+    use gpui_kit::TestAppContext;
+    use std::{cell::RefCell, rc::Rc};
+
+    /// The same picture in the same size is one mask, in whatever color and wherever it stands: one that
+    /// is rasterized for each place would flicker in as that comes into view.
+    #[gpui_kit::test]
+    fn a_picture_is_the_same_wherever_it_stands(cx: &mut TestAppContext) {
+        const RING: &str = r#"<svg viewBox="0 0 8 8" fill="none" stroke="currentColor"><path d="M1 1h6v6h-6z"/></svg>"#;
+        let names = Rc::new(RefCell::new(Vec::new()));
+        let cx = window(
+            || {
+                let ring = |color: &str| el("p").style(format!("color: {color}")).child(svg(RING));
+                let faint = el("p").style("stroke-width: 3").child(svg(RING));
+                el("div").child(ring("#ff0000")).child(el("div").child(ring("#00ff00"))).child(faint)
+            },
+            cx,
+        );
+        passes(cx, 0);
+        cx.update(|_, cx| {
+            let page = cx.global::<crate::Page>();
+            let drawn = page.drawn.borrow();
+            names.borrow_mut().extend(drawn.values().map(|shown| shown.name.clone()));
+        });
+        let mut names = names.take();
+        assert_eq!(names.len(), 3);
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), 2, "{names:?}");
+    }
 }
 
 impl Shown {

@@ -104,6 +104,13 @@ impl Page {
         Sheet::new(&all)
     }
 
+    /// Tells which rules hold in `room`, all there is to it.
+    fn holds(&self, room: Room, hash: &mut impl Hasher) {
+        for asked in &self.bounds {
+            asked.holds(room).hash(hash);
+        }
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision.get()
     }
@@ -313,8 +320,14 @@ pub fn around() -> Option<Rc<Placed>> {
 /// it was drawn is drawn again then.
 pub fn standing(cx: &App) -> u64 {
     let page = cx.global::<Page>();
-    let around = around().map_or(0, |placed| placed.key);
-    stirred(page.revision(), around)
+    let mut hash = DefaultHasher::new();
+    if let Some(around) = around() {
+        around.key.hash(&mut hash);
+        if let Some(room) = own_room(&around, cx) {
+            page.holds(room, &mut hash);
+        }
+    }
+    stirred(page.revision(), hash.finish())
 }
 
 /// Counts a child that is no element of the sheet's, such as a view, and tells which it is.
@@ -421,10 +434,7 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
     };
     let states = new.states | (new.touched)(path, asks, window, cx);
     let room = parent.and_then(|parent| match parent.worked.own.contains {
-        true => {
-            let wide = *cx.try_global::<Rooms>()?.0.borrow().get(&parent.path)?;
-            Some((wide, parent.worked.own.letters.size))
-        }
+        true => own_room(parent, cx),
         false => parent.room,
     });
     let standing = Standing {
@@ -455,12 +465,8 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
             own.value.hash(&mut hash);
             format!("{:?}", own.what).hash(&mut hash);
         }
-        // Which rules hold by it tells enough.
         if let Some(room) = room {
-            let page = cx.global::<Page>();
-            for asked in &page.bounds {
-                asked.holds(room).hash(&mut hash);
-            }
+            cx.global::<Page>().holds(room, &mut hash);
         }
         hash.finish()
     };
@@ -504,8 +510,17 @@ struct Rooms(RefCell<FxHashMap<u64, f32>>);
 
 impl Global for Rooms {}
 
-/// Notes how wide a box came out whose rules go by that. The frame is drawn again before it shows
-/// where that changes them.
+/// The room `placed` gives what is in it, where rules go by that and it was laid out before.
+fn own_room(placed: &Placed, cx: &App) -> Option<Room> {
+    if !placed.worked.own.contains {
+        return None;
+    }
+    let wide = *cx.try_global::<Rooms>()?.0.borrow().get(&placed.path)?;
+    Some((wide, placed.worked.own.letters.size))
+}
+
+/// Notes how wide a box came out whose rules go by that. Where that changes them, the view it is of is
+/// drawn again before the frame shows, and with it what is kept in it (`standing`).
 pub fn note_room(path: u64, width: f32, em: f32, window: &mut Window, cx: &mut App) {
     let rooms = cx.default_global::<Rooms>();
     let before = rooms.0.borrow_mut().insert(path, width);
@@ -521,7 +536,8 @@ pub fn note_room(path: u64, width: f32, em: f32, window: &mut Window, cx: &mut A
         None => holds(width).contains(&true),
     };
     if changes {
-        window.refresh();
+        let view = window.current_view();
+        window.defer(cx, move |_, cx| cx.notify(view));
     }
 }
 
@@ -703,4 +719,56 @@ fn look_for(
             look_for(child, combinator, selector, Some(&own), found);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        el,
+        motion::tests::{passes, window},
+        standing,
+    };
+    use gpui_kit::{
+        AppContext as _, Context, IntoElement, Render, TestAppContext, Window, px,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    /// What is kept as it was drawn goes by the room it is in as anything else does.
+    #[gpui_kit::test]
+    fn what_is_kept_is_drawn_again_as_its_room_changes(cx: &mut TestAppContext) {
+        struct Kept(Rc<Cell<f32>>);
+        impl Render for Kept {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let high = self.0.clone();
+                el("i").lies(move |bounds, _, _| high.set(bounds.size.height.as_f32()))
+            }
+        }
+        #[derive(IntoElement)]
+        struct Asks(gpui_kit::Entity<Kept>);
+        impl gpui_kit::RenderOnce for Asks {
+            fn render(self, _: &mut Window, cx: &mut gpui_kit::App) -> impl IntoElement {
+                self.0.kept(px(80.), standing(cx))
+            }
+        }
+        let wide = Rc::new(Cell::new(300));
+        let high = Rc::new(Cell::new(0.));
+        let view = cx.new(|_| Kept(high.clone()));
+        let own = wide.clone();
+        let cx = window(
+            move || {
+                let view = view.clone();
+                let room = el("div.room").style(format!("width: {}px", own.get()));
+                room.put(Asks(view))
+            },
+            cx,
+        );
+        passes(cx, 0);
+        assert_eq!(high.get(), 10.);
+        wide.set(90);
+        passes(cx, 0);
+        assert_eq!(high.get(), 30.);
+        wide.set(300);
+        passes(cx, 0);
+        assert_eq!(high.get(), 10.);
+    }
 }

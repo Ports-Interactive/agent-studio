@@ -15,13 +15,14 @@ use crate::{
     paint,
     press::{By, Hooks, Press, Pressed, comes_into_view, hear, role_of, toggled},
     select::{Among, Sign, States},
+    told::{is_called_by_its_words, told, within_called},
     touch::{BY_POINTER, Touch, follow, touch, touches},
 };
 use gpui_kit::{
     AnyElement, App, Bounds, ContentMask, Element, ElementId, FocusHandle, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId,
     Overflow, Pixels, Point, Refineable, SharedString, StatefulInteractiveElement, Style,
-    StyleRefinement, Window, point, px,
+    StyleRefinement, Window, accesskit::Role, point, px,
 };
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -113,6 +114,8 @@ pub struct El {
     title: Option<SharedString>,
     /// Whether Tab comes to it, where that is said.
     tab: Option<isize>,
+    /// What it is and is called as assistive technology is told, while any listens.
+    called: Option<(Role, SharedString)>,
     /// Its press is the pointer's alone.
     points: bool,
     beneath: Vec<AnyElement>,
@@ -205,6 +208,7 @@ impl El {
             says: None,
             title: None,
             tab: None,
+            called: None,
             points: false,
             beneath: Vec::new(),
             elsewhere: None,
@@ -552,14 +556,18 @@ impl El {
             let _ = By(self.interactivity()).track_focus(&focus);
         }
         self.focus = focus;
+        let role = self.a11y_role().or(presses.then_some(Role::Button));
+        let listens = window.is_a11y_active();
         let says = self.says.clone().or(self.title.clone());
         let says = says.or_else(|| {
-            let asked = presses && window.is_a11y_active();
-            asked.then(|| self.words(true).trim().to_owned().into())
+            let asked = listens && (presses || role.is_some_and(is_called_by_its_words));
+            let words = asked.then(|| self.words(true).trim().to_owned())?;
+            (presses || !words.is_empty()).then(|| words.into())
         });
+        self.called = role.zip(says.clone()).filter(|_| listens);
         if let Some(own) = &mut self.interactivity {
             if presses && own.a11y_role().is_none() {
-                let _ = By(own).role(gpui_kit::accesskit::Role::Button);
+                let _ = By(own).role(Role::Button);
             }
             if presses && !usable {
                 let _ = By(own).aria_disabled(true);
@@ -749,6 +757,21 @@ struct Sorting<'a> {
     around: &'a Computed,
     /// Whether its children stand below one another, or are items of a row or a grid.
     flows: bool,
+    /// Whether assistive technology is told of its lines.
+    tells: bool,
+}
+
+/// The words of a line, with a space for each box among them.
+fn words_of(line: &[Piece]) -> String {
+    let mut words = String::new();
+    for piece in line {
+        match piece {
+            Piece::Text(text, letters, _) if letters.visible => words.push_str(text),
+            Piece::Box(..) => words.push(' '),
+            _ => {}
+        }
+    }
+    words
 }
 
 /// Whether a piece of a line shows anything by itself.
@@ -787,6 +810,7 @@ impl Sorting<'_> {
         if !line.iter().any(shows) {
             return;
         }
+        let words = self.tells.then(|| words_of(&line));
         let letters = &self.around.letters;
         let is_plain = |own: &Rc<_>| own == letters && letters.visible && !letters.backwards;
         // Words of one kind are GPUI's own text.
@@ -811,6 +835,11 @@ impl Sorting<'_> {
                 let (ellipsis, most) = (self.around.ellipsis, self.around.lines);
                 Inline::new(line, letters.clone(), ellipsis, most).into_any_element()
             }
+        };
+        let id = stirred(stirred(self.path, 5), self.kids.len() as u64);
+        let element = match words {
+            Some(words) => told(id, &words, element),
+            None => element,
         };
         self.kids.push(Kid::plain(element));
     }
@@ -1022,10 +1051,10 @@ impl Element for El {
         None
     }
 
-    fn a11y_role(&self) -> Option<gpui_kit::accesskit::Role> {
+    fn a11y_role(&self) -> Option<Role> {
         let own = self.interactivity.as_ref()?;
         let role = own.a11y_role();
-        role.filter(|role| *role != gpui_kit::accesskit::Role::GenericContainer)
+        role.filter(|role| *role != Role::GenericContainer)
     }
 
     fn write_a11y_info(&self, node: &mut gpui_kit::accesskit::Node) {
@@ -1051,12 +1080,15 @@ impl Element for El {
             line: Vec::new(),
             around: &computed,
             flows: computed.style.display == Some(gpui_kit::Display::Block),
+            // What a field without text says is told with the field.
+            tells: window.is_a11y_active() && self.hint.is_none(),
         };
+        let called = self.called.take();
         let shown = self
             .drawing
             .as_ref()
             .map(|drawing| drawing.shown(&placed, window, cx));
-        within(&placed, kinds.clone(), || {
+        let sort = || {
             if computed.kind != Kind::None {
                 let [above, below] = self.goes_on;
                 let before = placed.worked.before.as_ref();
@@ -1081,6 +1113,9 @@ impl Element for El {
                     sorting.put_thumb(thumb, share);
                 }
             }
+        };
+        within(&placed, kinds.clone(), || {
+            within_called(called.clone(), sort)
         });
         let mut kids = sorting.kids;
         if kids.iter().any(|kid| kid.order != 0) {
@@ -1170,14 +1205,17 @@ impl Element for El {
             let text = style.text_style().cloned();
             window.with_text_style(text, |window| {
                 let kids = &mut laid.kids;
+                let lay = || {
+                    let kids = kids.iter_mut();
+                    let lay = kids.map(|kid| {
+                        stands_in(kid.at);
+                        kid.element.request_layout(window, cx)
+                    });
+                    lay.collect()
+                };
                 let ids: SmallVec<[LayoutId; 8]> = in_tint(tint, || {
                     within(&placed, laid.kinds.clone(), || {
-                        let kids = kids.iter_mut();
-                        kids.map(|kid| {
-                            stands_in(kid.at);
-                            kid.element.request_layout(window, cx)
-                        })
-                        .collect()
+                        within_called(called.clone(), lay)
                     })
                 });
                 laid.ids = ids.clone();

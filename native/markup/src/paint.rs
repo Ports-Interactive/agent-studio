@@ -464,21 +464,18 @@ fn paint_in(
             }
         }
         Paint::Conic { stops } => {
+            let slice = |from: f32, to: f32, color: Hsla, window: &mut Window| {
+                slice(bounds, (from, to), computed.hollow, lit(color, computed), window);
+            };
             if let Some((color, at)) = places(stops, 1.).first()
                 && *at > 0.
                 && color.a > 0.
             {
-                slice(bounds, 0., *at, lit(*color, computed), window);
+                slice(0., *at, *color, window);
             }
             for pair in places(stops, 1.).windows(2) {
                 if pair[0].0.a > 0. && pair[0].0 == pair[1].0 {
-                    slice(
-                        bounds,
-                        pair[0].1,
-                        pair[1].1,
-                        lit(pair[0].0, computed),
-                        window,
-                    );
+                    slice(pair[0].1, pair[1].1, pair[0].0, window);
                 }
             }
             // The last color goes on to the end.
@@ -486,7 +483,7 @@ fn paint_in(
                 && *at < 1.
                 && color.a > 0.
             {
-                slice(bounds, *at, 1., lit(*color, computed), window);
+                slice(*at, 1., *color, window);
             }
         }
         Paint::Radial { stops, .. } => {
@@ -566,22 +563,44 @@ fn slanted(
     });
 }
 
-/// A slice of the round a box holds, from one share of the way around it to another, from the top on.
-fn slice(bounds: Bounds<Pixels>, from: f32, to: f32, color: Hsla, window: &mut Window) {
+/// A slice of the round a box holds, from one share of the way around it to another, from the top on,
+/// or of the ring around so much of it that is `hollow`.
+fn slice(
+    bounds: Bounds<Pixels>,
+    (from, to): (f32, f32),
+    hollow: f32,
+    color: Hsla,
+    window: &mut Window,
+) {
     let radius = bounds.size.width.min(bounds.size.height) / 2.;
+    if to <= from {
+        return;
+    }
     if to - from >= 0.999 {
-        return window.paint_quad(fill(bounds, color).corner_radii(radius));
+        let whole = match hollow > 0. {
+            true => gpui_kit::outline(bounds, color, gpui_kit::BorderStyle::Solid)
+                .border_widths(radius * (1. - hollow)),
+            false => fill(bounds, color),
+        };
+        return window.paint_quad(whole.corner_radii(radius));
     }
     let middle = bounds.center();
-    let at = |share: f32| -> Point<Pixels> {
+    let at = |share: f32, out: Pixels| -> Point<Pixels> {
         let turn = share * std::f32::consts::TAU;
-        middle + point(radius * turn.sin(), -radius * turn.cos())
+        middle + point(out * turn.sin(), -out * turn.cos())
     };
     let steps = ((to - from) * 48.).ceil().max(1.) as usize;
+    let along = |step: usize| from + (to - from) * step as f32 / steps as f32;
+    let within = radius * hollow;
     let mut path = PathBuilder::fill();
-    path.move_to(middle);
+    path.move_to(at(from, within));
     for step in 0..=steps {
-        path.line_to(at(from + (to - from) * step as f32 / steps as f32));
+        path.line_to(at(along(step), radius));
+    }
+    if hollow > 0. {
+        for step in (0..=steps).rev() {
+            path.line_to(at(along(step), within));
+        }
     }
     path.close();
     if let Ok(path) = path.build() {

@@ -146,6 +146,25 @@ The pages, measured the same way on 2026-12-23, twice each: Connections and Sett
 - The first frame comes 0.16 to 0.3 s after the process begins, and the chats 0.24 to 0.28 s after it (6.7 s before, and 19 s with the files read from the disk). A first start of all, which makes every chat light, takes 2 s.
 - The app rests at 245 MB. After 200 chats opened one after another it goes from 294 to 335 MB (before, from 355 to 739). A reply of a thousand calls and a thousand pieces of text leaves nothing behind. 1.x's page takes 1.6 GB over its processes. The largest chat takes 0.4 s to come whole each time it is opened again, off the window's thread, since it is not held once left.
 
+The window drawn as its design (docs/REVAMP.md), measured on 2026-12-25 on the reserved computer over a copy of 2,400 chats, beside 2.0 of the day before, in turns, twice each. The middle columns are what half of the frames take at most to draw.
+
+| Action | Late: before | revamp | A frame: before | revamp | Thread: before | revamp |
+| --- | --- | --- | --- | --- | --- | --- |
+| The wheel scrolls a chat | 0% | 0.3 to 0.4% | 1.3 ms | 1 ms | 40 to 43% | 35% |
+| The largest chat | 0.1% | 0.4 to 0.8% | 1.2 ms | 1.4 ms | 38% | 48% |
+| A reply streams text, which glides now | 0.1% | 0.5% | 0.9 ms | 0.9 ms | 16% | 28% |
+| A reply streams calls | 0.1% | 0.8% | 1.1 ms | 0.9 ms | 36% | 31% |
+| Typing | 0% | 0.5% | 1 ms | 1.2 ms | 8% | 9% |
+| Chats open, one after another | 1.6 to 2% | 3.2% | 1 ms | 1.2 ms | 15% | 27%, 17% since |
+| A menu | 0.1% | 2.3% | 0.8 ms | 1.1 ms | 14% | 15% |
+| A dialog | 1.2% | 1.5% | 1.1 ms | 1.4 ms | 17% | 15% |
+| All of it is drawn again, each frame | 0.2% | 1% | 2.6 ms | 4.1 ms | 71% | 99% |
+
+What came after that (rows drawn once as they come, a pointer only its own elements follow, edges that move alone) was measured beside other chats' work only: chats open with the thread at 17%, 389 frames for 737, and an edge that is dragged takes 8 ms a frame where it took 18.
+
+- What moves the keyboard has GPUI draw the whole window (`Window::focus`), as a hint that comes does: a menu, a dialog and a press on another part cost one such frame, 9 to 20 ms with what opens. That is what is left between the two versions.
+- As the sidebar's edge is dragged the rows of a chat are drawn anew for each step, since each is as wide as the page and has its column in the middle.
+
 Measuring:
 
 - `node scripts/native-speed.mjs --pages <workspace> [part …]` does the pages and the ways between places, over a workspace of `native/pictures/workspaces` or the fleet of an app's data. No account is asked.

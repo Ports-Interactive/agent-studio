@@ -46,7 +46,7 @@ fn a_chat_is_found_by_its_agent_its_account_and_where_it_is(cx: &mut TestAppCont
     // Its folder, its worktree, its agent and its account.
     titles(look_for("harbour", cx), &["Old harbour"]);
     titles(look_for("blue-heron", cx), &["Old harbour"]);
-    titles(look_for("codex astra", cx), &["Other studio"]);
+    titles(look_for("codex astra", cx), &["Other atlas"]);
     let found = look_for("personal", cx);
     assert_eq!(found.len(), 2, "{found:?}");
     // What is called so comes before what only has it around.

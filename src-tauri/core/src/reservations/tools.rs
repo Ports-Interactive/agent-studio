@@ -59,7 +59,7 @@ pub fn guidance_added() -> String {
 
 const STATUS_DESCRIPTION: &str = "Show whether this computer is reserved for a performance measurement and by which chat, what other chats run on it now (commands and background work, and whether each finishes by itself), the programs chats left running outside their CLIs (editors, games, servers) with their program numbers, and the computer's busiest and largest programs with whose they are: a chat's, Agent Studio's, the system's, or the user's own (\"yours\"). Chats are named by title and id. Call it before pc_reserve.";
 const RESERVE_DESCRIPTION: &str = "Reserve this computer for a performance measurement (a benchmark, profiling or a timing run) so that no other chat's work disturbs it. Chats otherwise work side by side: reserve only to measure performance, never for an ordinary build, test or game run. Reserve late: build, cook, stage and prepare everything first, and call pc_status: if programs the user started (\"yours\") use much CPU or memory, ask the user with studio_ask_user whether to close them or measure anyway, before reserving, so that no chat waits on the answer. Reserve once for a whole series of measured runs (five on/off pairs are one reservation), so the wait for other chats' work is paid once. Frame times need the whole computer: the processor feeds the GPU, so a build beside a game delays its frames. With scope: \"gpu\", reserve GPU work alone, for a measurement that reads only the GPU's own clock, such as what a pass costs or a GPU capture: then only other chats' games, editors, browser tests and MCP tool calls of programs here keep your window closed or wait, and their builds and headless tests run on beside it. Your window opens at the first moment no other chat runs heavy work; until then other chats work on, and only after a few minutes without such a moment do they start no more than what usually ends within five minutes, and nothing but light commands such as git status once what they already ran has finished. Programs chats left running, such as an editor or a game, keep running: stop those of chats that are not replying with pc_stop, and ask a replying chat that still works with one to hand it over with chat_message and hand_over: true, which your window then waits for. Then call pc_wait, which returns once the window opens, or after 10 minutes of holding the others' new work with the window still closed, saying what it waits for, so you wait again or release; run the series at once (warm up, run several times), call pc_release right after the last run, and read logs, analyze and write up afterwards, since other chats wait until you release. Reservations take turns, and one ends by itself when this reply ends.\nWith name or landing, reserve a thing instead of the computer, one chat at a time, across your calls: name holds anything else, such as a shared folder or an editor that holds a project's assets, and landing: true holds the landing turn of the repository this chat's folder belongs to, every checkout and worktree of it alike. Take the landing turn once the full pipeline passed on your branch merged with a freshly fetched main branch, not before it: under the turn, fetch again and push at once if the main branch has not moved, or merge what came and run again the checks it could affect, then push; release it with pc_release and landing: true right after the push, so chats land one at a time and none waits through another's whole pipeline. When another chat holds it, call pc_wait: it returns once your turn comes. A turn holds nothing else: other chats' commands still run. While you hold it, Git's landing steps (add, commit, fetch, merge, pull and push) run even when another chat measures this computer. It outlives this reply by a few minutes, for this chat's next reply to take on (a message the user sends ends a reply), and when work this chat runs under it, such as a build or a test run, uses no CPU for 10 minutes you hear it may have stalled, and after 20 the turn goes to the next chat in line, if one waits.";
-const WAIT_DESCRIPTION: &str = "Wait for this computer, as long as it takes. When this chat holds a reservation, it returns once its window opens: no other chat runs busy work then, at most idle work, such as a watcher between its checks. While your reservation holds other chats' new work and its window has not opened, it also returns every 10 minutes with what the window still waits for: call pc_wait again to keep waiting, or pc_release if the measurement can wait, and the other chats go on. When a build of yours was refused because the builds running leave no room for it, it returns once a build slot is free for it, when this chat asked for a named reservation or a landing turn another chat holds, once its turn comes, and when this chat's branch is on a merge train (pc_land), once it landed or came back with the reason. Otherwise it returns once no other chat holds the computer: call it when a command or MCP tool call of yours was refused because another chat reserved the computer, then run it again. A message from another chat ends the wait early: read it, then call pc_wait again if you still must wait.";
+const WAIT_DESCRIPTION: &str = "Wait for this computer, as long as it takes. When this chat holds a reservation, it returns once its window opens: no other chat runs busy work then, at most idle work, such as a watcher between its checks. While your reservation holds other chats' new work and its window has not opened, it also returns every 10 minutes with what the window still waits for: call pc_wait again to keep waiting, or pc_release if the measurement can wait, and the other chats go on. When a build of yours was refused because the builds running leave no room for it, it returns once a build slot is free for it, when this chat asked for a named reservation or a landing turn another chat holds, once its turn comes, and when this chat's branch is on a merge train (pc_land), once it landed or came back with the reason. Otherwise it returns once what another chat's reservation of the computer refused may run: call it when a command or MCP tool call of yours was refused so, then run it again. A message from another chat ends the wait early: read it, then call pc_wait again if you still must wait.";
 /// What Codex reads of `pc_wait` besides, in a thread whose `pc_wait` its code mode calls from a
 /// cell, which yields while the agent goes on working, and that ends the wait (`CodexWait`). A
 /// thread that calls it directly (`codex_chat::WAITS_NAMESPACE`) reads what Claude reads.
@@ -607,13 +607,7 @@ impl Session {
         let refusal = match crate::protocol::activity::mcp_tool(tool) {
             Some((server, called)) => self
                 .broker
-                .gate_call(
-                    &self.conversation,
-                    server,
-                    called,
-                    call.as_deref(),
-                    CLAUDE_WAIT,
-                )
+                .gate_call(asker, server, called, call.as_deref(), CLAUDE_WAIT)
                 .map(|reason| Refusal {
                     reason,
                     place: None,
@@ -1751,6 +1745,15 @@ mod tests {
             holder.answers(&editor).unwrap()["response"]["response"],
             json!({})
         );
+        // What a sub-agent wants is that one's to wait for.
+        let mut editor = editor;
+        editor["request"]["input"]["agent_id"] = json!("child");
+        let refused = Session::new(broker.clone(), "api", "run-api").answers(&editor);
+        assert_ne!(refused.unwrap()["response"]["response"], json!({}));
+        let state = broker.lock();
+        let turned_away = &state.queue[0].turned_away;
+        assert!(turned_away.contains_key(&("api".into(), Some("child".into()))));
+        assert!(!turned_away.contains_key(&("api".into(), None)));
     }
 
     #[tokio::test]

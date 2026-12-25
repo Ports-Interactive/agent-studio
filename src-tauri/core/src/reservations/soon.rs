@@ -20,8 +20,9 @@ pub(super) const SOON: Duration = Duration::from_secs(5 * 60);
 const TIMES_KEPT: usize = 10;
 /// The file beside the history that keeps how long each kind of build and run took.
 pub(super) const TIMES: &str = "times.json";
-/// How many times an engine's tests must have been timed before that tells that they end soon.
-const RUNS_KNOWN: usize = 5;
+/// How many times must have said that work ends soon where one does not tell: an engine's tests, what
+/// `cargo run` starts, or several things in one command, of which the last may not have run.
+const OFTEN: usize = 5;
 /// Over about how long readings tell whether older work works by itself (`Alone::works`).
 const LATELY: Duration = Duration::from_secs(60);
 
@@ -76,21 +77,21 @@ impl Timed {
         if self.parts.iter().any(|part| part.stays) {
             return false;
         }
-        // What one of a kind usually takes at most, and whether that was seen often enough to tell.
-        let usual = |kind: Option<String>, run: bool| {
+        // What one of a kind usually takes at most, and whether that was seen often enough to tell: of
+        // one that builds alone, `once`.
+        let usual = |kind: Option<String>, once: bool| {
             let times = times.get(&kind?)?;
-            let known = !run || times.len() >= RUNS_KNOWN;
-            Some((builds::usual_most(times)?, known))
+            Some((builds::usual_most(times)?, once || times.len() >= OFTEN))
         };
-        let runs = self.parts.iter().any(|part| part.run);
-        match usual(self.kind(), runs) {
+        let builds = matches!(self.parts.as_slice(), [part] if !part.run);
+        match usual(self.kind(), builds) {
             Some((most, _)) if most > ms(SOON) => return false,
             Some((_, true)) => return true,
             _ => {}
         }
         let mut most = 0;
         for part in &self.parts {
-            match usual(self.placed(&part.kind), part.run) {
+            match usual(self.placed(&part.kind), !part.run) {
                 Some((took, true)) => most += took,
                 _ if part.run => return false,
                 _ => {}
@@ -107,7 +108,7 @@ impl Broker {
     /// A build or a test run ends soon where its kind usually does. One nobody timed yet does by its
     /// parts, where its agent waits for it: a build whose kind is unknown, as 97.7% of the first ones
     /// of their kind did in a month, but no run whose kind is, which may be an engine's whole suite, nor
-    /// one timed fewer than `RUNS_KNOWN` times: where those said it ends soon it took longer 2 times of 18,
+    /// one timed fewer than `OFTEN` times: where those said it ends soon it took longer 2 times of 18,
     /// and 10 of 698 where more did. A game or an editor never does, since its program may stay as its
     /// command returns.
     ///
@@ -242,7 +243,9 @@ impl Reservation {
         reads: Vec<(String, LastRead)>,
         now: Instant,
     ) {
-        let work = || items.iter().filter(|item| !item.light);
+        // What an ended reply left running keeps no window closed, and none of it is older work: once
+        // its chat replies again, it would wake.
+        let work = || items.iter().filter(|item| item.in_progress && !item.light);
         if self.holding.is_none() {
             for item in work() {
                 // What was read before it began tells nothing of it.
@@ -251,8 +254,8 @@ impl Reservation {
                 }
             }
         }
-        let newer = |item: &&Item| item.in_progress && self.newer(item);
-        let newer: HashSet<&String> = work().filter(newer).map(|i| &i.conversation).collect();
+        let newer = work().filter(|item| self.newer(item));
+        let newer: HashSet<&String> = newer.map(|item| &item.conversation).collect();
         for (chat, read) in reads {
             let beside = newer.contains(&chat);
             let alone = self.alone.entry(chat).or_default();
@@ -281,11 +284,11 @@ impl Reservation {
         !self.had_opened && self.older.contains(&item.key) && alone.is_none_or(works)
     }
 
-    /// Whether `item` is a command let in beside older work: one begun since it holds the others, unless
-    /// its chat is asked to hand over, whose commands run until it does.
+    /// Whether `item` is a command let in beside older work: one of a running reply, begun since it holds
+    /// the others, unless its chat is asked to hand over, whose commands run until it does.
     pub(super) fn let_in(&self, item: &Item) -> bool {
         let asked = |ask: &Ask| ask.ended.is_none() && ask.conversation == item.conversation;
-        let command = !item.key.starts_with(ASK);
+        let command = !item.kept && !item.key.starts_with(ASK);
         self.newer(item) && command && !self.asks.iter().any(asked)
     }
 
@@ -581,6 +584,10 @@ mod tests {
                 ("run-game", &[1, 1, 1, 1, 1]),
                 ("ninja, run-tests -filter", &[7]),
                 ("cmake, run-tests -filter", &[1]),
+                ("cargo clippy, cargo test", &[1]),
+                ("make, cargo test", &[1, 1, 1, 1, 1]),
+                ("cargo run", &[1]),
+                ("cargo run --release", &[1, 1, 1, 1, 1]),
             ],
         );
         for (command, awaited, soon) in [
@@ -608,6 +615,13 @@ mod tests {
             ("make && Tools/Run-Tests.ps1", true, false),
             ("make && Tools/Run-Tests.ps1 -Changed", true, false),
             ("cargo test && cargo build", true, false),
+            // The first of these had failed as they were timed, behind a pipe.
+            ("cargo clippy && cargo test", true, false),
+            ("make && cargo test", false, true),
+            // Nothing tells what it starts but how long that took, often.
+            ("dotnet run", true, false),
+            ("cargo run", true, false),
+            ("cargo run --release", true, true),
             ("make && Tools/Run-Tests.ps1 -NullRHI", true, false),
             // Together they were timed once, which tells only that they take long.
             ("ninja && Tools/Run-Tests.ps1 -Filter a", true, false),
@@ -815,6 +829,14 @@ mod tests {
         assert_eq!(turns(&broker, t0, 2..=20, works), [(14, false)]);
         assert!(asks(&broker, "x", "node b.mjs", "1", true).is_some());
         assert!(asks(&broker, "y", "npm run dev", "2", true).is_some());
+        assert!(asks(&broker, "z", "node b.mjs", "3", true).is_some());
+        // What a sub-agent of it wants is that one's to wait for.
+        let sub_agent = Asker {
+            chat: "x",
+            agent: Some("task"),
+        };
+        let mcp = broker.gate_call(sub_agent, "unreal-mcp", "execute_python", None, "pc_wait");
+        assert!(mcp.is_some());
         let status = |chat: &str| broker.wait_status(chat.into());
         let reserved =
             "The computer is still reserved: call pc_wait again before running what waits for it.";
@@ -834,10 +856,11 @@ mod tests {
             goes_on
         );
         let heard = heard.expect("what it wants ends soon").unwrap();
-        assert!(heard.starts_with("After "), "{heard}");
-        let says = "your command may run, though the computer is still reserved: run it now. What may take other chats more than five minutes waits until the measurement ends.";
-        assert!(heard.ends_with(says), "{heard}");
+        let says = "Your command may run now, though the computer is still reserved: run it. What may take other chats more than five minutes waits until the measurement ends.";
+        assert_eq!(heard, says);
         assert!(longer.is_err(), "what this one wants may go on for good");
+        // One that asks to wait only now hears the same.
+        assert_eq!(broker.wait("z", &cancel, &quiet).await.unwrap(), says);
         // Once that started, the agent waits for whatever it wants next.
         assert!(asks(&broker, "x", "node b.mjs", "1", true).is_none());
         let waits = tokio::time::timeout(moment, broker.wait("x", &cancel, &quiet));
@@ -1000,6 +1023,32 @@ mod tests {
         let _fuzzed = runs(&broker, "ui", "fuzz", "node fuzz.mjs");
         broker.tool("run-art", &first);
         assert_eq!(turns(&broker, t0, 172..=300, |_| true), [(180, true)]);
+    }
+
+    /// What a chat left running keeps no window closed until it replies again, which wakes it: it
+    /// counted as older work then, long after that had ended, and let the others in once more.
+    #[tokio::test]
+    async fn a_reply_that_begins_in_the_hold_brings_no_older_work() {
+        let (broker, listing) = super::super::behind::tests::broker(0.0);
+        let (serve, _) = left("serve", "Serve the page", SERVE);
+        *listing.lock().unwrap() = vec![listed("ui", &serve, "task-serve")];
+        for chat in ["bench", "api"] {
+            broker.run_started(&format!("run-{chat}"), chat);
+        }
+        let long = runs(&broker, "api", "long", "node fuzz.mjs");
+        broker.reserve("run-bench", "bench", "Frame times", None);
+        let _built = runs(&broker, "art", "build", "node a.mjs");
+        assert!(lets_in(&broker));
+        broker.tool("run-api", &long);
+        assert!(!lets_in(&broker));
+        broker.run_started("run-ui", "ui");
+        assert!(turns(&broker, Instant::now(), 0..=120, |_| true).is_empty());
+        assert!(!lets_in(&broker));
+        // Nor was it let in.
+        let report = broker.release("bench").unwrap();
+        assert_eq!(report.record["meanwhile"]["commands"], 1);
+        let blockers = report.record["blockers"].to_string();
+        assert!(blockers.contains("Serve the page"), "{blockers}");
     }
 
     /// Nothing tells whether a chat's server works, or the build it was let in beside it: the chat

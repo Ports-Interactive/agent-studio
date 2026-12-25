@@ -529,7 +529,7 @@ fn decide(
     };
     let refusal = match crate::protocol::activity::mcp_tool(tool) {
         Some((server, called)) => broker
-            .gate_call(asker.chat, server, called, call, shell.wait)
+            .gate_call(asker, server, called, call, shell.wait)
             .map(|reason| super::Refusal {
                 reason,
                 place: None,
@@ -838,6 +838,17 @@ mod tests {
             .unwrap()
             .starts_with("This command did not run"));
         assert!(deny("Bash", "git status").is_none());
+        // What a sub-agent wants is that one's to wait for.
+        let sub_agent = super::super::Asker {
+            chat: "api",
+            agent: Some("child"),
+        };
+        let tool = "mcp__unreal-mcp__execute_python";
+        assert!(decide(&broker, sub_agent, tool, "", None, None).is_some());
+        let state = broker.lock();
+        let turned_away = &state.queue[0].turned_away;
+        assert!(turned_away.contains_key(&("api".into(), Some("child".into()))));
+        assert!(!turned_away.contains_key(&("api".into(), None)));
     }
 
     #[test]

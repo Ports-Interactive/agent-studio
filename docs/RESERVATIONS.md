@@ -122,10 +122,11 @@ What ends soon (`Broker::load`):
   which Claude Code reports as a failure too, says nothing of how long it takes. A kind is what of
   the command builds or runs (`builds::paces`: `cargo test`, `build -check`, `run-tests -filter`), in
   its repository, or in its folder where this computer reads none, as inside WSL. Several in one
-  command that was never timed as a whole go by what each takes.
-- **A build nobody timed yet** whose agent waits for it. An engine's tests wait until they were timed
-  five times: where fewer times said that they end soon, 2 runs of 18 took longer, and 10 of 698 where
-  more did.
+  command go by what each takes until they were timed together five times: the last of them may not
+  have run.
+- **A build nobody timed yet** whose agent waits for it. An engine's tests, and what `cargo run`
+  starts, wait until they were timed five times: where fewer times said that such tests end soon, 2 runs
+  of 18 took longer, and 10 of 698 where more did.
 - **Any other command its agent waits for**, browser tests among them, whatever time it gave it, but a
   server (`builds::lasts`). Codex's hook does not say whether its agent waits, and its commands count
   as waited for.
@@ -134,8 +135,9 @@ What is left in the background waits, unless its kind is known to end soon. So d
 whose program may stay as their command returns, Monitors, MCP tool calls and a workflow's commands. A
 chat that handed over starts nothing more.
 
-The older work is what ran as the reservation began to hold the others, and it counts only while it
-works by itself, or no window would open. Whether work is idle is told of a chat, not of its commands: a
+The older work is what running replies ran as the reservation began to hold the others, never what a
+chat had left running, which wakes as that chat replies again. It counts only while it works by itself,
+or no window would open. Whether work is idle is told of a chat, not of its commands: a
 chat's idle server would wake with each build the chat was let in, and let in the next one. So only the
 readings made while its chat ran nothing newer tell (`Alone`). Over about the last minute they must
 have found no pause of ten seconds, beside which a window opens, or found the work busy for half of the
@@ -153,7 +155,8 @@ Four more things keep a window from opening beside what still runs:
   later. Until then it counts while its chat works, for five minutes at most, and takes a build slot by
   its compilers alone.
 - What a sub-agent runs goes on counting with the reply of the message that took over its own
-  (`Broker::routed`), and ends with the sub-agent where that was stopped in it.
+  (`Broker::routed`), and ends with the sub-agent where that was stopped in it. What it sends to the
+  background after that is followed by nobody.
 - A build or a test run counts though its chat is idle, for five minutes from its start
   (`Call::may_go_on`): it may wait for a lock that other work holds, and compile as that ends.
 - The builds of the chat that measures go before the others' in line, as the window waits for theirs.

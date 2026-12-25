@@ -420,7 +420,7 @@ pub struct Pace {
     /// the name of a project's own build script or of Unreal's tools, which no grant sizes but whose
     /// time tells as much: `build -check` for a build of a few files.
     pub kind: String,
-    /// It runs an engine rather than builds.
+    /// It runs an engine rather than builds, or whatever it built, which may be a game or a server.
     pub run: bool,
     /// A game or an editor: its program may stay once its command has returned.
     pub stays: bool,
@@ -456,9 +456,12 @@ fn add_paces(command: &str, paces: &mut Vec<Pace>) {
                     Weight::Light => " -check",
                     _ => "",
                 };
+                let kind = driver_kind(&words);
+                let kind = kind.unwrap_or_else(|| format!("{}{few}", stem(&program)));
                 Pace {
-                    kind: driver_kind(&words).unwrap_or_else(|| format!("{}{few}", stem(&program))),
-                    run: false,
+                    // As `cargo run` does.
+                    run: kind.split(' ').nth(1) == Some("run"),
+                    kind,
                     stays: false,
                 }
             }
@@ -1045,6 +1048,13 @@ mod tests {
                 true,
             ),
             ("Tools/Run-Editor.ps1", false, "run-editor", true),
+            (
+                "cargo build && cargo r -r -- --world w1",
+                true,
+                "cargo run --release",
+                false,
+            ),
+            ("dotnet run --project Server", false, "dotnet run", false),
             (
                 "UnrealEditor-Cmd.exe Game.uproject -ExecCmds=\"Automation RunTests Water\" -NullRHI",
                 false,

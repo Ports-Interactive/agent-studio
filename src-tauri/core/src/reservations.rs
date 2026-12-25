@@ -4368,12 +4368,12 @@ impl Broker {
         changed
     }
 
-    /// Whether a call of the MCP server `server`'s tool that `conversation` wants to make must
+    /// Whether a call of the MCP server `server`'s tool that `asker` wants to make must
     /// wait, as `gate` tells for a command: a server may drive a program here, as unreal-mcp
     /// drives an editor. Agent Studio's own tools and servers whose tools run elsewhere go ahead.
-    pub fn gate_call(
+    pub fn gate_call<'a>(
         &self,
-        conversation: &str,
+        asker: impl Into<Asker<'a>>,
         server: &str,
         tool: &str,
         call: Option<&str>,
@@ -4385,7 +4385,7 @@ impl Broker {
         // A server here may drive a program that renders, as unreal-mcp drives an editor's.
         let begins = None::<fn() -> Call>;
         let what = Asked::Tool;
-        let asker = conversation.into();
+        let asker = asker.into();
         self.hold(asker, load, !light, what, call, wait, asked, begins)
     }
 
@@ -4573,7 +4573,7 @@ impl Broker {
             "Meanwhile keep reading and editing files; light commands such as git status, ls and rg still run."
         };
         format!(
-            "{what} did not run: {} reserved {reserved} ({}), and {others}, {}. Call {wait}, which returns once the computer is free, then {again}. {meanwhile}",
+            "{what} did not run: {} reserved {reserved} ({}), and {others}, {}. Call {wait}, which returns once it may run, then {again}. {meanwhile}",
             self.chat(&first.conversation),
             first.purpose,
             match first.opened {
@@ -4774,20 +4774,21 @@ impl Broker {
                             Some(outcome) => capitalized(outcome),
                             None => "This chat has no branch on a merge train any more.".into(),
                         }
+                    } else if let Some(first) = state
+                        .queue
+                        .first()
+                        .filter(|r| r.turned_away.contains_key(&asker.who()))
+                    {
+                        // Older work goes on, so what ends soon may start again.
+                        format!(
+                            "Your command may run now, though the computer is still reserved: run it. {} until the measurement ends.",
+                            capitalized(waiting_work(first.scope, true))
+                        )
                     } else if guard.is_some() {
-                        let first = state.queue.first();
-                        match first.filter(|r| r.holding.is_some()) {
-                            // Older work goes on, so what ends soon may start again.
-                            Some(first) => format!(
-                                "After {} your command may run, though the computer is still reserved: run it now. {} until the measurement ends.",
-                                duration(began.elapsed()),
-                                capitalized(waiting_work(first.scope, true))
-                            ),
-                            None => format!(
-                                "The computer is free again after {}: run your command or tool call now.",
-                                duration(began.elapsed())
-                            ),
-                        }
+                        format!(
+                            "The computer is free again after {}: run your command or tool call now.",
+                            duration(began.elapsed())
+                        )
                     } else if slot || !turns.is_empty() {
                         "This chat no longer waits for a build slot or a turn.".into()
                     } else if !state.queue.is_empty() {

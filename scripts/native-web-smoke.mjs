@@ -1,20 +1,22 @@
-// Native check of web content in the 2.0 window (docs/MIGRATION-2.0.md, ticket 5): real windows on
-// a Windows desktop of their own (hidden-desktop.mjs), with artifacts, visuals, screens, a model and
-// a video in web views beneath them, and what a user does sent as the system sends it. Colors, the
+// Native check of the 2.0 window as the system has it: real windows on a Windows desktop of their own
+// (hidden-desktop.mjs), what a user does sent as the system sends it. The app's window over the sample
+// world (`whole`): what moves and sizes it and its own buttons, an input method, menus, a page beneath
+// what opens, and displays of other scales. Then its web content, with artifacts, visuals, screens, a
+// model and a video in web views beneath windows (docs/MIGRATION-2.0.md, ticket 5): colors, the
 // pointer, the keyboard, the wheel, stills under dialogs and out of sight, whether pages made with the
 // kit follow another look, how a long chat of visuals scrolls, a visual that its reply takes along, what
 // the files of a reply do, how soon a video plays once it is pressed, and how long a photo of 24
 // megapixels takes to show
 // (native/pictures/window/checks.rs).
 //
-//   node scripts/native-web-smoke.mjs [frame] [colors] [pages] [made] [chat] [files] [photo] [pace]
+//   node scripts/native-web-smoke.mjs [frame] [whole] [colors] [pages] [made] [chat] [files] [photo] [pace]
 //     [--scale 1.5] [--built]
 //
-// `pace` measures frames: run it with nothing else at work on the computer. NATIVE_PROFILE=dev runs what
-// the picture check built with it (native/pictures/compare.mjs), for what is not measured.
+// `pace` measures frames: run it with nothing else at work on the computer. NATIVE_PROFILE=dev runs a
+// development build, for what is not measured.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { makeSamples } from '../native/pictures/samples.mjs';
 import { hiddenDesktop } from './hidden-desktop.mjs';
@@ -35,17 +37,16 @@ const LONGEST = 180_000;
 if (!built)
   execFileSync(
     'cargo',
-    ['build', '--profile', profile, '--features', 'pictures,checks', '--bin', 'native-checks'],
+    ['build', '--profile', profile, '--features', 'checks', '--bin', 'native-checks'],
     { cwd: join(root, 'native'), stdio: 'inherit' },
   );
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-writeFileSync(join(out, 'none.json'), '[]');
 const desktop = hiddenDesktop({ ...process.env, NATIVE_SAMPLES: await makeSamples() });
 try {
   const folder = profile === 'dev' ? 'debug' : profile;
   const program = join(target, folder, 'native-checks.exe').replaceAll('/', '\\');
-  const given = [join(out, 'none.json'), out, scale, ...checks];
+  const given = [out, scale, ...checks];
   const id = await desktop.start(program, join(root, 'native'), given);
   const runs = () => {
     try {

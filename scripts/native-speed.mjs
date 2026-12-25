@@ -1,4 +1,4 @@
-// What the 2.0 window costs over real chats (native/pictures/window/speed.rs): the real shell in a
+// What the 2.0 window costs over real chats (native/pictures/window/speed): the real shell in a
 // window that fills a 4K display, on a Windows desktop nobody sees, over a copy of an app's data,
 // with what a user does sent as the system sends it. It tells how often the window kept the pace of
 // the display, what its frames took and how much of a core it all was, and with --profile where the
@@ -111,16 +111,17 @@ function fleet() {
   };
   const provider = (id) => accounts.find((account) => account.id === id).provider;
   const ready = (id) => ({ id, installed: true, version: '2.1.400', auth: 'ready', detail: '' });
-  const inventory = ['claude', 'codex', 'gemini'].map((id) => ({ id, path: `C:\\CLIs\\${id}.exe` }));
-  const settings = JSON.parse(
-    readFileSync(join(root, 'native/pictures/workspaces/settings.json'), 'utf8'),
-  );
+  const inventory = ['claude', 'codex', 'gemini'].map((id) => ({
+    id,
+    path: `C:\\CLIs\\${id}.exe`,
+  }));
+  const full = JSON.parse(readFileSync(join(root, 'native/pictures/workspaces/full.json'), 'utf8'));
   const workspace = {
     ...rest,
     installation,
     device,
     conversations: [],
-    answers: settings.answers,
+    answers: full.answers,
     accounts: {
       clis: ['claude', 'codex', 'gemini'].map(ready),
       statuses: Object.fromEntries(
@@ -143,7 +144,6 @@ const data = pages ? undefined : shared();
 const log = join(out, 'window.log');
 mkdirSync(out, { recursive: true });
 rmSync(log, { force: true });
-writeFileSync(join(out, 'none.json'), '[]');
 for (const name of readdirSync(out)) if (name.endsWith('.heap')) rmSync(join(out, name));
 const desktop = hiddenDesktop({
   ...process.env,
@@ -154,7 +154,7 @@ const said = () => (existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split(
 const sampler = join(target, 'pictures/native-sampler.exe');
 try {
   const program = join(target, 'pictures/native-checks.exe').replaceAll('/', '\\');
-  const given = [join(out, 'none.json'), out, scale, 'speed', ...args];
+  const given = [out, scale, 'speed', ...args];
   const id = await desktop.start(program, join(root, 'native'), given);
   const runs = () => {
     try {

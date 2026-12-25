@@ -90,6 +90,9 @@ impl Menu {
     }
 }
 
+/// How much of an item shows while it cannot be used.
+const DISABLED: f32 = 0.45;
+
 #[derive(IntoElement)]
 pub struct MenuView {
     id: ElementId,
@@ -230,7 +233,7 @@ impl RenderOnce for MenuView {
                             act(window, cx);
                         }),
                     });
-                faded(row, if item.disabled { super::DISABLED } else { 1. })
+                faded(row, if item.disabled { DISABLED } else { 1. })
             })
             .collect();
         let keys = {

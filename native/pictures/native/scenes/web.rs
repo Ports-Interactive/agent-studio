@@ -2,8 +2,9 @@
 //! a video, from the samples both sides are given (../../samples.mjs).
 use super::at;
 use agent_studio_native::{
+    kit::{self, dialog, el},
     look::HasLook,
-    ui::{Button, TextStyles, dialog, measured},
+    ui::measured,
     web::{self, Content, Named, PageEvent, Phase, Source, WebPage, web_view},
 };
 use gpui_kit::{
@@ -168,7 +169,7 @@ impl Swatches {
     }
 }
 
-pub fn draw_swatches(state: &Entity<Swatches>, cx: &mut App) -> AnyElement {
+pub fn draw_swatches(state: &Entity<Swatches>, window: &mut Window, cx: &mut App) -> AnyElement {
     let Swatches { page, open } = state.read(cx);
     let (page, open) = (page.clone(), *open);
     let wide = ROW as f32 * SWATCH;
@@ -176,11 +177,11 @@ pub fn draw_swatches(state: &Entity<Swatches>, cx: &mut App) -> AnyElement {
         let color = gpui_kit::rgb(u32::from_be_bytes([0, r, g, b]));
         at_swatch(at).bg(color)
     });
-    div()
-        .child(at(0., 0.).w(px(wide)).child(web_view(&page)))
-        .child(at(wide, 0.).children(drawn))
-        .when(open, |this| this.child(dialog("dialog", "Over it")))
-        .into_any_element()
+    let page = kit::page(cx)
+        .put(at(0., 0.).w(px(wide)).child(web_view(&page)))
+        .put(at(wide, 0.).children(drawn));
+    let over = open.then(|| dialog("dialog", "Over it").draw(window, cx));
+    page.children(over).into_any_element()
 }
 
 /// Two pages that overlap, red and blue, and between them something green of the window's own.
@@ -298,7 +299,7 @@ fn room(left: f32, top: f32, width: f32, height: Pixels) -> gpui_kit::Div {
     at(left, top).w(px(width)).h(height)
 }
 
-pub fn draw(state: &Entity<State>, _: &mut Window, cx: &mut App) -> AnyElement {
+pub fn draw(state: &Entity<State>, window: &mut Window, cx: &mut App) -> AnyElement {
     let look = cx.look();
     let now = state.read(cx);
     let page = |name: &str| web_view(now.page(name));
@@ -315,7 +316,7 @@ pub fn draw(state: &Entity<State>, _: &mut Window, cx: &mut App) -> AnyElement {
     let (opens, closes) = (set(true), set(false));
     let named =
         |name: &'static str, view: web::WebView| measured(name, div().size_full().child(view));
-    div()
+    let drawn = div()
         .child(room(24., 24., 360., visual).child(named("visual", page("visual"))))
         .child(room(804., 348., 372., px(300.)).child(named("large", page("large"))))
         .child(room(408., 24., 372., px(300.)).child(named("artifact", page("artifact"))))
@@ -335,23 +336,14 @@ pub fn draw(state: &Entity<State>, _: &mut Window, cx: &mut App) -> AnyElement {
             room(24., 420., 360., px(225.))
                 .child(named("model", page("model").rounded(look.radius_xs))),
         )
-        .child(room(408., 420., 372., px(210.)).child(named("video", page("video"))))
-        .child(at(24., 672.).child(measured(
-            "open",
-            Button::new("open", "Over it").on_click(move |_, _, cx| opens(cx)),
-        )))
-        .when(open, |this| {
-            this.child(
-                dialog("dialog", "Over it")
-                    .on_close(move |_, cx| closes(cx))
-                    .child(
-                        div()
-                            .text_color(look.text_muted)
-                            .text_size(look.text_base)
-                            .leading(look.leading_normal)
-                            .child("Pages under a dialog are blurred like the rest."),
-                    ),
-            )
-        })
-        .into_any_element()
+        .child(room(408., 420., 372., px(210.)).child(named("video", page("video"))));
+    let opener = el("button.soft").key("open").child("Over it");
+    let opener = opener.press(move |_, _, cx| opens(cx));
+    let page = kit::page(cx).put(drawn).put(at(24., 672.).child(opener));
+    let over = open.then(|| {
+        let says = el("p").child("Pages under a dialog are blurred like the rest.");
+        let over = dialog("dialog", "Over it").on_close(move |_, cx| closes(cx));
+        over.child(says).draw(window, cx)
+    });
+    page.children(over).into_any_element()
 }

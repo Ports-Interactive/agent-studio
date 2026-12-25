@@ -281,8 +281,8 @@ impl Element for Column {
 mod tests {
     use super::*;
     use crate::{
-        testing::{click, keys, place, stage},
-        ui::{Button, measured},
+        testing::{button, click, keys, place, stage},
+        ui::measured,
     };
     use gpui_kit::{IntoElement, Styled, TestAppContext, div};
     use std::cell::Cell;
@@ -305,14 +305,14 @@ mod tests {
             let draw = move |at: usize, _: &mut Window, _: &mut App| {
                 made.set(made.get() + 1);
                 let name = format!("row {at}");
-                let button = Button::new(SharedString::from(name.clone()), name.clone());
+                let button = button(SharedString::from(name.clone()), name.clone());
                 let height = if at.is_multiple_of(2) { 40. } else { 30. };
                 let row = div().w_full().h(px(height)).child(button);
                 measured(format!("{name}/box"), row).into_any_element()
             };
             let list = rows("list", &list, draw).h(px(200.));
             div()
-                .child(Button::new("before", "Before"))
+                .child(button("before", "Before"))
                 .child(list)
                 .into_any_element()
         }

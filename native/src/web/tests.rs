@@ -6,15 +6,14 @@ use super::{
     *,
 };
 use crate::{
-    look,
-    testing::{Stage, focused, keys, reads, settle, stage},
-    ui::{Button, dialog},
+    kit, look,
+    testing::{Stage, button, focused, keys, reads, settle, stage},
 };
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::{
-    Context, Entity, Focusable, InteractiveElement, IntoElement, Modifiers, NativeView,
+    Context, Corners, Entity, Focusable, InteractiveElement, IntoElement, Modifiers, NativeView,
     ParentElement, Pixels, Point, Rgba, ScrollHandle, StatefulInteractiveElement, Styled,
-    TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
+    TestAppContext, VisualTestContext, Window, black, canvas, div, point, px, size,
 };
 use serde_json::{Value, json};
 use std::{
@@ -240,6 +239,8 @@ struct Chat {
     pages: Vec<Entity<WebPage>>,
     scroll: ScrollHandle,
     dialog: bool,
+    /// Something lies over it that blurs what is behind.
+    blur: bool,
 }
 
 fn chat(
@@ -264,17 +265,21 @@ fn chat(
         pages,
         scroll: ScrollHandle::new(),
         dialog: false,
+        blur: false,
     }));
     let drawn = chat.clone();
-    let (view, cx) = stage(cx, move |_, _| {
+    let (view, cx) = stage(cx, move |window, cx| {
         let chat = drawn.borrow();
+        let over = chat
+            .dialog
+            .then(|| kit::dialog("over", "Over it").draw(window, cx));
         let pages = chat.pages.iter().map(|page| {
             let page = web_view(page).rounded(px(8.));
             div().flex_none().h(px(200.)).child(page)
         });
         div()
             .size_full()
-            .child(Button::new("before", "Before"))
+            .child(button("before", "Before"))
             .child(
                 div()
                     .id("chat")
@@ -285,11 +290,28 @@ fn chat(
                     .flex_col()
                     .children(pages),
             )
-            .child(Button::new("after", "After"))
-            .when(chat.dialog, |this| this.child(dialog("over", "Over it")))
+            .child(button("after", "After"))
+            .children(over)
+            .child(over_all(chat.blur))
             .into_any_element()
     });
     (browsing, chat, view, cx)
+}
+
+/// What lies over all of it, and `blurs` what is behind.
+fn over_all(blurs: bool) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            if blurs {
+                let tint = black().opacity(0.4);
+                window.paint_backdrop_blur(bounds, Corners::default(), px(4.), tint);
+            }
+            look_behind(window, cx);
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn visual(at: usize) -> Content {
@@ -826,7 +848,7 @@ fn a_page_nothing_draws_any_more_goes_to_rest(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn stills_stand_under_a_dialog(cx: &mut TestAppContext) {
+fn a_still_stands_behind_what_blurs(cx: &mut TestAppContext) {
     let (browsing, chat, view, cx) = chat(2, visual, cx);
     browsing.of("visual 0").load(cx);
     let covered = |at: usize, cx: &mut VisualTestContext| {
@@ -834,13 +856,13 @@ fn stills_stand_under_a_dialog(cx: &mut TestAppContext) {
         page.read_with(cx, |page, _| page.still().is_some())
     };
     assert!(!covered(0, cx));
-    change(&chat, &view, cx, |chat| chat.dialog = true);
-    assert!(covered(0, cx), "the dialog blurs a still of it");
+    change(&chat, &view, cx, |chat| chat.blur = true);
+    assert!(covered(0, cx), "what blurs has a still of it");
     assert!(!covered(1, cx), "the second has nothing to show yet");
     // What shows only now is covered as well.
     browsing.of("visual 1").load(cx);
     assert!(covered(1, cx));
-    change(&chat, &view, cx, |chat| chat.dialog = false);
+    change(&chat, &view, cx, |chat| chat.blur = false);
     assert!(!covered(0, cx) && !covered(1, cx));
     assert!(browsing.0.borrow().iter().all(|page| page.visible.get()));
 }

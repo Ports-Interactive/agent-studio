@@ -9,6 +9,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import process from 'node:process';
 import { chromium } from 'playwright';
+import { kinds } from './kinds.mjs';
+
+/** Shows a chat of what replies show of each kind. */
+const kind = (id) => `(${kinds})();openChat("${id}",{focus:false})`;
 
 /** What the page is told to show, by the name of the place. */
 export const PLACES = {
@@ -92,6 +96,15 @@ export const PLACES = {
   alarm: 'set({list:"flows"});go("flow",{flow:"alarm",run:"",node:"n5"})',
   flowsteps: 'set({list:"flows"});S.shown["w-more"]=true;go("flow",{flow:"ship",run:"",node:"n3"})',
   flowruns: 'set({list:"flows"});S.opts.wTab="runs";go("flow",{flow:"ship",run:"",node:""})',
+  one: kind('one'),
+  five: kind('five'),
+  tables: kind('tables'),
+  files: kind('files'),
+  document: `${kind('files')};viewer("plan")`,
+  model: `${kind('files')};viewer("lantern")`,
+  readings: `${kind('tables')};viewer("readings",["stations","readings"])`,
+  mine: kind('mine'),
+  making: kind('making'),
 };
 
 const KINDS = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.webp': 'image/webp' };

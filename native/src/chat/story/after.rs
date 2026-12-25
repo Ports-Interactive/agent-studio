@@ -9,7 +9,7 @@ use crate::{
     composer,
     frame::{self, At},
     history,
-    kit::{El, copy, dollars, el, ib, many, minus},
+    kit::{El, copy, el, ib, many, minus},
     look::arranged::Tab,
     model::{HasModel, Message, Status},
     ui::made_of,
@@ -104,15 +104,16 @@ fn fill(of: &Of, line: El, cx: &mut App) -> El {
         }
     };
     let key = |part: &str| of.key(format_args!("after/{part}"));
-    let time = el("button")
-        .key(key("time"))
-        .title("Time and cost")
-        .child(taken.unwrap_or("Time not recorded".into()))
-        .children(spent.usd.map(|usd| {
-            let least = if spent.estimated { "~" } else { "" };
-            el("span").child(format!("{least}{}", dollars(usd)))
-        }))
-        .press(show(Tab::Work, Some("time")));
+    let cost = spent.cost();
+    let known = taken.is_some() || cost.is_some();
+    let time = known.then(|| {
+        el("button")
+            .key(key("time"))
+            .title("Time and cost")
+            .children(taken)
+            .children(cost.map(|cost| el("span").child(cost)))
+            .press(show(Tab::Work, Some("time")))
+    });
     let changed = (!files.is_empty()).then(|| {
         el("button")
             .key(key("files"))
@@ -164,7 +165,7 @@ fn fill(of: &Of, line: El, cx: &mut App) -> El {
             .press(move |_, _, cx| composer::retry(&chat, cx))
     });
     line.children(stopped.then(|| el("span.stopped").child("Stopped")))
-        .child(time)
+        .children(time)
         .children(changed)
         .children(remembered)
         .children(steps)

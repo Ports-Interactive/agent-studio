@@ -8,37 +8,27 @@ pub fn spoken(id: impl Into<ElementId>, says: impl Into<SharedString>) -> Statef
     div().id(id).role(Role::Label).aria_value(says)
 }
 
-/// A block that says how something stands. What `failed` is read out by itself as it comes; anything else
-/// is where it asks for that (`aria_live`), as nothing in what scrolls does.
-pub fn spoken_state(
-    id: impl Into<ElementId>,
-    says: impl Into<SharedString>,
-    failed: bool,
-) -> Stateful<Div> {
-    let role = if failed { Role::Alert } else { Role::Status };
-    div().id(id).role(role).aria_label(says)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{reads, silent, stage};
+    use crate::{
+        kit::{self, el},
+        testing::{reads, silent, stage},
+    };
     use gpui_kit::{Live, TestAppContext};
 
     /// What failed is announced as it comes, and what stands for how things are where it asks for it.
     #[gpui_kit::test]
     fn what_failed_is_read_out_by_itself(cx: &mut TestAppContext) {
-        let (_, cx) = stage(cx, |_, _| {
-            div()
-                .child(spoken_state("reads", "Loading…", false).child("Loading…"))
-                .child(spoken_state("failed", "Gone.", true).child("Gone."))
-                .child(
-                    spoken_state("follows", "2 of 3", false)
-                        .aria_live(Live::Polite)
-                        .child("2 of 3"),
-                )
-                .child(spoken("name", "A file").child("A file"))
-                .child("Nobody hears this")
+        let (_, cx) = stage(cx, |_, cx| {
+            let state =
+                |says: &'static str| el("p").key(says).role("status").says(says).child(says);
+            let page = kit::page(cx)
+                .child(state("Loading…"))
+                .child(kit::error("Gone."))
+                .child(state("2 of 3").aria_live(Live::Polite))
+                .put(spoken("name", "A file").child("A file"));
+            page.put(div().child("Nobody hears this"))
                 .into_any_element()
         });
         let told = reads(cx);

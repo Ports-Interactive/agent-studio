@@ -73,10 +73,15 @@ struct Picture {
     pixels: RgbaImage,
 }
 
+/// How dark all but a few of an icon's pixels are for it to vanish in a dark window, and how light in a
+/// light one, of 255.
+const INK: [f32; 2] = [64., 222.];
+const NEARLY_ALL: f32 = 0.92;
+
 /// The icons read so far, for the app's life.
 pub struct Icons {
     sites: HashMap<SharedString, Icon>,
-    drawn: HashMap<(SharedString, u32), Arc<RenderImage>>,
+    drawn: HashMap<(SharedString, u32, bool), Arc<RenderImage>>,
     waiting: VecDeque<SharedString>,
     reading: usize,
 }
@@ -100,9 +105,14 @@ impl Icons {
         icons
     }
 
-    /// The icon of the site `origin`, `side` of the display's pixels large, once it was read. The
-    /// first to ask has it read.
-    pub fn of(origin: &SharedString, side: u32, cx: &mut App) -> Option<Arc<RenderImage>> {
+    /// The icon of the site `origin`, `side` of the display's pixels large in a window that is `dark` or
+    /// light, once it was read. The first to ask has it read.
+    pub fn of(
+        origin: &SharedString,
+        side: u32,
+        dark: bool,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
         let shared = Self::shared(cx);
         let icons = shared.read(cx);
         let picture = match icons.sites.get(origin) {
@@ -114,11 +124,11 @@ impl Icons {
                 return None;
             }
         };
-        let key = (origin.clone(), side);
+        let key = (origin.clone(), side, dark);
         if let Some(drawn) = icons.drawn.get(&key) {
             return Some(drawn.clone());
         }
-        let drawn = picture.drawn(side);
+        let drawn = picture.drawn(side, dark);
         let kept = drawn.clone();
         cx.defer(move |cx| {
             shared.update(cx, |icons, _| {
@@ -193,9 +203,31 @@ fn read(address: &str, vectors: gpui_kit::SvgRenderer) -> Option<Picture> {
 }
 
 impl Picture {
+    /// Whether it is drawn in ink alone that nobody sees in a window that is `dark` or light, as
+    /// GitHub's black mark is in a dark one.
+    fn vanishes(&self, dark: bool) -> bool {
+        let (mut all, mut lost) = (0., 0.);
+        for Rgba([blue, green, red, alpha]) in self.pixels.pixels() {
+            let seen = f32::from(*alpha) / 255.;
+            if seen < 0.25 {
+                continue;
+            }
+            let shade = [(*blue, 0.114), (*green, 0.587), (*red, 0.299)];
+            let shade: f32 = shade.iter().map(|(own, part)| f32::from(*own) * part).sum();
+            let shade = shade / seen;
+            all += seen;
+            if (dark && shade < INK[0]) || (!dark && shade > INK[1]) {
+                lost += seen;
+            }
+        }
+        all > 0. && lost >= all * NEARLY_ALL
+    }
+
     /// The icon within a square of `side` pixels, its shape kept. It is made smaller as Chromium does
-    /// it: from the smallest of its halves that is large enough, each pixel of what lies around it.
-    fn drawn(&self, side: u32) -> Arc<RenderImage> {
+    /// it: from the smallest of its halves that is large enough, each pixel of what lies around it. One
+    /// that nobody would see is drawn as light as it was dark.
+    fn drawn(&self, side: u32, dark: bool) -> Arc<RenderImage> {
+        let turned = self.vanishes(dark);
         let (width, height) = self.pixels.dimensions();
         let share = side as f32 / width.max(height) as f32;
         let fits = |length: u32| ((length as f32 * share).round() as u32).clamp(1, side);
@@ -218,7 +250,8 @@ impl Picture {
                 let color = u32::from(color) * 255 / u32::from(alpha).max(1);
                 color.min(255) as u8
             };
-            Rgba([full(blue), full(green), full(red), alpha])
+            let shown = |color: u8| if turned { 255 - full(color) } else { full(color) };
+            Rgba([shown(blue), shown(green), shown(red), alpha])
         });
         let mut whole = RgbaImage::new(side, side);
         let (left, top) = ((side - wide) / 2, (side - high) / 2);
@@ -239,9 +272,26 @@ mod tests {
         let icon = Picture {
             pixels: RgbaImage::from_fn(8, 8, half),
         };
-        let drawn = icon.drawn(3);
+        let drawn = icon.drawn(3, true);
         let pixels = drawn.as_bytes(0).unwrap();
         assert_eq!(pixels[12..24], [0, 0, 255, 255, 0, 0, 255, 128, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn an_icon_in_black_alone_is_light_in_a_dark_window() {
+        let mark = |x: u32, _| Rgba(if x < 4 { [46, 41, 36, 255] } else { [0; 4] });
+        let icon = Picture {
+            pixels: RgbaImage::from_fn(8, 8, mark),
+        };
+        let first = |dark| icon.drawn(8, dark).as_bytes(0).unwrap()[..4].to_vec();
+        assert_eq!(first(true), [209, 214, 219, 255]);
+        assert_eq!(first(false), [46, 41, 36, 255]);
+        // One with a face of its own keeps its colors.
+        let own = |x: u32, _| Rgba(if x < 4 { [0, 0, 0, 255] } else { [255; 4] });
+        let icon = Picture {
+            pixels: RgbaImage::from_fn(8, 8, own),
+        };
+        assert!(!icon.vanishes(true) && !icon.vanishes(false));
     }
 
     #[test]

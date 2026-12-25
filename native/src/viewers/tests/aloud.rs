@@ -33,21 +33,17 @@ fn files() -> Vec<Value> {
 
 #[gpui_kit::test]
 fn the_cards_of_files_are_read_aloud_however_they_stand(cx: &mut TestAppContext) {
-    let holds = |staged: &Staged| {
-        for kind in ["table", "document"] {
-            staged.holds(&format!("read_tool_output_{kind}"));
-        }
-    };
+    let holds = |staged: &Staged| staged.holds("read_tool_output_table");
     let (staged, browsing, cx) = show_with(files(), holds, cx);
     cx.simulate_resize(gpui_kit::size(px(900.), px(3000.)));
     settle(cx);
-    tells("Status Loading table…", cx);
-    tells("Status Loading document…", cx);
-    tells("Status Loading model…", cx);
+    let loads = reads(cx)
+        .iter()
+        .filter(|told| *told == "Status Loading")
+        .count();
+    assert_eq!(loads, 2, "the table and the model");
     all_is_told("while files are read", cx);
-    for kind in ["table", "document"] {
-        staged.release(&format!("read_tool_output_{kind}"), Err("Gone.".into()));
-    }
+    staged.release("read_tool_output_table", Err("Gone.".into()));
     let model = browsing.of("3D model figure.glb");
     model.load(cx);
     let failed = json!({ "type": "model", "phase": "failed", "message": "No model.", "clips": [] });
@@ -60,7 +56,10 @@ fn the_cards_of_files_are_read_aloud_however_they_stand(cx: &mut TestAppContext)
     answer_files(&staged);
     click("retry-table/", "", cx);
     model.say(cards::model_ready(&["Walk"]), cx);
-    tells("Label table.csv", cx);
+    tells(
+        "Button Open table.csv, 2 sheets. cell 0, 1. cell 1, 1. cell 2, 1",
+        cx,
+    );
     tells("Label figure.glb", cx);
     all_is_told("once they came", cx);
 }
@@ -120,10 +119,10 @@ fn the_viewer_says_that_an_image_is_read_or_gone(cx: &mut TestAppContext) {
         let count = told.iter().filter(|told| *told == line).count();
         assert_eq!(count, 2, "{line}: {told:#?}");
     };
-    tells("Status Loading image…", cx);
+    tells("Status Loading", cx);
     click("only/", LONE, cx);
     assert!(is_open(cx));
-    twice("Status Loading image…", cx);
+    twice("Status Loading", cx);
     all_is_told("while it is read", cx);
     staged.release("read_tool_output_image", Err("Gone.".into()));
     settle(cx);

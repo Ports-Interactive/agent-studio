@@ -14,15 +14,16 @@ use crate::window::Stage;
 use agent_studio_core::{App as Core, device_settings, manage_states};
 use agent_studio_native::{
     assets::Assets,
-    chat::forget_place,
+    chat::{Of, forget_place},
     client::Client,
-    look,
+    frame, look,
     model::{HasModel, Model, Place, Reading, staged::Staged},
     panels::{self, Beside},
     shell::Shell,
     sidebar, ui,
     web::{self, Browser, Live, Opening},
     window::bind_keys,
+    work,
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
 use gpui_kit::{App, AppContext as _, AsyncApp, QuitMode, SharedString, Window, set_trace_enabled};
@@ -60,6 +61,7 @@ const PARTS: &[&str] = &[
     "start",
     "wheel",
     "wheel-largest",
+    "wheel-work",
     "text",
     "calls",
     "sub-chats",
@@ -69,6 +71,9 @@ const PARTS: &[&str] = &[
     "open",
     "open-large",
     "open-largest",
+    "lists",
+    "places",
+    "customize",
     "menu",
     "panel",
     "select",
@@ -274,6 +279,10 @@ impl Real {
             })),
             "wheel" => one(self.wheel(part, &self.long, cx).await?),
             "wheel-largest" => one(self.wheel(part, &self.largest, cx).await?),
+            "wheel-work" => one(self.wheels_over_work(part, cx).await?),
+            "lists" => one(self.lists(part, cx).await?),
+            "places" => one(self.places(part, cx).await?),
+            "customize" => one(self.customizes(part, cx).await?),
             "text" => one(self.reply(part, words, cx).await?),
             "calls" => one(self.reply(part, calls, cx).await?),
             "sub-chats" => one(self.reply(part, sub_agents, cx).await?),
@@ -342,6 +351,93 @@ impl Real {
                 self.stage.wheel(at, way);
                 self.stage.rest(40, cx).await;
             }
+        }
+        Ok(watching.end(part))
+    }
+
+    /// The wheel over a chat of much work, all of which its reader opened in its last replies.
+    async fn wheels_over_work(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {
+        self.shows_end(&self.large, cx).await?;
+        self.settles(cx).await;
+        let opened = cx.update(|cx| {
+            let chat = cx.model().workspace.read(cx).held(&self.large)?;
+            let messages = chat.read(cx).messages.iter().rev();
+            let worked = messages.filter(|message| message.tools().next().is_some());
+            let worked: Vec<_> = worked.take(12).map(|message| message.id.clone()).collect();
+            for message in &worked {
+                let of = Of {
+                    chat: chat.clone(),
+                    chat_id: self.large.clone(),
+                    message: message.clone(),
+                    last: false,
+                    read_only: false,
+                };
+                work::open_everything(&of, cx);
+            }
+            Some(worked.len())
+        });
+        ensure!(opened > Some(0), "the chat has no work");
+        self.settles(cx).await;
+        self.wheel(part, &self.large, cx).await
+    }
+
+    /// From one list of the sidebar to the next.
+    async fn lists(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {
+        self.shows(&self.long, cx).await?;
+        self.settles(cx).await;
+        let mut lists = Vec::new();
+        for list in ["history", "screens", "flows", "chats"] {
+            lists.push(self.stage.middle(&format!("list/{list}"), cx).await?);
+        }
+        let watching = Watching::begin(&self.stage, true, cx)?;
+        for at in lists.iter().cycle().take(12) {
+            self.stage.click_at(*at, cx).await;
+            self.stage.rest(300, cx).await;
+        }
+        Ok(watching.end(part))
+    }
+
+    /// From a chat to each page and back.
+    async fn places(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {
+        self.shows(&self.long, cx).await?;
+        self.settles(cx).await;
+        let nav = self.model.nav.clone();
+        let long = Place::Chat(self.long.clone());
+        let ways = [
+            Place::Settings,
+            long.clone(),
+            Place::Usage,
+            long.clone(),
+            Place::Now,
+            long,
+        ];
+        let watching = Watching::begin(&self.stage, true, cx)?;
+        let mut took = Vec::new();
+        for place in ways.iter().cycle().take(18) {
+            let (began, to) = (Instant::now(), place.clone());
+            cx.update(|cx| nav.update(cx, |nav, cx| nav.go(to, cx)));
+            let name = SharedString::from(format!("shown {place:?}"));
+            let shows = |_: &mut Window, cx: &mut App| {
+                let places = cx.global_mut::<ui::Measures>();
+                places.0.remove(&name).is_some()
+            };
+            self.stage.until("the place", cx, shows).await?;
+            took.push(milliseconds(began.elapsed()));
+            self.stage.rest(300, cx).await;
+        }
+        let mut told_of = watching.end(part);
+        told_of["shows after"] = told(took);
+        Ok(told_of)
+    }
+
+    /// Customize opens beside a chat and closes again.
+    async fn customizes(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {
+        self.shows(&self.long, cx).await?;
+        self.settles(cx).await;
+        let watching = Watching::begin(&self.stage, true, cx)?;
+        for _ in 0..8 {
+            cx.update(|cx| frame::customize("", cx));
+            self.stage.rest(400, cx).await;
         }
         Ok(watching.end(part))
     }

@@ -28,7 +28,7 @@ pub use time::{Line, bar as time_bar, scale_of};
 
 use crate::{
     composer, customize,
-    format::Millis,
+    format::{self, Millis},
     frame::{self, At, Fit, Panel, window_keys},
     kit::{Child, El, el, grip, grip_held, ib, item, menu_here, scrolled_by, sideways, tabs},
     look::{
@@ -198,6 +198,14 @@ pub fn ago(at: Millis, now: Millis) -> String {
         ..36_000. => format!("{} h", (seconds / 3600.).round()),
         ..130_000. => "Yesterday".into(),
         _ => format!("{} days", (seconds / 86_400.).round()),
+    }
+}
+
+/// When something was: by the clock today, and how long ago before.
+pub fn when(at: Millis, now: Millis) -> String {
+    match format::start_of_day(at) == format::start_of_day(now) {
+        true => format::time(at, format::Look::Time),
+        false => ago(at, now),
     }
 }
 

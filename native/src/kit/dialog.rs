@@ -146,7 +146,7 @@ impl Dialog {
     }
 
     pub fn draw(self, window: &mut Window, cx: &mut App) -> El {
-        let Standing { focus, topmost, .. } =
+        let Standing { focus, topmost } =
             ui::stands_with(&self.id, self.first.as_ref(), window, cx);
         web::look_behind(window, cx);
         let shut = self.close.clone().filter(|_| !self.busy);

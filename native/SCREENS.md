@@ -4,9 +4,10 @@ How the native window's screens are built (part 2 of
 [docs/MIGRATION-2.0.md](../docs/MIGRATION-2.0.md)). [README.md](README.md) says what the crate holds;
 this file says how an area of it is made, what it may take from the others, and when it is done.
 
-The user's rule comes first: a rewrite is welcome, a worse app is not. A screen looks, moves and
-behaves as 1.x's does. Its behaviour is written down in `.claude/rules/`, a file for each area, and in
-the Svelte component it replaces, which is the reference for every length, color, word and key.
+The user's rule comes first: a rewrite is welcome, a worse app is not. What a screen does is written down
+in `.claude/rules/`, a file for each area, and loses nothing of what 1.x does. How it looks and where
+things stand is the design of the revamp, whose page is the reference for every element, word and key:
+[docs/REVAMP.md](../docs/REVAMP.md) says where it is kept, how a part of it is written and how it is proved.
 
 ## What stands beneath
 
@@ -25,7 +26,8 @@ the Svelte component it replaces, which is the reference for every length, color
 | `cx.clock()` | The time while drawing: what reads it is drawn again each second, only while on screen |
 | `src/format.rs` | Times, dates and numbers in the system's language, as `Intl` writes them. Never format one by hand |
 | `src/client.rs` | Calls by name to the app's interface API. `client.at(&host, …)` makes one on the computer that has it (`workspace.host_of(connection)`, `host_of_environment`) |
-| `src/look/`, `src/ui/`, `src/motion.rs` | Tokens, controls, transitions |
+| `src/kit/`, `src/look/` | The design's elements, and how the reader has them arranged (`cx.own()`) |
+| `src/ui/`, `src/motion.rs` | What stands beneath the kit: focus, scrolling, fields, kept parts, transitions |
 | `src/web/` | Web content: `WebPage` and `web_view` |
 
 What an element reads of an entity while it is drawn is drawn again as that entity changes. A screen
@@ -79,17 +81,21 @@ piece. What a piece remembers (open or closed) lives outside it, by its key, sin
 sight is not drawn. One that shows text to choose from says it as well (`Piece::says`), in the order it
 shows it, or Ctrl+F does not find it: `chat/tests/find.rs` compares the two.
 
-**Dialogs.** A dialog is a view that draws `ui::dialog(…)`, opened with `nav.open("name", view, cx)`
-and closed with `nav.close("name", cx)`. Focus, Escape and the blur are the control's.
+**Dialogs.** A dialog is a view that draws `kit::dialog(…)`, opened with `kit::open_dialog("name", view, …)`
+and closed with `kit::shut_dialog("name", cx)`. Focus, Escape and what lies beneath are the kit's.
+
+**What lies over something else.** A press goes to what lies topmost and to what that stands in, as in a
+browser, but the pointer rests on both: what floats over content that answers it, as "To the end" over a
+chat, says `.block_mouse_except_scroll()`.
 
 ## How it is written
 
-- Read first: the area's file in `.claude/rules/`, the component, then `src/ui/` and one finished area.
+- Read first: the area's file in `.claude/rules/`, the design's page, then `src/kit/` and one finished area.
   Match the code around you: short modules named for what they hold, a sentence of documentation that
   says why, no commented-out code, no history of the change.
-- Tokens only (`cx.look()`), bare text, one lime accent: docs/DESIGN-SYSTEM.md holds here as there.
-  Hover text for an icon alone (`hint`), names for assistive technology, the keyboard of 1.x.
-- Motion is `motion.rs`'s: opacity, colors and the press scale, and none where the system asks for less.
+- Colors, sizes and spaces are the sheets' alone, text is bare, and there is one accent. Hover text for an
+  icon alone (`title`), names for assistive technology (`says`), the keyboard of 1.x.
+- Motion is the sheets': opacity, colors and the press scale, and none where the system asks for less.
 - The window's thread never waits and never reads much: parse, sort and search large things in
   `cx.background_spawn`, keep the result by what it was made of, and draw from it.
   docs/PERFORMANCE.md holds: at 240 Hz a frame has 4 ms.
@@ -99,27 +105,16 @@ and closed with `nav.close("name", cx)`. Focus, Escape and the blur are the cont
 
 ## How it is checked
 
-**Beside 1.x.** `node native/pictures/compare.mjs <scene…> [--theme dark|light] [--shot name]` draws a
-scene on both sides, compares where each named part is and how it looks, and writes
-`artifacts/native-pictures/index.html`. While you work, `NATIVE_PROFILE=dev` in the environment builds
-as the tests do, in seconds. `node native/pictures/sheet.mjs <file> [x y width height] [times]` puts a
-part of the three pictures one under another, enlarged: look at it. Two kinds of scene:
+**Beside the design.** docs/REVAMP.md, The proof of a part: `pictures/mock` pictures the window over the
+sample world beside the design's page in Edge. A new control or state gets a place there; look at both
+pictures at full size, in more than one look. A difference is a rule not found yet, not a pixel to nudge: a
+collapsed margin, a line height, a parent's style, kerning.
 
-- *A component*: `pictures/page/scenes/<name>.svelte` mounts 1.x's own component with its props, and
-  `pictures/native/scenes/<area>.rs` draws the native one (register it in `scenes/mod.rs`).
-- *The whole window*: `"app": "chats"` in the scene opens 1.x's real page over
-  `pictures/workspaces/chats.json` and the native shell over the same file, at the same time of the
-  same clock. `place` is the chat or page it opens on, `measures` names 1.x's parts by selector, and
-  the native side names its own with `ui::measured(name, element)`. The workspace file holds the
-  settings, `conversations`, `installation`, `accounts` (`clis`, `statuses`, `presence`, `models`,
-  `usage` by connection, what Windows says of `wsl`, and the CLIs of each environment as
-  `inventories`), this `device`'s settings, and `answers` to other calls by their names: one of
-  `{ "$fails": "why" }` fails, and one of `{ "$waits": true }` is never answered. A scene may name its
-  `window`, for one narrower than a desktop's usual, and the connection to `highlight`.
-
-An area lists its scenes in `pictures/scenes/<area>.json` and brings its own workspaces. Cover each
-state a user meets: at rest, hovered, open, running, failed, empty, long. A difference is a rule not
-found yet, not a pixel to nudge: a collapsed margin, a line height, a parent's style, kerning.
+A workspace a picture or a test stands over (`pictures/workspaces`) holds the settings, `conversations`,
+`installation`, `accounts` (`clis`, `statuses`, `presence`, `models`, `usage` by connection, what Windows
+says of `wsl`, and the CLIs of each environment as `inventories`), this `device`'s settings, and `answers`
+to other calls by their names: one of `{ "$fails": "why" }` fails, and one of `{ "$waits": true }` is never
+answered. `world.json` is the design's sample world and holds something of everything.
 
 **What it does.** `Model::stage(workspace, now, cx)` puts an app a test plays behind the model
 (`model/staged.rs`): `staged.answers("call", …)`, `staged.asked("call")`, `staged.says(run, events)`,
@@ -128,5 +123,8 @@ found yet, not a pixel to nudge: a collapsed margin, a line height, a parent's s
 and reads what a user would. 1.x's browser specs in `tests/` say what matters: port what they check of
 the area. What one area asks of another is tested over the whole window (`src/shell_tests/`).
 
+**In a real window.** `scripts/native-web-smoke.mjs` and the smoke scripts beside it use the app as its
+user does, on a desktop nobody sees: run those for what the area touches ([README.md](README.md), Checks).
+
 **Before it is handed over**: `cargo fmt`, `cargo clippy --all-targets --features pictures,checks -- -D
-warnings`, `cargo test --lib --features pictures,checks`, and its scenes, dark and light.
+warnings`, `cargo test --lib`, and its pictures beside the design's, dark and light.

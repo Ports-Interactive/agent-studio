@@ -1,14 +1,16 @@
 //! A window that is never shown, for the tests of what it holds: what a test draws in it, and the
 //! keyboard, the pointer and the clock.
 use crate::{
+    kit::{El, el},
     look,
     model::HasModel,
     ui::{self, Measures},
 };
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Bounds, Context, Entity, IntoElement, KeyUpEvent,
-    Keystroke, Modifiers, OperatingSystem, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent,
-    Styled, TestAppContext, VisualTestContext, Window, base::Root, div, point, px, size,
+    AnyElement, AnyView, App, AppContext, Bounds, Context, ElementId, Entity, IntoElement,
+    KeyUpEvent, Keystroke, Modifiers, OperatingSystem, ParentElement, Pixels, Render, ScrollDelta,
+    ScrollEvent, SharedString, Styled, TestAppContext, VisualTestContext, Window, base::Root, div,
+    point, px, size,
 };
 use std::{collections::BTreeMap, time::Duration};
 
@@ -43,6 +45,11 @@ pub fn stage(
     cx.update(|window, _| window.activate_window());
     settle(cx);
     (view.unwrap(), cx)
+}
+
+/// A button that is found, and pressed, by `id`.
+pub fn button(id: impl Into<ElementId>, name: impl Into<SharedString>) -> El {
+    el("button").key(id).tab(true).child(name.into())
 }
 
 /// Has a window without the shell, which says when a place can be seen, show each as it goes there.

@@ -43,7 +43,7 @@ pub use estimate::records;
 pub use limits::Slot;
 pub use line::{Share, context_of, limits_of};
 pub use page::{at, limit_cards, purses, read_all, stands, while_shown, wide_in};
-pub use reply::{Total, spend};
+pub use reply::{Total, chat_cost, spend};
 
 use crate::model::{Message, Provider};
 use gpui_kit::{AnyView, App, SharedString, Window};

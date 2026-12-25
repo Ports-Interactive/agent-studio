@@ -83,22 +83,23 @@ try {
   await app.find('ListItem', /^\/model/);
   await app.picture('commands');
   await app.key(TAB);
-  await app.find('ListItem', /^CLI default/);
+  await app.find('RadioButton', 'CLI default');
   await app.holds('');
   await app.key(ESCAPE);
   pass('a command is chosen from its list');
 
   // A template, written and filled in without a pointer but for the first press.
-  await app.click('Button', 'Templates');
+  await app.click('Button', 'Add');
+  await app.click('MenuItem', 'Templates');
   await app.click('Button', 'New template');
   await app.type('Explain');
   await app.key(TAB);
   await app.type('Explain {{topic}} to me.');
   await app.picture('template');
-  await app.click('Button', 'Save template');
-  await app.click('Button', 'Use Explain');
+  await app.click('Button', 'Save');
+  await app.click('Button', 'Explain');
   await app.type('the relay');
-  await app.click('Button', 'Insert into message');
+  await app.click('Button', 'Into the message');
   await app.holds('Explain the relay to me.');
   await app.type(' Briefly.');
   await app.holds('Explain the relay to me. Briefly.');
@@ -131,7 +132,7 @@ try {
 
   app = await open();
   await app.holds('First idea\nwith its details');
-  await app.find('Button', 'Preview idea.png');
+  await app.find('Button', 'Open idea.png');
   await app.picture('back');
   pass('the app goes on with the new chat written last, its image with it');
   await app.openChat(second.title);

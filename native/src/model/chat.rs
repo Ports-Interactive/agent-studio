@@ -407,6 +407,11 @@ impl Row {
         messages.find(|message| message.is_reply() && !message.idle_compact)
     }
 
+    /// What its latest answer says first: the app's own compactions answer nobody.
+    pub fn first_words(&self) -> Option<String> {
+        self.latest_reply().or_else(|| self.last())?.first_words()
+    }
+
     /// Its newest messages, from its latest reply on.
     pub fn tail(&self) -> impl DoubleEndedIterator<Item = &Message> {
         self.tail.iter().map(|message| &**message)

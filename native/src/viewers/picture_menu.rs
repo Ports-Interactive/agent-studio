@@ -1,12 +1,12 @@
 //! What a right-click on a picture offers, as a browser does: to copy it and to save it.
 use super::picture::Kept;
 use crate::{
+    kit::{El, item, menu_here},
     model::HasModel,
-    ui::{Item, Menu, menu},
 };
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, ElementId, Entity, Image, ImageFormat, InteractiveElement,
-    MouseButton, MouseDownEvent, ParentElement, SharedString, Window,
+    App, AppContext as _, ClipboardItem, Entity, Image, ImageFormat, InteractiveElement as _,
+    MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window,
 };
 use image::{
     ImageDecoder as _,
@@ -19,61 +19,46 @@ use std::{
     sync::Arc,
 };
 
-/// The menu of a picture, while it is open.
-#[derive(Default)]
-struct Opened(Option<Entity<Menu>>);
-
-/// Has a right-click on `element` open the menu of the picture `kept`, which is saved as `name` unless
-/// the user says otherwise.
-pub fn with_menu<E: InteractiveElement + ParentElement>(
-    element: E,
-    id: ElementId,
-    kept: &Entity<Kept>,
-    name: &SharedString,
-    window: &mut Window,
-    cx: &mut App,
-) -> E {
-    let opened = window.use_keyed_state(id.clone(), cx, |_, _| Opened::default());
-    let open = opened.read(cx).0.clone();
-    let view = open.map(|open| {
-        let closes = opened.clone();
-        menu(id, "Picture", &open, items(kept, name), move |_, cx| {
-            closes.update(cx, |opened, cx| {
-                opened.0 = None;
-                cx.notify();
-            });
-        })
-    });
-    let read = kept.clone();
-    element
-        .on_mouse_down(
-            MouseButton::Right,
-            move |event: &MouseDownEvent, window, cx| {
-                if read.read(cx).picture().is_none() {
-                    return;
-                }
-                let open = Menu::open(event.position, window, cx);
-                let open = cx.new(|_| open);
-                opened.update(cx, |opened, cx| {
-                    opened.0 = Some(open);
-                    cx.notify();
-                });
+/// Has a right-click on `own` open the menu of the picture `kept`, which is saved as `name` unless the
+/// user says otherwise.
+pub fn with_menu(own: El, kept: &Entity<Kept>, name: &SharedString) -> El {
+    let (kept, name) = (kept.clone(), name.clone());
+    own.on_mouse_down(
+        MouseButton::Right,
+        move |event: &MouseDownEvent, window, cx| {
+            if open(&kept, &name, event.position, window, cx) {
                 cx.stop_propagation();
-            },
-        )
-        .children(view)
+            }
+        },
+    )
 }
 
-pub fn items(kept: &Entity<Kept>, name: &SharedString) -> Vec<Item> {
-    let (copied, saved, name) = (kept.clone(), kept.clone(), name.clone());
-    vec![
-        Item::new("copy", "Copy image", "copy", move |_, cx| {
-            copy(&copied, cx);
-        }),
-        Item::new("save", "Save image as…", "download", move |_, cx| {
-            save(&saved, &name, cx);
-        }),
-    ]
+/// Opens that menu at `at`, unless the picture is not there yet.
+pub fn open(
+    kept: &Entity<Kept>,
+    name: &SharedString,
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if kept.read(cx).picture().is_none() {
+        return false;
+    }
+    let (kept, name) = (kept.clone(), name.clone());
+    menu_here("picture", at).label("Picture").open(
+        move |_, _| {
+            let (copied, saved, name) = (kept.clone(), kept.clone(), name.clone());
+            let copies = item("Copy image").icon("copy");
+            let saves = item("Save image as…").icon("download");
+            vec![
+                copies.press(move |_, cx| copy(&copied, cx)).into(),
+                saves.press(move |_, cx| save(&saved, &name, cx)).into(),
+            ]
+        },
+        window,
+        cx,
+    );
+    true
 }
 
 fn format_of(file: &[u8]) -> ImageFormat {

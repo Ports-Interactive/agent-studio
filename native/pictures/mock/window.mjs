@@ -41,6 +41,36 @@ const pictured = (names) =>
     const images = [{ id: name, name: `${name}.png`, mediaType: 'image/png', hash: createHash('sha256').update(name).digest('hex'), bytes: 4 }];
     return { ...one, messages: one.messages.map((message, place) => (place === at ? { ...message, images } : message)) };
   });
+/** The chats of what replies show of each kind (kinds.mjs), and `own` made of one of them. */
+const kinds = (own = []) => ({ conversations: [...world.conversations, ...world.kinds, ...own] });
+const kind = (name) => world.kinds.find((one) => one.id === world.names.kinds[name]);
+const picture = (tool, index = 0) => world.answers.read_tool_output_image.$by.find(([asked]) => asked.toolId === tool && asked.index === index)[1];
+/** The chat `name` as one of its own, whose reply shows `groups`, or runs `calls` still. */
+const shows = (id, name, groups, more = {}, calls) => {
+  const [asked, reply] = kind(name).messages, own = { ...reply, id: `${id} reply`, ...more };
+  const files = groups?.map((group, at) => ({ id: `${id} ${at}`, revision: 1, runId: reply.runId, toolId: `${id}-${at}`, ...group }));
+  return { ...kind(name), id, messages: [{ ...asked, id: `${id} asked` }, { ...own, ...(files ? { laterSentFiles: files } : {}), ...(calls ? { status: 'running', blocks: calls, durationMs: undefined } : {}) }] };
+};
+const film = (name, bytes, mediaType = 'video/mp4') => ({ files: [{ index: 0, name, mediaType, bytes, width: 1280, height: 720 }] });
+const five = kind('five').messages[1].laterSentFiles[0];
+/** What the design has none of: a video here and one of another computer, a comparison, and what could not be read. */
+const others = {
+  film: shows('film', 'files', [film('harbour.mp4', 9437184)]),
+  away: shows('away', 'files', [film('fog.mov', 31457280, 'video/quicktime')], { settings: { ...kind('files').messages[1].settings, connectionId: world.fleet.connections.find((own) => own.environmentId === world.fleet.environments.find((one) => one.platform === 'linux').id).id } }),
+  sides: shows('sides', 'five', [{ compare: true, toolId: five.toolId, files: five.files.slice(2, 4), caption: 'The page before the change and after it' }]),
+  gone: shows('gone', 'files', [
+    { files: [five.files[0], five.files[1]].map((own) => ({ ...own })), caption: 'Two that are gone' },
+    { files: [{ index: 0, name: 'stations.csv', mediaType: 'text/csv', bytes: 120 }] },
+    { files: [{ index: 0, name: 'harbour.usd', mediaType: 'model/usd', bytes: 48211 }] },
+  ]),
+  drawn: shows('drawn', 'one', [], { createdAt: world.now }, [
+    { type: 'activity', text: 'The lantern at night, then.', progress: { id: 'said', revision: 1 } },
+    { type: 'activity', text: '', tool: { id: 'codex:t:ig_1', revision: 1, category: 'tool', name: 'Generate image', operation: 'generateImage', status: 'running', facts: [{ label: 'Prompt', value: 'A brass lantern at night with a soft glow, flat colors' }], sources: [], agents: [] } },
+  ]),
+};
+const mine = () => {
+  const own = kind('mine'), images = [0, 1].map((at) => ({ id: `own ${at}`, name: `${at}.png`, mediaType: 'image/png', data: picture(five.toolId, at + 2).data }));
+  return { conversations: [...world.conversations, { ...own, messages: own.messages.map((one) => (one.role === 'user' ? { ...one, images } : one)) }] };
 /** The chat whose reply runs, once that ended, with `more` in place of what the reply has. */
 const ended = (more = {}) =>
   world.conversations.map((one) => {
@@ -56,6 +86,11 @@ const undoes = (undone) => {
 };
 /** What the workspace of a place holds beside the sample world. */
 const MORE = {
+  ...Object.fromEntries(['document', 'sound', 'model', 'readings', 'lights'].map((name) => [name, kinds()])),
+  compared: kinds([others.sides]),
+  ...Object.fromEntries(['one', 'five', 'tables', 'files', 'making'].map((name) => [name, kinds()])),
+  ...Object.fromEntries(Object.entries(others).map(([name, own]) => [name, kinds([own])])),
+  mine: mine(),
   runs: { comparisons: [comparison] },
   queue: { queuedMessages: [waits('q1', 'Then do the same for the phone'), waits('q2', 'And tell me what it cost')] },
   images: { conversations: pictured(['before', 'after', 'novo', 'farol', 'noon']) },
@@ -67,7 +102,17 @@ const start = [chat('tide'), ['click', 'new-chat']];
 MORE.undo = { conversations: ended(), answers: { ...world.answers, undo_files: undoes([]) } };
 MORE.undone = { ...MORE.undo, conversations: ended({ undoneEdits: { revision: 1, files: ['src/lib/Wind.svelte'] } }) };
 /** Where the window opens for a place of the page, and what is done there. */
+/** A file of a chat of kinds, opened large from its card. */
+const large = (name, of, tool, at = 0) => [world.names.kinds[of], ['click', `${name}/${kind(of).messages[1].runId}/${tool}/${kind(of).messages[1].laterSentFiles.find((own) => own.toolId === tool).files.length === 1 && name !== 'model-bar' ? 2 : 1}/${at}${{ 'model-bar': '/expand', sound: '/expand' }[name] ?? ''}`]];
 const PLACES = {
+  document: large('document', 'files', 'sent-plan'),
+  sound: large('sound', 'files', 'sent-horn'),
+  model: large('model-bar', 'files', 'sent-lantern'),
+  readings: large('table', 'tables', 'sent-readings'),
+  compared: ['sides', ['click', `compare-bar/comparison/${five.runId}/${five.toolId}/i2,i3/Chat/As large as the window`]],
+  lights: [world.names.kinds.files, ['click', `model-bar/${kind('files').messages[1].runId}/sent-lantern/1/0/more`]],
+  ...Object.fromEntries(Object.entries(world.names.kinds).map(([name, id]) => [name, [id]])),
+  ...Object.fromEntries(Object.keys(others).map((name) => [name, [name]])),
   chat: [chat('tide')],
   history: [chat('tide'), ['click', 'list/history']],
   flowlist: [chat('tide'), ['click', 'list/flows']],

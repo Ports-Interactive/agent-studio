@@ -1,26 +1,11 @@
-//! Boxes whose height follows from how wide they are, by more than one shape can say: a stage
-//! between its least and its most height, and panes in as many columns as there is room for.
+//! Panes in as many columns as there is room for, whose height follows from how wide they are.
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, Length, Pixels, Size, Style, Window, fill, point,
-    px, relative, size,
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
+    InspectorElementId, LayoutId, Length, Pixels, Size, Style, Window, point, px, relative, size,
 };
 use std::rc::Rc;
 
 type Height = Rc<dyn Fn(Pixels) -> Pixels>;
-
-/// `child` over the whole width there is, as high as `height` says of it.
-pub fn shaped(height: impl Fn(Pixels) -> Pixels + 'static, child: impl IntoElement) -> Shaped {
-    Shaped {
-        height: Rc::new(height),
-        child: child.into_any_element(),
-    }
-}
-
-pub struct Shaped {
-    height: Height,
-    child: AnyElement,
-}
 
 /// Asks for a box as wide as there is room, whose height follows.
 fn measured(height: Height, window: &mut Window) -> LayoutId {
@@ -41,62 +26,13 @@ fn measured(height: Height, window: &mut Window) -> LayoutId {
     })
 }
 
-impl Element for Shaped {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        _: &mut App,
-    ) -> (LayoutId, ()) {
-        (measured(self.height.clone(), window), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let room = bounds.size.map(AvailableSpace::Definite);
-        self.child.prepaint_as_root(bounds.origin, room, window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
-    }
-}
-
 /// How panes stand beside one another.
 #[derive(Clone)]
 enum Stand {
     /// In as many columns as fit a width, each as high as it says of a pane's own.
     Wide(Rc<dyn Fn(Pixels) -> usize>, Height),
-    /// Over all of their room, in as many columns as fit its size, with this between them.
-    Filling(Rc<dyn Fn(Size<Pixels>) -> usize>, Hsla),
+    /// Over all of their room, in as many columns as fit its size.
+    Filling(Rc<dyn Fn(Size<Pixels>) -> usize>),
 }
 
 /// Panes of one size beside one another and in rows.
@@ -120,16 +56,16 @@ pub fn panes(
     }
 }
 
-/// Panes that share all of their room, in `columns` of it, with a line of `between` between them.
+/// Panes that share all of their room, in `columns` of it, with `gap` between them.
 pub fn filling(
     panes: Vec<AnyElement>,
-    between: Hsla,
+    gap: Pixels,
     columns: impl Fn(Size<Pixels>) -> usize + 'static,
 ) -> Panes {
     Panes {
         panes,
-        stand: Stand::Filling(Rc::new(columns), between),
-        gap: px(1.),
+        stand: Stand::Filling(Rc::new(columns)),
+        gap,
     }
 }
 
@@ -189,7 +125,7 @@ impl Element for Panes {
     ) {
         let columns = match &self.stand {
             Stand::Wide(columns, _) => columns(bounds.size.width),
-            Stand::Filling(columns, _) => columns(bounds.size),
+            Stand::Filling(columns) => columns(bounds.size),
         };
         let columns = columns.max(1);
         let rows = self.panes.len().max(1).div_ceil(columns);
@@ -212,15 +148,12 @@ impl Element for Panes {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
+        _: Bounds<Pixels>,
         _: &mut (),
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Stand::Filling(_, between) = self.stand {
-            window.paint_quad(fill(bounds, between));
-        }
         for child in &mut self.panes {
             child.paint(window, cx);
         }

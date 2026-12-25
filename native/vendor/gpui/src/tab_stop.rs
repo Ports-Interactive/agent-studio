@@ -23,6 +23,12 @@ pub(crate) struct TabStopMap {
 pub enum TabStopOperation {
     Insert(FocusHandle),
     Group(TabIndex),
+    /// One of several parts that are painted in another order than the one they are read in: at which
+    /// place it is read, and how many operations ago the first of them began.
+    Part {
+        at: u32,
+        back: usize,
+    },
     GroupEnd,
 }
 
@@ -37,8 +43,12 @@ impl TabStopOperation {
 
 type TabIndex = isize;
 
+/// A step of the way to a node: its tab index, where among what was painted it began, and at which
+/// place of that it is read where that is another than the one it was painted at.
+type TabStopStep = (TabIndex, u32, u32);
+
 #[derive(Debug, Default, PartialEq, Eq, Clone, Ord, PartialOrd)]
-struct TabStopPath(smallvec::SmallVec<[TabIndex; 6]>);
+struct TabStopPath(smallvec::SmallVec<[TabStopStep; 6]>);
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct TabStopNode {
@@ -71,8 +81,9 @@ impl TabStopMap {
     pub fn insert(&mut self, focus_handle: &FocusHandle) {
         self.insertion_history
             .push(TabStopOperation::Insert(focus_handle.clone()));
+        let place = self.insertion_history.len() as u32 - 1;
         let mut path = self.current_path.clone();
-        path.0.push(focus_handle.tab_index);
+        path.0.push((focus_handle.tab_index, place, 0));
         self.by_id.insert(focus_handle.id, self.nodes.len());
         self.sorted = false;
         self.nodes.push(TabStopNode {
@@ -83,9 +94,19 @@ impl TabStopMap {
     }
 
     pub fn begin_group(&mut self, tab_index: isize) {
+        let place = self.insertion_history.len() as u32;
         self.insertion_history
             .push(TabStopOperation::Group(tab_index));
-        self.current_path.0.push(tab_index);
+        self.current_path.0.push((tab_index, place, 0));
+    }
+
+    /// Begins one of the parts that are painted from `start` on (`paint_index` as the first of them
+    /// is), which is read at the place `at` among them. `end_group` ends it.
+    pub fn begin_part(&mut self, start: usize, at: u32) {
+        let back = self.insertion_history.len() - start;
+        self.insertion_history
+            .push(TabStopOperation::Part { at, back });
+        self.current_path.0.push((0, start as u32, at));
     }
 
     pub fn end_group(&mut self) {
@@ -155,6 +176,9 @@ impl TabStopMap {
             match node {
                 TabStopOperation::Insert(focus_handle) => self.insert(focus_handle),
                 TabStopOperation::Group(tab_index) => self.begin_group(*tab_index),
+                TabStopOperation::Part { at, back } => {
+                    self.begin_part(self.insertion_history.len() - back, *at);
+                }
                 TabStopOperation::GroupEnd => self.end_group(),
             }
         }
@@ -403,6 +427,49 @@ mod tests {
         assert_eq!(tab_index_map.next(None), Some(first.clone()));
         assert_eq!(tab_index_map.next(Some(&first.id)), Some(second.clone()));
         assert_eq!(tab_index_map.prev(Some(&first.id)), Some(second));
+    }
+
+    /// What is painted last because it lies over the rest is still read where it stands, before and
+    /// after what is painted around it, and again as a view that is kept is painted again.
+    #[test]
+    fn test_parts_are_read_in_their_order() {
+        let focus_map = Arc::new(RwLock::new(FocusMap::default()));
+        let handles: Vec<_> = (0..8)
+            .map(|_| FocusHandle::new(&focus_map).tab_stop(true).tab_index(0))
+            .collect();
+        let paint = |map: &mut TabStopMap| {
+            map.insert(&handles[1]);
+            let start = map.paint_index();
+            for (at, held) in [(1, 4..6), (2, 6..7), (0, 2..4)] {
+                map.begin_part(start, at);
+                for handle in &handles[held] {
+                    map.insert(handle);
+                }
+                map.end_group();
+            }
+        };
+        let read = |map: &mut TabStopMap| {
+            let mut read = Vec::new();
+            while read.len() < handles.len() {
+                let last = read.last().map(|at: &usize| handles[*at].id);
+                let next = map.next(last.as_ref()).unwrap();
+                read.push(handles.iter().position(|own| *own == next).unwrap());
+            }
+            read
+        };
+        let mut map = TabStopMap::default();
+        map.insert(&handles[0]);
+        paint(&mut map);
+        map.insert(&handles[7]);
+        assert_eq!(read(&mut map), [0, 1, 2, 3, 4, 5, 6, 7]);
+
+        let kept = map.insertion_history[1..map.paint_index() - 1].to_vec();
+        let mut again = TabStopMap::default();
+        for handle in [&handles[7], &handles[0]] {
+            again.insert(handle);
+        }
+        again.replay(&kept);
+        assert_eq!(read(&mut again), [7, 0, 1, 2, 3, 4, 5, 6]);
     }
 
     #[test]

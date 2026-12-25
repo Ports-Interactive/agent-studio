@@ -378,6 +378,35 @@ impl A11y {
         })
     }
 
+    /// How many children the node has that whatever is told now lies in.
+    pub(crate) fn told_beside(&self) -> usize {
+        let parent = self.nodes.nodes_stack.last();
+        parent.map_or(0, |node| node.children().len())
+    }
+
+    /// Has the children told as `parts` say, one after another, be read in the order of the places that
+    /// come first with each.
+    pub(crate) fn read_in_order(&mut self, parts: &mut [(u16, Range<usize>)]) {
+        let is_so = parts.is_sorted_by_key(|(at, _)| *at);
+        let (Some(from), Some(to)) = (
+            parts.first().map(|(_, held)| held.start),
+            parts.last().map(|(_, held)| held.end),
+        ) else {
+            return;
+        };
+        let Some(parent) = self.nodes.nodes_stack.last_mut().filter(|_| !is_so) else {
+            return;
+        };
+        parts.sort_by_key(|(at, _)| *at);
+        let mut children = parent.children().to_vec();
+        let told: SmallVec<[NodeId; 8]> = children[from..to].iter().copied().collect();
+        let read = parts.iter().flat_map(|(_, held)| held.clone());
+        for (at, own) in (from..to).zip(read) {
+            children[at] = told[own - from];
+        }
+        parent.set_children(children);
+    }
+
     /// Notes what was told so far, before a prepaint that may be discarded.
     pub(crate) fn told_before(&self) -> Option<ToldBefore> {
         self.begin_view().map(|start| ToldBefore {
@@ -878,6 +907,29 @@ mod tests {
         a11y.begin_frame();
         assert!(!a11y.can_retell(view.as_ref()));
         assert!(!a11y.can_retell(None));
+    }
+
+    #[test]
+    fn test_what_is_drawn_over_the_rest_is_read_where_it_stands() {
+        let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
+        a11y.sync_active_flag();
+        a11y.begin_frame();
+        a11y.nodes.push(NodeId(1), test_node());
+        a11y.nodes.push_leaf(NodeId(2), test_node());
+        let mut parts = Vec::new();
+        // The third part says nothing.
+        for (at, told) in [(1, 5..7), (3, 0..0), (2, 7..8), (0, 3..5)] {
+            let from = a11y.told_beside();
+            for id in told {
+                a11y.nodes.push_leaf(NodeId(id), test_node());
+            }
+            parts.push((at, from..a11y.told_beside()));
+        }
+        a11y.read_in_order(&mut parts);
+        a11y.nodes.push_leaf(NodeId(8), test_node());
+        a11y.nodes.pop();
+        let update = a11y.end_frame(Default::default());
+        assert_eq!(shape(&update)[1], (1, vec![2, 3, 4, 5, 6, 7, 8]));
     }
 
     #[test]

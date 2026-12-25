@@ -32,6 +32,15 @@ pub fn kind(command: &str) -> Mark {
     }
 }
 
+/// Whether a command of the kind that builds makes something, rather than only check what would come of
+/// it, as `cargo check` and `tsc --noEmit` do.
+pub fn makes(command: &str) -> bool {
+    const MAKE: [&str; 9] =
+        ["build", "compile", "make", "bundle", "gcc", "g++", "clang", "rustc", "javac"];
+    let line = primary(command).line.to_lowercase();
+    MAKE.iter().any(|word| line.contains(word))
+}
+
 /// The lines a hook of the CLI put before a command, and the command.
 pub fn apart(command: &str) -> (&str, &str) {
     let first = primary(command).line;

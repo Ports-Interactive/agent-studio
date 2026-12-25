@@ -70,7 +70,7 @@ fn now_line(of: &Of, cx: &mut App) -> Option<El> {
     let (began, now) = (format::parse(&running.created_at), work::does(running));
     let light = sidebar::light_of(&of.id, cx);
     let does = match light.state {
-        Some(LightState::Works) | None => Some(now),
+        Some(LightState::Works | LightState::Asks) | None => Some(now),
         _ => None,
     };
     let does = does.unwrap_or_else(|| match light.why.is_empty() {

@@ -408,24 +408,16 @@ pub fn helper_now(lane: &Lane, agent: &Agent, cx: &App) -> SharedString {
     };
     let outcome = lane.agent_outcome(message, agent, cx);
     if matches!(outcome, Outcome::Running | Outcome::Background) {
-        let latest = lane.work.borrow().latest_of(std::iter::once(agent));
-        let latest = latest.and_then(|at| crate::work::timeline::tool_at(message, at));
-        return latest.map_or("Working".into(), crate::work::doing);
+        return crate::work::agent_does(message, agent).unwrap_or("Working".into());
     }
     match outcome {
         Outcome::Complete => {
             let found = subagents::result(agent);
-            let line = found.as_deref().and_then(first_line);
-            line.map_or("Done".into(), |line| line.to_owned().into())
+            let line = found.as_deref().and_then(crate::work::first_line);
+            line.unwrap_or("Done".into())
         }
         other => other.label().into(),
     }
-}
-
-/// The first line of a text that says something, without the marks of its Markdown.
-fn first_line(text: &str) -> Option<&str> {
-    let lines = text.lines().map(|line| line.trim_start_matches(['#', '*', '-', '>', ' ']));
-    lines.map(str::trim).find(|line| !line.is_empty())
 }
 
 /// The sub-agents a call started, and what each does or found.

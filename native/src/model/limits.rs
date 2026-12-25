@@ -235,11 +235,34 @@ pub fn held_until(chat: &Row) -> Option<Millis> {
     goes_on.held.then_some(goes_on.at)
 }
 
+/// What a limit is called in few words, as `Fable weekly limit`, where its provider's text says it as
+/// those do.
+pub fn named(text: &str) -> Option<String> {
+    let line = text.lines().next()?;
+    let from = ["hit your ", "reached your "].into_iter().find_map(|before| {
+        line.find(before).map(|at| at + before.len())
+    })?;
+    let name = line[from..].split(" limit").next().filter(|name| name.len() < 30)?;
+    if line[from..].len() == name.len() || name.is_empty() {
+        return None;
+    }
+    let mut letters = name.chars();
+    let first = letters.next()?.to_uppercase();
+    Some(format!("{first}{} limit", letters.as_str()))
+}
+
+/// What the limit that stopped a chat's last reply is called.
+pub fn called(chat: &Row) -> String {
+    let limit = chat.last().and_then(limit_of);
+    let name = limit.and_then(|text| named(&text));
+    name.unwrap_or("Usage limit".into())
+}
+
 /// What a chat's row says of its limit, in full.
 pub fn notes(chat: &Row, now: Millis) -> Vec<String> {
     let goes_on = chat.last().and_then(continuation);
     let goes_on = goes_on.filter(|goes_on| !goes_on.held);
-    let mut notes = vec!["Usage limit reached".to_owned()];
+    let mut notes = vec![format!("{} reached", called(chat))];
     notes.extend(goes_on.map(|goes_on| continue_label(goes_on.at, now)));
     notes
 }

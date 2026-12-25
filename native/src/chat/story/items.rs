@@ -33,7 +33,7 @@ impl Sort {
     pub fn of(tool: &Tool) -> Self {
         let runs = || match tool.command.as_deref().map(command::kind) {
             Some(Mark::Test) => Self::Test,
-            Some(Mark::Build) => Self::Build,
+            Some(Mark::Build) if tool.command.as_deref().is_some_and(command::makes) => Self::Build,
             _ => Self::Run,
         };
         match Kind::of(tool) {
@@ -72,7 +72,7 @@ impl Sort {
             Self::Build => "hammer",
             Self::Agents => "bot",
             Self::Run | Self::Other => match visual(tool, None, false).mark {
-                Mark::Terminal | Mark::Script => "terminal",
+                Mark::Terminal | Mark::Script | Mark::Build => "terminal",
                 Mark::Message => "mail",
                 Mark::Git => "git-graph",
                 mark => mark.icon(),

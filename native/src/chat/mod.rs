@@ -14,6 +14,7 @@ mod ahead;
 mod answer;
 pub mod column;
 pub mod days;
+mod fallbacks;
 mod find;
 mod folders;
 mod head;
@@ -36,6 +37,7 @@ mod switches;
 mod tests;
 
 pub use days::said_at;
+pub use fallbacks::fallbacks;
 #[cfg(test)]
 pub use find::held as search_held;
 pub use find::{FindNext, FindPrevious, open as open_find};

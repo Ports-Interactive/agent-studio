@@ -1,6 +1,10 @@
 //! Who answers, chosen in the one menu by the button that sends, and the limits of its account.
 use super::*;
-use crate::{look, model::ChatSettings, testing::reads};
+use crate::{
+    look,
+    model::ChatSettings,
+    testing::{reads, shapes},
+};
 use gpui_kit::{Bounds, Modifiers, MouseButton, Pixels};
 
 const HOME: &str = "00000000-0000-4000-8000-000000000124";
@@ -82,13 +86,97 @@ fn who_answers_is_chosen_in_one_menu_that_stays(cx: &mut TestAppContext) {
     assert_eq!(focused(stand.cx).as_deref(), Some("engine"));
 }
 
+/// How many marks of even use are drawn, each on a bar of the accounts.
+fn even_marks(stand: &mut Stand) -> usize {
+    let lines = stand.cx.update(|window, _| shapes(window));
+    let of = lines
+        .iter()
+        .filter_map(|line| line.split("content_mask").next());
+    of.filter(|own| own.contains("size: Size { 4px (scaled) × 16px (scaled) }"))
+        .count()
+}
+
+/// Every limit an account reports has a bar, with where even use would be by now.
+#[gpui_kit::test]
+fn the_accounts_show_each_of_their_limits(cx: &mut TestAppContext) {
+    let mut stand = open(two_accounts(vec![]), Place::NewChat, cx);
+    let before = even_marks(&mut stand);
+    stand.click("engine");
+    assert_eq!(
+        even_marks(&mut stand) - before,
+        6,
+        "three for each of two accounts"
+    );
+    let left = |stand: &mut Stand, name: &str| stand.lies(&format!("column/{name}")).left();
+    let lies = ["5-hour", "Weekly", "Fable weekly"].map(|name| left(&mut stand, name));
+    assert!(lies[0] < lies[1] && lies[1] < lies[2], "{lies:?}");
+    // Codex reports no five hours here, and its week stands under the same name.
+    stand.click("tab/Codex");
+    assert_eq!(left(&mut stand, "Weekly"), lies[1]);
+    assert!(!stand.shows("column/5-hour") && !stand.shows("column/Fable weekly"));
+}
+
+/// The one button tells why nothing would answer, and so does the row of the account in its menu.
+#[gpui_kit::test]
+fn the_button_says_what_is_wrong_with_who_answers(cx: &mut TestAppContext) {
+    let mut out = two_accounts(vec![]);
+    out["accounts"]["statuses"][CLAUDE]["auth"] = "login".into();
+    let mut stand = open(out, Place::NewChat, cx);
+    let button = |stand: &mut Stand, says: &str| {
+        let read = reads(stand.cx);
+        let found = |line: &String| line.starts_with("Button ") && line.contains(says);
+        assert!(read.iter().any(found), "no button says {says}: {read:#?}");
+    };
+    button(&mut stand, "Claude · Home is signed out, Home, ");
+    stand.looks("engine", "two".into());
+    button(&mut stand, "Claude · Home is signed out, Home, ");
+    stand.looks("engine", "one".into());
+    stand.click("engine");
+    let read = reads(stand.cx);
+    let rows = |says: &str| read.iter().filter(|line| line.contains(says)).count();
+    assert_eq!(rows("Home, Claude · Home is signed out"), 1, "{read:#?}");
+    // Another account is fine.
+    stand.click("menu/Lab");
+    stand.press("escape");
+    let read = reads(stand.cx);
+    let out = |line: &String| line.starts_with("Button ") && line.contains("signed out");
+    assert!(!read.iter().any(out), "{read:#?}");
+}
+
+#[gpui_kit::test]
+fn the_button_says_that_its_computer_is_offline_or_its_agent_not_there(cx: &mut TestAppContext) {
+    let mut away = with_laptop(vec![
+        on_laptop(ONE, json!({})),
+        chat(TWO, "Here", claude(), json!({})),
+    ]);
+    away["accounts"]["presence"][0]["online"] = false.into();
+    away["accounts"]["statuses"][CLAUDE]["installed"] = false.into();
+    let mut stand = open(away, Place::Chat(ONE.to_owned().into()), cx);
+    for (id, says) in [
+        (ONE, "Laptop is offline, "),
+        (TWO, "Claude is not set up here, "),
+    ] {
+        stand.chat(id);
+        let read = reads(stand.cx);
+        let found = |line: &String| line.starts_with(&format!("Button {says}"));
+        assert!(read.iter().any(found), "{says}: {read:#?}");
+    }
+}
+
 /// Nothing in the menu lies elsewhere for another agent, another account or another model.
 #[gpui_kit::test]
 fn nothing_in_the_menu_moves_from_one_agent_to_the_next(cx: &mut TestAppContext) {
     let mut stand = open(two_accounts(vec![]), Place::NewChat, cx);
     stand.click("engine");
     // A step is as wide as its name asks for, and stands where it does in every other way.
-    let parts = ["engine-menu", "agents", "models", "reasoning", "fast"];
+    let parts = [
+        "engine-menu",
+        "agents",
+        "column/Weekly",
+        "models",
+        "reasoning",
+        "fast",
+    ];
     let lie = |stand: &mut Stand| {
         (
             parts.map(|part| stand.lies(part)),

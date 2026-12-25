@@ -98,12 +98,15 @@ fn chat_instructions_are_kept_with_the_chat(cx: &mut TestAppContext) {
         "the schema is none yet"
     );
     click("instructions/json", shown.cx);
+    choose("fallback/0", "Sonnet 5.5", shown.cx);
+    choose("fallback/1", "Haiku 5.5", shown.cx);
     click("instructions/budget", shown.cx);
     keys("enter", shown.cx);
     assert!(shown.place("chat-instructions").is_none());
     let (settings, _) = shown.next();
     assert_eq!(settings["instructions"], "Answer in one line.");
     assert_eq!(settings["maxThinkingTokens"], 32000);
+    assert_eq!(settings["fallbackModel"], "sonnet,haiku");
     assert_eq!(settings["outputSchema"], Value::Null);
 }
 

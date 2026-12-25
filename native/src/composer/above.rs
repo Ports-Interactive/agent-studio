@@ -47,38 +47,16 @@ impl Composer {
         let Some(hint) = standing.hint.clone() else {
             return strips;
         };
-        let (mark, says, opens): (_, SharedString, _) = match hint {
-            Hint::Offline(name) => ("laptop", format!("{name} is offline.").into(), None),
-            Hint::NoEnvironment => (
-                "laptop",
-                "Nothing on this computer can run a chat.".into(),
-                None,
-            ),
-            Hint::NoComputer => ("laptop", "Choose a computer.".into(), None),
-            Hint::Disconnected => (
-                "laptop",
-                "The computer is offline, or the relay is.".into(),
-                None,
-            ),
-            Hint::Gone => ("plug", "This account is not there any more.".into(), None),
-            Hint::Checking => (
-                "refresh-cw",
-                "Looks for the agents of this computer…".into(),
-                None,
-            ),
-            Hint::SetUp(provider, connection) => {
-                let says = format!("{} is not set up here.", provider.name());
-                ("plug", says.into(), Some(("Set up", connection)))
+        let says = hint.says();
+        let (mark, opens) = match hint {
+            Hint::Offline(_) | Hint::NoEnvironment | Hint::NoComputer | Hint::Disconnected => {
+                ("laptop", None)
             }
-            Hint::SignIn(name, connection) => (
-                "plug",
-                format!("{name} is signed out.").into(),
-                Some(("Sign in", connection)),
-            ),
-            Hint::Unverified(provider, connection) => {
-                let says = format!("{} does not answer.", provider.name());
-                ("plug", says.into(), Some(("Look at it", connection)))
-            }
+            Hint::Gone => ("plug", None),
+            Hint::Checking => ("refresh-cw", None),
+            Hint::SetUp(_, connection) => ("plug", Some(("Set up", connection))),
+            Hint::SignIn(_, connection) => ("plug", Some(("Sign in", connection))),
+            Hint::Unverified(_, connection) => ("plug", Some(("Look at it", connection))),
         };
         let action = opens.map(|(name, connection)| {
             el("button.quiet")

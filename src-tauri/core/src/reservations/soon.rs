@@ -405,8 +405,11 @@ mod tests {
     /// Has `chat` run `run` as its call `id`: how it ended, later.
     fn runs(broker: &Broker, chat: &str, id: &str, run: &str) -> ToolActivity {
         let (started, ended) = command(id, run);
-        broker.run_started(&format!("run-{chat}"), chat);
-        broker.tool(&format!("run-{chat}"), &started);
+        let reply = format!("run-{chat}");
+        if !broker.lock().runs.contains_key(&reply) {
+            broker.run_started(&reply, chat);
+        }
+        broker.tool(&reply, &started);
         ended
     }
     /// `chat` asks the gate to start `run` as its call `id`, for which its agent waits or not.

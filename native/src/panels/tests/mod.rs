@@ -32,7 +32,9 @@ fn cards(
         return Vec::new();
     };
     let last = held.read(cx).messages.last().map(|last| last.id.clone());
-    let Some(message) = last else { return Vec::new() };
+    let Some(message) = last else {
+        return Vec::new();
+    };
     let of = Of {
         chat: held,
         chat_id: shown.clone(),
@@ -46,7 +48,9 @@ fn cards(
     for record in records.into_iter().flatten() {
         all.extend(card(&of, &record.id, cx));
     }
-    all.into_iter().map(|piece| (piece.draw)(window, cx)).collect()
+    all.into_iter()
+        .map(|piece| (piece.draw)(window, cx))
+        .collect()
 }
 
 /// The window of three chats, the first of which it shows, holding `messages`.
@@ -56,7 +60,13 @@ fn open(messages: Value, cx: &mut TestAppContext) -> Desk<'_> {
         chat("second", "Second", json!([])),
         far(json!([])),
     ];
-    open_with(workspace(chats, json!({})), "first", |_| {}, Rc::new(cards), cx)
+    open_with(
+        workspace(chats, json!({})),
+        "first",
+        |_| {},
+        Rc::new(cards),
+        cx,
+    )
 }
 
 const REPORT: &str = "00000000-0000-4000-8000-000000000001";
@@ -101,7 +111,8 @@ impl Desk<'_> {
     }
 
     fn opens(&mut self, what: Beside) {
-        self.cx.update(|_, cx| super::open(&"first".into(), what, cx));
+        self.cx
+            .update(|_, cx| super::open(&"first".into(), what, cx));
         settle(self.cx);
     }
 }
@@ -121,7 +132,11 @@ fn each_chat_keeps_its_own_page(cx: &mut TestAppContext) {
     window.shows("Clock");
     window.goes_to("first");
     window.shows("Counter");
-    assert_eq!(crate::testing::focused(window.cx), None, "the keyboard stays where it was");
+    assert_eq!(
+        crate::testing::focused(window.cx),
+        None,
+        "the keyboard stays where it was"
+    );
     // Going back from one leaves the other chat's there.
     window.click("panel/back");
     window.shows(None);
@@ -196,7 +211,13 @@ fn message_of(window: &mut Desk) -> SharedString {
     window.cx.update(|_, cx| {
         let held = cx.model().workspace.read(cx).held("first").unwrap();
         let held = held.read(cx);
-        held.messages.iter().rev().find(|message| message.is_reply()).unwrap().id.clone()
+        held.messages
+            .iter()
+            .rev()
+            .find(|message| message.is_reply())
+            .unwrap()
+            .id
+            .clone()
     })
 }
 
@@ -267,7 +288,9 @@ fn a_window_without_room_is_left_alone(cx: &mut TestAppContext) {
     let run = window.ask("first");
     window.says(&run, vec![show_("counter", 1, "Counter")]);
     assert!(!window.is_shown("panel"));
-    window.cx.update(|window, cx| crate::frame::toggle_panel(window, cx));
+    window
+        .cx
+        .update(|window, cx| crate::frame::toggle_panel(window, cx));
     settle(window.cx);
     window.shows("Counter");
     window.is_wide(1400.);

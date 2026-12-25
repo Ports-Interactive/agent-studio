@@ -104,9 +104,8 @@ fn changed(of: &Of, path: &str, cx: &mut App) -> (usize, Option<Changed>) {
     let folder = changes::folder(of, cx).unwrap_or_default();
     let parted = changes::of_chat(of, cx);
     let mut files = parted.files.files.iter().chain(&parted.memories.files);
-    let own = files.find(|file| {
-        relative_path(&file.path, Some(&folder)).replace('\\', "/") == path
-    });
+    let own =
+        files.find(|file| relative_path(&file.path, Some(&folder)).replace('\\', "/") == path);
     (Rc::as_ptr(&parted).addr(), own.cloned())
 }
 
@@ -121,7 +120,10 @@ fn read(of: &Of, path: &SharedString, version: usize, cx: &mut App) {
         return;
     };
     let model = cx.model().clone();
-    let host = model.workspace.read(cx).host_of_environment(&location.environment_id);
+    let host = model
+        .workspace
+        .read(cx)
+        .host_of_environment(&location.environment_id);
     let asked = model.client.at::<SharedString>(
         &host,
         "read_project",
@@ -178,7 +180,11 @@ fn tinted(row: &Row) -> Vec<Child> {
     }
     let rest = &row.text[from..];
     if !rest.is_empty() || parts.is_empty() {
-        parts.push(if rest.is_empty() { " ".into() } else { rest.to_owned().into() });
+        parts.push(if rest.is_empty() {
+            " ".into()
+        } else {
+            rest.to_owned().into()
+        });
     }
     parts
 }
@@ -191,7 +197,10 @@ fn local(of: &Of, path: &str, cx: &App) -> Option<PathBuf> {
         return None;
     }
     let fleet = &workspace.settings().fleet;
-    let place = fleet.environments.iter().find(|own| own.id == location.environment_id)?;
+    let place = fleet
+        .environments
+        .iter()
+        .find(|own| own.id == location.environment_id)?;
     let folder = match place.distribution.as_ref() {
         // Windows reaches the files of its distributions by a share.
         Some(distribution) => {
@@ -200,7 +209,9 @@ fn local(of: &Of, path: &str, cx: &App) -> Option<PathBuf> {
         }
         None => location.path.to_string(),
     };
-    let own = path.split('/').fold(PathBuf::from(folder), |folder, part| folder.join(part));
+    let own = path
+        .split('/')
+        .fold(PathBuf::from(folder), |folder, part| folder.join(part));
     Some(own)
 }
 
@@ -209,7 +220,10 @@ pub fn inside(of: &Of, at: &At, _: &mut Window, cx: &mut App) -> Option<Inside> 
     let (version, file) = changed(of, &path, cx);
     read(of, &path, version, cx);
     let key = (of.id.clone(), path.clone());
-    let hunks = file.as_ref().map(|file| file.hunks.clone()).unwrap_or_default();
+    let hunks = file
+        .as_ref()
+        .map(|file| file.hunks.clone())
+        .unwrap_or_default();
     // Its lines are taken apart once they came.
     of.side.update(cx, |side, _| {
         let Some(known) = side.files.known.get_mut(&key) else {
@@ -231,14 +245,17 @@ pub fn inside(of: &Of, at: &At, _: &mut Window, cx: &mut App) -> Option<Inside> 
     });
     let side = of.side.read(cx);
     let known = side.files.known.get(&key)?;
-    let lines = known.whole.as_ref().map(|whole| many(whole.lines, "line", "lines"));
+    let lines = known
+        .whole
+        .as_ref()
+        .map(|whole| many(whole.lines, "line", "lines"));
     let small = el("small").children(lines);
     let small = match file.as_ref().and_then(|file| file.counts) {
         Some((added, removed)) => {
-            let less = (removed > 0).then(|| {
-                el("span.del").child(crate::kit::minus(removed))
-            });
-            let small = small.child(", ").child(el("span.add").child(format!("+{added}")));
+            let less = (removed > 0).then(|| el("span.del").child(crate::kit::minus(removed)));
+            let small = small
+                .child(", ")
+                .child(el("span.add").child(format!("+{added}")));
             match less {
                 Some(less) => small.child(" ").child(less),
                 None => small,
@@ -251,34 +268,38 @@ pub fn inside(of: &Of, at: &At, _: &mut Window, cx: &mut App) -> Option<Inside> 
         }
     };
     let opens = local(of, &path, cx).map(|own| {
-        ib("ellipsis", "More").key("file/more").press(move |press, window, cx| {
-            let own = own.clone();
-            menu("file", press).ends().label("This file").open(
-                move |_, _| {
-                    let (opens, shows, copies) = (own.clone(), own.clone(), own.clone());
-                    vec![
-                        item("Open in the editor")
-                            .icon("external-link")
-                            .press(move |_, cx| cx.open_with_system(&opens))
-                            .into(),
-                        item("Show in its folder")
-                            .icon("folder")
-                            .press(move |_, cx| cx.reveal_path(&shows))
-                            .into(),
-                        item("Copy the path")
-                            .icon("copy")
-                            .press(move |_, cx| {
-                                let text = copies.to_string_lossy().into_owned();
-                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
-                                crate::kit::tell("Copied.", cx);
-                            })
-                            .into(),
-                    ]
-                },
-                window,
-                cx,
-            );
-        })
+        ib("ellipsis", "More")
+            .key("file/more")
+            .press(move |press, window, cx| {
+                let own = own.clone();
+                menu("file", press).ends().label("This file").open(
+                    move |_, _| {
+                        let (opens, shows, copies) = (own.clone(), own.clone(), own.clone());
+                        vec![
+                            item("Open in the editor")
+                                .icon("external-link")
+                                .press(move |_, cx| cx.open_with_system(&opens))
+                                .into(),
+                            item("Show in its folder")
+                                .icon("folder")
+                                .press(move |_, cx| cx.reveal_path(&shows))
+                                .into(),
+                            item("Copy the path")
+                                .icon("copy")
+                                .press(move |_, cx| {
+                                    let text = copies.to_string_lossy().into_owned();
+                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                        text,
+                                    ));
+                                    crate::kit::tell("Copied.", cx);
+                                })
+                                .into(),
+                        ]
+                    },
+                    window,
+                    cx,
+                );
+            })
     });
     let says = el("p.file-says")
         .child(el("code").title(path.clone()).child(path.clone()))
@@ -339,7 +360,9 @@ mod tests {
     }
 
     fn told(rows: &[Row]) -> Vec<(u64, char, &str)> {
-        rows.iter().map(|row| (row.no, row.sign, row.text.as_ref())).collect()
+        rows.iter()
+            .map(|row| (row.no, row.sign, row.text.as_ref()))
+            .collect()
     }
 
     #[test]

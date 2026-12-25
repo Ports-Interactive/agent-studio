@@ -219,7 +219,9 @@ pub fn close(chat: &SharedString, cx: &mut App) {
     let sides = SidePanels::of(cx);
     sides.update(cx, |sides, cx| sides.leaves(chat, None, cx));
     let frame = cx.model().frame.clone();
-    frame.update(cx, |frame, cx| frame.change_panel(chat, |panel| panel.at = None, cx));
+    frame.update(cx, |frame, cx| {
+        frame.change_panel(chat, |panel| panel.at = None, cx)
+    });
 }
 
 /// Whether `what` is what the side panel of the chat `chat` shows.
@@ -227,13 +229,21 @@ pub fn is_open(chat: &str, what: &Beside, cx: &App) -> bool {
     let panel = cx.model().frame.read(cx).panel(chat, cx);
     let shows = panel.open || cx.model().frame.read(cx).sheet;
     let own = what.at().1;
-    shows && panel.at.is_some_and(|at| (at.kind, &at.id) == (own.kind, &own.id))
+    shows
+        && panel
+            .at
+            .is_some_and(|at| (at.kind, &at.id) == (own.kind, &own.id))
 }
 
 /// Whether the side panel stands beside the chat `chat` now, which has less room at its sides then.
 pub fn docked(chat: &str, cx: &App) -> bool {
     let slim = SidePanels::get(cx).is_some_and(|sides| sides.read(cx).slim);
-    let shown = cx.model().nav.read(cx).chat().is_some_and(|shown| *shown == chat);
+    let shown = cx
+        .model()
+        .nav
+        .read(cx)
+        .chat()
+        .is_some_and(|shown| *shown == chat);
     !slim && shown && cx.model().frame.read(cx).panel(chat, cx).open
 }
 

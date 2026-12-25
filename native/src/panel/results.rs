@@ -36,7 +36,8 @@ pub struct Shows(RefCell<HashMap<SharedString, ((u64, usize), Written)>>);
 impl Shows {
     fn written(&self, message: &Message) -> Written {
         // What a running reply writes is a page once it ended.
-        let fenced = |block: &Block| matches!(block, Block::Markdown { text, .. } if text.contains("```"));
+        let fenced =
+            |block: &Block| matches!(block, Block::Markdown { text, .. } if text.contains("```"));
         if message.status == Status::Running || !message.blocks.iter().any(fenced) {
             return Rc::default();
         }
@@ -44,9 +45,13 @@ impl Shows {
         if let Some((_, known)) = self.0.borrow().get(&message.id).filter(|own| own.0 == now) {
             return known.clone();
         }
-        let found = of_message(message).into_iter().map(|own| (own.id, own.title));
+        let found = of_message(message)
+            .into_iter()
+            .map(|own| (own.id, own.title));
         let found: Written = found.collect();
-        self.0.borrow_mut().insert(message.id.clone(), (now, found.clone()));
+        self.0
+            .borrow_mut()
+            .insert(message.id.clone(), (now, found.clone()));
         found
     }
 }
@@ -55,7 +60,14 @@ impl Shows {
 pub fn pages(of: &Of, cx: &App) -> Vec<Page> {
     let mut seen: HashSet<SharedString> = HashSet::new();
     let mut all = Vec::new();
-    for message in of.chat.read(cx).messages.iter().rev().filter(|own| own.is_reply()) {
+    for message in of
+        .chat
+        .read(cx)
+        .messages
+        .iter()
+        .rev()
+        .filter(|own| own.is_reply())
+    {
         let began = format::parse(&message.created_at);
         let at = began.map(|at| at + message.duration_ms.unwrap_or(0.) as Millis);
         let id = &message.id;
@@ -125,10 +137,12 @@ pub fn count(of: &Of, cx: &mut App) -> usize {
 
 fn when(at: Option<Millis>, now: Millis) -> Option<String> {
     let at = at?;
-    Some(match format::start_of_day(at) == format::start_of_day(now) {
-        true => format::time(at, Look::Time),
-        false => format::day(at, now),
-    })
+    Some(
+        match format::start_of_day(at) == format::start_of_day(now) {
+            true => format::time(at, Look::Time),
+            false => format::day(at, now),
+        },
+    )
 }
 
 /// How round a small picture is, as the sheets have their boxes.
@@ -158,7 +172,9 @@ fn page(of: &Of, own: Page, now: Millis, cx: &mut App) -> El {
             let shown = el("i").style("position:absolute;inset:0;display:block");
             thumb.child(shown.put(picture(&still, gpui_kit::Corners::all(round(cx)))))
         }
-        None => thumb.style("display:grid;color:#8a8577").child(icon("app-window", 22.)),
+        None => thumb
+            .style("display:grid;color:#8a8577")
+            .child(icon("app-window", 22.)),
     };
     let (id, what) = (of.id.clone(), own.what);
     el("button")
@@ -178,7 +194,10 @@ fn thumb(of: &Of, own: &Listed, cx: &mut App) -> El {
     let shown = own.picture(round(cx), cx);
     let drawn = el("span.drawn").style("width:100%;height:100%").put(shown);
     el("button")
-        .key(SharedString::from(format!("made/{}/{}/{}", own.message, own.group, own.place)))
+        .key(SharedString::from(format!(
+            "made/{}/{}/{}",
+            own.message, own.group, own.place
+        )))
         .says(own.name.clone())
         .child(el("span.thumb").child(drawn))
         .child(el("span.name").child(el("span").child(own.name.clone())))
@@ -235,11 +254,16 @@ pub fn draw(of: &Of, _: &mut Window, cx: &mut App) -> Vec<Child> {
     if !pages.is_empty() {
         all.push(el("h4").child("Pages").into());
         let pages = pages.into_iter().map(|own| page(of, own, now, cx));
-        all.push(el("div.made.pages").children(pages.collect::<Vec<_>>()).into());
+        all.push(
+            el("div.made.pages")
+                .children(pages.collect::<Vec<_>>())
+                .into(),
+        );
     }
     let files = viewers::listed(&of.chat, &of.id, cx);
-    let (pictures, rest): (Vec<Listed>, Vec<Listed>) =
-        files.into_iter().partition(|own| own.kind == FileKind::Image);
+    let (pictures, rest): (Vec<Listed>, Vec<Listed>) = files
+        .into_iter()
+        .partition(|own| own.kind == FileKind::Image);
     if !pictures.is_empty() {
         all.push(el("h4").child("Pictures").into());
         let own = pictures.iter().map(|own| thumb(of, own, cx));

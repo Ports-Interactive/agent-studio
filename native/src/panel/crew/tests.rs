@@ -94,7 +94,11 @@ fn it_lists_its_chats_and_theirs_the_last_that_ended_first(cx: &mut TestAppConte
     assert_eq!(shown("mine", &rows, &[], cx), mine);
     assert!(shown("other", &rows, &[], cx).is_empty());
     // Copies that name each other never loop.
-    let looped = [chat("a", json!([]), Some("b")), chat("b", json!([]), Some("a"))].map(row);
+    let looped = [
+        chat("a", json!([]), Some("b")),
+        chat("b", json!([]), Some("a")),
+    ]
+    .map(row);
     assert_eq!(shown("a", &looped, &[], cx).len(), 1);
 }
 
@@ -138,7 +142,10 @@ fn it_lists_the_workflows_it_started_with_their_chats(cx: &mut TestAppContext) {
         "chat:review Finished",
     ];
     assert_eq!(shown("mine", &rows, &runs, cx), mine);
-    assert_eq!(shown("elsewhere", &rows, &runs, cx), ["+run:asks Waits for you"]);
+    assert_eq!(
+        shown("elsewhere", &rows, &runs, cx),
+        ["+run:asks Waits for you"]
+    );
 }
 
 #[test]
@@ -183,7 +190,10 @@ fn it_lists_the_sub_agents_of_all_its_replies() {
     assert_eq!(stands[2], own(false, "reply-1:reads", "Two harbours"));
     assert_eq!(agents[2].at, Some(at(4)));
     let (mark, model, account) = agents[2].uses.clone().unwrap();
-    assert_eq!((mark.provider, model.as_ref()), (Provider::Claude, "Haiku 4.5"));
+    assert_eq!(
+        (mark.provider, model.as_ref()),
+        (Provider::Claude, "Haiku 4.5")
+    );
     assert_eq!(account.as_deref(), Some("account"));
     assert!(agents[0].uses.is_none(), "its CLI named no model");
     // One left running by a reply that ended is told as nobody knows.

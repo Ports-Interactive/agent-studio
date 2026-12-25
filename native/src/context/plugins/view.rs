@@ -32,53 +32,56 @@ impl Plugins {
         cx: &mut App,
     ) {
         let (plugins, plugin) = (plugins.clone(), plugin.clone());
-        menu("plugin", press).ends().label(plugin.name.clone()).open(
-            move |_, cx| {
-                let own = plugins.read(cx);
-                let running = super::is_running(own.selection.chat.as_deref(), cx);
-                let held = own.busy || running;
-                let claude = own.selection.provider == Provider::Claude;
-                let does = |action: Action| {
-                    let plugins = plugins.clone();
-                    move |_: &mut Window, cx: &mut App| {
-                        plugins.update(cx, |plugins, cx| plugins.run(action.clone(), cx));
+        menu("plugin", press)
+            .ends()
+            .label(plugin.name.clone())
+            .open(
+                move |_, cx| {
+                    let own = plugins.read(cx);
+                    let running = super::is_running(own.selection.chat.as_deref(), cx);
+                    let held = own.busy || running;
+                    let claude = own.selection.provider == Provider::Claude;
+                    let does = |action: Action| {
+                        let plugins = plugins.clone();
+                        move |_: &mut Window, cx: &mut App| {
+                            plugins.update(cx, |plugins, cx| plugins.run(action.clone(), cx));
+                        }
+                    };
+                    let id = plugin.id.clone();
+                    let tells = item("What it brings").icon("info").off(own.busy);
+                    let mut all: Vec<Child> =
+                        vec![tells.press(does(Action::Details { id: id.clone() })).into()];
+                    if claude {
+                        let (own, id) = (plugins.clone(), id.clone());
+                        let tests = item("Evaluate").icon("flask-conical").off(held);
+                        all.push(
+                            tests
+                                .press(move |window, cx| Evaluate::open(&own, &id, window, cx))
+                                .into(),
+                        );
                     }
-                };
-                let id = plugin.id.clone();
-                let tells = item("What it brings").icon("info").off(own.busy);
-                let mut all: Vec<Child> =
-                    vec![tells.press(does(Action::Details { id: id.clone() })).into()];
-                if claude {
-                    let (own, id) = (plugins.clone(), id.clone());
-                    let tests = item("Evaluate").icon("flask-conical").off(held);
+                    let goes = does(Action::Uninstall { id });
+                    let title = format!("Uninstall {}?", plugin.name);
+                    all.push(el("hr").into());
                     all.push(
-                        tests
-                            .press(move |window, cx| Evaluate::open(&own, &id, window, cx))
+                        item("Uninstall")
+                            .icon("trash")
+                            .danger()
+                            .off(held)
+                            .press(move |window, cx| {
+                                let goes = goes.clone();
+                                sure(title.clone(), "Uninstall")
+                                    .danger()
+                                    .text("It goes from this profile.")
+                                    .ask(goes, window, cx);
+                            })
                             .into(),
                     );
-                }
-                let goes = does(Action::Uninstall { id });
-                let title = format!("Uninstall {}?", plugin.name);
-                all.push(el("hr").into());
-                all.push(
-                    item("Uninstall")
-                        .icon("trash")
-                        .danger()
-                        .off(held)
-                        .press(move |window, cx| {
-                            let goes = goes.clone();
-                            sure(title.clone(), "Uninstall")
-                                .danger()
-                                .text("It goes from this profile.")
-                                .ask(goes, window, cx);
-                        })
-                        .into(),
-                );
-                all
-            },
-            window,
-            cx,
-        );
+                    all
+                },
+                window,
+                cx,
+            );
     }
 
     fn plugin(&self, plugin: &Plugin, running: bool, cx: &mut Context<Self>) -> El {
@@ -95,12 +98,14 @@ impl Plugins {
             .key(SharedString::from(format!("plugin/{id}")))
             .title(plugin.id.clone())
             .child(named(plugin.name.clone(), parts.join(", ")))
-            .child(checked(&plugin.name, on, self.busy || running).press(cx.pressed(
-                move |plugins: &mut Self, cx| {
-                    let id = id.clone();
-                    plugins.run(Action::Toggle { id, enabled: !on }, cx);
-                },
-            )))
+            .child(
+                checked(&plugin.name, on, self.busy || running).press(cx.pressed(
+                    move |plugins: &mut Self, cx| {
+                        let id = id.clone();
+                        plugins.run(Action::Toggle { id, enabled: !on }, cx);
+                    },
+                )),
+            )
             .child(
                 ib("ellipsis", "More")
                     .key(SharedString::from(format!("plugin/{}/more", plugin.id)))
@@ -109,12 +114,7 @@ impl Plugins {
             )
     }
 
-    pub fn draw(
-        &mut self,
-        running: bool,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<Child> {
+    pub fn draw(&mut self, running: bool, _: &mut Window, cx: &mut Context<Self>) -> Vec<Child> {
         if !self.is_supported() {
             return vec![quiet("This agent has none.").into()];
         }
@@ -170,7 +170,13 @@ impl Plugins {
                     plugins.run(Action::List, cx);
                 }))
         });
-        all.push(el("div.acts").child(add).child(temporary).children(again).into());
+        all.push(
+            el("div.acts")
+                .child(add)
+                .child(temporary)
+                .children(again)
+                .into(),
+        );
         if running {
             all.push(quiet("Once this reply has ended they can be changed.").into());
         }
@@ -179,11 +185,7 @@ impl Plugins {
 }
 
 /// Has a dialog of the plugins drawn as they change, and go once the CLI did what it was asked.
-fn follows<V: 'static>(
-    plugins: &Entity<Plugins>,
-    name: &'static str,
-    cx: &mut Context<V>,
-) {
+fn follows<V: 'static>(plugins: &Entity<Plugins>, name: &'static str, cx: &mut Context<V>) {
     let was_busy = std::cell::Cell::new(false);
     cx.observe(plugins, move |_, plugins, cx| {
         let own = plugins.read(cx);
@@ -272,7 +274,10 @@ impl Render for Evaluate {
             .size("small")
             .on_close(close)
             .child(el("p").child("It uses this account, and can cost money."))
-            .child(labelled("At most, in dollars", field(&budget, "At most, in dollars")))
+            .child(labelled(
+                "At most, in dollars",
+                field(&budget, "At most, in dollars"),
+            ))
             .child(
                 switch(
                     "I trust this plugin and its tests",
@@ -348,7 +353,9 @@ impl Render for Folders {
         let claude = own.selection.provider == Provider::Claude;
         let (busy, error) = (own.busy, own.error.clone());
         let close = |_: &mut Window, cx: &mut App| shut_dialog(FOLDERS, cx);
-        let own = dialog(FOLDERS, "For this chat alone").size("small").on_close(close);
+        let own = dialog(FOLDERS, "For this chat alone")
+            .size("small")
+            .on_close(close);
         let own = match claude {
             true => {
                 let (folders, archives) = ("Plugin folders or zip files", "Plugin zips by address");
@@ -363,17 +370,23 @@ impl Render for Folders {
         own.child(el("p.d-note").child("One on each line. Only from those you trust."))
             .children(error.map(trouble))
             .foot(cancel("Cancel", close))
-            .foot(go("Use them").key("plugins/apply").disabled(busy).press(move |_, _, cx| {
-                let read = |own: &Entity<gpui_kit::base::input::TextareaState>, cx: &App| {
-                    lines(&own.read(cx).value())
-                };
-                let action = Action::Runtime {
-                    plugin_dirs: if claude { read(&dirs, cx) } else { Vec::new() },
-                    plugin_urls: if claude { read(&urls, cx) } else { Vec::new() },
-                    skill_roots: if claude { Vec::new() } else { read(&roots, cx) },
-                };
-                plugins.update(cx, |plugins, cx| plugins.run(action, cx));
-            }))
+            .foot(
+                go("Use them")
+                    .key("plugins/apply")
+                    .disabled(busy)
+                    .press(move |_, _, cx| {
+                        let read = |own: &Entity<gpui_kit::base::input::TextareaState>,
+                                    cx: &App| {
+                            lines(&own.read(cx).value())
+                        };
+                        let action = Action::Runtime {
+                            plugin_dirs: if claude { read(&dirs, cx) } else { Vec::new() },
+                            plugin_urls: if claude { read(&urls, cx) } else { Vec::new() },
+                            skill_roots: if claude { Vec::new() } else { read(&roots, cx) },
+                        };
+                        plugins.update(cx, |plugins, cx| plugins.run(action, cx));
+                    }),
+            )
             .draw(window, cx)
     }
 }

@@ -15,8 +15,8 @@ use crate::{
     web::tests::Browsing,
 };
 use gpui_kit::{
-    App, IntoElement as _, Modifiers, MouseButton, SharedString, TestAppContext,
-    VisualTestContext, point, px, size,
+    App, IntoElement as _, Modifiers, MouseButton, SharedString, TestAppContext, VisualTestContext,
+    point, px, size,
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, rc::Rc};
@@ -132,7 +132,9 @@ pub fn open_with<'a>(
             workspace.update(cx, |workspace, cx| workspace.hold(shown, cx))
         });
         let _ = held;
-        let drawn = shown.map(|shown| main(&shown, window, cx)).unwrap_or_default();
+        let drawn = shown
+            .map(|shown| main(&shown, window, cx))
+            .unwrap_or_default();
         let main = el("main.main").key("main");
         let main = drawn.into_iter().fold(main, |main, own| main.put(own));
         let beside = side_box(window, cx);
@@ -157,7 +159,10 @@ pub fn open_with<'a>(
 
 /// The window over one chat with these messages, and a second with none.
 pub fn open(messages: Value, cx: &mut TestAppContext) -> Desk<'_> {
-    let chats = vec![chat("first", "First", messages), chat("second", "Second", json!([]))];
+    let chats = vec![
+        chat("first", "First", messages),
+        chat("second", "Second", json!([])),
+    ];
     let nothing: Rc<Main> = Rc::new(|_, _, _| Vec::new());
     open_with(workspace(chats, json!({})), "first", |_| {}, nothing, cx)
 }
@@ -241,7 +246,9 @@ impl Desk<'_> {
     pub fn is_read(&mut self, text: &str) {
         let lines = reads(self.cx);
         let words = |line: &String| line.split_once(' ').map(|(_, words)| words.to_owned());
-        let found = lines.iter().any(|line| words(line).as_deref() == Some(text));
+        let found = lines
+            .iter()
+            .any(|line| words(line).as_deref() == Some(text));
         assert!(found, "nothing reads {text}: {lines:#?}");
     }
 
@@ -256,14 +263,18 @@ impl Desk<'_> {
     #[track_caller]
     pub fn is_seen(&mut self, text: &str) {
         let all = self.sees();
-        assert!(all.iter().any(|own| own.contains(text)), "nobody sees {text}: {all:#?}");
+        assert!(
+            all.iter().any(|own| own.contains(text)),
+            "nobody sees {text}: {all:#?}"
+        );
     }
 
     /// All in sight is told to assistive technology, and nothing it offers is dead.
     #[track_caller]
     pub fn is_told(&mut self, what: &str) {
         // What a hint says is of what the pointer rests on.
-        self.cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+        self.cx
+            .simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
         settle(self.cx);
         let silent = silent(self.cx);
         assert!(silent.is_empty(), "{what}: nobody is told of {silent:#?}");
@@ -273,7 +284,9 @@ impl Desk<'_> {
 
     /// Drags what is called `name` by so much.
     pub fn drags(&mut self, name: &str, by: [f32; 2]) {
-        let from = place(name, self.cx).unwrap_or_else(|| panic!("there is no {name}")).center();
+        let from = place(name, self.cx)
+            .unwrap_or_else(|| panic!("there is no {name}"))
+            .center();
         let to = from + point(px(by[0]), px(by[1]));
         let none = Modifiers::default();
         self.cx.simulate_mouse_move(from, None, none);
@@ -281,7 +294,8 @@ impl Desk<'_> {
         settle(self.cx);
         for part in [0.5, 1.] {
             let on = from + point(px(by[0] * part), px(by[1] * part));
-            self.cx.simulate_mouse_move(on, Some(MouseButton::Left), none);
+            self.cx
+                .simulate_mouse_move(on, Some(MouseButton::Left), none);
             settle(self.cx);
         }
         self.cx.simulate_mouse_up(to, MouseButton::Left, none);
@@ -292,12 +306,19 @@ impl Desk<'_> {
     #[track_caller]
     pub fn asked(&mut self, name: &str) -> Value {
         let asked = self.staged.asked(name);
-        asked.last().cloned().unwrap_or_else(|| panic!("{name} was never asked"))
+        asked
+            .last()
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} was never asked"))
     }
 }
 
 fn wide(desk: &mut Desk) -> f32 {
-    place("panel", desk.cx).expect("the panel stands").size.width.as_f32()
+    place("panel", desk.cx)
+        .expect("the panel stands")
+        .size
+        .width
+        .as_f32()
 }
 
 /// The panel stands beside every chat with its tabs, each of which shows its own.
@@ -351,10 +372,17 @@ fn a_narrow_window_has_it_over_the_page(cx: &mut TestAppContext) {
     let mut desk = open(json!([]), cx);
     desk.is_wide(700.);
     assert!(!desk.is_shown("panel"));
-    desk.cx.update(|window, cx| crate::frame::toggle_panel(window, cx));
+    desk.cx
+        .update(|window, cx| crate::frame::toggle_panel(window, cx));
     settle(desk.cx);
-    let (panel, main) = (place("panel", desk.cx).unwrap(), place("main", desk.cx).unwrap());
-    assert!(panel.left() < main.right(), "it lies over the page: {panel:?} {main:?}");
+    let (panel, main) = (
+        place("panel", desk.cx).unwrap(),
+        place("main", desk.cx).unwrap(),
+    );
+    assert!(
+        panel.left() < main.right(),
+        "it lies over the page: {panel:?} {main:?}"
+    );
     desk.is_told("over the page");
     desk.click("panel/close");
     assert!(!desk.is_shown("panel"));
@@ -367,7 +395,10 @@ fn it_stands_below_the_page_where_one_wants_it(cx: &mut TestAppContext) {
     desk.arranges(|own| own.panel.at = crate::look::arranged::PanelAt::Bottom);
     let high = |desk: &mut Desk| place("panel", desk.cx).unwrap().size.height;
     let before = high(&mut desk);
-    let (panel, main) = (place("panel", desk.cx).unwrap(), place("main", desk.cx).unwrap());
+    let (panel, main) = (
+        place("panel", desk.cx).unwrap(),
+        place("main", desk.cx).unwrap(),
+    );
     assert!(panel.top() >= main.bottom() - px(1.), "{panel:?} {main:?}");
     desk.drags("grip/side panel", [0., -60.]);
     assert_eq!(high(&mut desk), before + px(60.));
@@ -394,13 +425,19 @@ fn what_opens_inside_leads_back(cx: &mut TestAppContext) {
             "back" => desk.click("panel/back"),
             _ => {
                 // A press that ends elsewhere leaves the keyboard on it and does nothing.
-                let on = place("panel/back", desk.cx).expect("the arrow back").center();
+                let on = place("panel/back", desk.cx)
+                    .expect("the arrow back")
+                    .center();
                 let (none, away) = (Modifiers::default(), on + point(px(60.), px(200.)));
                 desk.cx.simulate_mouse_down(on, MouseButton::Left, none);
-                desk.cx.simulate_mouse_move(away, Some(MouseButton::Left), none);
+                desk.cx
+                    .simulate_mouse_move(away, Some(MouseButton::Left), none);
                 desk.cx.simulate_mouse_up(away, MouseButton::Left, none);
                 settle(desk.cx);
-                assert!(desk.at().1.is_some(), "a press that ends elsewhere does nothing");
+                assert!(
+                    desk.at().1.is_some(),
+                    "a press that ends elsewhere does nothing"
+                );
                 keys("escape", desk.cx);
             }
         }
@@ -443,7 +480,8 @@ fn the_words_of_a_reply_draw_none_of_its_work(cx: &mut TestAppContext) {
 fn the_pointer_draws_what_it_passes_over_alone(cx: &mut TestAppContext) {
     let desk = open(json!([]), cx);
     let main = place("main", desk.cx).unwrap().center();
-    desk.cx.simulate_mouse_move(main, None, Modifiers::default());
+    desk.cx
+        .simulate_mouse_move(main, None, Modifiers::default());
     settle(desk.cx);
     drew();
     let by = main + point(px(40.), px(20.));

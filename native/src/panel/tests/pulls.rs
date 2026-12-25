@@ -52,11 +52,21 @@ fn one_shows_beside_the_work_and_among_the_results(cx: &mut TestAppContext) {
     desk.is_told("the results with a pull request");
     desk.click("pull/214");
     assert_eq!(desk.at(), (Tab::Results, Some(At::of("pr", URL))));
-    let whole = ["#214", "1 of 1", "wind.ts", "2e9f2bd", "Draw the wind", "Reads well."];
+    let whole = [
+        "#214",
+        "1 of 1",
+        "wind.ts",
+        "2e9f2bd",
+        "Draw the wind",
+        "Reads well.",
+    ];
     for text in whole {
         desk.is_seen(text);
     }
-    assert_eq!(asked(&desk, "files"), [json!({ "op": "files", "url": URL })]);
+    assert_eq!(
+        asked(&desk, "files"),
+        [json!({ "op": "files", "url": URL })]
+    );
     desk.is_told("a pull request");
     desk.click("pull/github");
     assert_eq!(desk.cx.opened_url().as_deref(), Some(URL));
@@ -72,7 +82,10 @@ fn one_is_merged_as_its_reader_chooses(cx: &mut TestAppContext) {
     desk.click("tab/On top");
     desk.click("merge/yes");
     let merges = asked(&desk, "merge");
-    assert_eq!(merges, [json!({ "op": "merge", "url": URL, "how": "rebase", "delete": true })]);
+    assert_eq!(
+        merges,
+        [json!({ "op": "merge", "url": URL, "how": "rebase", "delete": true })]
+    );
 }
 
 #[gpui_kit::test]
@@ -88,8 +101,16 @@ fn one_whose_check_failed_is_mended_not_merged(cx: &mut TestAppContext) {
     desk.cx.update(|_, cx| {
         let chat = cx.model().workspace.read(cx).held("first").unwrap();
         let chat = chat.read(cx);
-        let asked = chat.messages.iter().rev().find(|message| !message.is_reply()).unwrap();
-        assert_eq!(asked.text(), "The check “Unit tests” of #214 failed. Mend it.");
+        let asked = chat
+            .messages
+            .iter()
+            .rev()
+            .find(|message| !message.is_reply())
+            .unwrap();
+        assert_eq!(
+            asked.text(),
+            "The check “Unit tests” of #214 failed. Mend it."
+        );
     });
 }
 
@@ -100,10 +121,15 @@ fn a_draft_is_made_ready_and_one_is_closed(cx: &mut TestAppContext) {
     desk.click("pull/214");
     desk.is_seen("Draft");
     desk.click("pull/ready");
-    assert_eq!(asked(&desk, "draft"), [json!({ "op": "draft", "url": URL, "draft": false })]);
-    desk.staged.answers("manage_pulls", |asked| match asked["request"]["op"].as_str() {
-        Some("list") => Ok(json!({ "pulls": [pull(json!({}))] })),
-        _ => Err("GitHub said no.".into()),
+    assert_eq!(
+        asked(&desk, "draft"),
+        [json!({ "op": "draft", "url": URL, "draft": false })]
+    );
+    desk.staged.answers("manage_pulls", |asked| {
+        match asked["request"]["op"].as_str() {
+            Some("list") => Ok(json!({ "pulls": [pull(json!({}))] })),
+            _ => Err("GitHub said no.".into()),
+        }
     });
     desk.click("pull/more");
     keys("end enter", desk.cx);
@@ -129,7 +155,9 @@ fn they_are_read_again(cx: &mut TestAppContext) {
     let mut desk = with(json!({ "pulls": [pull(json!({ "checks": runs }))] }), cx);
     let before = asked(&desk, "list").len();
     assert!(before >= 1);
-    desk.cx.executor().advance_clock(std::time::Duration::from_secs(13));
+    desk.cx
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(13));
     settle(desk.cx);
     let after = asked(&desk, "list").len();
     assert!(after > before);

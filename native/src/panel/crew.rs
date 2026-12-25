@@ -127,7 +127,11 @@ fn of_chat(row: &Row, cx: &App) -> Entry {
     let reply = row.latest_reply();
     let began = reply.map_or(&row.created_at, |reply| &reply.created_at);
     let took = reply.and_then(|reply| reply.duration_ms).unwrap_or(0.) as Millis;
-    let last = || row.last().and_then(Message::last_line).map(|line| plain(&line));
+    let last = || {
+        row.last()
+            .and_then(Message::last_line)
+            .map(|line| plain(&line))
+    };
     let says = match stands {
         Standing::Asking => "Waits for you".into(),
         Standing::Working => work::doing_now(&row.id, cx).unwrap_or("Working".into()),
@@ -136,7 +140,9 @@ fn of_chat(row: &Row, cx: &App) -> Entry {
         Standing::Limited => "At a usage limit".into(),
         Standing::Complete | Standing::Idle => last().unwrap_or("Finished".into()),
     };
-    let settings = reply.and_then(|reply| reply.settings.as_deref()).unwrap_or(&row.settings);
+    let settings = reply
+        .and_then(|reply| reply.settings.as_deref())
+        .unwrap_or(&row.settings);
     let named = reply.and_then(|reply| reply.model_name.clone());
     let model = named.unwrap_or(settings.model.clone());
     Entry {
@@ -173,7 +179,11 @@ fn of_run(run: &Listed) -> Entry {
         name: run.title.clone(),
         on,
         says,
-        at: if on { run.began } else { run.ended.or(run.began) },
+        at: if on {
+            run.began
+        } else {
+            run.ended.or(run.began)
+        },
         took: run.ended.zip(run.began).map(|(ended, began)| ended - began),
         uses: None,
         dynamic: run.dynamic,
@@ -300,7 +310,10 @@ fn sub_agents(chat: &Chat) -> Vec<Entry> {
 fn native_runs(chat: &Chat) -> Vec<Entry> {
     let of = |message: &Message| {
         let began = format::parse(&message.created_at);
-        let runs = message.native_workflows.iter().flat_map(|flows| flows.runs.clone());
+        let runs = message
+            .native_workflows
+            .iter()
+            .flat_map(|flows| flows.runs.clone());
         let (id, status) = (message.id.clone(), message.status);
         let entries = runs.map(move |run| {
             let label = native_label(run.status, status);
@@ -314,7 +327,11 @@ fn native_runs(chat: &Chat) -> Vec<Entry> {
                 name: native::name(&run),
                 on,
                 says: native::says(&run, status).into(),
-                at: if on { began } else { native::ended(began, &run).or(began) },
+                at: if on {
+                    began
+                } else {
+                    native::ended(began, &run).or(began)
+                },
                 took: run.duration_ms.map(|took| took as Millis),
                 uses: None,
                 dynamic: false,
@@ -380,7 +397,11 @@ fn row(chat: &SharedString, one: &Entry, now: Millis, cx: &mut App) -> El {
         (true, ran) => ran.map(|ran| time(secs(ran))),
         (false, _) => one.at.map(|at| ago(at, now)),
     };
-    let says = [Some(one.name.to_string()), Some(one.says.to_string()), stands];
+    let says = [
+        Some(one.name.to_string()),
+        Some(one.says.to_string()),
+        stands,
+    ];
     let says: Vec<String> = says.into_iter().flatten().collect();
     let row = el("button.line.crew-line")
         .key(what.key())
@@ -395,7 +416,10 @@ fn row(chat: &SharedString, one: &Entry, now: Millis, cx: &mut App) -> El {
     };
     match one.on {
         true => row
-            .children(ran.filter(|ran| *ran >= 1000).map(|ran| el("time").child(time(secs(ran)))))
+            .children(
+                ran.filter(|ran| *ran >= 1000)
+                    .map(|ran| el("time").child(time(secs(ran)))),
+            )
             .children(light.draw()),
         false => row.child(el("time").child(one.at.map_or(String::new(), |at| ago(at, now)))),
     }
@@ -416,7 +440,9 @@ pub fn list(
     };
     let mut shown: Vec<Child> = Vec::new();
     let heading = |name: &'static str, count: usize| {
-        el("h4").child(name).child(el("small").child(count.to_string()))
+        el("h4")
+            .child(name)
+            .child(el("small").child(count.to_string()))
     };
     if !on.is_empty() {
         shown.push(heading("At work", on.len()).into());
@@ -438,13 +464,23 @@ pub fn list(
             finds
         })
     });
-    let sought = field_of.as_ref().map(|own| own.read(cx).value().to_lowercase());
+    let sought = field_of
+        .as_ref()
+        .map(|own| own.read(cx).value().to_lowercase());
     let sought = sought.unwrap_or_default();
     let has = |kind: &Kind| past.iter().any(|one| one.kind == *kind);
     let kinds: Vec<Kind> = Kind::ALL.into_iter().filter(has).collect();
-    let kind = side.read(cx).crew.kind.filter(|kind| whole && kinds.contains(kind));
+    let kind = side
+        .read(cx)
+        .crew
+        .kind
+        .filter(|kind| whole && kinds.contains(kind));
     let found = |one: &&Entry| {
-        let model = one.uses.as_ref().map(|(_, model, _)| model.as_ref()).unwrap_or_default();
+        let model = one
+            .uses
+            .as_ref()
+            .map(|(_, model, _)| model.as_ref())
+            .unwrap_or_default();
         let text = format!("{} {} {model}", one.name, one.says).to_lowercase();
         kind.is_none_or(|kind| one.kind == kind) && text.contains(&sought)
     };
@@ -456,7 +492,10 @@ pub fn list(
                 let own = count(*kind).to_string();
                 (Some(*kind), kind.name().into(), Some(own.into()))
             });
-            let list = [(None, "All".into(), None)].into_iter().chain(list).collect();
+            let list = [(None, "All".into(), None)]
+                .into_iter()
+                .chain(list)
+                .collect();
             let own = side.clone();
             tabs("What it started", &kind, list, move |kind, _, cx| {
                 own.update(cx, |side, cx| {
@@ -469,9 +508,18 @@ pub fn list(
         let find = field(&finds, "Find what it started").key("crew/find");
         shown.push(el("div.crew-find").children(several).child(find).into());
     }
-    let few = if whole { listed.len() } else { listed.len().min(FIRST) };
-    let rows: Vec<El> = listed[..few].iter().map(|one| row(chat, one, now, cx)).collect();
-    let none = rows.is_empty().then(|| el("p.none").child("Nothing found."));
+    let few = if whole {
+        listed.len()
+    } else {
+        listed.len().min(FIRST)
+    };
+    let rows: Vec<El> = listed[..few]
+        .iter()
+        .map(|one| row(chat, one, now, cx))
+        .collect();
+    let none = rows
+        .is_empty()
+        .then(|| el("p.none").child("Nothing found."));
     shown.push(el("div.crew-rows").children(rows).children(none).into());
     if past.len() > FIRST {
         let says = match whole {

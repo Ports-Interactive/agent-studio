@@ -240,7 +240,11 @@ impl Render for Confirm {
             .busy(busy)
             .on_close(move |_, cx| close(cx))
             .child(el("p").child(says))
-            .foot(cancel("Cancel", move |_, cx| close(cx)).key("cancel").disabled(busy))
+            .foot(
+                cancel("Cancel", move |_, cx| close(cx))
+                    .key("cancel")
+                    .disabled(busy),
+            )
             .foot(
                 go(act)
                     .key("use")
@@ -282,7 +286,11 @@ pub fn inside(
         _ => None,
     };
     let offers = can_reset(snapshot) || retries;
-    let label = if retries { "Retry the reset" } else { "Use a reset credit" };
+    let label = if retries {
+        "Retry the reset"
+    } else {
+        "Use a reset credit"
+    };
     let (own, busy) = (kept.clone(), shown.busy);
     let mut all: Vec<Child> = Vec::new();
     if offers || left.is_some_and(|left| left > 0.) {
@@ -301,7 +309,9 @@ pub fn inside(
     all.extend(result.map(|result| note(result.to_string())));
     all.extend(shown.notices.iter().map(|notice| {
         let text = el("p").child(notice.clone());
-        let own = el("div.pr-note").child(el("b").child("Workspace notice")).child(text);
+        let own = el("div.pr-note")
+            .child(el("b").child("Workspace notice"))
+            .child(text);
         Child::from(own)
     }));
     all

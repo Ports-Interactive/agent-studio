@@ -78,8 +78,20 @@ pub fn squares(sizes: &[u64], w: f64, h: f64) -> Vec<Tile> {
         for (at, area) in row.drain(..) {
             let long = area / thick.max(f64::MIN_POSITIVE);
             let tile = match *wide >= *high {
-                true => Tile { at, x: *x, y: *y + along, w: thick, h: long },
-                false => Tile { at, x: *x + along, y: *y, w: long, h: thick },
+                true => Tile {
+                    at,
+                    x: *x,
+                    y: *y + along,
+                    w: thick,
+                    h: long,
+                },
+                false => Tile {
+                    at,
+                    x: *x + along,
+                    y: *y,
+                    w: long,
+                    h: thick,
+                },
             };
             out.push(tile);
             along += long;
@@ -106,7 +118,10 @@ pub fn squares(sizes: &[u64], w: f64, h: f64) -> Vec<Tile> {
 fn files(of: &Of, cx: &mut App) -> Option<Result<Rc<Files>, SharedString>> {
     let ended = {
         let messages = &of.chat.read(cx).messages;
-        messages.iter().filter(|message| !message.is_running()).count()
+        messages
+            .iter()
+            .filter(|message| !message.is_running())
+            .count()
     };
     let known = of.side.read(cx).map.known.get(&of.id);
     if let Some(known) = known.filter(|known| known.of == ended) {
@@ -115,7 +130,10 @@ fn files(of: &Of, cx: &mut App) -> Option<Result<Rc<Files>, SharedString>> {
     let before = known.and_then(|known| known.files.clone());
     let location = of.chat.read(cx).location.clone()?;
     let model = cx.model().clone();
-    let host: Host = model.workspace.read(cx).host_of_environment(&location.environment_id);
+    let host: Host = model
+        .workspace
+        .read(cx)
+        .host_of_environment(&location.environment_id);
     let asked = model.client.at::<Files>(
         &host,
         "read_project",
@@ -148,7 +166,10 @@ fn files(of: &Of, cx: &mut App) -> Option<Result<Rc<Files>, SharedString>> {
 /// The files the chat read, by their places in the folder.
 pub fn read(of: &Of, folder: &str, cx: &App) -> HashSet<String> {
     let messages = &of.chat.read(cx).messages;
-    let tools = messages.iter().filter(|own| own.is_reply()).flat_map(|own| own.tools());
+    let tools = messages
+        .iter()
+        .filter(|own| own.is_reply())
+        .flat_map(|own| own.tools());
     let read = tools.filter(|tool| tool.operation.as_deref() == Some("read"));
     let paths = read.filter_map(|tool| tool.path.as_deref());
     paths
@@ -201,7 +222,10 @@ fn on_cell(at: f64) -> f64 {
 /// A folder of it: as high as it is long, within reason.
 fn folder(of: &Of, name: &str, project: &str, files: &[Entry], high: f64) -> El {
     let wide = f64::from(of.wide.as_f32()) - 28.;
-    let sizes: Vec<u64> = files.iter().map(|own| own.lines.unwrap_or(UNCOUNTED).max(1)).collect();
+    let sizes: Vec<u64> = files
+        .iter()
+        .map(|own| own.lines.unwrap_or(UNCOUNTED).max(1))
+        .collect();
     let tiles = squares(&sizes, wide, high).into_iter().map(|tile| {
         let own = &files[tile.at];
         let file = changes::file_name(&own.path).to_owned();
@@ -211,9 +235,7 @@ fn folder(of: &Of, name: &str, project: &str, files: &[Entry], high: f64) -> El 
         };
         let says = match (own.state, own.counts) {
             (State::Changed, Some((added, removed))) => {
-                let less = (removed > 0).then(|| {
-                    el("span.del").child(crate::kit::minus(removed))
-                });
+                let less = (removed > 0).then(|| el("span.del").child(crate::kit::minus(removed)));
                 let small = el("small").child(el("span.add").child(format!("+{added}")));
                 Some(match less {
                     Some(less) => small.child(" ").child(less),
@@ -249,7 +271,11 @@ fn folder(of: &Of, name: &str, project: &str, files: &[Entry], high: f64) -> El 
     let shown = if name.is_empty() { project } else { name };
     el("div.file-map")
         .child(el("small").child(shown.to_owned()))
-        .child(el("div.k-tree").style(format!("height:{high}px")).children(tiles))
+        .child(
+            el("div.k-tree")
+                .style(format!("height:{high}px"))
+                .children(tiles),
+        )
 }
 
 fn legend() -> El {
@@ -299,7 +325,10 @@ pub fn draw(of: &Of, _: &mut Window, cx: &mut App) -> Vec<Child> {
             () if read.contains(path.as_ref()) => State::Read,
             () => State::None,
         };
-        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder).to_owned();
+        let folder = path
+            .rsplit_once('/')
+            .map_or("", |(folder, _)| folder)
+            .to_owned();
         let counts = changed.get(path.as_ref()).copied().flatten();
         folders.entry(folder).or_default().push(Entry {
             path,

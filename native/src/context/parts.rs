@@ -22,7 +22,9 @@ pub fn trouble(error: SharedString) -> El {
 pub fn named(name: impl Into<SharedString>, under: impl Into<SharedString>) -> El {
     let under: SharedString = under.into();
     let small = (!under.is_empty()).then(|| el("small").child(under));
-    el("span.name").child(el("span").child(name.into())).children(small)
+    el("span.name")
+        .child(el("span").child(name.into()))
+        .children(small)
 }
 
 /// A field under its label.

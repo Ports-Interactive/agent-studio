@@ -38,39 +38,53 @@ fn edits(files: &[(&str, &str, &[&str])]) -> Value {
 /// Two replies, each with what it changed, the last with a plan and the sub-agents it ran.
 fn worked() -> Value {
     json!([
-        reply("one", json!({
-            "createdAt": "2026-12-22T12:00:00.000Z", "durationMs": 120_000,
-            "fileChanges": edits(&[("src\\tide.ts", "modified", &[" a", "-b", "+c"])]),
-            "usage": { "revision": 1, "scope": "reply", "costUsd": 1.5, "costFrom": 0,
-                "input": 90_000, "contextInput": 40_000,
-                "contextWindow": 200_000 },
-            "timeSpent": { "version": 1, "revision": 1, "runId": "run-one",
-                "spent": { "thinking": 80_000, "commands": 40_000 } },
-        })),
-        reply("two", json!({
-            "blocks": [holder(agents(), "complete"), { "type": "markdown", "text": "Done." }],
-            "plan": { "revision": 1, "steps": [
-                { "id": "1", "title": "Draw the wind", "status": "complete" },
-                { "id": "2", "title": "Mend the tests", "status": "pending" },
-            ] },
-            "fileChanges": edits(&[
-                ("src\\wind.ts", "added", &["+one", "+two"]),
-                ("readme.md", "modified", &[" x", "+y"]),
-            ]),
-            "usage": { "revision": 1, "scope": "reply", "costUsd": 0.5, "costFrom": 0,
-                "input": 90_000, "contextInput": 100_000,
-                "contextWindow": 200_000 },
-            "timeSpent": { "version": 1, "revision": 1, "runId": "run-two",
-                "spent": { "thinking": 30_000, "commands": 30_000 },
-                "timeline": { "kinds": ["thinking", "commands"], "runs": [0, 30_000, 1, 30_000] } },
-        })),
+        reply(
+            "one",
+            json!({
+                "createdAt": "2026-12-22T12:00:00.000Z", "durationMs": 120_000,
+                "fileChanges": edits(&[("src\\tide.ts", "modified", &[" a", "-b", "+c"])]),
+                "usage": { "revision": 1, "scope": "reply", "costUsd": 1.5, "costFrom": 0,
+                    "input": 90_000, "contextInput": 40_000,
+                    "contextWindow": 200_000 },
+                "timeSpent": { "version": 1, "revision": 1, "runId": "run-one",
+                    "spent": { "thinking": 80_000, "commands": 40_000 } },
+            })
+        ),
+        reply(
+            "two",
+            json!({
+                "blocks": [holder(agents(), "complete"), { "type": "markdown", "text": "Done." }],
+                "plan": { "revision": 1, "steps": [
+                    { "id": "1", "title": "Draw the wind", "status": "complete" },
+                    { "id": "2", "title": "Mend the tests", "status": "pending" },
+                ] },
+                "fileChanges": edits(&[
+                    ("src\\wind.ts", "added", &["+one", "+two"]),
+                    ("readme.md", "modified", &[" x", "+y"]),
+                ]),
+                "usage": { "revision": 1, "scope": "reply", "costUsd": 0.5, "costFrom": 0,
+                    "input": 90_000, "contextInput": 100_000,
+                    "contextWindow": 200_000 },
+                "timeSpent": { "version": 1, "revision": 1, "runId": "run-two",
+                    "spent": { "thinking": 30_000, "commands": 30_000 },
+                    "timeline": { "kinds": ["thinking", "commands"], "runs": [0, 30_000, 1, 30_000] } },
+            })
+        ),
     ])
 }
 
 #[gpui_kit::test]
 fn its_instruments_sum_the_chat_up_and_lead_on(cx: &mut TestAppContext) {
     let mut desk = open(worked(), cx);
-    for text in ["50%", "100K of 200K", "3m", "$2.00", "+4", "3 files", "Draw the wind"] {
+    for text in [
+        "50%",
+        "100K of 200K",
+        "3m",
+        "$2.00",
+        "+4",
+        "3 files",
+        "Draw the wind",
+    ] {
         desk.is_seen(text);
     }
     desk.is_told("the work of a chat");
@@ -97,7 +111,11 @@ fn a_sub_agent_opens_from_what_the_chat_started(cx: &mut TestAppContext) {
     desk.click("crew/agent:two:gaps");
     let (tab, at) = desk.at();
     assert_eq!((tab, at), (Tab::Work, Some(At::of("agent", "two/gaps"))));
-    for text in ["Gaps in the wind", "Haiku", "Find the harbours without wind."] {
+    for text in [
+        "Gaps in the wind",
+        "Haiku",
+        "Find the harbours without wind.",
+    ] {
         desk.is_seen(text);
     }
     desk.is_told("a sub-agent");
@@ -119,11 +137,20 @@ fn a_workflow_of_claude_codes_opens_from_the_work(cx: &mut TestAppContext) {
         "agents": [agent(1, 1, "complete", "Two **findings**."), agent(2, 2, "error", "")],
         "tokens": 2400, "durationMs": 20_000 });
     let flows = json!({ "revision": 1, "runs": [run] });
-    let mut desk = open(json!([reply("one", json!({ "nativeWorkflows": flows }))]), cx);
+    let mut desk = open(
+        json!([reply("one", json!({ "nativeWorkflows": flows }))]),
+        cx,
+    );
     desk.is_seen("Review the changes, Complete, 1 of 2 agents, 10 min");
     desk.click("crew/native:one:w1");
     assert_eq!(desk.at(), (Tab::Work, Some(At::of("native", "one/w1"))));
-    for text in ["Looks at each file.", "Find", "Check", "Finder 2, Failed", "C:/flow.js"] {
+    for text in [
+        "Looks at each file.",
+        "Find",
+        "Check",
+        "Finder 2, Failed",
+        "C:/flow.js",
+    ] {
         desk.is_seen(text);
     }
     desk.click("native/1");
@@ -140,10 +167,15 @@ fn what_finished_is_found_among_many(cx: &mut TestAppContext) {
                 "startMs": at * 1000, "elapsedMs": 2000, "result": format!("Found {at}.") })
         })
         .collect();
-    let messages = json!([reply("one", json!({ "blocks": [holder(many.into(), "complete")] }))]);
+    let messages = json!([reply(
+        "one",
+        json!({ "blocks": [holder(many.into(), "complete")] })
+    )]);
     let mut desk = open(messages, cx);
     let shown = |desk: &mut Desk| {
-        (0..9).filter(|at| desk.is_shown(&format!("crew/agent:one:a{at}"))).count()
+        (0..9)
+            .filter(|at| desk.is_shown(&format!("crew/agent:one:a{at}")))
+            .count()
     };
     assert_eq!(shown(&mut desk), 4);
     desk.is_seen("Show 5 more");
@@ -193,20 +225,31 @@ fn edits_are_undone_and_a_pull_request_asked_for(cx: &mut TestAppContext) {
     let mut desk = open(worked(), cx);
     desk.click("tab/Changes");
     desk.click("changes/undo");
-    let asks = desk.cx.update(|_, cx| cx.model().nav.read(cx).over().count());
+    let asks = desk
+        .cx
+        .update(|_, cx| cx.model().nav.read(cx).over().count());
     assert_eq!(asks, 1, "it asks before anything is undone");
     keys("escape", desk.cx);
     desk.click("changes/pull");
     desk.cx.update(|_, cx| {
         let chat = cx.model().workspace.read(cx).held("first").unwrap();
         let chat = chat.read(cx);
-        let asked = chat.messages.iter().rev().find(|message| !message.is_reply()).unwrap();
+        let asked = chat
+            .messages
+            .iter()
+            .rev()
+            .find(|message| !message.is_reply())
+            .unwrap();
         assert_eq!(asked.text(), "Open a pull request with these changes.");
     });
     // Neither can be done while a reply runs.
     let undo = place("changes/undo", desk.cx);
     if undo.is_some() {
-        assert!(crate::testing::disabled(desk.cx).iter().any(|line| line.ends_with("Undo edits")));
+        assert!(
+            crate::testing::disabled(desk.cx)
+                .iter()
+                .any(|line| line.ends_with("Undo edits"))
+        );
     }
 }
 
@@ -219,23 +262,37 @@ fn a_file_opens_whole_from_its_lines_and_from_the_map(cx: &mut TestAppContext) {
         staged.answers("read_project", |asked| {
             Ok(match asked["request"]["op"].as_str() {
                 Some("list") => json!([["src/wind.ts", 40], ["src/tide.ts", 20], ["readme.md", 9]]),
-                _ => json!((0..60).map(|at| format!("line {at}")).collect::<Vec<_>>().join("\n")),
+                _ => json!(
+                    (0..60)
+                        .map(|at| format!("line {at}"))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                ),
             })
         });
     };
     let mut desk = open_with(workspace(chats, json!({})), "first", answers, nothing, cx);
     desk.click("tab/Changes");
     desk.click("file/src/wind.ts/whole");
-    assert_eq!(desk.at(), (Tab::Changes, Some(At::of("file", "src/wind.ts"))));
+    assert_eq!(
+        desk.at(),
+        (Tab::Changes, Some(At::of("file", "src/wind.ts")))
+    );
     let asked = desk.asked("read_project");
-    assert_eq!(asked["request"], json!({ "op": "read", "path": FOLDER, "file": "src/wind.ts" }));
+    assert_eq!(
+        asked["request"],
+        json!({ "op": "read", "path": FOLDER, "file": "src/wind.ts" })
+    );
     desk.is_seen("60 lines");
     desk.is_told("a whole file");
     desk.click("panel/back");
     desk.click("changes/map");
     desk.is_told("the map");
     desk.click("map/src/tide.ts");
-    assert_eq!(desk.at(), (Tab::Changes, Some(At::of("file", "src/tide.ts"))));
+    assert_eq!(
+        desk.at(),
+        (Tab::Changes, Some(At::of("file", "src/tide.ts")))
+    );
     desk.click("panel/back");
     desk.click("tab/List");
     assert!(desk.is_shown("file/src/wind.ts"));
@@ -257,10 +314,16 @@ fn the_time_of_a_reply_leads_to_the_ones_beside_it(cx: &mut TestAppContext) {
     settle(desk.cx);
     desk.is_seen("Reply 2 of 2");
     desk.click("time/copy");
-    let copied = desk.cx.read_from_clipboard().and_then(|own| own.text()).unwrap_or_default();
+    let copied = desk
+        .cx
+        .read_from_clipboard()
+        .and_then(|own| own.text())
+        .unwrap_or_default();
     assert!(copied.contains("First"), "{copied}");
     desk.click("time/all-chats");
-    let place = desk.cx.update(|_, cx| cx.model().nav.read(cx).place().clone());
+    let place = desk
+        .cx
+        .update(|_, cx| cx.model().nav.read(cx).place().clone());
     assert_eq!(place, Place::Usage);
 }
 

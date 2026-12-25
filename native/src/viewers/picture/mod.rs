@@ -92,7 +92,11 @@ fn fitted(size: (u32, u32), within: Bounds<Pixels>, covers: bool) -> Area {
     let room = Area::from(within);
     let (width, height) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
     let (across, down) = (room.width / width, room.height / height);
-    let scale = if covers { across.max(down) } else { across.min(down) };
+    let scale = if covers {
+        across.max(down)
+    } else {
+        across.min(down)
+    };
     let (width, height) = (width * scale, height * scale);
     Area {
         x: room.x + (room.width - width) / 2.,

@@ -188,7 +188,9 @@ pub fn save_file(name: SharedString, read: Result<Vec<u8>, String>, cx: &mut App
             });
             let path = path.await;
             write(path.clone(), file, cx).await?;
-            let name = path.file_name().map(|own| own.to_string_lossy().into_owned());
+            let name = path
+                .file_name()
+                .map(|own| own.to_string_lossy().into_owned());
             Ok::<_, String>(name.unwrap_or_default())
         };
         let says = match saved.await {

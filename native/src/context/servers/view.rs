@@ -52,10 +52,14 @@ impl Servers {
                         }
                     },
                 )))
-                .child(ib("copy", "Copy the link").key("servers/copy").press(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
-                    kit::tell("Copied.", cx);
-                }));
+                .child(
+                    ib("copy", "Copy the link")
+                        .key("servers/copy")
+                        .press(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
+                            kit::tell("Copied.", cx);
+                        }),
+                );
         }
         let waits = self.waits.clone();
         acts = acts.child(
@@ -64,7 +68,10 @@ impl Servers {
                 .disabled(self.busy)
                 .child("Cancel")
                 .press(cx.pressed(move |servers: &mut Self, cx| {
-                    servers.ask(json!({ "kind": "cancel", "operationId": waits.clone() }), cx);
+                    servers.ask(
+                        json!({ "kind": "cancel", "operationId": waits.clone() }),
+                        cx,
+                    );
                 })),
         );
         let own = own.child(acts);
@@ -80,7 +87,11 @@ impl Servers {
         let toggles = el("button.quiet.turn-line")
             .key("servers/callback")
             .expanded(open)
-            .child(icon("chevron-right", 13.).class("turn").class_if(open, "down"))
+            .child(
+                icon("chevron-right", 13.)
+                    .class("turn")
+                    .class_if(open, "down"),
+            )
             .child("The page did not come back")
             .press(cx.pressed(|servers: &mut Self, cx| {
                 servers.callback_open = !servers.callback_open;
@@ -93,7 +104,11 @@ impl Servers {
         let callback = self.forms(window, cx).callback.clone();
         let given = !callback.read(cx).value().is_empty();
         let asks = "The address it ended at";
-        own.child(labelled(asks, field(&callback, asks).key("servers/address"))).child(
+        own.child(labelled(
+            asks,
+            field(&callback, asks).key("servers/address"),
+        ))
+        .child(
             el("div.acts").child(
                 el("button.soft")
                     .key("servers/finish")
@@ -129,7 +144,11 @@ impl Servers {
                     }
                 };
                 let mut all: Vec<Child> = vec![
-                    item("Sign in").icon("key-round").off(held).press(does("authenticate")).into(),
+                    item("Sign in")
+                        .icon("key-round")
+                        .off(held)
+                        .press(does("authenticate"))
+                        .into(),
                 ];
                 if claude {
                     let again = item("Connect again").icon("refresh-cw").off(held || unsent);
@@ -168,7 +187,11 @@ impl Servers {
         let needs = matches!(standing, Standing::NeedsAuth | Standing::NeedsReview);
         let failed = standing == Standing::Failed;
         let own = entry.name == OWN;
-        let parts = [standing.name().to_owned(), entry.scope.to_string(), entry.detail.to_string()];
+        let parts = [
+            standing.name().to_owned(),
+            entry.scope.to_string(),
+            entry.detail.to_string(),
+        ];
         let parts: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
         let dot = el("i.state-dot")
             .class_if(standing == Standing::Connected, "ok")
@@ -177,7 +200,10 @@ impl Servers {
             .key(SharedString::from(format!("server/{}", entry.name)))
             .title(parts.join(", "))
             .child(dot)
-            .child(named(entry.name.clone(), parts[..parts.len().min(2)].join(", ")));
+            .child(named(
+                entry.name.clone(),
+                parts[..parts.len().min(2)].join(", "),
+            ));
         if own {
             return row;
         }
@@ -231,7 +257,11 @@ impl Servers {
         }
         let mut all: Vec<Child> = Vec::new();
         all.extend(self.error.clone().map(|error| Child::from(trouble(error))));
-        if let Some(answer) = self.answer.clone().filter(|answer| !answer.message.is_empty()) {
+        if let Some(answer) = self
+            .answer
+            .clone()
+            .filter(|answer| !answer.message.is_empty())
+        {
             all.push(self.operation(answer, window, cx).into());
         }
         let live = self.answer.iter().flat_map(|answer| answer.servers.clone());
@@ -266,42 +296,44 @@ impl Servers {
                 move |_, window, cx| Add::open(&servers, window, cx)
             });
         let codex = self.selection.provider == Provider::Codex;
-        let more = ib("ellipsis", "More").key("servers/more").press(move |press, window, cx| {
-            let servers = servers.clone();
-            menu("server", press).ends().label("Servers").open(
-                move |_, cx| {
-                    let own = servers.read(cx);
-                    let (held, unsent) = (own.is_held(cx), own.selection.chat.is_none());
-                    let does = |kind: &'static str| {
-                        let servers = servers.clone();
-                        move |_: &mut Window, cx: &mut App| {
-                            Self::asks(&servers, json!({ "kind": kind }), cx);
+        let more = ib("ellipsis", "More")
+            .key("servers/more")
+            .press(move |press, window, cx| {
+                let servers = servers.clone();
+                menu("server", press).ends().label("Servers").open(
+                    move |_, cx| {
+                        let own = servers.read(cx);
+                        let (held, unsent) = (own.is_held(cx), own.selection.chat.is_none());
+                        let does = |kind: &'static str| {
+                            let servers = servers.clone();
+                            move |_: &mut Window, cx: &mut App| {
+                                Self::asks(&servers, json!({ "kind": kind }), cx);
+                            }
+                        };
+                        let again = item("Ask how they stand").icon("refresh-cw").off(held);
+                        let mut all: Vec<Child> = vec![again.press(does("status")).into()];
+                        match codex {
+                            true => {
+                                let reload = item("Read the configuration again").icon("file-code");
+                                all.push(reload.off(held).press(does("reload")).into());
+                            }
+                            false => {
+                                let own = servers.clone();
+                                let session = item("Servers of this chat alone").icon("code");
+                                let session = session.off(held || unsent);
+                                all.push(
+                                    session
+                                        .press(move |window, cx| Session::open(&own, window, cx))
+                                        .into(),
+                                );
+                            }
                         }
-                    };
-                    let again = item("Ask how they stand").icon("refresh-cw").off(held);
-                    let mut all: Vec<Child> = vec![again.press(does("status")).into()];
-                    match codex {
-                        true => {
-                            let reload = item("Read the configuration again").icon("file-code");
-                            all.push(reload.off(held).press(does("reload")).into());
-                        }
-                        false => {
-                            let own = servers.clone();
-                            let session = item("Servers of this chat alone").icon("code");
-                            let session = session.off(held || unsent);
-                            all.push(
-                                session
-                                    .press(move |window, cx| Session::open(&own, window, cx))
-                                    .into(),
-                            );
-                        }
-                    }
-                    all
-                },
-                window,
-                cx,
-            );
-        });
+                        all
+                    },
+                    window,
+                    cx,
+                );
+            });
         all.push(el("div.acts").child(adds).child(more).into());
         all
     }
@@ -347,7 +379,11 @@ impl Render for Add {
         let (transport, claude, held, error, name, endpoint, list) = {
             let forms = servers.update(cx, |servers, cx| {
                 let forms = servers.forms(window, cx);
-                (forms.name.clone(), forms.endpoint.clone(), forms.arguments.clone())
+                (
+                    forms.name.clone(),
+                    forms.endpoint.clone(),
+                    forms.arguments.clone(),
+                )
             });
             let own = servers.read(cx);
             (
@@ -362,7 +398,9 @@ impl Render for Add {
         };
         let local = transport == "stdio";
         let example = if local { "npx" } else { "https://…" };
-        endpoint.update(cx, |endpoint, cx| endpoint.set_placeholder(example, window, cx));
+        endpoint.update(cx, |endpoint, cx| {
+            endpoint.set_placeholder(example, window, cx)
+        });
         let mut ways: Vec<(SharedString, SharedString, Option<SharedString>)> = vec![
             ("stdio".into(), "Command".into(), None),
             ("http".into(), "Address".into(), None),
@@ -436,12 +474,17 @@ impl Render for Session {
             .child(area(&session, "Servers as JSON", 6).class("code"))
             .children(error.map(trouble))
             .foot(cancel("Cancel", close))
-            .foot(go("Use them").key("servers/apply").disabled(held).press(move |_, _, cx| {
-                servers.update(cx, |servers, cx| servers.set_servers(cx));
-                if servers.read(cx).error.is_none() {
-                    shut_dialog(SESSION, cx);
-                }
-            }))
+            .foot(
+                go("Use them")
+                    .key("servers/apply")
+                    .disabled(held)
+                    .press(move |_, _, cx| {
+                        servers.update(cx, |servers, cx| servers.set_servers(cx));
+                        if servers.read(cx).error.is_none() {
+                            shut_dialog(SESSION, cx);
+                        }
+                    }),
+            )
             .draw(window, cx)
     }
 }

@@ -143,7 +143,8 @@ pub fn chat_shares(chat: &str, cx: &App) -> Vec<(String, String)> {
     let uses = usage.estimate().by_chat.get(chat);
     let totals = estimate::totals(uses.map_or(&[][..], Vec::as_slice));
     let rows = estimate::rows(&totals).into_iter();
-    rows.map(|row| (row.label.to_string(), row.value.to_string())).collect()
+    rows.map(|row| (row.label.to_string(), row.value.to_string()))
+        .collect()
 }
 
 /// Shows where the time of the chat `chat` went, and of its reply `message` where one is named.

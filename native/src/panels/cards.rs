@@ -90,24 +90,34 @@ pub fn card(of: &Of, id: &str, cx: &mut App) -> Option<Piece> {
     let revision = Found::shown(message, id)?.artifact.revision;
     let (of, id) = (of.clone(), SharedString::from(id.to_owned()));
     let key = of.key(format!("artifact/{id}"));
-    Some(Piece::new(key.clone(), revision.unwrap_or_default(), move |_, cx| {
-        let found = of.read(cx).and_then(|message| Found::shown(message, &id));
-        let card = found.map(|found| written(key.clone(), found));
-        card.unwrap_or_else(|| el("div")).into_any_element()
-    }))
+    Some(Piece::new(
+        key.clone(),
+        revision.unwrap_or_default(),
+        move |_, cx| {
+            let found = of.read(cx).and_then(|message| Found::shown(message, &id));
+            let card = found.map(|found| written(key.clone(), found));
+            card.unwrap_or_else(|| el("div")).into_any_element()
+        },
+    ))
 }
 
 /// The claude.ai artifact a reply published or opened: it opens beside the chat, in the window's own
 /// claude.ai session, or in the browser where the window shows no such pages.
 fn page_card(key: SharedString, of: &Of, page: &PublishedArtifact, in_window: bool) -> El {
     let (chat, message, opened) = (of.chat_id.clone(), of.message.clone(), page.clone());
-    card_of(key, "app-window", &page.title, "Page", move |_, _, cx| match in_window {
-        true => {
-            let (message, id) = (message.clone(), opened.id.clone());
-            open(&chat, Beside::Page { message, id }, cx);
-        }
-        false => cx.open_url(&opened.url),
-    })
+    card_of(
+        key,
+        "app-window",
+        &page.title,
+        "Page",
+        move |_, _, cx| match in_window {
+            true => {
+                let (message, id) = (message.clone(), opened.id.clone());
+                open(&chat, Beside::Page { message, id }, cx);
+            }
+            false => cx.open_url(&opened.url),
+        },
+    )
 }
 
 fn screen_card(key: SharedString, screen: &ScreenCard) -> El {
@@ -115,10 +125,16 @@ fn screen_card(key: SharedString, screen: &ScreenCard) -> El {
         environment: screen.environment_id.clone(),
         id: screen.id.clone(),
     };
-    card_of(key, "layout-dashboard", &screen.title, "Screen", move |_, _, cx| {
-        let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| nav.go(place.clone(), cx));
-    })
+    card_of(
+        key,
+        "layout-dashboard",
+        &screen.title,
+        "Screen",
+        move |_, _, cx| {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.go(place.clone(), cx));
+        },
+    )
 }
 
 /// The artifacts that follow a reply's answer: those it shows as code, and those of its earlier

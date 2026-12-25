@@ -143,7 +143,11 @@ impl Listed {
         let held = picture::kept(&image.source, cx);
         let around = cx.look().bg;
         let shown = picture::shown(kept.element("panel/thumb"), &held);
-        let shown = shown.fit(picture::Fit::Cover).unchecked().rounded(round).on(around);
+        let shown = shown
+            .fit(picture::Fit::Cover)
+            .unchecked()
+            .rounded(round)
+            .on(around);
         shown.into_any_element()
     }
 }

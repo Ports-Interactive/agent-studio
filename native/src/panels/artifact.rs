@@ -87,10 +87,12 @@ impl ArtifactViewer {
         let Some(id) = self.found.name().cloned() else {
             return;
         };
-        let found = chat.message(of).and_then(|message| match self.found.visual {
-            true => Found::visual(message, &id),
-            false => Found::shown(message, &id),
-        });
+        let found = chat
+            .message(of)
+            .and_then(|message| match self.found.visual {
+                true => Found::visual(message, &id),
+                false => Found::shown(message, &id),
+            });
         let last = self.versions(chat).last() == Some(of);
         if let Some(found) = found {
             self.found = found;
@@ -108,10 +110,12 @@ impl ArtifactViewer {
             && let (Some(last), Some(own), Some(id)) = (last, self.version(), self.found.name())
             && last != *own
         {
-            let found = chat.message(&last).and_then(|message| match self.found.visual {
-                true => Found::visual(message, id),
-                false => Found::shown(message, id),
-            });
+            let found = chat
+                .message(&last)
+                .and_then(|message| match self.found.visual {
+                    true => Found::visual(message, id),
+                    false => Found::shown(message, id),
+                });
             if let Some(found) = found {
                 self.found = found;
                 return self.shows_anew(cx);

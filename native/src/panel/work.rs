@@ -5,7 +5,10 @@ use crate::{
     chat::open_chat,
     format::{self, Look},
     kit::{Child, El, el, icon, time as took},
-    look::{HasLook, arranged::{Tab, Tile}},
+    look::{
+        HasLook,
+        arranged::{Tab, Tile},
+    },
     model::{HasModel, Message, Status, StepStatus, background::RunKind},
     panels,
     sidebar::{self, LightState},
@@ -87,7 +90,10 @@ fn now_line(of: &Of, cx: &mut App) -> Option<El> {
 /// The steps of the plan of the last reply that has one: of the running one where that has.
 fn steps(of: &Of, cx: &App) -> Option<El> {
     let messages = of.chat.read(cx).messages.iter().rev();
-    let replies: Vec<&Message> = messages.filter(|message| message.is_reply()).take(2).collect();
+    let replies: Vec<&Message> = messages
+        .filter(|message| message.is_reply())
+        .take(2)
+        .collect();
     let planned = replies.iter().find_map(|reply| {
         let steps = plan::steps(reply).filter(|steps| !steps.is_empty())?;
         Some((*reply, steps))
@@ -101,10 +107,17 @@ fn steps(of: &Of, cx: &App) -> Option<El> {
             StepStatus::Running if live => "now",
             _ => "",
         };
-        let name = step.active.clone().filter(|_| class == "now" && step.title.is_empty());
+        let name = step
+            .active
+            .clone()
+            .filter(|_| class == "now" && step.title.is_empty());
         let row = el("li")
             .class_if(!class.is_empty(), class)
-            .says(format!("{}, {}", step.title, plan::step_label(step.status, reply.status)))
+            .says(format!(
+                "{}, {}",
+                step.title,
+                plan::step_label(step.status, reply.status)
+            ))
             .child(el("i"))
             .child(name.unwrap_or(step.title.clone()));
         match step.status {
@@ -136,7 +149,9 @@ fn background(of: &Of, cx: &mut App) -> Vec<Child> {
             RunKind::Command => "terminal",
             RunKind::Monitor => "eye",
         };
-        let ran = aside.ran(now).map(|ran| el("time").child(took(ran as f64 / 1000.)));
+        let ran = aside
+            .ran(now)
+            .map(|ran| el("time").child(took(ran as f64 / 1000.)));
         let row = el("div.line")
             .key(SharedString::from(format!("aside/{}", aside.id)))
             .title(aside.label.clone())
@@ -177,10 +192,14 @@ fn mail(of: &Of, cx: &App) -> Vec<Mail> {
                 at,
             });
         }
-        let sent = message.tools().filter(|tool| tool.operation.as_deref() == Some("sendMessage"));
+        let sent = message
+            .tools()
+            .filter(|tool| tool.operation.as_deref() == Some("sendMessage"));
         let mut own: Vec<Mail> = Vec::new();
         for tool in sent {
-            let Some(to) = tool.detail.clone() else { continue };
+            let Some(to) = tool.detail.clone() else {
+                continue;
+            };
             let text = tool.facts.iter().find(|fact| fact.label == "Message");
             let Some(text) = text.map(|fact| fact.value.clone()) else {
                 continue;
@@ -195,7 +214,10 @@ fn mail(of: &Of, cx: &App) -> Vec<Mail> {
                 chat: row.map(|row| row.id.clone()),
                 name: row.map_or(to, |row| row.title.clone()),
                 text,
-                at: at.zip(tool.start_ms).map(|(at, start)| at + start as format::Millis).or(at),
+                at: at
+                    .zip(tool.start_ms)
+                    .map(|(at, start)| at + start as format::Millis)
+                    .or(at),
             });
         }
         all.extend(own.into_iter().rev());
@@ -212,7 +234,10 @@ fn mails(of: &Of, cx: &App) -> Vec<Child> {
     let mut all: Vec<Child> = vec![el("h4").child("Messages with other chats").into()];
     all.extend(mail.into_iter().map(|own| {
         let text = own.text.replace(['`', '*'], "");
-        let first = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
+        let first = text
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or_default();
         let name = el("span.name")
             .child(el("span").child(own.name.clone()))
             .child(el("small").child(first.to_owned()));
@@ -221,7 +246,10 @@ fn mails(of: &Of, cx: &App) -> Vec<Child> {
             .disabled(own.chat.is_none())
             .child(icon(if own.out { "arrow-up-right" } else { "mail" }, 15.))
             .child(name)
-            .children(own.at.map(|at| el("time").child(format::time(at, Look::Time))))
+            .children(
+                own.at
+                    .map(|at| el("time").child(format::time(at, Look::Time))),
+            )
             .press(move |_, _, cx| {
                 if let Some(chat) = &own.chat {
                     open_chat(chat.clone(), cx);
@@ -240,7 +268,11 @@ pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
     if !pulls.is_empty() {
         let now = cx.model().clock.read(cx).now();
         let minis = pulls.iter().take(PULLS).map(|own| pull::mini(of, own, now));
-        all.push(el("div.pr-minis").children(minis.collect::<Vec<_>>()).into());
+        all.push(
+            el("div.pr-minis")
+                .children(minis.collect::<Vec<_>>())
+                .into(),
+        );
     }
     all.extend(now_line(of, cx).map(Child::from));
     if let Some(steps) = steps(of, cx) {

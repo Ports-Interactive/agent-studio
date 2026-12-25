@@ -18,8 +18,7 @@ use crate::{
 };
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
-    Render, SharedString,
-    Styled as _, Window, px,
+    Render, SharedString, Styled as _, Window, px,
 };
 
 /// How a page fills what it stands in: with ways to larger places beside the chat, and none there.
@@ -98,7 +97,9 @@ fn versions(chat: &SharedString, viewer: &Entity<ArtifactViewer>, cx: &mut App) 
     if all.len() < 2 {
         return None;
     }
-    let now = read.version().and_then(|own| all.iter().position(|id| id == own))?;
+    let now = read
+        .version()
+        .and_then(|own| all.iter().position(|id| id == own))?;
     let viewer = viewer.clone();
     let button = el("button.soft.small")
         .key("page/version")
@@ -109,7 +110,11 @@ fn versions(chat: &SharedString, viewer: &Entity<ArtifactViewer>, cx: &mut App) 
                 .rev()
                 .map(|at| {
                     let choice = Choice::new(at, format!("Version {}", at + 1));
-                    if at + 1 == all.len() { choice.note("Newest") } else { choice }
+                    if at + 1 == all.len() {
+                        choice.note("Newest")
+                    } else {
+                        choice
+                    }
                 })
                 .collect();
             let (all, viewer, held) = (all.clone(), viewer.clone(), held.clone());
@@ -160,20 +165,32 @@ fn made(
         .child(shown)
         .child(el("span.gap"))
         .children(versions(chat, viewer, cx))
-        .child(ib("refresh-cw", "Load again").key("page/again").press(move |_, window, cx| {
-            let page = again.read(cx).page.clone();
-            page.update(cx, |page, cx| page.reload(window, cx));
-        }))
-        .child(ib("download", "Save").key("page/save").press(move |_, _, cx| {
-            let saves = saves.clone();
-            saves.update(cx, |viewer, cx| viewer.save(cx));
-        }));
+        .child(
+            ib("refresh-cw", "Load again")
+                .key("page/again")
+                .press(move |_, window, cx| {
+                    let page = again.read(cx).page.clone();
+                    page.update(cx, |page, cx| page.reload(window, cx));
+                }),
+        )
+        .child(
+            ib("download", "Save")
+                .key("page/save")
+                .press(move |_, _, cx| {
+                    let saves = saves.clone();
+                    saves.update(cx, |viewer, cx| viewer.save(cx));
+                }),
+        );
     let bar = match stands {
         Where::Beside => bar.children(larger(chat, at)),
         Where::Large => bar,
     };
     let look = cx.look();
-    let ground = if visual { look.bg } else { look.artifact_canvas };
+    let ground = if visual {
+        look.bg
+    } else {
+        look.artifact_canvas
+    };
     let body = el("div.pv-in")
         .key("page/in")
         .style("flex:1;min-height:0;display:flex;flex-direction:column");
@@ -182,7 +199,9 @@ fn made(
             let shown = web_view(&page).named(format!("{name} preview")).on(ground);
             body.put(gpui_kit::div().flex_1().min_h(px(0.)).child(shown))
         }
-        Shows::Source => body.style("background:var(--code-bg)").child(source(viewer, cx)),
+        Shows::Source => body
+            .style("background:var(--code-bg)")
+            .child(source(viewer, cx)),
     };
     el("div.pageview").child(bar).child(body)
 }
@@ -197,7 +216,11 @@ fn published(
 ) -> El {
     let stale = viewer.update(cx, |viewer, _| std::mem::take(&mut viewer.stale));
     let read = viewer.read(cx);
-    let (web, url, title) = (read.web.clone(), read.page.url.clone(), read.page.title.clone());
+    let (web, url, title) = (
+        read.web.clone(),
+        read.page.url.clone(),
+        read.page.title.clone(),
+    );
     let account = read.account.clone();
     if stale {
         web.update(cx, |web, cx| web.reload(window, cx));
@@ -215,9 +238,13 @@ fn published(
     let bar = el("div.pv-bar")
         .child(who)
         .child(el("span.gap"))
-        .child(ib("refresh-cw", "Load again").key("page/again").press(move |_, window, cx| {
-            again.update(cx, |web, cx| web.reload(window, cx));
-        }))
+        .child(
+            ib("refresh-cw", "Load again")
+                .key("page/again")
+                .press(move |_, window, cx| {
+                    again.update(cx, |web, cx| web.reload(window, cx));
+                }),
+        )
         .child(
             ib("external-link", "Open in the browser")
                 .key("page/browser")
@@ -263,8 +290,14 @@ pub fn inside(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<Ins
     let name = viewer.title(cx);
     let own = view(&of.id, at, Where::Beside, window, cx)?;
     let mut children: Vec<Child> = vec![own.into()];
-    if let (Viewer::File(_), Some(Beside::File { message, group, place })) =
-        (&viewer, Beside::of(at))
+    if let (
+        Viewer::File(_),
+        Some(Beside::File {
+            message,
+            group,
+            place,
+        }),
+    ) = (&viewer, Beside::of(at))
     {
         let id = of.id.clone();
         let large = el("button.soft")
@@ -272,7 +305,9 @@ pub fn inside(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<Ins
             .child(icon("maximize-2", 14.))
             .child("Open large")
             .press(move |_, _, cx| viewers::open_file(&id, &message, &group, place, cx));
-        let acts = el("div.acts").style("padding:10px 14px 14px;margin:0").child(large);
+        let acts = el("div.acts")
+            .style("padding:10px 14px 14px;margin:0")
+            .child(large);
         children.push(acts.into());
     }
     Some(Inside {
@@ -314,7 +349,9 @@ pub fn result_page(chat: &SharedString, id: &SharedString, cx: &mut App) -> AnyV
 impl Render for ResultPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let name = result_name(&self.chat, &self.at.id, cx);
-        let keys = (!frame::tabbed(window, cx)).then(|| frame::window_keys(window)).flatten();
+        let keys = (!frame::tabbed(window, cx))
+            .then(|| frame::window_keys(window))
+            .flatten();
         let head = el("header.head")
             .key("page/head")
             .children(frame::to_list(window, cx))

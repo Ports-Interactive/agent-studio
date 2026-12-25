@@ -27,7 +27,11 @@ struct Other {
 }
 
 /// The limit of the account that would stop a chat of `settings` first.
-fn tightest(settings: &ChatSettings, connection: &SharedString, cx: &App) -> Option<(SharedString, f64)> {
+fn tightest(
+    settings: &ChatSettings,
+    connection: &SharedString,
+    cx: &App,
+) -> Option<(SharedString, f64)> {
     let of = ChatSettings {
         connection_id: Some(connection.clone()),
         ..settings.clone()
@@ -107,9 +111,16 @@ fn limit(shown: &Shown, own: &Limit) -> El {
     };
     let share = (own.share > 0.).then(|| format!("this chat {}", share_label(own.share)));
     let old = own.old.then(|| "last reported".to_owned());
-    let budget = own.pace.budget.filter(|_| own.pace.state != State::Exhausted);
+    let budget = own
+        .pace
+        .budget
+        .filter(|_| own.pace.state != State::Exhausted);
     let budget = budget.map(|own| format!("{} left a {}", percentage(own.share), own.unit));
-    let parts = [Some(stands.to_owned()).filter(|own| !own.is_empty()), share, old];
+    let parts = [
+        Some(stands.to_owned()).filter(|own| !own.is_empty()),
+        share,
+        old,
+    ];
     let parts: Vec<String> = parts.into_iter().flatten().collect();
     let value = used.map_or("Checking…".into(), |used| format!("{}%", used.round()));
     let small = el("small").child(parts.join(", "));
@@ -121,7 +132,11 @@ fn limit(shown: &Shown, own: &Limit) -> El {
         .key(SharedString::from(format!("limit/{}", own.window.id)))
         .attr("data-tone", tone.word())
         .role("group")
-        .says(format!("{}: {value}, {}", own.window.label, parts.join(", ")))
+        .says(format!(
+            "{}: {value}, {}",
+            own.window.label,
+            parts.join(", ")
+        ))
         .child(
             el("span")
                 .child(el("b").child(own.window.label.clone()))
@@ -140,7 +155,9 @@ pub fn limits(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let provider = shown.settings.provider;
     let connection = shown.settings.connection_id.clone();
     let settings = cx.model().workspace.read(cx).settings();
-    let account = connection.as_deref().and_then(|id| settings.fleet.account_of(id));
+    let account = connection
+        .as_deref()
+        .and_then(|id| settings.fleet.account_of(id));
     let name = account.map_or(provider.name().into(), |account| account.name.clone());
     let look = cx.look();
     let color = account.map(|account| account_color(settings.account_color(&account.id), &look));
@@ -155,11 +172,26 @@ pub fn limits(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
         .children(old.then(|| el("small").child(read)));
     let mut all: Vec<Child> = vec![who.into()];
     if let Some(error) = &shown.error {
-        all.push(el("p.bad").role("alert").says(error.clone()).child(error.clone()).into());
+        all.push(
+            el("p.bad")
+                .role("alert")
+                .says(error.clone())
+                .child(error.clone())
+                .into(),
+        );
     }
-    all.extend(shown.limits.iter().map(|own| Child::from(limit(shown, own))));
+    all.extend(
+        shown
+            .limits
+            .iter()
+            .map(|own| Child::from(limit(shown, own))),
+    );
     if shown.limits.is_empty() {
-        let says = if shown.checking { "Checking…" } else { "No limit reported." };
+        let says = if shown.checking {
+            "Checking…"
+        } else {
+            "No limit reported."
+        };
         all.push(el("p.none").child(says).into());
     }
     if let Some(connection) = connection {
@@ -181,8 +213,17 @@ pub fn limits(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
             el("div").child(el("dt").child(name)).child(value)
         };
         let first = row("Credits".into(), credits.value);
-        let rows = credits.rows.into_iter().map(|(name, value)| row(name.to_owned(), value));
-        all.push(el("dl").key("credits").child(first).children(rows.collect::<Vec<_>>()).into());
+        let rows = credits
+            .rows
+            .into_iter()
+            .map(|(name, value)| row(name.to_owned(), value));
+        all.push(
+            el("dl")
+                .key("credits")
+                .child(first)
+                .children(rows.collect::<Vec<_>>())
+                .into(),
+        );
     }
     let others = others(shown, cx);
     if !others.is_empty() {
@@ -192,7 +233,9 @@ pub fn limits(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
     all.extend(others.into_iter().map(|own| {
         let settings = cx.model().workspace.read(cx).settings();
         let color = account_color(settings.account_color(&own.account), &look);
-        let small = own.tightest.map(|(name, used)| format!("{name} {}%", used.round()));
+        let small = own
+            .tightest
+            .map(|(name, used)| format!("{name} {}%", used.round()));
         let connection = own.connection.clone();
         let row = el("button.line")
             .key(SharedString::from(format!("go-on/{connection}")))

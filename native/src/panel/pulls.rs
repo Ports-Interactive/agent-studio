@@ -254,8 +254,12 @@ pub fn makes_one(tool: &crate::model::Tool) -> bool {
             text.contains("gh pr create") || text.contains("create_pull_request")
         })
     };
-    let done = matches!(tool.status, ActivityStatus::Complete | ActivityStatus::Running);
-    let named = tool.name.contains("create_pull_request") || tool.name.contains("Create pull request");
+    let done = matches!(
+        tool.status,
+        ActivityStatus::Complete | ActivityStatus::Running
+    );
+    let named =
+        tool.name.contains("create_pull_request") || tool.name.contains("Create pull request");
     done && (named || asked(&tool.command) || asked(&tool.input) || asked(&tool.detail))
 }
 
@@ -270,7 +274,11 @@ fn addresses(text: &str) -> impl Iterator<Item = SharedString> + '_ {
         if parts.next()? != "pull" || !host.contains("github") {
             return None;
         }
-        let number: String = parts.next()?.chars().take_while(char::is_ascii_digit).collect();
+        let number: String = parts
+            .next()?
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
         (!number.is_empty()).then(|| format!("https://{host}/{owner}/{name}/pull/{number}").into())
     })
 }
@@ -304,7 +312,10 @@ fn place(chat: &str, cx: &App) -> Option<(Host, Location)> {
     let workspace = cx.model().workspace.read(cx);
     let location = workspace.row(chat)?.location.clone();
     let location = location.filter(|location| !location.path.is_empty())?;
-    Some((workspace.host_of_environment(&location.environment_id), location))
+    Some((
+        workspace.host_of_environment(&location.environment_id),
+        location,
+    ))
 }
 
 impl Pulls {
@@ -400,7 +411,10 @@ impl Pulls {
         };
         let seen = Self::is_seen(&chat, cx);
         self.read(&chat, !seen, cx);
-        let going = self.of_chat(&chat).iter().any(|pull| pull.is_open() && pull.checks().going);
+        let going = self
+            .of_chat(&chat)
+            .iter()
+            .any(|pull| pull.is_open() && pull.checks().going);
         let after = match (going, seen) {
             (true, _) => CHECKS_RUN,
             (false, true) => SHOWN,
@@ -436,7 +450,9 @@ impl Pulls {
         let row = model.workspace.read(cx).row(chat);
         let since = row.map(|row| row.created_at.clone()).unwrap_or_default();
         let held: Option<Entity<Chat>> = model.workspace.read(cx).held(chat);
-        let named = held.map(|held| made(&held.read(cx).messages)).unwrap_or_default();
+        let named = held
+            .map(|held| made(&held.read(cx).messages))
+            .unwrap_or_default();
         let asked = model.client.at::<Listed>(
             &host,
             "manage_pulls",
@@ -455,7 +471,12 @@ impl Pulls {
         }));
     }
 
-    fn take(&mut self, chat: &SharedString, answer: Result<Listed, String>, cx: &mut Context<Self>) {
+    fn take(
+        &mut self,
+        chat: &SharedString,
+        answer: Result<Listed, String>,
+        cx: &mut Context<Self>,
+    ) {
         let known = self.chats.entry(chat.clone()).or_default();
         known.reading = None;
         known.read = true;
@@ -465,7 +486,11 @@ impl Pulls {
         };
         let was_going = known.pulls.iter().any(|pull| pull.checks().going);
         let same = known.pulls.len() == listed.pulls.len()
-            && known.pulls.iter().zip(&listed.pulls).all(|(a, b)| **a == *b);
+            && known
+                .pulls
+                .iter()
+                .zip(&listed.pulls)
+                .all(|(a, b)| **a == *b);
         if same && known.trouble == listed.trouble && known.branch == listed.branch {
             return;
         }
@@ -482,7 +507,10 @@ impl Pulls {
         }
         known.trouble = listed.trouble;
         known.branch = listed.branch;
-        let going = known.pulls.iter().any(|pull| pull.is_open() && pull.checks().going);
+        let going = known
+            .pulls
+            .iter()
+            .any(|pull| pull.is_open() && pull.checks().going);
         if going && !was_going && self.shown.as_ref() == Some(chat) {
             self.next = cx.spawn(async move |own, cx| {
                 cx.background_executor().timer(CHECKS_RUN).await;
@@ -575,7 +603,10 @@ impl Pulls {
         let request = json!({
             "op": "merge", "url": pull.url, "how": how.word(), "delete": delete,
         });
-        let (now, says) = (format::iso(format::now()), format!("#{} is merged.", pull.number));
+        let (now, says) = (
+            format::iso(format::now()),
+            format!("#{} is merged.", pull.number),
+        );
         let url = pull.url.clone();
         self.change(
             chat,
@@ -626,7 +657,14 @@ impl Pulls {
     pub fn draft(&mut self, chat: &SharedString, pull: &Pull, draft: bool, cx: &mut Context<Self>) {
         let request = json!({ "op": "draft", "url": pull.url, "draft": draft });
         let url = pull.url.clone();
-        self.change(chat, &url, request, move |own| own.draft = draft, |_| {}, cx);
+        self.change(
+            chat,
+            &url,
+            request,
+            move |own| own.draft = draft,
+            |_| {},
+            cx,
+        );
     }
 }
 
@@ -692,7 +730,13 @@ mod tests {
         assert_eq!(made(&[message("gh pr create --fill", &told)]), [url]);
         // One it only read about is another's.
         assert!(made(&[message("gh pr view 209", &told)]).is_empty());
-        assert!(made(&[message("gh pr create", "See https://example.org/a/b/pull/2")]).is_empty());
+        assert!(
+            made(&[message(
+                "gh pr create",
+                "See https://example.org/a/b/pull/2"
+            )])
+            .is_empty()
+        );
     }
 
     fn pull(state: State, checks: &[Standing]) -> Pull {
@@ -719,7 +763,10 @@ mod tests {
         assert_eq!(says(&[Passed, Skipped]), "Ready to merge");
         assert_eq!(says(&[Passed, Runs, Skipped]), "1 of 2 checks");
         assert_eq!(says(&[Failed, Runs]), "A check failed");
-        assert_eq!(pull(State::Merged, &[Failed]).says(now), "Merged 10 min ago");
+        assert_eq!(
+            pull(State::Merged, &[Failed]).says(now),
+            "Merged 10 min ago"
+        );
         let draft = Pull {
             draft: true,
             ..pull(State::Open, &[Passed])

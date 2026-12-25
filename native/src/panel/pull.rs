@@ -36,13 +36,15 @@ pub fn checks(pull: &Pull) -> Option<El> {
         return None;
     }
     Some(match () {
-        () if checks.failed => {
-            el("span.pr-ck.bad").title("A check failed").child(icon("x", 13.))
-        }
+        () if checks.failed => el("span.pr-ck.bad")
+            .title("A check failed")
+            .child(icon("x", 13.)),
         () if checks.going => el("small.pr-ck")
             .title(format!("{} of {} checks passed", checks.passed, checks.all))
             .child(format!("{}/{}", checks.passed, checks.all)),
-        () => el("span.pr-ck.ok").title("Every check passed").child(icon("check", 13.)),
+        () => el("span.pr-ck.ok")
+            .title("Every check passed")
+            .child(icon("check", 13.)),
     })
 }
 
@@ -62,9 +64,11 @@ pub fn mini(of: &Of, pull: &Rc<Pull>, now: Millis) -> El {
     let bar = (pull.is_open() && !pull.checks.is_empty()).then(|| {
         el("span.ck-bar").children(pull.checks.iter().map(|check| {
             let (class, name) = word(check.standing);
-            el("i")
-                .class(&format!("ck-{class}"))
-                .title(format!("{}: {}", check.name, name.to_lowercase()))
+            el("i").class(&format!("ck-{class}")).title(format!(
+                "{}: {}",
+                check.name,
+                name.to_lowercase()
+            ))
         }))
     });
     let says = format!("#{}, {}", pull.number, pull.says(now));
@@ -153,7 +157,11 @@ fn more(of: &Of, pull: &Rc<Pull>, press: &Press, window: &mut Window, cx: &mut A
                         .into(),
                 );
                 let (id, own) = (of.id.clone(), pull.clone());
-                let name = if pull.draft { "Ready for review" } else { "Make it a draft" };
+                let name = if pull.draft {
+                    "Ready for review"
+                } else {
+                    "Make it a draft"
+                };
                 all.push(
                     item(name)
                         .icon("file-pen")
@@ -185,11 +193,22 @@ fn more(of: &Of, pull: &Rc<Pull>, press: &Press, window: &mut Window, cx: &mut A
             match pull.state {
                 super::PullState::Open => {
                     all.push(el("hr").into());
-                    all.push(item("Close it").icon("x").danger().press(close(false)).into());
+                    all.push(
+                        item("Close it")
+                            .icon("x")
+                            .danger()
+                            .press(close(false))
+                            .into(),
+                    );
                 }
                 super::PullState::Closed => {
                     all.push(el("hr").into());
-                    all.push(item("Open it again").icon("undo-2").press(close(true)).into());
+                    all.push(
+                        item("Open it again")
+                            .icon("undo-2")
+                            .press(close(true))
+                            .into(),
+                    );
                 }
                 super::PullState::Merged => {}
             }
@@ -219,7 +238,10 @@ fn files(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<Chi
                     hunks: patch.hunks.clone().unwrap_or_default(),
                     counts: Some((own.added, own.removed)),
                     around: Vec::new(),
-                    unavailable: patch.hunks.is_none().then_some("GitHub shows no lines of it."),
+                    unavailable: patch
+                        .hunks
+                        .is_none()
+                        .then_some("GitHub shows no lines of it."),
                 };
                 let shown = changes::Shown {
                     file: &file,
@@ -277,10 +299,13 @@ pub fn draw(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<
         if pull.draft {
             let (id, own) = (of.id.clone(), pull.clone());
             acts = acts.child(
-                go("Ready for review").key("pull/ready").disabled(busy).press(move |_, _, cx| {
-                    let pulls = Pulls::of(cx);
-                    pulls.update(cx, |pulls, cx| pulls.draft(&id, &own, false, cx));
-                }),
+                go("Ready for review")
+                    .key("pull/ready")
+                    .disabled(busy)
+                    .press(move |_, _, cx| {
+                        let pulls = Pulls::of(cx);
+                        pulls.update(cx, |pulls, cx| pulls.draft(&id, &own, false, cx));
+                    }),
             );
         } else {
             let (id, own) = (of.id.clone(), pull.clone());
@@ -296,9 +321,15 @@ pub fn draw(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<
                 false => merge,
             });
         }
-        let failed = pull.checks.iter().find(|check| check.standing == Standing::Failed);
+        let failed = pull
+            .checks
+            .iter()
+            .find(|check| check.standing == Standing::Failed);
         if let Some(failed) = failed {
-            let says = format!("The check “{}” of #{} failed. Mend it.", failed.name, pull.number);
+            let says = format!(
+                "The check “{}” of #{} failed. Mend it.",
+                failed.name, pull.number
+            );
             let id = of.id.clone();
             acts = acts.child(
                 go("Mend the check")
@@ -381,7 +412,9 @@ impl Merge {
 impl Render for Merge {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let own = cx.entity();
-        let list = How::ALL.map(|(how, name)| (how, name.into(), None)).to_vec();
+        let list = How::ALL
+            .map(|(how, name)| (how, name.into(), None))
+            .to_vec();
         let ways = tabs("How", &self.how, list, move |how, _, cx| {
             own.update(cx, |own, cx| {
                 own.how = how;
@@ -409,15 +442,18 @@ impl Render for Merge {
                 let pulls = Pulls::of(cx);
                 pulls.update(cx, |pulls, cx| pulls.merge(&chat, &pull, how, delete, cx));
             });
-        dialog(MERGE, format!("Merge #{} into {}?", self.pull.number, self.pull.into))
-            .size("small")
-            .first(&self.first)
-            .on_close(close)
-            .child(el("p").child(self.pull.title.clone()))
-            .child(ways)
-            .child(drops)
-            .foot(cancel("Cancel", close))
-            .foot(merges)
-            .draw(window, cx)
+        dialog(
+            MERGE,
+            format!("Merge #{} into {}?", self.pull.number, self.pull.into),
+        )
+        .size("small")
+        .first(&self.first)
+        .on_close(close)
+        .child(el("p").child(self.pull.title.clone()))
+        .child(ways)
+        .child(drops)
+        .foot(cancel("Cancel", close))
+        .foot(merges)
+        .draw(window, cx)
     }
 }

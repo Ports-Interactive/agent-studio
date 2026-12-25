@@ -39,7 +39,12 @@ fn last(of: &Of, cx: &App) -> Option<SharedString> {
 
 /// What all replies of the chat changed together.
 pub fn of_chat(of: &Of, cx: &mut App) -> Rc<Parted> {
-    let first = of.chat.read(cx).messages.first().map(|message| message.id.clone());
+    let first = of
+        .chat
+        .read(cx)
+        .messages
+        .first()
+        .map(|message| message.id.clone());
     match first {
         Some(id) => work::edited_in(&of.message(&id), cx),
         None => Rc::default(),
@@ -50,14 +55,22 @@ pub fn of_chat(of: &Of, cx: &mut App) -> Rc<Parted> {
 fn newest_first(of: &Of, files: &[Changed], cx: &App) -> Vec<Changed> {
     let mut place: HashMap<String, usize> = HashMap::new();
     for message in of.chat.read(cx).messages.iter().rev() {
-        let edits = message.file_changes.iter().flat_map(|changes| &changes.edits);
+        let edits = message
+            .file_changes
+            .iter()
+            .flat_map(|changes| &changes.edits);
         for file in edits.flat_map(|edit| &edit.files) {
             let next = place.len();
             place.entry(path_key(&file.path)).or_insert(next);
         }
     }
     let mut files = files.to_vec();
-    files.sort_by_key(|file| place.get(&path_key(&file.path)).copied().unwrap_or(usize::MAX));
+    files.sort_by_key(|file| {
+        place
+            .get(&path_key(&file.path))
+            .copied()
+            .unwrap_or(usize::MAX)
+    });
     files
 }
 
@@ -162,7 +175,14 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
     let path = file.path.clone();
     // It is known by its place in the folder.
     let own = relative_path(&path, folder(of, cx).as_deref());
-    let open = of.side.read(cx).changes.open.get(&path).copied().unwrap_or(first);
+    let open = of
+        .side
+        .read(cx)
+        .changes
+        .open
+        .get(&path)
+        .copied()
+        .unwrap_or(first);
     let (side, toggled) = (of.side.clone(), path.clone());
     let title = match &file.previous {
         Some(was) => format!("{was} → {path}"),
@@ -173,18 +193,32 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
         0 => format!("+{added}"),
         _ => format!("+{added} {}", crate::kit::minus(removed as usize)),
     });
-    let says = [Some(file_name(&path).to_owned()), word.map(str::to_owned), came];
+    let says = [
+        Some(file_name(&path).to_owned()),
+        word.map(str::to_owned),
+        came,
+    ];
     let says: Vec<String> = says.into_iter().flatten().collect();
     let says = says.join(", ");
     let small = word.map(|word| el("small").child(word));
-    let counts = file.counts.map(|(added, removed)| nums(added as usize, removed as usize));
+    let counts = file
+        .counts
+        .map(|(added, removed)| nums(added as usize, removed as usize));
     let sum = el("button.file-sum")
         .key(SharedString::from(format!("file/{own}")))
         .title(title)
         .says(says)
         .expanded(open)
-        .child(icon("chevron-right", 13.).class("turn").class_if(open, "down"))
-        .child(el("span").class_if(undone, "undone").child(file_name(&path).to_owned()))
+        .child(
+            icon("chevron-right", 13.)
+                .class("turn")
+                .class_if(open, "down"),
+        )
+        .child(
+            el("span")
+                .class_if(undone, "undone")
+                .child(file_name(&path).to_owned()),
+        )
         .children(small)
         .children(counts)
         .press(move |_, _, cx| {
@@ -194,17 +228,19 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
         });
     let id = of.id.clone();
     let tab = cx.model().frame.read(cx).panel(&id, cx).tab;
-    let leads = whole.filter(|_| !undone && file.kind != ChangeKind::Deleted).map(|at| {
-        ib("file-text", "Whole file")
-            .key(SharedString::from(format!("file/{own}/whole")))
-            .class("file-whole")
-            .press(move |_, _, cx| panels::show(&id, tab, Some(at.clone()), cx))
-    });
+    let leads = whole
+        .filter(|_| !undone && file.kind != ChangeKind::Deleted)
+        .map(|at| {
+            ib("file-text", "Whole file")
+                .key(SharedString::from(format!("file/{own}/whole")))
+                .class("file-whole")
+                .press(move |_, _, cx| panels::show(&id, tab, Some(at.clone()), cx))
+        });
     let lines = open.then(|| match file.unavailable {
         Some(why) => el("p.none").style("padding:8px 12px").child(why),
-        None if file.hunks.is_empty() => {
-            el("p.none").style("padding:8px 12px").child("No line of it changed.")
-        }
+        None if file.hunks.is_empty() => el("p.none")
+            .style("padding:8px 12px")
+            .child("No line of it changed."),
         None => {
             let id = SharedString::from(format!("diff/{}/{path}", of.id));
             diff::diff(id, &path, file.shown(), version, window, cx)
@@ -275,7 +311,9 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
         let message = reply.as_ref().and_then(|id| of.chat.read(cx).message(id));
         !whole && message.is_some_and(|message| message.files_undone)
     };
-    let run = reply.as_ref().and_then(|id| of.chat.read(cx).message(id)?.run_id.clone());
+    let run = reply
+        .as_ref()
+        .and_then(|id| of.chat.read(cx).message(id)?.run_id.clone());
     let parted = match (&reply, whole) {
         (_, true) => of_chat(of, cx),
         (Some(reply), false) => work::edited_by(&of.message(reply), cx),
@@ -285,7 +323,10 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
     let [added, removed] = if undone { [0, 0] } else { sums(&files.files) };
     let scopes = {
         let (side, id) = (of.side.clone(), of.id.clone());
-        let list = vec![(false, "This reply".into(), None), (true, "Whole chat".into(), None)];
+        let list = vec![
+            (false, "This reply".into(), None),
+            (true, "Whole chat".into(), None),
+        ];
         tabs("Which changes", &whole, list, move |whole, _, cx| {
             Side::change(&side, cx, |side| side.changes.whole = whole);
             panels::show(&id, Tab::Changes, None, cx);
@@ -293,10 +334,12 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
     };
     let (side, id) = (of.side.clone(), of.id.clone());
     let as_map = has_folder.then(|| {
-        ib("map", "As a map").key("changes/map").press(move |_, _, cx| {
-            Side::change(&side, cx, |side| side.changes.map = true);
-            panels::show(&id, Tab::Changes, None, cx);
-        })
+        ib("map", "As a map")
+            .key("changes/map")
+            .press(move |_, _, cx| {
+                Side::change(&side, cx, |side| side.changes.map = true);
+                panels::show(&id, Tab::Changes, None, cx);
+            })
     });
     let top = el("div.between")
         .child(scopes)
@@ -309,11 +352,22 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
         if !memories.files.is_empty() {
             let count = el("small").child(memories.files.len().to_string());
             own.push(el("h4").child("Memories").child(count).into());
-            own.extend(listed(of, &memories.files, &parted, [remembers, undone], window, cx));
+            own.extend(listed(
+                of,
+                &memories.files,
+                &parted,
+                [remembers, undone],
+                window,
+                cx,
+            ));
         }
         own
     };
-    let shown = if whole { newest_first(of, &files.files, cx) } else { files.files.clone() };
+    let shown = if whole {
+        newest_first(of, &files.files, cx)
+    } else {
+        files.files.clone()
+    };
     let edited = listed(of, &shown, &parted, [!remembers, undone], window, cx);
     let (first, then) = match remembers {
         true => (remembered, edited),
@@ -342,9 +396,17 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
             .child(icon("undo-2", 14.))
             .child("Undo edits")
             .press(move |_, _, cx| history::undo_files(&id, run.as_ref(), cx));
-        let undo = if runs { undo.title("Once this reply has ended") } else { undo };
+        let undo = if runs {
+            undo.title("Once this reply has ended")
+        } else {
+            undo
+        };
         let pulls = Pulls::of(cx);
-        let open = pulls.read(cx).of_chat(&of.id).iter().any(|pull| pull.is_open());
+        let open = pulls
+            .read(cx)
+            .of_chat(&of.id)
+            .iter()
+            .any(|pull| pull.is_open());
         let id = of.id.clone();
         let asks = (has_folder && !open).then(|| {
             el("button.soft")
@@ -361,5 +423,10 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
 
 /// Shows a file whole, by its place in the chat's folder.
 pub fn open_file(chat: &SharedString, path: &str, cx: &mut App) {
-    panels::show(chat, Tab::Changes, Some(At::of("file", path.to_owned())), cx);
+    panels::show(
+        chat,
+        Tab::Changes,
+        Some(At::of("file", path.to_owned())),
+        cx,
+    );
 }

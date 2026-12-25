@@ -29,7 +29,11 @@ pub struct Diff {
 
 /// What a file's language is called to the highlighter, by its name.
 pub fn language_of(path: &str) -> Option<&'static str> {
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_lowercase();
+    let name = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_lowercase();
     let end = name.rsplit('.').next().unwrap_or_default();
     // What is a page with more in it is read as a page.
     let end = match end {
@@ -89,7 +93,11 @@ impl Diff {
                 (sign, rest)
             };
             // That a file ends without a line break is no line of it.
-            let lines = hunk.lines.iter().map(split).filter(|(sign, _)| *sign != '\\');
+            let lines = hunk
+                .lines
+                .iter()
+                .map(split)
+                .filter(|(sign, _)| *sign != '\\');
             let lines: Vec<(char, String)> = lines.collect();
             // What went and what came are each read with what stays around them.
             let read = |leaves: char| {
@@ -213,8 +221,14 @@ pub fn diff(
     cx: &mut App,
 ) -> El {
     let of = made_of((of, path, hunks.len()));
-    let kept = window.use_keyed_state(SharedString::from(format!("{id}/diff")), cx, |_, _| None::<(u64, Rc<Diff>)>);
-    let known = kept.read(cx).as_ref().filter(|own| own.0 == of).map(|own| own.1.clone());
+    let kept = window.use_keyed_state(SharedString::from(format!("{id}/diff")), cx, |_, _| {
+        None::<(u64, Rc<Diff>)>
+    });
+    let known = kept
+        .read(cx)
+        .as_ref()
+        .filter(|own| own.0 == of)
+        .map(|own| own.1.clone());
     let diff = known.unwrap_or_else(|| {
         let diff = Rc::new(Diff::new(hunks, path));
         kept.update(cx, |kept, _| *kept = Some((of, diff.clone())));

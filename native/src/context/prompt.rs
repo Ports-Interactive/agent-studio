@@ -179,11 +179,17 @@ impl Prompt {
         if self.loading && self.recorded.is_none() {
             all.push(quiet("Reading…").into());
         }
-        let notice = self.recorded.as_ref().map(|recorded| recorded.notice.clone());
+        let notice = self
+            .recorded
+            .as_ref()
+            .map(|recorded| recorded.notice.clone());
         let notice = notice.filter(|notice| !notice.is_empty());
         all.extend(notice.map(|notice| Child::from(quiet(notice))));
         for (at, text) in self.texts.iter().enumerate() {
-            let said = text.recorded.clone().unwrap_or("Added now, by this version".into());
+            let said = text
+                .recorded
+                .clone()
+                .unwrap_or("Added now, by this version".into());
             let size = format::bytes(text.text.len() as u64);
             let texts = self.texts.clone();
             let row = el("button.line")

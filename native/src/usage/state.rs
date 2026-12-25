@@ -23,9 +23,7 @@ use crate::{
         accounts::{Reading, UsageKey},
     },
 };
-use gpui_kit::{
-    App, AppContext as _, Context, Entity, Global, SharedString, Task,
-};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},

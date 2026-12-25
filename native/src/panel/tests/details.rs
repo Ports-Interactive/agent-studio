@@ -42,10 +42,18 @@ fn what_is_told_is_the_chats_as_it_is_typed(cx: &mut TestAppContext) {
     desk.click("details/told");
     desk.cx.simulate_input("Answer in one line.");
     settle(desk.cx);
-    assert_eq!(settings(&mut desk, "first").instructions, "Answer in one line.");
+    assert_eq!(
+        settings(&mut desk, "first").instructions,
+        "Answer in one line."
+    );
     desk.goes_to("second");
     desk.click("tab/Details");
-    assert!(!desk.sees().iter().any(|text| text.contains("Answer in one line.")));
+    assert!(
+        !desk
+            .sees()
+            .iter()
+            .any(|text| text.contains("Answer in one line."))
+    );
     assert_eq!(settings(&mut desk, "second").instructions, "");
     desk.goes_to("first");
     desk.is_seen("Answer in one line.");
@@ -74,7 +82,10 @@ fn the_account_is_changed_from_where_it_runs(cx: &mut TestAppContext) {
     desk.click("details/account");
     desk.is_read("Spare");
     keys("end enter", desk.cx);
-    assert_eq!(settings(&mut desk, "first").connection_id.as_deref(), Some("spare"));
+    assert_eq!(
+        settings(&mut desk, "first").connection_id.as_deref(),
+        Some("spare")
+    );
 }
 
 /// Each list opens inside the panel, with what can be done in it.

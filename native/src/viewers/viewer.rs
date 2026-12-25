@@ -28,8 +28,8 @@ use crate::{
     web,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement, Pixels, Render, SharedString, Size,
+    App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement, Pixels, Render, SharedString, Size,
     StatefulInteractiveElement as _, Styled, Subscription, Window, div, px, size,
 };
 use std::rc::Rc;
@@ -446,7 +446,10 @@ impl FileViewer {
         };
         let fits = picture.clone();
         vec![
-            ib("minus", "Smaller").key("viewer/smaller").press(by(0.8)).into(),
+            ib("minus", "Smaller")
+                .key("viewer/smaller")
+                .press(by(0.8))
+                .into(),
             el("button.v-zoom")
                 .key("viewer/fit")
                 .title("Fit")
@@ -454,7 +457,10 @@ impl FileViewer {
                 .child(share.clone())
                 .press(move |_, _, cx| fits.update(cx, |picture, cx| picture.fit(cx)))
                 .into(),
-            ib("plus", "Larger").key("viewer/larger").press(by(1.25)).into(),
+            ib("plus", "Larger")
+                .key("viewer/larger")
+                .press(by(1.25))
+                .into(),
         ]
     }
 }
@@ -629,17 +635,22 @@ impl Render for FileViewer {
                     .occlude()
                     .size_full()
                     .child(super::viewed::viewed(&picture, window, cx));
-                let own = el("div").style("position:relative;width:100%;height:100%").put(shown);
+                let own = el("div")
+                    .style("position:relative;width:100%;height:100%")
+                    .put(shown);
                 (own.into(), &[])
             }
             None => {
                 let file = self.file.clone();
-                let shown = div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .child(file.large(Stands::Over, room, window, cx));
-                let own = el("div").style("position:relative;width:100%;height:100%").put(shown);
+                let shown = div().size_full().flex().flex_col().child(file.large(
+                    Stands::Over,
+                    room,
+                    window,
+                    cx,
+                ));
+                let own = el("div")
+                    .style("position:relative;width:100%;height:100%")
+                    .put(shown);
                 (own.into(), &["v-doc"])
             }
         };
@@ -660,10 +671,21 @@ impl Render for FileViewer {
                 .occlude()
                 .press(move |_, _, cx| own.update(cx, |this, cx| this.step(by, cx)))
         };
-        let arrows = if several { vec![arrow(false), arrow(true)] } else { Vec::new() };
+        let arrows = if several {
+            vec![arrow(false), arrow(true)]
+        } else {
+            Vec::new()
+        };
         let detail = self.file.detail(cx).to_string();
-        let small = [Some(detail), place.map(|at| format!("{} of {count}", at + 1))];
-        let small: Vec<String> = small.into_iter().flatten().filter(|own| !own.is_empty()).collect();
+        let small = [
+            Some(detail),
+            place.map(|at| format!("{} of {count}", at + 1)),
+        ];
+        let small: Vec<String> = small
+            .into_iter()
+            .flatten()
+            .filter(|own| !own.is_empty())
+            .collect();
         let mut acts = self.zooms(cx);
         if !matches!(self.shown.at, At::Compared(..)) {
             let own = cx.entity();

@@ -37,7 +37,11 @@ fn a_sub_agents_conversation_opens_beside_its_chat(cx: &mut TestAppContext) {
         window.cx.update(|_, cx| is_open("first", &what, cx))
     };
     window.opens(agent("reader"));
-    for text in ["Explore the auth flow", "Sonnet 5.5", "Find where sessions are created."] {
+    for text in [
+        "Explore the auth flow",
+        "Sonnet 5.5",
+        "Find where sessions are created.",
+    ] {
         window.is_seen(text);
     }
     window.is_seen("Sessions live in session.ts.");
@@ -66,7 +70,13 @@ fn a_conversation_opens_again_where_it_was(cx: &mut TestAppContext) {
     let place = |window: &mut Desk| {
         window.cx.update(|_, cx| {
             let chat = SharedString::from("first");
-            let at = cx.model().frame.read(cx).panel(&chat, cx).at.expect("one is open");
+            let at = cx
+                .model()
+                .frame
+                .read(cx)
+                .panel(&chat, cx)
+                .at
+                .expect("one is open");
             let sides = SidePanels::of(cx);
             match sides.update(cx, |sides, cx| sides.viewer(&chat, &at, cx)) {
                 Some(Viewer::Agent(viewer)) => viewer.read(cx).place(),
@@ -111,7 +121,9 @@ fn a_viewer_shows_the_page_or_its_source_and_saves_it(cx: &mut TestAppContext) {
     staged.answers("save_artifact", |_| Err("The disk is full.".into()));
     window.click("page/save");
     window.is_seen("The disk is full.");
-    staged.answers("save_artifact", |_| Ok(json!("C:/Downloads/Counter 12.html")));
+    staged.answers("save_artifact", |_| {
+        Ok(json!("C:/Downloads/Counter 12.html"))
+    });
     window.click("page/save");
     window.is_seen("Saved to Downloads");
     let asked = staged.asked("save_artifact");
@@ -159,7 +171,12 @@ fn cards_open_what_they_name(cx: &mut TestAppContext) {
             "environmentId": "here" }],
     }]);
     let mut window = open(messages, cx);
-    for name in ["Report Page", "Builds Screen", "SVG artifact 1 Drawing", "HTML artifact 2 Page"] {
+    for name in [
+        "Report Page",
+        "Builds Screen",
+        "SVG artifact 1 Drawing",
+        "HTML artifact 2 Page",
+    ] {
         window.is_read(name);
     }
     window.click("reply/written/reply:0:0");

@@ -5,9 +5,7 @@ use crate::{
     chat::open_chat,
     context::{List, Reads, lists, trouble},
     frame::At,
-    kit::{
-        self, Child, Choice, El, Press, area, css, el, field, icon, item, menu, opt, pick,
-    },
+    kit::{self, Child, Choice, El, Press, area, css, el, field, icon, item, menu, opt, pick},
     look::{HasLook, arranged::Tab},
     model::{ChatSettings, HasModel, Provider, names, next::Picked},
     panels,
@@ -69,7 +67,10 @@ fn written<'a>(of: &Of, window: &mut Window, cx: &'a mut App) -> &'a Written {
         let told = text(&now.instructions, "None", window, cx);
         let schema = now.output_schema.clone().unwrap_or_default();
         let schema = text(&schema, r#"{ "type": "object" }"#, window, cx);
-        let tokens = now.max_thinking_tokens.map(|own| own.to_string()).unwrap_or_default();
+        let tokens = now
+            .max_thinking_tokens
+            .map(|own| own.to_string())
+            .unwrap_or_default();
         let budget = cx.new(|cx| {
             let mut line = InputState::new(window, cx).placeholder("Automatic");
             line.set_value(tokens, window, cx);
@@ -78,7 +79,8 @@ fn written<'a>(of: &Of, window: &mut Window, cx: &'a mut App) -> &'a Written {
         of.side.update(cx, |side, cx| {
             cx.observe(&told, |side, told, cx| {
                 let text = told.read(cx).value().to_string();
-                side.details.writes(cx, |own| own.instructions = text.into());
+                side.details
+                    .writes(cx, |own| own.instructions = text.into());
             })
             .detach();
             cx.observe(&schema, |side, schema, cx| {
@@ -86,7 +88,8 @@ fn written<'a>(of: &Of, window: &mut Window, cx: &'a mut App) -> &'a Written {
                 let good = text.is_empty() || structured_output::schema(&text).is_ok();
                 if good {
                     let own = Some(text).filter(|text| !text.is_empty());
-                    side.details.writes(cx, |settings| settings.output_schema = own.map(Into::into));
+                    side.details
+                        .writes(cx, |settings| settings.output_schema = own.map(Into::into));
                 }
                 cx.notify();
             })
@@ -94,9 +97,12 @@ fn written<'a>(of: &Of, window: &mut Window, cx: &'a mut App) -> &'a Written {
             cx.observe(&budget, |side, budget, cx| {
                 let text = budget.read(cx).value().trim().to_owned();
                 match (text.is_empty(), whole(&text)) {
-                    (true, _) => side.details.writes(cx, |own| own.max_thinking_tokens = None),
+                    (true, _) => side
+                        .details
+                        .writes(cx, |own| own.max_thinking_tokens = None),
                     (false, Some(count)) => {
-                        side.details.writes(cx, move |own| own.max_thinking_tokens = Some(count));
+                        side.details
+                            .writes(cx, move |own| own.max_thinking_tokens = Some(count));
                     }
                     _ => {}
                 }
@@ -114,7 +120,13 @@ fn written<'a>(of: &Of, window: &mut Window, cx: &'a mut App) -> &'a Written {
         });
     } else {
         // Instructions that came from elsewhere while nobody types here.
-        let own = of.side.read(cx).details.written.as_ref().expect("it is known");
+        let own = of
+            .side
+            .read(cx)
+            .details
+            .written
+            .as_ref()
+            .expect("it is known");
         let other = now.instructions != own.had.instructions;
         let told = own.told.clone();
         let differs = other && told.read(cx).value().as_str() != now.instructions.as_ref();
@@ -130,7 +142,12 @@ fn written<'a>(of: &Of, window: &mut Window, cx: &'a mut App) -> &'a Written {
             });
         }
     }
-    of.side.read(cx).details.written.as_ref().expect("it was made")
+    of.side
+        .read(cx)
+        .details
+        .written
+        .as_ref()
+        .expect("it was made")
 }
 
 /// How many tokens Claude may think. A number as one types it: 1e3 is a whole one too.
@@ -157,7 +174,9 @@ impl Shows {
 }
 
 fn row(name: &'static str, value: impl Into<Child>) -> El {
-    el("div").child(el("dt").child(name)).child(el("dd").child(value))
+    el("div")
+        .child(el("dt").child(name))
+        .child(el("dd").child(value))
 }
 
 fn link(key: &'static str, text: impl Into<SharedString>) -> El {
@@ -195,8 +214,15 @@ fn more(of: &Of, own: &ChatSettings, window: &mut Window, cx: &mut App) -> Vec<C
         all.push(opt("Answer as JSON", None, vec![tick.into()]).into());
         if json {
             let text = schema.read(cx).value().trim().to_owned();
-            let wrong = (!text.is_empty()).then(|| structured_output::schema(&text).err()).flatten();
-            all.push(area(&schema, "JSON schema", 3).key("details/schema").class("code").into());
+            let wrong = (!text.is_empty())
+                .then(|| structured_output::schema(&text).err())
+                .flatten();
+            all.push(
+                area(&schema, "JSON schema", 3)
+                    .key("details/schema")
+                    .class("code")
+                    .into(),
+            );
             all.extend(wrong.map(|says| Child::from(trouble(says.into()))));
         }
     }
@@ -239,7 +265,11 @@ fn accounts(press: &Press, window: &mut Window, cx: &mut App) {
             let look = cx.look();
             let own = settings(cx).connection_id;
             let list = model.next.read(cx).switchable(cx);
-            let list = if list.is_empty() { own.clone().into_iter().collect() } else { list };
+            let list = if list.is_empty() {
+                own.clone().into_iter().collect()
+            } else {
+                list
+            };
             let of = model.workspace.read(cx).settings();
             let entries = list.into_iter().filter_map(|id| {
                 let account = of.fleet.account_of(&id)?;
@@ -280,13 +310,19 @@ fn place(of: &Of, cx: &mut App) -> El {
     let mut name = computer.map_or("This computer".into(), |view| view.name.clone());
     let location = chat.location.as_ref();
     let within = location.and_then(|own| {
-        fleet.environments.iter().find(|place| place.id == own.environment_id)
+        fleet
+            .environments
+            .iter()
+            .find(|place| place.id == own.environment_id)
     });
     if let Some(place) = within.filter(|place| place.distribution.is_some()) {
         name = format!("{name}, {}", place.name).into();
     }
     let mut rows = vec![row("Computer", name)];
-    if let Some(path) = location.map(|own| own.path.clone()).filter(|path| !path.is_empty()) {
+    if let Some(path) = location
+        .map(|own| own.path.clone())
+        .filter(|path| !path.is_empty())
+    {
         // Its end tells more than its beginning.
         let own = el("dd.path").title(path.clone()).child(path.clone());
         rows.push(el("div").child(el("dt").child("Folder")).child(own));
@@ -313,7 +349,10 @@ fn place(of: &Of, cx: &mut App) -> El {
             .press(accounts);
         rows.push(row("Account", own));
     }
-    let up = chat.started_by.as_ref().and_then(|by| workspace.row(&by.chat_id));
+    let up = chat
+        .started_by
+        .as_ref()
+        .and_then(|by| workspace.row(&by.chat_id));
     if let Some(up) = up {
         let id = up.id.clone();
         let own = link("details/started-by", up.title.clone())
@@ -322,8 +361,7 @@ fn place(of: &Of, cx: &mut App) -> El {
     }
     if let Some(flow) = workflows::of_chat(&of.id, cx) {
         let name = workflows::name(&flow, cx);
-        let own = link("details/workflow", name)
-            .press(move |_, _, cx| workflows::open(&flow, cx));
+        let own = link("details/workflow", name).press(move |_, _, cx| workflows::open(&flow, cx));
         rows.push(row("Workflow", own));
     }
     el("dl").children(rows)
@@ -370,12 +408,18 @@ pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let line = el("button.quiet.turn-line")
         .key("details/more")
         .expanded(open)
-        .child(icon("chevron-right", 13.).class("turn").class_if(open, "down"))
+        .child(
+            icon("chevron-right", 13.)
+                .class("turn")
+                .class_if(open, "down"),
+        )
         .child("More of the model")
         .press(move |_, _, cx| Side::change(&side, cx, |side| side.details.more = !open));
     let mut all: Vec<Child> = vec![
         el("h4").child("Instructions for this chat").into(),
-        area(&told, "Instructions for this chat", 3).key("details/told").into(),
+        area(&told, "Instructions for this chat", 3)
+            .key("details/told")
+            .into(),
         line.into(),
     ];
     if open {

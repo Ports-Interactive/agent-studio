@@ -104,7 +104,10 @@ impl Of {
         let key = format!("panel/{}/{}", self.id, Tab::Changes.word());
         let side = self.side.read(cx);
         let handle = side.scrolls.get(key.as_str())?;
-        let (top, high) = (-handle.offset().y.as_f32(), handle.bounds().size.height.as_f32());
+        let (top, high) = (
+            -handle.offset().y.as_f32(),
+            handle.bounds().size.height.as_f32(),
+        );
         let high = if high > 0. { high } else { 1000. };
         Some([top - 400., top + high + 400.])
     }
@@ -171,7 +174,9 @@ fn finds(
     cx: &mut App,
 ) -> Entity<InputState> {
     let own = cx.new(|cx| InputState::new(window, cx).placeholder(says));
-    side.update(cx, |_, cx| cx.observe(&own, |_, _, cx| cx.notify()).detach());
+    side.update(cx, |_, cx| {
+        cx.observe(&own, |_, _, cx| cx.notify()).detach()
+    });
     own
 }
 
@@ -179,7 +184,10 @@ fn finds(
 pub fn color_of(connection: &str, cx: &App) -> Option<Hsla> {
     let settings = cx.model().workspace.read(cx).settings();
     let account = settings.fleet.account_of(connection)?;
-    Some(account_color(settings.account_color(&account.id), &cx.look()))
+    Some(account_color(
+        settings.account_color(&account.id),
+        &cx.look(),
+    ))
 }
 
 /// How long ago something was: Now, 12 min, 3 h, Yesterday, 4 days.
@@ -323,7 +331,9 @@ impl RenderOnce for Kept {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         // Told here, where it stands in its box.
         let of = made_of((self.of, crate::kit::standing(cx)));
-        let view = self.view.cached_while(StyleRefinement::default().size_full(), of);
+        let view = self
+            .view
+            .cached_while(StyleRefinement::default().size_full(), of);
         view.but_for(self.but_for)
     }
 }
@@ -362,8 +372,18 @@ pub fn side_box(window: &mut Window, cx: &mut App) -> Option<El> {
     let edge = (!over).then(|| edge(&chat, window, cx));
     let (but_for, told) = but_words(&chat, cx).unzip();
     let of = made_of((
-        (chat, over, told, own.panel.at.word(), own.tabs.iter().map(|tab| tab.word()).collect::<Vec<_>>()),
-        (lay.right.to_bits(), own.is_pixels(), frame::tabbed(window, cx)),
+        (
+            chat,
+            over,
+            told,
+            own.panel.at.word(),
+            own.tabs.iter().map(|tab| tab.word()).collect::<Vec<_>>(),
+        ),
+        (
+            lay.right.to_bits(),
+            own.is_pixels(),
+            frame::tabbed(window, cx),
+        ),
     ));
     let panel = Kept {
         view: side,
@@ -446,13 +466,7 @@ impl Side {
     }
 
     /// One of its tabs, or what `at` names of it.
-    fn tab(
-        of: &Of,
-        tab: Tab,
-        at: Option<&At>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Vec<Child> {
+    fn tab(of: &Of, tab: Tab, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<Child> {
         match tab {
             Tab::Work => work::draw(of, window, cx),
             Tab::Changes => changes::draw(of, at, window, cx),
@@ -478,7 +492,9 @@ impl Side {
         });
         let list = list.collect();
         let id = of.id.clone();
-        tabs("Side panel", &now, list, move |tab, _, cx| panels::show(&id, tab, None, cx))
+        tabs("Side panel", &now, list, move |tab, _, cx| {
+            panels::show(&id, tab, None, cx)
+        })
     }
 }
 
@@ -487,7 +503,12 @@ impl Render for View {
         crate::ui::draws("panel");
         crate::ui::counts_on_the_model(cx);
         let whole = "width:100%;height:100%";
-        let empty = || el("aside.panel").key("panel").attr("data-part", "panel").style(whole);
+        let empty = || {
+            el("aside.panel")
+                .key("panel")
+                .attr("data-part", "panel")
+                .style(whole)
+        };
         let Some((id, over)) = stands(window, cx) else {
             return empty();
         };

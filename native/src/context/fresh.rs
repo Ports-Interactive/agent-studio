@@ -1,7 +1,10 @@
 //! What the agent of a new chat will be given: it has no side panel until it begins, so its lists open
 //! in a dialog.
 use super::{List, Reads, lists};
-use crate::{kit::{dialog, shut_dialog}, model::HasModel};
+use crate::{
+    kit::{dialog, shut_dialog},
+    model::HasModel,
+};
 use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, Window};
 
 const NAME: &str = "model-context";
@@ -38,11 +41,18 @@ impl Render for Fresh {
         match self.list {
             None => {
                 let opens = move |list, cx: &mut App| turn(Some(list), cx);
-                whole.child(lists(Some(&self.reads), opens, cx)).draw(window, cx)
+                whole
+                    .child(lists(Some(&self.reads), opens, cx))
+                    .draw(window, cx)
             }
             Some(list) => {
-                let holds = self.reads.update(cx, |reads, cx| reads.draw(list, window, cx));
-                whole.back(move |_, cx| turn(None, cx)).children(holds).draw(window, cx)
+                let holds = self
+                    .reads
+                    .update(cx, |reads, cx| reads.draw(list, window, cx));
+                whole
+                    .back(move |_, cx| turn(None, cx))
+                    .children(holds)
+                    .draw(window, cx)
             }
         }
     }

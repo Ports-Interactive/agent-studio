@@ -240,14 +240,20 @@ fn beneath_a_long_chat(cx: &mut TestAppContext) {
     cx.run_until_parked();
     stage(cx, move |window, cx| {
         let _held = &held;
-        longest(&format!("  the line under the composer of {count} messages"), || {
-            std::hint::black_box(usage::panel(window, cx));
-        });
-        longest(&format!("  what the side panel tells of {count} messages"), || {
-            let shown = usage::panel::Shown::now(cx).expect("the chats are read");
-            std::hint::black_box(usage::panel::context(&shown, window, cx));
-            std::hint::black_box(usage::panel::limits(&shown, window, cx));
-        });
+        longest(
+            &format!("  the line under the composer of {count} messages"),
+            || {
+                std::hint::black_box(usage::panel(window, cx));
+            },
+        );
+        longest(
+            &format!("  what the side panel tells of {count} messages"),
+            || {
+                let shown = usage::panel::Shown::now(cx).expect("the chats are read");
+                std::hint::black_box(usage::panel::context(&shown, window, cx));
+                std::hint::black_box(usage::panel::limits(&shown, window, cx));
+            },
+        );
         gpui_kit::div().into_any_element()
     });
 }

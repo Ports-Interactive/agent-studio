@@ -10,8 +10,7 @@ use super::{
 };
 use crate::{
     client::Host,
-    composer,
-    format,
+    composer, format,
     kit::{self, Child, El, el, field, icon, item, menu},
     model::{
         HasModel, Provider,
@@ -92,9 +91,12 @@ impl Reads {
         let model = cx.model().clone();
         let selection = Selection::next(model.workspace.read(cx), model.next.read(cx), cx)?;
         Some(cx.new(|cx| {
-            cx.observe(&model.next, |reads: &mut Self, _, cx| reads.follow(cx)).detach();
-            cx.observe(&model.workspace, |reads, _, cx| reads.follow(cx)).detach();
-            cx.subscribe(&model.sources, |reads, _, _: &Changed, cx| reads.read(cx)).detach();
+            cx.observe(&model.next, |reads: &mut Self, _, cx| reads.follow(cx))
+                .detach();
+            cx.observe(&model.workspace, |reads, _, cx| reads.follow(cx))
+                .detach();
+            cx.subscribe(&model.sources, |reads, _, _: &Changed, cx| reads.read(cx))
+                .detach();
             let mut reads = Self {
                 inventory: model.sources.read(cx).known(&selection),
                 selection,
@@ -184,7 +186,8 @@ impl Reads {
             List::Plugins => Page::Plugins(cx.new(|cx| Plugins::new(selection, cx))),
             List::Of(Kind::Mcps) => {
                 let servers = cx.new(|cx| Servers::new(selection, cx));
-                cx.subscribe(&servers, |reads, _, _: &Done, cx| reads.read(cx)).detach();
+                cx.subscribe(&servers, |reads, _, _: &Done, cx| reads.read(cx))
+                    .detach();
                 Page::Servers(servers)
             }
             List::Of(_) => Page::List,
@@ -274,9 +277,11 @@ impl Reads {
                 all.push(copy.into());
                 if let Some(warning) = dismiss.clone() {
                     all.push(el("hr").into());
-                    let quiet = item("It may be this large").icon("bell").press(move |_, cx| {
-                        sizes::dismiss(std::slice::from_ref(&warning), cx);
-                    });
+                    let quiet = item("It may be this large")
+                        .icon("bell")
+                        .press(move |_, cx| {
+                            sizes::dismiss(std::slice::from_ref(&warning), cx);
+                        });
                     all.push(quiet.into());
                 }
                 all
@@ -295,10 +300,17 @@ impl Reads {
         };
         let cut = warning.map(|warning| match warning.cut {
             Some(cut) => cut.text(),
-            None => format!("Large, about {} tokens", kit::tokens(sizes::tokens(warning.chars))),
+            None => format!(
+                "Large, about {} tokens",
+                kit::tokens(sizes::tokens(warning.chars))
+            ),
         });
         let parts = [Some(entry.scope.to_string()), stands, cut];
-        let parts: Vec<String> = parts.into_iter().flatten().filter(|own| !own.is_empty()).collect();
+        let parts: Vec<String> = parts
+            .into_iter()
+            .flatten()
+            .filter(|own| !own.is_empty())
+            .collect();
         let mark = match warning {
             Some(warning) => icon("triangle-alert", 15.).style(match warning.cut {
                 Some(_) => "color:var(--danger)",
@@ -313,13 +325,23 @@ impl Reads {
         let (path, local) = (entry.path.clone(), self.local(&entry.path, cx));
         let dismiss = warning.filter(|warning| warning.cut.is_none()).cloned();
         el("button.line")
-            .key(SharedString::from(format!("{:?}/{}/{}", entry.kind, entry.path, entry.name)))
+            .key(SharedString::from(format!(
+                "{:?}/{}/{}",
+                entry.kind, entry.path, entry.name
+            )))
             .title(title)
             .child(mark)
             .child(named(entry.name.clone(), parts.join(", ")))
             .children(size.map(|size| el("small").child(size)))
             .press(move |press, window, cx| {
-                Self::file_menu(path.clone(), local.clone(), dismiss.clone(), press, window, cx);
+                Self::file_menu(
+                    path.clone(),
+                    local.clone(),
+                    dismiss.clone(),
+                    press,
+                    window,
+                    cx,
+                );
             })
     }
 
@@ -332,7 +354,10 @@ impl Reads {
         };
         let uses = entry.clone();
         let own = el("div.line")
-            .key(SharedString::from(format!("skill/{}/{}", entry.path, entry.name)))
+            .key(SharedString::from(format!(
+                "skill/{}/{}",
+                entry.path, entry.name
+            )))
             .title(entry.path.clone())
             .child(named(entry.name.clone(), under));
         let own = match self.selection.provider == Provider::Gemini {
@@ -358,9 +383,11 @@ impl Reads {
         }
         let path = entry.path.clone();
         let held = running || self.loading || self.changing.is_some();
-        own.child(checked(&entry.name, on, held).press(cx.pressed(
-            move |reads: &mut Self, cx| reads.turn_skill(path.clone(), !on, cx),
-        )))
+        own.child(
+            checked(&entry.name, on, held).press(
+                cx.pressed(move |reads: &mut Self, cx| reads.turn_skill(path.clone(), !on, cx)),
+            ),
+        )
     }
 
     /// What was found of `kind`.
@@ -412,9 +439,7 @@ impl Reads {
         let page = match &self.page {
             Page::List => None,
             Page::Prompt(page) => Some(page.update(cx, |page, cx| page.draw(cx))),
-            Page::Plugins(page) => {
-                Some(page.update(cx, |page, cx| page.draw(running, window, cx)))
-            }
+            Page::Plugins(page) => Some(page.update(cx, |page, cx| page.draw(running, window, cx))),
             Page::Servers(page) => {
                 let found = self.inventory.as_ref();
                 let found = found.map(|found| found.of(Kind::Mcps).cloned().collect());
@@ -431,7 +456,9 @@ impl Reads {
             return all;
         }
         if let Some(inventory) = self.inventory.clone() {
-            let more = inventory.truncated.then(|| "There may be more than these.".into());
+            let more = inventory
+                .truncated
+                .then(|| "There may be more than these.".into());
             let notes = more.into_iter().chain(inventory.notes.iter().cloned());
             all.extend(notes.map(|note: SharedString| Child::from(quiet(note))));
         }

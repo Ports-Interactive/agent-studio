@@ -16,17 +16,34 @@ use std::rc::Rc;
 /// An account whose week is ahead of an even use of it, one with more room, and a chat that is nearly
 /// full.
 fn nearly_full() -> Value {
-    let full = reply("said", json!({
-        "createdAt": "2026-12-22T14:50:00.000Z",
-        "usage": { "revision": 1, "scope": "reply", "model": "claude-opus-5-5",
-            "input": 361_000, "contextInput": 361_000, "contextWindow": 400_000, "output": 900 },
-    }));
+    let full = reply(
+        "said",
+        json!({
+            "createdAt": "2026-12-22T14:50:00.000Z",
+            "usage": { "revision": 1, "scope": "reply", "model": "claude-opus-5-5",
+                "input": 361_000, "contextInput": 361_000, "contextWindow": 400_000, "output": 900 },
+        }),
+    );
     let at = NOW as f64 / 1000.;
     let day = 86_400.;
     let week = |used: f64| {
         let windows = vec![
-            limit("five_hour", "5-hour", Some(20.), json!(at + 9000.), 300., None),
-            limit("seven_day", "Weekly", Some(used), json!(at + 3. * day), 10_080., None),
+            limit(
+                "five_hour",
+                "5-hour",
+                Some(20.),
+                json!(at + 9000.),
+                300.,
+                None,
+            ),
+            limit(
+                "seven_day",
+                "Weekly",
+                Some(used),
+                json!(at + 3. * day),
+                10_080.,
+                None,
+            ),
         ];
         serde_json::to_value(reading(Provider::Claude, at - 30., windows)).unwrap()
     };
@@ -36,7 +53,13 @@ fn nearly_full() -> Value {
 }
 
 fn open(workspace: Value, cx: &mut TestAppContext) -> Desk<'_> {
-    let desk = open_with(workspace, "first", |_| {}, Rc::new(|_, _, _| Vec::new()), cx);
+    let desk = open_with(
+        workspace,
+        "first",
+        |_| {},
+        Rc::new(|_, _, _| Vec::new()),
+        cx,
+    );
     desk.cx.update(|_, cx| usage::start(cx));
     settle(desk.cx);
     desk
@@ -54,7 +77,14 @@ fn its_instruments_lead_to_all_that_is_known(cx: &mut TestAppContext) {
     desk.is_told("the context");
     desk.click("panel/back");
     desk.click("tile/limits");
-    for text in ["Work", "Weekly", "Ahead of even use", "Room left", "Spare", "5-hour 20%"] {
+    for text in [
+        "Work",
+        "Weekly",
+        "Ahead of even use",
+        "Room left",
+        "Spare",
+        "5-hour 20%",
+    ] {
         desk.is_seen(text);
     }
     desk.is_told("the limits");
@@ -64,7 +94,9 @@ fn its_instruments_lead_to_all_that_is_known(cx: &mut TestAppContext) {
     settle(desk.cx);
     assert_eq!(desk.at().1.map(|at| at.kind), Some("limits"));
     desk.click("all-accounts");
-    let place = desk.cx.update(|_, cx| cx.model().nav.read(cx).place().clone());
+    let place = desk
+        .cx
+        .update(|_, cx| cx.model().nav.read(cx).place().clone());
     assert_eq!(place, crate::model::Place::Usage);
 }
 
@@ -74,7 +106,9 @@ fn the_chat_goes_on_with_an_account_that_has_more_room(cx: &mut TestAppContext) 
     let mut desk = open(nearly_full(), cx);
     desk.click("tile/limits");
     desk.click("go-on/spare");
-    let on = desk.cx.update(|_, cx| cx.model().next.read(cx).settings(cx).connection_id);
+    let on = desk
+        .cx
+        .update(|_, cx| cx.model().next.read(cx).settings(cx).connection_id);
     assert_eq!(on.as_deref(), Some("spare"));
     desk.is_seen("Spare");
     assert!(desk.is_shown("go-on/own"));
@@ -99,7 +133,8 @@ fn compacting_sends_the_chat_its_command(cx: &mut TestAppContext) {
 fn the_size_to_compact_at_is_chosen_or_typed(cx: &mut TestAppContext) {
     let mut desk = open(nearly_full(), cx);
     let tokens = |desk: &mut Desk| {
-        desk.cx.update(|_, cx| cx.model().next.read(cx).settings(cx).auto_compact_tokens)
+        desk.cx
+            .update(|_, cx| cx.model().next.read(cx).settings(cx).auto_compact_tokens)
     };
     desk.click("tile/context");
     desk.click("compact-at");
@@ -125,7 +160,14 @@ fn the_size_to_compact_at_is_chosen_or_typed(cx: &mut TestAppContext) {
 fn codex() -> Value {
     let mut all = nearly_full();
     let at = NOW as f64 / 1000.;
-    let used_up = limit("secondary", "Weekly", Some(100.), json!(at + 9000.), 10_080., None);
+    let used_up = limit(
+        "secondary",
+        "Weekly",
+        Some(100.),
+        json!(at + 9000.),
+        10_080.,
+        None,
+    );
     let mut read = serde_json::to_value(reading(Provider::Codex, at - 30., vec![used_up])).unwrap();
     read["credits"] = json!({ "kind": "codex", "balance": 4, "resetCredits": 2 });
     all["accounts"]["usage"] = json!({ "own": read });
@@ -142,7 +184,8 @@ fn a_reset_credit_goes_once_after_a_confirmation_however_often_it_is_tried(
     cx: &mut TestAppContext,
 ) {
     let mut desk = open(codex(), cx);
-    desk.staged.answers("manage_account", |_| Err("The connection was lost.".into()));
+    desk.staged
+        .answers("manage_account", |_| Err("The connection was lost.".into()));
     let redeems = |staged: &Staged| {
         let asked = staged.asked("manage_account").into_iter();
         let redeems = asked.filter(|asked| asked["input"]["action"] == "consumeResetCredit");
@@ -165,7 +208,9 @@ fn a_reset_credit_goes_once_after_a_confirmation_however_often_it_is_tried(
     desk.click("use");
     says("The connection was lost.", &mut desk);
     // Its outcome is not known: the next try is the same one, and uses no second credit.
-    desk.staged.answers("manage_account", |_| Ok(json!({ "outcome": "alreadyRedeemed" })));
+    desk.staged.answers("manage_account", |_| {
+        Ok(json!({ "outcome": "alreadyRedeemed" }))
+    });
     let read = desk.staged.asked("read_usage").len();
     says("Retry the reset", &mut desk);
     desk.click("limits/reset");
@@ -174,6 +219,10 @@ fn a_reset_credit_goes_once_after_a_confirmation_however_often_it_is_tried(
     let tries = redeems(&desk.staged);
     assert_eq!(tries.len(), 2);
     assert_eq!(tries[0], tries[1]);
-    assert_eq!(desk.staged.asked("read_usage").len(), read + 1, "its limits are read again");
+    assert_eq!(
+        desk.staged.asked("read_usage").len(),
+        read + 1,
+        "its limits are read again"
+    );
     says("Use a reset credit", &mut desk);
 }

@@ -19,7 +19,11 @@ pub fn inside(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<Ins
     };
     let name = own.read(cx).name(cx);
     let column = subagent::draw(&own, of.wide, window, cx)?;
-    let whole = div().flex_1().min_h(px(0.)).child(column).into_any_element();
+    let whole = div()
+        .flex_1()
+        .min_h(px(0.))
+        .child(column)
+        .into_any_element();
     Some(Inside {
         name,
         bare: true,

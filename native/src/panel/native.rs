@@ -35,7 +35,9 @@ pub fn name(run: &NativeRun) -> SharedString {
 /// their own.
 fn phases(run: &NativeRun) -> Vec<(SharedString, Vec<&NativeAgent>)> {
     let known = |agent: &NativeAgent| {
-        run.phases.iter().any(|phase| Some(phase.index) == agent.phase_index)
+        run.phases
+            .iter()
+            .any(|phase| Some(phase.index) == agent.phase_index)
     };
     let phases = run.phases.iter().map(|phase| {
         let of = |agent: &&NativeAgent| agent.phase_index == Some(phase.index);
@@ -52,7 +54,11 @@ fn phases(run: &NativeRun) -> Vec<(SharedString, Vec<&NativeAgent>)> {
 /// How a run stands, and how many of its agents are done.
 pub fn says(run: &NativeRun, reply: Status) -> String {
     let label = native_label(run.status, reply);
-    let done = run.agents.iter().filter(|own| own.status == StepStatus::Complete).count();
+    let done = run
+        .agents
+        .iter()
+        .filter(|own| own.status == StepStatus::Complete)
+        .count();
     match run.agents.is_empty() {
         true => label.to_owned(),
         false => format!("{label}, {done} of {} agents", run.agents.len()),
@@ -95,7 +101,11 @@ fn agent(of: &Of, run: &NativeRun, own: &NativeAgent, reply: Status, cx: &App) -
                 .child(el("span").child(called))
                 .child(el("small").child(small)),
         )
-        .child(icon("chevron-right", 13.).class("turn").class_if(open, "down"))
+        .child(
+            icon("chevron-right", 13.)
+                .class("turn")
+                .class_if(open, "down"),
+        )
         .press(move |_, _, cx| {
             Side::change(&side, cx, |side| {
                 if !side.native.open.remove(&key) {
@@ -122,7 +132,10 @@ pub fn inside(of: &Of, at: &At, cx: &mut App) -> Option<Inside> {
     let (run, reply) = {
         let message = of.chat.read(cx).message(message)?;
         let flows = message.native_workflows.as_ref()?;
-        (flows.runs.iter().find(|run| run.id == id)?.clone(), message.status)
+        (
+            flows.runs.iter().find(|run| run.id == id)?.clone(),
+            message.status,
+        )
     };
     let mut head = vec![says(&run, reply)];
     head.extend(facts(run.tokens, run.duration_ms));
@@ -132,7 +145,13 @@ pub fn inside(of: &Of, at: &At, cx: &mut App) -> Option<Inside> {
     }
     if !run.error.is_empty() {
         let error = run.error.clone();
-        all.push(el("p.error").role("alert").says(error.clone()).child(error).into());
+        all.push(
+            el("p.error")
+                .role("alert")
+                .says(error.clone())
+                .child(error)
+                .into(),
+        );
     }
     let phases = phases(&run);
     for (title, agents) in &phases {

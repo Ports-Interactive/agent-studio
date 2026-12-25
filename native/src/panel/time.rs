@@ -111,7 +111,12 @@ impl Spent {
     fn shares(&self) -> impl Iterator<Item = (&'static str, &'static str, f64, f64)> + '_ {
         let all = self.all().max(1.);
         (0..4).map(move |at| {
-            (Self::NAMES[at], Self::CLASSES[at], self.0[at], self.0[at] / all * 100.)
+            (
+                Self::NAMES[at],
+                Self::CLASSES[at],
+                self.0[at],
+                self.0[at] / all * 100.,
+            )
         })
     }
 }
@@ -123,19 +128,27 @@ fn runs_a_call(message: &Message) -> bool {
 
 /// The time by who spent it, as one bar.
 pub fn split(spent: &Spent, tall: bool) -> El {
-    let says = spent.shares().map(|(name, _, _, share)| format!("{name} {}%", share.round()));
+    let says = spent
+        .shares()
+        .map(|(name, _, _, share)| format!("{name} {}%", share.round()));
     let says: Vec<String> = says.collect();
     el("div.split")
         .class_if(tall, "tall")
         .title(says.join(", "))
         .children(spent.shares().map(|(_, class, _, share)| {
-            el("i").class(class).style(format!("flex:{}", share.max(0.5)))
+            el("i")
+                .class(class)
+                .style(format!("flex:{}", share.max(0.5)))
         }))
 }
 
 /// The small instrument that sums it up.
 pub fn tile(of: &Of, cx: &mut App) -> Vec<Child> {
-    let now = if of.runs(cx) { cx.clock() } else { format::now() };
+    let now = if of.runs(cx) {
+        cx.clock()
+    } else {
+        format::now()
+    };
     let chat = of.chat.read(cx);
     let spent = Spent::of(&chat.messages, now);
     let cost = usage::chat_total(chat.settings.provider, &chat.messages).cost;
@@ -149,7 +162,9 @@ pub fn tile(of: &Of, cx: &mut App) -> Vec<Child> {
         el("small").child("Time").into(),
         el("b").child(took).into(),
         split(&spent, false).into(),
-        el("small").child(cost.map_or("No cost told".into(), dollars)).into(),
+        el("small")
+            .child(cost.map_or("No cost told".into(), dollars))
+            .into(),
     ]
 }
 
@@ -194,7 +209,10 @@ impl Line {
             };
             line.parts.push((family, at, line.took));
         }
-        let steps = spent.and_then(|spent| spent.steps.as_ref()).into_iter().flatten();
+        let steps = spent
+            .and_then(|spent| spent.steps.as_ref())
+            .into_iter()
+            .flatten();
         let steps = steps.filter(|step| step.title.is_some() && step.at > 0);
         line.steps = steps.map(|step| step.at as f64).collect();
         line
@@ -223,7 +241,10 @@ pub fn bar(
     cx: &mut App,
 ) -> El {
     let took = line.took;
-    let next = SCALES.iter().map(|own| own * 1000.).find(|own| *own >= took * 1.04);
+    let next = SCALES
+        .iter()
+        .map(|own| own * 1000.)
+        .find(|own| *own >= took * 1.04);
     let all = scale.or(next).unwrap_or(took).max(1.);
     let id: SharedString = id.into();
     let over = window.use_keyed_state(id.clone(), cx, |_, _| None::<f64>);
@@ -241,7 +262,10 @@ pub fn bar(
         let style = format!("left:{left}%;width:{}%", wide.max(0.15));
         el("i").class(class(*family)).style(style)
     });
-    let steps = line.steps.iter().map(|at| el("u").style(format!("left:{}%", at / all * 100.)));
+    let steps = line
+        .steps
+        .iter()
+        .map(|at| el("u").style(format!("left:{}%", at / all * 100.)));
     let said: Said = Rc::new(said);
     let tip = (*over.read(cx)).map(|at| {
         el("span.tb-tip")
@@ -327,7 +351,9 @@ fn calls(message: &Message, folder: Option<&str>, took: f64) -> Vec<Ran> {
         };
         Some(Ran {
             id: tool.id.clone(),
-            says: format!("{} {}", does.verb, short(&target)).trim().to_owned(),
+            says: format!("{} {}", does.verb, short(&target))
+                .trim()
+                .to_owned(),
             whole: format!("{} {target}, {}", does.verb, time((ran / 1000.).max(1.))),
             family,
             from,
@@ -351,7 +377,11 @@ fn more_line(of: &Of, name: &'static str, cx: &App) -> (bool, El) {
     let line = el("button.quiet.turn-line")
         .key(SharedString::from(format!("time/more/{name}")))
         .expanded(open)
-        .child(icon("chevron-right", 13.).class("turn").class_if(open, "down"))
+        .child(
+            icon("chevron-right", 13.)
+                .class("turn")
+                .class_if(open, "down"),
+        )
         .child("More of it")
         .press(move |_, _, cx| {
             super::Side::change(&side, cx, |side| {
@@ -364,13 +394,7 @@ fn more_line(of: &Of, name: &'static str, cx: &App) -> (bool, El) {
 }
 
 /// A list of `rows`, a few of them until all are asked for.
-fn listed(
-    of: &Of,
-    name: &'static str,
-    title: &'static str,
-    rows: Vec<El>,
-    cx: &App,
-) -> Vec<Child> {
+fn listed(of: &Of, name: &'static str, title: &'static str, rows: Vec<El>, cx: &App) -> Vec<Child> {
     if rows.is_empty() {
         return Vec::new();
     }
@@ -414,8 +438,22 @@ fn call_row(call: &Call) -> El {
 }
 
 /// The names of a report's lists, of the whole chat and of a reply.
-const OF_CHAT: [&str; 6] = ["c-kinds", "c-steps", "c-agents", "c-commands", "c-ran", "c-written"];
-const OF_REPLY: [&str; 6] = ["r-kinds", "r-steps", "r-agents", "r-commands", "r-ran", "r-written"];
+const OF_CHAT: [&str; 6] = [
+    "c-kinds",
+    "c-steps",
+    "c-agents",
+    "c-commands",
+    "c-ran",
+    "c-written",
+];
+const OF_REPLY: [&str; 6] = [
+    "r-kinds",
+    "r-steps",
+    "r-agents",
+    "r-commands",
+    "r-ran",
+    "r-written",
+];
 
 /// All a report tells beyond who spent the time.
 fn rest(of: &Of, report: &Report, names: [&'static str; 6], cx: &App) -> Vec<Child> {
@@ -436,14 +474,19 @@ fn rest(of: &Of, report: &Report, names: [&'static str; 6], cx: &App) -> Vec<Chi
         all.push(el("small").child(words::requests(report)).into());
     }
     if report.missing > 0 {
-        let says = many(report.missing, "reply without its time", "replies without their time");
+        let says = many(
+            report.missing,
+            "reply without its time",
+            "replies without their time",
+        );
         all.push(el("small").child(says).into());
     }
     let step = |step: &crate::usage::time::report::Step| {
-        let title = el("span").title(step.title.clone()).child(step.title.clone());
-        let times = (step.stretches > 1).then(|| {
-            el("small").child(format!(" in {} stretches", step.stretches))
-        });
+        let title = el("span")
+            .title(step.title.clone())
+            .child(step.title.clone());
+        let times = (step.stretches > 1)
+            .then(|| el("small").child(format!(" in {} stretches", step.stretches)));
         let name = el("span.name").child(title).children(times);
         keyed(None, name, secs(step.ms))
     };
@@ -471,7 +514,13 @@ fn rest(of: &Of, report: &Report, names: [&'static str; 6], cx: &App) -> Vec<Chi
         keyed(None, name, secs(group.ms))
     });
     all.extend(listed(of, commands, "Commands", own.collect(), cx));
-    all.extend(listed(of, ran, "Longest calls", report.ran.iter().map(call_row).collect(), cx));
+    all.extend(listed(
+        of,
+        ran,
+        "Longest calls",
+        report.ran.iter().map(call_row).collect(),
+        cx,
+    ));
     let own = report.written.iter().map(call_row).collect();
     all.extend(listed(of, written, "Longest to write", own, cx));
     if !report.measurements.is_empty() {
@@ -483,7 +532,9 @@ fn rest(of: &Of, report: &Report, names: [&'static str; 6], cx: &App) -> Vec<Chi
 
 /// What the chat, or a reply, used beside its time and its cost.
 fn used(rows: Vec<(String, String)>) -> Option<Child> {
-    let rows = rows.into_iter().map(|(name, value)| keyed(None, name, value));
+    let rows = rows
+        .into_iter()
+        .map(|(name, value)| keyed(None, name, value));
     let rows: Vec<El> = rows.collect();
     (!rows.is_empty()).then(|| el("dl").children(rows).into())
 }
@@ -535,11 +586,15 @@ pub fn draw(of: &Of, first: &SharedString, window: &mut Window, cx: &mut App) ->
             usage::chat_total(chat.settings.provider, &chat.messages),
             usage::chat_shares(&of.id, cx),
             chat.title.clone(),
-            replies.map(|message| message.id.clone()).collect::<Vec<_>>(),
+            replies
+                .map(|message| message.id.clone())
+                .collect::<Vec<_>>(),
         )
     };
     let figure = |name: &'static str, value: String| {
-        el("div").child(el("small").child(name)).child(el("b").child(value))
+        el("div")
+            .child(el("small").child(name))
+            .child(el("b").child(value))
     };
     let cost = total.cost.map_or("Not told".into(), dollars);
     let figures = el("div.figures.small")
@@ -556,10 +611,11 @@ pub fn draw(of: &Of, first: &SharedString, window: &mut Window, cx: &mut App) ->
     let tokens = |name: &str, count: Option<f64>| {
         Some((name.to_owned(), format!("{} tokens", kit::tokens(count?))))
     };
-    let mut rows: Vec<(String, String)> = [tokens("Read", total.input), tokens("Written", total.output)]
-        .into_iter()
-        .flatten()
-        .collect();
+    let mut rows: Vec<(String, String)> =
+        [tokens("Read", total.input), tokens("Written", total.output)]
+            .into_iter()
+            .flatten()
+            .collect();
     rows.extend(shares);
     let whole = reads.update(cx, |reads, cx| reads.report(None, cx));
     let (open, line) = more_line(of, "chat", cx);
@@ -583,7 +639,9 @@ pub fn draw(of: &Of, first: &SharedString, window: &mut Window, cx: &mut App) ->
     let copies = {
         let (whole, title) = (whole, title.clone());
         let says = format!("{title}: {}, {cost}", time(spent.all() / 1000.));
-        let lines = spent.shares().map(|(name, _, ms, _)| format!("{name} {}", time(ms / 1000.)));
+        let lines = spent
+            .shares()
+            .map(|(name, _, ms, _)| format!("{name} {}", time(ms / 1000.)));
         let short: Vec<String> = std::iter::once(says).chain(lines).collect();
         move |_: &kit::Press, _: &mut Window, cx: &mut App| {
             let text = match &whole {
@@ -632,12 +690,18 @@ fn reply(
     let took = line.took;
     let mut calls = calls(message, folder.as_deref(), took);
     let count = calls.len();
-    let steps = message.time_spent.as_ref().and_then(|spent| spent.steps.clone());
+    let steps = message
+        .time_spent
+        .as_ref()
+        .and_then(|spent| spent.steps.clone());
     let marks = steps.unwrap_or_default();
     let known = plan::steps(message).is_some();
     let spend = usage::spend(chat, message, cx);
     let said = {
-        let calls: Vec<(f64, String)> = calls.iter().map(|own| (own.from, own.says.clone())).collect();
+        let calls: Vec<(f64, String)> = calls
+            .iter()
+            .map(|own| (own.from, own.says.clone()))
+            .collect();
         move |at: f64| {
             let last = calls.iter().rev().find(|(from, _)| *from <= at);
             last.map_or("Began".into(), |(_, says)| says.clone())
@@ -694,7 +758,10 @@ fn reply(
             true => "Show the longest".into(),
             false => format!("Show all {count} calls"),
         };
-        let more = el("button.quiet.crew-more").key("time/calls").expanded(whole).child(says);
+        let more = el("button.quiet.crew-more")
+            .key("time/calls")
+            .expanded(whole)
+            .child(says);
         let more = more.press(move |_, _, cx| {
             super::Side::change(&side, cx, |side| {
                 if !side.time.open.remove("calls") {
@@ -718,7 +785,9 @@ fn reply(
         tokens("Read again from the cache", spend.cached_input),
         tokens("Written", spend.output),
         tokens("Of that, thought", spend.reasoning),
-        spend.credits.map(|own| ("Credits of the chat so far".into(), format::number(own, 2))),
+        spend
+            .credits
+            .map(|own| ("Credits of the chat so far".into(), format::number(own, 2))),
     ];
     let mut own: Vec<(String, String)> = own.into_iter().flatten().collect();
     own.extend(spend.limits.iter().map(|own| {
@@ -728,7 +797,12 @@ fn reply(
         };
         (name, own.share.to_string())
     }));
-    own.extend(spend.changes.iter().map(|(name, value)| (name.to_string(), value.to_string())));
+    own.extend(
+        spend
+            .changes
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string())),
+    );
     let (open, line) = more_line(of, "reply", cx);
     all.push(line.into());
     if open {

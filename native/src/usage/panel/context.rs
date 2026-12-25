@@ -3,15 +3,11 @@
 //! with how long the provider keeps the chat's prompt cache.
 use super::Shown;
 use crate::{
-    composer,
-    context,
+    composer, context,
     format::{self, Look},
     kit::{Child, Choice, El, el, field, icon, opt, pick},
     model::{Chat, ChatSettings, HasModel, Provider, settings::Settings, started},
-    usage::{
-        meter,
-        pace::Tone as Pace,
-    },
+    usage::{meter, pace::Tone as Pace},
 };
 use gpui_kit::{App, AppContext as _, Entity, SharedString, Window, base::input::InputState};
 
@@ -31,7 +27,9 @@ fn sizes(tokens: Option<u64>) -> Vec<Choice<Size>> {
     let mut sizes: Vec<u64> = SIZES.into_iter().chain(tokens).collect();
     sizes.sort_unstable();
     sizes.dedup();
-    let named = sizes.into_iter().map(|size| Choice::new(Size::At(size), self::tokens(size)));
+    let named = sizes
+        .into_iter()
+        .map(|size| Choice::new(Size::At(size), self::tokens(size)));
     let automatic = std::iter::once(Choice::new(Size::Automatic, "Automatic"));
     let custom = std::iter::once(Choice::new(Size::Custom, "Another size…"));
     automatic.chain(named).chain(custom).collect()
@@ -51,7 +49,10 @@ fn typed(text: &str) -> Option<u64> {
         Some(rest) => (rest.to_owned(), 1000),
         None => (text, 1),
     };
-    text.parse::<u64>().ok().map(|size| size * by).filter(|size| *size > 0)
+    text.parse::<u64>()
+        .ok()
+        .map(|size| size * by)
+        .filter(|size| *size > 0)
 }
 
 /// From which context this computer compacts the chat while it is idle, when it runs the chat and
@@ -96,31 +97,40 @@ fn size(shown: &Shown, off: bool, window: &mut Window, cx: &mut App) -> Vec<Chil
         (None, None) => Size::Automatic,
     };
     let kept = own.clone();
-    let choice = pick("Compact this chat at", value, sizes(chosen), move |size, window, cx| {
-        let types = (size == Size::Custom).then(|| {
-            cx.new(|cx| {
-                let mut state = InputState::new(window, cx);
-                state.set_value("200K", window, cx);
-                state
-            })
-        });
-        if let Some(state) = &types {
-            let state = state.clone();
-            window.defer(cx, move |window, cx| {
-                gpui_kit::Focusable::focus_handle(&state, cx).focus(window, cx);
+    let choice = pick(
+        "Compact this chat at",
+        value,
+        sizes(chosen),
+        move |size, window, cx| {
+            let types = (size == Size::Custom).then(|| {
+                cx.new(|cx| {
+                    let mut state = InputState::new(window, cx);
+                    state.set_value("200K", window, cx);
+                    state
+                })
             });
-        }
-        kept.update(cx, |own, cx| {
-            *own = types;
-            cx.notify();
-        });
-        match size {
-            Size::Automatic => change(None, cx),
-            Size::At(size) => change(Some(size), cx),
-            Size::Custom => {}
-        }
-    });
-    let choice = opt("Compact this chat at", None, vec![choice.off(off).draw().key("compact-at").into()]);
+            if let Some(state) = &types {
+                let state = state.clone();
+                window.defer(cx, move |window, cx| {
+                    gpui_kit::Focusable::focus_handle(&state, cx).focus(window, cx);
+                });
+            }
+            kept.update(cx, |own, cx| {
+                *own = types;
+                cx.notify();
+            });
+            match size {
+                Size::Automatic => change(None, cx),
+                Size::At(size) => change(Some(size), cx),
+                Size::Custom => {}
+            }
+        },
+    );
+    let choice = opt(
+        "Compact this chat at",
+        None,
+        vec![choice.off(off).draw().key("compact-at").into()],
+    );
     let mut all: Vec<Child> = vec![choice.into()];
     if let Some(state) = typing {
         let size = typed(&state.read(cx).value());
@@ -136,7 +146,12 @@ fn size(shown: &Shown, off: bool, window: &mut Window, cx: &mut App) -> Vec<Chil
                 });
             });
         let field = field(&state, "Tokens to compact at").key("custom-size");
-        all.push(el("div.acts").child(field.style("flex:1;width:auto")).child(apply).into());
+        all.push(
+            el("div.acts")
+                .child(field.style("flex:1;width:auto"))
+                .child(apply)
+                .into(),
+        );
     }
     all
 }
@@ -185,7 +200,9 @@ pub fn context(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
         (Some(_), None) => " tokens".into(),
         _ => String::new(),
     };
-    let reads = shown.reads(cx).filter(|reads| used.is_some_and(|used| used > *reads));
+    let reads = shown
+        .reads(cx)
+        .filter(|reads| used.is_some_and(|used| used > *reads));
     let parts: Vec<(&str, f64, &'static str)> = match (used, reads) {
         (Some(used), Some(reads)) => vec![
             ("Conversation and tools", used - reads, "t1"),
@@ -207,22 +224,31 @@ pub fn context(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
     });
     let title = format!("{}. {}", own.source, own.model);
     let head = el("div.big-meter")
-        .child(el("span").title(title).child(el("b").child(value)).child(of))
+        .child(
+            el("span")
+                .title(title)
+                .child(el("b").child(value))
+                .child(of),
+        )
         .children(bar);
     let mut all: Vec<Child> = vec![head.into()];
     if used.is_none() {
         all.push(el("p.none").child(own.missing).into());
     }
     if parts.len() > 1 {
-        let rows = parts.iter().map(|(name, value, class)| {
-            keyed(Some(class), name, crate::kit::tokens(*value))
-        });
+        let rows = parts
+            .iter()
+            .map(|(name, value, class)| keyed(Some(class), name, crate::kit::tokens(*value)));
         all.push(el("dl.keyed").children(rows).into());
     }
     if room.is_guided() && room.tone().warns() {
         let soon = room.soon().map(|count| {
             let exchanges = if count == 1 { "exchange" } else { "exchanges" };
-            let mark = if own.compacts_at.is_some() { "compaction" } else { "80%" };
+            let mark = if own.compacts_at.is_some() {
+                "compaction"
+            } else {
+                "80%"
+            };
             format!("About {count} more {exchanges} like the last to {mark}.")
         });
         let says: Vec<String> = [room.advice.clone()].into_iter().chain(soon).collect();
@@ -231,7 +257,9 @@ pub fn context(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let compacts = matches!(shown.settings.provider, Provider::Claude | Provider::Codex);
     let chat = shown.chat.clone();
     if compacts {
-        let runs = chat.as_ref().is_some_and(|chat| chat.read(cx).running().is_some());
+        let runs = chat
+            .as_ref()
+            .is_some_and(|chat| chat.read(cx).running().is_some());
         let id = chat.as_ref().map(|chat| chat.read(cx).id.clone());
         let can = id.as_ref().is_some_and(|id| composer::can_compact(id, cx));
         let now = el("button.soft")
@@ -244,9 +272,9 @@ pub fn context(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
                     composer::compact(chat, cx);
                 }
             });
-        let by_itself = own.compacts_at.map(|at| {
-            el("small").child(format!("By itself at {}", crate::kit::tokens(at)))
-        });
+        let by_itself = own
+            .compacts_at
+            .map(|at| el("small").child(format!("By itself at {}", crate::kit::tokens(at))));
         all.push(el("div.acts").child(now).children(by_itself).into());
         all.extend(size(shown, runs, window, cx));
     }
@@ -266,7 +294,11 @@ pub fn context(shown: &Shown, window: &mut Window, cx: &mut App) -> Vec<Child> {
         let idle = idle.and_then(|tokens| meter::idle_plan(chat, tokens, turns));
         let idle = idle.filter(|plan| shown.now < plan.until).map(|plan| {
             let due = format::time(plan.due, Look::Time);
-            opt("Compacts if idle", None, vec![el("small").child(format!("at {due}")).into()])
+            opt(
+                "Compacts if idle",
+                None,
+                vec![el("small").child(format!("at {due}")).into()],
+            )
         });
         all.extend(cache.map(Child::from));
         all.extend(idle.map(Child::from));

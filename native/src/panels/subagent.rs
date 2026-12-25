@@ -182,7 +182,9 @@ pub fn draw(
     // Its scrollbar lies over it and takes no room.
     let _ = handle.content_size();
     let id = SharedString::from(format!("{ID}/{agent}"));
-    let column = div().size_full().child(layered(column(id, &handle, says, lies, live)));
+    let column = div()
+        .size_full()
+        .child(layered(column(id, &handle, says, lies, live)));
     Some(column.into_any_element())
 }
 
@@ -224,10 +226,14 @@ impl Messages for Says {
         let mut pieces: Vec<Piece> = Vec::new();
         let above = |pieces: &[Piece]| if pieces.is_empty() { 0. } else { GAP };
         let (of, agent) = (self.of.clone(), self.agent.clone());
-        let color = of.read(cx).and_then(|message| message.settings.as_ref()?.connection_id.clone());
+        let color = of
+            .read(cx)
+            .and_then(|message| message.settings.as_ref()?.connection_id.clone());
         pieces.push(self.piece("about", 0., about.calls as u64, move |cx| {
             let carried = work::is_carried(&of, cx);
-            let about = of.read(cx).and_then(|own| About::read(own, &agent, carried));
+            let about = of
+                .read(cx)
+                .and_then(|own| About::read(own, &agent, carried));
             match about {
                 Some(about) => says(&about, color.as_ref(), cx).into_any_element(),
                 None => div().into_any_element(),
@@ -262,7 +268,9 @@ impl Messages for Says {
             let key = self.key("answer");
             let version = (text.len() as u64) << 1 | u64::from(divided);
             let above = above(&pieces);
-            pieces.push(self.piece("result", above, version, move |_| result(key.clone(), &text)));
+            pieces.push(self.piece("result", above, version, move |_| {
+                result(key.clone(), &text)
+            }));
         } else if !about.live {
             let text = "No result was reported for this sub-agent.";
             let above = above(&pieces);
@@ -317,19 +325,23 @@ fn says(about: &About, connection: Option<&SharedString>, cx: &mut App) -> El {
         about.reasoning.as_ref().map(ToString::to_string),
         ran.map(|ran| time(ran as f64 / 1000.)),
         Some(many(about.calls, "call", "calls")).filter(|_| about.calls > 0),
-        about.parent.as_ref().map(|parent| format!("started by {parent}")),
+        about
+            .parent
+            .as_ref()
+            .map(|parent| format!("started by {parent}")),
         word,
         ended.map(|(began, took)| crate::panel::ago(began + took, now).to_lowercase()),
     ];
     let small: Vec<String> = parts.into_iter().flatten().collect();
-    let name = about.model.as_ref().map_or("Sub-agent".into(), |(name, _)| name.clone());
-    el("div.sub-agent")
-        .child(mark)
-        .child(
-            el("div")
-                .child(el("b").child(name))
-                .child(el("small").child(small.join(", "))),
-        )
+    let name = about
+        .model
+        .as_ref()
+        .map_or("Sub-agent".into(), |(name, _)| name.clone());
+    el("div.sub-agent").child(mark).child(
+        el("div")
+            .child(el("b").child(name))
+            .child(el("small").child(small.join(", "))),
+    )
 }
 
 /// The task the sub-agent was given, as the message that began it.
@@ -344,7 +356,9 @@ fn task(text: &SharedString) -> AnyElement {
 
 fn note(text: &'static str) -> AnyElement {
     // Within another, by which assistive technology is told of it.
-    el("div").child(el("p.none").key(text).child(text)).into_any_element()
+    el("div")
+        .child(el("p.none").key(text).child(text))
+        .into_any_element()
 }
 
 /// What the sub-agent came to.

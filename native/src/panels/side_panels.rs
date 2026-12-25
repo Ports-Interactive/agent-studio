@@ -299,7 +299,12 @@ impl SidePanels {
 
     /// The account whose claude.ai session shows what the reply `message` published, where the
     /// window shows such pages.
-    pub fn account(&self, chat: &SharedString, message: &str, cx: &mut App) -> Option<SharedString> {
+    pub fn account(
+        &self,
+        chat: &SharedString,
+        message: &str,
+        cx: &mut App,
+    ) -> Option<SharedString> {
         if !self.shows_sites {
             return None;
         }

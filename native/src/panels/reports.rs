@@ -221,7 +221,9 @@ impl SidePanels {
             tab: Tab::Results,
             at: Some(at.by_itself()),
         };
-        frame.update(cx, |frame, cx| frame.change_panel(chat, |own| *own = panel, cx));
+        frame.update(cx, |frame, cx| {
+            frame.change_panel(chat, |own| *own = panel, cx)
+        });
         self.keep_one_page(cx);
         cx.notify();
     }

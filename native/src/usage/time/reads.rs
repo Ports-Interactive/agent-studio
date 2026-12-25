@@ -55,7 +55,10 @@ impl Reads {
     }
 
     fn ended(chat: &Chat) -> usize {
-        chat.messages.iter().filter(|message| !message.is_running()).count()
+        chat.messages
+            .iter()
+            .filter(|message| !message.is_running())
+            .count()
     }
 
     /// The report of the whole chat, or of its reply `of`, once that was read.
@@ -80,9 +83,13 @@ impl Reads {
 
     fn read(&mut self, of: Option<SharedString>, cx: &mut Context<Self>) {
         let chat = self.chat.read(cx);
-        let folder = chat.location.as_ref().map(|location| location.path.as_ref());
+        let folder = chat
+            .location
+            .as_ref()
+            .map(|location| location.path.as_ref());
         let reader = Reader::new(folder, of.clone());
-        self.left.retain(|(own, _)| *own != of && (own.is_none() || of.is_none()));
+        self.left
+            .retain(|(own, _)| *own != of && (own.is_none() || of.is_none()));
         // One reply is what is looked at: it is read first.
         match of.is_some() {
             true => self.left.push_front((of, reader)),

@@ -125,7 +125,7 @@ pub struct El {
     goes_on: [bool; 2],
     /// What GPUI knows it by, the same from the first time that is asked: before it is placed for one no
     /// other lays out.
-    known: std::cell::OnceCell<ElementId>,
+    known: std::cell::OnceCell<Option<ElementId>>,
 }
 
 /// The sign `tag.class.class` writes.
@@ -1113,14 +1113,15 @@ impl Element for El {
     type PrepaintState = Spot;
 
     fn id(&self) -> Option<ElementId> {
-        self.interactivity.as_ref()?;
+        // One that answers nothing as it is asked first stays without, whatever it is told since.
         let known = self.known.get_or_init(|| {
+            self.interactivity.as_ref()?;
             // One that no other lays out, as the outermost of a view, is the only one of that.
             let path = self.placed.as_ref().map(|placed| placed.path);
             let own = self.key.clone().or(path.map(ElementId::Integer));
-            own.unwrap_or(ElementId::Name("root".into()))
+            Some(own.unwrap_or(ElementId::Name("root".into())))
         });
-        Some(known.clone())
+        known.clone()
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {

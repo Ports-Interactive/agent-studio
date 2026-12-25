@@ -661,6 +661,27 @@ impl TextMeasure {
         window: &mut Window,
         cx: &mut App,
     ) -> Size<Pixels> {
+        let size = self.measured(known_dimensions, available_space, final_layout, window, cx);
+        let baseline = self.element_state.0.borrow().as_ref().and_then(|state| {
+            let line = &state.lines.first()?.layout.unwrapped_layout;
+            Some(crate::text_system::baseline_offset(
+                state.line_height,
+                line,
+                window,
+            ))
+        });
+        window.tell_baseline(baseline);
+        size
+    }
+
+    fn measured(
+        &self,
+        known_dimensions: Size<Option<Pixels>>,
+        available_space: Size<crate::AvailableSpace>,
+        final_layout: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Size<Pixels> {
         let Self {
             text,
             runs,

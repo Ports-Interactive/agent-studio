@@ -1,9 +1,11 @@
 use crate::{
-    AbsoluteLength, App, Bounds, DefiniteLength, Edges, GridTemplate, Length, PathHash, Pixels,
-    Point, Size, Style, Window, size,
+    AbsoluteLength, App, Bounds, DefiniteLength, Edges, GridLayout, GridTemplate, Length, PathHash,
+    Pixels, Point, Size, Style, Window,
+    layout_view::{Calcs, Found, LayoutView},
+    size,
     util::{
-        cut_to_64th, length_to_device_pixels, round_half_toward_zero,
-        round_stroke_to_device_pixel, uses_browser_layout,
+        cut_to_64th, length_to_device_pixels, round_half_toward_zero, round_stroke_to_device_pixel,
+        uses_browser_layout,
     },
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
@@ -133,6 +135,9 @@ where
 
 pub struct TaffyLayoutEngine {
     taffy: TaffyTree,
+    /// What layout found of each node, in device pixels.
+    found: SecondaryMap<DefaultKey, Found>,
+    calcs: Calcs,
     /// Kept outside of Taffy, whose context map hashes every access and marks a node dirty
     /// whenever its context is replaced.
     contexts: SecondaryMap<DefaultKey, NodeContext>,
@@ -192,6 +197,8 @@ impl TaffyLayoutEngine {
         taffy.disable_rounding();
         TaffyLayoutEngine {
             taffy,
+            found: SecondaryMap::new(),
+            calcs: Calcs::default(),
             contexts: SecondaryMap::new(),
             cache: LayoutCache::default(),
             absolute_layout_bounds: FxHashMap::default(),
@@ -205,6 +212,8 @@ impl TaffyLayoutEngine {
     /// tree from scratch.
     pub(crate) fn clear_layout_cache(&mut self) {
         self.taffy.clear();
+        self.found.clear();
+        self.calcs = Calcs::default();
         self.contexts.clear();
         self.cache = LayoutCache::default();
         self.absolute_layout_bounds.clear();
@@ -234,7 +243,7 @@ impl TaffyLayoutEngine {
     /// Ends the frame: nodes that weren't requested during it are evicted.
     pub fn clear(&mut self) {
         self.cache
-            .evict_unrequested(&mut self.taffy, &mut self.contexts);
+            .evict_unrequested(&mut self.taffy, &mut self.found, &mut self.contexts);
         self.absolute_layout_bounds.clear();
         self.absolute_outer_origins.clear();
         self.computed_layouts.clear();
@@ -312,6 +321,7 @@ impl TaffyLayoutEngine {
         // This is safe because LayoutId is repr(transparent) to taffy::tree::NodeId.
         let children = LayoutId::to_taffy_slice(children);
         let taffy = &mut self.taffy;
+        let calcs = &mut self.calcs;
         let cache = &mut self.cache;
 
         let frame = cache.frame;
@@ -327,7 +337,7 @@ impl TaffyLayoutEngine {
             if node.stretched || !node.style.matches(style, rem_size, scale_factor) {
                 node.style = LayoutStyle::new(style, rem_size, scale_factor);
                 node.stretched = false;
-                let taffy_style = node.style.to_taffy();
+                let taffy_style = node.style.to_taffy(calcs);
                 if taffy.style(id).expect(EXPECT_MESSAGE) != &taffy_style {
                     taffy.set_style(id, taffy_style).expect(EXPECT_MESSAGE);
                 }
@@ -338,7 +348,7 @@ impl TaffyLayoutEngine {
             id
         } else {
             let style = LayoutStyle::new(style, rem_size, scale_factor);
-            let taffy_style = style.to_taffy();
+            let taffy_style = style.to_taffy(calcs);
             let id = if let Some(id) = cache.free_nodes.pop() {
                 taffy.set_style(id, taffy_style).expect(EXPECT_MESSAGE);
                 let node = &mut cache.nodes[node_key(id)];
@@ -516,54 +526,74 @@ impl TaffyLayoutEngine {
         );
 
         let contexts = &mut self.contexts;
-        self.taffy
-            .compute_layout_with_measure(
-                id.into(),
-                available_space.into(),
-                |input, id, _, style| {
-                    let node_context = contexts.get_mut(node_key(id));
-                    taffy::compute_leaf_layout(
-                        input,
-                        style,
-                        |_, _| 0.0,
-                        |known_dimensions, available_space| {
-                            let Some(node_context) = node_context else {
-                                return taffy::geometry::Size::default();
-                            };
+        let calcs = &self.calcs;
+        let mut view = LayoutView {
+            taffy: &mut self.taffy,
+            found: &mut self.found,
+            calcs,
+            measure: |input: taffy::LayoutInput, id: NodeId, style: &taffy::Style| {
+                let node_context = contexts.get_mut(node_key(id));
+                let mut baseline = None;
+                let mut output = taffy::compute_leaf_layout(
+                    input,
+                    style,
+                    |handle, basis| calcs.resolve(handle, basis),
+                    |known_dimensions, available_space| {
+                        let Some(node_context) = node_context else {
+                            return taffy::geometry::Size::default();
+                        };
 
-                            let to_logical = |d| logical_measurement_limit(d, scale_factor);
-                            let known_dimensions = Size {
-                                width: known_dimensions.width.map(to_logical),
-                                height: known_dimensions.height.map(to_logical),
-                            };
+                        let to_logical = |d| logical_measurement_limit(d, scale_factor);
+                        let known_dimensions = Size {
+                            width: known_dimensions.width.map(to_logical),
+                            height: known_dimensions.height.map(to_logical),
+                        };
 
-                            let available_space: Size<AvailableSpace> = available_space.into();
-                            let untransform = |ev: AvailableSpace| match ev {
-                                AvailableSpace::Definite(pixels) => {
-                                    AvailableSpace::Definite(to_logical(pixels.0))
-                                }
-                                AvailableSpace::MinContent => AvailableSpace::MinContent,
-                                AvailableSpace::MaxContent => AvailableSpace::MaxContent,
-                            };
-                            let available_space = size(
-                                untransform(available_space.width),
-                                untransform(available_space.height),
-                            );
+                        let available_space: Size<AvailableSpace> = available_space.into();
+                        let untransform = |ev: AvailableSpace| match ev {
+                            AvailableSpace::Definite(pixels) => {
+                                AvailableSpace::Definite(to_logical(pixels.0))
+                            }
+                            AvailableSpace::MinContent => AvailableSpace::MinContent,
+                            AvailableSpace::MaxContent => AvailableSpace::MaxContent,
+                        };
+                        let available_space = size(
+                            untransform(available_space.width),
+                            untransform(available_space.height),
+                        );
 
-                            let final_layout = input.run_mode == taffy::RunMode::PerformLayout;
-                            let measured_size = node_context.measure(
-                                known_dimensions,
-                                available_space,
-                                final_layout,
-                                window,
-                                cx,
-                            );
-                            snap_measured_size_to_device_pixels(measured_size, scale_factor).into()
-                        },
-                    )
-                },
-            )
-            .expect(EXPECT_MESSAGE);
+                        let final_layout = input.run_mode == taffy::RunMode::PerformLayout;
+                        window.measured_baseline = None;
+                        let measured_size = node_context.measure(
+                            known_dimensions,
+                            available_space,
+                            final_layout,
+                            window,
+                            cx,
+                        );
+                        baseline = window.measured_baseline.take();
+                        snap_measured_size_to_device_pixels(measured_size, scale_factor).into()
+                    },
+                );
+                if let Some(baseline) = baseline {
+                    let above = taffy::ResolveOrZero::resolve_or_zero(
+                        style.padding.top,
+                        input.parent_size.width,
+                        |handle, basis| calcs.resolve(handle, basis),
+                    );
+                    let from_top = baseline.0 * scale_factor + above;
+                    output.baselines = taffy::Baselines::from_first(Some(from_top));
+                }
+                output
+            },
+        };
+        taffy::compute_root_layout(&mut view, id.into(), available_space.into());
+    }
+
+    /// How far beneath the top of what was laid out its first line of text stands.
+    pub fn baseline(&self, id: LayoutId, scale_factor: f32) -> Option<Pixels> {
+        let baseline = self.found.get(node_key(id.0))?.baseline?;
+        Some(Pixels(baseline / scale_factor))
     }
 
     // Pixel snapping
@@ -651,7 +681,8 @@ impl TaffyLayoutEngine {
             return layout;
         }
 
-        let layout = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE);
+        let found = self.found.get(node_key(id.0));
+        let layout = found.map_or_else(taffy::Layout::new, |found| found.layout);
         let (mut layout_location, mut layout_size) = (layout.location, layout.size);
         let parent = self.taffy.parent(id.0);
         if uses_browser_layout() {
@@ -706,10 +737,12 @@ impl LayoutCache {
     fn evict_unrequested(
         &mut self,
         taffy: &mut TaffyTree,
+        found: &mut SecondaryMap<DefaultKey, Found>,
         contexts: &mut SecondaryMap<DefaultKey, NodeContext>,
     ) {
         for id in self.free_nodes.drain(..) {
             self.nodes.remove(node_key(id));
+            found.remove(node_key(id));
             taffy.remove(id).expect(EXPECT_MESSAGE);
         }
 
@@ -868,6 +901,8 @@ layout_style! {
     align_self: Option<crate::AlignSelf>,
     align_content: Option<crate::AlignContent>,
     justify_content: Option<crate::JustifyContent>,
+    justify_items: Option<crate::JustifyItems>,
+    justify_self: Option<crate::JustifySelf>,
     gap: Size<DefiniteLength>,
     flex_direction: crate::FlexDirection,
     flex_wrap: crate::FlexWrap,
@@ -877,10 +912,62 @@ layout_style! {
     grid_rows: Option<GridTemplate>,
     grid_cols: Option<GridTemplate>,
     grid_location: Option<crate::GridLocation>,
+    grid_layout: Option<std::sync::Arc<GridLayout>>,
+    calcs: Option<std::sync::Arc<crate::CalcLengths>>,
 }
 
 impl LayoutStyle {
-    fn to_taffy(&self) -> taffy::style::Style {
+    fn to_taffy(&self, calcs: &mut Calcs) -> taffy::style::Style {
+        let mut style = self.plain_to_taffy();
+        if let Some(own) = &self.calcs {
+            let scale_factor = self.scale_factor;
+            let mut of =
+                |calc: Option<crate::Calc>| calc.map(|calc| calcs.handle(calc, scale_factor));
+            for (calc, to) in [
+                (own.size[0], &mut style.size.width),
+                (own.size[1], &mut style.size.height),
+                (own.flex_basis, &mut style.flex_basis),
+            ] {
+                if let Some(handle) = of(calc) {
+                    *to = taffy::style::Dimension::calc(handle);
+                }
+            }
+            for (calc, to) in [
+                (own.min_size[0], &mut style.min_size.width),
+                (own.min_size[1], &mut style.min_size.height),
+                (own.max_size[0], &mut style.max_size.width),
+                (own.max_size[1], &mut style.max_size.height),
+            ] {
+                if let Some(handle) = of(calc) {
+                    *to = taffy::style::LengthPercentageAuto::calc(handle);
+                }
+            }
+            let mut edges =
+                |from: [Option<crate::Calc>; 4],
+                 to: &mut TaffyRect<taffy::style::LengthPercentageAuto>| {
+                    let to = [&mut to.top, &mut to.right, &mut to.bottom, &mut to.left];
+                    for (calc, to) in from.into_iter().zip(to) {
+                        if let Some(calc) = calc {
+                            let handle = calcs.handle(calc, scale_factor);
+                            *to = taffy::style::LengthPercentageAuto::calc(handle);
+                        }
+                    }
+                };
+            edges(own.inset, &mut style.inset);
+            edges(own.margin, &mut style.margin);
+            let to = &mut style.padding;
+            let to = [&mut to.top, &mut to.right, &mut to.bottom, &mut to.left];
+            for (calc, to) in own.padding.into_iter().zip(to) {
+                if let Some(calc) = calc {
+                    let handle = calcs.handle(calc, scale_factor);
+                    *to = taffy::style::LengthPercentage::calc(handle);
+                }
+            }
+        }
+        style
+    }
+
+    fn plain_to_taffy(&self) -> taffy::style::Style {
         use taffy::style_helpers::{fr, length, minmax, repeat};
 
         let rem_size = self.rem_size;
@@ -943,14 +1030,34 @@ impl LayoutStyle {
             align_self: self.align_self.map(|x| x.into()),
             align_content: self.align_content.map(Into::into).unwrap_or_default(),
             justify_content: self.justify_content.map(Into::into).unwrap_or_default(),
+            justify_items: self.justify_items.map(Into::into).unwrap_or_default(),
+            justify_self: self.justify_self.map(|x| x.into()),
             gap: self.gap.to_taffy(rem_size, scale_factor),
             flex_direction: self.flex_direction.into(),
             flex_wrap: self.flex_wrap.into(),
             flex_basis: self.flex_basis.to_taffy(rem_size, scale_factor),
             flex_grow: self.flex_grow,
             flex_shrink: self.flex_shrink,
-            grid_template_rows: to_grid_repeat(&self.grid_rows),
-            grid_template_columns: to_grid_repeat(&self.grid_cols),
+            grid_template_rows: match &self.grid_layout {
+                Some(grid) => tracks_to_taffy(&grid.rows, rem_size, scale_factor),
+                None => to_grid_repeat(&self.grid_rows),
+            },
+            grid_template_columns: match &self.grid_layout {
+                Some(grid) => tracks_to_taffy(&grid.columns, rem_size, scale_factor),
+                None => to_grid_repeat(&self.grid_cols),
+            },
+            grid_auto_rows: match &self.grid_layout {
+                Some(grid) => auto_tracks_to_taffy(&grid.auto_rows, rem_size, scale_factor),
+                None => Default::default(),
+            },
+            grid_auto_columns: match &self.grid_layout {
+                Some(grid) => auto_tracks_to_taffy(&grid.auto_columns, rem_size, scale_factor),
+                None => Default::default(),
+            },
+            grid_auto_flow: match self.grid_layout.as_ref().map(|grid| grid.flow) {
+                Some(crate::GridFlow::Column) => taffy::style::GridAutoFlow::Column,
+                _ => taffy::style::GridAutoFlow::Row,
+            },
             grid_row: self
                 .grid_location
                 .as_ref()
@@ -964,6 +1071,70 @@ impl LayoutStyle {
             ..Default::default()
         }
     }
+}
+
+fn track_to_taffy(
+    track: &crate::Track,
+    rem_size: Pixels,
+    scale_factor: f32,
+) -> taffy::style::TrackSizingFunction {
+    use taffy::style::{MaxTrackSizingFunction as Max, MinTrackSizingFunction as Min};
+    let of = |length: &DefiniteLength| match length {
+        DefiniteLength::Absolute(length) => (length.to_taffy(rem_size, scale_factor), false),
+        DefiniteLength::Fraction(share) => (*share, true),
+    };
+    let min = match &track.min {
+        // A share is no least a track can have.
+        crate::TrackBound::Auto | crate::TrackBound::Fraction(_) => Min::auto(),
+        crate::TrackBound::MinContent => Min::min_content(),
+        crate::TrackBound::MaxContent => Min::max_content(),
+        crate::TrackBound::Length(length) => match of(length) {
+            (share, true) => Min::percent(share),
+            (length, false) => Min::length(length),
+        },
+    };
+    let max = match &track.max {
+        crate::TrackBound::Auto => Max::auto(),
+        crate::TrackBound::MinContent => Max::min_content(),
+        crate::TrackBound::MaxContent => Max::max_content(),
+        crate::TrackBound::Fraction(share) => Max::fr(*share),
+        crate::TrackBound::Length(length) => match of(length) {
+            (share, true) => Max::percent(share),
+            (length, false) => Max::length(length),
+        },
+    };
+    taffy::geometry::MinMax { min, max }
+}
+
+fn auto_tracks_to_taffy(
+    tracks: &[crate::Track],
+    rem_size: Pixels,
+    scale_factor: f32,
+) -> Vec<taffy::style::TrackSizingFunction> {
+    let tracks = tracks.iter();
+    tracks
+        .map(|track| track_to_taffy(track, rem_size, scale_factor))
+        .collect()
+}
+
+fn tracks_to_taffy<S: taffy::style::CheapCloneStr>(
+    tracks: &[crate::GridTracks],
+    rem_size: Pixels,
+    scale_factor: f32,
+) -> Vec<taffy::GridTemplateComponent<S>> {
+    let of = |track: &crate::Track| track_to_taffy(track, rem_size, scale_factor);
+    let part = |part: &crate::GridTracks| match part {
+        crate::GridTracks::One(track) => taffy::GridTemplateComponent::Single(of(track)),
+        crate::GridTracks::Repeat(times, tracks) => {
+            let count = match times {
+                crate::TrackRepeat::Times(times) => taffy::RepetitionCount::Count(*times),
+                crate::TrackRepeat::Fill => taffy::RepetitionCount::AutoFill,
+                crate::TrackRepeat::Fit => taffy::RepetitionCount::AutoFit,
+            };
+            taffy::style_helpers::repeat(count, tracks.iter().map(of).collect::<Vec<_>>())
+        }
+    };
+    tracks.iter().map(part).collect()
 }
 
 impl ToTaffy<f32> for AbsoluteLength {

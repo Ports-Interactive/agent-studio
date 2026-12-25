@@ -3,8 +3,8 @@
 use super::{Of, Pulls, changes, crew, pull, show_context, show_limits, show_time, time};
 use crate::{
     chat::open_chat,
-    format,
-    kit::{Child, El, el, ib_of, icon, time as took},
+    context, format,
+    kit::{Child, El, el, ib_of, icon, state_dot, time as took},
     look::{
         HasLook,
         arranged::{Tab, Tile},
@@ -47,11 +47,13 @@ fn tiles(of: &Of, cx: &mut App) -> Option<El> {
             Tile::Time => time::tile(of, cx),
             Tile::Changes => changes::tile(of, cx),
         };
+        let warns = context::warning(cx).filter(|_| *tile == Tile::Context);
         let (tile, id) = (*tile, of.id.clone());
         let button = el("button")
             .key(SharedString::from(format!("tile/{}", tile.word())))
             .title(tile_name(tile))
             .children(holds)
+            .children(warns.map(state_dot))
             .press(move |_, _, cx| match tile {
                 Tile::Context => show_context(&id, cx),
                 Tile::Limits => show_limits(&id, cx),
@@ -103,19 +105,12 @@ fn now_line(of: &Of, cx: &mut App) -> Option<El> {
     Some(line)
 }
 
-/// The steps of the plan of the last reply that has one: of the running one where that has.
-fn steps(of: &Of, cx: &App) -> Option<El> {
-    let messages = of.chat.read(cx).messages.iter().rev();
-    let replies: Vec<&Message> = messages
-        .filter(|message| message.is_reply())
-        .take(2)
-        .collect();
-    let planned = replies.iter().find_map(|reply| {
-        let steps = plan::steps(reply).filter(|steps| !steps.is_empty())?;
-        Some((*reply, steps))
-    });
-    // One of an earlier reply is told of until the next one makes its own.
-    let (reply, steps) = planned?;
+/// The plan of a reply: what its agent wrote of it, and its steps with how each came out.
+fn plan_of(reply: &Message) -> Option<Vec<Child>> {
+    let steps = plan::steps(reply).filter(|steps| !steps.is_empty())?;
+    let said = reply.plan.as_ref().filter(|_| reply.workflow.is_none());
+    let said = said.and_then(|plan| plan.explanation.clone());
+    let said = said.filter(|said| !said.trim().is_empty());
     let live = reply.status == Status::Running;
     let rows = steps.iter().map(|step| {
         let class = match step.status {
@@ -127,21 +122,41 @@ fn steps(of: &Of, cx: &App) -> Option<El> {
             .active
             .clone()
             .filter(|_| class == "now" && step.title.is_empty());
-        let row = el("li")
+        let came = match step.status {
+            StepStatus::Error => "Failed",
+            status => plan::step_label(status, reply.status),
+        };
+        // One that is done, or still to come, shows that by its mark.
+        let tells = step.status == StepStatus::Error || !live && class.is_empty();
+        el("li")
             .class_if(!class.is_empty(), class)
-            .says(format!(
-                "{}, {}",
-                step.title,
-                plan::step_label(step.status, reply.status)
-            ))
+            .role("listitem")
+            .says(format!("{}, {came}", step.title))
             .child(el("i"))
-            .child(name.unwrap_or(step.title.clone()));
-        match step.status {
-            StepStatus::Error => row.title("Failed"),
-            _ => row,
-        }
+            .child(name.unwrap_or(step.title.clone()))
+            .children(tells.then(|| el("small").child(came)))
     });
-    Some(el("ul.steps").children(rows.collect::<Vec<_>>()))
+    let rows = el("ul.steps").children(rows.collect::<Vec<_>>());
+    let said = said.map(|said| Child::from(el("p.said").child(said)));
+    Some(said.into_iter().chain([rows.into()]).collect())
+}
+
+/// The plan of the last reply that has one: of the running one where that has, and of the one before it
+/// until it makes its own.
+fn last_plan(of: &Of, cx: &App) -> Option<Vec<Child>> {
+    let messages = of.chat.read(cx).messages.iter().rev();
+    let mut replies = messages.filter(|message| message.is_reply()).take(2);
+    replies.find_map(plan_of)
+}
+
+/// The plan of the reply `id`, and what it is called.
+pub fn plan(of: &Of, id: &str, cx: &App) -> Option<(SharedString, Vec<Child>)> {
+    let messages = &of.chat.read(cx).messages;
+    let at = messages.iter().position(|message| message.id == id)?;
+    let name = plan::progress(&messages[at])?.title;
+    let asked = time::asked(messages, at).map(|asked| el("small").child(asked).into());
+    let plan = plan_of(&messages[at])?;
+    Some((name, asked.into_iter().chain(plan).collect()))
 }
 
 /// What runs in the background: commands and monitors its replies left running.
@@ -293,9 +308,9 @@ pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
         );
     }
     all.extend(now_line(of, cx).map(Child::from));
-    if let Some(steps) = steps(of, cx) {
+    if let Some(plan) = last_plan(of, cx) {
         all.push(el("h4").child("Plan").into());
-        all.push(steps.into());
+        all.extend(plan);
     }
     let started = crew::started(&of.id, Some(of.chat.read(cx)), cx);
     all.extend(crew::list(&of.side, &of.id, started, window, cx));

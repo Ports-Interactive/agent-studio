@@ -33,6 +33,7 @@ pub use field::{area, field, typed, typed_area};
 pub use grip::{grip, grip_held};
 pub use kept::{keeps, kept, slides, slides_but_for, sliding};
 pub use marks::{
+    Tab, state_dot, tabs_marked,
     Tone, css, danger, dot, error, figure, ib, ib_of, meter, nums, opt, soft, switch, tabs, tone,
 };
 pub use menu::{Item, MenuAt, close_menu, item, menu, menu_at, menu_here, open_menu};

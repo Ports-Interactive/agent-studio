@@ -5,12 +5,13 @@ use super::Of;
 use crate::{
     format::{self, Millis},
     frame,
-    kit::{self, Child, El, el, ib_of, icon, many, time},
+    kit::{self, Child, El, el, ib_of, icon, many, tabs, time},
     model::{ActivityStatus, HasModel, Message},
     usage::{
         self,
         time::{
             kinds::{Family, Kind},
+            reading::note_label,
             reads::Reads,
             report::{Call, Report},
             words,
@@ -460,35 +461,60 @@ fn more_line(of: &Of, name: &'static str, cx: &App) -> (bool, El) {
 }
 
 /// A list of `rows`, a few of them until all are asked for.
-fn listed(of: &Of, name: &'static str, title: &'static str, rows: Vec<El>, cx: &App) -> Vec<Child> {
+fn listed(
+    of: &Of,
+    name: &'static str,
+    title: impl Into<Child>,
+    rows: Vec<El>,
+    cx: &App,
+) -> Vec<Child> {
     if rows.is_empty() {
         return Vec::new();
     }
     let count = rows.len();
-    let whole = of.side.read(cx).time.open.contains(name);
-    let few = if whole { count } else { count.min(ROWS) };
+    let few = shown(of, name, count, cx);
     let list = el("dl").children(rows.into_iter().take(few));
-    let mut all: Vec<Child> = vec![el("h4").child(title).into(), list.into()];
-    if count > ROWS {
-        let side = of.side.clone();
-        let says = match whole {
-            true => "Show less".into(),
-            false => format!("Show {} more", count - ROWS),
-        };
-        let more = el("button.quiet.crew-more")
-            .key(SharedString::from(format!("time/all/{name}")))
-            .expanded(whole)
-            .child(says)
-            .press(move |_, _, cx| {
-                super::Side::change(&side, cx, |side| {
-                    if !side.time.open.remove(name) {
-                        side.time.open.insert(name);
-                    }
-                });
-            });
-        all.push(more.into());
+    let all: Vec<Child> = vec![el("h4").child(title).into(), list.into()];
+    all.into_iter()
+        .chain(rest_of(of, name, count, cx).map(Child::from))
+        .collect()
+}
+
+/// How many of the `count` in the list `name` show.
+fn shown(of: &Of, name: &'static str, count: usize, cx: &App) -> usize {
+    match of.side.read(cx).time.open.contains(name) {
+        true => count,
+        false => count.min(ROWS),
     }
-    all
+}
+
+/// What shows the rest of the list `name`, or a few of it again.
+fn rest_of(of: &Of, name: &'static str, count: usize, cx: &App) -> Option<El> {
+    let whole = of.side.read(cx).time.open.contains(name);
+    let says = match whole {
+        true => "Show less".into(),
+        false => format!("Show {} more", count.saturating_sub(ROWS)),
+    };
+    let more = el("button.quiet.crew-more")
+        .key(SharedString::from(format!("time/all/{name}")))
+        .expanded(whole)
+        .child(says)
+        .press(turns(of, name));
+    (count > ROWS).then_some(more)
+}
+
+/// Opens and closes what is called `name`.
+fn turn(side: &Entity<super::Side>, name: &'static str, cx: &mut App) {
+    super::Side::change(side, cx, |side| {
+        if !side.time.open.remove(name) {
+            side.time.open.insert(name);
+        }
+    });
+}
+
+fn turns(of: &Of, name: &'static str) -> impl Fn(&kit::Press, &mut Window, &mut App) + 'static {
+    let side = of.side.clone();
+    move |_, _, cx| turn(&side, name, cx)
 }
 
 fn call_row(call: &Call) -> El {
@@ -504,17 +530,19 @@ fn call_row(call: &Call) -> El {
 }
 
 /// The names of a report's lists, of the whole chat and of a reply.
-const OF_CHAT: [&str; 6] = [
+const OF_CHAT: [&str; 7] = [
     "c-kinds",
     "c-steps",
+    "c-notes",
     "c-agents",
     "c-commands",
     "c-ran",
     "c-written",
 ];
-const OF_REPLY: [&str; 6] = [
+const OF_REPLY: [&str; 7] = [
     "r-kinds",
     "r-steps",
+    "r-notes",
     "r-agents",
     "r-commands",
     "r-ran",
@@ -522,9 +550,9 @@ const OF_REPLY: [&str; 6] = [
 ];
 
 /// All a report tells beyond who spent the time.
-fn rest(of: &Of, report: &Report, names: [&'static str; 6], cx: &App) -> Vec<Child> {
+fn rest(of: &Of, report: &Report, names: [&'static str; 7], cx: &App) -> Vec<Child> {
     let secs = |ms: f64| time(ms / 1000.);
-    let [kinds, steps, agents, commands, ran, written] = names;
+    let [kinds, steps, by_notes, agents, commands, ran, written] = names;
     let mut all = Vec::new();
     let parts = report.parts.iter().map(|part| {
         let class = class(part.kind.family());
@@ -558,9 +586,27 @@ fn rest(of: &Of, report: &Report, names: [&'static str; 6], cx: &App) -> Vec<Chi
     };
     let mut notes: Vec<_> = report.notes.iter().collect();
     notes.sort_by(|one, other| other.ms.total_cmp(&one.ms));
-    let (title, own) = match report.steps.is_empty() {
-        true => ("Between its notes", notes.into_iter().map(step).collect()),
-        false => ("Steps", report.steps.iter().map(step).collect()),
+    let notes: Vec<El> = notes.into_iter().map(step).collect();
+    let planned: Vec<El> = report.steps.iter().map(step).collect();
+    let (title, own): (Child, _) = match (planned.is_empty(), notes.is_empty()) {
+        (true, _) => ("Between its notes".into(), notes),
+        (false, true) => ("Steps".into(), planned),
+        // By the plan, or by what it said on the way.
+        (false, false) => {
+            let now = of.side.read(cx).time.open.contains(by_notes);
+            let list = vec![(false, "Plan".into(), None), (true, "Notes".into(), None)];
+            let side = of.side.clone();
+            let choice = tabs("Steps by", &now, list, move |notes, _, cx| {
+                if side.read(cx).time.open.contains(by_notes) != notes {
+                    turn(&side, by_notes, cx);
+                }
+            });
+            let title = el("span.steps-by")
+                .key(SharedString::from(format!("time/{by_notes}")))
+                .child("Steps")
+                .child(choice.class("small"));
+            (title.into(), if now { notes } else { planned })
+        }
     };
     all.extend(listed(of, steps, title, own, cx));
     let own = report.agents.iter().map(|agent| {
@@ -617,8 +663,15 @@ fn reads(of: &Of, cx: &mut App) -> Entity<Reads> {
     own
 }
 
-/// The heading of a reply with the arrows to those beside it.
-fn heading(of: &Of, first: &SharedString, at: usize, all: &[SharedString]) -> El {
+/// The heading of a reply with the arrows to those beside it, which opens the list of them all.
+fn heading(
+    of: &Of,
+    first: &SharedString,
+    at: usize,
+    all: &[SharedString],
+    reads: &Entity<Reads>,
+    cx: &App,
+) -> El {
     let step = |name: &'static str, title: &'static str, to: Option<usize>| {
         let to = to.and_then(|to| all.get(to)).cloned();
         let (side, first) = (of.side.clone(), first.clone());
@@ -631,11 +684,90 @@ fn heading(of: &Of, first: &SharedString, at: usize, all: &[SharedString]) -> El
                 super::Side::change(&side, cx, |side| side.time.reply = to);
             })
     };
+    let open = of.side.read(cx).time.open.contains(REPLIES);
+    let name = format!("Reply {} of {}", at + 1, all.len());
+    let name = match all.len() {
+        1 => Child::from(name),
+        _ => el("button.quiet.turn-line")
+            .key("time/replies")
+            .expanded(open)
+            .child(
+                icon("chevron-right", 13.)
+                    .class("turn")
+                    .class_if(open, "down"),
+            )
+            .child(name)
+            .press(turns(of, REPLIES))
+            .into(),
+    };
+    let copies = {
+        let (chat, id) = (of.chat.clone(), all[at].clone());
+        let reads = reads.clone();
+        ib_of("copy", 14., "Copy")
+            .key("time/copy-reply")
+            .says("Copy the time of this reply")
+            .press(move |_, _, cx| {
+                let report = reads.read(cx).read_now(&id, cx);
+                let title = chat.read(cx).title.clone();
+                let text = words::markdown(&report, &title, "This reply", COPIED_ROWS);
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                kit::tell("Copied.", cx);
+            })
+    };
+    let ran = !of.chat.read(cx).message(&all[at]).is_some_and(Message::is_running);
     el("h4")
-        .child(format!("Reply {} of {}", at + 1, all.len()))
+        .child(name)
         .child(el("span.gap"))
+        .children(ran.then_some(copies))
         .child(step("chevron-left", "Before", at.checked_sub(1)))
         .child(step("chevron-right", "Next", Some(at + 1)))
+}
+
+/// What the replies of the chat are listed as.
+const REPLIES: &str = "replies";
+const ALL_REPLIES: &str = "all-replies";
+
+/// What was asked before the message at `at`, in its first words.
+pub fn asked(messages: &[Message], at: usize) -> Option<SharedString> {
+    let mut before = messages[..at].iter().rev();
+    let asked = before.find(|message| !message.is_reply())?;
+    let said = note_label(&asked.text());
+    (!said.is_empty()).then(|| said.into())
+}
+
+/// The replies of the chat to choose from, the newest first: what each was asked, how long it took and
+/// what that was made of.
+fn replies(of: &Of, first: &SharedString, chosen: &SharedString, now: Millis, cx: &App) -> Vec<El> {
+    let messages = &of.chat.read(cx).messages;
+    let own = messages.iter().enumerate();
+    let own = own.filter(|(_, message)| message.is_reply()).rev();
+    let count = own.clone().count();
+    let few = shown(of, ALL_REPLIES, count, cx);
+    let rows = own.take(few).enumerate().map(|(nth, (at, message))| {
+        let spent = Spent::of(std::slice::from_ref(message), now);
+        let took = time((spent.all() / 1000.).max(1.));
+        let asked = asked(messages, at).unwrap_or_else(|| format!("Reply {}", count - nth).into());
+        let (side, to) = (of.side.clone(), [first.clone(), message.id.clone()]);
+        el("button.line")
+            .key(SharedString::from(format!("time/reply/{}", message.id)))
+            .class_if(message.id == *chosen, "on")
+            .says(format!("{asked}, {took}"))
+            .child(
+                el("span.name")
+                    .child(el("span").child(asked))
+                    .child(split(&spent, false)),
+            )
+            .child(el("time").child(took))
+            .press(move |_, _, cx| {
+                let to = to.clone();
+                super::Side::change(&side, cx, |side| {
+                    side.time.reply = Some(to);
+                    side.time.open.remove(REPLIES);
+                });
+            })
+    });
+    let rows = el("div.replies").children(rows.collect::<Vec<_>>());
+    [rows].into_iter().chain(rest_of(of, ALL_REPLIES, count, cx)).collect()
 }
 
 /// Where the time of the chat went and what it cost, then that of the reply `first`, of its last one
@@ -699,7 +831,10 @@ pub fn draw(of: &Of, first: &SharedString, window: &mut Window, cx: &mut App) ->
     let at = ids.iter().position(|id| *id == chosen);
     let at = at.or(ids.len().checked_sub(1));
     if let Some(at) = at {
-        all.push(heading(of, first, at, &ids).into());
+        all.push(heading(of, first, at, &ids, &reads, cx).into());
+        if ids.len() > 1 && of.side.read(cx).time.open.contains(REPLIES) {
+            all.extend(replies(of, first, &ids[at], now, cx).into_iter().map(Child::from));
+        }
         all.extend(reply(of, &ids[at], &reads, now, window, cx));
     }
     let copies = {
@@ -844,6 +979,16 @@ fn reply(
         None => format!("{} in all", time(took / 1000.)),
     };
     all.push(el("small").child(says).into());
+    // What the chat took by then: of its first reply that is the reply's own time, and of its last one
+    // the whole of the chat's, which stands above.
+    let messages = &of.chat.read(cx).messages;
+    let at = messages.iter().position(|message| message.id == *id);
+    let (until, after) = messages.split_at(at.map_or(0, |at| at + 1));
+    let replies = |some: &[Message]| some.iter().filter(|message| message.is_reply()).count();
+    if replies(until) > 1 && replies(after) > 0 {
+        let so_far = time(Spent::of(until, now).all() / 1000.);
+        all.push(el("small").child(format!("The chat up to here: {so_far}")).into());
+    }
     let tokens = |name: &str, count: Option<f64>| {
         Some((name.to_owned(), format!("{} tokens", kit::tokens(count?))))
     };

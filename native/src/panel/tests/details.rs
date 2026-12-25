@@ -109,9 +109,36 @@ fn what_the_model_reads_opens_as_lists(cx: &mut TestAppContext) {
         desk.is_told(list);
         desk.click("panel/back");
     }
+    // What a skill is at can be copied.
+    desk.click("reads/Skills");
+    desk.click(&format!("skill/{FOLDER}\\deploy/more"));
+    desk.click("menu/Copy the path");
+    let copied = desk.cx.read_from_clipboard().and_then(|own| own.text());
+    assert_eq!(copied, Some(format!("{FOLDER}\\deploy")));
+    desk.click("panel/back");
+    // Which profile that was read of, and when.
+    let when = crate::format::time(NOW, crate::format::Look::Time);
+    desk.is_read(&format!("C:\\profile, read {when}"));
     // The question of today's names leads here too.
     desk.click("tab/Work");
     desk.cx.update(|_, cx| crate::context::open(cx));
     settle(desk.cx);
     assert_eq!(desk.at(), (Tab::Details, None));
+}
+
+/// Instruction files too large to be read whole are told of on the tab that lists them and on the
+/// instrument they fill, before anybody opens either.
+#[gpui_kit::test]
+fn a_cut_instruction_file_marks_the_tab(cx: &mut TestAppContext) {
+    let mut large = entry("instructions", "CLAUDE.md", "reported");
+    for (name, count) in [("bytes", 60_000), ("chars", 60_000), ("lines", 900)] {
+        large[name] = count.into();
+    }
+    let mut desk = with(vec![large], cx);
+    desk.click("tab/Work");
+    desk.is_read("Details, Large instruction files");
+    desk.is_told("a tab with a mark");
+    desk.click("tab/Details");
+    desk.click("reads/Instructions");
+    desk.is_seen("Large, about");
 }

@@ -13,14 +13,13 @@ use crate::{
     look::HasLook,
     model::{
         HasModel, Place, Provider, Start,
-        accounts::Accounts,
         fleet,
         settings::{Account, ComputerView},
     },
     ui::account_color,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, IntoElement, Render, SharedString, Task, Window,
+    App, Context, IntoElement, Render, SharedString, Task, Window,
 };
 use std::time::Duration;
 
@@ -51,9 +50,6 @@ struct Cell {
 impl Matrix {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let model = cx.model().clone();
-        for changed in [model.accounts.entity_id(), model.clis.entity_id()] {
-            let _ = changed;
-        }
         cx.observe(&model.accounts, |_, _, cx| cx.notify()).detach();
         cx.observe(&model.clis, |_, _, cx| cx.notify()).detach();
         cx.observe(&model.sign_ins, |_, _, cx| cx.notify()).detach();
@@ -465,7 +461,6 @@ fn first_large(text: &str) -> String {
 impl Render for Matrix {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::ui::draws("settings/accounts");
-        let _: &Accounts = cx.model().accounts.read(cx);
         let computers = Standing::of(cx).computers();
         let section = el("div.sections").key("accounts");
         if computers.is_empty() {

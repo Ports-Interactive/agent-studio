@@ -3,7 +3,7 @@
 use super::parts::section;
 use crate::{
     frame,
-    kit::{el, go, icon, soft},
+    kit::{el, icon, soft},
     look::{
         self, HasLook,
         arranged::{Arranged, Look},

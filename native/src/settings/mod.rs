@@ -188,7 +188,7 @@ impl Render for Settings {
         let name = SETTINGS.iter().find(|(id, ..)| *id == now).map_or("", |own| own.1);
         let parts: Vec<Child> = parts.into_iter().map(|part| Self::slides(part, wide, cx)).collect();
         let column = el("div.narrow")
-            .key(("setting", now))
+            .key(SharedString::from(format!("setting/{now}/page")))
             .child(el("h3").child(name))
             .child(el("div").put(measures))
             .children(parts);

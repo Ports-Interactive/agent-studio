@@ -61,7 +61,7 @@ fn steps(row: &Row) -> Option<El> {
     let segments = plan.steps.iter().map(|step| match step.status {
         StepStatus::Complete => el("i.done"),
         StepStatus::Running => el("i.now"),
-        StepStatus::Pending => el("i"),
+        _ => el("i"),
     });
     let id = row.id.clone();
     let segments = el("button.segs")

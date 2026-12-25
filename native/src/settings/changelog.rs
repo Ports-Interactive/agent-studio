@@ -71,20 +71,6 @@ fn parse(text: &str) -> Vec<Release> {
     releases
 }
 
-/// A change's words and its code, which stands between backticks (`codeSpans`).
-pub(super) fn code_spans(text: &str) -> Vec<(&str, bool)> {
-    let parts: Vec<&str> = text.split('`').collect();
-    // One left open stays a backtick.
-    if parts.len().is_multiple_of(2) {
-        return vec![(text, false)];
-    }
-    let spans = parts.into_iter().enumerate();
-    spans
-        .map(|(at, part)| (part, at % 2 == 1))
-        .filter(|(part, _)| !part.is_empty())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,15 +98,5 @@ mod tests {
             assert!(!release.groups.is_empty(), "{}", release.version);
             assert!(release.groups.iter().all(|group| !group.changes.is_empty()));
         }
-    }
-
-    #[test]
-    fn code_stands_between_backticks() {
-        assert_eq!(
-            code_spans("Run `npm test`, then"),
-            [("Run ", false), ("npm test", true), (", then", false)]
-        );
-        assert_eq!(code_spans("`a` b"), [("a", true), (" b", false)]);
-        assert_eq!(code_spans("a ` b"), [("a ` b", false)]);
     }
 }

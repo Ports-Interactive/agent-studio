@@ -145,7 +145,7 @@ impl Render for UsagePage {
         let choose = tabs("Usage", &now, list.into(), |page, _, cx| frame::go_usage(page, cx));
         let does = vec![choose.occlude().into(), el("span.gap").into()];
         let head = frame::page_head("Usage", Some("chart-column"), does, window, cx);
-        let page = el("div.page").key(("usage-page", now)).put(view);
+        let page = el("div.page").key(SharedString::from(format!("usage/{now}/page"))).put(view);
         let scrolls = SharedString::from(format!("usage/{now}/scroll"));
         el("div.view")
             .key("usage")

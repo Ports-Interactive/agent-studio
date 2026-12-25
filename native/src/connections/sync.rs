@@ -7,7 +7,7 @@ use crate::{
     model::{HasModel, Link, fleet},
 };
 use gpui_kit::{
-    App, AppContext as _, AsyncApp, Context, IntoElement, Render, SharedString, Window,
+    App, AsyncApp, Context, IntoElement, Render, SharedString, Window,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};

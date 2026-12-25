@@ -52,7 +52,7 @@ pub use notes::open_chat;
 pub use page::{Card, ChatPage};
 
 use crate::{
-    model::{Chat, HasModel, Message, Place},
+    model::{Chat, HasModel, Message},
     text::{Blocks, Passage, Said},
     ui::made_of,
 };

@@ -40,14 +40,6 @@ impl Says {
             Self::Normal => words::normal(value),
         }
     }
-
-    /// Where there is little room, as on an axis.
-    pub fn short(self, value: Option<f64>) -> String {
-        match self {
-            Self::Amount(measure) => words::mark(value, measure),
-            Self::Normal => words::normal_mark(value),
-        }
-    }
 }
 
 /// One series' part of what a tip tells of.
@@ -601,7 +593,7 @@ impl View {
             true => format!("{name} {}", rate_name(measure).to_lowercase()),
             false => name,
         };
-        let (unit, time) = making.time(&shown_name, room, costs.now);
+        let time = making.time(&shown_name, room, costs.now);
         let by_hour = choices.rate && measure == Measure::Cost;
         let model = choices.filter.model.iter().cloned().collect::<Vec<_>>();
         Self {
@@ -637,10 +629,6 @@ impl View {
 
     pub fn rate_name(&self) -> &'static str {
         rate_name(self.measure)
-    }
-
-    pub fn measure_name(&self) -> String {
-        measure_name(self.facts(), self.measure)
     }
 
     /// Beside a list's amounts, each one's share of them all; beside a rate, what it was read from.

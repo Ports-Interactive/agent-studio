@@ -20,7 +20,8 @@ use crate::{
         controls::{self, Whose},
         credits,
         limits::{account_limits, percentage, reset_time},
-        pace::{self, Guide, Pace, State},
+        pace::{self, Pace, State},
+        pool,
         readings::{self, Stands},
         shown::Limit,
         state,
@@ -30,7 +31,10 @@ use crate::{
 use gpui_kit::{
     App, Context, IntoElement, Render, SharedString, Task, Window,
 };
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 /// How often the accounts are read while they show.
 const AGAIN: Duration = Duration::from_secs(60);
@@ -283,6 +287,8 @@ pub struct LimitsView {
     least_first: bool,
     /// The accounts that tell more.
     open: HashSet<SharedString>,
+    /// What each agent's accounts used together, by the agent.
+    held: HashMap<&'static str, pool::Held>,
     /// Which accounts could be asked as they were read last.
     ready: usize,
     _rounds: Task<()>,
@@ -300,6 +306,7 @@ impl LimitsView {
             on: EVERYWHERE.into(),
             least_first: false,
             open: HashSet::new(),
+            held: HashMap::new(),
             ready: 0,
             _rounds: rounds,
         };
@@ -513,45 +520,47 @@ impl LimitsView {
     }
 
     /// What the accounts of an agent used together: those new chats may take, each the same.
-    fn overall(rows: &[Row], columns: &[Option<Kind>], cx: &App) -> Option<El> {
+    /// What the accounts new chats may take used together, once there are several of them.
+    fn overall(
+        &mut self,
+        agent: Provider,
+        rows: &[Row],
+        columns: &[Option<Kind>],
+        cx: &App,
+    ) -> Option<El> {
         let taking = rows.iter().filter(|row| settings::takes_new_chats(&row.connections, cx));
         let taking: Vec<&Row> = taking.collect();
-        if rows.len() < 2 || taking.len() < 2 {
+        if taking.len() < 2 {
             return None;
         }
-        let cells = columns.iter().map(|kind| {
-            let empty = || el("span");
-            let Some(kind) = kind else { return empty() };
-            let own = taking.iter().filter_map(|row| {
-                let limit = row.limit(*kind)?;
-                Some((limit.used()?, limit.pace.guide?))
-            });
-            let own: Vec<(f64, Guide)> = own.collect();
-            if own.is_empty() {
-                return empty();
-            }
-            let count = own.len() as f64;
-            let mean = |of: fn(&(f64, Guide)) -> f64| own.iter().map(of).sum::<f64>() / count;
-            let used = mean(|own| own.0);
-            let guide = Guide {
-                daily: own[0].1.daily,
-                from: mean(|own| own.1.from),
-                to: mean(|own| own.1.to),
-                until: None,
-            };
-            let shown = tone(&pace::against(used, guide));
-            let of = kit::many(own.len(), "account", "accounts");
-            el("span.lt-v")
-                .attr("data-tone", shown.word())
-                .title(format!(
-                    "Average of {of}: {} used, {} would be even",
-                    percentage(used),
-                    percentage(guide.to)
-                ))
-                .child(meter(used, None, shown))
-                .child(el("b").child(format!("{}%", used.round())))
+        let used = |kind: Kind| {
+            let limits = taking.iter().filter_map(move |row| row.limit(kind));
+            pool::together(limits.filter_map(|limit| limit.used().zip(limit.pace.guide)))
+        };
+        let accounts = taking.iter().map(|row| row.account.clone()).collect();
+        let due = taking.iter().any(|row| row.stands.reading.pending);
+        let held = self.held.entry(agent.id()).or_default();
+        let limits = held.show(accounts, due, || {
+            let limits = columns.iter().map(|kind| kind.and_then(used));
+            limits.collect()
         });
-        let cells: Vec<El> = cells.collect();
+        let cells: Vec<El> = limits
+            .iter()
+            .map(|limit| {
+                let Some(limit) = limit else { return el("span") };
+                let shown = tone(&limit.pace);
+                let of = kit::many(limit.counted, "account", "accounts");
+                let even = limit.pace.recommended().map(percentage).unwrap_or_default();
+                el("span.lt-v")
+                    .attr("data-tone", shown.word())
+                    .title(format!(
+                        "Average of {of}: {} used, {even} would be even",
+                        percentage(limit.used),
+                    ))
+                    .child(meter(limit.used, None, shown))
+                    .child(el("b").child(format!("{}%", limit.used.round())))
+            })
+            .collect();
         Some(
             el("div.lt-row.lt-all")
                 .role("row")
@@ -563,7 +572,7 @@ impl LimitsView {
     }
 
     /// The accounts of `agent`, in a table of their own.
-    fn agent(&self, agent: Provider, window: &mut Window, cx: &mut Context<Self>) -> El {
+    fn agent(&mut self, agent: Provider, window: &mut Window, cx: &mut Context<Self>) -> El {
         let now = state::now(cx);
         let mut rows = self.rows(cx);
         rows.retain(|row| row.provider == agent);
@@ -602,7 +611,7 @@ impl LimitsView {
             .own("--n", columns.len())
             .child(head)
             .children(drawn)
-            .children(Self::overall(&rows, &columns, cx))
+            .children(self.overall(agent, &rows, &columns, cx))
     }
 
     fn rows(&self, cx: &mut App) -> Vec<Row> {

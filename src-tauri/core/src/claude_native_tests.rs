@@ -2230,6 +2230,21 @@ async fn installed_claude_compares_two_files_side_by_side() {
         .expect("Claude compared no files");
     assert_eq!(shown.id, "pair");
     assert!(shown.compare);
+    // They name the call as its record does, by which a window finds where in the work they were sent.
+    let call = events
+        .iter()
+        .find_map(|event| match event {
+            RunEvent::Tool { tool } if tool.name.ends_with("compare_files") => {
+                Some(tool.id.clone())
+            }
+            _ => None,
+        })
+        .expect("The call was not recorded");
+    assert_eq!(
+        call.rsplit(':').next(),
+        Some(shown.tool_id.as_str()),
+        "{call}"
+    );
     let files: Vec<_> = shown
         .files
         .iter()

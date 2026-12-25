@@ -14,6 +14,7 @@ use crate::{
     shell_tests::workspace,
     testing::drawn,
 };
+use std::time::Duration;
 
 /// Where what a choice is about shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,13 +68,33 @@ impl World<'_> {
         settle(self.cx);
     }
 
+    /// Goes to another chat, so that the one it was in is made anew.
+    fn another(&mut self) {
+        let world = workspace("world");
+        let other = world["names"]["map"].as_str().unwrap().to_owned();
+        self.cx.update(|_, cx| {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.go(Place::Chat(other.into()), cx));
+        });
+        settle(self.cx);
+    }
+
+    /// What a reply does now stands at the end of its chat, where the view glides.
+    fn see_end(&mut self) {
+        self.cx.update(|_, cx| crate::chat::show_end(&tide(), cx));
+        for _ in 0..8 {
+            self.cx.executor().advance_clock(Duration::from_millis(50));
+            drawn(self.cx);
+        }
+    }
+
     fn arrange(&mut self, own: &Arranged) -> Vec<String> {
         let own = own.clone();
         self.cx.update(|window, cx| {
             look::change(cx, |now| *now = own);
             window.refresh();
         });
-        drawn(self.cx)
+        drawn(self.cx).into_iter().map(untiled).collect()
     }
 }
 
@@ -91,6 +112,46 @@ fn list(own: &Arranged, path: &str) -> Vec<String> {
     list.iter()
         .map(|one| one.as_str().unwrap().to_owned())
         .collect()
+}
+
+/// A line of a drawing without the number of the tile its picture lies in: the prints of the models are made
+/// anew with every change of the look, whatever that is.
+fn untiled(line: String) -> String {
+    let tile = line
+        .find("tile: AtlasTile {")
+        .filter(|_| line.contains("Polychrome"));
+    let Some((from, to)) = tile.and_then(|from| Some((from, line.find("padding: 0, bounds")?)))
+    else {
+        return line;
+    };
+    format!("{}{}", &line[..from], &line[to..])
+}
+
+/// The texts of the chat in a drawing from the last to the first, each with how far to the right it stands
+/// and its size.
+fn texts(drawn: &[String]) -> Vec<String> {
+    let mut texts: Vec<(f64, String)> = Vec::new();
+    for line in drawn.iter().filter(|line| line.starts_with('"')) {
+        let Some((from, rest)) = line.split_once("y: ") else {
+            continue;
+        };
+        let before = |text: &str| text.split_once("px").unwrap().0.parse::<f64>().unwrap();
+        // Between the sidebar and the side panel.
+        if (340. ..1310.).contains(&before(from.rsplit_once("x: ").unwrap().1)) {
+            let (_, size) = rest.split_once("px").unwrap();
+            texts.push((before(rest), format!("{from}{size}")));
+        }
+    }
+    texts.sort_by(|(one, a), (other, b)| other.total_cmp(one).then_with(|| a.cmp(b)));
+    texts.into_iter().map(|(_, text)| text).collect()
+}
+
+/// What one of two drawings has and the other lacks.
+fn differs(is: &[String], other: &[String]) -> Vec<String> {
+    let less = is.iter().filter(|line| !other.contains(line));
+    let less = less.map(|line| format!("- {line}"));
+    let more = other.iter().filter(|line| !is.contains(line));
+    less.chain(more.map(|line| format!("+ {line}"))).collect()
 }
 
 /// Every value `choice` can be given but the one it has, by what it is called.
@@ -152,7 +213,13 @@ fn every_choice_changes_what_the_window_draws(cx: &mut TestAppContext) {
     world.go(Where::Running);
     world.arrange(&first);
     let is = world.arrange(&first);
-    assert_eq!(world.arrange(&first.with("do.ask", json!(false))), is);
+    let asks = first.with("do.ask", json!(false));
+    assert_eq!(
+        asks.with("do.ask", json!(true)),
+        first,
+        "one choice changes no other"
+    );
+    assert_eq!(differs(&is, &world.arrange(&asks)), Vec::<String>::new());
     let mut nothing: Vec<String> = Vec::new();
     let parts = PARTS
         .iter()
@@ -178,6 +245,9 @@ fn every_choice_changes_what_the_window_draws(cx: &mut TestAppContext) {
         let (_, own, is) = known.unwrap_or_else(|| {
             world.go(at);
             world.arrange(&own);
+            if at == Where::Running {
+                world.see_end();
+            }
             let is = world.arrange(&own);
             assert_eq!(world.arrange(&own), is, "{at:?} is drawn alike twice");
             (at, own, is)
@@ -201,4 +271,43 @@ fn every_choice_changes_what_the_window_draws(cx: &mut TestAppContext) {
         "these change nothing:\n{}",
         nothing.join("\n")
     );
+}
+
+/// What is chosen of the messages while a chat is open is what they are as the chat is opened with it.
+#[gpui_kit::test]
+fn a_chat_that_shows_takes_what_is_chosen_at_once(cx: &mut TestAppContext) {
+    let (_, cx) = open(workspace("world"), Place::Chat(tide()), cx);
+    cx.simulate_resize(size(px(1700.), px(1100.)));
+    settle(cx);
+    let mut world = World { cx };
+    let messages = PARTS.iter().find(|part| part.id == "messages").unwrap();
+    let mut late: Vec<String> = Vec::new();
+    for work in ["read", "steps"] {
+        let still = Arranged::default().with("motion", json!("off"));
+        let first = still.with("chat.work", json!(work));
+        let choices = messages.options.iter();
+        for choice in choices.filter(|choice| choice.path.starts_with("chat.")) {
+            for (name, to) in values(choice, &first) {
+                world.arrange(&first);
+                world.arrange(&to);
+                world.see_end();
+                let now = world.arrange(&to);
+                world.go(Where::Now);
+                world.another();
+                world.go(Where::Running);
+                world.see_end();
+                let (now, anew) = (texts(&now), texts(&world.arrange(&to)));
+                assert!(now.len() > 12, "{now:#?}");
+                // One of them may show a line more at the top.
+                let count = now.len().min(anew.len()) - 4;
+                let other = (0..count).find(|at| now[*at] != anew[*at]);
+                if let Some(at) = other {
+                    let (now, anew) = (&now[at..at + 3], &anew[at..at + 3]);
+                    let of = format!("{} ({}): {name}, over {work}", choice.name, choice.path);
+                    late.push(format!("{of}: {now:#?} for {anew:#?}"));
+                }
+            }
+        }
+    }
+    assert!(late.is_empty(), "these come late:\n{}", late.join("\n"));
 }

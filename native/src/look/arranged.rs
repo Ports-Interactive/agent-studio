@@ -126,7 +126,7 @@ pub struct Top {
     pub tabs: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Hash, PartialEq, Serialize)]
 pub struct Chat {
     pub width: Width,
     pub mine: Mine,

@@ -7,6 +7,7 @@ mod pointer;
 
 use super::{
     card::{own_keys, ring_within},
+    room::shaped,
     table::Table,
 };
 use crate::{
@@ -185,13 +186,13 @@ impl RenderOnce for Grid {
         let area = match preview {
             // The chat scrolls on over it, and its table opens with a click.
             true => {
-                let bar = if layout.wide() > length(scrolled.viewport_bounds().size.width) + 0.5 {
-                    10.
-                } else {
-                    0.
+                let (wide, high) = (layout.wide(), layout.high() as f32);
+                // With the room of its scrollbar where it needs one.
+                let high = move |width| match wide > length(width) + 0.5 {
+                    true => px(high + 10.),
+                    false => px(high),
                 };
-                let area = area.sideways().w_full();
-                area.h(px(layout.high() as f32 + bar)).into_any_element()
+                shaped(high, area.sideways().size_full()).into_any_element()
             }
             false => {
                 let area = area.keys_from(&focus).size_full();

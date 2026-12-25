@@ -21,20 +21,10 @@ use std::{collections::HashMap, rc::Rc};
 pub struct Shows {
     /// All of the chat's rather than those of one reply.
     whole: bool,
-    /// That reply, the last one that changed something where none is chosen.
-    reply: Option<SharedString>,
     /// As a map of the project.
     map: bool,
     /// The files that were opened to their lines, or folded, by their paths.
     open: HashMap<SharedString, bool>,
-}
-
-impl Shows {
-    pub fn show_reply(&mut self, reply: Option<SharedString>) {
-        self.whole = false;
-        self.map = false;
-        self.reply = reply;
-    }
 }
 
 /// The last reply of the chat that changed something.
@@ -239,9 +229,11 @@ fn listed(
     all
 }
 
-pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
+/// What the chat changed: all of it, or what one reply did, the last one that changed something where
+/// `at` names none, with its memories first where they were asked for.
+pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let has_folder = folder(of, cx).is_some();
-    if of.side.read(cx).changes.map && has_folder {
+    if at.is_none() && of.side.read(cx).changes.map && has_folder {
         let side = of.side.clone();
         let list = vec![(false, "List".into(), None), (true, "Map".into(), None)];
         let own = tabs("Changes as", &true, list, move |map, _, cx| {
@@ -251,10 +243,11 @@ pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
         all.extend(map::draw(of, window, cx));
         return all;
     }
-    let chosen = of.side.read(cx).changes.reply.clone();
+    let remembers = at.is_some_and(|at| at.kind == "memories");
+    let chosen = at.map(|at| at.id.clone());
     let chosen = chosen.filter(|id| of.chat.read(cx).message(id).is_some());
     let reply = chosen.or_else(|| last(of, cx));
-    let whole = of.side.read(cx).changes.whole;
+    let whole = at.is_none() && of.side.read(cx).changes.whole;
     let undone = {
         let message = reply.as_ref().and_then(|id| of.chat.read(cx).message(id));
         !whole && message.is_some_and(|message| message.files_undone)
@@ -268,19 +261,18 @@ pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let (files, memories) = (&parted.files, &parted.memories);
     let [added, removed] = if undone { [0, 0] } else { sums(&files.files) };
     let scopes = {
-        let side = of.side.clone();
+        let (side, id) = (of.side.clone(), of.id.clone());
         let list = vec![(false, "This reply".into(), None), (true, "Whole chat".into(), None)];
         tabs("Which changes", &whole, list, move |whole, _, cx| {
-            Side::change(&side, cx, |side| {
-                side.changes.whole = whole;
-                side.changes.reply = None;
-            });
+            Side::change(&side, cx, |side| side.changes.whole = whole);
+            panels::show(&id, Tab::Changes, None, cx);
         })
     };
-    let side = of.side.clone();
+    let (side, id) = (of.side.clone(), of.id.clone());
     let as_map = has_folder.then(|| {
         ib("map", "As a map").key("changes/map").press(move |_, _, cx| {
             Side::change(&side, cx, |side| side.changes.map = true);
+            panels::show(&id, Tab::Changes, None, cx);
         })
     });
     let top = el("div.between")
@@ -289,7 +281,21 @@ pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
         .child(nums(added, removed))
         .children(as_map);
     let mut all: Vec<Child> = vec![top.into()];
-    all.extend(listed(of, &files.files, &parted, [true, undone], window, cx));
+    let remembered = {
+        let mut own: Vec<Child> = Vec::new();
+        if !memories.files.is_empty() {
+            let count = el("small").child(memories.files.len().to_string());
+            own.push(el("h4").child("Memories").child(count).into());
+            own.extend(listed(of, &memories.files, &parted, [remembers, undone], window, cx));
+        }
+        own
+    };
+    let edited = listed(of, &files.files, &parted, [!remembers, undone], window, cx);
+    let (first, then) = match remembers {
+        true => (remembered, edited),
+        false => (edited, remembered),
+    };
+    all.extend(first);
     if files.files.is_empty() && memories.files.is_empty() {
         let says = match files.recorded || reply.is_none() {
             true => "No file has changed.",
@@ -297,11 +303,7 @@ pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
         };
         all.push(el("p.none").child(says).into());
     }
-    if !memories.files.is_empty() {
-        let count = el("small").child(memories.files.len().to_string());
-        all.push(el("h4").child("Memories").child(count).into());
-        all.extend(listed(of, &memories.files, &parted, [false, undone], window, cx));
-    }
+    all.extend(then);
     if files.limited {
         all.push(el("p.none").child("Some changes were not recorded.").into());
     }

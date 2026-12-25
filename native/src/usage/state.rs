@@ -24,7 +24,7 @@ use crate::{
     },
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Global, KeystrokeEvent, SharedString, Subscription, Task,
+    App, AppContext as _, Context, Entity, Global, SharedString, Task,
 };
 use std::{
     cell::RefCell,
@@ -155,10 +155,6 @@ pub struct Usage {
     keeping: Option<Task<()>>,
     /// Chats whose title is being made.
     untitled: HashSet<SharedString>,
-    /// The details of the panel under the composer show, whatever chat does.
-    pub open: bool,
-    /// Closes them with Escape while they show.
-    escape: Option<Subscription>,
 }
 
 /// What usage holds, and beside it what more shows of than its estimates, which change all the time: a
@@ -270,8 +266,6 @@ impl Usage {
                 shown: Rc::default(),
                 keeping: None,
                 untitled: HashSet::new(),
-                open: false,
-                escape: None,
                 model,
             };
             if usage.model.workspace.read(cx).is_ready() {

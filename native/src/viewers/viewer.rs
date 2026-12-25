@@ -28,11 +28,11 @@ use crate::{
     web,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, ElementId, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Render,
-    SharedString, Size, Styled, Subscription, Window, canvas, div, px, size,
+    App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render,
+    SharedString, Size, Styled, Subscription, Window, div, px, size,
 };
-use std::{cell::Cell, rc::Rc};
+use std::rc::Rc;
 
 /// What the window's own list of what lies over it calls the viewer.
 const NAME: &str = "file-viewer";

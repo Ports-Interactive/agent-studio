@@ -1,10 +1,10 @@
 //! The Native prompt tab (NativeInstructions.svelte): the instructions the chat's own session recorded, as
 //! its computer reads them from there. Their text is held only while the tab shows, and goes with a
 //! failed reading, another account or another model: it never enters what is kept or saved.
-use super::parts::{named, quiet, trouble};
+use super::parts::{Pressed as _, named, quiet, trouble};
 use crate::{
     format::{self, Look, Millis},
-    kit::{self, Child, Press, cancel, dialog, el, go, ib, icon, shut_dialog},
+    kit::{self, Child, cancel, dialog, el, go, ib, icon, shut_dialog},
     model::{HasModel, sources::Selection},
     ui::{Rows, rows, selectable},
 };
@@ -202,7 +202,7 @@ impl Prompt {
             let again = ib("refresh-cw", "Read again")
                 .key("prompt/again")
                 .disabled(self.loading)
-                .press(cx.listener(|prompt: &mut Self, _: &Press, _, cx| prompt.read(cx)));
+                .press(cx.pressed(|prompt: &mut Self, cx| prompt.read(cx)));
             all.push(el("div.acts").child(el("small").child(says)).child(again).into());
         }
         all

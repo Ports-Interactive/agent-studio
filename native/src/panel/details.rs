@@ -95,8 +95,8 @@ fn written<'a>(of: &Of, window: &mut Window, cx: &'a mut App) -> &'a Written {
                 let text = budget.read(cx).value().trim().to_owned();
                 match (text.is_empty(), whole(&text)) {
                     (true, _) => side.details.writes(cx, |own| own.max_thinking_tokens = None),
-                    (false, Some(own)) => {
-                        side.details.writes(cx, |settings| settings.max_thinking_tokens = Some(own));
+                    (false, Some(count)) => {
+                        side.details.writes(cx, move |own| own.max_thinking_tokens = Some(count));
                     }
                     _ => {}
                 }

@@ -5,6 +5,7 @@ use crate::{
     chat::open_chat,
     format::{self, Millis},
     kit::{Child, El, el, field, icon, print, tabs, time},
+    look::HasLook,
     model::{
         Agent, Chat, HasModel, Message, Provider, Row,
         started::{Standing, standing},

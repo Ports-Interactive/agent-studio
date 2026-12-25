@@ -4,7 +4,7 @@
 use super::{Answer, OWN, Servers};
 use crate::{
     context::{
-        parts::{labelled, named, open_link, quiet, trouble},
+        parts::{Pressed as _, labelled, named, open_link, quiet, trouble},
         reads::checked,
     },
     kit::{
@@ -12,7 +12,7 @@ use crate::{
         shut_dialog, sure, tabs,
     },
     model::{
-        HasModel, Provider,
+        Provider,
         sources::{Kind, Source, Standing},
     },
 };
@@ -44,8 +44,8 @@ impl Servers {
         if let Some(url) = answer.authorization_url.clone() {
             let copied = url.clone();
             acts = acts
-                .child(go("Open the page").key("servers/open").press(cx.listener(
-                    move |servers: &mut Self, _: &Press, _, cx| {
+                .child(go("Open the page").key("servers/open").press(cx.pressed(
+                    move |servers: &mut Self, cx| {
                         if !open_link(&url, cx) {
                             servers.error = Some("Could not open sign-in. Try again.".into());
                             cx.notify();
@@ -63,7 +63,7 @@ impl Servers {
                 .key("servers/cancel")
                 .disabled(self.busy)
                 .child("Cancel")
-                .press(cx.listener(move |servers: &mut Self, _: &Press, _, cx| {
+                .press(cx.pressed(move |servers: &mut Self, cx| {
                     servers.ask(json!({ "kind": "cancel", "operationId": waits.clone() }), cx);
                 })),
         );
@@ -82,7 +82,7 @@ impl Servers {
             .expanded(open)
             .child(icon("chevron-right", 13.).class("turn").class_if(open, "down"))
             .child("The page did not come back")
-            .press(cx.listener(|servers: &mut Self, _: &Press, _, cx| {
+            .press(cx.pressed(|servers: &mut Self, cx| {
                 servers.callback_open = !servers.callback_open;
                 cx.notify();
             }));
@@ -99,7 +99,7 @@ impl Servers {
                     .key("servers/finish")
                     .disabled(self.busy || !given)
                     .child("Finish")
-                    .press(cx.listener(|servers: &mut Self, _: &Press, _, cx| servers.finish(cx))),
+                    .press(cx.pressed(|servers: &mut Self, cx| servers.finish(cx))),
             ),
         )
     }
@@ -189,9 +189,9 @@ impl Servers {
                     .says(format!("Sign in to {name}"))
                     .disabled(held)
                     .child("Sign in")
-                    .press(cx.listener({
+                    .press(cx.pressed({
                         let name = name.clone();
-                        move |servers: &mut Self, _: &Press, _, cx| {
+                        move |servers: &mut Self, cx| {
                             servers.ask(json!({ "kind": "authenticate", "name": name }), cx);
                         }
                     })),
@@ -200,8 +200,8 @@ impl Servers {
             false if self.selection.provider == Provider::Claude => {
                 let name = name.clone();
                 let held = held || self.selection.chat.is_none();
-                row.child(checked(&entry.name, !off, held).press(cx.listener(
-                    move |servers: &mut Self, _: &Press, _, cx| {
+                row.child(checked(&entry.name, !off, held).press(cx.pressed(
+                    move |servers: &mut Self, cx| {
                         let toggle = json!({ "kind": "toggle", "name": name, "enabled": off });
                         servers.ask(toggle, cx);
                     },

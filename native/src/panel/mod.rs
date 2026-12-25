@@ -14,7 +14,7 @@ mod file;
 mod map;
 mod page;
 mod pull;
-mod pulls;
+pub mod pulls;
 mod results;
 #[cfg(test)]
 mod tests;
@@ -193,21 +193,6 @@ pub fn pull_of(chat: &str, cx: &App) -> Option<Rc<Pull>> {
     Pulls::get(cx)?.read(cx).of_chat(chat).first().cloned()
 }
 
-/// Its chip, which opens it in the side panel.
-pub fn pull_chip(chat: &SharedString, cx: &App) -> Option<El> {
-    let pull = pull_of(chat, cx)?;
-    let (chat, url) = (chat.clone(), pull.url.clone());
-    let chip = el("button.pr-chip")
-        .key("head/pr")
-        .title(pull.title.clone())
-        .says(format!("Pull request #{}, {}", pull.number, pull.title))
-        .child(pull_mark(&pull, 15.))
-        .child(format!("#{}", pull.number))
-        .children(pull_checks(&pull))
-        .press(move |_, _, cx| open_pull(&chat, &url, cx));
-    Some(chip)
-}
-
 /// Opens a pull request of the chat in its side panel.
 pub fn open_pull(chat: &SharedString, url: &SharedString, cx: &mut App) {
     panels::show(chat, Tab::Results, Some(At::of("pr", url.clone())), cx);
@@ -216,17 +201,14 @@ pub fn open_pull(chat: &SharedString, url: &SharedString, cx: &mut App) {
 
 /// Shows what a reply of the chat changed, its last one that changed something where none is named.
 pub fn show_changes(chat: &SharedString, reply: Option<&SharedString>, cx: &mut App) {
-    let side = Side::of(cx);
-    Side::change(&side, cx, |side| side.changes.show_reply(reply.cloned()));
-    panels::show(chat, Tab::Changes, None, cx);
+    let at = reply.map(|reply| At::of("reply", reply.clone()));
+    panels::show(chat, Tab::Changes, at, cx);
 }
 
 /// Shows where the time of the chat went and what it cost, with that of the reply, or of its last one.
 pub fn show_time(chat: &SharedString, reply: Option<&SharedString>, cx: &mut App) {
-    let side = Side::of(cx);
-    let own = reply.cloned();
-    Side::change(&side, cx, |side| side.time.show(own));
-    panels::show(chat, Tab::Work, Some(At::new("time")), cx);
+    let at = At::of("time", reply.cloned().unwrap_or_default());
+    panels::show(chat, Tab::Work, Some(at), cx);
 }
 
 /// Shows how full the chat's context is.
@@ -386,7 +368,7 @@ impl Side {
             children,
         };
         Some(match at.kind {
-            "time" => inside("Time and cost", time::draw(of, window, cx)),
+            "time" => inside("Time and cost", time::draw(of, &at.id, window, cx)),
             "context" => {
                 let shown = Shown::now(cx)?;
                 let mut all = usage_context(&shown, window, cx);
@@ -413,10 +395,17 @@ impl Side {
         })
     }
 
-    fn tab(of: &Of, tab: Tab, window: &mut Window, cx: &mut App) -> Vec<Child> {
+    /// One of its tabs, or what `at` names of it.
+    fn tab(
+        of: &Of,
+        tab: Tab,
+        at: Option<&At>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<Child> {
         match tab {
             Tab::Work => work::draw(of, window, cx),
-            Tab::Changes => changes::draw(of, window, cx),
+            Tab::Changes => changes::draw(of, at, window, cx),
             Tab::Results => results::draw(of, window, cx),
             Tab::Details => details::draw(of, window, cx),
         }
@@ -432,7 +421,8 @@ impl Side {
             let own = counts.iter().find(|(own, _)| *own == tab)?;
             Some(own.1).filter(|count| *count > 0)
         };
-        let list = cx.own().tabs.iter().map(|tab| {
+        let own = cx.own();
+        let list = own.tabs.iter().map(|tab| {
             let count = count(*tab).map(|count| count.to_string().into());
             (*tab, name(*tab).into(), count)
         });
@@ -512,7 +502,7 @@ impl Render for View {
                     Some((inside, _)) => inside.children,
                     // Nothing is known of it until it was read.
                     None if !whole && panel.tab != Tab::Details => Vec::new(),
-                    None => Side::tab(&of, panel.tab, window, cx),
+                    None => Side::tab(&of, panel.tab, panel.at.as_ref(), window, cx),
                 };
                 let handle = side.update(cx, |side, _| side.scroll(key.clone().into()));
                 let scroll = el("div.scroll.panel-in").key("panel/in").children(children);

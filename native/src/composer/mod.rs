@@ -48,7 +48,7 @@ use drafts::{
     saved::{Content, Key},
 };
 use futures::future::BoxFuture;
-use gpui_kit::{App, Context, Window};
+use gpui_kit::{App, Context, SharedString, Window};
 use view::Shown;
 
 /// Has the composer the window shows do `what`, once whatever goes on now is done.

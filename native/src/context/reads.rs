@@ -2,7 +2,7 @@
 //! was read last shows at once while it is read again, and stays when that fails.
 use super::{
     is_running,
-    parts::{named, quiet, trouble},
+    parts::{Pressed as _, named, quiet, trouble},
     plugins::{self, Plugins},
     prompt::Prompt,
     servers::{Done, Servers},
@@ -353,8 +353,8 @@ impl Reads {
         }
         let path = entry.path.clone();
         let held = running || self.loading || self.changing.is_some();
-        own.child(checked(&entry.name, on, held).press(cx.listener(
-            move |reads: &mut Self, _: &kit::Press, _, cx| reads.turn_skill(path.clone(), !on, cx),
+        own.child(checked(&entry.name, on, held).press(cx.pressed(
+            move |reads: &mut Self, cx| reads.turn_skill(path.clone(), !on, cx),
         )))
     }
 
@@ -437,7 +437,7 @@ impl Reads {
             let again = ib("refresh-cw", "Read again")
                 .key("reads/again")
                 .disabled(self.loading)
-                .press(cx.listener(|reads: &mut Self, _: &kit::Press, _, cx| reads.read(cx)));
+                .press(cx.pressed(|reads: &mut Self, cx| reads.read(cx)));
             all.push(el("div.acts").child(el("small").child(says)).child(again).into());
         }
         all

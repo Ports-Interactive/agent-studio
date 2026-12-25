@@ -33,17 +33,11 @@ const COPIED_ROWS: usize = 20;
 
 #[derive(Default)]
 pub struct Shows {
-    /// The reply its reader looks at, the last one where they chose none.
-    reply: Option<SharedString>,
+    /// The reply its reader went to with the arrows, and from which it was that they were shown first.
+    reply: Option<[SharedString; 2]>,
     /// What is told of besides, by the name of the list.
     open: HashSet<&'static str>,
     reads: Option<Entity<Reads>>,
-}
-
-impl Shows {
-    pub fn show(&mut self, reply: Option<SharedString>) {
-        self.reply = reply;
-    }
 }
 
 /// The colors of the time in the sheets.
@@ -507,16 +501,17 @@ fn reads(of: &Of, cx: &mut App) -> Entity<Reads> {
 }
 
 /// The heading of a reply with the arrows to those beside it.
-fn heading(of: &Of, at: usize, all: &[SharedString]) -> El {
+fn heading(of: &Of, first: &SharedString, at: usize, all: &[SharedString]) -> El {
     let step = |name: &'static str, title: &'static str, to: Option<usize>| {
         let to = to.and_then(|to| all.get(to)).cloned();
-        let side = of.side.clone();
+        let (side, first) = (of.side.clone(), first.clone());
         ib(name, title)
             .key(SharedString::from(format!("time/{title}")))
             .class_if(to.is_none(), "dim")
             .disabled(to.is_none())
             .press(move |_, _, cx| {
-                super::Side::change(&side, cx, |side| side.time.reply = to.clone());
+                let to = to.clone().map(|to| [first.clone(), to]);
+                super::Side::change(&side, cx, |side| side.time.reply = to);
             })
     };
     el("h4")
@@ -526,7 +521,9 @@ fn heading(of: &Of, at: usize, all: &[SharedString]) -> El {
         .child(step("chevron-right", "Next", Some(at + 1)))
 }
 
-pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
+/// Where the time of the chat went and what it cost, then that of the reply `first`, of its last one
+/// where that is none.
+pub fn draw(of: &Of, first: &SharedString, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let runs = of.runs(cx);
     let now = if runs { cx.clock() } else { format::now() };
     let reads = reads(of, cx);
@@ -575,10 +572,12 @@ pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
         }
     }
     let chosen = of.side.read(cx).time.reply.clone();
-    let at = chosen.and_then(|own| ids.iter().position(|id| *id == own));
+    let chosen = chosen.filter(|[from, _]| from == first).map(|[_, to]| to);
+    let chosen = chosen.unwrap_or_else(|| first.clone());
+    let at = ids.iter().position(|id| *id == chosen);
     let at = at.or(ids.len().checked_sub(1));
     if let Some(at) = at {
-        all.push(heading(of, at, &ids).into());
+        all.push(heading(of, first, at, &ids).into());
         all.extend(reply(of, &ids[at], &reads, now, window, cx));
     }
     let copies = {

@@ -1,6 +1,6 @@
 //! What the lists of what an agent is given are drawn with.
 use crate::{
-    kit::{Child, El, el},
+    kit::{Child, El, Press, el},
     model::HasModel,
 };
 use gpui_kit::{
@@ -46,6 +46,26 @@ pub fn entered<V: 'static>(
     .detach();
     cx.observe(&field, |_, _, cx| cx.notify()).detach();
     field
+}
+
+/// What an element's press asks of the view that draws it.
+pub trait Pressed<V> {
+    fn pressed(
+        &self,
+        act: impl Fn(&mut V, &mut Context<V>) + 'static,
+    ) -> impl Fn(&Press<'_>, &mut Window, &mut App) + 'static;
+}
+
+impl<V: 'static> Pressed<V> for Context<'_, V> {
+    fn pressed(
+        &self,
+        act: impl Fn(&mut V, &mut Context<V>) + 'static,
+    ) -> impl Fn(&Press<'_>, &mut Window, &mut App) + 'static {
+        let view = self.weak_entity();
+        move |_, _, cx| {
+            let _ = view.update(cx, |view, cx| act(view, cx));
+        }
+    }
 }
 
 /// Opens `url` in the user's browser, or answers that it could not.

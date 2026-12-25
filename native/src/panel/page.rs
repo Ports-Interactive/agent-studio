@@ -17,7 +17,8 @@ use crate::{
     web::web_view,
 };
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, FontWeight, IntoElement, Render, SharedString,
+    AnyView, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
+    Render, SharedString,
     Styled as _, Window, px,
 };
 

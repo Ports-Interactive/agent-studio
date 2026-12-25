@@ -49,6 +49,7 @@ pub struct Shown {
     used: Vec<Total>,
     /// The account can be asked now.
     ready: bool,
+    /// The line under the composer opens nothing over itself any more.
     open: bool,
 }
 
@@ -129,7 +130,7 @@ impl Shown {
             limits: limits.collect(),
             used: totals(uses.map_or(&[][..], Vec::as_slice)),
             error: held.error,
-            open: usage.open,
+            open: false,
             settings,
             chat,
             snapshot,

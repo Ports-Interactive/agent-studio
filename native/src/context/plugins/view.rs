@@ -3,14 +3,14 @@
 use super::{Action, Plugin, Plugins, lines};
 use crate::{
     context::{
-        parts::{labelled, named, quiet, trouble},
+        parts::{Pressed as _, labelled, named, quiet, trouble},
         reads::checked,
     },
     kit::{
         self, Child, El, Press, area, cancel, dialog, el, field, go, ib, icon, item, menu,
         shut_dialog, sure, switch,
     },
-    model::{HasModel, Provider},
+    model::Provider,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window};
 
@@ -95,8 +95,8 @@ impl Plugins {
             .key(SharedString::from(format!("plugin/{id}")))
             .title(plugin.id.clone())
             .child(named(plugin.name.clone(), parts.join(", ")))
-            .child(checked(&plugin.name, on, self.busy || running).press(cx.listener(
-                move |plugins: &mut Self, _: &Press, _, cx| {
+            .child(checked(&plugin.name, on, self.busy || running).press(cx.pressed(
+                move |plugins: &mut Self, cx| {
                     let id = id.clone();
                     plugins.run(Action::Toggle { id, enabled: !on }, cx);
                 },
@@ -126,7 +126,7 @@ impl Plugins {
             let stops = el("button.soft")
                 .key("plugins/cancel")
                 .child("Stop")
-                .press(cx.listener(|plugins: &mut Self, _: &Press, _, cx| {
+                .press(cx.pressed(|plugins: &mut Self, cx| {
                     plugins.stop_evaluation(cx);
                 }));
             let says = el("small").child("Evaluates…");
@@ -164,7 +164,7 @@ impl Plugins {
         let again = ib("refresh-cw", "Read again")
             .key("plugins/again")
             .disabled(self.busy)
-            .press(cx.listener(|plugins: &mut Self, _: &Press, _, cx| {
+            .press(cx.pressed(|plugins: &mut Self, cx| {
                 plugins.run(Action::List, cx);
             }));
         all.push(el("div.acts").child(add).child(temporary).child(again).into());

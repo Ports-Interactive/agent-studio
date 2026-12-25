@@ -2,11 +2,13 @@
 //! core's worktrees/pulls.rs): the one of the chat's branch, and those its replies made. The chat that
 //! shows has them read again every so often, more often while their checks run and while they show, and
 //! as soon as a reply of it ended or something was done to one.
+use super::pull::{checks, mark};
 use crate::{
     client::Host,
     format::{self, Millis},
+    kit::{El, el},
     look::{HasLook, arranged::Tab},
-    model::{ActivityStatus, Chat, FilePatch, HasModel, Location, Message, ReplyTold},
+    model::{ActivityStatus, Chat, FilePatch, HasModel, Location, Message, ReplyTold, Row},
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 use serde::Deserialize;
@@ -626,6 +628,22 @@ impl Pulls {
         let url = pull.url.clone();
         self.change(chat, &url, request, move |own| own.draft = draft, |_| {}, cx);
     }
+}
+
+/// The chip of a chat's pull request in its head, which opens it in the side panel.
+pub fn chip(row: &Row, cx: &mut App) -> Option<El> {
+    let chat = SharedString::from(row.id.to_string());
+    let pull = super::pull_of(&chat, cx)?;
+    let url = pull.url.clone();
+    let chip = el("button.pr-chip")
+        .key("head/pr")
+        .title(pull.title.clone())
+        .says(format!("Pull request #{}, {}", pull.number, pull.title))
+        .child(mark(&pull, 15.))
+        .child(format!("#{}", pull.number))
+        .children(checks(&pull))
+        .press(move |_, _, cx| super::open_pull(&chat, &url, cx));
+    Some(chip)
 }
 
 /// Whether the head has a place for the chip, for which they are read whatever the panel shows.

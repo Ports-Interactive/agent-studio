@@ -206,7 +206,7 @@ pub fn diff(
     cx: &mut App,
 ) -> El {
     let of = made_of((of, path, hunks.len()));
-    let kept = window.use_keyed_state((id.clone(), "diff"), cx, |_, _| None::<(u64, Rc<Diff>)>);
+    let kept = window.use_keyed_state(SharedString::from(format!("{id}/diff")), cx, |_, _| None::<(u64, Rc<Diff>)>);
     let known = kept.read(cx).as_ref().filter(|own| own.0 == of).map(|own| own.1.clone());
     let diff = known.unwrap_or_else(|| {
         let diff = Rc::new(Diff::new(hunks, path));

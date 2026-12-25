@@ -25,9 +25,19 @@ const CHATS: &str = "chats";
 
 pub const GUIDANCE: &str = "For a page the user keeps and reopens in Agent Studio, such as a dashboard, a tracker or a small tool with its own commands, call save_screen (Claude: mcp__agent_studio__save_screen), and find saved ones with list_screens and read_screen. list_mcp_tools and call_mcp_tool reach the MCP servers of this computer's other places, such as the servers signed in inside its WSL distribution.";
 
-const SAVE_DESCRIPTION: &str = "Save a screen: a lasting page in Agent Studio with its own interface (HTML, CSS and JavaScript) that runs commands and calls MCP tools on this computer, on Windows and in its WSL distributions alike. The user reopens saved screens from Screens in the Agent Studio sidebar, apart from this conversation, so build one when the user asks for a dashboard, a tracker, a report to revisit or a small tool. Omit id to create a screen; to change one, pass its id and send the complete screen again. Nothing asks the user for permission: the page runs its actions, commands and tools as soon as it asks.
+/// What an agent reads of the kit screens and visuals are made with (src/lib/kit), in the descriptions
+/// of save_screen and visualize: the parts' names and one example. It goes with every request of a chat
+/// that has either loaded, so it says no more than that.
+macro_rules! page_kit {
+    () => {
+        "Build it from the host's kit, which is in the page already and wears the reader's look, before styles of your own. Inside <main class=\"kit\">: k-grid (12 columns; a child takes style=\"--span:4\"), k-stack, k-card (header > h3, small), k-bar-row (a gap pushes the rest to its end), k-chips, k-find, k-board (section > h3, div > article > b, p, footer), k-form, k-tag, k-state, k-led (on, going, bad), v-hero (small, b > i), v-controls, v-slide, v-says, and the app's own controls tabs, go, soft, ib, field, switch, opt, pick (a select), meter (i with a width), light (work, needs, bad, done); <k-icon name=\"play\"></k-icon> is a Lucide icon. A press on a button in tabs or k-chips chooses it and fires change on them, its value as detail. kit draws data into an element, with axes, hover, keys and sorting, and moves to other data when called again: kit.line(el, {data, or series: [{name, data, color, dash}], names, unit, limit: [value, text], now}), bars({data, names, unit, pick}), split({parts: [{name, v}]}), rank({rows: [{name, v}]}), tree({items: [{name, v}], pick}), ring({v}), dial({deg, value, unit}), stat({name, value, unit, note, good, line}), table({cols: [[key, title, right]], rows, click}), day({lanes: [{name, blocks: [{from, to, name}]}]}), flow({nodes: [{id, name, note, icon, x, y}], lines: [[id, id]], on, pick}), log({lines, rows}); each takes format, and most height and color (--c1 to --c5). Example: <main class=\"kit\"><p class=\"v-hero\"><small>Wind</small><b>4<i>m/s</i></b></p><div id=\"wind\"></div></main><script>kit.line('#wind', {data: [3, 5, 4], names: ['Mon', 'Tue', 'Wed'], unit: 'm/s'})</script>."
+    };
+}
+pub(crate) use page_kit;
 
-html: one self-contained page (a fragment or a whole document) with inline CSS and JavaScript. It fills the window's main area and scrolls by itself, on a transparent background in the app's font at 14px. Style it with the host's CSS variables --foreground, --heading, --muted-foreground, --card, --border, --primary, --primary-foreground and --viz-series-1 to --viz-series-6 so it matches the user's theme, dark or light, which can change while the page is open (the studio-theme event on window). The page has no network access: remote scripts, styles, fonts, images and fetch are blocked, so its data comes from actions, commands and MCP tools. Its script reaches Agent Studio through the global studio object:
+const SAVE_DESCRIPTION: &str = concat!("Save a screen: a lasting page in Agent Studio with its own interface (HTML, CSS and JavaScript) that runs commands and calls MCP tools on this computer, on Windows and in its WSL distributions alike. The user reopens saved screens from Screens in the Agent Studio sidebar, apart from this conversation, so build one when the user asks for a dashboard, a tracker, a report to revisit or a small tool. Omit id to create a screen; to change one, pass its id and send the complete screen again. Nothing asks the user for permission: the page runs its actions, commands and tools as soon as it asks.
+
+html: one self-contained page (a fragment or a whole document) with inline CSS and JavaScript. It fills the window's main area and scrolls by itself, on a transparent background in the app's font at 14px. ", page_kit!(), " For what the kit lacks, use the host's CSS variables --foreground, --heading, --muted-foreground, --card, --border, --primary, --primary-foreground and --viz-series-1 to --viz-series-6, which follow the user's theme, dark or light, as it changes while the page is open (the studio-theme event on window). The page has no network access: remote scripts, styles, fonts, images and fetch are blocked, so its data comes from actions, commands and MCP tools. Its script reaches Agent Studio through the global studio object:
 - await studio.run(name, params, {onOutput, signal}) runs one action with an object of parameter values and resolves to {exitCode, stdout, stderr, timedOut, stopped, durationMs, job}; onOutput(text, stream) receives its output as it arrives (stream is 'stdout' or 'stderr'), and aborting signal stops it. It rejects when the action cannot run at all; show that message in the page.
 - await studio.json(name, params, options) runs an action and returns its stdout parsed as JSON, rejecting with its stderr when it exits with a code other than 0.
 - await studio.exec(script, {shell, where, params, timeout, onOutput, signal}) runs a script the page writes, as an action runs (shell 'powershell' or 'bash'; params reach it as PARAM_<NAME> variables), and resolves like run.
@@ -49,11 +59,11 @@ actions: the commands the page runs by name, each {name, description, shell, scr
 
 mcpTools: the MCP tools the page calls, each {server, tool, description, where, account}, named as a tool list names them: mcp__linear__list_issues is {\"server\":\"linear\",\"tool\":\"list_issues\"}. A declaration says what the page uses a tool for, and where and as which account (by the name Connections gives it) studio.mcp calls it unless the call names its own. The screen calls tools through the CLI of an account in that place, with the servers and sign-ins it has there: where this conversation runs, its account first; elsewhere, that place's CLI login first; then each other account there until one has the server connected. No model takes part, and a call's result goes to the page alone. Call each tool first, with your own tools or with call_mcp_tool for another place, to see the arguments it takes and what it returns, and list_mcp_tools to see the servers and tools a place has. Prefer an MCP tool to a script doing the same through a command line, and a server already signed in somewhere on this computer, such as Linear in WSL, to asking the user for keys.
 
-group: the user files screens in groups, which can hold groups of their own, in the Screens list. Pass group, the names of the groups from the top, to file the screen in one, creating the groups that are missing: a new screen that belongs with screens already grouped goes in their group (list_screens shows each screen's group and the groups there are). Omit it when updating a screen, which stays where the user filed it, unless the user asks to move it.";
+group: the user files screens in groups, which can hold groups of their own, in the Screens list. Pass group, the names of the groups from the top, to file the screen in one, creating the groups that are missing: a new screen that belongs with screens already grouped goes in their group (list_screens shows each screen's group and the groups there are). Omit it when updating a screen, which stays where the user filed it, unless the user asks to move it.");
 
 const LIST_DESCRIPTION: &str = "List the screens this computer keeps: id, title, description, the folder their actions run in, their actions and MCP tools with the account that calls those first, how many of their jobs run, the group the Screens list files each in (names from the top) and whether this conversation can update the screen, with the groups a screen saved here can go in. Call it before reading or updating a screen.";
 
-const READ_DESCRIPTION: &str = "Read one saved screen whole: its title, description, group, html, actions, MCP tools with the account that calls them first, the values it saved with studio.save and its jobs, to change it and save it again with save_screen and the same id.";
+const READ_DESCRIPTION: &str = "Read one saved screen whole: its title, description, icon, group, html, actions, MCP tools with the account that calls them first, the values it saved with studio.save and its jobs, to change it and save it again with save_screen and the same id.";
 
 const SERVERS_DESCRIPTION: &str = "List the MCP servers an account has in a place of this computer, each with its state and tools (Codex reports each tool's description and input schema, Claude Code its name), as a screen's studio.mcp reaches them. where is 'windows', 'wsl' or a WSL distribution's name; omit it for where this conversation runs. account names the account to ask, by the name Connections gives it; otherwise the account a screen would call first answers. The result names that account and the others there.";
 
@@ -67,6 +77,7 @@ pub fn tools() -> Vec<Value> {
                 "id":{"type":"string","description":"The id of the screen to replace, from save_screen or list_screens. Omit it to create a screen."},
                 "title":{"type":"string","minLength":1},
                 "description":{"type":"string","description":"One line the Screens list shows."},
+                "icon":{"type":"string","description":"The Lucide icon the Screens list shows it by, such as flag, play or calendar-days. Omit it to leave a saved screen the one it has."},
                 "html":{"type":"string","minLength":1,"description":"The complete page, with inline CSS and JavaScript."},
                 "actions":{"type":"array","items":{
                     "type":"object","properties":{
@@ -425,6 +436,7 @@ async fn read(context: &Context, args: &Value) -> Result<String, String> {
         "id": screen.id,
         "title": screen.title,
         "description": screen.description,
+        "icon": screen.icon,
         "revision": screen.revision,
         "folder": screen.site.folder,
         "group": group,
@@ -852,6 +864,7 @@ mod tests {
             revision: 2,
             title: "PRs".into(),
             description: String::new(),
+            icon: None,
             html: "<p>x</p>".into(),
             actions: vec![],
             mcp_tools: vec![],

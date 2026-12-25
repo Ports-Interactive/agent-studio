@@ -10,6 +10,7 @@ import { chromium } from 'playwright';
 import { servePage } from './dump.mjs';
 import { answersOf, outside, catalogOf, clisOf, earlier, usageOf, versionOf } from './machine.mjs';
 import { draws, made, madeOf } from './made.mjs';
+import { flowsOf } from './flows.mjs';
 import { extras, replyOf } from './replies.mjs';
 
 /** The page's clock stands at 11:58 of this day as it opens. */
@@ -18,8 +19,10 @@ const page_ = fileURLToPath(new URL('./page/', import.meta.url));
 
 /** What the page holds, as plain data. */
 const read = () => {
+  // What the runs of the workflows did is worked out as they are looked at.
+  for (const flow of FLOWS) for (const run of flow.runs) logOf(flow, run);
   const plain = (value) => JSON.parse(JSON.stringify(value, (key, own) => (typeof own === 'function' || key === 'beats' ? undefined : own)));
-  return plain({ PLACES, PROJECTS, ACCOUNTS, MODELS, CHATS, SESSIONS, PRS, RESULTS, FLOWS, SCREEN_LIST, FEED: S.feed, DRAFTS: S.drafts, FILES, OUTSIDE, SPACES, TEMPLATES, SKILLS, TREE, BRANCHES });
+  return plain({ PLACES, PROJECTS, ACCOUNTS, MODELS, CHATS, SESSIONS, PRS, RESULTS, FLOWS, SCREEN_LIST, JOBS, FEED: S.feed, DRAFTS: S.drafts, FILES, OUTSIDE, SPACES, TEMPLATES, SKILLS, TREE, BRANCHES });
 };
 
 const id = (() => {
@@ -125,6 +128,30 @@ function workspace(world) {
       });
     });
   }
+  const flows = flowsOf(world, {
+    id, iso, now, timeOf, location, settings, environment: (on) => id(envs[on]),
+    provider: (own) => PROVIDER[world.MODELS[own].agent], model: (own) => MODEL[own], level: (own) => LEVEL[own] ?? '',
+  });
+  conversations.push(...flows.conversations);
+  // The screens: each with a small page of its own, those of a group in it, and their jobs.
+  const minutes = (count) => iso(now - count * 60e3);
+  const groups = [...new Set(world.SCREEN_LIST.map((own) => own.group))].filter(Boolean);
+  const environment = (own) => id(envs[own.on]);
+  const screens = () => ({
+    list: world.SCREEN_LIST.map((own, index) => {
+      const project = projects.get(world.CHATS.find((chat) => chat.id === own.chat)?.p)?.path ?? '';
+      return {
+        id: id(`screen ${own.id}`), revision: 1, title: own.name, description: '', icon: own.icon, environmentId: environment(own), project, folder: project,
+        conversationId: id(own.chat || 'no chat'), createdAt: minutes(300 + index), updatedAt: minutes(10 + index), commands: 0, tools: 0, allowed: true, running: 0,
+        ...(own.group ? { group: id(`group ${own.group}`) } : {}), html: `<h1>${own.name}</h1>`,
+      };
+    }),
+    groups: groups.map((name) => ({ id: id(`group ${name}`), name, environmentId: environment(world.SCREEN_LIST.find((own) => own.group === name)), createdAt: minutes(400) })),
+    jobs: Object.fromEntries(world.SCREEN_LIST.map((own) => [id(`screen ${own.id}`), world.JOBS.filter((job) => job.screen === own.id).map((job) => ({
+      job: { id: id(`job ${job.id}`), label: job.name, params: {}, keep: true, state: 'done', exitCode: 0, startedAt: iso(timeOf(job.at, now)), durationMs: job.secs * 1000 },
+      text: job.out.map((line) => `${line}\n`).join(''),
+    }))])),
+  });
   const accounts = Object.values(world.ACCOUNTS);
   const connections = accounts.flatMap((own) => own.on.map((on) => ({ id: connection(own.id, on), environmentId: id(envs[on]), accountId: id(own.id), profile: own.name.includes('CLI login') ? 'existing' : 'isolated' })));
   const statuses = Object.fromEntries(connections.map((own) => {
@@ -168,11 +195,12 @@ function workspace(world) {
     inputTemplates: world.TEMPLATES.map((own) => ({ id: id(own.id), name: own.name, body: own.text })),
     told,
     accounts: { clis: ['claude', 'codex', 'gemini'].map((own) => ({ id: own, installed: true, version: versionOf(own), auth: 'ready', detail: 'Signed in', location: 'Windows' })), statuses, models: Object.fromEntries(connections.map((own) => [own.id, catalogOf(world, accounts.find((one) => id(one.id) === own.accountId).agent, MODEL, LEVEL)])), usage: usageOf(accounts.map((own) => ({ ...own, key: id(own.id) })), connections, now), presence: [{ environmentId: id('vps'), online: true, connections: connections.filter((own) => own.environmentId === id('vps')).map((own) => ({ connectionId: own.id, ...statuses[own.id] })), features: ['signIn', 'usage'], queues: true, repositories: true }], ...clisOf(id) },
-    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], read_tool_output: { $by: 'toolId', ...outputs }, ...answersOf(world, now, id), ...outside(world, now, id, { connection, location, on: (own) => (projects.get(own.p) ?? projects.get('')).on }), ...panel.answers(conversations) },
+    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], read_tool_output: { $by: 'toolId', ...outputs }, ...answersOf(world, now, id), ...outside(world, now, id, { connection, location, on: (own) => (projects.get(own.p) ?? projects.get('')).on }), ...panel.answers(conversations), ...flows.answers },
     // The chats that ended while their reader looked elsewhere.
     unread: world.CHATS.filter((own) => own.in === 'chats' && (own.state === 'done' || own.log.at(-1)?.parts?.some((part) => part.k === 'fail' && !part.done))).map((own) => id(own.id)),
     feed: world.FEED.map((own) => ({ at: iso(now + own.at * 1000), icon: own.icon, chat: id(own.c), says: own.text })),
-    names: Object.fromEntries(world.CHATS.map((own) => [own.id, id(own.id)])),
+    screens: screens(),
+    names: { ...Object.fromEntries(world.CHATS.map((own) => [own.id, id(own.id)])), flows: { ...flows.ids, ...flows.runs } },
   };
 }
 

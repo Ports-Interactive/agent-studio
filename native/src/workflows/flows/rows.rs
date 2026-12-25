@@ -14,6 +14,14 @@ pub fn made(summary: &Summary) -> &str {
     summary.created_at.as_deref().unwrap_or(&summary.updated_at)
 }
 
+/// What starts a run that tries one step alone. An older app shows it as any other.
+pub const TRY: &str = "try";
+
+/// Whether a run only tries a step.
+pub fn tried(run: &Summary) -> bool {
+    run.trigger.as_deref() == Some(TRY)
+}
+
 impl Flows {
     /// The runs of each saved workflow, those of one whose runs are as they were in the same list.
     pub(super) fn by_workflow(&self) -> HashMap<SharedString, Runs> {

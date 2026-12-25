@@ -125,7 +125,10 @@ impl Render for Asking {
             .first(&self.field.focus_handle(cx))
             .on_close(close)
             .child(field(&self.field, self.name.title.clone()))
-            .children(error.map(|error| el("p.error").role("alert").child(error)))
+            .children(error.map(|error| {
+                let line = el("p.error").role("alert").says(error.clone());
+                line.child(error)
+            }))
             .foot(cancel("Cancel", close))
             .foot(yes)
             .draw(window, cx)

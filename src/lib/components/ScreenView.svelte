@@ -157,7 +157,7 @@
   };
   // A new theme or font reaches the page as it is, without starting it again. A page out of sight
   // hears of the colors a drag in Settings goes through once the drag rests.
-  const look = $derived(frameKey(appearance, 'screen'));
+  const look = $derived(frameKey(appearance, 'screen', detail?.html));
   $effect(() => {
     void look;
     const wait = untrack(() => shown) ? undefined : setTimeout(restyle, 200);
@@ -167,7 +167,7 @@
   let styling = 0;
   async function restyle() {
     const mine = ++styling;
-    const look = await frameLook(appearance, 'screen');
+    const look = await frameLook(appearance, 'screen', detail?.html);
     if (mine === styling && token) frame?.contentWindow?.postMessage(screenTheme(token, look), '*');
   }
 
@@ -179,7 +179,7 @@
     const pageToken = (token = crypto.randomUUID());
     calling = {};
     const mine = ++styling;
-    const look = await frameLook(appearance, 'screen');
+    const look = await frameLook(appearance, 'screen', page.html);
     target.contentWindow?.postMessage(
       screenPreview(page.html, pageToken, { id: page.id, title: page.title }, look, values, shell),
       '*',

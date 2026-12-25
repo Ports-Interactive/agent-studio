@@ -1,10 +1,8 @@
-//! A screen as the window shows it (ScreenView.svelte): read from the computer that keeps it, its page
-//! in a frame of its own under its bar. It loads anew for each revision a chat saves, and as its reader
-//! asks. bridge.rs answers what its page asks for, bar.rs draws it.
+//! A screen as the window shows it (`ScreenPage` of the design's page): read from the computer that
+//! keeps it, its page under its head. It loads anew for each revision a chat saves, and as its reader
+//! asks. bridge.rs answers what its page asks for, head.rs draws it.
 use super::{
     calls::{self, Detail, Job, JobState, Listed},
-    deletion::Deletion,
-    jobs::Jobs,
     shelves::{Shelves, computer_of, host_of, is_online},
 };
 use crate::{
@@ -47,22 +45,30 @@ pub fn page(environment: SharedString, id: SharedString, _: &mut Window, cx: &mu
     page.into()
 }
 
-#[cfg(any(feature = "pictures", feature = "checks"))]
-pub(super) fn web_of(id: &str, cx: &App) -> Option<Entity<WebPage>> {
-    let mut open = cx.try_global::<Open>()?.0.iter();
-    let (_, page) = open.find(|((_, known), _)| known == id)?;
-    page.read(cx).web.clone()
+/// The screen `id` as it was last told of: by its computer's list, or as it was opened where that has
+/// not told yet.
+pub(super) fn listed(id: &str, cx: &App) -> Option<Listed> {
+    let known = Shelves::get(cx).and_then(|shelves| shelves.read(cx).listed(id).cloned());
+    known.or_else(|| {
+        let mut open = cx.try_global::<Open>()?.0.iter();
+        let (_, page) = open.find(|((_, own), _)| own == id)?;
+        let detail = page.read(cx).detail.as_ref()?;
+        Some(detail.listed.clone())
+    })
 }
 
-/// Closes the screen `id`, which is deleted, and shows the last chat in its place.
-pub(super) fn close(id: &str, cx: &mut App) {
-    let open = cx.default_global::<Open>();
-    open.0.retain(|(_, known), _| known != id);
-    let nav = cx.model().nav.clone();
-    let shown = matches!(nav.read(cx).place(), Place::Screen { id: shown, .. } if shown == id);
-    if shown {
-        nav.update(cx, |nav, cx| nav.back(cx));
+/// Closes the screen `id`, which is deleted, and shows Now in its place.
+pub(super) fn close(environment: &SharedString, id: &SharedString, cx: &mut App) {
+    let key = (environment.clone(), id.clone());
+    if let Some(page) = cx.default_global::<Open>().0.remove(&key) {
+        page.update(cx, |page, cx| page.shut(cx));
     }
+    let gone = Place::Screen {
+        environment: environment.clone(),
+        id: id.clone(),
+    };
+    let nav = cx.model().nav.clone();
+    nav.update(cx, |nav, cx| nav.replace(&gone, Place::Now, cx));
 }
 
 /// Closes every screen, as another workspace takes this one's place.
@@ -95,8 +101,10 @@ pub struct ScreenPage {
     /// What the calls of its page wait for now, each by a number of its own.
     pub(super) waits: Vec<(u64, SharedString)>,
     pub(super) calls: u64,
-    /// The jobs its page and their dialog know of.
+    /// The jobs its page and their menu know of.
     jobs: BTreeMap<SharedString, JobState>,
+    /// They are being listed.
+    asks_jobs: bool,
     /// Whether its computer could be reached, and the revision listed there, as it last looked.
     seen: (bool, u64),
 }
@@ -110,13 +118,6 @@ impl ScreenPage {
                 .detach();
             cx.observe(&model.accounts, |page, _, cx| page.look_again(cx))
                 .detach();
-            cx.observe(&model.nav, |page, _, cx| {
-                // What asks about a screen goes with it out of sight.
-                if !page.is_shown(cx) {
-                    page.close_dialogs(cx);
-                }
-            })
-            .detach();
             let mut page = Self {
                 environment,
                 id,
@@ -129,6 +130,7 @@ impl ScreenPage {
                 waits: Vec::new(),
                 calls: 0,
                 jobs: BTreeMap::new(),
+                asks_jobs: false,
                 seen: (false, 0),
             };
             page.look_again(cx);
@@ -147,10 +149,11 @@ impl ScreenPage {
             if *environment == self.environment && *id == self.id)
     }
 
-    /// The screen as it was last told of: its own answer, or while it opens what its list says.
+    /// The screen as it was last told of: by its computer's list, or by its own answer where that has
+    /// not told.
     pub(super) fn listed(&self, cx: &App) -> Option<Listed> {
-        let own = self.detail.as_ref().map(|detail| detail.listed.clone());
-        own.or_else(|| Shelves::get(cx)?.read(cx).listed(&self.id).cloned())
+        let known = Shelves::get(cx).and_then(|own| own.read(cx).listed(&self.id).cloned());
+        known.or_else(|| self.detail.as_ref().map(|detail| detail.listed.clone()))
     }
 
     pub(super) fn title(&self, cx: &App) -> SharedString {
@@ -169,13 +172,24 @@ impl ScreenPage {
         jobs.filter(|state| **state == JobState::Running).count()
     }
 
+    /// How many jobs its computer keeps for it.
+    pub(super) fn kept_jobs(&self) -> usize {
+        self.jobs.len()
+    }
+
     /// Opens it once its computer can be reached, and again when a chat saved a newer revision.
     fn look_again(&mut self, cx: &mut Context<Self>) {
         let shelves = Shelves::of(cx);
         let listed = shelves.read(cx).listed(&self.id);
         let revision = listed.map_or(0, |listed| listed.revision);
+        let runs = listed.map(|listed| listed.running);
         let seen = (self.is_online(cx), revision);
         if seen == self.seen {
+            // Something runs for it that another device began, or no longer does.
+            let news = runs.is_some_and(|runs| runs != self.running());
+            if news && self.detail.is_some() && !self.loading && !self.asks_jobs {
+                self.list_jobs(cx);
+            }
             return;
         }
         self.seen = seen;
@@ -285,10 +299,15 @@ impl ScreenPage {
     fn list_jobs(&mut self, cx: &mut Context<Self>) {
         let asked = json!({ "op": "jobs", "id": self.id });
         let asked = calls::ask::<Listing>(&self.environment, asked, cx);
+        self.asks_jobs = true;
         cx.spawn(async move |page, cx| {
-            if let Ok(listing) = asked.await {
-                let _ = page.update(cx, |page, cx| page.note_jobs(&listing.jobs, true, cx));
-            }
+            let answer = asked.await;
+            let _ = page.update(cx, |page, cx| {
+                page.asks_jobs = false;
+                if let Ok(listing) = answer {
+                    page.note_jobs(&listing.jobs, true, cx);
+                }
+            });
         })
         .detach();
     }
@@ -316,32 +335,8 @@ impl ScreenPage {
         cx.notify();
     }
 
-    /// Opens the dialog of its jobs.
-    pub(super) fn show_jobs(&mut self, cx: &mut Context<Self>) {
-        let jobs = Jobs::new(cx.weak_entity(), &self.environment, &self.id, cx);
-        let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| nav.open(Jobs::over(&self.id), jobs, cx));
-    }
-
-    /// Asks whether to delete it.
-    pub(super) fn ask_to_delete(&mut self, cx: &mut Context<Self>) {
-        let named = [self.id.clone(), self.title(cx), self.computer(cx)];
-        let asks = Deletion::new(cx.weak_entity(), &self.environment, named, cx);
-        let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| nav.open(Deletion::over(&self.id), asks, cx));
-    }
-
-    fn close_dialogs(&self, cx: &mut Context<Self>) {
-        let nav = cx.model().nav.clone();
-        for over in [Jobs::over(&self.id), Deletion::over(&self.id)] {
-            if nav.read(cx).is_open(&over) {
-                nav.update(cx, |nav, cx| nav.close(&over, cx));
-            }
-        }
-    }
-
     /// It is gone: its page ends, whatever still holds it.
-    pub(super) fn shut(&mut self, cx: &mut Context<Self>) {
+    fn shut(&mut self, cx: &mut Context<Self>) {
         (self.web, self.hears) = (None, None);
         cx.notify();
     }

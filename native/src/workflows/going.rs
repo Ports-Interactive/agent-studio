@@ -1,14 +1,14 @@
-//! Where the window goes with workflows (`openWorkflow`, `openWorkflowChat`, `toggleWorkflowChat`,
-//! `newWorkflowChat` and `startPreset` in src/routes/+page.svelte): a workflow opens in its chat, with
-//! its graph beside it, a run of a saved workflow in that workflow's place, and any other run as a
-//! page of its own.
-use super::{Flows, changes::user, preferences, presets::Preset};
+//! Where the window goes with workflows. A workflow is a page of its own: its graph, with the panel
+//! beside it, whose Chat tab shows the chat that makes it. While that shows, the window is at that chat,
+//! as its composer and its keys go by it; at any other of its tabs it is at the workflow. A run of a saved
+//! workflow shows in that workflow's place, any other on its own.
+use super::{Flows, Tab, changes::user, preferences, presets::Preset};
 use crate::{
-    composer, format,
+    composer, format, frame,
     model::{ChatSettings, Flow, HasModel, Nav, Place, Start, new_id},
 };
 use agent_studio_core::workflows::model::{Mode, Summary, WORKFLOW_ACCOUNT};
-use gpui_kit::{App, AsyncApp, Entity, SharedString, Task};
+use gpui_kit::{App, AsyncApp, Entity, SharedString, Task, Window};
 use std::sync::Arc;
 
 fn flows(cx: &App) -> Entity<Flows> {
@@ -18,6 +18,12 @@ fn flows(cx: &App) -> Entity<Flows> {
 fn go(place: Place, cx: &mut App) {
     let nav = cx.model().nav.clone();
     nav.update(cx, |nav: &mut Nav, cx| nav.go(place, cx));
+}
+
+/// Shows another face of what the window is at, in the same tab.
+fn turn(place: Place, cx: &mut App) {
+    let nav = cx.model().nav.clone();
+    nav.update(cx, |nav: &mut Nav, cx| nav.turns(place, cx));
 }
 
 /// Whether the window holds the chat `id`.
@@ -38,37 +44,28 @@ pub fn chat_of(summary: &Summary, cx: &App) -> Option<SharedString> {
     holds(chat, cx).then(|| chat.to_owned().into())
 }
 
-/// Whether a workflow's own chat is the user's to go to: a static one's assistant, or a dynamic one's
-/// orchestrator.
-pub fn leads_to_chat(summary: &Summary) -> bool {
-    !summary.is_run() || summary.mode == Some(Mode::Dynamic)
-}
-
 /// Whether the workflow `id` has a chat here to show beside its graph: a run only when its
 /// orchestrator's is, and a saved workflow always, since a new one becomes its assistant
 /// (`workflowHasChat`).
 pub fn has_chat(id: &str, cx: &App) -> bool {
     let summary = flows(cx).read(cx).summary(id).cloned();
-    summary.is_none_or(|summary| !summary.is_run() || chat_of(&summary, cx).is_some())
+    summary.is_none_or(|summary| {
+        // A dynamic workflow another run started has no chat of the user's.
+        !summary.is_run() || summary.parent.is_none() && chat_of(&summary, cx).is_some()
+    })
 }
 
-/// The chat that a chat of the workflow `id` leads back to, and what it is there: its assistant, or
-/// the orchestrator of a dynamic one the user started (`workflowHome`).
-pub fn home(id: &str, cx: &App) -> Option<(&'static str, SharedString)> {
+/// The workflow whose Chat tab shows at `place`, or none where it is no chat that makes one.
+pub fn at_chat(place: &Place, cx: &App) -> Option<SharedString> {
     let model = cx.model();
-    let shown = model.nav.read(cx).chat()?;
-    let flows = model.flows.read(cx);
-    if !flows.read_only(shown) {
-        return None;
+    match place {
+        Place::Chat(chat) => {
+            let made = model.flows.read(cx).made_in(chat)?;
+            Some(made.id.clone().into())
+        }
+        Place::NewChat => model.next.read(cx).scratch()?.flow.as_ref()?.id.clone(),
+        _ => None,
     }
-    let summary = flows.summary(id)?;
-    let chat = chat_of(summary, cx).filter(|chat| chat != shown && summary.parent.is_none())?;
-    let name = if summary.is_run() {
-        "Orchestrator"
-    } else {
-        "Assistant"
-    };
-    Some((name, chat))
 }
 
 /// Opens a workflow or a run, by its id.
@@ -79,113 +76,127 @@ pub fn open(id: &str, cx: &mut App) {
     let summary = flows(cx).read(cx).summary(id).cloned();
     let owner = summary.as_ref().and_then(|summary| made_from(summary, cx));
     let run: Option<SharedString> = owner.is_some().then(|| id.to_owned().into());
-    let Some(target) = owner.or(summary) else {
-        return go(Place::Workflow(id.to_owned().into()), cx);
+    let workflow: SharedString = match &owner {
+        Some(owner) => owner.id.clone().into(),
+        None => id.to_owned().into(),
     };
-    // A dynamic workflow another run started has no chat of the user's: it opens as a page.
-    let own_chat =
-        !target.is_run() || target.mode == Some(Mode::Dynamic) && target.parent.is_none();
-    let chat = chat_of(&target, cx).filter(|_| own_chat);
-    let workflow: SharedString = target.id.clone().into();
-    if chat.is_none() && target.is_run() {
-        return go(Place::Workflow(id.to_owned().into()), cx);
-    }
+    let at_run = run.is_some();
     flows(cx).update(cx, |flows, cx| {
-        // It opens on its graph, with its chat as its kind shows it.
-        flows.cards.remove(&workflow);
         match run {
-            Some(run) => flows.runs.insert(workflow.clone(), run),
-            None => flows.runs.remove(&workflow),
-        };
+            Some(run) => _ = flows.runs.insert(workflow.clone(), run),
+            None => _ = flows.runs.remove(&workflow),
+        }
+        if at_run {
+            flows.beside.tab = Tab::Step;
+        }
         cx.notify();
     });
-    match chat {
+    // It opens on the tab one had last.
+    let tab = flows(cx).read(cx).beside.tab;
+    let chat = summary.filter(|_| tab == Tab::Chat).and_then(|own| chat_of(&own, cx));
+    match chat.filter(|_| has_chat(id, cx)) {
         Some(chat) => go(Place::Chat(chat), cx),
-        None => new_chat_for(false, Some(workflow), cx),
+        None => go(Place::Workflow(workflow), cx),
     }
 }
 
 /// Shows the run `id` of the workflow `workflow` in its place, or the workflow itself again.
 pub fn show_run(workflow: &SharedString, id: Option<SharedString>, cx: &mut App) {
+    let to_run = id.is_some();
     flows(cx).update(cx, |flows, cx| {
         match id {
-            Some(id) => flows.runs.insert(workflow.clone(), id),
-            None => flows.runs.remove(workflow),
-        };
+            Some(id) => _ = flows.runs.insert(workflow.clone(), id),
+            None => _ = flows.runs.remove(workflow),
+        }
+        if to_run {
+            flows.beside.tab = Tab::Step;
+            flows.beside.shut = false;
+        }
+        cx.notify();
+    });
+    let shown = Place::Workflow(workflow.clone());
+    let place = cx.model().nav.read(cx).place().clone();
+    if at_chat(&place, cx).as_ref() == Some(workflow) {
+        turn(shown, cx);
+    } else if place != shown {
+        go(shown, cx);
+    }
+}
+
+/// Shows a tab of the panel beside the workflow `id`.
+pub fn show_tab(id: &SharedString, tab: Tab, cx: &mut App) {
+    flows(cx).update(cx, |flows, cx| {
+        flows.beside.tab = tab;
+        cx.notify();
+    });
+    let place = cx.model().nav.read(cx).place().clone();
+    let at_chat = at_chat(&place, cx).as_ref() == Some(id);
+    match tab {
+        Tab::Chat if !at_chat => {
+            let summary = flows(cx).read(cx).summary(id).cloned();
+            match summary.as_ref().and_then(|summary| chat_of(summary, cx)) {
+                Some(chat) => turn(Place::Chat(chat), cx),
+                None if summary.is_some_and(|summary| summary.is_run()) => return,
+                // What is said there makes it the workflow's.
+                None => {
+                    turn(Place::NewChat, cx);
+                    new_chat_for(false, Some(id.clone()), cx);
+                }
+            }
+            composer::focus(cx);
+        }
+        Tab::Step | Tab::Runs if at_chat => turn(Place::Workflow(id.clone()), cx),
+        _ => {}
+    }
+}
+
+/// Whether the panel shows: as long as nobody closed it beside the graph, and once it is asked for over
+/// it, where there is no room for both.
+pub fn beside_shows(window: &Window, cx: &App) -> bool {
+    let beside = flows(cx).read(cx).beside;
+    match frame::Fit::of(window).slim() {
+        true => beside.over,
+        false => !beside.shut,
+    }
+}
+
+/// Opens the panel, or closes it.
+pub fn show_beside(on: bool, window: &Window, cx: &mut App) {
+    let slim = frame::Fit::of(window).slim();
+    flows(cx).update(cx, |flows, cx| {
+        if !slim {
+            flows.beside.shut = !on;
+        }
+        flows.beside.over = on;
         cx.notify();
     });
 }
 
-/// Shows a workflow as a page of its own, without a chat.
-pub fn open_page(id: &SharedString, cx: &mut App) {
-    go(Place::Workflow(id.clone()), cx);
-}
-
-/// Opens a chat of a workflow's in the card beside its graph.
-pub fn open_chat(chat: &str, cx: &mut App) {
-    if !holds(chat, cx) {
-        return;
-    }
-    let chat: SharedString = chat.to_owned().into();
-    go(Place::Chat(chat.clone()), cx);
+/// Opens or closes the panel where it stands beside the graph, as its edge does.
+pub fn show_beside_wide(on: bool, cx: &mut App) {
     flows(cx).update(cx, |flows, cx| {
-        if let Some(workflow) = flows.shown_in(&chat).cloned() {
-            flows.cards.insert(workflow, true);
+        if flows.beside.shut == on {
+            flows.beside.shut = !on;
             cx.notify();
         }
     });
 }
 
-/// Whether the chat card of the workflow `id` is open: as the user left it, else as its kind shows
-/// it, a static workflow's closed until it is opened and a dynamic one's open.
-pub fn chat_card_open(id: &str, cx: &App) -> bool {
-    let flows = flows(cx).read(cx);
-    let known = flows.cards.get(id).copied();
-    known.unwrap_or_else(|| {
-        let summary = flows.summary(id);
-        summary.is_some_and(|summary| summary.mode == Some(Mode::Dynamic))
-    })
-}
-
-fn set_card(id: &SharedString, open: bool, cx: &mut App) {
-    flows(cx).update(cx, |flows, cx| {
-        flows.cards.insert(id.clone(), open);
-        cx.notify();
-    });
-}
-
-/// Closes the chat card of the workflow `id`.
-pub fn close_chat(id: &SharedString, cx: &mut App) {
-    set_card(id, false, cx);
-}
-
-/// Opens the chat of the workflow `id` in its card, or closes it: a static workflow's assistant, else
-/// the chat that becomes it, or a dynamic one's orchestrator. Answers whether it is open now, which
-/// then has the keyboard.
-pub fn toggle_chat(id: &SharedString, cx: &mut App) -> bool {
-    let shows_chat = cx.model().nav.read(cx).shows_chat();
-    if shows_chat && chat_card_open(id, cx) {
-        close_chat(id, cx);
-        return false;
+/// Opens a chat: that of a workflow beside its graph, one a run started on a page of its own.
+pub fn open_chat(chat: &str, cx: &mut App) {
+    if !holds(chat, cx) {
+        return;
     }
-    let summary = flows(cx).read(cx).summary(id).cloned();
-    let own = summary.as_ref().and_then(|summary| chat_of(summary, cx));
-    match own {
-        Some(chat) => go(Place::Chat(chat), cx),
-        None if summary.is_some_and(|summary| summary.is_run()) => return false,
-        None => {
-            let next = cx.model().next.read(cx);
-            let becomes = next
-                .scratch()
-                .and_then(|scratch| scratch.flow.as_ref()?.id.clone());
-            let is_new = *cx.model().nav.read(cx).place() == Place::NewChat;
-            if !is_new || becomes.as_ref() != Some(id) {
-                new_chat_for(false, Some(id.clone()), cx);
-            }
-        }
+    let place = Place::Chat(chat.to_owned().into());
+    if at_chat(&place, cx).is_some() {
+        flows(cx).update(cx, |flows, cx| {
+            flows.beside.tab = Tab::Chat;
+            flows.beside.shut = false;
+            flows.beside.over = true;
+            cx.notify();
+        });
     }
-    set_card(id, true, cx);
-    true
+    go(place, cx);
 }
 
 /// Opens a chat that makes a new workflow, of the kind chosen last: the one left with something
@@ -193,6 +204,23 @@ pub fn toggle_chat(id: &SharedString, cx: &mut App) -> bool {
 pub fn new_chat(cx: &mut App) {
     new_chat_for(preferences::starts_dynamic(cx), None, cx);
     composer::focus(cx);
+}
+
+/// Has a new chat make a workflow of what is `asked`, which goes as its first message.
+pub fn make(asked: &str, dynamic: bool, cx: &mut App) {
+    preferences::remember_kind(dynamic, cx);
+    let next = cx.model().next.clone();
+    // One that was left with something written in it stays as it is.
+    next.update(cx, |next, cx| next.start(started(dynamic, None, cx), cx));
+    settle(cx);
+    flows(cx).update(cx, |flows, cx| {
+        flows.beside.tab = Tab::Chat;
+        flows.beside.shut = false;
+        flows.beside.over = true;
+        cx.notify();
+    });
+    composer::insert(asked, cx);
+    composer::send(cx);
 }
 
 /// Opens a chat that makes a workflow or, with `id`, becomes that workflow's assistant.
@@ -210,27 +238,41 @@ fn new_chat_for(mission: bool, id: Option<SharedString>, cx: &mut App) {
     if let Some(kept) = kept.map(|scratch| scratch.id.clone()) {
         return next.update(cx, |next, cx| next.open(&kept, cx));
     }
+    let start = started(mission, id, cx);
+    next.update(cx, |next, cx| next.start(start, cx));
+    settle(cx);
+}
+
+/// How a chat that makes a workflow begins: with the agent chosen last for those, on this computer and
+/// with no folder.
+fn started(mission: bool, id: Option<SharedString>, cx: &App) -> Start {
     let agent = preferences::agent(None, cx);
     let workspace = cx.model().workspace.read(cx);
-    let fleet = workspace.settings().fleet.clone();
-    // On this computer, with no folder.
+    let fleet = &workspace.settings().fleet;
     let here = workspace.installation().and_then(|here| {
         let place = fleet.environment(&here.id)?;
         Some(place.view_id().clone())
     });
     let location = here.as_ref().and_then(|here| fleet.standalone_at(here));
-    let start = Start {
+    Start {
         provider: Some(agent.provider),
         computer: here.filter(|_| location.is_none()),
-        location: location.clone(),
+        location,
         flow: Some(Flow { mission, id }),
         ..Start::default()
-    };
+    }
+}
+
+/// Has the chat that just began go with the model, the reasoning and the account chosen last for
+/// workflows.
+fn settle(cx: &mut App) {
+    let agent = preferences::agent(None, cx);
+    let next = cx.model().next.clone();
     next.update(cx, |next, cx| {
-        next.start(start, cx);
         let Some(scratch) = next.scratch() else {
             return;
         };
+        let location = scratch.location.clone();
         let (id, now) = (scratch.id.clone(), scratch.settings.clone());
         // The account chosen last, where it is connected.
         let account = Some(agent.connection).filter(|id| !id.is_empty() && *id != WORKFLOW_ACCOUNT);
@@ -285,6 +327,7 @@ pub fn start_preset(preset: Preset, cx: &mut App) -> Task<()> {
         cx.update(|cx| match saved {
             Ok(()) => {
                 preferences::remember_kind(false, cx);
+                flows(cx).update(cx, |flows, _| flows.beside.tab = Tab::Step);
                 open(&id, cx);
             }
             Err(error) => tell(error, cx),
@@ -292,12 +335,21 @@ pub fn start_preset(preset: Preset, cx: &mut App) -> Task<()> {
     })
 }
 
-/// Where the window goes once what it showed was deleted: to the workflow a run was of, or a new chat.
-pub fn closed(workflow: Option<&SharedString>, cx: &mut App) {
-    match workflow {
-        Some(workflow) => show_run(workflow, None, cx),
-        None => crate::composer::new_chat(Start::default(), cx),
+/// Where the window goes once `id` was deleted: to the workflow a run was of, or to Now.
+pub fn closed(id: &SharedString, workflow: Option<&SharedString>, cx: &mut App) {
+    if let Some(workflow) = workflow {
+        if flows(cx).read(cx).run_shown(workflow) == Some(id) {
+            show_run(workflow, None, cx);
+        }
+        return;
     }
+    let nav = cx.model().nav.clone();
+    let place = nav.read(cx).place().clone();
+    let gone = match at_chat(&place, cx).as_ref() == Some(id) {
+        true => place,
+        false => Place::Workflow(id.clone()),
+    };
+    nav.update(cx, |nav, cx| nav.replace(&gone, Place::Now, cx));
 }
 
 /// Says what went wrong atop the window.

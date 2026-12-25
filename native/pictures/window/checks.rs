@@ -39,6 +39,9 @@ pub async fn run(
     if is_asked("pages") {
         pages_work(say, scale, cx).await?;
     }
+    if is_asked("made") {
+        crate::made::a_page_follows_the_look(say, scale, cx).await?;
+    }
     if is_asked("chat") {
         a_chat_scrolls(say, scale, cx).await?;
         crate::carried::a_visual_is_carried_along(say, scale, cx).await?;

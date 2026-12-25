@@ -1,26 +1,32 @@
-//! The screens of the sidebar's Screens tab as a tree (ScreenTree.svelte): under each computer its
-//! groups, each holding its own groups and screens, and the screens in no group. A computer's or a
-//! group's New group, a screen's or a group's menu and a drag move screens and groups into groups, which
-//! the computer that keeps them keeps. rows.rs draws it of what parts.rs has, naming.rs names a group
-//! in its place, menu.rs is the menu, and drag.rs moves things by hand.
+//! The screens of every computer as the list at the side holds them (`LISTED.screens` of the design's
+//! page): their groups by name, each holding its own groups and screens, and then those in none. A
+//! group's or a screen's menu (menus.rs), New group and a drag move screens and groups into groups,
+//! which the computer that keeps them keeps. rows.rs draws it, naming.rs names a group in its place,
+//! and drag.rs moves things by hand.
 mod drag;
-mod menu;
 mod naming;
 mod parts;
 mod rows;
 
+pub use drag::Item;
+pub use naming::Names;
+
 use super::{
-    calls::{Group, Grouped, Listed, Regroup},
-    groups::{self, parent_of, with_those_above},
+    calls::{Group, Grouped, Regroup},
+    groups::{parent_of, with_those_above},
+    menus,
     shelves::Shelves,
 };
-use crate::model::{HasModel, Place};
-use drag::{Drag, Item, Press, Returning, Zone};
-use gpui_kit::{
-    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Global, Pixels, ScrollHandle,
-    SharedString, Size, Subscription, Task, Window, point, px,
+use crate::{
+    frame,
+    kit::{self, menu_here},
+    model::{HasModel, Place},
 };
-use menu::Opened;
+use drag::{Drag, Press, Returning, Zone};
+use gpui_kit::{
+    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Global, Pixels, Point,
+    ScrollHandle, SharedString, Subscription, Task, Window, point, px,
+};
 use naming::Naming;
 use std::{
     cell::RefCell,
@@ -28,56 +34,37 @@ use std::{
     rc::Rc,
 };
 
-/// What a menu is of.
-#[derive(Clone, Debug, PartialEq)]
-enum Subject {
-    Screen(Listed),
-    Group(Group),
-}
+/// What a group is named in, and what begins one, among the things of the list.
+const NAMING: &str = "screens/naming";
+const NEW_GROUP: &str = "screens/new";
+/// The menus of what stands in it.
+const MENUS: [&str; 2] = ["screenrow", "screengroup"];
 
-impl Subject {
-    fn item(&self) -> Item {
-        match self {
-            Self::Screen(screen) => Item::Screen(screen.id.clone()),
-            Self::Group(group) => Item::Group(group.id.clone()),
-        }
-    }
-
-    fn environment(&self) -> &SharedString {
-        match self {
-            Self::Screen(screen) => &screen.environment_id,
-            Self::Group(group) => &group.environment_id,
-        }
-    }
-}
-
-struct OpenMenu {
-    of: Subject,
-    /// The computer it is under, by its id and its name.
-    computer: groups::Computer,
-    opened: Entity<Opened>,
-    /// Where the list was scrolled to, and how large the window was: it closes as either changes.
-    scrolled: Pixels,
-    window: Size<Pixels>,
-}
-
-/// Where the parts of the tree stand, as they were last laid out.
+/// Where the parts of the list stand, as they were last laid out.
 #[derive(Default)]
 struct Laid {
-    /// By what each is called: a computer, a group's heading, a screen.
+    /// By what each is called: a group's heading, a screen, the field a group is named in.
     rows: HashMap<SharedString, Bounds<Pixels>>,
     zones: Vec<Zone>,
 }
 
+/// Something that comes into view once it is drawn, and gets the keyboard where it is asked to.
+#[derive(Clone, Debug)]
+enum Wanted {
+    Keyboard(SharedString),
+    Sight(SharedString),
+}
+
 pub struct Tree {
-    /// What the user searches the tab for.
+    /// What the user searches the list for.
     search: SharedString,
-    /// The computers and groups folded away.
+    /// The groups folded away.
     folded: HashSet<SharedString>,
     naming: Option<Naming>,
     /// How often something was named.
     named: usize,
-    menu: Option<OpenMenu>,
+    /// How far the list was scrolled as the menu of a row opened, which closes as that changes.
+    menu: Option<Pixels>,
     press: Option<Press>,
     drag: Option<Drag>,
     returning: Option<Returning>,
@@ -85,8 +72,7 @@ pub struct Tree {
     dragged: bool,
     laid: Rc<RefCell<Laid>>,
     handles: HashMap<SharedString, FocusHandle>,
-    /// What gets the keyboard, and comes into view, once it is drawn.
-    wanted: Option<SharedString>,
+    wanted: Option<Wanted>,
     /// Escape puts back what is dragged, wherever the keyboard is.
     escapes: Option<Subscription>,
 }
@@ -113,14 +99,6 @@ fn scroller(cx: &App) -> Option<ScrollHandle> {
 /// How far the list is scrolled.
 fn scrolled(cx: &App) -> Pixels {
     scroller(cx).map_or(px(0.), |handle| -handle.offset().y)
-}
-
-/// The key a computer is folded by, and a group of it.
-fn fold_of(computer: &str, group: Option<&str>) -> SharedString {
-    match group {
-        Some(group) => format!("{computer}/{group}").into(),
-        None => computer.to_owned().into(),
-    }
 }
 
 impl Tree {
@@ -167,26 +145,21 @@ impl Tree {
         !self.search.trim().is_empty()
     }
 
-    fn is_folded(&self, key: &str) -> bool {
-        self.folded.contains(key)
-    }
-
-    fn fold(&mut self, key: &SharedString, cx: &mut Context<Self>) {
+    fn fold(&mut self, group: &SharedString, cx: &mut Context<Self>) {
         // The click that ends a drag folds nothing.
         if self.dragged {
             return;
         }
-        if !self.folded.remove(key) {
-            self.folded.insert(key.clone());
+        if !self.folded.remove(group) {
+            self.folded.insert(group.clone());
         }
         cx.notify();
     }
 
-    /// Shows a group with those it is in and its computer, so that what goes there shows.
-    fn reveal(&mut self, computer: &str, group: Option<&str>, groups: &[Group]) {
-        self.folded.remove(&fold_of(computer, None));
+    /// Shows a group with those it is in, so that what goes there shows.
+    fn reveal(&mut self, group: Option<&str>, groups: &[Group]) {
         for id in group.map_or_else(Vec::new, |id| with_those_above(groups, id)) {
-            self.folded.remove(&fold_of(computer, Some(&id)));
+            self.folded.remove(&id);
         }
     }
 
@@ -196,16 +169,11 @@ impl Tree {
         handle.clone()
     }
 
-    fn open_screen(&mut self, screen: &Listed, cx: &mut Context<Self>) {
-        if self.dragged {
-            return;
+    /// Opens the screen, in a tab of its own where one asks for that.
+    fn open_screen(&mut self, place: Place, apart: bool, cx: &mut Context<Self>) {
+        if !self.dragged {
+            frame::go(place, apart, cx);
         }
-        let place = Place::Screen {
-            environment: screen.environment_id.clone(),
-            id: screen.id.clone(),
-        };
-        let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| nav.go(place, cx));
     }
 
     fn fail(&self, error: SharedString, cx: &mut App) {
@@ -233,24 +201,35 @@ impl Tree {
     }
 
     /// Takes a group away and leaves what it held a level up.
-    fn ungroup(&mut self, computer: &SharedString, group: &Group, cx: &mut Context<Self>) {
-        let groups = Shelves::of(cx).read(cx).groups();
-        let parent = parent_of(&groups, group);
+    pub fn ungroup(&mut self, group: &Group, cx: &mut Context<Self>) {
+        let (parent, first) = {
+            let shelves = Shelves::of(cx).read(cx);
+            let groups = shelves.groups();
+            let mut screens = shelves.screens();
+            let inside = groups
+                .iter()
+                .find(|own| own.parent.as_ref() == Some(&group.id));
+            let inside = inside.map(|own| Item::Group(own.id.clone()));
+            let held = || {
+                let held = screens.find(|screen| screen.group.as_ref() == Some(&group.id))?;
+                Some(Item::Screen(held.id.clone()))
+            };
+            (parent_of(&groups, group), inside.or_else(held))
+        };
         let change = Regroup::Delete {
             group: group.id.clone(),
         };
         let asked = Self::regroup(&group.environment_id, &change, cx);
-        let computer = computer.clone();
         cx.spawn(async move |tree, cx| {
             let answer = asked.await;
             let _ = tree.update(cx, |tree, cx| match answer {
                 Ok(_) => {
                     let groups = Shelves::of(cx).read(cx).groups();
-                    tree.reveal(&computer, parent.as_deref(), &groups);
-                    tree.wanted = Some(match parent {
-                        Some(parent) => Item::Group(parent).key(),
-                        None => rows::computer_key(&computer),
-                    });
+                    tree.reveal(parent.as_deref(), &groups);
+                    // The keyboard goes on in the group it was in, or to what it held.
+                    let next = parent.map(Item::Group).or(first);
+                    let next = next.map_or(NEW_GROUP.into(), |next| next.key());
+                    tree.wanted = Some(Wanted::Keyboard(next));
                     cx.notify();
                 }
                 Err(error) => tree.fail(error, cx),
@@ -259,10 +238,9 @@ impl Tree {
         .detach();
     }
 
-    /// Moves a screen or a group into a group, or to the top of its computer where that is none.
-    fn move_into(
+    /// Moves a screen or a group into a group, or out of all where that is none.
+    pub fn move_into(
         &mut self,
-        computer: &str,
         item: &Item,
         into: Option<SharedString>,
         follows: bool,
@@ -286,7 +264,7 @@ impl Tree {
         let Some(environment) = environment else {
             return;
         };
-        self.reveal(computer, into.as_deref(), &groups);
+        self.reveal(into.as_deref(), &groups);
         let change = match item {
             Item::Screen(id) => Regroup::MoveScreen {
                 id: id.clone(),
@@ -300,25 +278,64 @@ impl Tree {
         let moved = Self::regroup(&environment, &change, cx);
         self.tell_failure(moved, cx);
         if follows {
-            self.wanted = Some(item.key());
+            self.wanted = Some(Wanted::Keyboard(item.key()));
         }
         cx.notify();
     }
 
-    /// Gives what was wanted the keyboard, and brings it into view, now that it is where it is.
+    /// Opens the menu of `item` at the pointer, or under its row from the keyboard.
+    fn open_menu(
+        &mut self,
+        item: Item,
+        at: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.press = None;
+        let under = || {
+            let row = self.laid.borrow().rows.get(&item.key()).copied()?;
+            Some(point(row.left() + px(12.), row.bottom()))
+        };
+        let Some(at) = at.or_else(under) else { return };
+        // It gives the keyboard back to the row it is of.
+        self.handle(&item.key(), cx).focus(window, cx);
+        self.menu = Some(scrolled(cx));
+        window.defer(cx, move |window, cx| {
+            let (kind, label) = match &item {
+                Item::Screen(_) => (MENUS[0], "Screen"),
+                Item::Group(_) => (MENUS[1], "Group"),
+            };
+            let holds = move |_: &mut Window, cx: &mut App| menus::of_item(&item, cx);
+            menu_here(kind, at).label(label).open(holds, window, cx);
+        });
+    }
+
+    /// The menu of a row goes as the list is scrolled away under it.
+    fn keep_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(opened) = self.menu else { return };
+        if opened == scrolled(cx) {
+            return;
+        }
+        self.menu = None;
+        let own = kit::open_menu(cx);
+        if own.is_some_and(|menu| MENUS.contains(&menu.read(cx).kind())) {
+            window.defer(cx, kit::close_menu);
+        }
+    }
+
+    /// Brings what is wanted into view, and gives it the keyboard, now that it is where it is.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self.wanted.clone() else {
+        let Some(wanted) = self.wanted.take() else {
             return;
         };
-        let place = self.laid.borrow().rows.get(&key).copied();
-        let Some(place) = place else {
-            // It is not there: nothing takes the keyboard.
-            self.wanted = None;
-            return;
-        };
-        self.wanted = None;
-        let handle = self.handle(&key, cx);
-        window.defer(cx, move |window, cx| handle.focus(window, cx));
+        let (Wanted::Keyboard(key) | Wanted::Sight(key)) = &wanted;
+        let place = self.laid.borrow().rows.get(key).copied();
+        // Where it is not there nothing takes the keyboard.
+        let Some(place) = place else { return };
+        if let Wanted::Keyboard(key) = &wanted {
+            let handle = self.handle(key, cx);
+            window.defer(cx, move |window, cx| handle.focus(window, cx));
+        }
         if let Some(scroll) = scroller(cx) {
             let view = scroll.bounds();
             let by = match () {
@@ -337,7 +354,7 @@ impl Tree {
 impl Tree {
     /// Gives what is called `key` the keyboard.
     pub fn wants(&mut self, key: &str, cx: &mut Context<Self>) {
-        self.wanted = Some(key.to_owned().into());
+        self.wanted = Some(Wanted::Keyboard(key.to_owned().into()));
         cx.notify();
     }
 }

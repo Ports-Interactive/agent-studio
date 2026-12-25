@@ -356,9 +356,14 @@ impl Render for Sure {
             yes = yes.focused_by(first);
             dialog = dialog.first(first);
         }
-        let text = self.text.clone().map(|text| el("p").child(text));
+        let text = self.text.clone();
+        let text = text.map(|text| el("p").role("paragraph").says(text.clone()).child(text));
         let list = (!self.list.is_empty()).then(|| {
-            let entries = self.list.iter().map(|own| el("li").child(own.clone()));
+            let entries = self.list.iter();
+            let entries = entries.map(|own| {
+                let entry = el("li").role("listitem").says(own.clone());
+                entry.child(own.clone())
+            });
             el("ul.d-list").children(entries)
         });
         dialog

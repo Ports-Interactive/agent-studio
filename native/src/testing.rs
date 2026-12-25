@@ -327,15 +327,21 @@ pub fn reads(cx: &mut VisualTestContext) -> Vec<String> {
 /// The texts the window draws in sight that assistive technology is told nowhere: whoever does not see
 /// them does not know of them. Marks and dots between words say nothing to begin with.
 pub fn silent(cx: &mut VisualTestContext) -> Vec<String> {
-    let mut told = reads(cx);
+    silent_from(px(0.), cx)
+}
+
+/// The same of what lies right of `left` alone, as a page does beside the list.
+pub fn silent_from(left: Pixels, cx: &mut VisualTestContext) -> Vec<String> {
+    // Its lines may be others there than here.
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut told: Vec<String> = reads(cx).iter().map(|line| flat(line)).collect();
     let hints = told_nodes(cx).into_iter();
-    told.extend(
-        hints.filter_map(|(_, node)| Some(node["aria"]["placeholder"].as_str()?.to_owned())),
-    );
+    told.extend(hints.filter_map(|(_, node)| Some(flat(node["aria"]["placeholder"].as_str()?))));
     let drawn = cx.update(|window, _| window.drawn_texts());
     let is_told = |text: &str| {
         // One that is cut where its room ends is told whole.
-        let text = text.trim().trim_end_matches('…');
+        let cut = text.trim().ends_with('…');
+        let text = &*flat(text.trim().trim_end_matches('…'));
         // `2/5` is told as 2 of 5.
         let written = text.split_once('/').filter(|(one, all)| {
             let count =
@@ -353,12 +359,12 @@ pub fn silent(cx: &mut VisualTestContext) -> Vec<String> {
                         && own.is_some_and(char::is_alphanumeric)
                 };
                 !joins(before, text.chars().next())
-                    && (text.len() > 3 || !joins(after, text.chars().next_back()))
+                    && (cut || text.len() > 3 || !joins(after, text.chars().next_back()))
             })
         };
         !text.contains(char::is_alphanumeric) || told.iter().any(within)
     };
-    let drawn = drawn.into_iter().map(|(text, _)| text);
+    let drawn = drawn.into_iter().filter(|(_, at)| at.left() >= left).map(|(text, _)| text);
     drawn.filter(|text| !is_told(text)).collect()
 }
 

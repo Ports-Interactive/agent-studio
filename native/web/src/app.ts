@@ -1,17 +1,22 @@
 // What the page and the app tell each other (native/src/web/host.rs).
-import type { AppearanceSettings } from '$lib/appearance-settings';
+import type { KitLook, OwnLook } from '$lib/kit';
 import type { PageScroll } from '$lib/page-scroll';
 import type { ScreenCall } from '$lib/screens';
-import type { ThemeLook, ThemeMode } from '$lib/themes';
+import type { ThemeMode } from '$lib/themes';
 import type { CameraView, Lighting, ModelFormat, ModelViewImage } from '$lib/model-scene';
 
 /**
- * The device's appearance as it is kept (`agent-studio.appearance`), whether it is dark, and the
- * color the window has around the page.
+ * The device's appearance as it is kept (`agent-studio.appearance`), whether it is dark, the color the
+ * window has around the page, and what of the window's arrangement those settings have no word for.
  */
-export type Look = { appearance: string | null; mode: ThemeMode; surface: string };
+export type Look = {
+  appearance: string | null;
+  mode: ThemeMode;
+  surface: string;
+  own: OwnLook;
+};
 /** What that shows, as src/lib/frame-look.ts takes it. */
-export type Shown = { look: ThemeLook; settings: AppearanceSettings };
+export type Shown = KitLook;
 
 /** A visual, `height` as high as it was when it last showed, if it did. */
 export type Visual = { kind: 'visual'; source: string; height: number | null };

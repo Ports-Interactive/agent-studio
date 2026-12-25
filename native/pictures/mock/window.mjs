@@ -16,6 +16,9 @@ const world = JSON.parse(readFileSync(join(here, '../workspaces/world.json'), 'u
 const chat = (name) => world.names[name];
 const account = (name, provider) => world.fleet.accounts.find((own) => own.name === name && own.provider === provider).id;
 const computer = (name) => world.fleet.computers.find((own) => own.name === name).id;
+/** A workflow or a run of one, opened as its row opens it once the store is read. */
+const flow = (name) => `workflow:${world.names.flows[name]}`;
+const screen = (title) => ['click', `screen:${world.screens.list.find((own) => own.title === title).id}`];
 /** Three chats of the sample world as the runs of a comparison, the first of them picked. */
 const compared = ['Round the heights to a tenth', 'Sort the stations from north to south', 'Larger hours on a phone'].map(
   (title) => world.conversations.findLast((one) => one.title === title),
@@ -48,8 +51,21 @@ const MORE = {
 const PLACES = {
   chat: [chat('tide')],
   history: [chat('tide'), ['click', 'list/history']],
-  flows: [chat('tide'), ['click', 'list/flows']],
-  screens: [chat('tide'), ['click', 'list/screens']],
+  flowlist: [chat('tide'), ['click', 'list/flows']],
+  flows: [flow('ship'), ['away']],
+  step: [flow('ship'), ['click', 'card/n2'], ['away']],
+  flowrun: [flow('ship/r9'), ['away']],
+  goal: [flow('issues'), ['away']],
+  loop: [flow('morning'), ['click', 'card/n3'], ['away']],
+  timed: [flow('morning'), ['click', 'card/n1'], ['away']],
+  alarm: [flow('alarm'), ['click', 'card/n5'], ['away']],
+  flowsteps: [flow('ship'), ['click', 'card/n3'], ['click', 'w-more'], ['away']],
+  flowruns: [flow('ship'), ['click', 'tab/runs'], ['away']],
+  flownew: [chat('tide'), ['click', 'list/flows'], ['click', 'new-workflow'], ['away']],
+  screens: [chat('tide'), ['click', 'list/screens'], screen('Road to 2.0'), ['away']],
+  screenmenu: [chat('tide'), ['click', 'list/screens'], screen('Road to 2.0'), ['click', 'screen/more'], ['away']],
+  screengroup: [chat('tide'), ['click', 'list/screens'], screen('Road to 2.0'), ['menu', `group:${world.screens.groups[0].id}`], ['away']],
+  screenjobs: [chat('tide'), ['click', 'list/screens'], screen('Room on the server'), ['click', 'screen/jobs'], ['away']],
   question: [chat('map')],
   plan: [chat('offline')],
   limit: [chat('last')],

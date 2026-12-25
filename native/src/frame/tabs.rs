@@ -31,6 +31,10 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
         name: name.to_owned().into(),
         end: None,
     };
+    // A workflow that shows the chat that makes it is still that workflow.
+    if let Some(id) = workflows::made_at(place, cx) {
+        return shows(&Place::Workflow(id), cx);
+    }
     match place {
         Place::Chat(id) => {
             let row = cx.model().workspace.read(cx).row(id).cloned();
@@ -56,9 +60,11 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
             end: sidebar::flow_light_of(id, cx).draw().map(Into::into),
         },
         Place::Screen { id, .. } => Shows {
-            mark: icon("layout-dashboard", 15.).into(),
-            name: screens::title(id, cx),
-            end: None,
+            mark: icon(&screens::icon_of(id, cx), 15.).into(),
+            name: Some(screens::title(id, cx))
+                .filter(|name| !name.is_empty())
+                .unwrap_or("Screen".into()),
+            end: screens::works(id, cx).then(|| el("i.light.work").into()),
         },
         Place::Result { chat, id } => plain(&panel::result_name(chat, id, cx), "app-window"),
         Place::NewChat => {

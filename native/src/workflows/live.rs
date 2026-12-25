@@ -1,8 +1,18 @@
 //! What a workflow's graph and settings read of the app: how things are called, and what the chats of
 //! a run do now.
-use super::{cards::Chats, words::Names};
+use super::{
+    graph::Chats,
+    replies::{Part, said},
+    words::Names,
+};
 use crate::{
-    model::{ActivityStatus, Block, HasModel, Message, Tool},
+    model::{
+        ActivityStatus, Block, HasModel, Location, Message, Provider, Tool,
+        folder_icons::FolderIcons,
+        names::{model_name, selected_model_name},
+        places::folder_name,
+    },
+    screens,
     work::{
         action::{Beside, action},
         outcome::Outcome,
@@ -29,6 +39,16 @@ pub fn account_name(connection: &str, cx: &App) -> Option<SharedString> {
     Some(fleet.account_of(connection)?.name.clone())
 }
 
+/// The folder a workflow's document names, as the window's own places are.
+pub fn location(place: &agent_studio_core::sends::places::Place) -> Location {
+    Location {
+        computer_id: place.computer_id.clone().into(),
+        environment_id: place.environment_id.clone().into(),
+        execution_environment_id: place.execution_environment_id.clone().map(Into::into),
+        path: place.path.clone().into(),
+    }
+}
+
 impl Names for Live<'_> {
     fn computer(&self, environment: &str) -> Option<String> {
         if environment.is_empty() {
@@ -45,6 +65,47 @@ impl Names for Live<'_> {
     fn workflow(&self, id: &str) -> Option<String> {
         let flows = self.0.model().flows.read(self.0);
         flows.summary(id).map(|summary| summary.title.clone())
+    }
+
+    fn is_here(&self, environment: &str) -> bool {
+        let workspace = self.0.model().workspace.read(self.0);
+        workspace.installation().is_some_and(|here| here.id == environment)
+    }
+
+    fn model(&self, provider: Provider, id: &str) -> SharedString {
+        if id.is_empty() {
+            return provider.name().into();
+        }
+        let accounts = self.0.model().accounts.read(self.0);
+        match accounts.listed(provider, None) {
+            Some(catalog) => selected_model_name(id, catalog),
+            None => model_name(id),
+        }
+    }
+
+    fn folder(
+        &self,
+        place: &agent_studio_core::sends::places::Place,
+    ) -> Option<(Option<SharedString>, SharedString)> {
+        let location = location(place);
+        if !location.has_folder() {
+            return None;
+        }
+        let settings = self.0.model().workspace.read(self.0).settings();
+        let icons = FolderIcons::new(&settings.folder_icons);
+        let name = folder_name(&location.path).to_owned();
+        Some((icons.of(&location).cloned(), name.into()))
+    }
+
+    fn chat(&self, id: &str) -> Option<String> {
+        let workspace = self.0.model().workspace.read(self.0);
+        Some(workspace.row(id)?.title.to_string())
+    }
+
+    fn screen(&self, environment: &str, id: &str) -> Option<String> {
+        let kept = screens::kept(environment, self.0).into_iter();
+        let mut kept = kept.filter(|(own, _)| own == id);
+        kept.next().map(|(_, title)| title.to_string())
     }
 }
 
@@ -111,8 +172,14 @@ impl Chats for Live<'_> {
         asks == Some(true)
     }
 
-    fn title(&self, chat: &str) -> Option<SharedString> {
-        let workspace = self.0.model().workspace.read(self.0);
-        Some(workspace.row(chat)?.title.clone())
+    fn said(&self, chat: &str, message: &str) -> Option<String> {
+        said(chat, Part::Reply(message.to_owned().into()), self.0)
+    }
+
+    fn last(&self, chat: &str) -> Option<String> {
+        let last = self.newest(chat, |message| {
+            (message.is_reply() && !message.is_running()).then(|| message.text())
+        });
+        last.filter(|text| !text.trim().is_empty())
     }
 }

@@ -232,7 +232,7 @@ impl Shown {
             let shown = entering(&"workspace".into(), look.duration, window, cx);
             return faded(page, shown).reaching(px(24.)).into_any_element();
         }
-        // A screen stands on the window's own ground, its page in a frame.
+        // The page of a screen is live, and fills the card to its corners.
         if matches!(place, Place::Screen { .. }) {
             let id = SharedString::from(format!("{place:?}"));
             let shown = entering(&id.into(), look.duration, window, cx);

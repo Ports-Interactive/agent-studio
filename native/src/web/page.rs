@@ -8,7 +8,7 @@ use super::{
 use crate::{
     chat::{FindNext, FindPrevious},
     frame::keys,
-    look::{self, HasLook, appearance},
+    look::{self, Arranged, HasLook, appearance, arranged::Motion, themes::Theme, vars},
     pictures::Picture,
     window::{ReloadWindow, ZoomIn, ZoomOut, ZoomReset},
 };
@@ -21,7 +21,7 @@ use gpui_kit::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::OsStr,
     fmt::Display,
     path::PathBuf,
@@ -1039,16 +1039,108 @@ impl Place {
     }
 }
 
+/// What the kit of screens and visuals draws with (src/lib/kit), of the values the window's own sheets
+/// go by. Its letters come with the settings, whose fonts a page gets as data.
+const KIT: [&str; 47] = [
+    "--bg",
+    "--surface-1",
+    "--surface-2",
+    "--surface-3",
+    "--surface-overlay",
+    "--hover",
+    "--active",
+    "--selected",
+    "--input-bg",
+    "--border",
+    "--border-strong",
+    "--border-hover",
+    "--text",
+    "--text-secondary",
+    "--text-muted",
+    "--text-faint",
+    "--accent",
+    "--accent-hover",
+    "--accent-fg",
+    "--accent-strong",
+    "--accent-text",
+    "--accent-soft",
+    "--accent-soft-hover",
+    "--accent-border",
+    "--focus-ring",
+    "--success",
+    "--warning",
+    "--danger",
+    "--danger-solid",
+    "--pace-good",
+    "--pace-steady",
+    "--pace-watch",
+    "--pace-danger",
+    "--meter-track",
+    "--code-bg",
+    "--scrollbar",
+    "--shadow-lg",
+    "--fs",
+    "--fs-s",
+    "--fs-xs",
+    "--code-fs",
+    "--r1",
+    "--r2",
+    "--r3",
+    "--pill",
+    "--dot",
+    "--liga",
+];
+
+/// The look as pages are told it, and what it was worked out from: they ask at every frame.
+struct Worked {
+    own: Rc<Arranged>,
+    themes: Rc<Vec<Theme>>,
+    mode: look::Mode,
+    told: Value,
+}
+
+thread_local! {
+    static WORKED: RefCell<Option<Worked>> = const { RefCell::new(None) };
+}
+
 /// The look its own page works out what it shows from (native/web/src/app.ts).
 pub(super) fn look_of(surface: Hsla, cx: &App) -> Value {
+    let (own, themes, mode) = (cx.own(), look::themes(cx), look::mode(cx));
+    let mut told = WORKED.with_borrow_mut(|worked| {
+        let known = worked.as_ref().filter(|known| {
+            known.mode == mode && Rc::ptr_eq(&known.own, &own) && Rc::ptr_eq(&known.themes, &themes)
+        });
+        if let Some(known) = known {
+            return known.told.clone();
+        }
+        let values = vars::values(&own, mode, &themes).into_iter();
+        let values: serde_json::Map<String, Value> = values
+            .filter(|(name, _)| KIT.contains(&name.as_str()))
+            .map(|(name, value)| (name, value.into()))
+            .collect();
+        let told = json!({
+            "appearance": look::settings(cx).text(),
+            "mode": match cx.look().mode {
+                look::Mode::Dark => appearance::Preference::Dark.text(),
+                look::Mode::Light => appearance::Preference::Light.text(),
+            },
+            "own": {
+                "values": values,
+                "pixels": own.is_pixels(),
+                "lines": own.lines.word(),
+                "still": own.motion == Motion::Off,
+            },
+        });
+        *worked = Some(Worked {
+            own,
+            themes,
+            mode,
+            told: told.clone(),
+        });
+        told
+    });
     let color = Rgba::from(surface);
     let [r, g, b] = [color.r, color.g, color.b].map(|value| (value * 255.).round());
-    json!({
-        "surface": format!("rgb({r} {g} {b})"),
-        "appearance": look::settings(cx).text(),
-        "mode": match cx.look().mode {
-            look::Mode::Dark => appearance::Preference::Dark.text(),
-            look::Mode::Light => appearance::Preference::Light.text(),
-        },
-    })
+    told["surface"] = format!("rgb({r} {g} {b})").into();
+    told
 }

@@ -147,6 +147,81 @@ async fn a_scheduled_workflow_runs_from_start_to_end_with_no_window() {
     );
 }
 
+/// A run that failed has ended, and a computer takes up those in progress alone. The window has it go on
+/// from the step that failed by writing it as one in progress with the command that tries it again.
+#[tokio::test]
+async fn a_failed_run_that_is_put_back_to_work_goes_on_from_its_step() {
+    let theater = with_workflow(json!({"trigger": "manual"}), &[]);
+    let at = super::js::iso(now() - 60_000);
+    let id = "c0000000-0000-4000-8000-00000000000b";
+    let first = "d0000000-0000-4000-8000-000000000001";
+    let second = "d0000000-0000-4000-8000-000000000002";
+    let third = "d0000000-0000-4000-8000-000000000003";
+    let step = |id: &str, node: &str, status: &str, more: Value| {
+        let mut step = json!({
+            "id": id, "revision": 1, "nodeId": node, "scope": "", "status": status,
+            "attempts": 1, "createdAt": at, "startedAt": at, "endedAt": at,
+        });
+        for (name, value) in more.as_object().unwrap() {
+            step[name] = value.clone();
+        }
+        step
+    };
+    let keeps = json!({"values": [{"name": "line", "value": "A line", "json": false}]});
+    let body = json!({
+        "mode": "static", "title": "A line", "status": "failed", "detail": "It went wrong.",
+        "createdAt": at, "updatedAt": at, "startedAt": at, "endedAt": at,
+        "createdBy": {"kind": "user"},
+        "driver": {"preferred": theater.computer, "elsewhere": false},
+        "trigger": {"nodeId": "start", "kind": "manual", "text": ""},
+        "graph": {
+            "nodes": [
+                {"id": "start", "key": "start", "type": "start", "title": "Start", "config": {}},
+                {"id": "keep", "key": "keep", "type": "set", "title": "Keep", "config": keeps},
+                {"id": "end", "key": "end", "type": "end", "title": "End",
+                    "config": {"output": "{{keep.json.line}}"}},
+            ],
+            "edges": [
+                {"id": "a", "source": "start", "target": "keep"},
+                {"id": "b", "source": "keep", "target": "end"},
+            ],
+        },
+        "activations": [
+            step(first, "start", "done", json!({"output": {"port": "out"}})),
+            step(second, "keep", "failed", json!({"error": "It went wrong."})),
+        ],
+    });
+    let put = |expected: Option<u64>, body: &Value| Write {
+        id: id.into(),
+        kind: DocKind::Run,
+        expected,
+        body: body.clone(),
+        events: Vec::new(),
+    };
+    // It failed before this computer started.
+    let root = theater.app.path().app_local_data_dir().unwrap().join("workflows");
+    let saved = Store::new(root).put(put(None, &body)).unwrap();
+    super::keep_running(&theater.app);
+    while theater.app.state::<super::Workflows>().backend().is_none() {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    run_when(&theater, "failed", |run| run["status"] == "failed").await;
+    let mut again = body;
+    again["status"] = "running".into();
+    again["detail"] = "".into();
+    again.as_object_mut().unwrap().remove("endedAt");
+    again["commands"] =
+        json!([{"id": third, "kind": "retry", "activationId": second, "at": super::js::iso(now())}]);
+    let revision = saved["doc"]["revision"].as_u64();
+    let saved = ask(&theater, Request::Put(put(revision, &again))).await;
+    assert_eq!(saved["ok"], true, "{saved}");
+    let run = run_when(&theater, "goes on to its end", |run| run["status"] == "completed").await;
+    assert_eq!(run["body"]["output"], "A line");
+    let steps: Vec<_> = run["body"]["activations"].as_array().unwrap().iter().collect();
+    assert_eq!(steps.len(), 3, "each step ran once: {steps:?}");
+    assert_eq!((&steps[1]["id"], &steps[1]["status"]), (&json!(second), &json!("done")));
+}
+
 #[tokio::test]
 async fn a_relay_s_store_takes_this_computer_s_workflows_and_their_runs() {
     let since = super::js::iso(now() - 10 * 60_000);

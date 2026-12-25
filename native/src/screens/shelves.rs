@@ -1,6 +1,6 @@
 //! What each computer keeps of screens, as it last listed them, for the app's life (`refreshScreens` and
-//! `regroupOnHost` in src/routes/+page.svelte). The sidebar's tree and its tab's count, a page's title
-//! and what groups a menu offers all read it here. This computer's own are read from the start, the
+//! `regroupOnHost` in src/routes/+page.svelte). The sidebar's tree, a page's head and what groups a menu
+//! offers all read it here. This computer's own are read from the start, the
 //! others' once the tab opens, and a computer that cannot be reached shows them as last read.
 use super::{
     calls::{self, Group, Grouped, Kept, Listed, Regroup},
@@ -39,6 +39,8 @@ pub struct Shown {
     pub section: Section,
     /// The environment whose screens a new group at its top holds.
     pub environment: Option<SharedString>,
+    /// It is this computer itself.
+    pub here: bool,
     /// Its Agent Studio groups screens.
     pub groups: bool,
     pub online: bool,
@@ -110,10 +112,11 @@ pub fn is_online(environment: &str, cx: &App) -> bool {
     cx.model().accounts.read(cx).is_online(environment, cx)
 }
 
-/// Why something was refused, in words. A computer of a release before groups knows no such request.
-fn told(error: String) -> SharedString {
+/// Why something was refused, in words. A computer of a release before it could `do` that knows no such
+/// request.
+pub fn told(error: String, does: &str) -> SharedString {
     if error.contains("unknown variant") {
-        return "This computer’s Agent Studio does not group screens yet.".into();
+        return format!("This computer’s Agent Studio does not {does} screens yet.").into();
     }
     error.into()
 }
@@ -279,7 +282,7 @@ impl Shelves {
             cx.notify();
         }
         cx.spawn(async move |shelves, cx| {
-            let answer = asked.await.map_err(told);
+            let answer = asked.await.map_err(|error| told(error, "group"));
             let _ = shelves.update(cx, |shelves, cx| {
                 if shelves.session != session {
                     return;
@@ -317,6 +320,13 @@ impl Shelves {
         self.computers.iter().flat_map(|(_, shelf)| &shelf.screens)
     }
 
+    /// Whether the computer of `environment` groups its screens, which one of an earlier release does not.
+    pub fn is_grouped(&self, environment: &str, cx: &App) -> bool {
+        let host = host_of(environment, cx);
+        let shelf = host.and_then(|host| self.shelf(&host));
+        shelf.is_some_and(|shelf| shelf.groups.is_some())
+    }
+
     /// Every computer's groups.
     pub fn groups(&self) -> Vec<Group> {
         let groups = self
@@ -344,7 +354,9 @@ impl Shelves {
         let screens: Vec<Listed> = self.screens().cloned().collect();
         let of = |environment: &str| computer_of(environment, cx);
         let sections = groups::tree(&self.groups(), &screens, of, search);
-        let fleet = &cx.model().workspace.read(cx).settings().fleet;
+        let workspace = cx.model().workspace.read(cx);
+        let fleet = &workspace.settings().fleet;
+        let here = workspace.installation().and_then(|own| of(&own.id));
         let shown = sections.into_iter().map(|section| {
             let mut places = fleet.environments.iter();
             // A new group at the top of a computer holds the screens of its own environment.
@@ -353,6 +365,9 @@ impl Shelves {
             let mut places = fleet.environments.iter();
             Shown {
                 environment: own.map(|own| own.id.clone()),
+                here: here
+                    .as_ref()
+                    .is_some_and(|here| here.id == section.computer.id),
                 groups: shelf.is_some_and(|shelf| shelf.groups.is_some()),
                 online: places.any(|place| {
                     *place.view_id() == section.computer.id && is_online(&place.id, cx)

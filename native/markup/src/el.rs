@@ -669,11 +669,22 @@ impl El {
     }
 
     /// The text in it, with that of the elements in it or without.
-    fn words(&self, all: bool) -> String {
+    pub fn words(&self, all: bool) -> String {
         let mut words = String::new();
+        let mut after = false;
         for child in &self.children {
+            // What stands beside another is a word of its own.
+            let joins = |words: &str, text: &str| {
+                let ends = words.chars().next_back().is_some_and(char::is_alphanumeric);
+                ends && text.chars().next().is_some_and(char::is_alphanumeric)
+            };
             match child {
-                Child::Text(text) => words.push_str(text),
+                Child::Text(text) => {
+                    if after && joins(&words, text) {
+                        words.push(' ');
+                    }
+                    words.push_str(text);
+                }
                 Child::El(el) if all && el.drawing.is_none() => {
                     if !words.is_empty() && !words.ends_with(' ') {
                         words.push(' ');
@@ -685,6 +696,7 @@ impl El {
                 }
                 _ => {}
             }
+            after = !matches!(child, Child::Text(_));
         }
         words
     }
@@ -1416,6 +1428,8 @@ impl Element for El {
                 })
             })
         };
+        // As it was laid out with, for what the window draws in it by itself.
+        let text = written(&computed, laid.tint);
         let hitbox = match &mut self.interactivity {
             Some(own) => own.prepaint(
                 id,
@@ -1431,7 +1445,7 @@ impl Element for El {
                 },
             ),
             None => {
-                draw(Point::default(), window, cx);
+                window.with_text_style(text, |window| draw(Point::default(), window, cx));
                 None
             }
         };
@@ -1480,13 +1494,7 @@ impl Element for El {
                 })
             })
         };
-        let text = (!sets_nothing(&computed)).then(|| {
-            let mut text = computed.style.text.clone();
-            if laid.tint.is_none() {
-                text.color = Some(tinted(computed.letters.color));
-            }
-            text
-        });
+        let text = written(&computed, laid.tint);
         let interactivity = &mut self.interactivity;
         let shown = self.drawing.as_ref().zip(laid.shown.as_ref());
         let whole = |window: &mut Window| {
@@ -1535,9 +1543,26 @@ fn sets_nothing(computed: &Computed) -> bool {
     let around = around();
     let same = around.is_some_and(|around| {
         let around = around.computed();
-        Rc::ptr_eq(&around.letters, &computed.letters) && !around.cuts_text()
+        // The same ones may have been worked out more than once.
+        let as_around = Rc::ptr_eq(&around.letters, &computed.letters)
+            || around.letters == computed.letters;
+        as_around && !around.cuts_text()
     });
     same && !computed.cuts_text() && computed.underline.is_none() && !computed.strikes
+}
+
+/// How text in an element is set, for whatever draws some of its own in it.
+fn written(
+    computed: &Computed,
+    tint: Option<(gpui_kit::Hsla, gpui_kit::Hsla)>,
+) -> Option<gpui_kit::TextStyleRefinement> {
+    (!sets_nothing(computed)).then(|| {
+        let mut text = computed.style.text.clone();
+        if tint.is_none() {
+            text.color = Some(tinted(computed.letters.color));
+        }
+        text
+    })
 }
 
 // ---------- before and after ----------

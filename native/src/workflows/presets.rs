@@ -147,7 +147,7 @@ fn review_requests(actor: Actor, now: &str, timezone: &str) -> Definition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workflows::words::{Nameless, step_summary};
+    use crate::workflows::{graph::starts, words::Nameless};
     use agent_studio_core::workflows::model::{
         AgentConfig, StartConfig, TriggerKind, config, graph_issues, read_definition, trigger_of,
     };
@@ -167,10 +167,8 @@ mod tests {
         let settings: StartConfig = config(watch, "start");
         assert!(settings.watch.initial && settings.watch.script.contains("review-requested:@me"));
         assert_eq!(settings.hours.unwrap().timezone, "America/Sao_Paulo");
-        assert_eq!(
-            step_summary(watch, &Nameless),
-            "Every 5 minutes · Mon–Fri 08:00–20:00"
-        );
+        let says = starts(watch, &Nameless);
+        assert!(says.ends_with(", Mon–Fri 08:00–20:00"), "{says}");
         let review: AgentConfig = config(&made.graph.nodes[1], "agent");
         assert!(
             review

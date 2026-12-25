@@ -17,7 +17,7 @@ fn editors() -> Vec<Value> {
     screens.map(|title| screen(title, title, PAGE)).collect()
 }
 
-/// What the tab shows, those a group holds between brackets.
+/// What the list shows, those a group holds between brackets.
 fn outline(sections: &[Section]) -> String {
     fn list(groups: &[Node], screens: &[super::super::calls::Listed]) -> String {
         let groups = groups
@@ -56,10 +56,9 @@ impl Window_<'_> {
     }
 
     fn new_group(&mut self, name: &str) {
-        self.point("computer:here");
-        click("computer:here/new", self.cx);
+        click("screens/new", self.cx);
         assert_eq!(focused(self.cx), None, "a field shows it by itself");
-        assert!(self.is("screens/naming"));
+        assert!(self.is("screens/naming") && !self.is("screens/new"));
         self.types(name);
     }
 
@@ -72,14 +71,14 @@ impl Window_<'_> {
     }
 
     /// Opens the menu of what is named with the pointer.
-    fn asks(&mut self, name: &str) {
+    pub fn asks(&mut self, name: &str) {
         let at = self.point(name);
         self.cx
             .simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
         self.cx
             .simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
         settle(self.cx);
-        assert!(self.is("screens/menu"), "{name} has a menu");
+        assert!(self.is("menu"), "{name} has a menu");
     }
 
     /// Presses `from` and drags it over `to`, step by step.
@@ -134,18 +133,18 @@ fn screens_go_in_groups_named_in_their_place(cx: &mut TestAppContext) {
     // A screen's menu moves it, and the keyboard opens the same one and follows the screen.
     window.asks("screen:Bluevox editor");
     let text = window.text();
-    assert!(text.contains("Menu Actions for Bluevox editor"), "{text}");
-    click(
-        &format!("screens/menu/to/{}", &unreal["group:".len()..]),
-        window.cx,
-    );
-    assert!(!window.is("screens/menu"));
+    assert!(text.contains("Menu Screen"), "{text}");
+    window.chooses("Unreal editors");
+    assert!(!window.is("menu"));
     keys("shift-f10", window.cx);
-    assert!(window.is("screens/menu"), "it kept the keyboard");
+    assert!(window.is("menu"), "it kept the keyboard");
     keys("escape", window.cx);
     assert_eq!(window.focus().as_deref(), Some("screen:Bluevox editor"));
+    // The one it is in is checked, and asks nothing of its computer.
+    keys("shift-f10 u enter", window.cx);
+    assert_eq!(window.keeper.asked("moveScreen").len(), 1);
     window.asks("screen:NationGame editor");
-    keys("enter", window.cx);
+    window.chooses("Unreal editors");
     assert_eq!(
         window.tree(),
         "Unreal editors(NationGame editor, Bluevox editor), Daily work log, Ticket queue, \
@@ -154,7 +153,7 @@ fn screens_go_in_groups_named_in_their_place(cx: &mut TestAppContext) {
     assert_eq!(window.focus().as_deref(), Some("screen:NationGame editor"));
     // A group inside a group, from the group's menu.
     window.asks(&unreal);
-    click("screens/menu/new", window.cx);
+    window.chooses("New group inside");
     window.types("Builds");
     let builds = window.group("Builds");
     assert_eq!(window.focus().as_deref(), Some(&*builds));
@@ -165,12 +164,12 @@ fn screens_go_in_groups_named_in_their_place(cx: &mut TestAppContext) {
     );
     // A new group for a screen that has it at once.
     window.asks("screen:Daily work log");
-    click("screens/menu/new", window.cx);
+    window.chooses("New group");
     window.types("Linear");
     assert!(window.tree().contains("Linear(Daily work log)"));
     // Renamed in place: what is typed takes the place of the name it had.
-    window.asks(&builds);
-    click("screens/menu/rename", window.cx);
+    click(&format!("{builds}/more"), window.cx);
+    window.chooses("Rename");
     window.types("Build tools");
     assert_eq!(window.focus().as_deref(), Some(&*builds));
     assert!(window.tree().contains("Unreal editors(Build tools(),"));
@@ -188,13 +187,13 @@ fn screens_go_in_groups_named_in_their_place(cx: &mut TestAppContext) {
     );
     // Taking a group away leaves what it held a level up.
     window.asks(&unreal);
-    click("screens/menu/ungroup", window.cx);
+    window.chooses("Ungroup");
     assert_eq!(
         window.tree(),
         "Build tools(), Linear(Daily work log), Ticket queue, NationGame editor, \
          CityBuilder editor, Bluevox editor"
     );
-    assert_eq!(window.focus().as_deref(), Some("computer:here"));
+    assert_eq!(window.focus().as_deref(), Some(&*builds), "it held that");
 }
 
 #[gpui_kit::test]
@@ -209,15 +208,14 @@ fn a_name_that_is_taken_is_refused_in_its_place(cx: &mut TestAppContext) {
     // Escape leaves it, and the keyboard goes back to where it was.
     keys("escape", window.cx);
     assert!(!window.is("screens/naming"));
-    assert_eq!(window.focus().as_deref(), Some("computer:here/new"));
+    assert_eq!(window.focus().as_deref(), Some("screens/new"));
     // A name of nothing names nothing.
-    click("computer:here/new", window.cx);
+    click("screens/new", window.cx);
     window.types("  ");
     assert!(!window.is("screens/naming"));
     assert_eq!(window.keeper.regrouped(), ["createGroup", "createGroup"]);
     // One the keyboard leaves is saved, and that stays where it went.
-    window.point("computer:here");
-    click("computer:here/new", window.cx);
+    click("screens/new", window.cx);
     window.cx.simulate_input("Edvisor");
     click("write", window.cx);
     assert!(!window.is("screens/naming"));
@@ -254,21 +252,16 @@ fn a_drag_lands_in_the_group_under_the_pointer(cx: &mut TestAppContext) {
     window.lets_go("screen:Daily work log");
     assert_eq!(window.keeper.regrouped().len(), before);
     window.asks(&edvisor);
-    let text = window.text();
-    let places: Vec<_> = text
-        .lines()
-        .filter(|line| line.starts_with("MenuItemRadio"))
-        .collect();
-    assert_eq!(places, ["MenuItemRadio Desktop"]);
+    assert_eq!(window.entry("None"), None, "there is no other group for it");
     keys("escape", window.cx);
     // Escape puts it back.
     window.drags("screen:Ticket queue", &edvisor);
     keys("escape", window.cx);
     window.lets_go(&edvisor);
     assert_eq!(window.keeper.regrouped().len(), before);
-    // To the top of its computer again.
-    window.drags("screen:CityBuilder editor", "computer:here");
-    window.lets_go("computer:here");
+    // Out of its groups again.
+    window.drags("screen:CityBuilder editor", "screens/new");
+    window.lets_go("screens/new");
     assert!(window.tree().starts_with("Edvisor(Unreal editors()), "));
     // What is let go of is pressed again as before.
     click("screen:Ticket queue", window.cx);
@@ -282,22 +275,19 @@ fn what_is_folded_shows_while_a_search_finds_something_in_it(cx: &mut TestAppCon
     window.new_group("Unreal editors");
     let unreal = window.group("Unreal editors");
     window.asks("screen:Bluevox editor");
-    keys("enter", window.cx);
+    window.chooses("Unreal editors");
     click(&unreal, window.cx);
     assert!(!window.is("screen:Bluevox editor"));
     window.searches("bluevox");
     assert!(window.is("screen:Bluevox editor") && !window.is("screen:Ticket queue"));
     window.searches("nothing");
-    assert!(window.text().contains("No matches"));
+    assert!(window.text().contains("Nothing found"));
     window.searches("");
     assert!(!window.is("screen:Bluevox editor"));
     // What goes into a folded group unfolds it.
     window.asks("screen:NationGame editor");
-    keys("enter", window.cx);
+    window.chooses("Unreal editors");
     assert!(window.is("screen:NationGame editor") && window.is("screen:Bluevox editor"));
-    // A computer folds away too.
-    click("computer:here", window.cx);
-    assert!(!window.is(&unreal));
 }
 
 #[gpui_kit::test]
@@ -309,7 +299,7 @@ fn a_refused_move_says_why_and_goes_back(cx: &mut TestAppContext) {
         .refuses(Some("Cannot save the screen groups."));
     let before = window.tree();
     window.asks("screen:Bluevox editor");
-    keys("enter", window.cx);
+    window.chooses("Unreal editors");
     let told = window
         .cx
         .update(|_, cx| cx.model().nav.read(cx).notice().cloned());
@@ -339,14 +329,107 @@ fn a_computer_of_an_earlier_release_has_no_groups(cx: &mut TestAppContext) {
     });
     settle(window.cx);
     assert_eq!(window.count(), Some(5));
-    window.point("computer:here");
-    assert!(!window.is("computer:here/new"));
-    let at = window.point("screen:Bluevox editor");
-    window
-        .cx
-        .simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    assert!(!window.is("screens/new"));
+    window.asks("screen:Bluevox editor");
+    assert_eq!(window.entry("None"), None);
+    assert!(window.entry("Delete").is_some());
+}
+
+/// The screens of every computer stand in one list, which says of those elsewhere where that is.
+#[gpui_kit::test]
+fn a_new_group_goes_on_the_computer_that_is_chosen(cx: &mut TestAppContext) {
+    let mut window = open(vec![prs()], cx);
+    let keeper = Keeper::new(vec![{
+        let mut own = screen("far", "Builds", PAGE);
+        own["environmentId"] = "away".into();
+        own["updatedAt"] = "2026-12-22T13:00:00.000Z".into();
+        own
+    }]);
+    keeper.stand_apart(&window.staged);
+    let presence = |online: bool| {
+        let peers = json!({ "peers": [{ "environmentId": "away", "online": online }],
+            "work": [] });
+        move |_: &Value| Ok::<_, String>(peers.clone())
+    };
+    window.staged.answers("relay_devices", presence(true));
+    for _ in 0..10 {
+        settle(window.cx);
+    }
+    let text = window.text();
+    assert!(text.contains("Button Builds, Laptop"), "{text}");
+    assert!(text.contains("Button My pull requests"), "{text}");
+    // The newest first, whichever computer keeps them.
+    let far = place("screen:far", window.cx).unwrap();
+    assert!(far.top() < place("screen:prs", window.cx).unwrap().top());
+    click("screens/new", window.cx);
+    window.chooses("Laptop");
+    window.types("Servers");
+    assert_eq!(keeper.regrouped(), ["createGroup"]);
+    assert!(window.keeper.regrouped().is_empty());
+    let servers = window.group("Servers");
+    let text = window.text();
+    assert!(
+        text.contains("Button Servers, Laptop") && text.contains("Empty"),
+        "{text}"
+    );
+    // It takes what is on its own computer alone.
+    window.drags("screen:prs", &servers);
+    window.lets_go(&servers);
+    assert!(window.keeper.regrouped().is_empty());
+    window.drags("screen:far", &servers);
+    window.lets_go(&servers);
+    assert_eq!(keeper.regrouped(), ["createGroup", "moveScreen"]);
+    assert!(
+        window.text().contains("Button Builds\n"),
+        "its group says where it is"
+    );
+    // Where that is not there nothing of it changes, and it says so.
+    window.staged.answers("relay_devices", presence(false));
+    for _ in 0..10 {
+        settle(window.cx);
+    }
+    let text = window.text();
+    assert!(text.contains("Button Servers, Laptop, offline"), "{text}");
+    window.asks("screen:far");
+    let off = disabled(window.cx);
+    for entry in ["MenuItem Rename", "MenuItem New group", "MenuItem Delete"] {
+        assert!(off.contains(&entry.to_owned()), "{entry}: {off:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_screen_opens_in_a_tab_of_its_own_with_the_middle_button(cx: &mut TestAppContext) {
+    let mut window = open(editors(), cx);
+    let tabs = |window: &mut Window_| {
+        let count = window
+            .cx
+            .update(|_, cx| cx.model().nav.read(cx).tabs().len());
+        (count, window.shown())
+    };
+    click("screen:Ticket queue", window.cx);
+    let (before, _) = tabs(&mut window);
+    let at = window.point("screen:Daily work log");
+    let none = Modifiers::default();
+    window.cx.simulate_mouse_down(at, MouseButton::Middle, none);
+    window.cx.simulate_mouse_up(at, MouseButton::Middle, none);
     settle(window.cx);
-    assert!(!window.is("screens/menu"));
+    let (after, shown) = tabs(&mut window);
+    assert_eq!(after, before + 1);
+    assert!(matches!(shown, Place::Screen { id, .. } if id == "Daily work log"));
+}
+
+/// From its own page a screen goes into a new group whatever the list at the side shows.
+#[gpui_kit::test]
+fn a_new_group_is_named_from_the_head_of_a_screen(cx: &mut TestAppContext) {
+    let mut window = open(vec![prs()], cx);
+    window.open_screen("prs", PAGE);
+    window.asks_of_it("New group");
+    assert!(window.is("name") && window.text().contains("Dialog New group"));
+    window.types("Mine");
+    assert!(!window.is("name"));
+    assert_eq!(window.tree(), "Mine(My pull requests)");
+    window.asks_of_it("None");
+    assert_eq!(window.tree(), "Mine(), My pull requests");
 }
 
 #[gpui_kit::test]
@@ -356,6 +439,12 @@ fn a_long_tree_follows_what_has_the_keyboard_and_what_is_dragged(cx: &mut TestAp
         screen(&title, &title, PAGE)
     });
     let mut window = open(many.collect(), cx);
+    // What begins a group is at its end, and is named there.
+    window.cx.update(|_, cx| {
+        let tree = Tree::of(cx);
+        tree.update(cx, |tree, cx| tree.wants("screens/new", cx));
+    });
+    settle(window.cx);
     window.new_group("Aside");
     let aside = window.group("Aside");
     // The last is out of sight, and comes into view with the keyboard as it moves into the group.

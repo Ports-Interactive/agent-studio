@@ -22,7 +22,7 @@
   let frame = $state<HTMLIFrameElement>();
   let height = $state(96);
   let sizeToken = '';
-  const look = $derived(frameKey(appearance, 'visual'));
+  const look = $derived(frameKey(appearance, 'visual', visual.source));
   const scale = $derived(appearance.chatScale);
   const artifact = $derived<Artifact>({
     id: `${messageId}:visual:${visual.id}`,
@@ -59,7 +59,7 @@
     if (frame.dataset.initialized) return;
     frame.dataset.initialized = 'true';
     const token = (sizeToken = crypto.randomUUID());
-    const look = await frameLook(appearance, 'visual');
+    const look = await frameLook(appearance, 'visual', visual.source);
     frame.contentWindow?.postMessage(visualizationPreview(visual.source, look, token), '*');
   }
 </script>

@@ -4,6 +4,7 @@
 // from this page and from the app.
 import theme from '../../../src/lib/theme.css?raw';
 import './host.css';
+import './own';
 import { appearanceLook, readAppearance } from '$lib/appearance-settings';
 import { teller, type FromApp, type Look, type Page, type Shown } from './app';
 import { artifactFrame, screenFrame, visualFrame } from './frame';
@@ -23,7 +24,7 @@ let turn = 0;
 let written: string[] = [];
 
 /** The look on the root element, as src/lib/appearance.svelte.ts writes it. */
-function shows({ appearance, mode, surface }: Look): Shown {
+function shows({ appearance, mode, surface, own }: Look): Shown {
   const settings = readAppearance(appearance);
   const look = appearanceLook(settings, mode);
   const { dataset, style } = document.documentElement;
@@ -33,7 +34,7 @@ function shows({ appearance, mode, surface }: Look): Shown {
   for (const name of written) style.removeProperty(name);
   written = Object.keys(look.tokens);
   for (const [name, value] of Object.entries(look.tokens)) style.setProperty(name, value);
-  return { look, settings };
+  return { look, settings, own };
 }
 
 function hear(message: FromApp) {

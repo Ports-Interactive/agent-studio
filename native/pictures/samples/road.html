@@ -1,0 +1,176 @@
+<style>
+  .ends {
+    align-content: space-between;
+    gap: 14px;
+  }
+  .done > b {
+    color: var(--k-text-muted);
+    font-weight: 400;
+  }
+  .open {
+    color: var(--k-success);
+  }
+  .merged {
+    color: #b083f0;
+  }
+  /* The print of the agent at work, framed in its account's color. */
+  .print {
+    display: block;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    padding: 2.4px;
+    border-radius: 26%;
+    background: var(--of);
+  }
+  .print svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 20%;
+    box-shadow: 0 0 0 1px #0c0c0e;
+  }
+</style>
+<main class="kit">
+  <div class="k-grid">
+    <section class="k-card ends" style="--span: 4">
+      <p class="v-hero"><small>Done</small><b>19<i>of 29 tickets</i></b></p>
+      <div id="whole" style="gap: 12px"></div>
+    </section>
+    <section class="k-card" style="--span: 8">
+      <header><h3>On course for</h3><small>Jan 2</small></header>
+      <div id="course"></div>
+    </section>
+  </div>
+  <div class="k-bar-row">
+    <div class="tabs" id="as" aria-label="Shown as">
+      <button value="board" aria-selected="true">Board</button><button value="list">List</button>
+    </div>
+    <div class="k-chips" id="part" aria-label="Part"></div>
+    <span class="gap"></span>
+    <label class="k-find"><k-icon name="search" size="14"></k-icon><input id="find" type="search" placeholder="Find" aria-label="Find a ticket" /></label>
+  </div>
+  <div class="k-board" id="board"></div>
+  <div id="list" hidden></div>
+</main>
+<script>
+  const mixed = (share) => `color-mix(in srgb, var(--k-accent-strong) ${share}%, var(--k-surface-1))`;
+  const stages = {
+    plan: ['Planned', 'var(--k-surface-3)'],
+    doing: ['In progress', mixed(34)],
+    review: ['In review', mixed(62)],
+    done: ['Done', 'var(--k-accent-strong)'],
+  };
+  const parts = { Chart: 'var(--c1)', Readings: 'var(--c2)', Map: 'var(--c3)', Site: 'var(--c4)', Phone: 'var(--c5)' };
+  const DONE_BEFORE = 15;
+  const prints = {
+    'Opus 5.6': '<rect width="64" height="64" fill="#4a1f2e"/><circle cx="47" cy="17" r="7" fill="#fbe3c8"/><circle cx="29" cy="66" r="31" fill="#c8744a"/><circle cx="29" cy="66" r="22" fill="#f0b58a"/><circle cx="29" cy="66" r="13" fill="#7a3b1f"/>',
+    'Fable 5.5': '<rect width="64" height="64" fill="#6b1d3f"/><circle cx="24" cy="38" r="18" fill="#d45a8a"/><circle cx="42" cy="25" r="15" fill="#f6b38e"/><path d="M27.73 20.39A18 18 0 0 1 41.89 40A15 15 0 0 1 27.73 20.39z" fill="#eba2bd"/><circle cx="50" cy="51" r="4" fill="#fde0ea"/>',
+    'Haiku 5.5': '<rect width="64" height="64" fill="#e3f5e6"/><circle cx="39" cy="35" r="12" fill="#f2b8c6"/><rect y="38" width="64" height="4" fill="#9fd5a9"/><rect y="44" width="64" height="20" fill="#3f8f6b"/><rect x="8" y="16" width="12" height="2" rx="1" fill="#3f8f6b" opacity="0.55"/>',
+    'Sol 6.2': '<rect width="64" height="64" fill="#fff1c9"/><path d="M12 36a20 20 0 0 1 40 0z" fill="#f0c46b"/><path d="M12 36a20 20 0 0 0 40 0z" fill="#e0762f"/><path d="M0 39h64v2.2H0zM0 44h64v2.8H0zM0 49.5h64v3.4H0z" fill="#fff1c9"/><rect y="55" width="64" height="9" fill="#8a2a14"/>',
+    'Sonnet 5.6': '<rect width="64" height="64" fill="#2e2a6b"/><g fill="none" stroke-width="8.5" stroke-linecap="round"><path d="M-6 22C10 8 24 34 40 20S62 6 72 14" stroke="#b3a6f2"/><path d="M-6 38C10 24 24 50 40 36S62 22 72 30" stroke="#6d5bd0"/><path d="M-6 54C10 40 24 66 40 52S62 38 72 46" stroke="#f0a5c8"/></g>',
+  };
+  // The ticket, its name, where it stands, its part and size, and what its chat does.
+  const tickets = [
+    ['TP-36', 'Larger hours on a phone', 'plan', 'Phone', 2],
+    ['TP-37', 'Remember the last harbour', 'plan', 'Phone', 1],
+    ['TP-40', 'Say when a station is closed for the winter', 'plan', 'Readings', 3],
+    ['TP-38', 'Tides of a leap day', 'plan', 'Chart', 2],
+    ['TP-42', 'A photo for each harbour', 'plan', 'Map', 1],
+    ['TP-31', 'Show the wind under the tide', 'doing', 'Chart', 5, { by: 'Opus 5.6', of: '#eed469', light: 'work', now: 'Thinking', time: '53s' }],
+    ['TP-34', 'A map of the harbours', 'doing', 'Map', 5, { by: 'Fable 5.5', of: '#fca864', light: 'needs', now: 'Which map should the harbours use?', time: '40s' }],
+    ['TP-35', 'Move the site to the new server', 'doing', 'Site', 3, { by: 'Opus 5.6', of: '#c5a482', light: 'bad', now: 'The server refused the key.', time: '26s' }],
+    ['TP-28', 'Read the forecast twice a day', 'review', 'Readings', 2, { by: 'Sonnet 5.6', of: '#fca864', pr: 87 }],
+    ['TP-39', 'Names of the islands in both languages', 'review', 'Map', 2, { by: 'Haiku 5.5', of: '#fb8276' }],
+    ['TP-30', 'Round the heights to a tenth', 'done', 'Chart', 1, { by: 'Sol 6.2', of: '#5fd3cf' }],
+    ['TP-27', 'Open the page with a chart', 'done', 'Chart', 5, { by: 'Opus 5.6', of: '#eed469', pr: 209, merged: true }],
+    ['TP-26', 'Sort the stations from north to south', 'done', 'Readings', 1],
+    ['TP-24', 'Test the chart at midnight', 'done', 'Chart', 2],
+  ].map(([id, title, stage, part, size, chat]) => ({ id, title, stage, part, size, chat }));
+
+  const at = (id) => document.getElementById(id);
+  const print = ({ by, of }) => `<span class="print" title="${by}" style="--of: ${of}"><svg viewBox="0 0 64 64">${prints[by]}</svg></span>`;
+  const tag = (part) => `<span class="k-tag"><i style="--in: ${parts[part]}"></i>${part}</span>`;
+  const count = (stage) => tickets.filter((ticket) => ticket.stage === stage).length + (stage === 'done' ? DONE_BEFORE : 0);
+
+  const parted = Object.entries(stages).reverse();
+  kit.split('#whole', { parts: parted.map(([stage, [name, color]]) => ({ name, v: count(stage), color })) });
+
+  const day = (i) => (i > 23 ? `Jan ${i - 23}` : `Dec ${8 + i}`);
+  const days = Array.from({ length: 33 }, (_, i) => i);
+  const [today, end, all] = [16, 25, 29];
+  const planned = [22, 22, 24, 24, 25, 25, 26, 26, 27, 27, 28, 28, 28, 28, 29, 29, 29];
+  const closed = [0, 1, 2, 3, 3, 5, 6, 8, 9, 10, 11, 13, 14, 15, 17, 18, 19];
+  kit.line('#course', {
+    label: 'Tickets done and all tickets by the day',
+    height: 132,
+    low: 0,
+    high: 36,
+    names: day,
+    labels: [0, 7, 14, 21, 28].map((i) => [i, day(i)]),
+    now: today,
+    format: Math.round,
+    series: [
+      { name: 'All', tag: 'All 29', data: days.map((i) => planned[i] ?? null), color: 'var(--k-text-faint)' },
+      { name: 'Done', tag: 'Done 19', data: days.map((i) => closed[i] ?? null), area: true },
+      {
+        name: 'At this pace',
+        tag: day(end),
+        side: 'end',
+        data: days.map((i) => (i < today || i > end ? null : Math.min(all, 19 + ((i - today) * 19) / today))),
+        color: 'var(--k-text-muted)',
+        dash: true,
+      },
+    ],
+  });
+
+  at('part').innerHTML = ['All', ...Object.keys(parts)]
+    .map((part) => `<button value="${part}" aria-checked="${part === 'All'}">${parts[part] ? `<i style="--in: ${parts[part]}"></i>` : ''}${part}</button>`)
+    .join('');
+
+  function card({ id, title, stage, part, chat }) {
+    const sign = chat?.merged ? 'git-merge' : 'git-pull-request';
+    return `<article class="${stage}"><b>${title}</b>
+      ${chat?.now ? `<p><i class="light ${chat.light}"></i><span>${chat.now}</span><time>${chat.time}</time></p>` : ''}
+      <footer><code>${id}</code>${tag(part)}<span class="gap"></span>
+        ${stage === 'plan' ? `<button class="soft" data-start="${id}">${kit.icon('play', 12)}Start</button>` : ''}
+        ${chat?.pr ? `<span class="k-tag"><span class="${chat.merged ? 'merged' : 'open'}">${kit.icon(sign, 15)}</span>#${chat.pr}</span>` : ''}
+        ${chat ? print(chat) : ''}</footer></article>`;
+  }
+  function draw() {
+    const part = at('part').querySelector('[aria-checked="true"]').value;
+    const words = at('find').value.trim().toLowerCase();
+    const found = tickets.filter((ticket) => (part === 'All' || ticket.part === part) && `${ticket.id} ${ticket.title}`.toLowerCase().includes(words));
+    const listed = at('as').querySelector('[aria-selected="true"]').value === 'list';
+    at('board').hidden = listed;
+    at('list').hidden = !listed;
+    at('board').innerHTML = Object.entries(stages)
+      .map(([stage, [name, color]]) => {
+        const here = found.filter((ticket) => ticket.stage === stage);
+        const before = stage === 'done' && found.length === tickets.length;
+        const none = here.length ? '' : `<p class="none">${count(stage) ? 'None of this part.' : 'Nothing here.'}</p>`;
+        return `<section><h3><i style="--in: ${color}"></i>${name}<small>${count(stage)}</small></h3>
+          <div>${here.map(card).join('')}${none}${before ? `<p class="none">And ${DONE_BEFORE} before them</p>` : ''}</div></section>`;
+      })
+      .join('');
+    kit.table('#list', {
+      cols: [['id', 'Ticket'], ['title', 'Name'], ['stage', 'Stands at'], ['part', 'Part'], ['who', 'Who'], ['size', 'Size', true]],
+      rows: found.map(({ id, title, stage, part, size, chat }) => ({
+        id,
+        title,
+        stage: { v: Object.keys(stages).indexOf(stage), show: kit.el(`<span class="k-state"><i style="--in: ${stages[stage][1]}"></i>${stages[stage][0]}</span>`) },
+        part: { v: part, show: kit.el(tag(part)) },
+        who: { v: chat?.by ?? '', show: chat ? kit.el(`<span class="k-state">${print(chat)}${chat.by}</span>`) : '' },
+        size,
+      })),
+    });
+  }
+  at('as').addEventListener('change', draw);
+  at('part').addEventListener('change', draw);
+  at('find').addEventListener('input', draw);
+  at('board').addEventListener('click', ({ target }) => {
+    const id = target.closest('[data-start]')?.dataset.start;
+    if (id) studio.chat(`${id}: ${tickets.find((ticket) => ticket.id === id).title}.`);
+  });
+  draw();
+</script>

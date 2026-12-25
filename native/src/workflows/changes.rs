@@ -106,6 +106,15 @@ pub struct StartRun {
     pub trigger: Option<String>,
 }
 
+/// A step to try alone: `alone` is a workflow of a start and that step.
+#[derive(Clone, Debug)]
+pub struct Tried {
+    pub workflow: SharedString,
+    pub node: SharedString,
+    pub alone: Definition,
+    pub inputs: BTreeMap<String, String>,
+}
+
 /// A note as the user wrote it.
 #[derive(Clone, Debug, Default)]
 pub struct Written {
@@ -307,6 +316,75 @@ impl Flows {
             created.map_err(|error| error.to_string())?.await?;
             Ok(id)
         })
+    }
+
+    /// Tries a step alone, here, as a run of its workflow that says so.
+    pub fn start_try(
+        &mut self,
+        start: Tried,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
+        let revision = self.summary(&start.workflow).map_or(0, |summary| summary.revision);
+        let id = new_id();
+        let driver = DriverChoice {
+            preferred: here(cx).unwrap_or_default(),
+            elsewhere: false,
+            continue_on: None,
+        };
+        let source =
+            engine::Source { id: &start.workflow, revision, definition: &start.alone };
+        let first = start.alone.graph.nodes.first().map(|node| node.id.clone());
+        let firing = engine::Firing {
+            node: first.unwrap_or_default(),
+            kind: Some(super::flows::TRY.into()),
+            ..engine::Firing::default()
+        };
+        let now = cx.model().clock.read(cx).now();
+        let made = || new_id().to_string();
+        let run =
+            static_run(&source, &start.inputs, driver, user(cx), Some(firing), now, made);
+        let created = self.create_run(id.clone(), run, cx);
+        let tries = (start.workflow, start.node);
+        cx.spawn(async move |flows, cx| {
+            created.await?;
+            flows
+                .update(cx, |flows, cx| {
+                    flows.tries.insert(tries, id);
+                    cx.notify();
+                })
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    /// Has a run that failed go on from the step `activation`, which is done again. A computer takes up
+    /// runs in progress alone, so it is one again with the command that says so.
+    pub fn try_again(
+        &mut self,
+        run: &SharedString,
+        activation: &str,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
+        let (id, activation) = (new_id(), activation.to_owned());
+        self.change_run(
+            run,
+            move |run, stamp| {
+                run.commands.push(Command {
+                    id: id.to_string(),
+                    kind: CommandKind::Retry,
+                    activation_id: Some(activation.clone()),
+                    driver: None,
+                    at: stamp.at.clone(),
+                    by: stamp.by.clone(),
+                });
+                if run.status == RunStatus::Failed {
+                    run.status = RunStatus::Running;
+                    run.ended_at = None;
+                    run.detail.clear();
+                }
+                Ok(())
+            },
+            cx,
+        )
     }
 
     /// Starts a dynamic workflow as the run `id`, whose orchestrator is the agent of `chat` where one is

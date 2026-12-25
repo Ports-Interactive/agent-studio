@@ -116,7 +116,8 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 - `Place`: `NewChat`, `Chat(id)`, `Now`, `Usage`, `Settings`, `Workflow(id)`, `Screen`. The accounts and
   computers are a page of Settings (`frame::go_setting("accounts", cx)`). `nav.go(place)` shows one in the tab that is looked into in passing,
   `nav.go_as(place, How { apart, keep }, cx)` in one of its own, `nav.keep(cx)` has the tab stay once
-  something was done there, `nav.becomes(place, cx)` turns a new chat's tab into the chat's.
+  something was done there, `nav.becomes(place, cx)` turns a new chat's tab into the chat's,
+  `nav.turns(place, cx)` shows another face of what the tab holds, as a workflow does with the chat that makes it.
 - `frame::go(place, apart, cx)`, `frame::go_usage("costs", cx)`, `frame::go_setting("agents", cx)`,
   `frame::customize("messages", cx)`.
 - `cx.model().frame` (`Frame`): `panel(chat, cx)`, `change_panel`, `shows_panel`, `naming`, `sheet`, `drawer`,
@@ -164,6 +165,10 @@ user's words on each round decide where the two differ. For the window:
   at the same places, with the `pictures` example as it was built last
   (`cargo build --example pictures --features pictures`). Look at both pictures at full size. A place that is
   not in `PLACES` of `window.mjs` is one line there: where the window opens and what is pressed.
+- Screens and visuals are web content made with the kit of `src/lib/kit` (docs/SCREENS.md, The kit), which has the
+  parts of the page's `made.js` and `made.css` under the same names. `node native/pictures/mock/samples.mjs <out>` pictures
+  the samples made with it (`native/pictures/samples/{road,parts,late}.html`), in the views' page as the window holds
+  it, beside the same of the design's page, in as many looks as are named.
 - What a part does is held by tests in `src/<part>/tests`, which press, type and read as a user does
   (`src/testing.rs`). `pictures/window` drives a real window on a desktop that is never shown.
 

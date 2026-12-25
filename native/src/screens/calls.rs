@@ -1,6 +1,9 @@
 //! What the window asks the computer that keeps a screen, and what that answers (the core's screens.rs,
 //! src/lib/screens.ts): what there is, how it is grouped, its page, its jobs and what they print.
-use crate::model::{HasModel, folder_name};
+use crate::{
+    kit::has_icon,
+    model::{HasModel, folder_name},
+};
 use futures::future::BoxFuture;
 use gpui_kit::{App, SharedString};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -15,6 +18,8 @@ pub struct Listed {
     pub revision: u64,
     pub title: SharedString,
     pub description: SharedString,
+    /// The icon lists show it by, where its chat gave it one.
+    pub icon: Option<SharedString>,
     /// Where its commands run.
     pub environment_id: SharedString,
     /// The folder they run in, as its chat names it and as their shell reaches it.
@@ -22,6 +27,8 @@ pub struct Listed {
     pub folder: SharedString,
     /// The chat that made it.
     pub conversation_id: SharedString,
+    /// When a chat saved it last.
+    pub updated_at: SharedString,
     /// How many of its jobs run now.
     pub running: usize,
     /// The group it is filed in.
@@ -29,6 +36,13 @@ pub struct Listed {
 }
 
 impl Listed {
+    /// The icon it is shown by, one that is there.
+    pub fn glyph(&self) -> &str {
+        let own = self.icon.as_deref();
+        own.filter(|icon| has_icon(icon))
+            .unwrap_or("layout-dashboard")
+    }
+
     /// Its folder in a word (`screenFolderName`).
     pub fn folder_name(&self) -> &str {
         match &*self.project {
@@ -148,6 +162,8 @@ pub struct Job {
     /// Another place of its computer it runs in.
     #[serde(rename = "where")]
     pub place: Option<SharedString>,
+    /// It stays until a page forgets it, rather than until one has its end.
+    pub keep: bool,
     pub state: JobState,
     pub started_at: SharedString,
     pub exit_code: Option<i64>,
@@ -155,6 +171,8 @@ pub struct Job {
     pub duration_ms: Option<f64>,
     /// Why it never ran.
     pub error: Option<SharedString>,
+    /// How much is kept of what it printed, where its computer tells.
+    pub bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]

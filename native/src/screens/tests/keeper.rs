@@ -31,10 +31,12 @@ struct Kept {
     asked: Vec<Value>,
     /// It is of a release before groups.
     old: bool,
-    /// Why it changes no groups.
+    /// Why it changes nothing.
     refuses: Option<String>,
     /// What tools answer, by their names.
     tools: HashMap<String, Result<Value, String>>,
+    /// It answers who waits for more of a job at once, with nothing.
+    hasty: bool,
     /// Calls of tools wait.
     holds: bool,
     held: Vec<oneshot::Sender<()>>,
@@ -199,12 +201,14 @@ impl Kept {
 
     /// What a job printed from where its reader stopped, unless it waits for more.
     fn output(&mut self, request: &Value) -> Result<Value, Option<oneshot::Receiver<()>>> {
+        let hasty = self.hasty;
         let after = request["after"].as_u64().unwrap_or_default() as usize;
         let Ok(job) = self.job(&request["job"]) else {
             return Err(None);
         };
+        job.record["bytes"] = job.length.into();
         let runs = job.record["state"] == "running";
-        if request["wait"] == true && runs && job.length <= after {
+        if request["wait"] == true && runs && job.length <= after && !hasty {
             let (wakes, waits) = oneshot::channel();
             job.waits.push(wakes);
             return Err(Some(waits));
@@ -254,7 +258,21 @@ impl Kept {
                 };
                 json!({ "bytes": 2 })
             }
+            "rename" => {
+                if let Some(why) = &self.refuses {
+                    return Err(why.clone());
+                }
+                let mut own = self.screens.iter_mut();
+                let own = own.find(|screen| screen["id"] == *id).unwrap();
+                own["title"] = request["title"].clone();
+                let mut renamed = own.clone();
+                renamed.as_object_mut().unwrap().remove("html");
+                self.detail(&renamed)
+            }
             "delete" => {
+                if let Some(why) = &self.refuses {
+                    return Err(why.clone());
+                }
                 self.screens.retain(|screen| screen["id"] != *id);
                 self.jobs.retain(|job| job.screen != id);
                 json!({})
@@ -262,7 +280,12 @@ impl Kept {
             "start" => self.start(request),
             "jobs" => {
                 let own = self.jobs.iter().rev().filter(|job| job.screen == id);
-                json!({ "jobs": own.map(|job| job.record.clone()).collect::<Vec<_>>() })
+                let own = own.map(|job| {
+                    let mut record = job.record.clone();
+                    record["bytes"] = job.length.into();
+                    record
+                });
+                json!({ "jobs": own.collect::<Vec<_>>() })
             }
             "stop" => {
                 let job = self.job(&request["job"])?;
@@ -417,6 +440,10 @@ impl Keeper {
     pub fn starts(&self, id: &str, action: &str) {
         let request = json!({ "id": id, "action": action, "params": {}, "keep": true });
         self.lock().start(&request);
+    }
+
+    pub fn is_hasty(&self) {
+        self.lock().hasty = true;
     }
 
     pub fn is_old(&self) {

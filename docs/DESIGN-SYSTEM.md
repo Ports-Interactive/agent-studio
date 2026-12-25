@@ -254,7 +254,8 @@ bundled ones as data, and the corners are written into their pages (`src/lib/fra
 app's own look writes nothing, since the pages hold it. A visual belongs to the chat's text and takes
 its font, size and line spacing, while a screen is a page of the interface. The size is the scale of
 the whole frame, so whatever a page sizes itself grows along. An open screen takes a new look without
-loading again, and a visual is drawn again. Artifact pages keep the look they were written with, dark
+loading again, and a visual is drawn again. A page made with the kit gets its parts, its drawings and the
+values both draw with as well (`src/lib/kit.ts`; The kit in docs/SCREENS.md). Artifact pages keep the look they were written with, dark
 or light with the window if they follow `prefers-color-scheme`.
 
 ## Brand

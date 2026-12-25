@@ -2,7 +2,7 @@
 //! ScreenView.svelte). The computer that keeps the screen runs, reads and calls, and checks every
 //! value against it; the window copies, opens links and begins chats.
 use super::{
-    calls::{self, Job},
+    calls::{self, Job, JobState},
     page::{Listing, ScreenPage, Values},
 };
 use crate::{
@@ -111,7 +111,13 @@ impl ScreenPage {
             "output" => {
                 let request = self.request("output", call, &["job", "after", "wait"]);
                 self.asks(request, None, cx, |page, answer, cx| {
-                    page.note_jobs(&[read(&answer["job"])?], false, cx);
+                    let job: Job = read(&answer["job"])?;
+                    let whole = answer["next"].as_u64().unwrap_or_default() >= job.bytes;
+                    // The computer lets go of one that is not kept once its page has its end.
+                    match job.state != JobState::Running && !job.keep && whole {
+                        true => page.forget_job(&job.id, cx),
+                        false => page.note_jobs(&[job], false, cx),
+                    }
                     Ok(answer)
                 })
             }

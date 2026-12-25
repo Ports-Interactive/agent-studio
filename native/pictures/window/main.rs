@@ -11,6 +11,8 @@ mod checks;
 #[cfg(windows)]
 mod files;
 #[cfg(windows)]
+mod made;
+#[cfg(windows)]
 mod pace;
 #[cfg(windows)]
 mod photo;

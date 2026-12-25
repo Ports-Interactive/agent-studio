@@ -13,7 +13,6 @@ mod pickers;
 mod prose;
 mod screens;
 mod scrolling;
-mod template_fields;
 mod text;
 mod usage;
 pub mod viewers;
@@ -81,7 +80,7 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
     settings::Played::stand_in(&workspace["answers"], cx);
     let told = workspace["told"].clone();
     let given = workspace["answers"]["read_context"].clone();
-    let images = workspace["images"].clone();
+    let (images, screens) = (workspace["images"].clone(), workspace["screens"].clone());
     let (feed, unread) = (workspace["feed"].clone(), workspace["unread"].clone());
     let staged = Model::stage(workspace, now, cx);
     cx.set_global(Staging(staged.clone()));
@@ -95,6 +94,9 @@ pub fn of_shot(shot: &Shot, window: &mut Window, cx: &mut App) -> Option<Entity<
             let file = std::fs::read(web::samples().join(format!("{name}.png")));
             Ok(json!(file.map_err(|error| error.to_string())?))
         });
+    }
+    if screens["list"].is_array() {
+        screens::answers(&staged, screens);
     }
     if told.is_object() {
         answers(told, given, &staged);
@@ -206,7 +208,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             let state = cx.new(|cx| fields::State::new(window, cx));
             Box::new(move |window, cx| fields::draw(&state, window, cx))
         }
-        "template-fields" => Box::new(template_fields::draw),
         "pickers" => {
             let state = cx.new(|_| pickers::State::new());
             Box::new(move |window, cx| pickers::draw(&state, window, cx))
@@ -229,17 +230,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
         }
         "ink" => Box::new(ink::draw),
         "icons" => Box::new(icons::draw),
-        "workflows-canvas" => {
-            let canvases = workflows::canvases(window, cx);
-            Box::new(move |_, cx| workflows::draw(&canvases, cx))
-        }
-        "screen" | "screen-states" => {
-            if name == "screen" {
-                cx.set_global(Ready(screens::is_shown));
-            }
-            let state = screens::open(name, window, cx);
-            Box::new(move |window, cx| screens::draw(&state, window, cx))
-        }
         "images" | "files" | "compared" | "media" | "broken" | "reading" | "far" | "photo" => {
             let state = viewers::State::new(name, cx);
             Box::new(move |window, cx| viewers::draw(&state, window, cx))

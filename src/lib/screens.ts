@@ -147,6 +147,13 @@ export const screenRequestSchema = z.discriminatedUnion('op', [
     })
     .strict(),
   z.object({ op: z.literal('revoke'), id: screenIdSchema }).strict(),
+  z
+    .object({
+      op: z.literal('rename'),
+      id: screenIdSchema,
+      title: z.string().refine((title) => !!title.trim()),
+    })
+    .strict(),
   z.object({ op: z.literal('delete'), id: screenIdSchema }).strict(),
   // The groups the Screens tab files screens in (src-tauri/core/src/screens/groups.rs).
   z
@@ -189,6 +196,8 @@ export const screenSummarySchema = z.object({
   revision: z.number().int().positive(),
   title: z.string(),
   description: z.string(),
+  // The Lucide icon lists show it by; hosts before icons, and screens without one, report none.
+  icon: z.string().optional(),
   environmentId: z.string().uuid(),
   project: z.string(),
   folder: z.string(),
@@ -499,8 +508,8 @@ export function screenReply(
 }
 
 /** What the window tells a page whose look changed, without loading the page again. */
-export function screenTheme(token: string, look: FrameLook) {
-  return { type: 'studio-screen-theme', token, ...look };
+export function screenTheme(token: string, { theme, colors, rules }: FrameLook) {
+  return { type: 'studio-screen-theme', token, theme, colors, rules };
 }
 
 // The host's theme variables, as visualizations receive them (src/lib/visualizations.ts).
@@ -682,9 +691,9 @@ Object.defineProperty(window, 'studio', { value: Object.freeze(studio), enumerab
 
 /**
  * A screen's page as its sandboxed frame receives it: the theme, gentle page defaults the page
- * may override, the user's fonts, the bridge with the values the screen keeps and the shell its
- * commands run in unless they name one, then the page itself, which may be a fragment or a whole
- * document.
+ * may override, the kit where it is made with it (kit.ts), the user's fonts, the bridge with the
+ * values the screen keeps and the shell its commands run in unless they name one, then the page
+ * itself, which may be a fragment or a whole document.
  */
 export function screenDocument(
   source: string,
@@ -696,8 +705,8 @@ export function screenDocument(
 ): string {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style id="studio-theme">:root{${look.colors ?? screenThemes[look.theme]}}</style><style>
 :root{--background:transparent;--card-foreground:var(--foreground);--muted:var(--card);--secondary:var(--card);--secondary-foreground:var(--foreground);--accent:var(--card);--accent-foreground:var(--foreground);--font-size-base:14px}
-*{box-sizing:border-box}html,body{background:transparent}body{margin:0;padding:20px 24px 32px;color:var(--foreground);font:14px/1.6 'Geist Variable',ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}h1,h2,h3{color:var(--heading);line-height:1.25;letter-spacing:-.011em}h1{font-size:21px}h2{font-size:18px}h3{font-size:15.5px}a{color:var(--primary)}button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;padding:5px 12px;background:var(--card);border:1px solid var(--border);border-radius:8px}input,select,textarea{padding:5px 8px;background:transparent;border:1px solid var(--border);border-radius:8px}table{border-collapse:collapse}th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--border)}th{color:var(--muted-foreground);font-weight:500}code,pre{font-family:'Geist Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}svg,canvas,img{max-width:100%}:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
-</style><style id="studio-look">${look.rules ?? ''}</style><script>${bridge(token, look.theme, screen, values, shell)}</script></head><body>${source}</body></html>`;
+*{box-sizing:border-box}html,body{background:transparent}body{margin:0;padding:20px 24px 32px;color:var(--foreground);font:14px/1.6 'Geist Variable',ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}body:where(:has(>.kit)){padding:18px 20px 28px}h1,h2,h3{color:var(--heading);line-height:1.25;letter-spacing:-.011em}h1{font-size:21px}h2{font-size:18px}h3{font-size:15.5px}a{color:var(--primary);text-underline-offset:3px}button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;padding:5px 12px;font-weight:500;background:var(--card);border:1px solid transparent;border-radius:8px;transition:background-color .12s}button:where(:hover){background:color-mix(in srgb,var(--card),var(--foreground) 7%)}button:where(:disabled){opacity:.45;cursor:default}input,select,textarea{padding:5px 8px;background:transparent;border:1px solid var(--border);border-radius:8px}::placeholder{color:var(--muted-foreground);opacity:.75}input:where([type=range],[type=checkbox],[type=radio]),progress{accent-color:var(--primary)}table{border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--border)}th{color:var(--muted-foreground);font-size:12px;font-weight:500}td{border-color:color-mix(in srgb,var(--border) 60%,transparent)}:where(tbody>tr:last-child)>td{border-bottom:0}pre:where(:not([class],[id])){padding:10px 12px;overflow:auto;background:color-mix(in srgb,var(--card) 70%,transparent);border-radius:8px}code,pre{font-family:'Geist Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}svg,canvas,img{max-width:100%}:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+</style>${look.kit ?? ''}<style id="studio-look">${look.rules ?? ''}</style><script>${bridge(token, look.theme, screen, values, shell)}</script></head><body>${source}</body></html>`;
 }
 
 /** Where a screen's actions run, as a list names it. */

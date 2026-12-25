@@ -152,6 +152,9 @@ pub struct Screen {
     pub title: String,
     #[serde(default)]
     pub description: String,
+    /// The Lucide icon lists show it by, where its chat named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     pub html: String,
     #[serde(default)]
     pub actions: Vec<Action>,
@@ -210,6 +213,8 @@ pub struct Summary {
     pub revision: u64,
     pub title: String,
     pub description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     pub environment_id: String,
     pub project: String,
     pub folder: String,
@@ -236,6 +241,7 @@ impl Summary {
             revision: screen.revision,
             title: screen.title.clone(),
             description: screen.description.clone(),
+            icon: screen.icon.clone(),
             environment_id: screen.site.environment_id.clone(),
             project: screen.site.project.clone(),
             folder: screen.site.folder.clone(),
@@ -286,6 +292,8 @@ pub struct Definition {
     pub id: Option<String>,
     pub title: String,
     pub description: String,
+    /// None leaves a saved screen the one it has.
+    pub icon: Option<String>,
     pub html: String,
     pub actions: Vec<Action>,
     pub mcp_tools: Vec<McpTool>,
@@ -604,6 +612,7 @@ pub const FIELDS: &[&str] = &[
     "id",
     "title",
     "description",
+    "icon",
     "html",
     "actions",
     "mcpTools",
@@ -627,11 +636,17 @@ fn group_path(value: Option<&Value>) -> Result<Option<Vec<String>>, String> {
     }
 }
 
+/// Whether `name` is written as Lucide names its icons.
+fn icon_name(name: &str) -> bool {
+    let known = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(known)
+}
+
 /// Checks a chat's submission completely, before anything is saved.
 pub fn definition(args: &Value) -> Result<Definition, String> {
-    let object = args
-        .as_object()
-        .ok_or("Send title, html and optionally id, description, actions, mcpTools and group.")?;
+    let object = args.as_object().ok_or(
+        "Send title, html and optionally id, description, icon, actions, mcpTools and group.",
+    )?;
     unexpected(object, FIELDS).map_err(|error| {
         format!("This call has an {error} Send the complete screen in those fields.")
     })?;
@@ -647,6 +662,15 @@ pub fn definition(args: &Value) -> Result<Definition, String> {
     };
     let title = line(object.get("title"), "title", true)?;
     let description = line(object.get("description"), "description", false)?;
+    let icon = match object.get("icon") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(name)) if icon_name(name) => Some(name.clone()),
+        Some(_) => {
+            return Err(
+                "icon must be the name of a Lucide icon, such as flag or calendar-days.".into(),
+            )
+        }
+    };
     let html = object
         .get("html")
         .and_then(Value::as_str)
@@ -701,6 +725,7 @@ pub fn definition(args: &Value) -> Result<Definition, String> {
         id,
         title,
         description,
+        icon,
         html: html.into(),
         actions,
         mcp_tools,
@@ -960,6 +985,7 @@ pub(crate) fn store(
                     revision: previous.revision + 1,
                     title: definition.title,
                     description: definition.description,
+                    icon: definition.icon.or(previous.icon.clone()),
                     html: definition.html,
                     actions: definition.actions,
                     mcp_tools: definition.mcp_tools,
@@ -983,6 +1009,7 @@ pub(crate) fn store(
                 revision: 1,
                 title: definition.title,
                 description: definition.description,
+                icon: definition.icon,
                 html: definition.html,
                 actions: definition.actions,
                 mcp_tools: definition.mcp_tools,
@@ -1132,6 +1159,12 @@ pub enum Request {
     },
     Revoke {
         id: String,
+    },
+    /// Gives a screen another name, and answers with it as lists show it. Its revision stays, so a page
+    /// open on it goes on.
+    Rename {
+        id: String,
+        title: String,
     },
     Delete {
         id: String,
@@ -1675,6 +1708,23 @@ impl Screens {
                     .await?;
                 Ok(json!({ "text": answer }))
             }
+            Request::Rename { id, title } => {
+                checked_id(&id)?;
+                let title = line(Some(&Value::String(title)), "title", true)?;
+                let _change = self.changes.lock().await;
+                let (screen, known) = blocking(move || {
+                    let mut screen = read(&root, &id)?;
+                    screen.title = title;
+                    write(&root, &screen)?;
+                    Ok((screen, groups::read(&root).unwrap_or_default()))
+                })
+                .await?;
+                encode(&Summary::of(
+                    &screen,
+                    self.jobs.running_for(&screen.id),
+                    filed(&known, &screen),
+                ))
+            }
             Request::Delete { id } => {
                 let _change = self.changes.lock().await;
                 checked_id(&id)?;
@@ -1856,6 +1906,7 @@ mod tests {
         json!({
             "title": "My pull requests",
             "description": "PRs I opened this week",
+            "icon": "flag",
             "html": "<main id=\"list\"></main>",
             "actions": [{
                 "name": "list_prs",
@@ -2105,6 +2156,7 @@ mod tests {
             },
             "Two actions are named list_prs",
         );
+        refuse(&|a| a["icon"] = json!("../Flag"), "name of a Lucide icon");
         // Text nobody reviews passes as written: emoji joined with zero-width joiners in a
         // script, a bidirectional mark in a pattern. A title loses what it cannot show.
         let mut written = submission();
@@ -2266,8 +2318,10 @@ mod tests {
         .unwrap();
         assert!(created && screen.revision == 1);
         assert_eq!(all(&root).len(), 1);
-        // The same id names the screen and its folder stays.
+        // The same id names the screen and its folder stays, and so does the icon it was given.
+        assert_eq!(screen.icon.as_deref(), Some("flag"));
         let mut update = submission();
+        update.as_object_mut().unwrap().remove("icon");
         update["id"] = json!(screen.id);
         update["html"] = json!("<main>new</main>");
         let mut elsewhere = site();
@@ -2284,6 +2338,7 @@ mod tests {
         .unwrap();
         assert!(!created && updated.revision == 2);
         assert_eq!(updated.site.folder, "C:\\Projects\\studio");
+        assert_eq!(updated.icon.as_deref(), Some("flag"));
         // Another environment of this computer cannot take it over.
         let mut wsl = site();
         wsl.environment_id = "33333333-3333-4333-8333-333333333333".into();
@@ -2876,6 +2931,30 @@ mod tests {
         ask(json!({"op": "moveScreen", "id": id, "group": unreal}))
             .await
             .unwrap();
+        // Another name is no other revision, and one of nothing is none.
+        let renamed = ask(json!({"op": "rename", "id": id, "title": " Editor\nof Bluevox "}))
+            .await
+            .unwrap();
+        assert_eq!(renamed["title"], "Editor of Bluevox");
+        assert_eq!(
+            (&renamed["revision"], &renamed["group"]),
+            (&json!(1), &json!(unreal))
+        );
+        assert!(renamed.get("html").is_none());
+        assert_eq!(
+            ask(json!({"op": "read", "id": id})).await.unwrap()["title"],
+            "Editor of Bluevox"
+        );
+        ask(json!({"op": "rename", "id": id, "title": "  "}))
+            .await
+            .unwrap_err();
+        let gone = uuid::Uuid::new_v4().to_string();
+        assert_eq!(
+            ask(json!({"op": "rename", "id": gone, "title": "Gone"}))
+                .await
+                .unwrap_err(),
+            MISSING
+        );
         let again = save(json!({"id": id, "title": "Bluevox editor", "html": "<p>2</p>"})).await;
         assert_eq!(again.screen.revision, 2);
         assert_eq!(again.group, ["Unreal"]);

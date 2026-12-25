@@ -8,7 +8,7 @@ mod rows;
 
 pub use docs::{Body, Look};
 pub(super) use docs::{ReadDoc, ReadDocs};
-pub use rows::{Runs, made};
+pub use rows::{Runs, TRY, made, tried};
 
 use super::{
     Listed,
@@ -38,6 +38,26 @@ use std::{
 const TOLD: &str = "studio-workflows";
 /// How often the store is looked at beside what the app tells.
 const LOOK: Duration = Duration::from_secs(10);
+
+/// What stands beside a graph.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Tab {
+    /// How the step that is chosen is set up, else the workflow, or the run that shows.
+    #[default]
+    Step,
+    Runs,
+    /// The chat that makes it.
+    Chat,
+}
+
+/// What the window keeps of the panel beside a graph, whichever that is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Beside {
+    pub tab: Tab,
+    /// It was closed beside the graph, and opened over it where a window has no room for both.
+    pub shut: bool,
+    pub over: bool,
+}
 
 /// Keeps a document read while a view shows it.
 #[derive(Clone)]
@@ -87,8 +107,9 @@ pub struct Flows {
     /// A look at the store is under way, and whether another follows it.
     listing: bool,
     again: bool,
-    /// Whether each workflow's chat card is open, where the user opened or closed it.
-    pub(super) cards: HashMap<SharedString, bool>,
+    pub(super) beside: Beside,
+    /// The run that tried each step last, by its workflow and its id.
+    pub(super) tries: HashMap<(SharedString, SharedString), SharedString>,
     /// The run of a saved workflow the window shows in its place.
     pub(super) runs: HashMap<SharedString, SharedString>,
     /// Where the user chose to run the next dynamic workflow.
@@ -158,7 +179,8 @@ impl Flows {
                 of_workflow: HashMap::new(),
                 listing: false,
                 again: false,
-                cards: HashMap::new(),
+                beside: Beside::default(),
+                tries: HashMap::new(),
                 runs: HashMap::new(),
                 driver: None,
                 converting: false,
@@ -419,6 +441,16 @@ impl Flows {
         self.of_workflow.get(workflow)
     }
 
+    /// The run of the workflow `id` that shows in its place.
+    pub fn run_shown(&self, id: &str) -> Option<&SharedString> {
+        self.runs.get(id)
+    }
+
+    /// The run that tried the step `node` of the workflow `id` last.
+    pub fn try_of(&self, id: &str, node: &str) -> Option<&SharedString> {
+        self.tries.get(&(id.to_owned().into(), node.to_owned().into()))
+    }
+
     pub fn lease(&self, run: &str) -> Option<&Lease> {
         self.leases.get(run)
     }
@@ -486,14 +518,9 @@ impl Flows {
         }
     }
 
-    /// The workflow or run `id` was just made with the chat `chat`, whose card opens beside its graph.
-    pub(super) fn binds(
-        &mut self,
-        id: &SharedString,
-        chat: Option<&SharedString>,
-        cx: &mut Context<Self>,
-    ) {
-        self.cards.insert(id.clone(), true);
+    /// A workflow or a run was just made with the chat `chat`, which shows beside its graph.
+    pub(super) fn binds(&mut self, chat: Option<&SharedString>, cx: &mut Context<Self>) {
+        self.beside.tab = Tab::Chat;
         if let Some(chat) = chat {
             self.own(chat, cx);
         }

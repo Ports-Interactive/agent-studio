@@ -575,8 +575,10 @@ impl El {
         }
         self.focus = focus;
         let role = self.interactivity.as_ref().and_then(|own| own.a11y_role());
-        let called = presses || role.is_some_and(is_called_by_its_text);
         let listens = window.is_a11y_active();
+        // News and the like are called by the text they hold themselves, where they say nothing else.
+        let holds = || listens && self.says.is_none() && self.tells().is_some();
+        let called = presses || role.is_some_and(|role| is_called_by_its_text(role) || holds());
         // It is called by the text in it, and a mark alone by what shows as the pointer rests on it.
         let says = self.says.clone().or_else(|| {
             let words = (called && listens).then(|| self.words(true));

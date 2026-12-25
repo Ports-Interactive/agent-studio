@@ -490,6 +490,8 @@ impl Render for MessageList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         draws("messages");
         self.follow_look(cx);
+        // What opens in it draws it again.
+        let _ = work::opened(cx).read(cx);
         let chat = self.chat.read(cx);
         if chat.messages.is_empty() {
             let error = match &chat.reading {

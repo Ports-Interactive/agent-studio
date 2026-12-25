@@ -645,7 +645,11 @@ fn reply(
     };
     let mut all: Vec<Child> = Vec::new();
     let key = format!("time/line/{id}");
-    all.push(bar(key, &line, Some(took), true, said, None, window, cx).into());
+    let goes: Goes = {
+        let message = of.message(id);
+        Rc::new(move |at, _, cx| crate::chat::go_to_moment(&message, at as u64, cx))
+    };
+    all.push(bar(key, &line, Some(took), true, said, Some(goes), window, cx).into());
     let steps = marks.iter().enumerate().filter_map(|(at, step)| {
         let to = marks.get(at + 1).map_or(took, |next| next.at as f64);
         let title = step.title.clone()?;

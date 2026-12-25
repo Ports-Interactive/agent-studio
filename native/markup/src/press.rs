@@ -71,6 +71,7 @@ pub(crate) fn role_of(role: &str) -> Role {
         "group" => Role::Group,
         "heading" => Role::Heading,
         "img" => Role::Image,
+        "label" => Role::Label,
         "link" => Role::Link,
         "list" => Role::List,
         "listbox" => Role::ListBox,

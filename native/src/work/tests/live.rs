@@ -32,9 +32,9 @@ fn each_step_is_a_line_and_files_read_together_share_one(cx: &mut TestAppContext
         tool(command("git", "git status --short", json!({}))),
     ]);
     assert_eq!(shown.entries(), ["progress:c", "call:one", "call:git"]);
-    assert!(shown.reads("I will look first."));
-    assert!(shown.reads("Read 2 files app.ts, b.ts"));
-    assert!(shown.reads("git status --short"));
+    shown.is_read("I will look first.");
+    shown.is_read("Read 2 files app.ts, b.ts");
+    shown.is_read("git status --short");
     // It opens to the files, and each of those to what was read.
     shown.click(&part("looks:one"));
     assert!(shown.has(&part("tool:one")) && shown.has(&part("tool:two")));
@@ -55,7 +55,7 @@ fn a_command_shows_what_it_prints_once_it_ended(cx: &mut TestAppContext) {
     shown.says(vec![tool(command("git", "git status --short", json!({})))]);
     assert!(shown.app.asked("read_tool_output").is_empty());
     shown.says(vec![tool(command("git", "git status --short", returned(2)))]);
-    assert!(shown.reads("M src/app.ts"));
+    shown.is_read("M src/app.ts");
     let asked = shown.app.asked("read_tool_output");
     assert_eq!(asked.len(), 1, "once alone");
     assert_eq!(
@@ -74,9 +74,9 @@ fn tests_say_how_many_passed_and_which_failed(cx: &mut TestAppContext) {
     let ended = json!({ "status": "error", "revision": 2,
         "output": { "lines": 4, "bytes": 90, "exitCode": 1 } });
     shown.says(vec![tool(command("t", "npx vitest run tide", ended))]);
-    assert!(shown.reads("turns at the ebb 5ms"));
-    assert!(shown.reads("expected 2 to be 3"));
-    assert!(shown.reads("1 failed"));
+    shown.is_read("turns at the ebb 5ms");
+    shown.is_read("expected 2 to be 3");
+    shown.is_read("1 failed");
 }
 
 #[gpui_kit::test]
@@ -87,8 +87,8 @@ fn what_failed_or_was_stopped_says_so(cx: &mut TestAppContext) {
         tool(command("bad", "make all", ended("error"))),
         tool(command("cut", "make some", ended("cancelled"))),
     ]);
-    assert!(shown.reads("make all failed"));
-    assert!(shown.reads("make some stopped"));
+    shown.is_read("make all failed");
+    shown.is_read("make some stopped");
 }
 
 #[gpui_kit::test]
@@ -107,7 +107,7 @@ fn the_last_line_says_what_no_step_does(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn what_is_new_comes_every_few_seconds_at_most(cx: &mut TestAppContext) {
     let mut shown = begun(cx);
-    shown.cx.update(|_, cx| look::set("acts.pace", "calm", cx));
+    shown.cx.update(|_, cx| look::set("do.pace", "calm", cx));
     let step = |id: &str| tool(command(id, &format!("make {id}"), done(1)));
     shown.says(vec![step("a")]);
     shown.passes(4);
@@ -136,14 +136,15 @@ fn the_steps_of_a_plan_are_headings_that_fold_by_their_reader(cx: &mut TestAppCo
         let own = shown.entries().into_iter();
         own.map(|name| name.rsplit('/').next().unwrap_or_default().to_owned()).collect()
     };
+    // One that is done says what it came to as the chat opens; the one worked at stays open.
+    assert_eq!(steps(&mut shown), ["step-0", "step-1", "call:b"]);
+    shown.is_read("Read the code Ran 1 command");
+    shown.is_read("Fix it");
+    shown.click(&part("stretch:/step-0"));
     assert_eq!(steps(&mut shown), ["step-0", "call:a", "step-1", "call:b"]);
-    assert!(shown.reads("Read the code") && shown.reads("Fix it"));
-    // The one worked at stays open; one that is done says what it came to.
+    assert!(!shown.reads("Ran 1 command"));
     shown.click(&part("stretch:/step-0"));
     assert_eq!(steps(&mut shown), ["step-0", "step-1", "call:b"]);
-    assert!(shown.reads("Ran 1 command"));
-    shown.click(&part("stretch:/step-0"));
-    assert_eq!(steps(&mut shown), ["step-0", "call:a", "step-1", "call:b"]);
 }
 
 #[gpui_kit::test]
@@ -154,7 +155,7 @@ fn an_opened_step_stays_open_as_the_reply_goes_on_and_ends(cx: &mut TestAppConte
     let name = part("tool:git");
     keys("tab", shown.cx);
     shown.click(&name);
-    let says = "bash";
+    let says = "Its output was not recorded.";
     assert!(shown.reads(says), "{:#?}", shown.lines());
     shown.says(vec![tool(command("git", "git diff", more(2)))]);
     assert!(shown.reads(says));
@@ -174,10 +175,10 @@ fn a_call_held_back_says_so_then_times_itself_alone(cx: &mut TestAppContext) {
     let mut shown = begun(cx);
     let held = json!({ "waiting": true, "elapsedMs": 9000 });
     shown.says(vec![tool(command("b", "make b", held))]);
-    assert!(shown.reads("make b waits"));
+    shown.is_read("make b waits");
     let ran = json!({ "revision": 2, "status": "complete", "elapsedMs": 9000, "waitMs": 6000 });
     shown.says(vec![tool(command("b", "make b", ran))]);
-    assert!(shown.reads("make b 3s"));
+    shown.is_read("make b 3s");
 }
 
 #[gpui_kit::test]
@@ -196,9 +197,9 @@ fn sub_agents_say_what_they_do_where_they_were_started(cx: &mut TestAppContext) 
         tool(read("within", "C:\\studio\\auth\\session.ts", child)),
     ]);
     assert_eq!(shown.entries(), ["call:agents"], "its own steps are its own");
-    assert!(shown.reads("Started 1 agent"));
-    assert!(shown.reads("Explore the auth flow"));
-    assert!(shown.reads("session.ts"));
+    shown.is_read("Started 1 agent");
+    shown.is_read("Explore the auth flow");
+    shown.is_read("session.ts");
     shown.says(vec![agent("complete", 2)]);
     assert!(!shown.reads("session.ts"));
 }
@@ -217,10 +218,10 @@ fn steps_open_from_the_keyboard_and_keep_it(cx: &mut TestAppContext) {
     }
     assert_eq!(focused(shown.cx), Some(name.clone()));
     keys("enter", shown.cx);
-    assert!(shown.reads("bash"));
+    shown.is_read("Its output was not recorded.");
     assert_eq!(focused(shown.cx), Some(name));
     keys("space", shown.cx);
-    assert!(!shown.reads("bash"));
+    assert!(!shown.reads("Its output was not recorded."));
 }
 
 #[gpui_kit::test]
@@ -234,7 +235,7 @@ fn summed_up_its_calls_are_lines_that_open_to_each(cx: &mut TestAppContext) {
         tool(command("t", "npx vitest run", done(1))),
     ]);
     assert_eq!(shown.entries(), ["call:one", "progress:c", "call:t"]);
-    assert!(shown.reads("Read 1 file and ran 1 command"));
+    shown.is_read("Read 1 file and ran 1 command");
     assert!(!shown.has(&part("tool:git")));
     shown.click(&part("work:one"));
     assert!(shown.has(&part("tool:one")) && shown.has(&part("tool:git")));

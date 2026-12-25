@@ -183,6 +183,8 @@ impl Composer {
         let stopping = running.is_some_and(|running| running.stopping);
         let stops = self.stops_reply();
         let (name, title, usable) = self.sending(cx);
+        // It looks as it will while the second half of a double click may still come.
+        let waits = stops && !stopping;
         let own = cx.weak_entity();
         el("button.send")
             .key("send")
@@ -190,11 +192,12 @@ impl Composer {
             .class_if(stopping, "stopping")
             .title(title)
             .says(name)
-            .disabled(!usable)
+            .disabled(!usable && !waits)
             .child(icon(if stops { "circle-stop" } else { "arrow-up" }, 16.))
             .press(move |press: &Press, window, cx| {
                 let again = press.event.click_count() > 1;
                 let _ = own.update(cx, |composer, cx| match stops {
+                    true if !composer.stops.answers => {}
                     true => composer.stop(cx),
                     // A stopped reply hands a queued message back, which turns Stop into the arrow: the
                     // second half of a double click on Stop does not send it.

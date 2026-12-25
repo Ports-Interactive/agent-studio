@@ -175,13 +175,15 @@ impl Comparing {
         });
     }
 
-    /// Turns comparing on, with who answers now and another model beside that, or off again.
+    /// Turns comparing on, with who answers now, another model of the same agent and one of another, or
+    /// off again.
     pub fn toggle(cx: &mut App) {
         let Some(scratch) = Self::scratch(cx) else {
             return;
         };
         let settings = cx.model().next.read(cx).settings(cx);
         let (listed, usual) = Self::listed(&settings, cx);
+        let other = composer::beside(settings.provider, cx);
         Self::of(cx).update(cx, |comparing, cx| {
             if comparing.preparing.is_some() {
                 return;
@@ -192,6 +194,7 @@ impl Comparing {
                     one_at_a_time: false,
                 };
                 draft.add(&listed, usual);
+                draft.choices.extend(other.map(Choice::of));
                 comparing.drafts.insert(scratch, draft);
             }
             comparing.say(None, cx);

@@ -130,7 +130,7 @@ pub fn choices(provider: Provider, given: Option<&Inventory>, persistent: bool) 
         // Beside how the next message goes.
         let after = all.iter().position(|command| &*command.name == "/plan");
         let at = after.map_or(all.len(), |at| at + 1);
-        let fast = command("app:fast", "fast", "Fast: on, off or default", Kind::App);
+        let fast = command("app:fast", "fast", "Fast", Kind::App);
         let compact = command("compact", "compact", "Compact this chat", Kind::Compact);
         all.splice(at..at, [fast, compact]);
     }

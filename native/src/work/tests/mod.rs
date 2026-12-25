@@ -139,7 +139,7 @@ fn open(messages: Vec<Value>, cx: &mut TestAppContext) -> Shown<'_> {
         crate::kit::page(cx).put(chat).into_any_element()
     });
     // What an agent does shows at once, unless a test says otherwise.
-    cx.update(|_, cx| crate::look::set("acts.pace", "live", cx));
+    cx.update(|_, cx| crate::look::set("do.pace", "live", cx));
     // All of the chat is on screen, whose column draws nothing else.
     cx.simulate_resize(size(px(900.), px(3000.)));
     settle(cx);
@@ -257,7 +257,7 @@ impl Shown<'_> {
                     || name.ends_with("/sum")
                     || name.contains("/step-")
                     || matches!(&*name, "history" | "collapse");
-                (is && !name.contains(":stretch")).then(|| (at.top().as_f32(), name))
+                (is && !name.starts_with("stretch:")).then(|| (at.top().as_f32(), name))
             })
             .collect();
         own.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -272,6 +272,13 @@ impl Shown<'_> {
 
     fn reads(&mut self, text: &str) -> bool {
         self.lines().iter().any(|line| line.contains(text))
+    }
+
+    #[track_caller]
+    fn is_read(&mut self, text: &str) {
+        let lines = self.lines();
+        let is = lines.iter().any(|line| line.contains(text));
+        assert!(is, "nothing reads {text}: {lines:#?}");
     }
 
     /// Everything assistive technology reads, a line each.

@@ -34,6 +34,7 @@ fn bubble(of: &Of, id: SharedString, text: &SharedString, images: &[Image], cx: 
     let plain = cx.own().chat.mine == Mine::Plain;
     let held = viewers::attached(of, images, cx);
     el("div.mine")
+        .key(format!("{id}/bubble"))
         .class(if plain { "plain" } else { "bubble" })
         .children(held.map(|held| el("div.mine-files").put(held)))
         .children((!text.is_empty()).then(|| el("p").put(selectable(id, text.clone()))))

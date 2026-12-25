@@ -11,7 +11,7 @@ use crate::{
     look::arranged::{Arranged, Tab},
     model::{HasModel, Letter, Model, Place, Sent, staged::Staged, user_message},
     panels::{self, SidePanels},
-    testing::{click, dead, focused, keys, place, reads, settle, shows_at_once, silent, stage},
+    testing::{click, dead, keys, place, reads, settle, shows_at_once, silent, stage},
     web::tests::Browsing,
 };
 use gpui_kit::{
@@ -393,14 +393,14 @@ fn what_opens_inside_leads_back(cx: &mut TestAppContext) {
         match way {
             "back" => desk.click("panel/back"),
             _ => {
-                for _ in 0..12 {
-                    if focused(desk.cx).as_deref() == Some("panel/back") {
-                        break;
-                    }
-                    keys("tab", desk.cx);
-                    let on = desk.cx.update(|window, cx| window.focused(cx).is_some());
-                    eprintln!("tab: {:?} {on}", focused(desk.cx));
-                }
+                // A press that ends elsewhere leaves the keyboard on it and does nothing.
+                let on = place("panel/back", desk.cx).expect("the arrow back").center();
+                let (none, away) = (Modifiers::default(), on + point(px(60.), px(200.)));
+                desk.cx.simulate_mouse_down(on, MouseButton::Left, none);
+                desk.cx.simulate_mouse_move(away, Some(MouseButton::Left), none);
+                desk.cx.simulate_mouse_up(away, MouseButton::Left, none);
+                settle(desk.cx);
+                assert!(desk.at().1.is_some(), "a press that ends elsewhere does nothing");
                 keys("escape", desk.cx);
             }
         }

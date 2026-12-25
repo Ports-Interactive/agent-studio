@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     kit::{
-        Child, El, Press, cancel, dialog, el, field, go, ib, icon, item, menu, sideways,
+        Child, El, Press, cancel, dialog, el, field, go, ib_of, icon, item, menu, sideways,
         switch, tabs,
     },
     model::HasModel,
@@ -66,7 +66,7 @@ impl FolderDialog {
     /// The way to the folder, each on it to open, and the places one goes to most.
     fn way(&self, window: &mut Window, cx: &mut Context<Self>) -> El {
         let parent = self.parent();
-        let up = ib("arrow-up", "One up")
+        let up = ib_of("arrow-up", 15., "One up")
             .key("folders/parent")
             .class_if(parent.is_none(), "dim")
             .disabled(parent.is_none());
@@ -92,7 +92,7 @@ impl FolderDialog {
             }
         }
         let own = cx.weak_entity();
-        let places = ib("hard-drive", "Places").key("folders/places").press(
+        let places = ib_of("hard-drive", 15., "Places").key("folders/places").press(
             move |press, window, cx| {
                 let own = own.clone();
                 let holds = move |_: &mut Window, cx: &mut App| {

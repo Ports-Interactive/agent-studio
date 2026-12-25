@@ -69,6 +69,7 @@ impl Sort {
             Self::Run | Self::Other => match visual(tool, None, false).mark {
                 Mark::Terminal | Mark::Script => "terminal",
                 Mark::Message => "mail",
+                Mark::Git => "git-graph",
                 mark => mark.icon(),
             },
         }
@@ -445,7 +446,7 @@ mod tests {
         // Summed up, all calls between two texts are one.
         assert_eq!(
             told(&shown(&message, Shows::Steps)),
-            ["group 2", "thought", "group 8"]
+            ["group 2", "thought", "group 7"]
         );
     }
 

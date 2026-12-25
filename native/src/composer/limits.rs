@@ -39,10 +39,8 @@ impl Composer {
         }
         let standing = self.standing.as_ref()?;
         let settings = standing.settings.clone();
-        let context = standing.chat.clone();
-        let context = context.and_then(|chat| usage::context_of(&chat, &settings, cx));
         let limits = usage::limits_of(&settings, own.fable == Fable::Always, cx);
-        let all: Vec<Share> = context.into_iter().chain(limits).collect();
+        let all: Vec<Share> = self.context.clone().into_iter().chain(limits).collect();
         let says: Vec<&str> = all.iter().map(|own| &*own.says).collect();
         let button = el("button.limits").key("limits").class(how.word()).attr("data-part", "limits");
         // Nothing is known of the account, and the room stays for what comes.

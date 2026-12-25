@@ -95,7 +95,7 @@ pub fn tabs<T: Clone + PartialEq + 'static>(
     list: Vec<(T, SharedString, Option<SharedString>)>,
     choose: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> El {
-    let (choose, label) = (Rc::new(choose), label.into());
+    let choose = Rc::new(choose);
     let entries = list.into_iter().map(|(own, name, more)| {
         let (choose, to) = (choose.clone(), own.clone());
         el("button")
@@ -107,7 +107,6 @@ pub fn tabs<T: Clone + PartialEq + 'static>(
             .children(more.map(|more| el("small").child(more)))
             .press(move |_, window, cx| choose(to.clone(), window, cx))
     });
-    let entries: Vec<El> = entries.collect();
     el("div.tabs").role("tablist").says(label).children(entries)
 }
 

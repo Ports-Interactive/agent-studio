@@ -249,6 +249,19 @@ fn waits(id: &str, connection: &str, provider: &str) -> Value {
 
 /// Each account stands once, with how it is on each computer, which assistive technology hears too.
 #[gpui_kit::test]
+fn the_menu_of_a_computer_says_where_its_agents_are(cx: &mut TestAppContext) {
+    let mut page = open(with_ubuntu(&["codex"]), cx);
+    page.choose("computer/pc", "Claude");
+    let copied = page.cx.update(|_, cx| cx.read_from_clipboard());
+    let copied = copied.and_then(|copied| copied.text());
+    assert_eq!(copied.as_deref(), Some("C:/CLIs/claude"));
+    page.choose("computer/u", "Codex");
+    let copied = page.cx.update(|_, cx| cx.read_from_clipboard());
+    let copied = copied.and_then(|copied| copied.text());
+    assert_eq!(copied.as_deref(), Some("/usr/bin/codex"));
+}
+
+#[gpui_kit::test]
 fn each_account_stands_once_with_how_it_is_on_each_computer(cx: &mut TestAppContext) {
     let mut page = open(far(true, json!(["signIn", "server"]), &[]), cx);
     page.is_read("Personal on Desktop: Signed in");
@@ -893,7 +906,11 @@ fn phones_and_browsers_are_listed_and_their_alerts_held_back(cx: &mut TestAppCon
     let last = asked.last().unwrap();
     assert_eq!(
         (&last["method"], &last["path"], &last["body"]),
-        (&json!("PUT"), &json!("v1/devices/alerts"), &json!({ "on": false }))
+        (
+            &json!("PUT"),
+            &json!("v1/devices/alerts"),
+            &json!({ "on": false })
+        )
     );
 }
 
@@ -921,7 +938,8 @@ fn a_distribution_is_stopped_and_started_from_its_menu(cx: &mut TestAppContext) 
         json!({ "distributions": [{ "id": "u", "name": "Ubuntu", "running": running }],
             "warning": null })
     };
-    page.staged.answers("discover_wsl", move |_| Ok(found(false)));
+    page.staged
+        .answers("discover_wsl", move |_| Ok(found(false)));
     page.staged.answers("set_wsl_running", |_| Ok(Value::Null));
     let asked = |page: &Page| -> Vec<Value> {
         let all = page.staged.asked("set_wsl_running").into_iter();
@@ -934,12 +952,15 @@ fn a_distribution_is_stopped_and_started_from_its_menu(cx: &mut TestAppContext) 
     assert_eq!(asked(&page), [json!(false)]);
     page.is_read("WSL stopped");
     assert_eq!(told_now(page.cx).as_deref(), Some("Ubuntu has stopped."));
-    page.staged.answers("discover_wsl", move |_| Ok(found(true)));
+    page.staged
+        .answers("discover_wsl", move |_| Ok(found(true)));
     page.choose("computer/u", "Start Ubuntu");
     assert_eq!(asked(&page), [json!(false), json!(true)]);
     page.is_read("WSL running");
-    page.staged.answers("set_wsl_running", |_| Err("Ubuntu did not start.".into()));
-    page.staged.answers("discover_wsl", move |_| Ok(found(false)));
+    page.staged
+        .answers("set_wsl_running", |_| Err("Ubuntu did not start.".into()));
+    page.staged
+        .answers("discover_wsl", move |_| Ok(found(false)));
     page.choose("computer/u", "Stop Ubuntu");
     page.click("sure/yes");
     page.choose("computer/u", "Start Ubuntu");

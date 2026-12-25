@@ -224,6 +224,7 @@ fn published(
     let account = read.account.clone();
     if stale {
         web.update(cx, |web, cx| web.reload(window, cx));
+        viewer.clone().update(cx, |viewer, cx| viewer.is_loaded(cx));
     }
     let look = cx.look();
     let settings = cx.model().workspace.read(cx).settings();

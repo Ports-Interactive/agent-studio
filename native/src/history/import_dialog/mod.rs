@@ -278,7 +278,10 @@ impl ImportDialog {
                 let place = place.map_or(String::new(), |name| format!(" · {name}"));
                 let provider = chat.provider;
                 let detail = format!("{}{place} · {}", provider.name(), counted(count));
-                (provider, Choice::new(key, account_name(chat, fleet)).detail(detail))
+                (
+                    provider,
+                    Choice::new(key, account_name(chat, fleet)).detail(detail),
+                )
             })
             .collect();
         choices.sort_by(|(one, a), (other, b)| {

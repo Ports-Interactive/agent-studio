@@ -223,7 +223,7 @@ area under [State](#state). Nothing is pushed.
 | The sidebar | done, with its tests |
 | Chat | done: `chat/story/` is the readable history over what replies record, in every mode of Customize; `chat/column/` keeps it tied to its end |
 | Message box and new chat | done |
-| Side panel | done: `panel/` holds the tabs and what opens inside, `panels/` the pages, files and sub-agents of each chat, `viewers/viewer.rs` one file as large as the window |
+| Side panel | done: `panel/` holds the tabs and what opens inside, `panels/` the pages, files and sub-agents of each chat, `viewers/` what replies show, small in the chat, beside it and as large as the window (`node native/pictures/mock/window.mjs <out> one,five,tables,files,making,mine,film,away,sides,gone,drawn,document,sound,model,readings,compared,lights`) |
 | Usage, Settings, Now, the dialogs of accounts and computers | done, with their tests |
 | Customize | done |
 | Workflows and screens | done, with the kit of what agents make |

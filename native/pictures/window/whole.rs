@@ -415,6 +415,27 @@ async fn a_page_stands_beneath_what_opens(
         "ok - a page of the chat shows beside it within {} ms, and beneath what opens over the window",
         took.as_millis()
     ));
+    // Back among the results it is listed as it looked.
+    let listed = async |cx: &mut AsyncApp| {
+        let place = stage.places(cx).await?;
+        let place = *place.get(&page).context("it is not listed")?;
+        let whole = stage.picture(size, cx).await?;
+        let [x, y, width, height] = place.map(|length| (length * scale).round() as u32);
+        anyhow::Ok(image::imageops::crop_imm(&whole, x, y, width, height).to_image())
+    };
+    stage.click("panel/back", cx).await?;
+    stage.rest(1500, cx).await;
+    let looks = listed(cx).await?;
+    looks.save(folder.join("page-listed.png"))?;
+    let light = looks
+        .pixels()
+        .filter(|pixel| pixel.0[..3].iter().all(|own| *own > 200));
+    let light = light.count() as u32 * 100 / (looks.width() * looks.height());
+    ensure!(
+        light > 30,
+        "its picture does not show: {light}% of it is light"
+    );
+    say("ok - and among what the chat made it is listed as it looked");
     Ok(())
 }
 

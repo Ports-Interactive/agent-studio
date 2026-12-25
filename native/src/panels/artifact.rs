@@ -7,7 +7,7 @@ use crate::{
     model::{Chat, HasModel},
     text::{artifacts::Artifact, highlight},
     ui::Code,
-    web::{Content, Source, WebPage},
+    web::{Content, Looks, Source, WebPage},
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString};
 use serde_json::{Value, json};
@@ -20,6 +20,7 @@ pub enum Shows {
 }
 
 pub struct ArtifactViewer {
+    chat: SharedString,
     found: Found,
     pub shows: Shows,
     pub page: Entity<WebPage>,
@@ -30,20 +31,37 @@ pub struct ArtifactViewer {
     pub back: Option<SharedString>,
 }
 
-fn page_of(found: &Found, scroll: Vec<Value>, cx: &mut App) -> Entity<WebPage> {
+/// What names the picture of an artifact of `chat`, as the message `message` has it.
+pub fn looks(chat: &str, message: &str, id: &str, revision: Option<u64>) -> Looks {
+    let revision = revision.unwrap_or_default();
+    Looks::of(format!("made/{chat}/{id}"), format!("{message}/{revision}"))
+}
+
+fn page_of(chat: &str, found: &Found, scroll: Vec<Value>, cx: &mut App) -> Entity<WebPage> {
     let content = Content::Artifact {
         source: found.artifact.source.to_string(),
         visual: found.visual,
         scroll,
     };
-    WebPage::new(Source::App(content), cx)
+    let page = WebPage::new(Source::App(content), cx);
+    if !found.visual {
+        let own = &found.artifact;
+        // One a tool made goes by the name its agent gave it, and any other by its own.
+        let looks = match (found.name(), found.message()) {
+            (Some(id), Some(message)) => looks(chat, message, id, own.revision),
+            _ => looks(chat, "", &own.id, own.revision),
+        };
+        page.update(cx, |page, _| page.known_as(looks));
+    }
+    page
 }
 
 impl ArtifactViewer {
-    pub fn new(_: &SharedString, found: Found, cx: &mut App) -> Entity<Self> {
+    pub fn new(chat: &SharedString, found: Found, cx: &mut App) -> Entity<Self> {
         cx.new(|cx: &mut Context<Self>| Self {
+            chat: chat.clone(),
             shows: Shows::Preview,
-            page: page_of(&found, Vec::new(), cx),
+            page: page_of(chat, &found, Vec::new(), cx),
             found,
             code: None,
             source: ScrollHandle::new(),
@@ -137,7 +155,7 @@ impl ArtifactViewer {
             Source::App(Content::Artifact { scroll, .. }) => scroll.clone(),
             _ => Vec::new(),
         };
-        self.page = page_of(&self.found, scroll, cx);
+        self.page = page_of(&self.chat, &self.found, scroll, cx);
         self.code = None;
         if self.shows == Shows::Source {
             self.read_source(cx);

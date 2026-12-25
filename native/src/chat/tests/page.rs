@@ -83,3 +83,39 @@ fn a_chat_beside_a_workflows_graph_has_no_head_of_its_own(cx: &mut TestAppContex
     lies_beside(false, &mut shown);
     assert!(shown.place("chat/head").is_some());
 }
+
+/// What a reply is sending has a card, with a line below it that says so, until the files are there.
+#[gpui_kit::test]
+fn what_is_sent_has_a_card_until_it_is_there(cx: &mut TestAppContext) {
+    let sends = |status: &str| {
+        let input = json!({ "files": ["/shots/one.png", "/shots/two.png"] }).to_string();
+        json!([{ "type": "activity", "text": "", "tool": {
+            "id": "claude:sent", "revision": 1, "category": "tool", "status": status,
+            "name": "mcp__agent_studio__send_files", "input": input,
+            "facts": [], "sources": [], "agents": [],
+        } }])
+    };
+    let mut chat = long("sends", 1);
+    chat["messages"][1]["blocks"] = sends("running");
+    chat["messages"][1]["status"] = "running".into();
+    let workspace = json!({ "version": 3, "conversations": [chat] });
+    let shown = open(workspace, Place::Chat("sends".into()), cx);
+    let told = reads(shown.cx);
+    for line in ["Status 2 pictures, Sending", "Status Sending 2 pictures"] {
+        assert!(told.iter().any(|told| told == line), "{line}: {told:#?}");
+    }
+    let done = sends("complete");
+    shown.cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        let chat = workspace.update(cx, |workspace, cx| workspace.hold("sends", cx).unwrap());
+        chat.update(cx, |chat, cx| {
+            chat.messages[1].blocks = serde_json::from_value(done).unwrap();
+            chat.messages[1].changes += 1;
+            cx.notify();
+        });
+    });
+    settle(shown.cx);
+    let told = reads(shown.cx);
+    let sends = told.iter().any(|told| told.contains("Sending"));
+    assert!(!sends, "{told:#?}");
+}

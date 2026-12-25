@@ -5,7 +5,7 @@
 use super::opens::Version;
 use crate::{
     model::{HasModel, PublishedArtifact},
-    web::{Site, Source, WebPage},
+    web::{Looks, Site, Source, WebPage},
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString};
 use std::path::PathBuf;
@@ -31,6 +31,11 @@ fn profile(account: &str, cx: &App) -> PathBuf {
         .join(account.to_lowercase())
 }
 
+/// What names the picture of a claude.ai artifact, as a card of `message` has it.
+pub fn looks(id: &str, message: &str, revision: u64) -> Looks {
+    Looks::of(format!("claude/{id}"), format!("{message}/{revision}"))
+}
+
 impl PageViewer {
     pub fn new(
         page: PublishedArtifact,
@@ -43,19 +48,33 @@ impl PageViewer {
             profile: profile(&account, cx),
         };
         let web = WebPage::new(Source::Site(site), cx);
-        cx.new(|_| Self {
-            page,
-            version,
-            account,
-            web,
-            stale: false,
+        cx.new(|cx: &mut Context<Self>| {
+            let own = Self {
+                page,
+                version,
+                account,
+                web,
+                stale: false,
+            };
+            own.is_loaded(cx);
+            own
         })
+    }
+
+    /// What its page shows from now on is the version it is at.
+    pub fn is_loaded(&self, cx: &mut App) {
+        if let Some(own) = &self.version {
+            let looks = looks(&self.page.id, &own.message, own.revision);
+            self.web.update(cx, |web, _| web.known_as(looks));
+        }
     }
 
     /// Shows `page` from now on, which is the same one, published again.
     pub fn renew(&mut self, page: PublishedArtifact, version: Version, cx: &mut Context<Self>) {
-        self.follow_live(page, version, cx);
+        self.page = page;
+        self.version = Some(version);
         self.stale = true;
+        cx.notify();
     }
 
     /// As `renew`, for a page that followed the change as it was written.
@@ -67,6 +86,7 @@ impl PageViewer {
     ) {
         self.page = page;
         self.version = Some(version);
+        self.is_loaded(cx);
         cx.notify();
     }
 }

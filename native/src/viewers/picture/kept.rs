@@ -54,6 +54,8 @@ pub enum Source {
         id: SharedString,
         data: SharedString,
     },
+    /// A file of the window's own, with a number that changes as it does.
+    File { path: SharedString, stamp: u64 },
 }
 
 impl Source {
@@ -64,6 +66,7 @@ impl Source {
             } => (run, tool, *index),
             Self::Stored(hash) => (hash, "", 0),
             Self::Carried { id, .. } => (id, "carried", 0),
+            Self::File { path, stamp } => (path, "file", *stamp),
         }
     }
 }
@@ -516,6 +519,10 @@ fn fetch(source: &Source, cx: &App) -> BoxFuture<'static, Result<Arc<[u8]>, Stri
             async move { Ok(read.await?.into()) }.boxed()
         }
         Source::Carried { data, .. } => async move { decoded(&data) }.boxed(),
+        Source::File { path, .. } => {
+            let read = cx.background_spawn(async move { std::fs::read(&*path) });
+            async move { Ok(read.await.map_err(|error| error.to_string())?.into()) }.boxed()
+        }
     }
 }
 

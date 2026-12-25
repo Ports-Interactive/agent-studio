@@ -7,6 +7,7 @@ use crate::{
     ui::{TextStyles, aloud},
     viewers,
 };
+use agent_studio_markup::clipped;
 use gpui_kit::{
     App, Corners, Entity, Hsla, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels,
     RenderOnce, Role, SharedString, Styled, Window, canvas, div, prelude::*, px,
@@ -73,13 +74,11 @@ impl RenderOnce for WebView {
         let (phase, still) = (page.phase().clone(), page.still());
         let entry = page.entry().clone();
         let view = page.view().filter(|_| page.is_on_screen());
-        if let Some(view) = &view {
-            view.set_corner_radii(self.corners);
-        }
         // Over a live view too, which may still hold what it showed another page.
         let waiting = !self.uncovered && still.is_none() && phase != Phase::Shown;
         let takes_presses = page.takes_presses();
         let corners = self.corners;
+        let cut = view.clone();
         let (shown, pressed) = (self.page.clone(), self.page.clone());
         let waits = self.page.clone();
         div()
@@ -107,7 +106,11 @@ impl RenderOnce for WebView {
                             });
                         }
                     },
-                    move |_, _, window, cx| {
+                    move |bounds, _, window, cx| {
+                        // As the round corners of what is around it cut it, which it draws before.
+                        if let Some(view) = &cut {
+                            view.set_corner_radii(clipped(bounds, corners).1);
+                        }
                         if !waits.read(cx).is_pressed() {
                             return;
                         }

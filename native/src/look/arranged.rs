@@ -85,6 +85,20 @@ pub struct Paint {
     pub colors: BTreeMap<String, String>,
 }
 
+impl Paint {
+    /// The theme `id` as it is.
+    pub fn of(id: impl Into<String>) -> Self {
+        Self {
+            theme: id.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn is_changed(&self) -> bool {
+        self.contrast != 0. || !self.colors.is_empty()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Side {
     pub at: Edge,
@@ -459,6 +473,13 @@ impl Arranged {
         match mode {
             Mode::Dark => &self.dark,
             Mode::Light => &self.light,
+        }
+    }
+
+    pub fn paint_mut(&mut self, mode: Mode) -> &mut Paint {
+        match mode {
+            Mode::Dark => &mut self.dark,
+            Mode::Light => &mut self.light,
         }
     }
 

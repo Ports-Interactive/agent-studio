@@ -457,7 +457,8 @@ impl Render for UndoDialog {
             _ => None,
         };
         let files = (!self.parts.is_empty()).then(|| {
-            let list = el("div").key("undo-files/files").says("Files");
+            let list = el("div.undo-files");
+            let list = list.key("undo-files/files").says("Files");
             let list = list.role(if self.each { "group" } else { "list" });
             list.children(self.lines(cx))
         });

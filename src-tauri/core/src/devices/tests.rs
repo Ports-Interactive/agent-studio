@@ -418,6 +418,111 @@ async fn a_request_names_an_account_or_a_computer_of_this_one() {
     assert_eq!(released["result"], Value::Null);
 }
 
+/// A phone looks at what a reply edited here, undoes one of its files, brings that back and undoes all of
+/// them, and the chat says each time what is undone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_undoes_files_of_a_reply_and_brings_them_back() {
+    use crate::protocol::file_changes::{Edit, FilePatch, Hunk, Snapshot};
+    let run = id();
+    let reply = json!({
+        "id": id(), "role": "assistant", "runId": run, "status": "complete",
+        "createdAt": "2026-12-20T14:00:00.000Z", "settings": settings(),
+        "blocks": [{"type": "markdown", "text": "Done."}],
+    });
+    let edited = chat(CHAT, &[said("Change both"), reply]);
+    let scene = Scene::with(&[edited], |_| {}).await;
+    let app = scene.theater.app.clone();
+    // It worked in the folder of chats without one of their own.
+    let folder = scene.theater.data.path().join("chat-runtime");
+    std::fs::create_dir_all(&folder).unwrap();
+    let read = |file: &str| std::fs::read_to_string(folder.join(file)).unwrap();
+    let files = ["a.txt", "b.txt"].map(|file| {
+        std::fs::write(folder.join(file), "after\n").unwrap();
+        FilePatch {
+            path: file.into(),
+            previous_path: None,
+            kind: "modified".into(),
+            hunks: Some(vec![Hunk {
+                old_start: 1,
+                old_lines: 1,
+                new_start: 1,
+                new_lines: 1,
+                lines: vec!["-before".into(), "+after".into()],
+            }]),
+        }
+    });
+    let snapshot = Snapshot {
+        revision: 1,
+        edits: vec![Edit {
+            id: "edit".into(),
+            files: files.into(),
+        }],
+    };
+    let request =
+        json!({"runId": run, "conversationId": CHAT, "agent": settings(), "messages": []});
+    let request: crate::providers::RunRequest = serde_json::from_value(request).unwrap();
+    let profile = crate::profiles::resolve(&app, "claude", Some(ACCOUNT)).unwrap();
+    let captured = crate::undo::capture(&app, &request, &snapshot);
+    crate::profiles::scope(profile, captured).await.unwrap();
+
+    let undo = async |commit: bool, more: Value| {
+        let mut args = json!({"conversationId": CHAT, "runId": run, "connectionId": ACCOUNT, "commit": commit});
+        let more = more.as_object().cloned().unwrap();
+        args.as_object_mut().unwrap().extend(more);
+        let answer = scene.answer("undoFiles", args).await;
+        assert_eq!(answer["status"], "complete", "{answer}");
+        answer["result"].clone()
+    };
+    let told = || scene.theater.chat(CHAT)["messages"][1].clone();
+    let look = undo(false, json!({"files": []})).await;
+    let part = |name: &str, undone: bool| json!({"name": name, "paths": [name], "undone": undone, "changed": false});
+    assert_eq!(
+        look["parts"],
+        json!([part("a.txt", false), part("b.txt", false)])
+    );
+    assert_eq!(told().get("undoneEdits"), None);
+
+    let undone = undo(true, json!({"files": ["a.txt"]})).await;
+    assert_eq!(
+        (read("a.txt"), read("b.txt")),
+        ("before\n".into(), "after\n".into())
+    );
+    let edits = json!({"revision": 1, "files": ["a.txt"]});
+    assert_eq!(told()["undoneEdits"], edits);
+    assert_eq!(
+        undone["marks"],
+        json!([{"runId": run, "filesUndone": false, "undoneEdits": edits}])
+    );
+    let on_relay = |edits: Value| {
+        move |scene: &Scene| {
+            let chat = scene.relay.chat(CHAT);
+            chat.is_some_and(|chat| chat["messages"][1]["undoneEdits"] == edits)
+        }
+    };
+    scene
+        .sees("told to the other devices", on_relay(edits))
+        .await;
+
+    let back = undo(true, json!({"back": undone["receipt"]})).await;
+    assert_eq!(
+        (back["undone"].as_bool(), read("a.txt")),
+        (Some(false), "after\n".into())
+    );
+    let edits = json!({"revision": 2, "files": []});
+    assert_eq!(told()["undoneEdits"], edits);
+    scene.sees("told that they are back", on_relay(edits)).await;
+
+    // An earlier release's call: all of them, which it marks as it knows to.
+    let all = undo(true, json!({})).await;
+    assert_eq!(
+        (all["undone"].as_bool(), read("b.txt")),
+        (Some(true), "before\n".into())
+    );
+    assert_eq!(told()["filesUndone"], true);
+    assert_eq!(told()["undoneEdits"]["revision"], 3);
+    assert_eq!(scene.theater.chat(CHAT)["historyRevision"], 3);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_another_device_just_added_here_is_waited_for() {
     let scene = Scene::open().await;

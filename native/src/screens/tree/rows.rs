@@ -161,7 +161,6 @@ impl Tree {
         node: &Node,
         nested: bool,
         shown: &Rc<Shown>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Child {
         let group = node.group.clone();
@@ -188,7 +187,7 @@ impl Tree {
             let empty = node.groups.is_empty() && node.screens.is_empty() && field.is_none();
             whole = whole.children(field);
             for node in &node.groups {
-                whole = whole.child(self.group(node, true, shown, window, cx));
+                whole = whole.child(self.group(node, true, shown, cx));
             }
             for screen in &node.screens {
                 whole = whole.child(self.screen(screen, None, shown, cx));
@@ -355,7 +354,7 @@ impl Render for Tree {
         screens.sort_by(|(_, one), (_, other)| other.updated_at.cmp(&one.updated_at));
         let groups: Vec<Child> = groups
             .into_iter()
-            .map(|(shown, node)| self.group(node, false, shown, window, cx))
+            .map(|(shown, node)| self.group(node, false, shown, cx))
             .collect();
         let screens: Vec<Child> = screens
             .into_iter()

@@ -225,7 +225,7 @@ impl Tree {
                         if let Some(made) = grouped.group {
                             tree.made(&environment, &made, holds, cx);
                             let made = Item::Group(made.id).key();
-                            tree.wanted = takes.then(|| Wanted::Keyboard(made));
+                            tree.wanted = takes.then_some(Wanted::Keyboard(made));
                         }
                     }
                     (Err(error), _) => {

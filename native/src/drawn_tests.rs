@@ -17,7 +17,7 @@ use crate::{
 use gpui_kit::{
     App, AppContext as _, IntoElement as _, Modifiers, ParentElement as _, PathBuilder,
     ScrollDelta, ScrollEvent, ScrollHandle, Styled as _, TestAppContext, VisualTestContext, Window,
-    base::Root, black, canvas, div, point, px, size,
+    WindowControlArea, base::Root, black, canvas, div, point, px, size,
 };
 use serde_json::{Value, json};
 use std::{
@@ -234,6 +234,33 @@ fn a_chat_that_changes_draws_nothing_of_the_accounts(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let drew = counts();
         assert_eq!(drew.get(part), None, "{page}: {drew:?}");
+    }
+}
+
+/// The system moves the window by the free part of its head, and takes its buttons for the caption's, also in
+/// a frame that took the head over from the one before it.
+#[gpui_kit::test]
+fn the_head_stays_the_windows_caption_as_something_else_is_drawn(cx: &mut TestAppContext) {
+    let (_, cx) = over(sample("world"), Place::NewChat, cx);
+    let [new, minimize, maximize] =
+        ["new-tab", "minimize", "maximize"].map(|name| place(name, cx).expect(name));
+    let free = point((new.right() + minimize.left()) / 2., minimize.center().y);
+    for (at, area) in [
+        (free, WindowControlArea::Drag),
+        (minimize.center(), WindowControlArea::Min),
+        (maximize.center(), WindowControlArea::Max),
+    ] {
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        frames(cx);
+        drawn();
+        cx.update(|_, cx| {
+            let workspace = cx.model().workspace.clone();
+            workspace.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+        assert!(!counts().is_empty(), "nothing was drawn");
+        let is = cx.update(|window, _| window.hovered_window_control());
+        assert_eq!(is, Some(area));
     }
 }
 

@@ -2,10 +2,12 @@
 //! page on its sheet with the side panel beside it, and Customize at the end. This holds what is no
 //! part of the look (`look::Arranged`) and is no place (`Nav`): which list stands at the side, what
 //! each chat's side panel shows, and what lies over the page in a narrow window. `shell.rs` draws it.
+mod head;
 pub mod keys;
 mod tabs;
 mod window_keys;
 
+pub use head::{head_of, page_head};
 pub use tabs::{TopTabs, to_list};
 pub use window_keys::window_keys;
 

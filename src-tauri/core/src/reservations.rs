@@ -45,6 +45,7 @@
 //! step's action wait for a measurement, a build slot or room for a run as a chat's commands wait,
 //! then count among the work a window waits for and hold their grant until they end. Each goes by
 //! an id of its own (`WORKFLOW`, `SCREEN`) where a chat goes by its conversation.
+mod behind;
 pub mod builds;
 pub mod codex_gate;
 mod hold;
@@ -58,6 +59,9 @@ pub mod peers;
 pub mod programs;
 pub mod tools;
 pub mod train;
+
+pub use behind::Halt;
+use behind::{Halted, Stuck};
 
 use crate::protocol::activity::ToolActivity;
 use serde::{Deserialize, Serialize};
@@ -149,12 +153,32 @@ impl Settings {
 }
 
 /// Background work a chat's CLI keeps running (`background_work`), as reservations see it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BackgroundWork {
     pub conversation: String,
     /// The tool activity identity of the call that launched it.
     pub id: String,
     pub label: String,
+    /// Whether it goes on until it is stopped, or ends by itself, where its command says
+    /// (`builds::lasts`).
+    pub lasts: Option<bool>,
+    /// A Monitor, which watches something rather than works.
+    pub monitor: bool,
+    /// The CLI's own id of it, by which it stops it.
+    pub task: Option<String>,
+}
+impl BackgroundWork {
+    /// Of `run`, as `conversation`'s watch lists it.
+    pub fn of(conversation: &str, run: crate::background_work::Run) -> Self {
+        Self {
+            conversation: conversation.into(),
+            id: run.id,
+            label: run.label,
+            lasts: run.lasts,
+            monitor: run.kind == "monitor",
+            task: run.task,
+        }
+    }
 }
 
 pub type Emit = Box<dyn Fn(&Snapshot) + Send + Sync>;
@@ -842,6 +866,9 @@ struct Message {
     hand_over: bool,
     /// A chat's message: its number and when it was sent, for the window (`MailView`).
     sent: Option<Sent>,
+    /// The reservation whose window waits for nothing but background work, which it tells of
+    /// (`behind`) for as long as that is so.
+    about: Option<String>,
 }
 #[derive(Clone, Copy)]
 struct Sent {
@@ -892,6 +919,8 @@ struct Reader {
     thread: Option<String>,
     /// Where it hears what its own agent waits for at the gate (`Broker::on_hold`).
     held: Option<tools::Held>,
+    /// How its CLI stops what the chat runs in the background (`Broker::halt`).
+    halt: Option<Halt>,
 }
 /// A chat asked to hand over what it holds before a window opens.
 struct Ask {
@@ -903,6 +932,8 @@ struct Ask {
     /// What it left running is being closed.
     closing: bool,
     closed: Vec<programs::Stopped>,
+    /// What it ran in the background, which its CLI was asked to stop.
+    halted: Vec<Halted>,
 }
 /// Programs a chat stopped while a reservation held the computer.
 struct Stopping {
@@ -934,6 +965,16 @@ struct Call {
     weight: Option<builds::Weight>,
     /// What a run is (`builds::run_kind`).
     run: Option<&'static str>,
+    /// It goes on in the background, its call returned. Codex tells so of none while its reply runs:
+    /// it does once the agent that called it went on (`Broker::codex_stepped`), which ended the
+    /// request that asked for it first (`stepped`).
+    background: bool,
+    stepped: bool,
+    /// A Monitor, which watches something rather than works.
+    monitor: bool,
+    /// Whether it goes on until it is stopped, or ends by itself, where its command says
+    /// (`builds::lasts`).
+    lasts: Option<bool>,
     /// When it was first reported as the build or the run it is.
     since: u64,
     /// The lengths of the command and description it was read from: Claude streams a call's
@@ -989,13 +1030,16 @@ struct Reservation {
     /// Processes other chats' programs started while its window was open, held until it ends.
     frozen: Vec<Frozen>,
     measure: machine::Window,
+    /// How long its window has waited for nothing but work that goes on until it is stopped.
+    stuck: Stuck,
 }
 impl Reservation {
     /// Whether it holds a build or a run of `conversation`, or other heavy work of it that
-    /// `renders` or not: that of every chat but its own, from when it began to, and but one asked to
-    /// hand over, which finishes what it needs first. One of GPU work alone holds only what renders.
+    /// `renders` or not: that of every chat but its own, from when it began to, or once that chat
+    /// handed over, and but one asked to hand over, which finishes what it needs first. One of GPU work
+    /// alone holds only what renders.
     fn holds(&self, conversation: &str, renders: bool) -> bool {
-        self.holding.is_some()
+        (self.holding.is_some() || self.handed_over(conversation))
             && (self.scope == Scope::Computer || renders)
             && self.conversation != conversation
             && !self
@@ -1010,17 +1054,19 @@ impl Reservation {
     /// for commands that took 3 seconds in the median once they ran). Once that work has ended every
     /// new command waits, so the window opens as the last brief ones end.
     fn waits_for_older_work(&self) -> bool {
-        // Work that paused, and was idle meanwhile, is as old as it was.
-        let ran = |key: &str, by: Instant| {
-            let mut spans = self.blockers.iter();
-            spans.any(|span| span.key == key && span.from <= by)
-        };
         self.opened.is_none()
             && self.holding.is_some_and(|holding| {
                 self.blockers
                     .iter()
-                    .any(|span| span.until.is_none() && ran(&span.key, holding))
+                    .any(|span| span.until.is_none() && self.ran(&span.key, holding))
             })
+    }
+
+    /// Whether the work `key`, which kept the window closed, ran by `by`. Work that paused, and was
+    /// idle meanwhile, is as old as it was.
+    fn ran(&self, key: &str, by: Instant) -> bool {
+        let mut spans = self.blockers.iter();
+        spans.any(|span| span.key == key && span.from <= by)
     }
 }
 /// A process another chat's program started while a window was open (`hold`).
@@ -1055,10 +1101,19 @@ struct Item {
     renders: bool,
     /// Its reply still runs, so it is work in progress rather than something left running.
     in_progress: bool,
-    /// Background work its CLI keeps.
+    /// It goes on in the background: the call of a running reply returned, or its CLI keeps it
+    /// (`kept`).
     background: bool,
+    /// Background work its CLI keeps, which no call of a running reply stands for.
+    kept: bool,
+    /// Its chat handed it over, and it did not stop (`Reservation::lets_go`).
+    let_go: bool,
+    /// Whether it goes on until it is stopped, or ends by itself, where that is known.
+    lasts: Option<bool>,
     /// Its chat's work has stayed idle (`Idle`), so a window does not wait for it.
     idle: bool,
+    /// The last reading found its chat's work idle, for however short a time.
+    quiet: bool,
 }
 
 impl Broker {
@@ -1308,6 +1363,7 @@ impl Broker {
                 sink: None,
                 thread: None,
                 held: None,
+                halt: None,
             });
         reader.sink = sink;
     }
@@ -1562,14 +1618,17 @@ impl Broker {
                 return;
             };
             if tool.status == "running" {
-                if run
-                    .calls
-                    .get(&tool.id)
-                    .is_some_and(|call| call.read == lengths(tool))
-                {
+                let known = run.calls.get(&tool.id);
+                if known.is_some_and(|call| {
+                    call.read == lengths(tool) && (call.background || !tool.background)
+                }) {
                     return;
                 }
-                let call = reported_call(tool, &state.turns, &run.conversation);
+                let mut call = reported_call(tool, &state.turns, &run.conversation);
+                if let Some(known) = known {
+                    call.background |= known.background;
+                    call.stepped = known.stepped;
+                }
                 let weight = call.weight;
                 let earlier = run.calls.insert(tool.id.clone(), call);
                 let begins = earlier.is_none();
@@ -1864,6 +1923,7 @@ impl Broker {
                     ),
                     hand_over: false,
                     sent: None,
+                    about: None,
                 });
             }
         }
@@ -1915,6 +1975,7 @@ impl Broker {
                         ended: None,
                         closing: false,
                         closed: vec![],
+                        halted: vec![],
                     });
                 }
                 // An open window closes again until the chat hands over.
@@ -1936,6 +1997,7 @@ impl Broker {
                 text: text.trim().into(),
                 hand_over,
                 sent: Some(sent),
+                about: None,
             });
             self.settled(&mut state, now);
             self.view(&state)
@@ -1982,6 +2044,7 @@ impl Broker {
     /// it keeps no other chat waiting; until then only `pc_wait` told it, and a chat that held the
     /// computer, a turn or a kept slot without knowing it held the others up for nothing).
     fn grant_news(&self, state: &mut State, asker: Asker) {
+        behind::forget_stale(state);
         let conversation = asker.chat;
         // A wait of this agent's own tells it. What comes for its chat, a window or a turn, is for the
         // agent that asked for it to hear, whatever others of its chat wait for meanwhile; and for its
@@ -2001,8 +2064,9 @@ impl Broker {
         }) {
             mine.told = mine.opened;
             news.push(format!(
-                "The window of your reservation ({}) is open: no other chat runs busy work now, and their new commands and MCP tool calls wait until you call pc_release. Run every measured run of the series now, then release at once.",
-                mine.purpose
+                "The window of your reservation ({}) is open: no other chat runs busy work now, and their new commands and MCP tool calls wait until you call pc_release. Run every measured run of the series now, then release at once.{}",
+                mine.purpose,
+                self.beside_text(mine)
             ));
         }
         for turn in state
@@ -2044,6 +2108,7 @@ impl Broker {
                 text,
                 hand_over: false,
                 sent: None,
+                about: None,
             });
         }
     }
@@ -2073,6 +2138,11 @@ impl Broker {
                 .partition(mine);
             state.messages = rest;
             let now = Instant::now();
+            if mine.iter().any(|m| m.about.is_some()) {
+                if let Some(first) = state.queue.first_mut() {
+                    first.stuck.read(conversation, now);
+                }
+            }
             let mut texts = vec![];
             let mut shown = vec![];
             for message in &mine {
@@ -2098,7 +2168,7 @@ impl Broker {
                             ask.read.get_or_insert(now);
                         }
                         format!(
-                            "{}, another agent working on this computer (not the user), holds it for a performance measurement ({}) and asks you to hand over what you hold: {}\nUntil you hand over, your commands and MCP tool calls still run while that measurement waits for you. Finish what you need from what you already run, without starting new heavy work, and stop the background work you no longer need. Then hand over with pc_release (Claude: mcp__agent_studio__pc_release): Agent Studio closes the programs you left running, and your commands and MCP tool calls wait until the measurement ends. If that takes long, say so with chat_message.",
+                            "{}, another agent working on this computer (not the user), holds it for a performance measurement ({}) and asks you to hand over what you hold: {}\nUntil you hand over, your commands and MCP tool calls still run while that measurement waits for you. Finish what you need from what you already run, without starting new heavy work. Then hand over with pc_release (Claude: mcp__agent_studio__pc_release): Agent Studio stops the commands you run in the background, closes the programs you left running, and your commands and MCP tool calls wait until the measurement ends. If that takes long, say so with chat_message.",
                             capitalized(&from),
                             first.purpose,
                             message.text
@@ -2428,79 +2498,6 @@ impl Broker {
         }
     }
 
-    /// Ends what `conversation` was asked to hand over: closes the programs it left running, and
-    /// from then on holds its commands like the others'. None when nothing was asked of it.
-    pub async fn hand_over(&self, conversation: &str) -> Option<Result<String, String>> {
-        let (holder, purpose) = {
-            let mut state = self.lock();
-            let first = state.queue.first_mut()?;
-            let (holder, purpose) = (first.conversation.clone(), first.purpose.clone());
-            let ask = first
-                .asks
-                .iter_mut()
-                .find(|a| a.conversation == conversation && a.ended.is_none())?;
-            if ask.closing {
-                return Some(Err(
-                    "Agent Studio is already closing what this chat left running.".into(),
-                ));
-            }
-            ask.closing = true;
-            ask.read.get_or_insert(Instant::now());
-            (holder, purpose)
-        };
-        let left = self
-            .left_running()
-            .await
-            .remove(conversation)
-            .unwrap_or_default();
-        self.thaw(
-            &left
-                .iter()
-                .flat_map(|p| p.processes.clone())
-                .collect::<Vec<_>>(),
-        );
-        let closed = programs::stop(left).await;
-        let snapshot = {
-            let mut state = self.lock();
-            let now = Instant::now();
-            if let Some(ask) = state
-                .queue
-                .first_mut()
-                .filter(|r| r.conversation == holder)
-                .and_then(|r| {
-                    r.asks
-                        .iter_mut()
-                        .find(|a| a.conversation == conversation && a.ended.is_none())
-                })
-            {
-                ask.ended = Some((now, HANDED_OVER));
-                ask.closing = false;
-                ask.closed = closed.clone();
-            }
-            self.settled(&mut state, now);
-            self.view(&state)
-        };
-        self.publish(snapshot);
-        let mut text = format!(
-            "Handed over to {} for its measurement ({purpose}). ",
-            self.named(&holder)
-        );
-        if closed.is_empty() {
-            text.push_str("This chat left no programs running.");
-        } else {
-            text.push_str(&format!(
-                "What this chat left running: {}.",
-                closed
-                    .iter()
-                    .map(programs::Stopped::text)
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            ));
-        }
-        text.push_str(" From now on your commands and MCP tool calls wait until that measurement ends, except light commands: call pc_wait before running one.");
-        Some(Ok(text))
-    }
-
     /// Stops programs the chat `name` names left running (`programs`, as pc_status lists them),
     /// and with `background` the background work its CLI keeps, by releasing that CLI. Only a
     /// chat that is not replying, or the asking chat's own programs.
@@ -2741,6 +2738,7 @@ impl Broker {
                     stopped: prepared,
                     frozen: vec![],
                     measure: machine::Window::default(),
+                    stuck: Stuck::default(),
                 });
             }
             let items = items(&state, &(self.background)(), now);
@@ -2905,7 +2903,10 @@ impl Broker {
                 state.reading_wsl = true;
                 state.read_wsl_at = Some(now);
             }
-            let update = match self.settled(&mut state, now) {
+            let settled = self.settled(&mut state, now);
+            // A message wakes a chat that waits, as any change does.
+            changed |= self.tell_stuck(&mut state, now);
+            let update = match settled {
                 Some(snapshot) => Some(snapshot),
                 None if changed => Some(self.view(&state)),
                 None => None,
@@ -3223,6 +3224,7 @@ impl Broker {
                     text,
                     hand_over: false,
                     sent: None,
+                    about: None,
                 });
             }
         }
@@ -3242,6 +3244,7 @@ impl Broker {
                     ),
                     hand_over: false,
                     sent: None,
+                    about: None,
                 });
             }
         }
@@ -3375,6 +3378,7 @@ impl Broker {
                 ),
                 hand_over: false,
                 sent: None,
+                about: None,
             });
         }
         // Waits that ended before every reservation still in line began report nothing more.
@@ -4317,6 +4321,10 @@ impl Broker {
                             renders,
                             weight,
                             run,
+                            background: false,
+                            stepped: false,
+                            monitor: false,
+                            lasts: None,
                             since: epoch_ms(),
                             read: (own.len(), 0),
                         },
@@ -4842,6 +4850,7 @@ impl Broker {
                 idle.join("; ")
             ));
         }
+        text.push_str(&self.beside_text(reservation));
         text
     }
 
@@ -5116,6 +5125,7 @@ impl Broker {
                     && (scope == Scope::Computer || i.renders)
             })
             .collect();
+        let (let_go, others): (Vec<&Item>, Vec<&Item>) = others.into_iter().partition(|i| i.let_go);
         let (progress, left): (Vec<&&Item>, Vec<&&Item>) =
             others.iter().partition(|i| i.in_progress);
         let (idle, progress): (Vec<&&Item>, Vec<&&Item>) =
@@ -5124,9 +5134,10 @@ impl Broker {
             text.push_str("\nStill running in other chats (the window waits for these):");
             for item in progress {
                 text.push_str(&format!(
-                    "\n- {}: {}",
+                    "\n- {}: {}{}",
                     self.chat(&item.conversation),
-                    item.label
+                    item.label,
+                    item.behind()
                 ));
             }
         }
@@ -5141,6 +5152,13 @@ impl Broker {
                     item.label
                 ));
             }
+        }
+        for item in let_go {
+            text.push_str(&format!(
+                "\nDid not stop as {} handed it over (the window does not wait for it): {}",
+                self.chat(&item.conversation),
+                item.label
+            ));
         }
         if !left.is_empty() {
             text.push_str("\nLeft running by other chats whose replies ended (the window does not wait for these; pc_stop stops them when they would disturb the measurement):");
@@ -5194,6 +5212,13 @@ impl Broker {
             };
             if state.queue.first().is_some_and(|r| r.scope == Scope::Gpu) {
                 text.push_str(" It reserved GPU work alone: builds and headless tests run on beside it, and only games, editors, browser tests and MCP tool calls of programs here wait.");
+            }
+            if state
+                .queue
+                .first()
+                .is_some_and(|r| r.handed_over(conversation))
+            {
+                text.push_str(" This chat handed over to it: its commands and MCP tool calls wait until it ends, except light commands.");
             }
             if let Some(index) = state
                 .queue
@@ -5320,11 +5345,13 @@ impl Broker {
                 text.push_str("\nOther chats' work now:");
                 for item in others {
                     text.push_str(&format!(
-                        "\n- {}: {}{}",
+                        "\n- {}: {}{}{}",
                         self.named(&item.conversation),
                         item.label,
+                        item.behind(),
                         match (item.in_progress, item.light, item.idle) {
                             (_, true, _) => " (light)",
+                            _ if item.let_go => " (did not stop as its chat handed over)",
                             (true, false, false) => "",
                             (true, false, true) =>
                                 " (idle, so a reservation's window does not wait for it)",
@@ -5608,6 +5635,7 @@ impl Broker {
         }
         for ask in &r.asks {
             let after = |at: Instant| duration(at.saturating_duration_since(ask.asked));
+            let closed = behind::ended(&ask.halted, &ask.closed);
             lines.push(format!(
                 "Asked {} to hand over: {}.",
                 self.chat(&ask.conversation),
@@ -5615,17 +5643,10 @@ impl Broker {
                     (_, Some((at, HANDED_OVER))) => format!(
                         "it handed over {} after the request{}",
                         after(at),
-                        if ask.closed.is_empty() {
+                        if closed.is_empty() {
                             String::new()
                         } else {
-                            format!(
-                                " ({})",
-                                ask.closed
-                                    .iter()
-                                    .map(programs::Stopped::text)
-                                    .collect::<Vec<_>>()
-                                    .join("; ")
-                            )
+                            format!(" ({})", closed.join("; "))
                         }
                     ),
                     (Some(read), Some((at, _))) => format!(
@@ -5645,6 +5666,7 @@ impl Broker {
                 }
             ));
         }
+        lines.extend(self.stops_text(r));
         for stop in &r.stopped {
             let mut done: Vec<String> = stop.outcomes.iter().map(programs::Stopped::text).collect();
             if stop.background {
@@ -5749,8 +5771,10 @@ impl Broker {
                 "readMs": a.read.map(|t| ms(t.saturating_duration_since(a.asked))),
                 "endedMs": a.ended.map(|(t, _)| ms(t.saturating_duration_since(a.asked))),
                 "ended": a.ended.map(|(_, how)| how),
-                "programs": a.closed.iter().map(|s| json!({"name": s.program.name, "outcome": s.key()})).collect::<Vec<_>>(),
-            })).collect::<Vec<_>>(),
+                "programs": behind::programs_record(&a.halted, &a.closed),
+            })).chain(behind::stops_record(r)).collect::<Vec<_>>(),
+            // The chats told that the window waited for nothing but what they ran in the background.
+            "told": r.stuck.heard(r.asked),
             "stopped": r.stopped.iter().map(|s| json!({
                 "by": s.by,
                 "conversationId": s.conversation,
@@ -6343,6 +6367,7 @@ impl Broker {
                     text,
                     hand_over: false,
                     sent: None,
+                    about: None,
                 });
             };
             for car in &landed {
@@ -6424,6 +6449,7 @@ impl Broker {
                         ),
                         hand_over: false,
                         sent: None,
+                        about: None,
                     });
                 }
                 state.landings.push(train::Landing {
@@ -6772,6 +6798,7 @@ fn wake_holders(state: &mut State, now: Instant) -> bool {
         text: text.clone(),
         hand_over: false,
         sent: None,
+        about: None,
     }));
     !told.is_empty()
 }
@@ -6931,6 +6958,10 @@ fn reported_call(tool: &ToolActivity, turns: &[Turn], conversation: &str) -> Cal
         renders: !light && (tool.connected().is_some() || builds::renders(&command)),
         weight,
         run: weight.and_then(|_| builds::run_kind(&command)),
+        background: tool.background,
+        stepped: false,
+        monitor: tool.is_monitor(),
+        lasts: builds::lasts(&command),
         since: epoch_ms(),
         read: lengths(tool),
     }
@@ -7077,6 +7108,17 @@ fn idle_now(state: &State, conversation: &str, now: Instant) -> bool {
         && (!state.in_wsl.contains(conversation) || wsl_idle(state, idle, now))
 }
 
+/// Whether the last reading of `conversation`'s work found it idle, on this computer and inside WSL
+/// for a chat whose CLI runs there, for however short a time.
+fn quiet_now(state: &State, conversation: &str, now: Instant) -> bool {
+    let quiet = |streak: &Streak| streak.fresh(now) && streak.since.is_some();
+    state.idle.get(conversation).is_some_and(|idle| {
+        let inside = idle.wsl.filter(|s| s.fresh(now)).or(state.wsl_machine);
+        idle.here.as_ref().is_some_and(quiet)
+            && (!state.in_wsl.contains(conversation) || inside.as_ref().is_some_and(quiet))
+    })
+}
+
 /// Whether a WSL chat's work inside WSL has stayed idle: by fresh readings there, or, when none
 /// could read it lately (a WSL that stopped answering reads nothing), by WSL's virtual machine,
 /// whose idle leaves nothing inside it busy.
@@ -7182,20 +7224,29 @@ fn items(state: &State, background: &[BackgroundWork], now: Instant) -> Vec<Item
         let at = state.began.get(key);
         at.is_none_or(|at| now.saturating_duration_since(*at) >= IDLE_FOR)
     };
+    let listed: HashSet<&str> = background.iter().map(|work| work.id.as_str()).collect();
+    let listed = &listed;
+    let first = state.queue.first();
+    let let_go = move |id: &str| first.is_some_and(|first| first.lets_go(id));
     let mut items: Vec<Item> = state
         .runs
         .values()
         .flat_map(|run| {
             let idle = idle_now(state, &run.conversation, now);
+            let quiet = quiet_now(state, &run.conversation, now);
             run.calls.iter().map(move |(id, call)| Item {
                 key: id.clone(),
                 conversation: run.conversation.clone(),
                 label: call.label.clone(),
                 light: call.light,
                 renders: call.renders,
-                in_progress: true,
-                background: false,
+                in_progress: !let_go(id),
+                background: call.background || listed.contains(id.as_str()),
+                kept: false,
+                let_go: let_go(id),
+                lasts: call.lasts,
                 idle: idle && lasted(id),
+                quiet,
             })
         })
         .collect();
@@ -7214,7 +7265,11 @@ fn items(state: &State, background: &[BackgroundWork], now: Instant) -> Vec<Item
                 renders: false,
                 in_progress: true,
                 background: false,
+                kept: false,
+                let_go: false,
+                lasts: None,
                 idle: false,
+                quiet: false,
             });
         }
     }
@@ -7233,9 +7288,13 @@ fn items(state: &State, background: &[BackgroundWork], now: Instant) -> Vec<Item
             label: format!("background {}", work.label),
             light: false,
             renders: builds::renders(&work.label),
-            in_progress: running.contains(work.conversation.as_str()),
+            in_progress: running.contains(work.conversation.as_str()) && !let_go(&work.id),
             background: true,
+            kept: true,
+            let_go: let_go(&work.id),
+            lasts: work.lasts,
             idle: idle_now(state, &work.conversation, now) && lasted(&work.id),
+            quiet: quiet_now(state, &work.conversation, now),
         });
     }
     items.sort_by(|a, b| a.conversation.cmp(&b.conversation).then(a.key.cmp(&b.key)));
@@ -7258,6 +7317,7 @@ fn settle(state: &mut State, items: &[Item], now: Instant, lull: Duration) -> bo
             Some((conversation.clone(), at))
         })
         .collect();
+    let waiting = behind::waiting(state);
     let Some(first) = state.queue.first_mut() else {
         return false;
     };
@@ -7266,13 +7326,6 @@ fn settle(state: &mut State, items: &[Item], now: Instant, lull: Duration) -> bo
         first.first = Some(now);
         changed = true;
     }
-    // A chat that handed over leaves its background work as one whose reply ended does.
-    let handed: HashSet<&str> = first
-        .asks
-        .iter()
-        .filter(|a| a.ended.is_some_and(|(_, how)| how == HANDED_OVER))
-        .map(|a| a.conversation.as_str())
-        .collect();
     // A measurement of GPU work alone waits for, and reports beside it, only what renders.
     let scope = first.scope;
     let mut work: Vec<Item> = items
@@ -7282,11 +7335,7 @@ fn settle(state: &mut State, items: &[Item], now: Instant, lull: Duration) -> bo
                 && !i.light
                 && (scope == Scope::Computer || i.renders)
         })
-        .map(|i| {
-            let mut item = i.clone();
-            item.in_progress &= !(item.background && handed.contains(item.conversation.as_str()));
-            item
-        })
+        .cloned()
         .collect();
     // A chat asked to hand over keeps the window closed until it does, or its reply ends.
     work.extend(
@@ -7294,15 +7343,22 @@ fn settle(state: &mut State, items: &[Item], now: Instant, lull: Duration) -> bo
             .asks
             .iter()
             .filter(|a| a.ended.is_none())
-            .map(|a| Item {
-                key: format!("ask:{}", a.conversation),
-                conversation: a.conversation.clone(),
+            .map(|a| &a.conversation)
+            // One whose background work is being stopped is at it as well.
+            .chain(first.stuck.stopping())
+            .map(|chat| Item {
+                key: format!("ask:{chat}"),
+                conversation: chat.clone(),
                 label: HANDING_OVER.into(),
                 light: false,
                 renders: true,
                 in_progress: true,
                 background: false,
+                kept: false,
+                let_go: false,
+                lasts: None,
                 idle: false,
+                quiet: false,
             }),
     );
     let others: Vec<&Item> = work.iter().collect();
@@ -7313,6 +7369,7 @@ fn settle(state: &mut State, items: &[Item], now: Instant, lull: Duration) -> bo
             .filter(|i| i.in_progress && !i.idle)
             .collect();
         changed |= track(&mut first.blockers, &blocking, now);
+        first.note_stuck(&blocking, &waiting, now);
         if blocking.is_empty() {
             first.opened = Some(now);
             first.opened_at = Some(epoch_ms());
@@ -7369,7 +7426,7 @@ fn track(spans: &mut Vec<Span>, items: &[&Item], now: Instant) -> bool {
                 key: item.key.clone(),
                 conversation: item.conversation.clone(),
                 label: item.label.clone(),
-                background: item.background,
+                background: item.kept || item.let_go,
                 idle: item.idle,
                 woke: false,
                 from: now,
@@ -7742,5 +7799,7 @@ pub fn duration(time: Duration) -> String {
 
 #[cfg(test)]
 pub(crate) mod busy;
+#[cfg(test)]
+pub(crate) mod forgotten;
 #[cfg(test)]
 mod tests;

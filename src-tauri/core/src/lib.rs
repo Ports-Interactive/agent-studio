@@ -259,14 +259,9 @@ pub fn reservations_broker(app: &App) -> std::sync::Arc<reservations::Broker> {
                         .into_iter()
                         .flat_map(|snapshot| {
                             let conversation = snapshot.conversation_id;
-                            snapshot
-                                .runs
-                                .into_iter()
-                                .map(move |run| reservations::BackgroundWork {
-                                    conversation: conversation.clone(),
-                                    id: run.id,
-                                    label: run.label,
-                                })
+                            snapshot.runs.into_iter().map(move |run| {
+                                reservations::BackgroundWork::of(&conversation, run)
+                            })
                         })
                         .collect()
                 })

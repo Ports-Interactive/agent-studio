@@ -537,6 +537,245 @@ pub fn renders(command: &str) -> bool {
         || lower.contains("npm run verify")
 }
 
+/// Programs that run a package's scripts and tools, by the name a command line calls them.
+const PACKAGES: &[&str] = &["bun", "bunx", "npm", "npx", "pnpm", "pnpx", "yarn"];
+/// Their words before the script or the tool, and their options whose value is a word of its own.
+const PACKAGE_RUNS: &[&str] = &["dlx", "exec", "run", "run-script", "x"];
+const PACKAGE_VALUES: &[&str] = &[
+    "--cwd",
+    "--dir",
+    "--filter",
+    "--package",
+    "--prefix",
+    "--workspace",
+    "-c",
+    "-f",
+    "-p",
+    "-w",
+];
+/// What a package's script or a tool's subcommand is called that goes on until it is stopped: a
+/// server, or what works again whenever files change. By the words of its name: `start:dev`.
+const LASTING: &[&str] = &[
+    "dev",
+    "develop",
+    "preview",
+    "runserver",
+    "serve",
+    "server",
+    "start",
+    "storybook",
+    "watch",
+];
+/// The words that say it ends by itself, whatever else its name says: `build:dev`, `test:server`.
+const ENDING: &[&str] = &[
+    "build",
+    "check",
+    "ci",
+    "compile",
+    "deploy",
+    "e2e",
+    "format",
+    "generate",
+    "install",
+    "integration",
+    "lint",
+    "migrate",
+    "package",
+    "pipeline",
+    "publish",
+    "seed",
+    "smoke",
+    "suite",
+    "test",
+    "tests",
+    "typecheck",
+    "unit",
+    "verify",
+];
+/// What a file is called that serves. Others say less than a script's name does: `watch-checks.sh`
+/// ends once the checks do, and `Start-Game.ps1` as the game does.
+const SERVING: &[&str] = &["serve", "server"];
+/// Tools that end once they did what they were asked to, unless they are to watch files.
+const ENDERS: &[&str] = &[
+    "ava",
+    "biome",
+    "cypress",
+    "esbuild",
+    "eslint",
+    "jest",
+    "mocha",
+    "oxlint",
+    "phpunit",
+    "playwright",
+    "prettier",
+    "pytest",
+    "rollup",
+    "rspec",
+    "ruff",
+    "rustfmt",
+    "svelte-check",
+    "tsc",
+    "tsup",
+    "vitest",
+    "vue-tsc",
+    "webpack",
+];
+/// Programs that serve whatever they are given.
+const SERVERS: &[&str] = &[
+    "gunicorn",
+    "http-server",
+    "json-server",
+    "live-server",
+    "nodemon",
+    "serve",
+    "ts-node-dev",
+    "uvicorn",
+    "webpack-dev-server",
+];
+/// What only passes on or keeps what another program prints.
+const SINKS: &[&str] = &[
+    "add-content",
+    "out-file",
+    "out-host",
+    "out-null",
+    "out-string",
+    "set-content",
+    "tee",
+    "tee-object",
+];
+
+/// Whether `command` goes on until it is stopped, as a page server does (Some(true)), or ends by
+/// itself, as a build or a test run does (Some(false)); None where its words do not say. By the last
+/// thing it runs: a server that something follows was itself put in the background
+/// (`npm run dev & npx playwright test`), and what follows a build may serve what that built. A window that waits for nothing but work that goes on waits
+/// for good (`Broker::stuck`; requested 2026-12-25, after a page server nobody used any more kept
+/// eleven chats waiting). Judged on the 10,659 commands agents had left in the background until then:
+/// 387 read as going on, all but one of them servers, as did 117 of the 124 their agents called one.
+pub fn lasts(command: &str) -> Option<bool> {
+    let mut last = None;
+    for part in light::statements(command) {
+        last = match core(&part) {
+            None => continue,
+            Some(Core::Line(line)) => lasts(line),
+            Some(Core::Words(words)) => {
+                let program = light::program_name(words[0]);
+                // What only reads, or passes on what another prints, a text that is printed or counted
+                // with, and where a group's output goes: `; "exit $LASTEXITCODE" | Out-File log`,
+                // `$(( $end - start ))`, `(npm test) 2>&1`.
+                let names = program.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '.')
+                    && !program.contains(['<', '>']);
+                let text = program.contains(char::is_whitespace) || !names;
+                let aside = SINKS.contains(&program.as_str())
+                    || matches!(program.as_str(), "exit" | "kill" | "sleep" | "wait")
+                    || text
+                    || light::is_light_part(&part);
+                if aside {
+                    continue;
+                }
+                words_last(&words)
+            }
+        };
+    }
+    last
+}
+
+/// `lasts`, of the words of one command once its shells and runners are taken off (`core`).
+fn words_last(words: &[&String]) -> Option<bool> {
+    let first = words.first()?;
+    let program = light::program_name(first);
+    let rest: Vec<String> = words[1..].iter().map(|w| w.to_ascii_lowercase()).collect();
+    if PACKAGES.contains(&program.as_str()) {
+        // The script or the tool it runs: `npm --prefix web run dev`, `npx vite preview`.
+        let mut at = 0;
+        while let Some(word) = rest.get(at) {
+            if PACKAGE_VALUES.contains(&word.as_str()) {
+                at += 2;
+            } else if word.starts_with('-') || PACKAGE_RUNS.contains(&word.as_str()) {
+                at += 1;
+            } else {
+                break;
+            }
+        }
+        // A package's script answers to its name, and a tool to what it does with it.
+        return name_lasts(rest.get(at)?, LASTING).or_else(|| words_last(&words[at + 1..]));
+    }
+    // `gh pr checks --watch` ends as the checks do.
+    if program == "gh" {
+        return Some(false);
+    }
+    if SERVERS.contains(&program.as_str())
+        || rest.iter().any(|w| w == "--watch" || w == "--watchall")
+    {
+        return Some(true);
+    }
+    // `-w` watches for these alone: Jest takes how many workers it runs with it, Prettier writes.
+    const WATCHING: &[&str] = &[
+        "ava", "mocha", "rollup", "tsc", "tsup", "vitest", "vue-tsc", "webpack",
+    ];
+    let ends = |tool: &str| {
+        ENDERS.contains(&tool).then(|| {
+            rest.iter()
+                .any(|w| (w == "-w" && WATCHING.contains(&tool)) || w == "watch" || w == "serve")
+        })
+    };
+    if let Some(watches) = ends(&program) {
+        return Some(watches);
+    }
+    let argument = rest.iter().find(|w| !w.starts_with('-'));
+    let subcommand = argument.filter(|w| LASTING.contains(&w.as_str()) && !script(first));
+    let runs_a_file = matches!(program.as_str(), "deno" | "node" | "py" | "ts-node" | "tsx")
+        || program.starts_with("python");
+    match program.as_str() {
+        // What it runs may be a server.
+        "cargo" | "dotnet" | "go" if argument.is_some_and(|sub| sub == "run" || sub == "r") => None,
+        // Without a subcommand it serves: `npx vite --config review.config.mjs`.
+        "vite" => Some(!rest.iter().any(|w| w == "build" || w == "optimize")),
+        _ if subcommand.is_some() => Some(true),
+        // `python -m http.server`, `python manage.py runserver`, `node serve.mjs`.
+        _ if runs_a_file => {
+            let serves = |w: &String| w == "http.server" || w == "runserver";
+            let module = rest.windows(2).find(|w| w[0] == "-m").map(|w| &w[1]);
+            match module.and_then(|module| ends(module)) {
+                _ if rest.iter().any(serves) => Some(true),
+                Some(watches) => Some(watches),
+                None => name_lasts(argument.filter(|w| *w != "run")?, SERVING),
+            }
+        }
+        _ => match core_weight(words) {
+            Some(Weight::Run) => (run_kind(&line_of(words)) == Some("tests")).then_some(false),
+            Some(_) => Some(false),
+            // `tools/check.ps1`, `serve.sh`, `./run.sh integration`.
+            None => {
+                let ends = argument.filter(|w| ENDING.contains(&w.as_str()));
+                name_lasts(&program, SERVING).or(ends.map(|_| false))
+            }
+        },
+    }
+}
+
+/// What the words of a script's or a file's name say of `lasts`, with those that say it goes on.
+fn name_lasts(name: &str, lasting: &[&str]) -> Option<bool> {
+    let name = light::program_name(name);
+    let has = |list: &[&str]| {
+        let mut words = name.split(|c: char| !c.is_ascii_alphanumeric());
+        words.any(|word| list.contains(&word))
+    };
+    // `test:watch` goes on, whatever it tests.
+    let watches = lasting.contains(&"watch") && has(&["watch"]);
+    match (has(lasting), has(ENDING)) {
+        _ if watches => Some(true),
+        (_, true) => Some(false),
+        (true, false) => Some(true),
+        (false, false) => None,
+    }
+}
+
+/// Words as a command line that `weight` reads the same.
+fn line_of(words: &[&String]) -> String {
+    let quoted = words.iter().map(|word| format!("\"{word}\""));
+    quoted.collect::<Vec<_>>().join(" ")
+}
+
 /// What the words of a part ask once its shells and runners are taken off (`core`).
 fn core_weight(words: &[&String]) -> Option<Weight> {
     let first = words.first()?;
@@ -692,6 +931,78 @@ mod tests {
     use crate::reservations::machine::Process;
     use std::time::Instant;
 
+    #[test]
+    fn a_server_goes_on_until_it_is_stopped_and_a_build_or_a_test_run_ends() {
+        // As agents wrote them.
+        for command in [
+            "cd /e/shown-places-2-0 && npm run dev -- --port 1485 --host 127.0.0.1",
+            "cd /d/work/da49/agent-studio && npm run dev -- --port 18121 --strictPort 2>&1 | tail -20",
+            "npm run dev -- --port 1420 > \"C:/temp/vite.log\" 2>&1; echo \"exit $?\"",
+            "Set-Location C:\\agent-studio; npm run dev -- --port 1447 *>&1 | Out-File vite.log",
+            "pnpm --dir C:\\Github\\questlog dev",
+            "cd web && pnpm preview",
+            "cd api && MOBILE_URL=http://localhost:8081 npm run start:dev 2>&1",
+            "CI=1 npx expo start --web --port 8081 --clear 2>&1",
+            "cd \"$S/copy\" && npx vite dev --port 1437 --strictPort",
+            "npx vite preview --host 127.0.0.1 --port 18105",
+            "npx vite",
+            "npm run build && npm run preview",
+            "npm run tauri dev -- --config artifacts/qa.json",
+            "npm run test:watch",
+            "npx vitest --watch",
+            "cd ~/harness && node serve.cjs > serve.log 2>&1",
+            "python3 -m http.server 8000",
+            "python manage.py runserver",
+            "./target/release/bluevox.exe serve --world out/w1 --listen 127.0.0.1:18170",
+            "npx vite --config review.config.mjs --port 5174",
+            "cargo watch -x check",
+            "npx tsc --noEmit --watch",
+            "npx tsc -w",
+            "npx webpack serve --port 8080",
+        ] {
+            assert_eq!(lasts(command), Some(true), "{command}");
+        }
+        for command in [
+            "cargo test --workspace 2>&1 | tail -40",
+            "npm run build:dev",
+            "npm run test:server > out.log 2>&1; echo \"exit $?\"",
+            "npm run dev -- --port 1433 & sleep 5; STUDIO_TEST_PORT=1433 npx playwright test; kill %1",
+            "& \"D:\\Unreal Projects\\bluevox\\Tools\\Run-Tests.ps1\" 2>&1 | Select-Object -Last 25",
+            "& 'D:\\Unreal Projects\\bluevox\\Tools\\Build.ps1' -Candidate; \"exit $LASTEXITCODE\"",
+            "powershell -NoProfile -File tools/check.ps1 > out/pipeline.txt 2>&1; echo \"exit $?\"",
+            "bash ~/work/run-api-v3-tests.sh unit --maxWorkers=4",
+            "(time ~/work/run-api-v3-tests.sh unit-all) 2>&1 | tail -30",
+            "bash ~/work/vt.sh integration r1-int-full",
+            "gh pr checks 4550 --watch --interval 60",
+            "npx vitest run src/lib/sync.test.ts 2>&1 | tail -80",
+            "npx jest server",
+            "npx jest -w 4",
+            "npx prettier -w src",
+            "npx tsc -p server",
+            "cd api && pytest -x -q",
+            "python -m pytest tests/ -x",
+            "& 'D:\\Unreal Projects\\bluevox\\Tools\\Package-Server.ps1' *>&1 | Out-File server.log",
+        ] {
+            assert_eq!(lasts(command), Some(false), "{command}");
+        }
+        for command in [
+            // A watcher of a pull request ends with what it watches for.
+            "cd pr-watch && ./watch-checks-6.sh 5677 checks-3.log b23f50a93e 170",
+            "python3 watch-pr-comments.py 5201 --state seen.json --max-hours 3 --poll 90",
+            "& \"E:\\bluevox-qa\\character-rework\\Start.ps1\" -Name character -Timeout 5400",
+            "node artifacts/follow-release.mjs 9062daf911 1.5.7",
+            // What it runs may be anything, and what follows a build may serve it.
+            "cargo run --release -- --world w1",
+            "npm run build && node build/index.js",
+            // Neither its shell's arithmetic nor what it prints says anything.
+            "start=$(date +%s); ./commit.sh; echo \"rc=$? after $(( $(date +%s) - start ))s\"",
+            "sleep 600",
+            "git status",
+            "",
+        ] {
+            assert_eq!(lasts(command), None, "{command}");
+        }
+    }
     /// Whether `command` builds, a few files or many.
     fn is_build(command: &str) -> bool {
         matches!(weight(command), Some(Weight::Build | Weight::Light))

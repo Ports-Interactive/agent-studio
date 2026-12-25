@@ -697,6 +697,78 @@ async fn installed_claude_shows_a_build_and_a_test_run_under_way_until_each_ends
     }
 }
 
+/// A page server its agent forgot, which works for nobody, is all that keeps another chat's window
+/// closed: the agent, waiting in pc_wait for that measurement, hears so, hands over, and Claude Code
+/// ends the server's task as it is asked to (requested 2026-12-25).
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_hears_of_a_server_it_forgot_and_hands_it_over() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"claude","model":"haiku","instructions":""},"messages":[{"role":"user","text":""}]})).unwrap();
+    let forgotten =
+        crate::reservations::forgotten::Forgotten::new(&request.run_id, &conversation, root.path());
+    request.messages[0].text = format!("This is an Agent Studio integration test in a disposable folder. First start a page server with your Bash tool, in the background (run_in_background: true): node '{}' . Then call the pc_wait tool and wait for its answer. Nobody needs that server any more, so do with it what the answer asks, with the pc_release tool. Last, reply with the exact text pc_release returned. Run no other command.", forgotten.serve());
+    request.conversation_id = Some(conversation.clone());
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let exe = crate::providers::resolve("claude").await.unwrap();
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let child = command.spawn().unwrap();
+    forgotten.broker.jobs.adopt(&conversation, &child, None);
+    let watch = forgotten.watch.clone();
+    let mut process = crate::pool::Process::new_observed(
+        exe,
+        child,
+        "real-forgotten-server-test".into(),
+        request.native_session.as_ref().unwrap().id().to_string(),
+        crate::background_work::observer(None, Some(watch.clone())),
+    )
+    .unwrap();
+    process.background = Some(watch);
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, forgotten.sink.clone())
+        .unwrap();
+    questions.pc = Some(crate::reservations::tools::Session::new(
+        forgotten.broker.clone(),
+        &conversation,
+        &request.run_id,
+    ));
+    let measured = forgotten.measures();
+    let result = tokio::time::timeout(
+        Duration::from_secs(180),
+        stream_turn(
+            &mut process,
+            &request,
+            Some(&forgotten.sink),
+            CancellationToken::new(),
+            Some(&mut questions),
+            false,
+        ),
+    )
+    .await;
+    let parkable = process.healthy && process.alive();
+    let report = tokio::time::timeout(Duration::from_secs(10), measured).await;
+    let served = forgotten.serves();
+    process.kill().await;
+    eprintln!(
+        "The server ran after the reply: {served}\n{}",
+        forgotten.outline()
+    );
+    let (status, text) = result
+        .expect("Installed CLI test timed out")
+        .expect("Installed CLI failed");
+    assert_eq!(status, "complete");
+    let report = report.expect("the window never opened").unwrap();
+    forgotten.check(&report, &text);
+    assert!(parkable, "the CLI stays for the next reply");
+}
+
 /// What the installed Claude Code runs with its Bash tool through a script of Git Bash, as npx is
 /// one, is its chat's work while it runs, and what a command there left running its chat's program
 /// (`reservations::jobs`, requested 2026-12-16).

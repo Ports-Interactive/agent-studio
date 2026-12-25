@@ -1,0 +1,194 @@
+/* The kit in the look drawn in pixels (native/look/pixels.css), which the native window alone has: one
+   of its pixels is --k-p, two of the screen at 150%. Corners go in steps, bars have cells, what can be
+   pressed stands out and what holds text lies deeper. Each rule weighs one class, as in kit.css, and
+   comes after it. */
+:root {
+  --k-notch-lg: 5px;
+  --k-notch-md: 3px;
+  --k-round-lg: polygon(
+    0px calc(var(--k-p) * 4),
+    var(--k-p) calc(var(--k-p) * 4),
+    var(--k-p) calc(var(--k-p) * 2),
+    calc(var(--k-p) * 2) calc(var(--k-p) * 2),
+    calc(var(--k-p) * 2) var(--k-p),
+    calc(var(--k-p) * 4) var(--k-p),
+    calc(var(--k-p) * 4) 0px,
+    calc(100% - var(--k-p) * 4) 0px,
+    calc(100% - var(--k-p) * 4) var(--k-p),
+    calc(100% - var(--k-p) * 2) var(--k-p),
+    calc(100% - var(--k-p) * 2) calc(var(--k-p) * 2),
+    calc(100% - var(--k-p)) calc(var(--k-p) * 2),
+    calc(100% - var(--k-p)) calc(var(--k-p) * 4),
+    100% calc(var(--k-p) * 4),
+    100% calc(100% - var(--k-p) * 4),
+    calc(100% - var(--k-p)) calc(100% - var(--k-p) * 4),
+    calc(100% - var(--k-p)) calc(100% - var(--k-p) * 2),
+    calc(100% - var(--k-p) * 2) calc(100% - var(--k-p) * 2),
+    calc(100% - var(--k-p) * 2) calc(100% - var(--k-p)),
+    calc(100% - var(--k-p) * 4) calc(100% - var(--k-p)),
+    calc(100% - var(--k-p) * 4) 100%,
+    calc(var(--k-p) * 4) 100%,
+    calc(var(--k-p) * 4) calc(100% - var(--k-p)),
+    calc(var(--k-p) * 2) calc(100% - var(--k-p)),
+    calc(var(--k-p) * 2) calc(100% - var(--k-p) * 2),
+    var(--k-p) calc(100% - var(--k-p) * 2),
+    var(--k-p) calc(100% - var(--k-p) * 4),
+    0px calc(100% - var(--k-p) * 4)
+  );
+  --k-round-md: polygon(
+    0px calc(var(--k-p) * 2),
+    var(--k-p) calc(var(--k-p) * 2),
+    var(--k-p) var(--k-p),
+    calc(var(--k-p) * 2) var(--k-p),
+    calc(var(--k-p) * 2) 0px,
+    calc(100% - var(--k-p) * 2) 0px,
+    calc(100% - var(--k-p) * 2) var(--k-p),
+    calc(100% - var(--k-p)) var(--k-p),
+    calc(100% - var(--k-p)) calc(var(--k-p) * 2),
+    100% calc(var(--k-p) * 2),
+    100% calc(100% - var(--k-p) * 2),
+    calc(100% - var(--k-p)) calc(100% - var(--k-p) * 2),
+    calc(100% - var(--k-p)) calc(100% - var(--k-p)),
+    calc(100% - var(--k-p) * 2) calc(100% - var(--k-p)),
+    calc(100% - var(--k-p) * 2) 100%,
+    calc(var(--k-p) * 2) 100%,
+    calc(var(--k-p) * 2) calc(100% - var(--k-p)),
+    var(--k-p) calc(100% - var(--k-p)),
+    var(--k-p) calc(100% - var(--k-p) * 2),
+    0px calc(100% - var(--k-p) * 2)
+  );
+  --k-circle: polygon(
+    25% 0,
+    75% 0,
+    75% 12.5%,
+    87.5% 12.5%,
+    87.5% 25%,
+    100% 25%,
+    100% 75%,
+    87.5% 75%,
+    87.5% 87.5%,
+    75% 87.5%,
+    75% 100%,
+    25% 100%,
+    25% 87.5%,
+    12.5% 87.5%,
+    12.5% 75%,
+    0 75%,
+    0 25%,
+    12.5% 25%,
+    12.5% 12.5%,
+    25% 12.5%
+  );
+}
+/* A browser that draws a border along a shape goes in steps; elsewhere corners are plain and small. */
+@supports (border-shape: polygon(0 0, 9px 0, 9px 9px)) {
+  :root {
+    --k-notch-lg: 0px;
+    --k-notch-md: 0px;
+  }
+}
+:where(.kit) .switch > :where(input),
+.k-plot {
+  corner-shape: notch;
+}
+.k-card,
+.k-board > :where(section) {
+  border-radius: var(--k-notch-lg);
+  border-shape: var(--k-round-lg);
+}
+:where(.kit) :is(.go, .soft, .pick, .ib, .field),
+:where(.kit) .tabs > :where(button),
+.k-log,
+.k-node,
+.k-find,
+.k-tip,
+.k-chips > :where(button),
+.k-board :where(article, article .soft) {
+  border-radius: var(--k-notch-md);
+  border-shape: var(--k-round-md);
+}
+.k-led,
+:where(.kit) .light,
+:is(.k-chips, .k-tag, .k-state) :where(i:not(.k-led, .light)),
+.k-board :where(section > h3 > i) {
+  border-radius: 0;
+  clip-path: var(--k-circle);
+}
+:where(.kit) .light:where(.work) {
+  width: 10.67px;
+  height: 10.67px;
+  animation-timing-function: steps(2);
+}
+:where(.kit) .meter,
+:where(.kit) .meter > :where(i),
+:where(.kit) input:where([type='range']),
+.k-split,
+.k-split > :where(i),
+.k-rank :where(b),
+.k-legend :where(i),
+.k-tip :where(i),
+.k-block,
+.k-tree > :where(button) {
+  border-radius: 0;
+}
+
+/* ---------- bars in cells ---------- */
+:where(.kit) .meter,
+.k-rank :where(i),
+.k-split:where(:not(.tall)) {
+  mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 0 5.33333px);
+}
+
+/* ---------- what can be pressed, and what lies deeper ---------- */
+:where(.kit) .go {
+  box-shadow:
+    inset 0 var(--k-p) 0 color-mix(in srgb, var(--k-accent) 45%, white),
+    inset 0 calc(var(--k-p) * -1) 0 color-mix(in srgb, var(--k-accent) 65%, black);
+}
+:where(.kit) :is(.soft, .pick) {
+  box-shadow:
+    inset 0 var(--k-p) 0 rgb(255 255 255 / 0.08),
+    inset 0 calc(var(--k-p) * -1) 0 rgb(0 0 0 / 0.35);
+}
+:where(.kit) :is(.go, .soft, .ib):where(:active) {
+  scale: 1;
+  translate: 0 var(--k-p);
+}
+.k-tree > :where(button),
+.k-block,
+.k-node,
+.k-board :where(article) {
+  box-shadow:
+    inset 0 var(--k-p) 0 rgb(255 255 255 / 0.1),
+    inset 0 calc(var(--k-p) * -1) 0 rgb(0 0 0 / 0.3);
+}
+.k-board :where(article .soft) {
+  box-shadow: none;
+}
+.k-node:where(.on) {
+  box-shadow: inset 0 0 0 var(--k-p) var(--k-accent-strong);
+}
+.k-block:where(.going) {
+  box-shadow:
+    0 0 0 var(--k-p) var(--k-surface-1),
+    0 0 0 calc(var(--k-p) * 2) var(--k-accent-strong);
+}
+.k-log {
+  box-shadow:
+    inset 0 var(--k-p) 0 rgb(0 0 0 / 0.45),
+    inset var(--k-p) 0 0 rgb(0 0 0 / 0.3),
+    inset 0 calc(var(--k-p) * -1) 0 rgb(255 255 255 / 0.07);
+}
+:where(.kit) .field {
+  box-shadow:
+    inset 0 0 0 var(--k-p) var(--k-border-strong),
+    inset 0 calc(var(--k-p) * 2) 0 rgb(0 0 0 / 0.3);
+}
+
+/* ---------- lines ---------- */
+.k-line,
+.k-now {
+  stroke-linecap: butt;
+  stroke-linejoin: miter;
+  stroke-width: 2.66667;
+}

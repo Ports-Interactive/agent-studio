@@ -119,7 +119,7 @@
     scrollToken = crypto.randomUUID();
     const scroll = { scrollToken, scroll: pageScroll };
     const page = artifact.visualization
-      ? visualizationPreview(artifact.source, await frameLook(appearance, 'visual'))
+      ? visualizationPreview(artifact.source, await frameLook(appearance, 'visual', artifact.source))
       : { type: 'studio-artifact', source: artifact.source };
     target.contentWindow?.postMessage({ ...page, ...scroll }, '*');
   }
@@ -249,7 +249,7 @@
     {#if tab === 'preview'}
       {#if error}<p role="alert">
           {error}
-        </p>{:else if url}{#key `${artifact.id}:${artifact.revision ?? 0}:${revision}:${artifact.visualization ? frameKey(appearance, 'visual') : ''}`}<iframe
+        </p>{:else if url}{#key `${artifact.id}:${artifact.revision ?? 0}:${revision}:${artifact.visualization ? frameKey(appearance, 'visual', artifact.source) : ''}`}<iframe
             title={`${artifact.title} preview`}
             src={url}
             style={artifact.visualization ? frameBox(appearance.chatScale, true) : ''}

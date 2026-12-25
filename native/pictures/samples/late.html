@@ -1,0 +1,37 @@
+<div class="kit">
+  <div class="v-controls">
+    <div class="tabs small" id="counted" aria-label="Counted">
+      <button value="utc" aria-selected="true">As it was, in UTC</button><button value="here">At the harbour</button>
+    </div>
+    <label class="v-slide"><span id="harbour"></span><input id="zone" type="range" min="-5" max="3" value="-3" /></label>
+  </div>
+  <div class="v-pair">
+    <small>Water, m</small>
+    <div id="water"></div>
+    <small>Wind, m/s</small>
+    <div id="wind"></div>
+  </div>
+  <p class="v-says" id="says"></p>
+</div>
+<script>
+  const hours = Array.from({ length: 24 }, (_, i) => i);
+  const clock = (i) => `${String(i).padStart(2, '0')}:00`;
+  const water = hours.map((i) => +(1.2 + 1.2 * Math.cos(((i - 4.2) / 12.42) * Math.PI * 2)).toFixed(2));
+  const wind = hours.map((i) => +(2.2 + 6.4 * Math.exp(-(((i - 14) / 4.6) ** 2)) + (i % 3) * 0.3).toFixed(1));
+  const at = (id) => document.getElementById(id);
+  let counted = 'utc';
+  function draw() {
+    const zone = +at('zone').value;
+    const late = counted === 'here' ? 0 : -zone;
+    at('harbour').textContent = `Harbour at UTC${zone > 0 ? '+' : zone < 0 ? '−' : ''}${Math.abs(zone) || ''}`;
+    kit.line('#water', { label: 'Height of the water by the hour', data: water, names: clock, unit: 'm', color: 'var(--c1)', curve: true, high: 2.8, height: 104, group: 'day' });
+    kit.bars('#wind', { label: 'Wind by the hour', data: wind, names: clock, labels: [0, 6, 12, 18].map((i) => [i, `${i}:00`]), unit: 'm/s', color: 'var(--c2)', high: 10, height: 104, shift: late, group: 'day' });
+    const hour = `<b>${clock((14 + late + 24) % 24)}</b>`;
+    at('says').innerHTML = late
+      ? `The strongest wind stands at ${hour}, ${Math.abs(late)} hour${Math.abs(late) === 1 ? '' : 's'} ${late > 0 ? 'late' : 'early'}.`
+      : `The strongest wind stands at ${hour}, where it was measured.`;
+  }
+  at('counted').addEventListener('change', ({ detail }) => ((counted = detail), draw()));
+  at('zone').addEventListener('input', draw);
+  draw();
+</script>

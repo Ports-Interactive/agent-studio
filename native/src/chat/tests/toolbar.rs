@@ -1,65 +1,33 @@
-//! What the toolbar chooses for the next message, and what its actions open.
+//! Who answers the next message, as the menu by the box has it, and what the toolbar's actions open.
 use super::*;
 use crate::chat::Card;
 use std::cell::Cell;
 
-/// A new chat goes with the computer, folder and agent chosen in the toolbar.
+/// A new chat goes with the agent and the account chosen by its box, whose menu stays open meanwhile.
 #[gpui_kit::test]
-fn a_new_chat_takes_what_the_toolbar_chooses(cx: &mut TestAppContext) {
+fn a_new_chat_takes_the_agent_and_the_account_chosen(cx: &mut TestAppContext) {
     let mut shown = open(pictured(), Place::NewChat, cx);
-    let (settings, folder) = shown.next();
-    assert_eq!(
-        (settings["provider"].as_str(), folder.as_str()),
-        (Some("claude"), r"C:\Projects\atlas")
-    );
+    assert_eq!(shown.next().0["provider"], "claude");
     // An agent with one account alone.
-    click("agent", shown.cx);
-    click("agent/options/codex", shown.cx);
+    click("engine", shown.cx);
+    click("tab/Codex", shown.cx);
     assert_eq!(shown.next().0["connectionId"], id(122));
     // One of the two accounts of another.
-    click("agent", shown.cx);
-    click(&format!("agent/options/connection:{}", id(123)), shown.cx);
+    click("tab/Claude", shown.cx);
+    click("menu/Work", shown.cx);
     let (settings, _) = shown.next();
     assert_eq!(settings["provider"], "claude");
     assert_eq!(settings["connectionId"], id(123));
-    // Another folder is looked at on its computer first.
-    let garden = format!(
-        "folder/options/{}",
-        folder_key(r"C:\Projects\garden-planner")
-    );
-    shown.app.answers("list_folders", |asked| {
-        Ok(json!({ "path": asked["path"], "entries": [] }))
-    });
-    click("folder", shown.cx);
-    click(&garden, shown.cx);
-    assert_eq!(shown.next().1, r"C:\Projects\garden-planner");
-    // One that is gone says so and changes nothing.
-    shown
-        .app
-        .answers("list_folders", |_| Err("The folder does not exist.".into()));
-    click("folder", shown.cx);
-    click(
-        &format!("folder/options/{}", folder_key(r"C:\Projects\atlas")),
-        shown.cx,
-    );
-    assert_eq!(shown.next().1, r"C:\Projects\garden-planner");
-    assert_eq!(
-        shown.notice().as_deref(),
-        Some("The folder does not exist.")
-    );
-    click("folder", shown.cx);
-    click("folder/options/standalone", shown.cx);
-    assert_eq!(shown.next().1, "");
+    assert!(shown.place("engine-menu").is_some());
 }
 
-/// The list of agents checks this computer's accounts as it opens, but not at every opening.
+/// The menu checks this computer's accounts as it opens, but not at every opening.
 #[gpui_kit::test]
-fn the_list_of_agents_checks_accounts_now_and_then(cx: &mut TestAppContext) {
+fn the_menu_of_who_answers_checks_accounts_now_and_then(cx: &mut TestAppContext) {
     let shown = open(pictured(), Place::NewChat, cx);
     let checks = |cx: &mut VisualTestContext| {
-        for _ in 0..2 {
-            click("agent", cx);
-        }
+        click("engine", cx);
+        keys("escape", cx);
         shown.app.asked("detect_connection")
     };
     shown.cx.executor().advance_clock(Duration::from_secs(11));
@@ -81,17 +49,6 @@ fn the_list_of_agents_checks_accounts_now_and_then(cx: &mut TestAppContext) {
     assert!(checks(shown.cx).len() > first.len());
 }
 
-/// The id of a folder of the computer's among a picker's options.
-fn folder_key(path: &str) -> String {
-    let location = crate::model::Location {
-        computer_id: id(101).into(),
-        environment_id: id(102).into(),
-        path: path.to_owned().into(),
-        ..Default::default()
-    };
-    location.key()
-}
-
 /// A chat keeps its agent: only its account changes, for the next message, which the line under the
 /// toolbar says.
 #[gpui_kit::test]
@@ -99,16 +56,12 @@ fn a_limited_chat_goes_on_with_another_account(cx: &mut TestAppContext) {
     let mut shown = open(pictured(), Place::Chat(id(204).into()), cx);
     assert!(shown.place("next-message").is_none());
     click("switch-account", shown.cx);
-    assert!(
-        shown.place("agent/options/codex").is_none(),
-        "another agent"
-    );
-    click(&format!("agent/options/connection:{}", id(123)), shown.cx);
+    assert!(shown.place("engine-menu").is_some() && shown.place("tab/Codex").is_none());
+    assert!(shown.place("menu/Least used").is_none(), "that is for a new chat");
+    click("menu/Work", shown.cx);
+    keys("escape", shown.cx);
     assert_eq!(shown.next().0["connectionId"], id(123));
     assert!(shown.place("next-message").is_some());
-    // The chat's computer and folder are its own for good.
-    click("computer", shown.cx);
-    assert!(shown.place("computer/popover").is_none());
 }
 
 /// What the chat waits for can be turned off.

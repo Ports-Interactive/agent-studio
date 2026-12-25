@@ -86,12 +86,11 @@ fn open(chats: Vec<Value>, cx: &mut TestAppContext) -> Opened<'_> {
         staged
     });
     answers(&staged, json!({}));
-    let (_, cx) = stage(cx, |window, cx| {
+    let (_, cx) = stage(cx, |_, cx| {
         let over: Vec<AnyView> = {
             let over = cx.model().nav.read(cx).over();
             over.map(|(_, view)| view.clone()).collect()
         };
-        let _ = &window;
         let said = preparing(cx).map(|preparing| {
             let stop = preparing.can_stop.then(|| {
                 kit::soft("Cancel").key("stop-start").press(|_, _, cx| give_up(cx))

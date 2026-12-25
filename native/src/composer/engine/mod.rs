@@ -7,7 +7,7 @@ mod stairs;
 mod target;
 
 pub use accounts::payer;
-pub use target::Target;
+pub use target::{Target, beside};
 
 use super::{commands, view::Composer};
 use crate::{

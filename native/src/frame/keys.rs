@@ -235,7 +235,7 @@ pub fn pressed(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool 
         && let Some(at) = told.strip_prefix("Alt ").and_then(|key| key.parse::<usize>().ok())
         && at > 0
     {
-        return crate::chat::choose_place(at - 1, window, cx);
+        return crate::chat::choose_place(at - 1, cx);
     }
     match does {
         Some(Search) if !covered || crate::palette::is_open(cx) => {

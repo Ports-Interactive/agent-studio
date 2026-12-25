@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     chat, comparisons, history,
-    kit::{Child, El, el, ib, icon},
+    kit::{Child, El, el, ib_of, icon},
     model::settings::QueuedMessage,
     viewers, worktrees,
 };
@@ -29,7 +29,7 @@ fn strip(key: &'static str, mark: &str, says: impl Into<SharedString>) -> El {
 
 impl Composer {
     /// The lines over the box.
-    pub(super) fn strips(&self, cx: &mut Context<Self>) -> Vec<El> {
+    pub(super) fn strips(&self) -> Vec<El> {
         let Some(standing) = &self.standing else {
             return Vec::new();
         };
@@ -46,7 +46,6 @@ impl Composer {
         let Some(hint) = standing.hint.clone() else {
             return strips;
         };
-        let _ = &cx;
         let (mark, says, opens): (_, SharedString, _) = match hint {
             Hint::Offline(name) => ("laptop", format!("{name} is offline.").into(), None),
             Hint::NoEnvironment => {
@@ -144,7 +143,7 @@ impl Composer {
                 }))
         });
         let back = item.clone();
-        let back = ib("x", "Back into the box").key(key("/back")).disabled(taking).press(
+        let back = ib_of("x", 13., "Back into the box").key(key("/back")).disabled(taking).press(
             self.presses(cx, move |composer, window, cx| {
                 composer.take_back(vec![back.clone()], window, cx);
             }),

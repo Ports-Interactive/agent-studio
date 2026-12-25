@@ -304,8 +304,6 @@ impl ChatPage {
     ) -> AnyElement {
         let look = cx.look();
         let view = window.viewport_size().width;
-        let id = cx.model().nav.read(cx).chat().cloned();
-        let lies = self.lies(id.as_ref(), window, cx);
         let shape = Shape {
             width: size.width,
             narrow: view <= px(COMPACT),
@@ -480,7 +478,7 @@ impl Render for ChatPage {
             .shadow(look.shadow_md.clone())
             .overflow_hidden()
             .map(|this| match compared {
-                Some(grid) => this.child(grid),
+                Some(grid) => this.flex().flex_col().child(grid),
                 None => this.child(chat),
             });
         let panels = self.panels.clone();

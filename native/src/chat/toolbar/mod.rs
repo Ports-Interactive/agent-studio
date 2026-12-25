@@ -13,7 +13,6 @@ use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement, Pixels, Role, Styled, Window, div, prelude::*,
     px,
 };
-pub use options::Offered;
 pub use pickers::Pickers;
 pub(super) use related::ran_agents;
 

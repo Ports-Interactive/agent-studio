@@ -33,7 +33,7 @@ pub use kept::{kept, kept_but_for, sliding};
 pub use marks::{
     Tone, css, danger, dot, figure, ib, meter, nums, opt, press_row, soft, switch, tabs, tone,
 };
-pub use menu::{Item, Menu, MenuAt, close_menu, item, menu, menu_here, open_menu};
+pub use menu::{Item, Menu, MenuAt, close_menu, item, menu, menu_at, menu_here, open_menu};
 pub use over::{Over, Toast, over, tell, tell_with};
 pub use pick::{Choice, Pick, pick};
 pub use rich::{marked, rich, rich_marked};

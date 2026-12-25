@@ -5,7 +5,7 @@
 //! as long as it exists: the chats its agent started and those they started, the workflows it or they
 //! started, each with its chats, and the chat's own sub-agents.
 use crate::{
-    chat::{ChatPage, open_chat, reply::color_of, started::uses},
+    chat::{ChatPage, open_chat, message::color_of, started::uses},
     format::{self, Millis},
     look::HasLook,
     model::{

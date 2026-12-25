@@ -12,12 +12,11 @@
 //! otherwise calls `changed`.
 mod ahead;
 mod answer;
-mod banners;
-mod bubble;
 pub mod column;
-mod days;
+pub mod days;
 mod find;
 mod folders;
+mod head;
 mod instructions;
 mod list;
 #[cfg(test)]
@@ -30,10 +29,10 @@ mod pulse;
 mod quiet;
 mod readable;
 mod recall;
-mod reply;
 mod seen_end;
 mod started;
-mod stopped;
+pub mod story;
+mod strip;
 mod structured;
 mod switches;
 #[cfg(test)]
@@ -47,7 +46,6 @@ pub use find::{Find, FindNext, FindPrevious, open as open_find};
 pub use folders::{FolderAsk, ask_for_folder};
 pub use instructions::show as show_instructions;
 pub use list::{beside, follow};
-pub use message::collapsed;
 pub use notes::open_chat;
 pub use page::{Card, ChatPage};
 
@@ -58,7 +56,10 @@ use crate::{
 };
 use gpui_kit::{AnyElement, App, Entity, IntoElement as _, SharedString, Window, div};
 use recall::Recalls;
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, OnceCell},
+    rc::Rc,
+};
 
 /// Draws something afresh with every frame.
 pub type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -77,6 +78,12 @@ enum Says {
     Blocks(Blocks),
 }
 
+/// What a piece stands within: a number for it, worked out as it is first asked for.
+struct Stands {
+    of: Box<dyn Fn() -> u64>,
+    known: OnceCell<u64>,
+}
+
 /// One piece of the chat's column.
 #[derive(Clone)]
 pub struct Piece {
@@ -88,6 +95,10 @@ pub struct Piece {
     /// Which of all the pieces ever made it is: one made again captures what it is drawn from anew,
     /// of which its version need not tell all (`told_whole`).
     made: u64,
+    /// Words of an answer, which stand together with those before and after them.
+    words: bool,
+    /// What it stands within, worked out once it is drawn, and by which it is drawn again too.
+    stands: Option<Rc<Stands>>,
     /// The room it asks for above and below (`margins`).
     margins: [f32; 2],
     /// How far below itself it may draw (`reaches`).
@@ -104,6 +115,8 @@ impl Piece {
         thread_local!(static MADE: Cell<u64> = const { Cell::new(0) });
         Self {
             made: MADE.replace(MADE.get() + 1),
+            stands: None,
+            words: false,
             key: key.into(),
             version,
             draw: Rc::new(draw),
@@ -121,11 +134,19 @@ impl Piece {
         self
     }
 
+    /// A number for all it is drawn from beside entities.
+    fn made(&self) -> u64 {
+        match &self.stands {
+            Some(stands) => made_of((self.made, *stands.known.get_or_init(&stands.of))),
+            None => self.made,
+        }
+    }
+
     /// What stands for the pieces of `blocks` where a message is only gone through.
     fn passing(blocks: Blocks) -> Self {
         let mut piece = Self::new(blocks.name().clone(), 0, |_, _| div().into_any_element());
         piece.says = Some(Says::Blocks(blocks));
-        piece
+        piece.words()
     }
 
     /// What it says, unless that is nothing.
@@ -137,6 +158,12 @@ impl Piece {
                 (!said.is_empty()).then(|| Passage::Piece(self.key.clone(), said))
             }
         }
+    }
+
+    /// It is words of an answer.
+    fn words(mut self) -> Self {
+        self.words = true;
+        self
     }
 
     /// Its key and its version tell all that it is drawn from beside entities, so that one made again
@@ -226,4 +253,17 @@ pub fn open_connections(connection: Option<SharedString>, cx: &mut App) {
         nav.highlighted = connection;
         nav.go(Place::Connections, cx);
     });
+}
+
+/// Shows the entry of the reply `of` that began last before `at`, in milliseconds into it.
+fn go_to_moment(of: &Of, at: u64, cx: &mut App) {
+    let list = page::shown(cx).and_then(|page| page.read(cx).messages.clone());
+    if let Some(list) = list {
+        list.update(cx, |list, cx| list.go_to_moment(of, at, cx));
+    }
+}
+
+/// The chip of the pull request of the chat `row`, in its head.
+fn pulls(_: &crate::model::Row, _: &mut App) -> Option<crate::kit::El> {
+    None
 }

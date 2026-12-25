@@ -15,7 +15,7 @@ use super::{
         Piece,
         seen_end::{AT_END, SeenEnd},
     },
-    glide::Glide,
+    glide::{Glide, Rise},
 };
 use gpui_kit::SharedString;
 use std::{collections::HashSet, time::Instant};
@@ -30,6 +30,22 @@ const FAR: f64 = 64.;
 const LEAP: f64 = 3.;
 /// How many frames what a press or a key changes may take to show.
 const ANSWERS: u8 = 3;
+/// How far below the top of the view a text begins that is longer than that.
+const BEGINS: f64 = 24.;
+
+/// How a chat goes on by itself as more of a reply comes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Follows {
+    /// Tied to its end.
+    #[default]
+    End,
+    /// By most of a view, which then stays a while.
+    Page,
+    /// Not at all.
+    Off,
+    /// At its end at once, where nothing is to move.
+    AtOnce,
+}
 
 /// A row, and where it begins below the top of the view.
 type Spot = (At, f64);
@@ -177,6 +193,9 @@ struct Laid {
     shift: f64,
     /// Its end was put at the bottom of the view.
     at_end: bool,
+    /// The frame of a glide it is, and how much of a page's turn is left.
+    step: Option<super::glide::Step>,
+    turn: Option<f64>,
 }
 
 /// How much blank space may show below the column's end.
@@ -215,6 +234,17 @@ pub struct Column {
     /// is theirs as well, once it comes.
     pressed: HashSet<SharedString>,
     pub(super) glide: Option<Glide>,
+    /// How much is left of a turn by a page.
+    turn: Option<f64>,
+    /// It comes up into its place, for what stood above it went.
+    rise: Option<Rise>,
+    follows: Follows,
+    /// Since when the view stands as it does, by which a page of it stays a while.
+    stands: Option<Instant>,
+    /// Where the text begins that its reader has yet to read, by its message and its row.
+    text: Option<(SharedString, SharedString)>,
+    /// How high the view was with the frame before.
+    was_high: f64,
     drag: Option<Drag>,
     shown: Vec<Spot>,
     /// How far from the beginning the view is, as far as that is known.
@@ -248,6 +278,12 @@ impl Default for Column {
             touch: None,
             pressed: HashSet::new(),
             glide: None,
+            turn: None,
+            rise: None,
+            follows: Follows::End,
+            stands: None,
+            text: None,
+            was_high: 0.,
             drag: None,
             shown: Vec::new(),
             past: 0.,
@@ -344,19 +380,50 @@ impl Column {
         self.following || self.range() - self.past < AT_END
     }
 
-    /// The next message glides into view, if the chat is at its end.
-    pub fn arm_glide(&mut self) {
-        if self.is_at_its_end() && self.anchor.is_some() && self.goes.is_none() {
-            self.glide = Some(Glide::default());
-            self.following = true;
-            self.space = 0.;
-            self.pressed.clear();
+    /// Goes to its end from wherever it is, and follows it: what its reader sent comes into view, or they
+    /// asked to go there.
+    pub fn ride_to_end(&mut self) {
+        if self.anchor.is_none() {
+            return;
         }
+        (self.waits, self.goes) = (None, None);
+        self.glide = Some(Glide::default());
+        self.following = true;
+        self.pressed.clear();
+        self.text = None;
+    }
+
+    /// How it goes on by itself from now on, and the first row of the text its reader has yet to read.
+    pub fn follow_as(&mut self, follows: Follows, text: Option<(SharedString, SharedString)>) {
+        (self.follows, self.text) = (follows, text);
     }
 
     /// Whether it moves by itself, so another frame has to follow.
     pub fn is_moving(&self) -> bool {
-        self.glide.is_some()
+        self.glide.is_some() || self.rise.is_some()
+    }
+
+    /// The first row that reaches down to `above` pixels over the top of the view, with its message, while
+    /// that follows its end.
+    pub fn first_in_sight(&self, above: f64) -> Option<(usize, SharedString)> {
+        let (first, mut top) = *self.shown.first()?;
+        let mut at = first;
+        while at.row > 0 && top > -above {
+            at.row -= 1;
+            top -= self.groups[at.message].rows[at.row].height;
+        }
+        Some((at.message, self.groups[at.message].rows.get(at.row)?.piece.key.clone()))
+    }
+
+    /// Goes to the row `key` of the message `message`, which its reader reads from there on.
+    pub fn seek(&mut self, message: SharedString, key: SharedString) {
+        self.go_back(Place {
+            message,
+            row: key,
+            offset: 40.,
+            message_offset: 40.,
+        });
+        self.following = false;
     }
 
     /// Whether there is more of it than its view shows.

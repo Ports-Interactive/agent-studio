@@ -2,7 +2,8 @@
 //! input and its output, which is read from the computer that ran it once the call is open.
 mod written;
 
-use written::{apart, command_text, given, json_code, shell_name, written};
+use super::command::apart;
+use written::{command_text, given, json_code, shell_name, written};
 pub use written::{code_set, letter_width};
 
 use super::{

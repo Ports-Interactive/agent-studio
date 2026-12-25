@@ -13,7 +13,7 @@ use super::{
     timeline::{Followed, Group, Timeline, tool_at},
 };
 use crate::{
-    chat::{Of, Piece},
+    chat::{Of, Piece, story::Reads},
     model::{ActivityStatus, Chat, FileEdit, Message, Status},
 };
 use gpui_kit::{App, Entity, FocusHandle, Global, SharedString, WeakEntity};
@@ -62,6 +62,8 @@ pub struct Work {
     pub moves: Moves,
     /// Where the keyboard is on the Work history of each part.
     pub focuses: HashMap<SharedString, FocusHandle>,
+    /// What of it is folded and shown as it is read.
+    pub reads: Reads,
 }
 
 #[derive(Default)]
@@ -159,6 +161,7 @@ impl Work {
             made: HashMap::new(),
             moves: Moves::default(),
             focuses: HashMap::new(),
+            reads: Reads::default(),
         }
     }
 

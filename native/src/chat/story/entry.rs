@@ -1,0 +1,414 @@
+//! One entry of a reply's work, on the line that hangs from its model's print: what the agent said, a
+//! thought, or a step with what came of it.
+use super::{
+    came, inside,
+    items::{Item, Sort, What, summed, words},
+    step::{self, Told, flips, opened, sign},
+    tree::{Around, Leaf, around, leaf},
+};
+use crate::{
+    chat::Piece,
+    kit::{El, el, icon, many, nums, time, tokens},
+    look::{HasLook, arranged::Thoughts},
+    model::{Compaction, Tool},
+    text::{Artifacts, Said, markdown},
+    ui::made_of,
+    work::{self, compaction, lane::Lane, outcome::Outcome},
+};
+use gpui_kit::{App, SharedString, Window};
+use std::rc::Rc;
+
+/// How an entry is shown.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq)]
+pub struct Shows {
+    /// Among others on a line, or by itself below the work.
+    pub free: bool,
+    /// It is what the agent does now.
+    pub going: bool,
+}
+
+/// The entry `item` of a reply.
+pub fn entry(lane: &Rc<Lane>, item: &Item, shows: Shows, cx: &App) -> Leaf {
+    let generation = work::generation(&lane.of.message, cx);
+    let status = lane.message(cx).map(|message| message.status as u8);
+    let version = made_of((item.stamp, shows, generation, status, &lane.name));
+    let sign: fn() -> El = match (&item.what, shows.free) {
+        (What::Said(_), false) => || el("section.en.says-en"),
+        (What::Said(_), true) => || el("section.en.says-en.free"),
+        (What::Note(_) | What::Compaction(_), _) => || el("section.en.card-en"),
+        _ => || el("section.en"),
+    };
+    let (own, what) = (lane.clone(), item.what.clone());
+    let (of, held) = (lane.clone(), item.what.clone());
+    leaf(lane.key(&item.key), version, sign, move |section, window, cx| {
+        draw(&own, &what, shows, section, window, cx)
+    })
+    .told_whole()
+    .says(move |cx| said(&of, &held, cx))
+}
+
+/// Something of another part of the window as an entry, such as a question or a page it made.
+pub fn card(piece: Piece, free: bool) -> Leaf {
+    let sign: fn() -> El = match free {
+        true => || el("section.en.card-en.free").child(el("span")),
+        false => || el("section.en.card-en").child(el("span")),
+    };
+    Leaf::holding(piece, sign, |section, card| section.child(el("div").put(card)))
+}
+
+/// As `card`, for a card of the story's own.
+pub fn placed(leaf: Leaf, free: bool) -> Around {
+    let section = around(move || match free {
+        true => el("section.en.card-en.free").child(el("span")),
+        false => el("section.en.card-en").child(el("span")),
+    });
+    section.child(around(|| el("div")).child(leaf))
+}
+
+fn draw(
+    lane: &Rc<Lane>,
+    what: &What,
+    shows: Shows,
+    section: El,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    match what {
+        What::Said(at) => {
+            let text = said_text(lane, *at, cx);
+            let words = markdown(lane.key(format_args!("said/{at}")), text);
+            let words = words.artifacts(artifacts(lane, cx));
+            let words = words.on_failure(work::failing(lane));
+            section
+                .child(el("span"))
+                .child(el("div.prose").put(words))
+        }
+        What::Thought(at) => thought(lane, *at, shows, section, cx),
+        What::Note(at) => {
+            let text = lane.message(cx).map(|message| {
+                let block = message.blocks.get(*at);
+                block.map(work::timeline::note).unwrap_or_default()
+            });
+            let line = el("p.aside").child(icon("info", 14.));
+            section
+                .child(el("span"))
+                .child(el("div").child(line.child(text.unwrap_or_default())))
+        }
+        What::Compaction(at) => {
+            let found = lane.message(cx).and_then(|message| {
+                let compaction = message.compactions.get(*at)?.clone();
+                Some((compaction, message.is_running()))
+            });
+            let own = found.map(|(compaction, runs)| compacted(&compaction, runs));
+            section
+                .child(el("span"))
+                .child(el("div").children(own))
+        }
+        What::Looks(calls) if calls.len() > 1 => looks(lane, calls, section, window, cx),
+        What::Looks(calls) | What::Step(calls) => steps(lane, calls, section, window, cx),
+        What::Group(calls) => group(lane, calls, section, window, cx),
+    }
+}
+
+/// What the agent said at the block `at`, or the sub-agent whose work it is.
+fn said_text(lane: &Lane, at: usize, cx: &App) -> SharedString {
+    let Some(message) = lane.message(cx) else {
+        return SharedString::default();
+    };
+    match &lane.agent {
+        Some(agent) => {
+            let found = work::subagents::find(message, agent);
+            let said = found.and_then(|found| found.agent.messages.as_ref()?.get(at));
+            said.map(|said| said.text.clone()).unwrap_or_default()
+        }
+        None => words(message, at),
+    }
+}
+
+/// How the pages in what an agent says show: a sub-agent's keep their code.
+fn artifacts(lane: &Lane, cx: &App) -> Artifacts {
+    let runs = lane.message(cx).is_some_and(|message| message.is_running());
+    match (&lane.agent, runs) {
+        (Some(_), _) => Artifacts::Code,
+        (None, true) => Artifacts::Writing,
+        (None, false) => Artifacts::Cards,
+    }
+}
+
+fn thought(lane: &Rc<Lane>, at: usize, shows: Shows, section: El, cx: &App) -> El {
+    let text = lane.message(cx).map(|message| words(message, at));
+    let id = lane.key(format_args!("thought/{at}"));
+    let words = markdown(id.clone(), text.unwrap_or_default()).reasoning();
+    let words = words.on_failure(work::failing(lane));
+    let words = el("div.thought").put(words);
+    let section = section.child(sign("brain", true, shows.going, false));
+    if cx.own().chat.thoughts != Thoughts::Grouped {
+        return section.child(words);
+    }
+    let name = SharedString::from(format!("thought:{at}"));
+    let open = lane.is_open(&name, cx);
+    let verb = if shows.going { "Thinking" } else { "Thought" };
+    let head = el("button.st-head")
+        .key(id)
+        .expanded(open)
+        .child(el("span.st-what").child(el("span").child(verb)))
+        .child(el("span.st-meta"))
+        .press(flips(lane, &name));
+    section.child(el("div").child(head).children(open.then_some(words)))
+}
+
+/// Where the context was compacted, or how far that is.
+pub fn compacted(own: &Compaction, runs: bool) -> El {
+    if runs && compaction::is_running(own) {
+        let before = own.pre_tokens.map(|before| {
+            el("small").child(format!("{} of context", tokens(before as f64)))
+        });
+        return el("div.hold.compacting")
+            .child(el("i.light.work"))
+            .child(el("span").child(el("b").child("Compacting")).children(before));
+    }
+    let sizes = match (own.pre_tokens, own.post_tokens) {
+        (Some(before), Some(after)) => {
+            format!(", {} to {}", tokens(before as f64), tokens(after as f64))
+        }
+        (Some(before), None) => format!(" from {}", tokens(before as f64)),
+        _ => String::new(),
+    };
+    let how = if compaction::is_running(own) {
+        "Compaction interrupted"
+    } else {
+        "Compacted"
+    };
+    el("p.aside")
+        .child(icon("fold-vertical", 14.))
+        .child(format!("{how}{sizes}"))
+}
+
+/// Files read one after another.
+fn looks(
+    lane: &Rc<Lane>,
+    calls: &Rc<[usize]>,
+    section: El,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let told: Vec<Told> = {
+        let Some(message) = lane.message(cx) else {
+            return section;
+        };
+        let told = calls.iter().filter_map(|at| Told::of(lane, message, *at, cx));
+        told.collect()
+    };
+    let Some(first) = told.first() else {
+        return section;
+    };
+    let runs = told.iter().any(Told::runs);
+    let name = SharedString::from(format!("looks:{}", first.tool.id));
+    let open = lane.is_open(&name, cx);
+    let names: Vec<String> = told.iter().map(|own| own.name().to_string()).collect();
+    let took: u64 = told.iter().filter_map(|own| own.tool.own_elapsed()).sum();
+    let took = took as f64 / 1000.;
+    let verb = if runs { "Reading" } else { "Read" };
+    let what = el("span.st-what")
+        .child(el("span").child(format!("{verb} {}", many(told.len(), "file", "files"))))
+        .children((!open).then(|| el("code").child(names.join(", "))));
+    let head = el("button.st-head")
+        .key(lane.key(&name))
+        .expanded(open)
+        .child(what)
+        .child(el("span.st-meta").children((took >= 1.).then(|| el("time").child(time(took)))))
+        .press(flips(lane, &name));
+    let bad = told.iter().any(|own| own.is_bad());
+    let mut rows: Vec<El> = Vec::new();
+    for own in told.iter().filter(|_| open) {
+        let name = opened(&own.tool);
+        let is_open = lane.is_open(&name, cx);
+        let row = el("button")
+            .key(lane.key(&name))
+            .expanded(is_open)
+            .child(icon(own.icon(), 13.))
+            .child(own.path())
+            .children(own.failed())
+            .children(own.brought(None).map(|text| el("small").child(text)))
+            .press(flips(lane, &name));
+        let holds = match is_open {
+            true => inside::inside(lane, own, window, cx),
+            false => Vec::new(),
+        };
+        rows.push(el("li").child(row).children(holds));
+    }
+    section
+        .child(sign(if told.len() > 1 { "files" } else { "file-text" }, false, runs, bad))
+        .child(el("div").child(head).children((!rows.is_empty()).then(|| {
+            el("ul.looked").children(rows)
+        })))
+}
+
+/// A step, or the changes of one file one after another.
+fn steps(
+    lane: &Rc<Lane>,
+    calls: &Rc<[usize]>,
+    section: El,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let Some(told) = lane.message(cx).map(|message| {
+        let told = calls.iter().filter_map(|at| Told::of(lane, message, *at, cx));
+        told.collect::<Vec<_>>()
+    }) else {
+        return section;
+    };
+    let Some(first) = told.first() else {
+        return section;
+    };
+    let name = opened(&first.tool);
+    let open = lane.is_open(&name, cx);
+    let runs = told.iter().any(Told::runs);
+    let bad = told.iter().any(|own| own.is_bad());
+    // Those who work for it are listed themselves.
+    let (last, all) = (told.last().unwrap_or(first), told.iter().map(|own| &own.tool));
+    let all: Vec<&Tool> = all.collect();
+    let started: usize = all.iter().map(|tool| tool.agents.len()).sum();
+    let head = match last.sort == Sort::Agents && started > 0 && !bad {
+        // Each says what it does below, and opens beside the chat.
+        true => el("p.en-sum").child(format!("Started {}", many(started, "agent", "agents"))),
+        false => {
+            let Some(message) = lane.message(cx) else {
+                return section;
+            };
+            let head = step::line(last, &all, lane, message, open);
+            head.key(lane.key(&name)).press(flips(lane, &name))
+        }
+    };
+    let mut parts = vec![head];
+    for own in &told {
+        parts.extend(came::came(lane, own, open, window, cx));
+    }
+    if open {
+        for own in &told {
+            // The lines a change is about are all there is of most.
+            let whole = own.sort != Sort::Edit || own.outcome != Outcome::Complete;
+            if whole {
+                parts.extend(inside::inside(lane, own, window, cx));
+            }
+        }
+    }
+    let waits = told.iter().any(|own| own.waits) && !runs;
+    section
+        .child(sign(last.icon(), waits, runs, bad))
+        .child(el("div").children(parts))
+}
+
+/// Calls one after another in one line, which opens to a row for each (`Work`).
+fn group(
+    lane: &Rc<Lane>,
+    calls: &Rc<[usize]>,
+    section: El,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let Some((told, sum)) = lane.message(cx).map(|message| {
+        let told = calls.iter().filter_map(|at| Told::of(lane, message, *at, cx));
+        (told.collect::<Vec<_>>(), summed(message, calls))
+    }) else {
+        return section;
+    };
+    let Some(first) = told.first() else {
+        return section;
+    };
+    let name = SharedString::from(format!("work:{}", first.tool.id));
+    let all = cx.own().chat.work == crate::look::arranged::Work::All;
+    let open = lane.left(&name, cx).unwrap_or(all);
+    let edits = told.iter().find(|own| own.sort == Sort::Edit);
+    let sum_icon = edits.or(told.last()).map_or("terminal", |own| own.icon());
+    let (of, named) = (lane.clone(), name.clone());
+    let head = el("button.work-sum")
+        .key(lane.key(&name))
+        .expanded(open)
+        .child(icon(sum_icon, 15.))
+        .child(el("span").child(sum))
+        .child(icon("chevron-right", 13.).class("turn").class_if(open, "down"))
+        .press(move |_, _, cx| of.set_open(&named, !open, cx));
+    let mut rows: Vec<El> = Vec::new();
+    for own in told.iter().filter(|_| open) {
+        rows.push(row(lane, own, window, cx));
+    }
+    section
+        .child(head)
+        .children((!rows.is_empty()).then(|| el("ul").children(rows)))
+}
+
+/// A call of an open group.
+fn row(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> El {
+    let name = opened(&told.tool);
+    let open = lane.is_open(&name, cx);
+    let changed = lane.message(cx).and_then(|message| {
+        let work = lane.work.borrow();
+        let edit = work.edit(message, &told.tool.id)?;
+        Some(step::counts(edit.files.iter()))
+    });
+    let took = told.tool.own_elapsed().unwrap_or(0) as f64 / 1000.;
+    let button = el("button")
+        .key(lane.key(&name))
+        .expanded(open)
+        .child(icon(told.icon(), 14.))
+        .child(el("span").child(told.verb()))
+        .children(told.what().map(|what| el("code").child(what)))
+        .children(changed.map(|(add, del)| nums(add, del)))
+        .children(told.is_bad().then(|| {
+            el("span.nums").child(el("b.del").child("Failed"))
+        }))
+        .child(el("time").child(time(took.max(1.))))
+        .press(flips(lane, &name));
+    let mut holds = Vec::new();
+    if open {
+        holds.extend(came::came(lane, told, true, window, cx));
+        holds.extend(inside::inside(lane, told, window, cx));
+    }
+    el("li.call")
+        .class_if(told.is_bad(), "bad")
+        .child(button)
+        .children((!holds.is_empty()).then(|| el("div.call-in").children(holds)))
+}
+
+/// The text of an entry, as it is drawn.
+fn said(lane: &Rc<Lane>, what: &What, cx: &mut App) -> Vec<Said> {
+    let calls = match what {
+        What::Said(at) => {
+            let (text, artifacts) = (said_text(lane, *at, cx), artifacts(lane, cx));
+            return vec![Said::markdown(&text, artifacts, cx)];
+        }
+        What::Thought(at) => {
+            let grouped = cx.own().chat.thoughts == Thoughts::Grouped;
+            if grouped && !lane.is_open(&format!("thought:{at}"), cx) {
+                return Vec::new();
+            }
+            let text = lane.message(cx).map(|message| words(message, *at));
+            let text = text.unwrap_or_default();
+            return vec![Said::markdown(&text, Artifacts::Code, cx)];
+        }
+        What::Note(_) | What::Compaction(_) => return Vec::new(),
+        What::Looks(calls) | What::Step(calls) | What::Group(calls) => calls,
+    };
+    let told: Vec<Told> = lane.message(cx).map_or(Vec::new(), |message| {
+        let told = calls.iter().filter_map(|at| Told::of(lane, message, *at, cx));
+        told.collect()
+    });
+    let Some(first) = told.first() else {
+        return Vec::new();
+    };
+    let is_step = matches!(what, What::Step(_)) || told.len() == 1;
+    let mut said = Vec::new();
+    for own in &told {
+        let name = opened(if is_step { &first.tool } else { &own.tool });
+        let open = lane.is_open(&name, cx);
+        if is_step || open {
+            said.extend(came::said(lane, own, open, cx));
+        }
+        let whole = own.sort != Sort::Edit || own.outcome != Outcome::Complete;
+        if open && whole {
+            said.extend(inside::said(lane, own, cx));
+        }
+    }
+    said
+}

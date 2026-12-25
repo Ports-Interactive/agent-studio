@@ -2,7 +2,7 @@
 //! plans that wait for a decision, and what MCP servers ask for.
 use super::{NOW, at};
 use agent_studio_native::{
-    chat::{Of, collapsed},
+    chat::Of,
     model::{HasModel, Model},
     questions,
 };
@@ -77,7 +77,7 @@ fn draw(places: Places, window: &mut Window, cx: &mut App) -> AnyElement {
                 last: true,
                 read_only: false,
             };
-            let pieces = collapsed(questions::pieces(&of, cx));
+            let pieces = questions::pieces(&of, cx);
             let pieces: Vec<_> = pieces.iter().map(|p| (p.draw)(window, cx)).collect();
             at(*left, *top)
                 .w(px(*width))

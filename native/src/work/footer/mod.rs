@@ -11,7 +11,7 @@ mod usage;
 mod workflow;
 
 pub use actions::compaction_row;
-pub use edited::let_go;
+pub use edited::{let_go, of_reply as edited_by};
 pub use files::lists_whole_chat;
 
 use super::{

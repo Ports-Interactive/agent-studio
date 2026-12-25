@@ -6,6 +6,7 @@ use super::{
     state::{At, Column, Frame, Made, Step},
 };
 use crate::{
+    kit::standing,
     text::{self, Found, InRegion},
     ui::{kept_but_for, made_of, scroll_column, typing},
 };
@@ -405,7 +406,10 @@ pub(super) fn row_content(
         "row",
         row_id(&piece.key),
         width,
-        (made_of((piece.made, told, &found)), chat.as_slice()),
+        (
+            made_of((piece.made(), told, &found, standing(cx))),
+            chat.as_slice(),
+        ),
         move |window, cx| draw(window, cx),
         window,
         cx,

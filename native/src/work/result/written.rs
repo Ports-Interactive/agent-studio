@@ -4,7 +4,7 @@ use crate::{
     look::Tokens,
     text::highlight,
     ui::{Code, Set, Words, code_leading, words},
-    work::command::primary,
+    work::command::apart,
 };
 use gpui_kit::{Font, FontWeight, Hsla, Pixels, SharedString, StyledText, TextRun, Window, px};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -33,19 +33,6 @@ pub(super) fn prompt(shell: Option<&str>) -> &'static str {
 pub(super) struct Written {
     pub hooks: SharedString,
     pub code: Rc<Code>,
-}
-
-/// The lines a hook of the CLI put before a command, and the command.
-pub(super) fn apart(command: &str) -> (&str, &str) {
-    let first = primary(command).line;
-    let mut at = 0;
-    for line in command.split_inclusive('\n') {
-        if line.trim() == first {
-            return command.split_at(at);
-        }
-        at += line.len();
-    }
-    ("", command)
 }
 
 /// A command in the colors of its shell.

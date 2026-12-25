@@ -28,6 +28,19 @@ pub fn named(command: &str) -> String {
     format!("{line}{}", if more { " …" } else { "" })
 }
 
+/// The lines a hook of the CLI put before a command, and the command.
+pub fn apart(command: &str) -> (&str, &str) {
+    let first = primary(command).line;
+    let mut at = 0;
+    for line in command.split_inclusive('\n') {
+        if line.trim() == first {
+            return command.split_at(at);
+        }
+        at += line.len();
+    }
+    ("", command)
+}
+
 /// Whether a line runs a script under a hooks folder, as those a CLI hook puts before the model's
 /// command do.
 fn is_hook_line(line: &str) -> bool {

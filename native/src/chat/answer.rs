@@ -117,6 +117,7 @@ fn prose(of: &Of, key: &str, block: TextBlock) -> Piece {
         measured("prose", block.draw(key.clone())).into_any_element()
     })
     .told_whole()
+    .words()
     .says(move |_| vec![said.said()])
 }
 

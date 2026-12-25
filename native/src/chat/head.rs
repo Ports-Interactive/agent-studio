@@ -1,0 +1,425 @@
+//! The head of a chat: its project, its name, which can be changed there, its branch and what it belongs
+//! to, and a bar of buttons its reader made up of the pieces there are.
+use super::{open_chat, open_find};
+use crate::{
+    comparisons, composer, format,
+    frame::{self, At, Fit, keys, to_list, window_keys},
+    history,
+    kit::{El, Press, el, folder_icon, ib, icon, item, menu, menu_here, typed},
+    look::{HasLook, arranged::Tab},
+    model::{HasModel, Row, Start},
+    sidebar,
+    ui::Drags as _,
+    workflows,
+};
+use gpui_kit::{
+    App, AppContext as _, Entity, SharedString, Subscription, Window,
+    base::input::{InputEvent, InputState},
+    prelude::*,
+};
+use serde_json::Value;
+
+/// The name of a chat being changed.
+pub struct Naming {
+    chat: SharedString,
+    was: SharedString,
+    input: Entity<InputState>,
+    _hears: Subscription,
+}
+
+impl Naming {
+    fn new(chat: &SharedString, was: SharedString, window: &mut Window, cx: &mut App) -> Self {
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_value(was.clone(), window, cx);
+            input
+        });
+        let hears = window.subscribe(&input, cx, |_, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                let _ = window;
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    composer::focus(cx);
+                }
+                named(true, cx);
+            }
+        });
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        Self {
+            chat: chat.clone(),
+            was,
+            input,
+            _hears: hears,
+        }
+    }
+}
+
+/// The name that is being changed is done with, and stands where `kept`.
+fn named(kept: bool, cx: &mut App) {
+    let frame = cx.model().frame.clone();
+    if !frame.read(cx).naming {
+        return;
+    }
+    frame.update(cx, |frame, cx| {
+        frame.naming = false;
+        cx.notify();
+    });
+    let Some(page) = super::page::shown(cx) else {
+        return;
+    };
+    let done = page.update(cx, |page, _| page.naming.take());
+    let Some(done) = done.filter(|_| kept) else {
+        return;
+    };
+    let name = done.input.read(cx).value().trim().to_owned();
+    if name.is_empty() || name == *done.was {
+        return;
+    }
+    let workspace = cx.model().workspace.clone();
+    workspace.update(cx, |workspace, cx| {
+        let change = |raw: &mut serde_json::Map<String, Value>| {
+            raw.insert("title".into(), name.clone().into());
+            raw.insert("updatedAt".into(), format::iso(format::now()).into());
+        };
+        workspace.change_chat(&done.chat, change, cx);
+    });
+}
+
+/// The field its name is changed in, while it is.
+pub(super) fn naming(
+    kept: &mut Option<Naming>,
+    row: &Row,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<El> {
+    if !cx.model().frame.read(cx).naming {
+        *kept = None;
+        return None;
+    }
+    let is_of = kept.as_ref().is_some_and(|kept| kept.chat == row.id);
+    if !is_of {
+        *kept = Some(Naming::new(&row.id, row.title.clone(), window, cx));
+    }
+    let input = kept.as_ref()?.input.clone();
+    let field = el("div.naming").key("naming").child(typed(&input, "Name of the chat"));
+    Some(field.capture_key_down(|event, _, cx| {
+        if event.keystroke.key == "escape" {
+            cx.stop_propagation();
+            named(false, cx);
+        }
+    }))
+}
+
+/// Where a chat works, in the head.
+struct Works {
+    icon: El,
+    computer: Option<SharedString>,
+    name: SharedString,
+    path: Option<SharedString>,
+    /// The folder is one of this computer's own.
+    here: bool,
+}
+
+fn works(row: &Row, cx: &mut App) -> Works {
+    let icons = sidebar::folder_icons(cx);
+    let workspace = cx.model().workspace.read(cx);
+    let settings = workspace.settings();
+    let location = row.location.as_ref().filter(|own| own.has_folder());
+    let here = workspace.installation().map(|own| own.computer_id.clone());
+    let computer = row.location.as_ref().and_then(|own| {
+        let id = settings.fleet.computer_of(own);
+        let elsewhere = here.as_ref() != Some(&id);
+        let views = settings.fleet.computer_views();
+        let known = views.into_iter().find(|view| view.id == id && elsewhere);
+        known.map(|view| view.name)
+    });
+    let Some(location) = location else {
+        return Works {
+            icon: icon("message-circle", 15.),
+            computer,
+            name: "No folder".into(),
+            path: None,
+            here: false,
+        };
+    };
+    let name = location.path.trim_end_matches(['/', '\\']);
+    let name = name.rsplit(['/', '\\']).next().unwrap_or(name).to_owned();
+    let chosen = icons.of(location);
+    Works {
+        icon: folder_icon(chosen, 15.),
+        computer,
+        name: name.into(),
+        // A folder inside a distribution is none the file manager opens by its own path.
+        here: here.as_ref() == Some(&location.computer_id) && location.path.contains(':'),
+        path: Some(location.path.clone()),
+    }
+}
+
+/// What a press on its project opens.
+fn project_menu(
+    press: &Press,
+    row: &Row,
+    (name, path, here): (SharedString, Option<SharedString>, bool),
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let row = row.clone();
+    menu("project", press).label("Project").open(
+        move |_, _| {
+            let mut all = Vec::new();
+            if let Some(path) = &path {
+                let own = el("code").child(path.clone());
+                all.push(el("div.menu-note").child(own).into());
+            }
+            let new = match &path {
+                Some(_) => format!("New chat in {name}"),
+                None => "New chat".into(),
+            };
+            let location = row.location.clone();
+            all.push(
+                item(new)
+                    .icon("plus")
+                    .press(move |_, cx| {
+                        let start = Start {
+                            location: location.clone(),
+                            ..Start::default()
+                        };
+                        composer::new_chat(start, cx);
+                    })
+                    .into(),
+            );
+            if let Some(path) = path.clone() {
+                let shown = path.clone();
+                all.push(
+                    item("Copy the path")
+                        .icon("copy")
+                        .press(move |_, cx| crate::kit::copy(path.to_string(), cx))
+                        .into(),
+                );
+                if here {
+                    all.push(
+                        item("Show in the file manager")
+                            .icon("folder")
+                            .press(move |_, cx| crate::desktop::reveal(&shown, cx))
+                            .into(),
+                    );
+                }
+            }
+            all
+        },
+        window,
+        cx,
+    );
+}
+
+/// The head of the chat `row`.
+pub(super) fn head(
+    row: &Row,
+    naming: Option<El>,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let phone = Fit::of(window).phone();
+    let tabbed = frame::tabbed(window, cx);
+    let own = cx.own();
+    let works = works(row, cx);
+    let project = own.head_project.then(|| {
+        let words = match works.computer.as_ref().filter(|_| !phone) {
+            Some(computer) => format!("{computer} / {}", works.name),
+            None => works.name.to_string(),
+        };
+        let row = row.clone();
+        let (named, path, here) = (works.name.clone(), works.path.clone(), works.here);
+        el("button.where")
+            .key("project")
+            .title(works.path.clone().unwrap_or("No folder".into()))
+            .child(works.icon)
+            .child(el("span").child(words))
+            .press(move |press, window, cx| {
+                project_menu(press, &row, (named.clone(), path.clone(), here), window, cx);
+            })
+    });
+    let slash = project.is_some().then(|| el("em").child("/"));
+    let name = naming.unwrap_or_else(|| {
+        el("button.named")
+            .key("name")
+            .title(format!("{}. Press to rename", row.title))
+            .child(row.title.clone())
+            .press(|_, _, cx| {
+                let frame = cx.model().frame.clone();
+                frame.update(cx, |frame, cx| {
+                    frame.naming = true;
+                    cx.notify();
+                });
+            })
+    });
+    let title = el("div.title")
+        .children(project)
+        .children(slash)
+        .child(name)
+        .children((!phone).then(|| chips(row, cx)).into_iter().flatten());
+    let id = row.id.clone();
+    let list: Vec<String> = match phone {
+        true => vec!["more".into(), "panel".into()],
+        false => own.head.clone(),
+    };
+    let pieces: Vec<El> = list
+        .iter()
+        .filter_map(|name| piece(name, row, window, cx))
+        .collect();
+    el("header.head")
+        .key("chat/head")
+        .attr("data-part", "header")
+        .drags_window()
+        .children((!tabbed).then(|| to_list(window, cx)).flatten())
+        .child(title)
+        .child(el("div.bar").attr("data-bar", "head").children(pieces))
+        .children((!tabbed).then(|| window_keys(window)).flatten())
+        .on_mouse_down(gpui_kit::MouseButton::Right, move |event, window, cx| {
+            let id = id.clone();
+            menu_here("chat", event.position).label("Chat").open(
+                move |window, cx| sidebar::chat_menu(&id, None, Some("header"), window, cx),
+                window,
+                cx,
+            );
+        })
+}
+
+/// What it belongs to: its branch, the chat that started it, the workflow or the comparison it is of.
+fn chips(row: &Row, cx: &App) -> Vec<El> {
+    let chip = |key: &'static str, mark: &str, words: SharedString| {
+        el("button.branch-chip")
+            .key(key)
+            .child(icon(mark, 13.))
+            .child(el("span").child(words))
+    };
+    let mut chips = Vec::new();
+    if let Some(worktree) = &row.worktree {
+        let own = chip("branch", "folder-git-2", worktree.branch.clone());
+        chips.push(own.title(format!("Worktree, on {}", worktree.branch)));
+    }
+    let run = workflows::run_of(&row.id, cx);
+    if let Some(run) = run.filter(|_| !workflows::read_only(&row.id, cx)) {
+        let (id, mark) = (run.id.clone(), if run.dynamic { "target" } else { "workflow" });
+        let own = chip("of-workflow", mark, run.title.clone());
+        chips.push(own.press(move |_, _, cx| workflows::open(&id, cx)));
+    }
+    let workspace = cx.model().workspace.read(cx);
+    let mut comparisons = workspace.settings().comparisons.iter();
+    let place = comparisons.find_map(|comparison| {
+        let mut runs = comparison.runs.iter();
+        let at = runs.position(|run| run.conversation_id == row.id)?;
+        Some((comparison, at))
+    });
+    if let Some((comparison, at)) = place {
+        let words = format!("Run {} of {}", at + 1, comparison.runs.len());
+        let id = comparison.id.clone();
+        let own = chip("of-comparison", "columns-3", words.into()).title("Back to the comparison");
+        chips.push(own.press(move |_, _, cx| comparisons::open(&id, cx)));
+    }
+    let starter = row.started_by.as_ref();
+    let starter = starter.and_then(|by| workspace.row(&by.chat_id));
+    if let Some(starter) = starter {
+        let words = format!("Started by {}", starter.title);
+        let id = starter.id.clone();
+        let own = chip("of-chat", "message-circle", words.into());
+        chips.push(own.press(move |_, _, cx| open_chat(id.clone(), cx)));
+    }
+    chips
+}
+
+/// The piece `name` of the head's bar, where it has something to do with this chat.
+fn piece(name: &str, row: &Row, window: &mut Window, cx: &mut App) -> Option<El> {
+    let id = row.id.clone();
+    let does = |act: fn(&SharedString, &mut App)| {
+        let id = id.clone();
+        move |_: &Press, _: &mut Window, cx: &mut App| act(&id, cx)
+    };
+    let opens = |tab: Tab, kind: &'static str| {
+        move |_: &Press, _: &mut Window, cx: &mut App| {
+            let at = (!kind.is_empty()).then(|| At::new(kind));
+            frame::show_in_panel(tab, at, cx);
+        }
+    };
+    let key = |does: keys::Does, cx: &App| keys::of(does, cx);
+    Some(match name {
+        "pr" => return super::pulls(row, cx),
+        "archive" => match row.archived {
+            true => ib("inbox", "Back to Chats")
+                .key("archive")
+                .press(does(sidebar::bring_back)),
+            false => {
+                let name = format!("Move to history ({})", key(keys::Does::Away, cx));
+                ib("archive", name)
+                    .key("archive")
+                    .disabled(!sidebar::can_archive(&id, cx))
+                    .press(does(|id, cx| _ = sidebar::archive(id, cx)))
+            }
+        },
+        "snooze" => {
+            let away = sidebar::snoozed(&id, cx).is_some();
+            let name = if away { "Do not snooze" } else { "Snooze" };
+            ib("alarm-clock", name)
+                .key("snooze")
+                .class_if(away, "is-on")
+                .disabled(!away && row.running().is_some())
+                .press(does(match away {
+                    true => sidebar::end_snooze,
+                    false => sidebar::snooze,
+                }))
+        }
+        "pin" => {
+            let on = sidebar::pinned(&id, cx);
+            ib("pin", if on { "Unpin" } else { "Pin" })
+                .key("pin")
+                .class_if(on, "is-on")
+                .pressed(on)
+                .press(does(sidebar::pin))
+        }
+        "flow" => ib("workflow", "Make a workflow")
+            .key("make-workflow")
+            .disabled(workflows::convertible(&id, cx).is_none())
+            .press(|_, window, cx| workflows::make_of_shown(window, cx)),
+        "fork" => ib("git-fork", "Fork")
+            .key("fork")
+            .disabled(history::is_busy(&id, cx))
+            .press(does(|id, cx| history::fork(id, None, cx))),
+        "time" => ib("clock", "Time and cost").key("time").press(opens(Tab::Work, "time")),
+        "context" => ib("book-open", "What the model reads")
+            .key("context")
+            .press(opens(Tab::Work, "context")),
+        "instructions" => ib("sliders-horizontal", "Instructions")
+            .key("instructions")
+            .press(opens(Tab::Details, "")),
+        "find" => ib("search", format!("Find in chat ({})", key(keys::Does::Find, cx)))
+            .key("find")
+            .press(|_, _, cx| open_find(cx)),
+        "more" => ib("ellipsis", "More").key("more").press(move |press, window, cx| {
+            let id = id.clone();
+            menu("chat", press).ends().label("Chat").open(
+                move |window, cx| sidebar::chat_menu(&id, None, Some("header"), window, cx),
+                window,
+                cx,
+            );
+        }),
+        "panel" => {
+            let fit = Fit::of(window);
+            let on = cx.model().frame.read(cx).shows_panel(&id, fit, cx);
+            ib("panel-right", format!("Side panel ({})", key(keys::Does::Panel, cx)))
+                .key("side-panel")
+                .class_if(on, "is-on")
+                .pressed(on)
+                .press(|_, window, cx| frame::toggle_panel(window, cx))
+        }
+        "customize" => {
+            let on = cx.model().frame.read(cx).edit.is_some();
+            ib("paintbrush", "Customize")
+                .key("customize")
+                .class_if(on, "is-on")
+                .press(|_, _, cx| frame::customize("", cx))
+        }
+        _ => return None,
+    })
+}

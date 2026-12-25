@@ -549,7 +549,6 @@ impl Finder {
 
 impl Drop for Finder {
     fn drop(&mut self) {
-        self.handle.cover(Default::default());
         // All the text of a long chat takes its time to free.
         let search = std::mem::take(&mut self.search);
         self.executor.spawn(async move { drop(search) }).detach();

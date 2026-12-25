@@ -57,6 +57,24 @@ impl Lane {
         })
     }
 
+    /// The lane of a reply as it is read: what its reader opened stays so as it ends.
+    pub fn reading(
+        of: &Of,
+        work: &Rc<RefCell<Work>>,
+        name: SharedString,
+        live: bool,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            of: of.clone(),
+            work: work.clone(),
+            opens: format!("{name}/read").into(),
+            name,
+            live,
+            agent: None,
+            place: Cell::new(usize::MAX),
+        })
+    }
+
     /// The message as it is now, or none once it has gone.
     pub fn message<'a>(&self, cx: &'a App) -> Option<&'a Message> {
         let messages = &self.of.chat.read(cx).messages;

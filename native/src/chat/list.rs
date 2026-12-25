@@ -7,28 +7,23 @@ use super::{
     column::{Handle, Lies, Messages, Place, column},
     find::{Ask, Finder},
     message,
-    readable::readable,
     recall::Recalls,
-    started,
+    started, story,
 };
 use crate::{
-    composer::Composer,
     format::{self, Millis},
+    kit::{El, Press, el, icon, soft},
     look::{HasLook, Tokens},
     model::{Block, Chat, HasModel, Message, Reading},
-    motion::{entering, fading},
     questions,
-    text::{self, Found},
-    ui::{
-        Button, Held, Hinted, TextStyles, Touchable, bar_room, draws, faded, icon, measured,
-        ringed, spinner,
-    },
+    text::{self, Found, selectable},
+    ui::{draws, measured},
     work, workflows,
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, EntityId, FocusHandle, InteractiveElement,
-    IntoElement, Keystroke, ParentElement, Render, Role, SharedString, StatefulInteractiveElement,
-    Styled, Subscription, Task, WeakEntity, Window, base, div, px,
+    App, AppContext as _, Context, Entity, EntityId, EventEmitter, FocusHandle, IntoElement,
+    Keystroke, ParentElement, Render, SharedString, Styled, Subscription, Task, Window, canvas,
+    div, px,
 };
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -43,13 +38,19 @@ const PATIENCE: Duration = Duration::from_millis(150);
 const LEFT: Duration = Duration::from_secs(2);
 /// How often the day is looked at.
 const DAYS: Duration = Duration::from_secs(60);
+/// How long after what is out of sight folded more of it does.
+const FOLDS: Duration = Duration::from_millis(1200);
+
+/// The way back to the end came or went.
+pub struct Moved;
+
+impl EventEmitter<Moved> for MessageList {}
 
 pub struct MessageList {
     focus: FocusHandle,
     chat: Entity<Chat>,
     id: SharedString,
     handle: Handle,
-    composer: WeakEntity<Composer>,
     lies: Lies,
     /// Where its reader was, until the chat is read.
     begins: Option<Place>,
@@ -63,6 +64,12 @@ pub struct MessageList {
     finder: Option<(Entity<Finder>, Subscription)>,
     /// Has what its reader comes to next get ready.
     pub(super) ahead: Ahead,
+    /// Whether the way back to the end showed last.
+    offers: bool,
+    /// The reply its reader went up from, and how many steps it had taken.
+    left: Option<(SharedString, usize)>,
+    /// When what is out of sight was folded last.
+    folded: Option<std::time::Instant>,
     _hears: [Subscription; 3],
     _waits: Task<()>,
     _days: Task<()>,
@@ -82,7 +89,6 @@ fn guess(message: &Message) -> f64 {
 impl MessageList {
     pub fn new(
         chat: Entity<Chat>,
-        composer: &Entity<Composer>,
         lies: Lies,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -149,7 +155,6 @@ impl MessageList {
             chat,
             id,
             handle,
-            composer: composer.downgrade(),
             lies,
             begins,
             today: format::start_of_day(cx.model().clock.read(cx).now()),
@@ -157,6 +162,9 @@ impl MessageList {
             slow: false,
             finder: None,
             ahead: Ahead::default(),
+            offers: false,
+            left: None,
+            folded: None,
             _hears: hears,
             _waits: waits,
             _days: days,
@@ -209,9 +217,9 @@ impl MessageList {
         self.handle.with(|column| column.is_at_its_end())
     }
 
-    /// The next message glides into view, where its reader is at the end.
+    /// What its reader sent comes into view.
     pub fn arm_glide(&self) {
-        self.handle.with(|column| column.arm_glide());
+        self.handle.with(|column| column.ride_to_end());
     }
 
     /// Does what a key of Find asks. One that goes on to a match opens the bar too where that is
@@ -258,6 +266,92 @@ impl MessageList {
         });
     }
 
+    /// Has the rows measured again where another font, size or color made them.
+    fn follow_look(&mut self, cx: &App) {
+        let look = cx.look();
+        if Rc::ptr_eq(&self.look, &look) {
+            return;
+        }
+        // The sheet's own values can change how high anything is.
+        self.handle.with(|column| column.forget_heights());
+        self.look = look;
+    }
+
+    /// Notes how far the reply was as its reader went up, by which the way back counts what came since.
+    fn count_news(&mut self, cx: &App) {
+        let away = self.handle.with(|column| !column.is_at_its_end());
+        let now = self.steps(cx);
+        self.left = match (&self.left, away) {
+            (_, false) => None,
+            (Some(left), true) => Some(left.clone()),
+            (None, true) => Some(now),
+        };
+    }
+
+    /// The chat's last reply, and how many steps it took so far.
+    fn steps(&self, cx: &App) -> (SharedString, usize) {
+        let messages = &self.chat.read(cx).messages;
+        let reply = messages.iter().rev().find(|message| message.is_reply());
+        reply.map_or(Default::default(), |reply| {
+            (reply.id.clone(), reply.tools().count())
+        })
+    }
+
+    /// How many steps came since its reader went up.
+    fn news(&self, cx: &App) -> usize {
+        let Some((id, count)) = &self.left else {
+            return 0;
+        };
+        let (now, steps) = self.steps(cx);
+        if *id == now { steps.saturating_sub(*count) } else { steps }
+    }
+
+    /// A frame was drawn: whoever draws the way back to the end hears that it comes or goes, and what is
+    /// done and out of sight folds.
+    fn settled(&mut self, cx: &mut Context<Self>) {
+        let offers = self.handle.with(|column| column.offers_end());
+        if std::mem::replace(&mut self.offers, offers) != offers {
+            cx.emit(Moved);
+        }
+        self.fold_behind(cx);
+    }
+
+    /// Folds what its running reply has done above the view, a while after the last time.
+    fn fold_behind(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let soon = |at: std::time::Instant| now.saturating_duration_since(at) < FOLDS;
+        if self.folded.is_some_and(soon) || !self.is_at_its_end() {
+            return;
+        }
+        let Some((at, key)) = self.handle.with(|column| column.first_in_sight(30.)) else {
+            return;
+        };
+        let of = Of {
+            chat: self.chat.clone(),
+            chat_id: self.id.clone(),
+            message: match self.chat.read(cx).messages.get(at) {
+                Some(message) if message.is_running() => message.id.clone(),
+                _ => return,
+            },
+            last: true,
+            read_only: false,
+        };
+        self.folded = Some(now);
+        if story::fold_above(&of, &key, cx) {
+            changed(&self.id.clone(), cx);
+        }
+    }
+
+    /// Goes to the entry of its last reply that began at `at`, in milliseconds into it.
+    pub fn go_to_moment(&self, of: &Of, at: u64, cx: &mut Context<Self>) {
+        let Some(key) = story::moment(of, at, cx) else {
+            return;
+        };
+        changed(&self.id.clone(), cx);
+        self.handle.with(|column| column.seek(of.message.clone(), key));
+        cx.notify();
+    }
+
     /// Goes to the end and follows it.
     pub fn jump_to_end(&self) {
         self.handle.with(|column| column.follow_end());
@@ -290,131 +384,60 @@ impl MessageList {
         });
     }
 
-    /// Has the rows measured again where another font, size or color made them.
-    fn follow_look(&mut self, cx: &App) {
-        let look = cx.look();
-        if Rc::ptr_eq(&self.look, &look) {
-            return;
-        }
-        let shape = |look: &Tokens| {
-            let faces = [&look.interface, &look.chat, &look.code].map(|face| face.family.clone());
-            let sizes = [
-                look.text_scale,
-                look.chat_scale,
-                look.code_scale,
-                look.leading_prose,
-            ];
-            (faces, sizes, look.scale)
-        };
-        if shape(&self.look) != shape(&look) {
-            self.handle.with(|column| column.forget_heights());
-        }
-        self.look = look;
-    }
-
-    /// The way back to the latest messages, at the lower left of the view, in the avatars' column
-    /// rather than over the prose.
-    fn jump(&self, live: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let look = cx.look();
-        let held = Held::new("jump-to-latest", None, true, window, cx);
-        let hovered = held.hovered();
-        let (color, border) = match (live, hovered) {
-            // The chat's reply still runs below.
-            (true, _) => (look.accent_text, look.accent_border),
-            (false, true) => (look.text, look.border_hover),
-            (false, false) => (look.text_secondary, look.border_strong),
-        };
-        let background = if hovered {
-            look.surface_3
-        } else {
-            look.surface_overlay
-        };
-        let background = fading(&held.id, "background", background, window, cx);
-        let border = fading(&held.id, "border", border, window, cx);
-        let color = fading(&held.id, "color", color, window, cx);
-        let shown = entering(&held.id, look.duration_fast, window, cx);
-        let side = look.control_md.min(px(40.));
-        let button = base::Button::new(held.id.clone())
-            .track_focus(&held.focus)
-            .touches(&held.touch)
-            .accessibility_label("Jump to latest")
-            .hint("Jump to latest")
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(side)
-            .border_1()
-            .border_color(border)
-            .rounded_full()
-            .bg(background)
-            .shadow(look.shadow_md.clone())
-            .cursor_pointer()
-            .child(icon("arrow-down", 16.).color(color))
-            .on_click(
-                cx.listener(|list, event: &gpui_kit::ClickEvent, window, cx| {
-                    list.jump_to_end();
-                    // A key press leaves no button to keep the keyboard on.
-                    if event.is_keyboard() {
-                        let _ = list
-                            .composer
-                            .update(cx, |composer, cx| composer.focus(window, cx));
-                    }
-                    cx.notify();
-                }),
-            );
-        let button = ringed(button, &held, side / 2.);
-        // Beside the scrollbar's room, as the messages are.
-        div()
-            .absolute()
-            .left_0()
-            .right(bar_room(window))
-            .bottom(px(8.))
-            .child(
-                div()
-                    .flex()
-                    .w_full()
-                    .max_w(self.lies.widest)
-                    .mx_auto()
-                    .px(self.lies.aside)
-                    .child(faded(button, shown).reaching(px(16.))),
-            )
-            .into_any_element()
-    }
-
     /// What stands in the messages' place while there are none to show.
-    fn waits(&self, error: Option<SharedString>, cx: &mut Context<Self>) -> AnyElement {
-        let look = cx.look();
-        let place = div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap(px(12.))
-            .px(self.lies.aside);
+    fn waits(&self, error: Option<SharedString>, cx: &mut Context<Self>) -> El {
+        let place = el("div.empty").key("messages/waits");
         let Some(error) = error else {
-            let slow = self.slow;
-            let turns = slow.then(|| spinner(18., look.text_faint, cx));
-            return place.children(turns).into_any_element();
+            return place.children(self.slow.then(|| el("i.light.work")));
         };
-        let again = cx.listener(|list, _: &gpui_kit::ClickEvent, _, cx| {
+        let list = cx.entity();
+        let again = move |_: &Press, _: &mut Window, cx: &mut App| {
+            let id = list.read(cx).id.clone();
             let workspace = cx.model().workspace.clone();
-            workspace.update(cx, |workspace, _| workspace.read_again(&list.id));
-        });
-        let why = format!("This chat could not be read. {error}");
+            workspace.update(cx, |workspace, _| workspace.read_again(&id));
+        };
+        let why = SharedString::from(format!("This chat could not be read. {error}"));
         place
-            .child(
-                div()
-                    .id("unread")
-                    .role(Role::Alert)
-                    .text_size(look.text_base)
-                    .leading(look.leading_normal)
-                    .text_color(look.danger)
-                    .child(readable("why", why)),
-            )
-            .child(Button::new("read-again", "Try again").on_click(again))
-            .into_any_element()
+            .role("alert")
+            .child(el("p").put(selectable("why", why)))
+            .child(soft("Try again").key("read-again").press(again))
     }
+
+    /// The bar of Find, while it is open.
+    pub fn bar(&self) -> Option<Entity<Finder>> {
+        self.finder.as_ref().map(|(finder, _)| finder.clone())
+    }
+
+    /// Follows its end again, and gives the keyboard to the message box where `by_keys`: the button that
+    /// asked goes.
+    fn comes_back(&mut self, by_keys: bool, cx: &mut Context<Self>) {
+        self.handle.with(|column| column.ride_to_end());
+        if by_keys {
+            crate::composer::focus(cx);
+        }
+        cx.notify();
+    }
+}
+
+/// The way back to the end, over the message box, while its reader is further up.
+pub fn way_back(list: &Entity<MessageList>, cx: &App) -> Option<El> {
+    let own = list.read(cx);
+    if !own.handle.with(|column| column.offers_end()) {
+        return None;
+    }
+    let live = own.chat.read(cx).running().is_some();
+    let news = own.news(cx);
+    let list = list.clone();
+    let button = el("button.to-end")
+        .key("jump-to-latest")
+        .class_if(live, "on")
+        .title("To the end")
+        .child(icon("arrow-down", 15.))
+        .children((news > 0).then(|| el("span").child(format!("{news} new"))));
+    Some(button.press(move |press, _, cx| {
+        let by_keys = press.by_keys();
+        list.update(cx, |list, cx| list.comes_back(by_keys, cx));
+    }))
 }
 
 impl Render for MessageList {
@@ -427,27 +450,35 @@ impl Render for MessageList {
                 Reading::Failed(error) => Some(error.clone()),
                 _ => None,
             };
-            return self.waits(error, cx);
+            return self.waits(error, cx).into_any_element();
         }
         let live = chat.running().is_some();
         self.look_ahead(window, cx);
+        self.count_news(cx);
         let finder = self.finder.as_ref().map(|(finder, _)| finder.clone());
         let shown = Shown {
             today: Some(self.today),
             read_only: workflows::read_only(&self.id, cx),
-            finder: finder.clone(),
+            finder,
             ..shown(&self.chat, cx)
         };
         let id = SharedString::from(format!("messages/{}", self.id));
         let messages = column(id, &self.handle, Rc::new(shown), self.lies, live);
-        let offers = self.handle.with(|column| column.offers_end());
-        let jump = offers.then(|| self.jump(live, window, cx));
+        let list = cx.weak_entity();
+        // What shows beside the messages goes by where their reader is.
+        let tells = canvas(
+            |_, _, _| {},
+            move |_, (), window, _| {
+                let list = list.clone();
+                window.on_next_frame(move |_, cx| {
+                    let _ = list.update(cx, |list, cx| list.settled(cx));
+                });
+            },
+        );
         div()
-            .relative()
             .size_full()
             .child(measured("messages", messages))
-            .children(jump)
-            .children(finder)
+            .child(tells.absolute().size(px(0.)))
             .into_any_element()
     }
 }

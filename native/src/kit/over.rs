@@ -113,3 +113,9 @@ pub fn tell_with(
     };
     over(cx).update(cx, |over, cx| over.tell(toast, cx));
 }
+
+/// Puts `text` on the clipboard, and says so.
+pub fn copy(text: impl Into<String>, cx: &mut App) {
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.into()));
+    tell("Copied.", cx);
+}

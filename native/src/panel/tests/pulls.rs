@@ -43,7 +43,7 @@ fn after<'a>(more: Value, listed: Value, main: Rc<Main>, cx: &'a mut TestAppCont
 /// The reply that made one has its card, which says how it stands and opens it.
 #[gpui_kit::test]
 fn the_reply_that_made_one_has_its_card(cx: &mut TestAppContext) {
-    let runs = json!({ "type": "activity", "text": "Run", "tool": { "id": "t", "category": "command",
+    let runs = json!({ "type": "activity", "text": "Run", "tool": { "id": "t", "category": "tool",
         "name": "Bash", "status": "complete", "command": "gh pr create --fill",
         "facts": [], "sources": [], "agents": [] } });
     let says = json!({ "type": "markdown", "text": "The pull request is open." });

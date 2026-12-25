@@ -458,6 +458,16 @@ fn the_words_of_a_reply_draw_none_of_its_work(cx: &mut TestAppContext) {
     let run = desk.ask("first");
     let text = |text: &str| vec![json!({ "kind": "text", "text": text })];
     desk.is_seen("Thinking");
+    let runs = |status: &str, revision: u64| {
+        vec![
+            json!({ "kind": "tool", "tool": { "id": "t", "revision": revision, "name": "Bash",
+            "category": "tool", "status": status, "command": "npm test", "startMs": 10,
+            "facts": [], "sources": [], "agents": [] } }),
+        ]
+    };
+    desk.says(&run, runs("running", 1));
+    desk.is_seen("npm test");
+    desk.says(&run, runs("complete", 2));
     desk.says(&run, text("Tides"));
     desk.is_seen("Writing");
     drew();
@@ -466,14 +476,11 @@ fn the_words_of_a_reply_draw_none_of_its_work(cx: &mut TestAppContext) {
         desk.cx.run_until_parked();
     }
     assert_eq!(drew(), 0);
-    let runs = json!({ "kind": "tool", "tool": { "id": "t", "revision": 1, "category": "command",
-        "name": "Bash", "status": "running", "command": "npm test", "startMs": 10,
-        "facts": [], "sources": [], "agents": [] } });
-    desk.says(&run, vec![runs]);
+    // What else it tells shows at once.
+    desk.staged
+        .says(&run, vec![json!({ "kind": "error", "text": "It broke." })]);
+    desk.cx.run_until_parked();
     assert!(drew() > 0);
-    desk.is_seen("npm test");
-    desk.ends(&run, "complete");
-    assert!(!desk.sees().iter().any(|text| text.contains("npm test")));
 }
 
 /// Nor does the pointer draw it, which only what it passes over answers.

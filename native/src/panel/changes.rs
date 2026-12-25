@@ -5,7 +5,7 @@ use super::{Of, Pulls, Side, diff, map, say};
 use crate::{
     frame::At,
     history,
-    kit::{Child, El, el, ib, icon, nums, tabs},
+    kit::{Child, El, el, ib_of, icon, nums, tabs},
     look::arranged::Tab,
     model::HasModel,
     panels,
@@ -231,7 +231,7 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
     let leads = whole
         .filter(|_| !undone && file.kind != ChangeKind::Deleted)
         .map(|at| {
-            ib("file-text", "Whole file")
+            ib_of("file-text", 14., "Whole file")
                 .key(SharedString::from(format!("file/{own}/whole")))
                 .class("file-whole")
                 .press(move |_, _, cx| panels::show(&id, tab, Some(at.clone()), cx))
@@ -334,7 +334,7 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
     };
     let (side, id) = (of.side.clone(), of.id.clone());
     let as_map = has_folder.then(|| {
-        ib("map", "As a map")
+        ib_of("map", 15., "As a map")
             .key("changes/map")
             .press(move |_, _, cx| {
                 Side::change(&side, cx, |side| side.changes.map = true);

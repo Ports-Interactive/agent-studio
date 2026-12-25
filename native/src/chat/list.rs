@@ -13,10 +13,7 @@ use super::{
 use crate::{
     format::{self, Millis},
     kit::{El, Press, el, icon, soft},
-    look::{
-        HasLook, Tokens,
-        arranged::Follow,
-    },
+    look::{HasLook, Tokens, arranged::Follow},
     model::{Block, Chat, HasModel, Message, Reading},
     questions,
     text::{self, Found, selectable},
@@ -97,11 +94,7 @@ fn guess(message: &Message) -> f64 {
 }
 
 impl MessageList {
-    pub fn new(
-        chat: Entity<Chat>,
-        lies: Lies,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(chat: Entity<Chat>, lies: Lies, cx: &mut Context<Self>) -> Self {
         let id = chat.read(cx).id.clone();
         let recalls = Recalls::of(cx);
         // The chat before keeps its place, and this one takes over once it is read.
@@ -308,7 +301,11 @@ impl MessageList {
             return 0;
         };
         let (now, steps) = self.steps(cx);
-        if *id == now { steps.saturating_sub(*count) } else { steps }
+        if *id == now {
+            steps.saturating_sub(*count)
+        } else {
+            steps
+        }
     }
 
     /// A frame was drawn: whoever draws the way back to the end hears that it comes or goes, and what is
@@ -372,7 +369,8 @@ impl MessageList {
             return;
         };
         changed(&self.id.clone(), cx);
-        self.handle.with(|column| column.seek(of.message.clone(), key));
+        self.handle
+            .with(|column| column.seek(of.message.clone(), key));
         cx.notify();
     }
 
@@ -471,6 +469,8 @@ pub fn way_back(list: &Entity<MessageList>, cx: &App) -> Option<El> {
         .key("jump-to-latest")
         .class_if(live, "on")
         .title("To the end")
+        // It lies over the chat, whose rows answer the pointer as well.
+        .block_mouse_except_scroll()
         .child(icon("arrow-down", 15.))
         .children((news > 0).then(|| el("span").child(format!("{news} new"))));
     Some(button.press(move |press, _, cx| {
@@ -523,7 +523,9 @@ impl Render for MessageList {
             .size_full()
             .on_mouse_move(cx.listener(|list, event: &MouseMoveEvent, _, cx| {
                 let y = event.position.y - list.lies_at.get();
-                let on = list.handle.with(|column| column.message_at(y.as_f32() as f64));
+                let on = list
+                    .handle
+                    .with(|column| column.message_at(y.as_f32() as f64));
                 if point_at(on, cx) {
                     cx.notify();
                 }

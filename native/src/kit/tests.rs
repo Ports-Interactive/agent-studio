@@ -386,6 +386,36 @@ fn a_field_is_typed_in_and_a_long_list_found_in(cx: &mut TestAppContext) {
     assert_eq!(told.take(), ["17"]);
 }
 
+/// As in a browser: a press is of what lies topmost and of what that stands in, and what it only lies over
+/// hears nothing of it.
+#[gpui_kit::test]
+fn a_press_is_of_what_lies_topmost(cx: &mut TestAppContext) {
+    let (told, cx) = window(
+        |told, _, _| {
+            let at = |place: &str| format!("position:absolute;{place}");
+            let named = |name: &'static str| {
+                let told = told.clone();
+                el("button")
+                    .key(name)
+                    .press(move |_, _, _| told.borrow_mut().push(name.into()))
+            };
+            let [under, over, holds] = ["under", "over", "holds"].map(named);
+            let holds = holds.style(at("left:60px;top:20px;width:80px;height:60px"));
+            let whole = el("div").style("position:relative;width:200px;height:100px");
+            let under = under.style(at("left:0;top:0;width:200px;height:100px"));
+            let over = over.style(at("left:20px;top:20px;width:20px;height:20px"));
+            vec![whole.child(under).child(holds.child(over)).into()]
+        },
+        cx,
+    );
+    click("over", cx);
+    assert_eq!(told.take(), ["over", "holds"]);
+    let under = place("under", cx).unwrap();
+    cx.simulate_click(under.origin + point(px(10.), px(10.)), Modifiers::default());
+    settle(cx);
+    assert_eq!(told.take(), ["under"]);
+}
+
 #[test]
 fn text_is_marked_and_written_as_an_answer_writes_it() {
     let tags = |parts: Vec<Child>| -> Vec<String> {

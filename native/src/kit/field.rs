@@ -27,9 +27,13 @@ pub fn field(state: &Entity<InputState>, label: impl Into<SharedString>) -> El {
         .child(typed(state, label))
 }
 
-/// Several lines to type in: `rows` of them, or as many as are written up to `most` high.
+/// How high an area grows with what is written in it before that scrolls.
+const MOST: f32 = 320.;
+
+/// Several lines to type in: `rows` of them, or as many as are written, up to a height it scrolls from.
 pub fn area(state: &Entity<TextareaState>, label: impl Into<SharedString>, rows: usize) -> El {
     let focuses = state.clone();
+    let typed = typed_area(state, label).rows(rows).grows(px(MOST));
     el("textarea.field")
         .key(("area", state.entity_id()))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -37,7 +41,7 @@ pub fn area(state: &Entity<TextareaState>, label: impl Into<SharedString>, rows:
             // The box around it has the keyboard only through its text.
             window.prevent_default();
         })
-        .child(typed_area(state, label).rows(rows))
+        .child(typed)
 }
 
 /// The text of a field alone, for one whose box is an element of its own.

@@ -80,7 +80,8 @@ pub fn level_name(settings: &ChatSettings, persists: bool) -> SharedString {
     }
 }
 
-/// The level at a glance: a bar for each the model has, lit up to the one chosen.
+/// The level at a glance: a bar for each the model has, lit up to the one chosen. One nothing is known of,
+/// as one its account lists no longer, has the usual ones.
 pub fn level_mark(settings: &ChatSettings, model: Option<&ModelInfo>, persists: bool) -> El {
     let name = level_name(settings, persists);
     let mark = el("span.lvl")
@@ -89,10 +90,12 @@ pub fn level_mark(settings: &ChatSettings, model: Option<&ModelInfo>, persists: 
     if persists {
         return mark.child(icon("infinity", 15.));
     }
-    let own: Vec<&str> = LEVELS
-        .into_iter()
-        .filter(|level| has(model, &settings.reasoning, level))
-        .collect();
+    let known = model.is_some_and(|model| !model.reasoning_levels.is_empty());
+    let has = |level: &&str| {
+        let usual = !known && !settings.reasoning.is_empty() && USUAL.contains(level);
+        usual || has(model, &settings.reasoning, level)
+    };
+    let own: Vec<&str> = LEVELS.into_iter().filter(has).collect();
     let lit = own.iter().position(|level| **level == *settings.reasoning);
     let lit = lit.map_or(0, |at| at + 1);
     let most = own.len().saturating_sub(1).max(1) as f32;

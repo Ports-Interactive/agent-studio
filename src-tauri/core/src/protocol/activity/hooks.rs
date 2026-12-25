@@ -13,11 +13,12 @@ impl ToolDecoder {
             return true;
         };
         // Agent Studio's own command gate and message delivery (`reservations::tools`), which
-        // answer every command and call, are no hooks of the user's: Claude Code names an SDK
-        // callback `<event>:Callback`. A message a call delivers shows as a record of its own.
+        // answer every command, call and sub-agent's end, are no hooks of the user's: Claude Code
+        // names an SDK callback `<event>:Callback`. A message a call delivers shows as a record of
+        // its own.
         if matches!(
             identifier(&v["hook_name"]),
-            Some("PreToolUse:Callback" | "PostToolUse:Callback")
+            Some("PreToolUse:Callback" | "PostToolUse:Callback" | "SubagentStop:Callback")
         ) {
             return true;
         }

@@ -180,8 +180,8 @@ pub struct Ledger {
     asking: HashSet<String>,
     compacting: HashSet<String>,
     background: bool,
-    /// What a running `pc_wait` waits for, as the broker tells it: `slot`, `turn`, or else the
-    /// computer.
+    /// What a running `pc_wait` of the reply's own agent waits for, or a call of its own that the gate
+    /// holds, as the broker tells it: `slot`, `turn`, or else the computer.
     held_for: Option<&'static str>,
     /// The step of the reply's plan in progress, and when each began.
     step: Option<String>,
@@ -270,8 +270,9 @@ impl Ledger {
         }
     }
 
-    /// What the reply's `pc_wait` waits for from now on (`reservations::Broker::wait`): the
-    /// time before goes to what it waited for until now.
+    /// What the reply's `pc_wait` (`reservations::Broker::wait`), or its call at the gate
+    /// (`Broker::on_hold`), waits for from now on: the time before goes to what it waited for until
+    /// now.
     pub fn held_for(&mut self, reason: Option<&'static str>) {
         self.held_for_at(reason, Instant::now());
     }
@@ -345,7 +346,7 @@ impl Ledger {
         }
         // Waiting for the computer another chat measures with, a build slot or a turn is on
         // hold, whatever else runs.
-        if waits(Wait::Held) {
+        if waits(Wait::Held) || self.held_for.is_some() {
             return self.add(
                 match self.held_for {
                     Some("slot") => Kind::Slot,
@@ -837,6 +838,23 @@ mod tests {
             ]
         );
         assert_eq!(requests, 2);
+    }
+
+    #[test]
+    fn a_build_the_gate_holds_is_time_on_hold_and_then_its_own() {
+        let mut run = Run::new();
+        run.claude(prompt());
+        run.wait(500).claude(json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"cargo build"}}]}}));
+        let now = run.now;
+        run.ledger.held_for_at(Some("slot"), now);
+        run.wait(3_000);
+        let now = run.now;
+        run.ledger.held_for_at(None, now);
+        run.wait(2_000).claude(result("b"));
+        assert_eq!(
+            run.spent(),
+            [("commands", 2_000), ("slot", 3_000), ("waiting", 500)]
+        );
     }
 
     #[test]

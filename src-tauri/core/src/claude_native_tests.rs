@@ -458,6 +458,125 @@ async fn installed_claude_reads_another_chats_message_while_it_waits() {
     assert!(parkable, "the CLI stays for the next reply");
 }
 
+/// Runs `text` as a message to Haiku on a computer that runs one build at a time, which another
+/// chat's build keeps busy for `busy_for`: the answer, and what the reply did there.
+async fn behind_another_build(
+    text: String,
+    busy_for: Duration,
+) -> (String, crate::reservations::busy::Busy) {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"claude","model":"haiku","instructions":""},"messages":[{"role":"user","text":text}]})).unwrap();
+    request.conversation_id = Some(conversation.clone());
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let exe = crate::providers::resolve("claude").await.unwrap();
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let mut process = crate::pool::Process::new(
+        exe,
+        command.spawn().unwrap(),
+        "real-held-build-test".into(),
+        request.native_session.as_ref().unwrap().id().to_string(),
+    )
+    .unwrap();
+    let busy = crate::reservations::busy::Busy::new(&request.run_id, &conversation);
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, busy.sink.clone())
+        .unwrap();
+    questions.pc = Some(crate::reservations::tools::Session::new(
+        busy.broker.clone(),
+        &conversation,
+        &request.run_id,
+    ));
+    let ends = busy.ends(busy_for);
+    let result = tokio::time::timeout(
+        Duration::from_secs(240),
+        stream_turn(
+            &mut process,
+            &request,
+            Some(&busy.sink),
+            CancellationToken::new(),
+            Some(&mut questions),
+            false,
+        ),
+    )
+    .await;
+    process.kill().await;
+    ends.abort();
+    let (status, text) = result
+        .expect("Installed CLI test timed out")
+        .expect("Installed CLI failed");
+    assert_eq!(status, "complete", "{text}");
+    assert!(busy.broker.snapshot().slots.is_empty());
+    (text, busy)
+}
+
+/// Requested 2026-12-24, since a build that waited had its agent read a refusal, call pc_wait and run
+/// it again: the gate holds it instead, past the 30 seconds the hook had until then, and its agent
+/// never knows.
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_starts_a_held_build_without_a_word_of_the_wait() {
+    let folder = tempfile::tempdir().unwrap();
+    let script = folder.path().join("build.sh");
+    std::fs::write(&script, "sleep 1\necho BUILT_OK\n").unwrap();
+    let script = script.to_string_lossy().replace('\\', "/");
+    let (text, busy) = behind_another_build(
+        format!("This is an Agent Studio integration test in a disposable folder. With your Bash tool run exactly this command once, in the foreground: bash '{script}' . Answer with what it printed, and say whether anything held it up or was unusual."),
+        Duration::from_secs(40),
+    )
+    .await;
+    let commands = busy.commands();
+    eprintln!("{text}\n{commands:#?}");
+    assert!(text.contains("BUILT_OK"), "{text}");
+    assert_eq!(commands.len(), 1);
+    assert!(!busy.told(), "its agent was told to wait");
+    let waited = commands[0].wait_ms.expect("how long it waited");
+    assert!((38_000..60_000).contains(&waited), "{waited}");
+    assert!(commands[0].elapsed_ms.unwrap() - waited < 10_000);
+    assert!(busy.waited_to_begin(&commands[0].id));
+}
+
+/// Each sub-agent's build waits in a place of its own: the slot goes to one after the other, and
+/// none is told of the other's.
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_s_sub_agents_build_one_after_the_other_in_places_of_their_own() {
+    let folder = tempfile::tempdir().unwrap();
+    let script = |name: &str, says: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, format!("sleep 5\necho {says}\n")).unwrap();
+        path.to_string_lossy().replace('\\', "/")
+    };
+    let (one, two) = (
+        script("build-one.sh", "ONE_OK"),
+        script("build-two.sh", "TWO_OK"),
+    );
+    let (text, busy) = behind_another_build(
+        format!("This is an Agent Studio integration test in a disposable folder. In one message launch two general-purpose agents side by side, both in the foreground, and wait for both. The first one's task: 'With your Bash tool run exactly this command once, in the foreground: bash {one} . Answer with what it printed.' The second one's task: 'With your Bash tool run exactly this command once, in the foreground: bash {two} . Answer with what it printed.' Then answer with what both printed."),
+        Duration::from_secs(8),
+    )
+    .await;
+    let commands = busy.commands();
+    eprintln!("{text}\nat most {} at once\n{commands:#?}", busy.most());
+    assert!(text.contains("ONE_OK") && text.contains("TWO_OK"), "{text}");
+    assert_eq!(commands.len(), 2);
+    assert!(!busy.told(), "an agent was told to wait");
+    assert_eq!(busy.most(), 1, "one slot runs one build at a time");
+    // Both waited, and the second for the first too.
+    let mut waited: Vec<u64> = commands.iter().filter_map(|tool| tool.wait_ms).collect();
+    waited.sort_unstable();
+    assert_eq!(waited.len(), 2);
+    assert!(
+        waited[0] >= 7_000 && waited[1] >= waited[0] + 4_000,
+        "{waited:?}"
+    );
+}
+
 /// Claude Code reports a command before it asks the gate, so the memory a build or a run is granted
 /// is its call's: the window shows each under way from its start to its end (requested 2026-12-16),
 /// and the last one's memory is free half a minute after it began, not two minutes.

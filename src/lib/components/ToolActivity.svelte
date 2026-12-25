@@ -292,7 +292,7 @@
   const facts = (tool: ToolActivity) => [
     ...(tool.facts ?? []).filter((fact) => !(fact.label === 'Exit code' && tool.output)),
     ...(tool.waitMs != null && tool.waitMs >= 1000
-      ? [{ label: 'Waited for earlier calls', value: toolElapsed(tool.waitMs) }]
+      ? [{ label: 'Waited to start', value: toolElapsed(tool.waitMs) }]
       : []),
   ];
   function progressLink(event: MouseEvent) {
@@ -397,7 +397,7 @@
         </p>{/if}
       {#if showDetail}<p class="tool-detail">{tool.detail}</p>{/if}
       {#if tool.background}<p class="tool-note">{backgroundNote(tool)}</p>{/if}
-      {#if toolWaits(tool, replyStatus)}<p class="tool-note">Starts once earlier calls end.</p>{/if}
+      {#if toolWaits(tool, replyStatus)}<p class="tool-note">Starts when its turn comes.</p>{/if}
       {#if tool.query || tool.path || facts(tool).length}<dl class="tool-facts">
           {#if tool.query}<div>
               <dt class="metadata-label">

@@ -70,8 +70,8 @@ pub struct ToolActivity {
     /// the call runs: the rest is the call's own time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub write_ms: Option<u64>,
-    /// Claude Code holds the call back until calls before it in its message end (`queue`): it
-    /// has not begun.
+    /// The call has not begun: Claude Code holds it back until calls before it in its message end,
+    /// or Agent Studio's gate until there is room for its work (`queue`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub waiting: bool,
     /// How much of `elapsed_ms` the call waited so, once it began: past `write_ms`, the rest is
@@ -680,6 +680,8 @@ pub struct ToolDecoder {
     /// the records of those Claude Code holds back (`queue`).
     batches: HashMap<Option<String>, queue::Batch>,
     waiting: std::collections::HashSet<String>,
+    /// The records of the calls Agent Studio's gate holds, by the request of the hook each waits in.
+    gated: HashMap<String, String>,
     /// Sub-agents that run: since when, and what each ran before this stretch.
     agent_clocks: HashMap<String, (std::time::Instant, u64)>,
     /// What the agent said it will do after its next rest, and what it had done until then, which
@@ -936,10 +938,12 @@ impl ToolDecoder {
         }
         // Only a call that has not begun waits: one that ended, or went on in the background,
         // has begun, whatever its turn seemed.
-        tool.waiting =
-            tool.status == "running" && !tool.background && self.waiting.contains(&tool.id);
+        tool.waiting = tool.status == "running"
+            && !tool.background
+            && (self.waiting.contains(&tool.id) || self.gated.values().any(|id| *id == tool.id));
         if !tool.waiting {
             self.waiting.remove(&tool.id);
+            self.gated.retain(|_, id| *id != tool.id);
         }
         self.time_tool(&mut tool);
         if let Some(index) = self.tools.iter().position(|t| t.id == tool.id) {

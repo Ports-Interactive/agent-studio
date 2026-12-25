@@ -177,7 +177,10 @@
     const held =
       reservation.scope === 'gpu'
         ? "Other chats' games, editors and browser tests wait"
-        : "Other chats' new commands and tool calls wait";
+        : // What may end before the work it waits for runs on until then.
+          reservation.phase === 'draining'
+          ? "Other chats' new heavy work waits"
+          : "Other chats' new commands and tool calls wait";
     if (reservation.phase === 'open')
       return `${held} until it releases the computer${reservation.minutes ? `, in about ${Math.round(reservation.minutes)} min` : ''}.`;
     if (reservation.phase === 'draining') return `${held}. It measures once the work below ends.`;
@@ -707,7 +710,7 @@
           {#if slots.length}
             <h4>Waiting · {slots.length}</h4>
             <ul class="entries">
-              {#each slots as slot (slot.conversationId)}
+              {#each slots as slot (slot.id ?? slot.conversationId)}
                 {@render entry(
                   'wait',
                   slot.conversationId,

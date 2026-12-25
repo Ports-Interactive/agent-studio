@@ -1,5 +1,45 @@
 # Verification — 2026-09-08
 
+## What chats wait for on 2.0 costs them less time and attention — 2026-12-25
+
+The user asked for a review of reservations: "Sometimes I have a feeling it's taking too much time, I had a day where one chat was holding others for 20min+, also for build slots and reservation it seems like it's communicating it to the chats which I'm slightly concerned may "unfocus" the model on what they're doing". Then, of the fixes it offered: "Yes, build these, but on 2.0 only."
+
+- What a month showed (25 November to 24 December, from `reservations/history.jsonl` and the transcripts of every Claude chat):
+  - Chats were held 192.4 hours for measurements, 62.7 of them before any window had opened, for commands that took 3 seconds in the median once they ran.
+  - 398 of the 1,245 commands held only read.
+  - 57% of the waits for a build slot or room ended within 30 seconds and 81% within two minutes, and each cost its agent a refusal, a `pc_wait` and its command again.
+  - On 2026-12-22 four agents that wrote `pc_wait` and a build in one message held every slot from 15:39 to 17:46 and again until 18:59, with 13 chats stuck behind them: a call that had not begun counted as a build under way.
+- Changes, each told in [RESERVATIONS.md](RESERVATIONS.md):
+  - A call that has not begun counts as no work.
+  - Commands that only read pass, with `sed`, `awk`, `2>&1`, comments and a POSIX shell's loops in them too.
+  - A build or a run that only waits for a slot or for room is held at the gate for up to two minutes without a word to its agent, 20 seconds in Codex.
+  - Until a measurement's window opens, only what may outlast the work it waits for waits.
+  - Builds are sized by the second highest of what their kind took, a new repository's by what the same command took elsewhere, and give their memory back as their compilers stop.
+  - Each sub-agent has a place in line, a slot, a grant and a `pc_wait` of its own.
+  - `pc_reserve` says that frame times need the whole computer. It named them as what GPU-only reservations are for.
+- An agent that had not seen the code read it for faults twice and found nineteen, seven of which were there before in some form. All are fixed, and each that is no matter of display has a test that fails without its fix (14 and 8 tests, with each round's fixes undone). Among them:
+  - A measuring chat's own build waited behind builds its own window held. The history has it: on 2026-12-22, with 19 chats waiting, one gave its measurement up over it.
+  - A window could open beside a test run of a second, whose chat had been thinking until then and so counted as idle.
+  - A build in a loop, in parentheses or behind `timeout` asked for nothing, and could now have started beside a measurement as a brief command. Every command of the month was read again: 2,738 of its 12,494 builds and runs had started so. They ask as the others do now, while a text that only names a build no longer does.
+  - A sub-agent waiting in `pc_wait` as a message took its chat's reply over was never answered, and a hand-over whose reply was stopped kept the window that waited for it closed for good.
+  - Tests an agent went on with while its build waited took the build's place in line with them.
+  - A build refused beside a GPU-only measurement, which holds no build, waited for that measurement's end while its slot came and went.
+- Judged on that month's data:
+  - All 196,247 commands through the new rule for reading: 97,607 light where 41,502 were, and none of the builds and runs among them.
+  - Through the new rule for builds: 2,738 more found and 44 no longer, 43 of them notes, pages and scripts nobody ran in that command. 580,000 random lines made it neither panic nor hang, and the slowest real command takes 3 ms.
+  - The new sizes over the 947 builds measured: 6.4 GB asked on average where it was 8.8, for 3.1 taken; too little for 9% rather than 6%, by 1.6 GB in the median.
+- Real agents, on the final code, with another chat's build in the one slot:
+  - Claude Code 2.1.358 (Haiku): a build held for 40 seconds ran once, and its agent, asked whether anything had held it up, said "Nothing held it up". Two sub-agents built one after the other, held for 8 and 38 seconds, and neither was told.
+  - Codex 0.180.0: a build held for 10 seconds began 0.4 seconds after its slot was free. One held past the 30 seconds Codex gives its hook ran as Codex gave the hook up, and counted from 0.1 seconds later until it ended.
+  - Claude Code runs its `SubagentStop` hook as a sub-agent finishes, in the background too, and none as one is stopped: a `task_notification` names that one, by the id the gate knows it by.
+- Checks on the final code, merged with 2.0 at 85ac5588, on Windows 11:
+  - `src-tauri`: `cargo fmt --check`, Clippy with warnings denied on all three crates, and the core's 1,323 tests built both ways, as 1.x has it and as the window does.
+  - `native`: `cargo fmt --check`, Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`, 1,613 tests, and 108 pictures of the 18 scenes that show reservations or calls beside the page, none with a part out of place.
+  - The page: `npm run check`, 294 unit tests and the 32 browser tests that show reservations or live calls, in Edge and WebKit.
+  - In real windows on a desktop nobody sees: `native-reply-smoke`, where a real Claude ran a command through the gate, and `native-window-smoke`.
+- Not exercised: Unreal's own build script held at the gate; a Codex chat inside WSL; a day of several chats with it, which only the next beta brings.
+- Mine to choose, and not confirmed by the user: the two minutes and the 20 seconds; `sed -i` counts as reading; MCP tool calls wait as before while a window is closed; Codex tells the gate neither how long a command may take nor whether its agent waits for it, so its commands wait as before; an Unreal build script and runs are sized as before; builds in loops and behind `timeout` wait for a slot like any other.
+
 ## What an agent sends on the way, in the window of 2.0 — 2026-12-24
 
 What the user reported and what comes of it are in the entry below, for 1.x's page and the Viewer. The window of 2.0 follows the same rule, worked out again in `native/src/work/timeline/places.rs`, whose tests have the cases of `shown-places.test.ts`. It reads a chat whole before it shows any of it, so nothing waits for its work here.

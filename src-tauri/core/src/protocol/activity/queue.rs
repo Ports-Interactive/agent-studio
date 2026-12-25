@@ -136,24 +136,59 @@ impl ToolDecoder {
             .collect();
         for key in released {
             self.waiting.remove(&key);
-            let Some(mut tool) = self.existing(&key) else {
-                continue;
-            };
-            if tool.status != "running" {
-                continue;
-            }
-            // A call the model still writes has not waited: it begins once written.
-            let written = !self
-                .partial
-                .values()
-                .any(|p| key == format!("claude:{}", p.id));
-            tool.wait_ms = self
-                .clocks
-                .get(&key)
-                .filter(|_| written)
-                .map(|clock| clock.observed().saturating_sub(tool.write_ms.unwrap_or(0)));
-            self.publish(tool, out);
+            self.begin_waited(&key, out);
         }
+    }
+
+    /// The call of the record `key`, which waited until now, begins.
+    fn begin_waited(&mut self, key: &str, out: &mut Vec<ToolActivity>) {
+        let Some(mut tool) = self.existing(key) else {
+            return;
+        };
+        if tool.status != "running" {
+            return;
+        }
+        // A call the model still writes has not waited: it begins once written.
+        let written = !self
+            .partial
+            .values()
+            .any(|p| key == format!("claude:{}", p.id));
+        tool.wait_ms = self
+            .clocks
+            .get(key)
+            .filter(|_| written)
+            .map(|clock| clock.observed().saturating_sub(tool.write_ms.unwrap_or(0)));
+        self.publish(tool, out);
+    }
+
+    /// Agent Studio's gate holds the call the hook `request` asks about until there is room for
+    /// its work (`reservations::tools`): as one Claude Code holds back, it waits to begin.
+    pub(in crate::protocol) fn gate_holds(&mut self, request: &Value) -> Vec<ToolActivity> {
+        let mut out = vec![];
+        let asked = &request["request"];
+        let id = asked["input"]["tool_use_id"]
+            .as_str()
+            .or_else(|| asked["tool_use_id"].as_str());
+        let Some(key) = id.map(|id| format!("claude:{id}")) else {
+            return out;
+        };
+        let hook = request["request_id"].to_string();
+        self.gated.insert(hook, key.clone());
+        // One not reported yet waits as it is.
+        if let Some(tool) = self.existing(&key) {
+            self.publish(tool, &mut out);
+        }
+        out
+    }
+
+    /// The gate answers a hook: a call it held begins, or its result says why it did not.
+    pub(in crate::protocol) fn gate_answers(&mut self, answer: &Value) -> Vec<ToolActivity> {
+        let mut out = vec![];
+        let hook = answer["response"]["request_id"].to_string();
+        if let Some(key) = self.gated.remove(&hook) {
+            self.begin_waited(&key, &mut out);
+        }
+        out
     }
 }
 
@@ -244,6 +279,58 @@ mod tests {
         assert_eq!(done.wait_ms, Some(waited));
         assert!(done.elapsed_ms.unwrap() >= waited);
         assert_eq!(serde_json::to_value(done).unwrap()["waitMs"], waited);
+    }
+
+    #[test]
+    fn a_call_agent_studio_s_gate_holds_waits_and_counts_only_its_own_time() {
+        let mut d = ToolDecoder::default();
+        d.decode("claude", &start("msg"));
+        d.decode(
+            "claude",
+            &call("msg", "build", "Bash", json!({"command":"cargo build"})),
+        );
+        let asks = json!({"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback","callback_id":"gate","tool_use_id":"build","input":{"tool_use_id":"build"}}});
+        let held = d.gate_holds(&asks);
+        assert!(held[0].id == "claude:build" && held[0].waiting && held[0].wait().is_none());
+        // What else the CLI prints meanwhile leaves it waiting, and it does not tick.
+        std::thread::sleep(Duration::from_millis(40));
+        assert!(d
+            .decode(
+                "claude",
+                &call("msg", "look", "Read", json!({"file_path":"a"}))
+            )
+            .iter()
+            .all(|t| t.id != "claude:build"));
+        assert!(record(&d, "build").waiting && d.tick().is_empty());
+        // An answer to another hook is none to it.
+        let answer = |id: &str| json!({"type":"control_response","response":{"request_id":id,"response":{}}});
+        assert!(d.gate_answers(&answer("h2")).is_empty());
+        let begun = d.gate_answers(&answer("h1"));
+        assert!(!begun[0].waiting && begun[0].status == "running");
+        assert_eq!(begun[0].wait(), Some(Wait::Command));
+        assert!(begun[0].wait_ms.expect("how long it waited") >= 40);
+        assert!(d.gate_answers(&answer("h1")).is_empty());
+        // One held as its turn is stopped ends with its result, and waits no more.
+        d.decode("claude", &start("msg2"));
+        d.decode(
+            "claude",
+            &call("msg2", "next", "Bash", json!({"command":"make"})),
+        );
+        let mut asks = asks;
+        asks["request_id"] = json!("h3");
+        asks["request"]["input"]["tool_use_id"] = json!("next");
+        assert!(d.gate_holds(&asks)[0].waiting);
+        d.decode("claude", &result("next"));
+        assert!(!record(&d, "next").waiting && d.gate_answers(&answer("h3")).is_empty());
+        // One whose hook comes before its record, as a sub-agent's may, waits once it is reported.
+        asks["request_id"] = json!("h4");
+        asks["request"]["input"]["tool_use_id"] = json!("late");
+        assert!(d.gate_holds(&asks).is_empty());
+        d.decode("claude", &start("msg3"));
+        let late = json!({"command":"cargo build"});
+        d.decode("claude", &call("msg3", "late", "Bash", late));
+        assert!(record(&d, "late").waiting);
+        assert!(!d.gate_answers(&answer("h4"))[0].waiting);
     }
 
     /// The lines Claude Code 2.1.353 printed for a command that writes a file and a read of a

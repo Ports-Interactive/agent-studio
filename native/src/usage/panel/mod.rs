@@ -14,7 +14,7 @@ pub use limits::limits;
 pub use tiles::{context as context_tile, limits as limits_tile};
 
 use super::{
-    estimate::{AccountKeys, Total, totals, window_share},
+    estimate::{AccountKeys, window_share},
     limits::{Shows as Limits, visible_limits},
     meter::{self, Meter, Room},
     pace::Standing,
@@ -45,8 +45,6 @@ pub struct Shown {
     room: Room,
     /// The limits its account reports, which wait as Checking… while a first reading is under way.
     limits: Vec<Limit>,
-    /// What the chat used of each limit of every account it ran on.
-    used: Vec<Total>,
     /// The account can be asked now.
     ready: bool,
     /// The line under the composer opens nothing over itself any more.
@@ -128,7 +126,6 @@ impl Shown {
         });
         Some(Self {
             limits: limits.collect(),
-            used: totals(uses.map_or(&[][..], Vec::as_slice)),
             error: held.error,
             open: false,
             settings,
@@ -154,15 +151,4 @@ impl Shown {
 pub fn panel(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let shown = Shown::now(cx)?;
     Some(strip::strip(&shown, window, cx))
-}
-
-/// Nothing lies over the composer any more: what the line under it leads to stands in the side panel.
-/// Its name is left for the page that is being ported.
-pub fn details(
-    _: gpui_kit::Pixels,
-    _: Option<gpui_kit::Pixels>,
-    _: &mut Window,
-    _: &mut App,
-) -> Option<AnyElement> {
-    None
 }

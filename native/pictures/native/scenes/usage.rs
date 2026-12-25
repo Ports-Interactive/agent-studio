@@ -1,9 +1,7 @@
 //! What accounts used, over workspaces/usage.json: the panel under the composer for each state of a
-//! chat, chosen by the squares at the foot, and the bars of lists, cards and pools. And where time
-//! went, over workspaces/time.json: the card under a reply.
+//! chat, chosen by the squares at the foot, and the bars of lists, cards and pools.
 use super::at;
 use agent_studio_native::{
-    chat::Of,
     look::HasLook,
     model::{HasModel, Model, Place, Provider, accounts::UsageKey},
     ui::{TextStyles, measured},
@@ -91,39 +89,6 @@ pub fn panel(window: &mut Window, cx: &mut App) -> AnyElement {
         .children(choices)
         .child(composer)
         .into_any_element()
-}
-
-/// The chats of the cards of time.
-pub fn stage_time(cx: &mut App) {
-    let workspace = include_str!("../../workspaces/time.json");
-    let workspace: Value = serde_json::from_str(workspace).expect("it is JSON");
-    Model::stage(workspace, super::NOW, cx);
-}
-
-/// The replies of the first of them, by their places among its messages.
-fn reply(at: usize, cx: &mut App) -> Option<Of> {
-    let chat = id("401");
-    let workspace = cx.model().workspace.clone();
-    let held = workspace.update(cx, |workspace, cx| workspace.hold(&chat, cx))?;
-    let message = held.read(cx).messages.get(at * 2 + 1)?.id.clone();
-    Some(Of {
-        chat: held,
-        chat_id: chat,
-        message,
-        last: false,
-        read_only: false,
-    })
-}
-
-/// What replies waited on at a glance, one below the other.
-pub fn time_cards(window: &mut Window, cx: &mut App) -> AnyElement {
-    let mut cards = Vec::new();
-    for n in [0, 1, 2, 4] {
-        let card = reply(n, cx).and_then(|of| usage::reply_time(&of, window, cx));
-        let card = measured(format!("card/{n}"), div().children(card));
-        cards.push(div().pt(px(6.)).child(card));
-    }
-    at(20., 20.).w(px(700.)).children(cards).into_any_element()
 }
 
 /// Accounts as the Agent picker lists them, Settings' pool, and Connections' pool and cards.

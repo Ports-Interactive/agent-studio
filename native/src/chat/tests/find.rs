@@ -291,7 +291,8 @@ fn f3_goes_on_with_the_last_words_once_the_bar_is_closed(cx: &mut TestAppContext
 fn a_dialog_over_the_chat_keeps_the_keys_to_itself(cx: &mut TestAppContext) {
     let workspace = json!({ "conversations": [long("one", 2)] });
     let mut shown = open(workspace, Place::Chat("one".into()), cx);
-    shown.cx.update(|window, cx| crate::chat::show_instructions(window, cx));
+    let sure = crate::kit::sure("Undo the changes?", "Undo");
+    shown.cx.update(|window, cx| sure.ask(|_, _| {}, window, cx));
     settle(shown.cx);
     keys("ctrl-f f3", shown.cx);
     assert!(shown.finder().is_none());

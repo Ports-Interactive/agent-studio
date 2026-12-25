@@ -42,8 +42,8 @@ use crate::{
     usage::panel::{Shown, context as usage_context, limits as usage_limits},
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Global, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
+    App, AppContext as _, Context, Entity, EntityId, Global, Hsla, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
     RenderOnce, ScrollHandle, SharedString, StyleRefinement, Styled as _, Window,
     base::input::InputState, div, px,
 };
@@ -315,14 +315,32 @@ fn edge(chat: &SharedString, window: &mut Window, cx: &mut App) -> El {
 struct Kept {
     view: Entity<View>,
     of: u64,
+    /// The chat whose words alone show nowhere in it.
+    but_for: Option<EntityId>,
 }
 
 impl RenderOnce for Kept {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         // Told here, where it stands in its box.
         let of = made_of((self.of, crate::kit::standing(cx)));
-        self.view.cached_while(StyleRefinement::default().size_full(), of)
+        let view = self.view.cached_while(StyleRefinement::default().size_full(), of);
+        view.but_for(self.but_for)
     }
+}
+
+/// The chat, and a number of all it tells in what shows of the panel but the words its reply writes,
+/// many times a second. None where those show too.
+fn but_words(id: &SharedString, cx: &mut App) -> Option<(EntityId, u64)> {
+    let panel = cx.model().frame.read(cx).panel(id, cx);
+    let shows_words = match &panel.at {
+        Some(at) => !matches!(at.kind, "time" | "context" | "limits"),
+        None => panel.tab == Tab::Results,
+    };
+    let chat = panels::whole(id, cx).filter(|_| !shows_words)?;
+    let own = chat.read(cx);
+    // That it writes at all is what it does now.
+    let does = own.running().map(crate::work::doing_in);
+    Some((chat.entity_id(), made_of((own.but_words(), does))))
 }
 
 /// The side panel in its box, with its edge, where the window shows it.
@@ -342,11 +360,16 @@ pub fn side_box(window: &mut Window, cx: &mut App) -> Option<El> {
     let (lay, own) = (frame::lay(window, cx), cx.own());
     let below = own.panel.at == PanelAt::Bottom && !over;
     let edge = (!over).then(|| edge(&chat, window, cx));
+    let (but_for, told) = but_words(&chat, cx).unzip();
     let of = made_of((
-        (chat, over, own.panel.at.word(), own.tabs.iter().map(|tab| tab.word()).collect::<Vec<_>>()),
+        (chat, over, told, own.panel.at.word(), own.tabs.iter().map(|tab| tab.word()).collect::<Vec<_>>()),
         (lay.right.to_bits(), own.is_pixels(), frame::tabbed(window, cx)),
     ));
-    let panel = Kept { view: side, of };
+    let panel = Kept {
+        view: side,
+        of,
+        but_for,
+    };
     let panel = match below || over {
         true => div().size_full().child(panel),
         false => div().w(px(lay.right)).h_full().child(panel),

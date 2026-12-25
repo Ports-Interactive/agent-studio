@@ -407,3 +407,47 @@ fn what_opens_inside_leads_back(cx: &mut TestAppContext) {
         assert_eq!(desk.at(), (Tab::Work, None), "{way}");
     }
 }
+
+/// How often the panel was drawn since the last time.
+fn drew() -> usize {
+    crate::ui::drawn().remove("panel").unwrap_or(0)
+}
+
+/// The words a reply writes, many times a second, show nowhere in its work, which is drawn again for all
+/// else the reply tells.
+#[gpui_kit::test]
+fn the_words_of_a_reply_draw_none_of_its_work(cx: &mut TestAppContext) {
+    let mut desk = open(json!([]), cx);
+    let run = desk.ask("first");
+    let text = |text: &str| vec![json!({ "kind": "text", "text": text })];
+    desk.is_seen("Thinking");
+    desk.says(&run, text("Tides"));
+    desk.is_seen("Writing");
+    drew();
+    for says in ["Tides come", "Tides come and go"] {
+        desk.staged.says(&run, text(says));
+        desk.cx.run_until_parked();
+    }
+    assert_eq!(drew(), 0);
+    let runs = json!({ "kind": "tool", "tool": { "id": "t", "revision": 1, "category": "command",
+        "name": "Bash", "status": "running", "command": "npm test", "startMs": 10 } });
+    desk.says(&run, vec![runs]);
+    assert!(drew() > 0);
+    desk.is_seen("npm test");
+    desk.ends(&run, "complete");
+    assert!(!desk.sees().iter().any(|text| text.contains("npm test")));
+}
+
+/// Nor does the pointer draw it, which only what it passes over answers.
+#[gpui_kit::test]
+fn the_pointer_draws_what_it_passes_over_alone(cx: &mut TestAppContext) {
+    let desk = open(json!([]), cx);
+    let main = place("main", desk.cx).unwrap().center();
+    desk.cx.simulate_mouse_move(main, None, Modifiers::default());
+    settle(desk.cx);
+    drew();
+    let by = main + point(px(40.), px(20.));
+    desk.cx.simulate_mouse_move(by, None, Modifiers::default());
+    desk.cx.run_until_parked();
+    assert_eq!(drew(), 0);
+}

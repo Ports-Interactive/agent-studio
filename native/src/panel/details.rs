@@ -3,7 +3,7 @@
 use super::{Inside, Of, Pulls, Side};
 use crate::{
     chat::open_chat,
-    context::{List, Reads, trouble},
+    context::{List, Reads, lists, trouble},
     frame::At,
     kit::{
         self, Child, Choice, El, Press, area, css, el, field, icon, item, menu, opt, pick,
@@ -344,29 +344,11 @@ fn read(of: &Of, cx: &mut App) -> Option<Entity<Reads>> {
 
 /// How much of each its agent is given, each of which opens as a list.
 pub fn reads(of: &Of, cx: &mut App) -> El {
-    let known = read(of, cx);
-    let entries = List::ALL.map(|list| {
-        let own = known.as_ref().map(|own| own.read(cx));
-        let count = own.and_then(|own| own.count(list, cx));
-        let warns = own.filter(|_| list == List::ALL[0]).map(|own| own.warnings(cx));
-        let warns = warns.filter(|own| !own.is_empty()).map(|own| {
-            let cut = own.iter().any(|warning| warning.cut.is_some());
-            let color = if cut { "background:var(--danger)" } else { "background:var(--warning)" };
-            let title = if cut { "Instruction files cut" } else { "Large instruction files" };
-            el("i.state-dot").style(color).title(title)
-        });
-        let id = of.id.clone();
-        let count = count.map(|count| el("b").child(count.to_string()));
-        el("button")
-            .key(SharedString::from(format!("reads/{}", list.name())))
-            .child(el("span").child(list.name()))
-            .children(warns)
-            .children(count)
-            .press(move |_, _, cx| {
-                panels::show(&id, Tab::Details, Some(At::of("reads", list.name())), cx);
-            })
-    });
-    el("div.reads").children(entries)
+    let (known, id) = (read(of, cx), of.id.clone());
+    let opens = move |list: List, cx: &mut App| {
+        panels::show(&id, Tab::Details, Some(At::of("reads", list.name())), cx);
+    };
+    lists(known.as_ref(), opens, cx)
 }
 
 pub fn inside(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<Inside> {

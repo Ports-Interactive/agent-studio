@@ -175,6 +175,11 @@ impl SidePanels {
         };
         let own = self.viewers.entry(chat.clone()).or_default();
         own.insert(at.id.clone(), viewer.clone());
+        if matches!(viewer, Viewer::Page(_)) {
+            // Not while the window is drawn, as which it is made.
+            let sides = cx.entity();
+            cx.defer(move |cx| sides.update(cx, |sides, cx| sides.keep_one_page(cx)));
+        }
         Some(viewer)
     }
 

@@ -178,10 +178,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             usage::read_all(cx);
             Box::new(usage::lists)
         }
-        "usage-time-card" => {
-            usage::stage_time(cx);
-            Box::new(usage::time_cards)
-        }
         "choices" => {
             let state = cx.new(|_| choices::State::new());
             Box::new(move |window, cx| choices::draw(&state, window, cx))

@@ -64,10 +64,10 @@ fn tiles(of: &Of, cx: &mut App) -> Option<El> {
 /// What the chat does now.
 fn now_line(of: &Of, cx: &mut App) -> Option<El> {
     let running = of.chat.read(cx).running()?;
-    let began = format::parse(&running.created_at);
+    let (began, now) = (format::parse(&running.created_at), work::doing_in(running));
     let light = sidebar::light_of(&of.id, cx);
     let does = match light.state {
-        Some(LightState::Works) | None => work::doing_now(&of.id, cx),
+        Some(LightState::Works) | None => Some(now),
         _ => None,
     };
     let does = does.unwrap_or_else(|| match light.why.is_empty() {

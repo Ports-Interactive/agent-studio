@@ -53,15 +53,12 @@ pub use bars::{Columns, columns};
 pub use estimate::records;
 pub use limits::Slot;
 pub use line::{Share, context_of, limits_of};
-pub use panel::{details, panel};
+pub use panel::panel;
 pub use pool_bars::{Overall, overall, together};
 pub use reply::{LimitShare, Spend, Total, spend};
 
-use crate::{
-    chat::Of,
-    model::{HasModel as _, Message, Provider},
-};
-use gpui_kit::{AnyElement, AnyView, App, IntoElement as _, Pixels, SharedString, Window};
+use crate::model::{HasModel as _, Message, Provider};
+use gpui_kit::{AnyElement, AnyView, App, Pixels, SharedString, Window};
 
 /// Begins what goes on whatever the window shows: the readings this device kept, those read again
 /// after a reply, and the estimates. Once, as the window opens; whatever is asked for here begins it
@@ -147,15 +144,6 @@ pub fn chat_shares(chat: &str, cx: &App) -> Vec<(String, String)> {
     let totals = estimate::totals(uses.map_or(&[][..], Vec::as_slice));
     let rows = estimate::rows(&totals).into_iter();
     rows.map(|row| (row.label.to_string(), row.value.to_string())).collect()
-}
-
-/// Where the time of a reply went, at a glance, as the panel under it shows it (TimeReport.svelte),
-/// with the button that opens the whole report on it.
-pub fn reply_time(of: &Of, _: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let (chat, reply) = (of.chat_id.clone(), of.message.clone());
-    let id = SharedString::from(format!("reply-time/{reply}"));
-    let opens = move |cx: &mut App| time_report(&chat, Some(&reply), cx);
-    Some(time::summary::summary(id, of.read(cx)?, opens).into_any_element())
 }
 
 /// Shows where the time of the chat `chat` went, and of its reply `message` where one is named.

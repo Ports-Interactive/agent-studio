@@ -1,8 +1,7 @@
 //! The lists of what the chat's agent is given, as they stand in the side panel: what is read, told of,
 //! changed and asked for, in a window that is never shown.
-use super::badge;
 use crate::{
-    model::HasModel,
+    model::{HasModel, next::Start},
     panel::tests::{Desk, FOLDER, chat, open_with, reply, workspace},
     testing::{keys, reads, settle},
 };
@@ -85,9 +84,9 @@ fn write(desk: &mut Desk, text: &str) {
 fn a_large_file_is_told_until_it_is_dismissed(cx: &mut TestAppContext) {
     let files = vec![file("CLAUDE.md", 400_978), file("b.md", 900)];
     let mut desk = open("claude", files, "Instructions", cx);
-    let told = desk.cx.update(|_, cx| badge(cx)).expect("it is large");
-    assert!(!told.cut);
-    assert_eq!(told.note, "Large instruction files");
+    desk.click("panel/back");
+    desk.is_read("Instructions Large instruction files 2");
+    desk.click("reads/Instructions");
     desk.is_seen("Large, about");
     desk.is_told("a large file");
     let large = format!("Instructions/{FOLDER}\\CLAUDE.md/CLAUDE.md");
@@ -95,7 +94,8 @@ fn a_large_file_is_told_until_it_is_dismissed(cx: &mut TestAppContext) {
     desk.is_told("what can be done with it");
     keys("end enter", desk.cx);
     assert!(!desk.sees().iter().any(|text| text.contains("Large")));
-    assert_eq!(desk.cx.update(|_, cx| badge(cx)), None);
+    desk.click("panel/back");
+    desk.is_read("Instructions 2");
     // It stays with this device.
     let kept = desk.staged.asked("change_device_settings");
     assert!(kept.iter().any(|kept| kept.to_string().contains("CLAUDE.md")), "{kept:?}");
@@ -107,11 +107,9 @@ fn what_an_agent_cuts_stays_told(cx: &mut TestAppContext) {
     let mut found = inventory(vec![file("AGENTS.md", 50_000)]);
     found["instructionLimit"] = 32_768.into();
     let mut desk = open_as("codex", found, "Instructions", |_| {}, cx);
-    let told = desk.cx.update(|_, cx| badge(cx)).expect("one is cut");
-    assert!(told.cut);
-    assert_eq!(told.note, "Instruction files cut");
     desk.is_told("a file that is cut");
     desk.click("panel/back");
+    desk.is_read("Instructions Instruction files cut 1");
     desk.is_told("the lists with one cut");
 }
 
@@ -383,4 +381,29 @@ fn what_is_read_follows_the_account(cx: &mut TestAppContext) {
     settle(desk.cx);
     assert!(desk.staged.asked("read_context").len() > read);
     assert_eq!(desk.asked("read_context")["connectionId"], "spare");
+}
+
+/// A new chat has no panel yet: what its agent will be given opens in a dialog, list by list.
+#[gpui_kit::test]
+fn what_a_new_chat_will_read_opens_in_a_dialog(cx: &mut TestAppContext) {
+    let mut desk = open("claude", vec![file("CLAUDE.md", 900)], "Skills", cx);
+    desk.cx.update(|_, cx| {
+        let next = cx.model().next.clone();
+        let folder = json!({ "computerId": "here", "environmentId": "here", "path": FOLDER });
+        let folder = serde_json::from_value(folder).unwrap();
+        next.update(cx, |next, cx| {
+            next.start(Start::default(), cx);
+            next.choose_location(folder, cx);
+        });
+    });
+    desk.cx.update(|_, cx| super::open(cx));
+    settle(desk.cx);
+    desk.is_read("Instructions 1");
+    desk.click("reads/Instructions");
+    desk.is_seen("CLAUDE.md");
+    desk.is_told("the instructions of a new chat");
+    desk.click("model-context/back");
+    desk.click("model-context/close");
+    let open = desk.cx.update(|_, cx| cx.model().nav.read(cx).over().count());
+    assert_eq!(open, 0);
 }

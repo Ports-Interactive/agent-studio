@@ -182,7 +182,10 @@ impl Dialog {
             })
         };
         let header = el("header")
-            .children(self.back.map(|back| leads("arrow-left", "Back", Some(back))))
+            .children(self.back.map(|back| {
+                let named = format!("{}/back", ui::name_of(&self.id));
+                leads("arrow-left", "Back", Some(back)).key(SharedString::from(named))
+            }))
             .child(el("h2").child(self.title.clone()))
             .children(self.head)
             .children((!self.quiet).then(|| {

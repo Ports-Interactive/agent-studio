@@ -7,5 +7,4 @@ pub mod reading;
 mod reading_tests;
 pub mod reads;
 pub mod report;
-pub mod summary;
 pub mod words;

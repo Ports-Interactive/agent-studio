@@ -48,10 +48,14 @@ fn alerts_are_tried_muted_and_turned_off(cx: &mut TestAppContext) {
 fn what_is_told_of_is_chosen_one_by_one(cx: &mut TestAppContext) {
     let (_, cx) = open("alerts", computer(), cx);
     let told = |what, cx: &mut VisualTestContext| cx.update(|_, cx| tells_of(what, cx));
-    assert!(Tells::ALL.into_iter().all(|what| told(what, cx)));
+    let all = [Tells::Asks, Tells::Ends, Tells::Workflows];
+    assert!(all.into_iter().all(|what| told(what, cx)));
     click("tells/ends", cx);
     assert!(!told(Tells::Ends, cx) && told(Tells::Asks, cx) && told(Tells::Workflows, cx));
-    let kept = cx.update(|_, cx| cx.model().device.read(cx).get("agent-studio.alerts").cloned());
+    let kept = cx.update(|_, cx| {
+        let device = cx.model().device.read(cx);
+        device.get("agent-studio.alerts").map(str::to_owned)
+    });
     assert!(kept.is_some_and(|kept| kept.contains("ends")), "this device keeps it");
     click("tells/ends", cx);
     assert!(told(Tells::Ends, cx));

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { chromium } from 'playwright';
 import { servePage } from './dump.mjs';
-import { answersOf, catalogOf, clisOf, earlier, usageOf, versionOf } from './machine.mjs';
+import { answersOf, outside, catalogOf, clisOf, earlier, usageOf, versionOf } from './machine.mjs';
 
 /** The page's clock stands at 11:58 of this day as it opens. */
 const NOW = '2026-12-24T11:58:00-03:00';
@@ -17,7 +17,7 @@ const page_ = fileURLToPath(new URL('./page/', import.meta.url));
 /** What the page holds, as plain data. */
 const read = () => {
   const plain = (value) => JSON.parse(JSON.stringify(value, (key, own) => (typeof own === 'function' || key === 'beats' ? undefined : own)));
-  return plain({ PLACES, PROJECTS, ACCOUNTS, MODELS, CHATS, SESSIONS, PRS, RESULTS, FLOWS, SCREEN_LIST, FEED: S.feed, DRAFTS: S.drafts, FILES });
+  return plain({ PLACES, PROJECTS, ACCOUNTS, MODELS, CHATS, SESSIONS, PRS, RESULTS, FLOWS, SCREEN_LIST, FEED: S.feed, DRAFTS: S.drafts, FILES, OUTSIDE, SPACES });
 };
 
 const id = (() => {
@@ -190,7 +190,7 @@ function workspace(world) {
     autoCompactDefaults: { claude: 400000 },
     conversations,
     accounts: { clis: ['claude', 'codex', 'gemini'].map((own) => ({ id: own, installed: true, version: versionOf(own), auth: 'ready', detail: 'Signed in', location: 'Windows' })), statuses, models: Object.fromEntries(connections.map((own) => [own.id, catalogOf(world, accounts.find((one) => id(one.id) === own.accountId).agent, MODEL, LEVEL)])), usage: usageOf(accounts.map((own) => ({ ...own, key: id(own.id) })), connections, now), presence: [{ environmentId: id('vps'), online: true, connections: connections.filter((own) => own.environmentId === id('vps')).map((own) => ({ connectionId: own.id, ...statuses[own.id] })), features: ['signIn', 'usage'], queues: true, repositories: true }], ...clisOf(id) },
-    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], ...answersOf(world, now, id) },
+    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], ...answersOf(world, now, id), ...outside(world, now, id, { connection, location, on: (own) => (projects.get(own.p) ?? projects.get('')).on }) },
     // The chats that ended while their reader looked elsewhere.
     unread: world.CHATS.filter((own) => own.in === 'chats' && (own.state === 'done' || own.log.at(-1)?.parts?.some((part) => part.k === 'fail' && !part.done))).map((own) => id(own.id)),
     feed: world.FEED.map((own) => ({ at: iso(now + own.at * 1000), icon: own.icon, chat: id(own.c), says: own.text })),

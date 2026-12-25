@@ -10,7 +10,7 @@ use crate::{
     model::{HasModel, Pairing, fleet},
 };
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, IntoElement, Render, SharedString,
+    App, AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement, Render, SharedString,
     Window, base::input::InputState,
 };
 
@@ -99,6 +99,7 @@ impl Render for ComputerDialog {
             .size("small")
             .busy(self.busy)
             .on_close(close)
+            .first(&self.name.focus_handle(cx))
             .child(named("Name", "computer-name", &self.name))
             .children(group)
             .children(self.error.as_ref().map(trouble))

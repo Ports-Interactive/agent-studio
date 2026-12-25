@@ -4,7 +4,7 @@ use super::{ImportDialog, NAME, account_name, cause, counted, open_chat, when};
 use crate::{
     history::{close, imports::Listed},
     kit::{
-        self, Child, Choice, El, cancel, dialog, el, field, go, ib, icon, many, pick, print, soft,
+        self, Child, Choice, El, cancel, dialog, el, field, go, ib, many, pick, print, soft,
         switch, tabs,
     },
     look::HasLook,
@@ -13,8 +13,12 @@ use crate::{
 };
 use agent_studio_core::sends::places;
 use gpui_kit::{
-    Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    Context, Focusable as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Window, div, px,
 };
+
+/// How far the chats lie from one another, as whatever else a dialog holds does.
+const BETWEEN: f32 = 11.;
 
 impl ImportDialog {
     /// The agent, the account, and which chats are listed.
@@ -96,7 +100,9 @@ impl ImportDialog {
             account_color(settings.account_color(&own.account_id), &look)
         });
         let model = chat.model.as_deref().unwrap_or_default();
-        let mark = print(&ModelMark::of(chat.provider, model), 17., account);
+        // A print goes by the name a model is called by.
+        let model = places::model_name(model);
+        let mark = print(&ModelMark::of(chat.provider, &model), 17., account);
         let folder = match folder_name(&chat.path) {
             "" => "No folder".into(),
             folder => folder.to_owned(),
@@ -170,7 +176,7 @@ impl ImportDialog {
                 // One that has gone since is there no more with the next frame.
                 let chat = shown.get(at).and_then(|at| dialog.chats.get(*at));
                 let row = chat.cloned().map(|chat| dialog.row(&chat, at, cx));
-                div().children(row).into_any_element()
+                div().pb(px(BETWEEN)).children(row).into_any_element()
             })
         });
         el("div.f-list.long").role("list").says("Chats").put(list.flex_1().min_h(px(0.)))
@@ -237,10 +243,11 @@ impl Render for ImportDialog {
         let truncated = self.truncated.then(|| {
             el("p.d-note").child("The 5,000 most recent chats of each place are listed.")
         });
-        let _ = icon;
         let toolbar = self.toolbar(cx);
         let finds = self.finds(window, cx);
+        let search = self.query(window, cx).focus_handle(cx);
         let shell = dialog(NAME, "Bring chats in")
+            .first(&search)
             .busy(self.progress.is_some())
             .on_close(|_, cx| close(NAME, cx))
             .child(toolbar)

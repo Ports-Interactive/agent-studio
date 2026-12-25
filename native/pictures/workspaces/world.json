@@ -74801,6 +74801,131 @@
   "relay_sync": {
    "left": 0,
    "notice": ""
+  },
+  "list_import_sources": [
+   {
+    "id": "cli",
+    "provider": "claude",
+    "environmentId": "00000000-0000-4000-8000-000000000006",
+    "connectionId": "00000000-0000-4000-8000-000000000009"
+   }
+  ],
+  "list_importable_chats": {
+   "source": "cli",
+   "chats": [
+    {
+     "key": "cli0",
+     "session": "cli0",
+     "title": "Mend the build on a Mac",
+     "preview": "Mend the build on a Mac",
+     "path": "C:\\Projects\\tidepool",
+     "origin": "cli",
+     "model": "claude-opus-5-5",
+     "createdAt": "2026-12-16T06:58:00.000Z",
+     "updatedAt": "2026-12-24T13:58:00.000Z",
+     "connectionId": "00000000-0000-4000-8000-000000000009",
+     "location": {
+      "computerId": "00000000-0000-4000-8000-000000000005",
+      "environmentId": "00000000-0000-4000-8000-000000000006",
+      "path": "C:\\Projects\\tidepool"
+     }
+    },
+    {
+     "key": "cli1",
+     "session": "cli1",
+     "title": "Which rope for the bow?",
+     "preview": "Which rope for the bow?",
+     "path": "",
+     "origin": "cli",
+     "model": "claude-haiku-4-5",
+     "createdAt": "2026-12-16T06:58:00.000Z",
+     "updatedAt": "2026-12-24T12:58:00.000Z",
+     "connectionId": "00000000-0000-4000-8000-000000000028",
+     "location": {
+      "computerId": "00000000-0000-4000-8000-000000000005",
+      "environmentId": "00000000-0000-4000-8000-000000000006",
+      "path": ""
+     }
+    },
+    {
+     "key": "cli3",
+     "session": "cli3",
+     "title": "Read a chart from 1902",
+     "preview": "Read a chart from 1902",
+     "path": "",
+     "origin": "cli",
+     "model": "claude-fable-5-2",
+     "createdAt": "2026-12-16T06:58:00.000Z",
+     "updatedAt": "2026-12-23T14:58:00.000Z",
+     "connectionId": "00000000-0000-4000-8000-000000000042",
+     "location": {
+      "computerId": "00000000-0000-4000-8000-000000000005",
+      "environmentId": "00000000-0000-4000-8000-000000000006",
+      "path": ""
+     }
+    },
+    {
+     "key": "cli5",
+     "session": "cli5",
+     "title": "Draw a compass rose",
+     "preview": "Draw a compass rose",
+     "path": "C:\\Projects\\lantern",
+     "origin": "cli",
+     "model": "claude-sonnet-5-5",
+     "createdAt": "2026-12-16T06:58:00.000Z",
+     "updatedAt": "2026-12-23T12:58:00.000Z",
+     "connectionId": "00000000-0000-4000-8000-000000000003",
+     "location": {
+      "computerId": "00000000-0000-4000-8000-000000000005",
+      "environmentId": "00000000-0000-4000-8000-000000000006",
+      "path": "C:\\Projects\\lantern"
+     }
+    },
+    {
+     "key": "cli6",
+     "session": "cli6",
+     "title": "Rename the stations",
+     "preview": "Rename the stations",
+     "path": "C:\\Projects\\tidepool",
+     "origin": "cli",
+     "model": "claude-opus-5-5",
+     "createdAt": "2026-12-16T06:58:00.000Z",
+     "updatedAt": "2026-12-21T16:58:00.000Z",
+     "connectionId": "00000000-0000-4000-8000-000000000009",
+     "location": {
+      "computerId": "00000000-0000-4000-8000-000000000005",
+      "environmentId": "00000000-0000-4000-8000-000000000006",
+      "path": "C:\\Projects\\tidepool"
+     }
+    }
+   ]
+  },
+  "relay_request": {
+   "status": 200,
+   "body": {
+    "role": "admin",
+    "workspaceId": "space 0",
+    "workspaces": [
+     {
+      "id": "space 0",
+      "name": "Mine",
+      "role": "admin",
+      "enabled": true
+     },
+     {
+      "id": "space 1",
+      "name": "Family",
+      "role": "member",
+      "enabled": true
+     },
+     {
+      "id": "space 2",
+      "name": "Old laptop",
+      "role": "member",
+      "enabled": false
+     }
+    ]
+   }
   }
  },
  "unread": [

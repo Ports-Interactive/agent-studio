@@ -14,7 +14,8 @@ use crate::{
     },
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Task, Window,
+    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Render, SharedString, Task,
+    Window,
     base::input::InputState,
 };
 use serde_json::json;
@@ -247,6 +248,7 @@ impl Render for AddAccount {
             .size("small")
             .busy(self.busy)
             .on_close(close)
+            .first(&self.name.focus_handle(cx))
             .child(tabs("Agent", &self.provider, agents.into(), choose).class("evenly"))
             .child(named("Name", "account-name", &self.name))
             .child(

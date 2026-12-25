@@ -252,7 +252,8 @@ impl CostPage {
                 Split::Account => dot(view.names.color(split, &key).color(&look), Some(11.)),
                 Split::Model => {
                     let provider = facts.model(&key).map_or(Provider::Claude, |own| own.provider);
-                    print(&ModelMark::of(provider, &key), 17., None)
+                    let name = view.names.of(facts, split, &key);
+                    print(&ModelMark::of(provider, &name), 17., None)
                 }
             };
             let share = row.value.map_or(0., |value| value / most.max(f64::MIN_POSITIVE) * 100.);

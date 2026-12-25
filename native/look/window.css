@@ -17,6 +17,11 @@
 /* The programs of one that uses this computer, and an hour that takes less than it normally does. */
 .as .programs > .under { min-height: 26px; padding-left: 24px; } .as .programs > button.under { color: var(--text-muted); }
 .as .heat i.under { background: color-mix(in srgb, var(--pace-steady) calc(var(--v) * 100%), var(--surface-2)); }
+/* The points of a list, which a browser draws beside its lines by itself. */
+.as :is(.news, .d-list) > li { position: relative; }
+.as :is(.news, .d-list) > li::before { content: ''; position: absolute; top: 7px; left: -14px; width: 5px; height: 5px; border-radius: 99px; background: currentColor; }
+/* What a release changed, by its kinds. */
+.as .settings .file > p { padding: 10px 14px 0; }
 /* As many computers as there are, where the page has its three. */
 .as .mx-row { grid-template-columns: minmax(0, 1fr) repeat(var(--n, 3), minmax(44px, 92px)); }
 .as .mx.warn { color: var(--warning); } .as .mx.warn .ic { opacity: 1; } .as .mx.off { opacity: 0.5; }

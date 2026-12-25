@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     frame,
-    model::{HasModel, Place, staged::Staged},
+    model::{Place, staged::Staged},
     panels::{self, Beside},
     testing::{place, settle},
     usage,

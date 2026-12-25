@@ -168,18 +168,21 @@ fn a_workspace_is_renamed_and_closed(cx: &mut TestAppContext) {
     assert_eq!(changes(&staged), [("PUT /ana".to_owned(), wants)]);
     assert!(is_shown("administration/feedback", cx));
     click("administration/ana/manage", cx);
-    click("administration/disable", cx);
+    click("administration/may-sign-in", cx);
     click("administration/confirm", cx);
     assert_eq!(changes(&staged)[1].0, "POST /ana/disable");
-    // One that is closed can only be given another key.
+    // One that is closed opens again with another key alone.
     click("administration/ana/manage", cx);
-    assert!(is_shown("administration/rotate", cx) && !is_shown("administration/disable", cx));
+    click("administration/may-sign-in", cx);
+    click("administration/confirm", cx);
+    assert_eq!(changes(&staged)[2].0, "POST /ana/rotate");
+    click("administration/done", cx);
     // This computer's own keeps its key.
-    keys("escape", cx);
     click("administration/owner/manage", cx);
     click("administration/rotate", cx);
     assert!(is_shown("administration/name", cx));
-    assert_eq!(changes(&staged).len(), 2);
+    assert!(!is_shown("administration/may-sign-in", cx));
+    assert_eq!(changes(&staged).len(), 3);
 }
 
 #[gpui_kit::test]

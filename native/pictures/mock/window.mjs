@@ -13,6 +13,8 @@ import process from 'node:process';
 const here = fileURLToPath(new URL('.', import.meta.url));
 const world = JSON.parse(readFileSync(join(here, '../workspaces/world.json'), 'utf8'));
 const chat = (name) => world.names[name];
+const account = (name, provider) => world.fleet.accounts.find((own) => own.name === name && own.provider === provider).id;
+const computer = (name) => world.fleet.computers.find((own) => own.name === name).id;
 /** Where the window opens for a place of the page, and what is done there. */
 const PLACES = {
   chat: [chat('tide')],
@@ -36,7 +38,17 @@ const PLACES = {
   machine: ['settings/computer'],
   data: ['settings/data'],
   about: ['settings/about'],
-  account: ['settings/accounts', ['click', 'account/' + world.fleet.accounts[0].id]],
+  account: ['settings/accounts', ['click', 'account/' + account('harbor.keeper.dev', 'claude')]],
+  signed: ['settings/accounts', ['click', `cell/${account('harbor.keeper.dev', 'claude')}/${computer('Desktop')}`]],
+  signin: ['settings/accounts', ['click', `cell/${account('Northwind', 'claude')}/${computer('Desktop')}`]],
+  addaccount: ['settings/accounts', ['click', 'add-account']],
+  addcomputer: ['settings/accounts', ['click', 'add-computer']],
+  pair: ['settings/data', ['click', 'leave'], ['click', 'sure/yes'], ['click', 'set-up-sync']],
+  leave: ['settings/data', ['click', 'leave']],
+  import: ['settings/data', ['click', 'import']],
+  space: ['settings/data', ['click', 'administration/space 1/manage']],
+  limits: ['usage/limits', ['click', 'limits/' + account('harbor.keeper.dev', 'claude')]],
+  record: ['usage/computer', ['click', 'record/0']],
   palette: [chat('tide'), ['key', 'Ctrl+K']],
   menu: [chat('tide'), ['click', 'head/more']],
 };

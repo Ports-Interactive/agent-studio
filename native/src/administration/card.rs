@@ -1,6 +1,6 @@
 //! The relay's workspaces on the page Sync and data: how each stands, and managing them.
 use super::{Administration, Step, relay::Workspace};
-use crate::kit::{El, el, icon, soft};
+use crate::kit::{El, el, icon};
 use gpui_kit::{Context, IntoElement, Render, SharedString, Window};
 
 impl Administration {
@@ -59,7 +59,9 @@ impl Render for Administration {
         let workspaces = self.workspaces().to_vec();
         let rows: Vec<El> = workspaces.iter().map(|own| self.row(own, cx)).collect();
         let own = cx.weak_entity();
-        let create = soft("New workspace")
+        let create = el("button.soft")
+            .child(icon("plus", 14.))
+            .child("New workspace")
             .key("administration/create")
             .disabled(!self.can_change())
             .press(move |_, window, cx| {

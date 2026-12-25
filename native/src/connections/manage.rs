@@ -22,8 +22,8 @@ use crate::{
     settings, usage,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window,
-    base::input::InputState,
+    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Render, SharedString,
+    Window, base::input::InputState,
 };
 use std::collections::HashMap;
 
@@ -484,6 +484,7 @@ impl Render for ManageAccount {
         dialog(NAME, account.name.clone())
             .busy(self.busy)
             .on_close(|_, cx| close(cx))
+            .first(&self.name.focus_handle(cx))
             .child(named("Name", "edit-account-name", &self.name))
             .children(everywhere)
             .child(el("div.f").child(el("span").child("Color")).child(colors))

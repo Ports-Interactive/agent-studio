@@ -4,9 +4,12 @@ use super::{
     Administration, NAME, Step,
     relay::{Change, Role},
 };
-use crate::kit::{self, Child, Choice, Dialog, El, cancel, dialog, el, field, go, opt, pick, soft};
+use crate::kit::{
+    self, Child, Choice, Dialog, El, cancel, dialog, el, field, go, opt, pick, soft, switch,
+};
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, IntoElement, Render, SharedString, Window,
+    AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement, Render,
+    SharedString, Window,
     base::input::{InputEvent, InputState},
 };
 
@@ -87,17 +90,20 @@ impl Administration {
                 true => "Kept in the server’s own configuration".into(),
                 false => "Hand the administration over first".into(),
             });
-            let rotate = soft(if workspace.enabled { "Make a new one" } else { "Open it again" })
+            let rotate = soft("Make a new one")
                 .key("administration/rotate")
                 .disabled(!self.can_change() || kept)
                 .press(Self::does(cx, |this, cx| this.go(Step::Rotate, cx)));
             form.push(opt("Key", why, vec![rotate.into()]).into());
-            if !kept && workspace.enabled {
-                let disable = soft("Close it")
-                    .key("administration/disable")
-                    .disabled(!self.can_change())
-                    .press(Self::does(cx, |this, cx| this.go(Step::Disable, cx)));
-                form.push(opt("May sign in", None, vec![disable.into()]).into());
+            if !kept {
+                let own = cx.weak_entity();
+                // One that is closed opens with a new key, since its old one is gone.
+                let may = move |may: bool, _: &mut Window, cx: &mut gpui_kit::App| {
+                    let step = if may { Step::Rotate } else { Step::Disable };
+                    let _ = own.update(cx, |this, cx| this.go(step, cx));
+                };
+                let may = switch("May sign in", None, workspace.enabled, self.can_change(), may);
+                form.push(may.key("administration/may-sign-in").into());
             }
         }
         let saves = match (self.busy, creates) {
@@ -113,7 +119,8 @@ impl Administration {
         let leaves = cancel("Cancel", move |_, cx| {
             let _ = own.update(cx, |own, cx| own.leave(cx));
         });
-        shell.children(form).foot(leaves.disabled(self.busy)).foot(save)
+        let shell = shell.first(&name.focus_handle(cx)).children(form);
+        shell.foot(leaves.disabled(self.busy)).foot(save)
     }
 
     /// The new key, to be copied now or never.

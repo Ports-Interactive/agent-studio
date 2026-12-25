@@ -175,3 +175,17 @@ export const catalogOf = (world, agent, MODEL, LEVEL) => Object.entries(world.MO
 
 /** The version of an agent's CLI. */
 export const versionOf = (provider) => VERSIONS[provider];
+
+/** The chats the CLIs have of their own, and the workspaces of the relay. */
+export const outside = (world, now, id, { connection, location, on }) => ({
+  list_import_sources: [{ id: 'cli', provider: 'claude', environmentId: id('win'), connectionId: connection('a1', 'win') }],
+  list_importable_chats: {
+    source: 'cli',
+    // Those of Claude Code, whose places this one is of.
+    chats: world.OUTSIDE.filter((own) => own.a.startsWith('a')).map((own, index) => ({
+      key: own.id, session: own.id, title: own.title, preview: own.title, path: location(own.p)?.path ?? '', origin: 'cli', model: MODELS[own.m], createdAt: iso(now - 200 * HOUR),
+      updatedAt: iso(now - [1, 2, 24, 26, 70, 72, 122][index] * HOUR), connectionId: connection(own.a, on(own)), location: location(own.p) ?? { computerId: id('pc'), environmentId: id('win'), path: '' },
+    })),
+  },
+  relay_request: { status: 200, body: { role: 'admin', workspaceId: 'space 0', workspaces: world.SPACES.map((own, index) => ({ id: `space ${index}`, name: own.name, role: own.role === 'Administrator' ? 'admin' : 'member', enabled: own.on })) } },
+});

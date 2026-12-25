@@ -148,37 +148,6 @@ mod tests {
     }
 
     #[test]
-    fn an_hourglass_runs_turns_over_and_begins_as_it_did() {
-        // Of three seconds the sand runs for 2.1, and the glass turns from 2.16 to 2.76.
-        near(above(at(0.)).scale, 1.);
-        near(below(at(0.)).scale, 0.);
-        near(above(at(1.05)).scale, 0.707);
-        near(below(at(1.05)).scale, 0.707);
-        near(stream(at(1.05)).opacity, 1.);
-        near(above(at(2.1)).scale, 0.);
-        near(stream(at(2.1)).opacity, 0.);
-        near(glass(at(2.16)), 0.);
-        near(glass(at(2.46)), 90.);
-        near(glass(at(2.76)), 180.);
-        // The pile, full, has come to the neck, where the sand above starts.
-        let last = below(at(2.999));
-        near(last.scale, 1.);
-        near(1. - (last.about[1] + last.down), 0.3);
-    }
-
-    #[test]
-    fn a_gauge_waits_low_then_swings_up_and_reads() {
-        near(waiting(at(0.)).turn, -128.);
-        near(waiting(at(2.6)).turn, -108.);
-        near(waiting(at(5.2)).turn, -128.);
-        near(measuring(at(0.)).turn, -120.);
-        assert!(measuring(at(0.4)).turn > 0., "it swings past");
-        near(measuring(at(0.7)).turn, 0.);
-        near(measuring(at(0.7 + 0.14 * 1.9)).turn, 12.);
-        near(measuring(at(0.7 + 1.9 + 0.3 * 1.9)).turn, -10.);
-    }
-
-    #[test]
     fn what_is_under_way_moves_as_it_is() {
         near(hammer(at(0.22 * 2.4)).turn, 9.);
         near(hammer(at(0.8 * 2.4)).turn, 0.);

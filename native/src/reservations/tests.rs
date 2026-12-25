@@ -9,7 +9,7 @@ use crate::{
     usage,
 };
 use gpui_kit::{
-    AnyView, ParentElement, Styled, TestAppContext, VisualTestContext, div, prelude::*, px,
+    AnyElement, AnyView, ParentElement, Styled, TestAppContext, VisualTestContext, div, prelude::*, px,
 };
 use serde_json::{Value, json};
 

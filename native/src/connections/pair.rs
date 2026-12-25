@@ -6,8 +6,8 @@ use crate::{
     model::HasModel,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window,
-    base::input::InputState,
+    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Render, SharedString,
+    Window, base::input::InputState,
 };
 
 const NAME: &str = "pair";
@@ -92,6 +92,7 @@ impl Render for PairDialog {
             .size("small")
             .busy(self.busy)
             .on_close(close)
+            .first(&self.url.focus_handle(cx))
             .child(named("Address of your relay", "relay-url", &self.url))
             .child(named("Key of the workspace", "relay-key", &self.key))
             .children(self.error.as_ref().map(trouble))

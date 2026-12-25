@@ -160,11 +160,16 @@ impl Render for NewChats {
         let account = pick("Account", least, accounts, choose).off(self.busy).draw();
         let from = least.then(|| {
             let left_out = left_out(cx);
-            let groups = balance::groups(&cx.model().workspace.read(cx).settings().fleet);
-            let all: Vec<_> = groups.iter().flat_map(|group| &group.connections).collect();
-            let taken = all.iter().filter(|own| !left_out.contains(**own)).count();
+            let fleet = &cx.model().workspace.read(cx).settings().fleet;
+            let groups = balance::groups(fleet);
+            let of = |own: &&SharedString| fleet.connection(own).map(|own| own.account_id.clone());
+            let all = groups.iter().flat_map(|group| &group.connections);
+            // An account counts once, and may be taken on some of its computers alone.
+            let taken: HashSet<_> =
+                all.clone().filter(|own| !left_out.contains(*own)).filter_map(|own| of(&own)).collect();
+            let all: HashSet<_> = all.filter_map(|own| of(&own)).collect();
             (!all.is_empty()).then(|| {
-                let leads = soft(format!("{taken} of {}", all.len()))
+                let leads = soft(format!("{} of {}", taken.len(), all.len()))
                     .key("balanced")
                     .press(|_, _, cx| frame::go_usage("limits", cx));
                 opt("Accounts to choose from", None, vec![leads.into()])

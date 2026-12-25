@@ -25,7 +25,9 @@ use crate::{
     screens,
     workflows,
 };
-use gpui_kit::{AnyElement, App, SharedString};
+#[cfg(any(feature = "pictures", feature = "checks"))]
+use gpui_kit::AnyElement;
+use gpui_kit::{App, SharedString};
 use words::Job;
 
 pub use reply::{Live, LiveSign, live_label, pieces, takes_row};

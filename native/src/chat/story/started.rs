@@ -1,13 +1,14 @@
-//! The chats a reply's agent started, as cards under what it said: each opens its chat and says how it
-//! stands meanwhile.
+//! The chats and the runs of workflows a reply's agent started, as cards under what it said: each opens
+//! what it stands for and says how that stands meanwhile.
 use super::tree::{Leaf, leaf};
 use crate::{
     chat::{Of, notes::open_chat},
     format,
-    kit::{El, el, print, time},
-    model::{HasModel, Row, started::{Standing, standing}},
+    kit::{El, el, icon, print, time},
+    model::{HasModel, Message, Row, started::{Standing, standing}},
     sidebar,
     ui::made_of,
+    workflows::{self, Listed},
 };
 use gpui_kit::{App, SharedString, Window};
 
@@ -52,6 +53,54 @@ pub fn cards(of: &Of, cx: &App) -> Vec<Leaf> {
         })
     });
     own.collect()
+}
+
+/// The runs the reply `of` started, the oldest first: those that began while it ran, which its chat has
+/// until its next message.
+fn runs_of(of: &Of, cx: &App) -> Vec<Listed> {
+    let messages = &of.chat.read(cx).messages;
+    let own = messages.iter().position(|message| message.id == of.message);
+    let Some(own) = own else {
+        return Vec::new();
+    };
+    let at = |message: &Message| format::parse(&message.created_at);
+    let (began, next) = (at(&messages[own]), messages[own + 1..].iter().find_map(at));
+    let mut runs = workflows::started_by(&of.chat_id, cx);
+    runs.retain(|run| {
+        let within = |at| began.is_some_and(|began| at >= began) && next.is_none_or(|next| at < next);
+        run.began.is_some_and(within)
+    });
+    runs
+}
+
+/// A card for each run of a workflow the reply started.
+pub fn runs(of: &Of, cx: &App) -> Vec<Leaf> {
+    let own = runs_of(of, cx).into_iter().map(|run| {
+        let key = of.key(format_args!("started/{}", run.id));
+        let (name, id) = (key.clone(), run.id.clone());
+        leaf(key, made_of(&run.id), || el("button.card"), move |card, _, cx| {
+            draw_run(&id, card.key(name.clone()), cx)
+        })
+    });
+    own.collect()
+}
+
+fn draw_run(id: &SharedString, card: El, cx: &mut App) -> El {
+
+    let Some(run) = workflows::run(id, cx) else {
+        return card;
+    };
+    // Drawn again each second while it goes on, as a chat at work is.
+    if run.is_on() {
+        cx.clock();
+    }
+    let light = sidebar::flow_light_of(id, cx);
+    let opened = id.clone();
+    card.child(icon(if run.dynamic { "target" } else { "workflow" }, 17.))
+        .child(el("b").child(run.title.clone()))
+        .child(el("small").child(run.says()))
+        .children(light.draw())
+        .press(move |_: &crate::kit::Press, _: &mut Window, cx| workflows::open(&opened, cx))
 }
 
 fn draw(id: &SharedString, card: El, window: &mut Window, cx: &mut App) -> El {

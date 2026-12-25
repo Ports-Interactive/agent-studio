@@ -14,6 +14,8 @@ mod times;
 mod waiting;
 mod whole;
 
+pub use times::{next_says, next_times};
+
 pub use last::can_try;
 pub use runs::{bars, now, word_of};
 pub use say::finder;

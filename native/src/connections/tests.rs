@@ -870,6 +870,7 @@ fn phones_and_browsers_are_listed_and_their_alerts_held_back(cx: &mut TestAppCon
     const NOW: i64 = 1_797_951_600_000;
     let answers = json!({
         "relay_resume": "https://relay.example.com", "relay_sync": { "left": 0, "notice": "" },
+        "desktop_notification_settings": { "enabled": true, "sound": true },
     });
     let mut page = open(desktop(json!({ "answers": answers })), cx);
     let devices = |alerts: bool| {

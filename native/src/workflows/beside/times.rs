@@ -127,6 +127,13 @@ pub fn time_says(at: Millis, now: Millis) -> String {
     format!("{day} {}", clock_of(at))
 }
 
+/// The same within a line: today 19:00, tomorrow 7:00, Friday 7:00.
+pub fn next_says(at: Millis, now: Millis) -> String {
+    let says = time_says(at, now);
+    let says = says.replacen("Today", "today", 1);
+    says.replacen("Tomorrow", "tomorrow", 1)
+}
+
 /// The hours a trigger starts runs in as they are first chosen: from Monday to Friday, 08:00 to 20:00 on
 /// this computer's clock.
 fn first_hours() -> Value {

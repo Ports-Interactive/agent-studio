@@ -164,22 +164,13 @@ fn of_chat(row: &Row) -> Entry {
 }
 
 fn of_run(run: &Listed) -> Entry {
-    let on = run.asks || matches!(run.status.as_ref(), "running" | "paused");
-    let says = match run.status.as_ref() {
-        _ if run.asks => "Waits for you".into(),
-        "running" if !run.detail.is_empty() => plain(&run.detail),
-        "running" => "Running".into(),
-        "paused" => "Paused".into(),
-        "completed" => "Completed".into(),
-        "failed" => "Failed".into(),
-        _ => "Stopped".into(),
-    };
+    let on = run.is_on();
     Entry {
         what: What::Run(run.id.clone()),
         kind: Kind::Flow,
         name: run.title.clone(),
         on,
-        says,
+        says: run.says(),
         at: if on {
             run.began
         } else {

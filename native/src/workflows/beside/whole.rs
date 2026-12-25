@@ -119,13 +119,7 @@ fn start_row(node: &Node, editor: &Entity<Editor>, cx: &App) -> El {
     let next = (is_clock && on).then(|| {
         let next = times::next_times(&schedules, times::hours_of(&config).as_ref(), at, 1);
         match next.first() {
-            Some(next) => {
-                let says = times::time_says(*next, at);
-                let says = says
-                    .replacen("Today", "today", 1)
-                    .replacen("Tomorrow", "tomorrow", 1);
-                format!("Next {says}")
-            }
+            Some(next) => format!("Next {}", times::next_says(*next, at)),
             None => "Next never".into(),
         }
     });

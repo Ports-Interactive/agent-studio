@@ -303,8 +303,11 @@ fn a_start_is_of_another_kind_with_its_next_times(cx: &mut TestAppContext) {
     let config = |shown: &Shown| node(&shown.ship(), "start").config.clone();
     assert_eq!(config(&shown)["trigger"], "schedule");
     assert_eq!(config(&shown)["schedules"].as_array().unwrap().len(), 1);
-    // Every day at nine, from the next morning on.
+    // Every day at nine, from the next morning on, which its row in the sidebar says too.
     assert!(shown.beside("Tomorrow 9:00 AM"));
+    let id = shown.id("Ship a change");
+    let next = shown.cx.update(|_, cx| crate::workflows::next_start(&id, cx));
+    assert_eq!(next.as_deref(), Some("tomorrow 9:00 AM"));
     shown.presses("Days of the week");
     shown.click("Wed");
     assert_eq!(config(&shown)["schedules"][0]["every"], "weeks");

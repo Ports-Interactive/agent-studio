@@ -4,14 +4,13 @@ use super::{Of, Pulls, pull};
 use crate::{
     format::{self, Look, Millis},
     kit::{Child, El, el, icon},
-    look::{HasLook, arranged::Corners},
     model::{Block, FileKind, HasModel, Message, Status},
     panels::{self, Beside, SidePanels, Viewer},
     pictures::picture,
     text::artifacts::of_message,
     viewers::{self, Listed},
 };
-use gpui_kit::{App, SharedString, Window, px};
+use gpui_kit::{App, SharedString, Window};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -148,18 +147,6 @@ fn when(at: Option<Millis>, now: Millis) -> Option<String> {
     )
 }
 
-/// How round a small picture is, as the sheets have their boxes.
-fn round(cx: &App) -> gpui_kit::Pixels {
-    let own = cx.own();
-    px(match own.corners {
-        _ if own.is_pixels() => 0.,
-        Corners::Square => 0.,
-        Corners::Subtle => 4.,
-        Corners::Round => 8.,
-        Corners::Soft => 13.6,
-    })
-}
-
 fn page(of: &Of, own: Page, now: Millis, cx: &mut App) -> El {
     let (_, at) = own.what.at();
     // The page as it was seen last stands for it. One nobody opened yet has none.
@@ -173,7 +160,7 @@ fn page(of: &Of, own: Page, now: Millis, cx: &mut App) -> El {
     let thumb = match still {
         Some(still) => {
             let shown = el("i").style("position:absolute;inset:0;display:block");
-            thumb.child(shown.put(picture(&still, gpui_kit::Corners::all(round(cx)))))
+            thumb.child(shown.put(picture(&still, gpui_kit::Corners::all(viewers::round(cx)))))
         }
         None => thumb
             .style("display:grid;color:#8a8577")
@@ -194,7 +181,7 @@ fn page(of: &Of, own: Page, now: Millis, cx: &mut App) -> El {
 
 fn thumb(of: &Of, own: &Listed, cx: &mut App) -> El {
     let (id, file) = (of.id.clone(), own.clone());
-    let shown = own.picture(round(cx), cx);
+    let shown = own.picture(viewers::round(cx), cx);
     let drawn = el("span.drawn").style("width:100%;height:100%").put(shown);
     el("button")
         .key(SharedString::from(format!(

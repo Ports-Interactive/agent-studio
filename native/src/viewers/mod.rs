@@ -13,7 +13,6 @@ mod document;
 mod drawings;
 mod file;
 mod grid;
-mod ground;
 mod group;
 mod image;
 mod lighting;
@@ -46,14 +45,15 @@ mod zoomable;
 use crate::{
     chat::{Of, Piece},
     frame::At,
+    kit::El,
     look::HasLook,
     model::{Chat, FileKind, HasModel, Image},
 };
 use gpui_kit::{AnyElement, AnyView, App, Entity, IntoElement, Pixels, SharedString, Window};
 use std::rc::Rc;
 
+pub use card::{round, waits};
 pub use drawings::answer_devices;
-pub use image::{ATTACHED_HIGH, Attachment, attachment};
 pub use result::{ResultImage, result_image};
 
 /// The visual that stands at its marker in a reply's answer, by its id.
@@ -75,14 +75,13 @@ pub fn get_ready(of: &Of, above: bool, most: usize, window: &mut Window, cx: &mu
 }
 
 /// The images of a message of the user's, over its text.
-pub fn attached(_: &Of, images: &[Image], cx: &mut App) -> Option<AnyElement> {
+pub fn attached(images: &[Image], cx: &mut App) -> Option<El> {
     if images.is_empty() {
         return None;
     }
     let all = images.to_vec();
     let open = move |at, _: &mut Window, cx: &mut App| open_image(all.clone(), at, cx);
-    let shown = image::attached(images, open, cx);
-    Some(shown.into_any_element())
+    Some(image::attached(images, open, cx))
 }
 
 /// A file a reply of a chat showed, as the side panel lists it.
@@ -197,18 +196,19 @@ pub fn save_file(
     }
 }
 
-/// The same file at full size, for the panel beside its chat to hold: the whole of whatever room it is
-/// given. None where there is no such file.
+/// The same file at full size, for the panel beside its chat to hold, and whether it is as high as it
+/// asks for rather than as the room it is given. None where there is no such file.
 pub fn beside(
     chat: &SharedString,
     message: &SharedString,
     group: &SharedString,
     place: usize,
     cx: &mut App,
-) -> Option<AnyView> {
+) -> Option<(AnyView, bool)> {
     let of = of(chat, message, cx)?;
     let view = beside::FileBeside::open(&of, group, place, cx)?;
-    Some(view.into())
+    let small = view.read(cx).is_small();
+    Some((view.into(), small))
 }
 
 /// A message of a chat that is on screen, and so held whole.

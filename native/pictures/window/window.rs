@@ -285,7 +285,11 @@ impl Stage {
     pub async fn shown(&self, cx: &mut AsyncApp) -> Result<Duration> {
         let took = self
             .until("what the pages show", cx, |_, cx| scenes::is_ready(cx))
-            .await?;
+            .await;
+        let took = took.or_else(|error| {
+            let pages = self.update(cx, |_, cx| web::on_screen(cx))?;
+            Err(error.context(format!("the pages on screen: {pages:?}")))
+        })?;
         self.rest(900, cx).await;
         Ok(took)
     }

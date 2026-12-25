@@ -1,5 +1,6 @@
 //! The pointer, the wheel and a touchpad's pinch over the stage of a picture.
 use super::{Place, Zoomable};
+use crate::viewers::picture_menu;
 use gpui_kit::{
     App, DispatchPhase, Entity, Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     PinchEvent, ScrollEvent, Window,
@@ -12,17 +13,22 @@ pub(super) fn hears(own: &Entity<Zoomable>, hitbox: Hitbox, window: &mut Window,
         if phase != DispatchPhase::Bubble || !over.is_hovered(window) {
             return;
         }
-        pressed.update(cx, |this, cx| match event.button {
-            MouseButton::Left => {
+        if event.button == MouseButton::Left {
+            pressed.update(cx, |this, cx| {
                 if this.place != Place::Alone {
                     this.focus.focus(window, cx);
                 }
                 let at = this.local(event.position);
                 this.press(at, cx);
-            }
-            MouseButton::Right => this.open_menu(event, window, cx),
-            _ => {}
-        });
+            });
+        }
+        if event.button == MouseButton::Right && pressed.read(cx).is_on(event) {
+            let (kept, name) = {
+                let this = pressed.read(cx);
+                (this.kept.clone(), this.name.clone())
+            };
+            picture_menu::open(&kept, &name, event.position, window, cx);
+        }
     });
     if own.read(cx).gesture.is_some() {
         let moved = own.clone();

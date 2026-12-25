@@ -4,6 +4,7 @@ use super::{NOW, Ready, at, web::samples};
 use agent_studio_native::{
     chat::Of,
     client::Client,
+    kit,
     model::{HasModel, Image, Model, Place, staged::Staged},
     ui::measured,
     viewers,
@@ -12,7 +13,7 @@ use agent_studio_native::{
 use base64::Engine as _;
 use gpui_kit::{
     AnyElement, AnyView, App, Global, IntoElement, ParentElement, SharedString, Styled, Window,
-    div, prelude::*, px,
+    px,
 };
 use serde_json::{Value, json};
 
@@ -209,10 +210,9 @@ fn are_shown(count: usize, cx: &App) -> bool {
 /// A visual at its marker in the answer.
 pub fn draw_visual(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
     let piece = viewers::visual(&state.of, "visual", cx).expect("the reply has it");
-    let pieces = vec![piece];
-    let shown = (pieces[0].draw)(window, cx);
+    let shown = (piece.draw)(window, cx);
     let shown = at(24., 24.).w(px(360.)).child(measured("visual", shown));
-    div().size_full().child(shown).into_any_element()
+    kit::page(cx).put(shown).into_any_element()
 }
 
 pub fn draw(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -221,25 +221,20 @@ pub fn draw(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
     let pieces: Vec<_> = groups
         .flat_map(|id| viewers::files(&state.of, id, cx))
         .collect();
-    let pieces = pieces;
     let shown = pieces.iter().map(|piece| (piece.draw)(window, cx));
     let shown: Vec<_> = shown.collect();
+    let shown = at(24., 24.).w(px(state.width)).children(shown);
     let over: Vec<AnyView> = {
         let nav = cx.model().nav.read(cx);
         nav.over().map(|(_, view)| view.clone()).collect()
     };
-    div()
-        .size_full()
-        .child(measured(
-            "shown",
-            at(24., 24.).w(px(state.width)).children(shown),
-        ))
-        .when(!over.is_empty(), |this| this.children(over))
-        .into_any_element()
+    let page = kit::page(cx).put(measured("shown", shown));
+    let page = over.into_iter().fold(page, |page, view| page.put(view));
+    page.into_any_element()
 }
 
 /// The images of a message of the user's, one of which no computer has any more.
-pub fn draw_attached(state: &State, cx: &mut App) -> AnyElement {
+pub fn draw_attached(_: &State, cx: &mut App) -> AnyElement {
     let images = ["pair-0", "gallery-1", "icon-0", "missing"].map(|name| {
         // Those that are there carry their bytes, which the staged app has no other way to answer.
         let data = image(name)
@@ -254,14 +249,12 @@ pub fn draw_attached(state: &State, cx: &mut App) -> AnyElement {
             ..Image::default()
         }
     });
-    let shown = viewers::attached(&state.of, &images, cx);
+    let shown = viewers::attached(&images, cx);
     let over: Vec<AnyView> = {
         let nav = cx.model().nav.read(cx);
         nav.over().map(|(_, view)| view.clone()).collect()
     };
-    div()
-        .size_full()
-        .child(at(24., 24.).w(px(560.)).children(shown))
-        .children(over)
-        .into_any_element()
+    let page = shown.into_iter().fold(kit::page(cx), |page, shown| page.child(shown));
+    let page = over.into_iter().fold(page, |page, view| page.put(view));
+    page.into_any_element()
 }

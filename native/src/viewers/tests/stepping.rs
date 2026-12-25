@@ -125,7 +125,7 @@ fn a_picture_stays_on_show_when_its_place_goes_and_another_file_goes_with_it(
     keys("right", cx);
     assert_eq!(name(cx), "before.png", "it stands nowhere to step from");
     keys("escape", cx);
-    click("document/", "/expand", cx);
+    click("document/", "", cx);
     assert_eq!(name(cx), "notes.md");
     forget(1, cx);
     assert!(!is_open(cx));
@@ -148,14 +148,14 @@ fn a_comparison_opens_from_one_of_its_pictures_and_moves_them_together(cx: &mut 
         })
     };
     let whole = views(cx, 0);
-    click("compare-bar", "Zoom in", cx);
+    click("compare-bar", "Larger", cx);
     let larger = views(cx, 0);
     assert!(larger[0] > whole[0] && larger[0] == larger[1], "{larger:?}");
     // Each on its own from now on, which a zoom of all still moves.
-    click("compare-bar", "Free", cx);
+    crate::testing::click("tab/Free", cx);
     click("compare-bar", "Reset views", cx);
     assert_eq!(views(cx, 0), whole);
-    click("compare-bar", "Expand comparison", cx);
+    click("compare-bar", "As large as the window", cx);
     assert_eq!(name(cx), "one.png vs two.png");
     keys("escape", cx);
     let pane = named("pane/", "Chat 1", cx);
@@ -180,9 +180,9 @@ fn images_sent_one_call_at_a_time_stand_in_one_gallery(cx: &mut TestAppContext) 
         let of = of(&CHAT.into(), &"one".into(), cx).unwrap();
         ["a", "b", "c"].map(|id| files(&of, id, cx).len())
     });
-    // The first two in one row, whose captions are under them, and the last with its own below it.
-    assert_eq!(counted, [1, 0, 2]);
-    click("one/", "tile 1/open", cx);
+    // The first two in one row, each called by its caption, and the last with its own below it.
+    assert_eq!(counted, [1, 0, 1]);
+    click("one/", "run/call-b/0/0/open", cx);
     assert_eq!(shown(cx), ("b.png".into(), Some(1), 3));
 }
 
@@ -254,7 +254,7 @@ fn what_the_chat_s_own_page_shows_opens_large(cx: &mut TestAppContext) {
         over(crate::kit::page(cx).put(page), cx).into_any_element()
     });
     settle(cx);
-    click("document/", "/expand", cx);
+    click("document/", "", cx);
     assert_eq!(shown(cx), ("notes.md".into(), Some(0), 1));
     keys("escape", cx);
     // The user's own images are stepped through apart from what replies show.

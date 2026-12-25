@@ -22,6 +22,8 @@ pub struct FileViewer {
     pub shown: Shown,
     pub title: SharedString,
     pub view: AnyView,
+    /// It is as high as it asks for, rather than as the room it is given.
+    pub small: bool,
 }
 
 impl FileViewer {
@@ -33,7 +35,13 @@ impl FileViewer {
         cx: &mut App,
     ) -> Option<Entity<Self>> {
         let title = shown.name(message)?;
-        let view = viewers::beside(chat, &shown.message, &shown.group, shown.place, cx)?;
-        Some(cx.new(|_| Self { shown, title, view }))
+        let (group, place) = (&shown.group, shown.place);
+        let (view, small) = viewers::beside(chat, &shown.message, group, place, cx)?;
+        Some(cx.new(|_| Self {
+            shown,
+            title,
+            view,
+            small,
+        }))
     }
 }

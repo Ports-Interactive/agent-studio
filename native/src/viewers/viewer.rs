@@ -679,23 +679,13 @@ impl Render for FileViewer {
                     .id("stage")
                     .occlude()
                     .size_full()
-                    .child(super::viewed::viewed(&picture, window, cx));
-                let own = el("div")
-                    .style("position:relative;width:100%;height:100%")
-                    .put(shown);
+                    .child(super::viewed::viewed(&picture, cx));
+                let own = el("div.v-whole").put(shown);
                 (own.into(), &[])
             }
             None => {
                 let file = self.file.clone();
-                let shown = div().size_full().flex().flex_col().child(file.large(
-                    Stands::Over,
-                    room,
-                    window,
-                    cx,
-                ));
-                let own = el("div")
-                    .style("position:relative;width:100%;height:100%")
-                    .put(shown);
+                let own = el("div.v-whole").child(file.large(Stands::Over, room, window, cx));
                 (own.into(), &["v-doc"])
             }
         };

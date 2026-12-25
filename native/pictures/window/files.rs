@@ -17,8 +17,10 @@ use serde_json::json;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 
 pub const WINDOW: [f32; 2] = [1200., 860.];
-/// The middle of the model in its card, and a place where nothing answers.
-const MODEL: [f32; 2] = [264., 170.];
+/// What the model shows in its card, within the line around a card its reader works with.
+const CARD: [f32; 4] = [30., 30., 408., 214.];
+/// The middle of that, and a place where nothing answers.
+const MODEL: [f32; 2] = [234., 137.];
 const NOWHERE: [f32; 2] = [1000., 500.];
 
 /// A part of what the window shows, in its own pixels.
@@ -65,15 +67,14 @@ async fn a_model_takes_the_wheel_while_it_is_worked_with(
     scale: f32,
     cx: &mut AsyncApp,
 ) -> Result<()> {
-    let card = [30., 30., 468., 288.];
     let turn = async |cx: &mut AsyncApp| {
         stage.point_at(MODEL, cx).await;
         stage.wheel(MODEL, -3);
         // Longer than one movement of the wheel lasts.
         stage.rest(900, cx).await;
-        part(stage, scale, card, cx).await
+        part(stage, scale, CARD, cx).await
     };
-    let before = part(stage, scale, card, cx).await?;
+    let before = part(stage, scale, CARD, cx).await?;
     ensure!(
         differ(&before, &turn(cx).await?, 12) == 0,
         "a wheel over a model in the chat is the chat's"
@@ -103,8 +104,7 @@ async fn it_goes_to_the_viewer_as_it_is(
     scale: f32,
     cx: &mut AsyncApp,
 ) -> Result<()> {
-    let card = [30., 30., 468., 288.];
-    let before = part(stage, scale, card, cx).await?;
+    let before = part(stage, scale, CARD, cx).await?;
     let expand = format!("model-bar/{RUN}/{TOOL}/1/0/expand");
     stage.click(&expand, cx).await?;
     let is_open =
@@ -122,7 +122,7 @@ async fn it_goes_to_the_viewer_as_it_is(
     stage.key(VK_ESCAPE, &[], cx).await;
     stage.rest(700, cx).await;
     ensure!(!is_open(cx), "Escape in its page does not close the viewer");
-    let after = part(stage, scale, card, cx).await?;
+    let after = part(stage, scale, CARD, cx).await?;
     let places = moved(&before, &after);
     ensure!(places == 0, "it came back otherwise in {places} places");
     say(
@@ -141,8 +141,8 @@ async fn a_sound_plays(
     let track = format!("sound/{RUN}/{TOOL}/2/1/mute");
     let places = stage.places(cx).await?;
     let [x, y, ..] = *places.get(&track).context("there is no sound")?;
-    let line = [130., y, x - 190., 28.];
-    // How much of the line is filled: what is as lime as the button.
+    let line = [84., y, x - 150., 26.];
+    // How much of the wave was heard: what is as lime as the button before it.
     let filled = async |cx: &mut AsyncApp| -> Result<usize> {
         let shown = part(stage, scale, line, cx).await?;
         let lime = |pixel: &&image::Rgba<u8>| pixel.0[1] > 180 && pixel.0[2] < 180;
@@ -156,7 +156,7 @@ async fn a_sound_plays(
     let late = filled(cx).await?;
     ensure!(
         before < early && early < late,
-        "its line goes {before}, {early}, {late}"
+        "its wave goes {before}, {early}, {late}"
     );
     stage.click(&play, cx).await?;
     stage.rest(400, cx).await;

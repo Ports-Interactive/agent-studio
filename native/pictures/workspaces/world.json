@@ -1934,7 +1934,9 @@
      "modelName": "Fable 5.5",
      "executionLabel": "Desktop / Windows",
      "durationMs": 48000,
-     "error": "You've hit your weekly limit",
+     "usageLimit": {
+      "text": "You've hit your weekly limit"
+     },
      "autoContinue": {
       "at": "2026-12-24T18:22:00.000Z",
       "changedAt": "2026-12-24T14:57:30.000Z"

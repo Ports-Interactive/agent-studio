@@ -110,7 +110,7 @@ function workspace(world) {
       id: id(entry.id), role: 'assistant', blocks, status: stopped ? 'error' : running ? 'running' : 'complete', createdAt: iso(at), runId: id(`run ${entry.id}`),
       settings: settings({ ...chat, m: entry.m ?? chat.m, a: entry.a ?? chat.a }), modelName: world.MODELS[entry.m ?? chat.m].name, executionLabel: 'Desktop / Windows',
       ...(running && !stopped ? {} : { durationMs: Math.round((entry.end?.took ?? 48) * 1000) }), ...(questions.length ? { questions } : {}),
-      ...(failed ? { error: failed.text } : {}), ...(limited ? { error: "You've hit your weekly limit", autoContinue: { at: iso(now + 3.4 * 3600e3), changedAt: iso(at) } } : {}),
+      ...(failed ? { error: failed.text } : {}), ...(limited ? { usageLimit: { text: "You've hit your weekly limit" }, autoContinue: { at: iso(now + 3.4 * 3600e3), changedAt: iso(at) } } : {}),
       ...(chat.steps && running ? { plan: { steps: chat.steps.map(([text, state]) => ({ text, status: state === 'done' ? 'complete' : state === 'now' ? 'running' : 'pending' })) } } : {}),
     };
   };

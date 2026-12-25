@@ -5,9 +5,12 @@ use crate::{
     css::{Declaration, Sheet, What},
     draw::{Drawing, Lies, Shown, drawing, sized},
     inline::{Inline, Piece, collapsed},
+    motion::{in_pulse, in_tint, shown as shown_now, tinted},
     names::Name,
     notes::note,
-    page::{Inside, Kinds, New, Placed, around, held, note_room, pass_over, place, within},
+    page::{
+        Inside, Kinds, New, Placed, around, held, note_room, pass_over, place, stirred, within,
+    },
     paint,
     select::{Among, Sign, States},
     touch::{BY_POINTER, Touch, follow, touch, touches},
@@ -90,6 +93,8 @@ pub struct El {
     note: Option<u32>,
     rows: Option<usize>,
     touch: Option<Touch>,
+    scrolls: bool,
+    still: Vec<AnyElement>,
 }
 
 /// The sign `tag.class.class` writes.
@@ -150,6 +155,8 @@ impl El {
             note: None,
             rows: None,
             touch: None,
+            scrolls: false,
+            still: Vec::new(),
         }
     }
 
@@ -235,6 +242,19 @@ impl El {
     /// Changes what the sheet makes of it.
     pub fn adjust(mut self, adjust: impl FnOnce(&mut StyleRefinement) + 'static) -> Self {
         self.adjust = Some(Box::new(adjust));
+        self
+    }
+
+    /// Shows what is in it as far on as `handle` was scrolled. What hears the wheel and draws the
+    /// scrollbar stands `still` over it (`El::still`).
+    pub fn scrolls(mut self, handle: &gpui_kit::ScrollHandle) -> Self {
+        self.scrolls = true;
+        self.track_scroll(handle)
+    }
+
+    /// Something over what is in it that is not scrolled with that.
+    pub fn still(mut self, element: impl IntoElement) -> Self {
+        self.still.push(element.into_any_element());
         self
     }
 
@@ -396,6 +416,8 @@ impl StatefulInteractiveElement for El {}
 // ---------- laid out and drawn ----------
 /// One of what an element lays out: a child, or a stretch of text.
 struct Kid {
+    /// It stands still while the rest is scrolled.
+    still: bool,
     element: AnyElement,
     order: i32,
     /// What lies further up is drawn later.
@@ -405,6 +427,7 @@ struct Kid {
 impl Kid {
     fn plain(element: AnyElement) -> Self {
         Self {
+            still: false,
             element,
             order: 0,
             above: 0,
@@ -415,6 +438,7 @@ impl Kid {
         // What is placed by itself lies over what is not, as far up as the sheet has it.
         let over = computed.positioned && computed.above >= 0;
         Self {
+            still: false,
             element,
             order: computed.order,
             above: computed.above * 2 + i32::from(over),
@@ -430,6 +454,10 @@ pub struct Laid {
     drawn: SmallVec<[u16; 8]>,
     kinds: Kinds,
     shown: Option<Rc<Shown>>,
+    /// The color those in it take from it, while that is on its way.
+    tint: Option<(gpui_kit::Hsla, gpui_kit::Hsla)>,
+    pulse: Option<gpui_kit::TimedTransformation>,
+    ids: SmallVec<[LayoutId; 8]>,
 }
 
 pub struct Spot {
@@ -440,6 +468,7 @@ pub struct Spot {
 
 /// What of an element's own children goes into its lines, and what is a box of its own.
 struct Sorting<'a> {
+    path: u64,
     kids: Vec<Kid>,
     line: Vec<Piece>,
     around: &'a Computed,
@@ -525,6 +554,7 @@ impl Sorting<'_> {
         }
         self.end_line();
         let beside = Beside {
+            path: stirred(self.path, 2 + self.kids.len() as u64),
             computed: own.clone(),
             thumb: None,
         };
@@ -534,6 +564,7 @@ impl Sorting<'_> {
     /// Puts a slider's thumb where `share` of its way is.
     fn put_thumb(&mut self, computed: &Rc<Computed>, share: f32) {
         let beside = Beside {
+            path: stirred(self.path, 3),
             computed: computed.clone(),
             thumb: Some(share),
         };
@@ -645,6 +676,21 @@ fn changed(
     }
 }
 
+/// What of an element shows while an animation uncovers it.
+fn cut(computed: &Computed, bounds: Bounds<Pixels>) -> Option<ContentMask<Pixels>> {
+    let [top, right, bottom, left] = computed.cut?;
+    let of = |sum, whole| length_within(crate::value::Length::Of(sum), whole);
+    let (wide, high) = (bounds.size.width, bounds.size.height);
+    let seen = Bounds::from_corners(
+        point(bounds.left() + of(left, wide), bounds.top() + of(top, high)),
+        point(
+            bounds.right() - of(right, wide),
+            bounds.bottom() - of(bottom, high),
+        ),
+    );
+    Some(ContentMask { bounds: seen })
+}
+
 /// What of an element's children shows, if not all: up to the nearest pixel of the display.
 fn clip(computed: &Computed, bounds: Bounds<Pixels>, scale: f32) -> Option<ContentMask<Pixels>> {
     let hides = |over: Option<Overflow>| over.is_some_and(|over| over != Overflow::Visible);
@@ -708,6 +754,7 @@ impl Element for El {
         let kinds = self.kinds();
         let children = std::mem::take(&mut self.children);
         let mut sorting = Sorting {
+            path: placed.path,
             kids: Vec::with_capacity(children.len() + 2),
             line: Vec::new(),
             around: &computed,
@@ -744,11 +791,25 @@ impl Element for El {
         if kids.iter().any(|kid| kid.order != 0) {
             kids.sort_by_key(|kid| kid.order);
         }
+        kids.extend(self.still.drain(..).map(|element| Kid {
+            still: true,
+            above: i32::MAX,
+            ..Kid::plain(element)
+        }));
         let mut drawn: SmallVec<[u16; 8]> = (0..kids.len() as u16).collect();
         if kids.iter().any(|kid| kid.above != 0) {
             drawn.sort_by_key(|at| kids[*at as usize].above);
         }
+        // What it shows of that now, which may be on its way.
+        let target = computed;
+        let now = shown_now(placed.path, &target, window, cx);
+        let computed = now.computed;
+        let (to, own) = (target.letters.color, computed.letters.color);
+        let tint = (to != own).then_some((to, own));
         let mut laid = Laid {
+            tint,
+            pulse: now.pulse,
+            ids: SmallVec::new(),
             placed: placed.clone(),
             computed: computed.clone(),
             kids,
@@ -783,16 +844,21 @@ impl Element for El {
         }
         if sets_nothing(&computed) {
             refinement.text = Default::default();
+        } else if tint.is_none() {
+            refinement.text.color = Some(tinted(computed.letters.color));
         }
         let lay = |style: Style, laid: &mut Laid, window: &mut Window, cx: &mut App| {
             let text = style.text_style().cloned();
             window.with_text_style(text, |window| {
                 let kids = &mut laid.kids;
-                let ids: SmallVec<[LayoutId; 8]> = within(&placed, laid.kinds.clone(), || {
-                    let kids = kids.iter_mut();
-                    kids.map(|kid| kid.element.request_layout(window, cx))
-                        .collect()
+                let ids: SmallVec<[LayoutId; 8]> = in_tint(tint, || {
+                    within(&placed, laid.kinds.clone(), || {
+                        let kids = kids.iter_mut();
+                        kids.map(|kid| kid.element.request_layout(window, cx))
+                            .collect()
+                    })
                 });
+                laid.ids = ids.clone();
                 window.request_layout(style, ids, cx)
             })
         };
@@ -842,37 +908,62 @@ impl Element for El {
         }
         let touch = (self.touch.is_some() && computed.letters.touchable)
             .then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
-        let offset = by - self.scrolled;
         let mask = clip(&computed, bounds, window.scale_factor());
-        let mut draw = |window: &mut Window, cx: &mut App| {
+        // How far what is in it reaches, but for what stands still over it.
+        let size = match self.scrolls {
+            true => {
+                let mut reach = None::<Bounds<Pixels>>;
+                for (id, kid) in laid.ids.iter().zip(&laid.kids) {
+                    if !kid.still {
+                        let own = window.layout_bounds(*id);
+                        reach = Some(reach.map_or(own, |reach| reach.union(&own)));
+                    }
+                }
+                let inside = paint::inside(&computed, bounds - by, window);
+                let from = |reach: Bounds<Pixels>| reach.bottom_right() - inside.origin;
+                reach.map_or(bounds.size, |reach| {
+                    let far = from(reach);
+                    gpui_kit::size(far.x.max(px(0.)), far.y.max(px(0.)))
+                })
+            }
+            false => bounds.size,
+        };
+        let (tint, scrolled) = (laid.tint, self.scrolled);
+        let mut draw = |offset: Point<Pixels>, window: &mut Window, cx: &mut App| {
             window.with_content_mask(mask, |window| {
-                within(&placed, laid.kinds.clone(), || {
-                    window.with_element_offset(offset, |window| {
+                in_tint(tint, || {
+                    within(&placed, laid.kinds.clone(), || {
                         for at in &laid.drawn {
-                            laid.kids[*at as usize].element.prepaint(window, cx);
+                            let kid = &mut laid.kids[*at as usize];
+                            let offset = if kid.still {
+                                by
+                            } else {
+                                by + offset - scrolled
+                            };
+                            window.with_element_offset(offset, |window| {
+                                kid.element.prepaint(window, cx);
+                            });
                         }
                     })
                 })
             })
         };
         let hitbox = match &mut self.interactivity {
-            Some(own) => {
-                let size = bounds.size;
-                own.prepaint(
-                    id,
-                    inspector,
-                    bounds,
-                    size,
-                    window,
-                    cx,
-                    |_, _, hitbox, window, cx| {
-                        draw(window, cx);
-                        hitbox
-                    },
-                )
-            }
+            Some(own) => own.prepaint(
+                id,
+                inspector,
+                bounds,
+                size,
+                window,
+                cx,
+                |_, offset, hitbox, window, cx| {
+                    // By whole pixels of the display, so that nothing in it moves against the rest.
+                    draw(window.pixel_snap_point(offset), window, cx);
+                    hitbox
+                },
+            ),
             None => {
-                draw(window, cx);
+                draw(Point::default(), window, cx);
                 None
             }
         };
@@ -903,21 +994,31 @@ impl Element for El {
         let bounds = lies.bounds;
         let mask = clip(&computed, bounds, window.scale_factor());
         let round = mask.is_some().then(|| paint::radii(&computed, bounds));
+        let (tint, pulse) = (laid.tint, laid.pulse);
+        let seen = cut(&computed, bounds);
         let mut draw = |window: &mut Window, cx: &mut App| {
             window.with_content_mask(mask, |window| {
                 paint::in_round(bounds, round, || {
-                    within(&placed, laid.kinds.clone(), || {
-                        for at in &laid.drawn {
-                            laid.kids[*at as usize].element.paint(window, cx);
-                        }
+                    in_tint(tint, || {
+                        within(&placed, laid.kinds.clone(), || {
+                            for at in &laid.drawn {
+                                laid.kids[*at as usize].element.paint(window, cx);
+                            }
+                        })
                     })
                 })
             })
         };
-        let text = (!sets_nothing(&computed)).then(|| computed.style.text.clone());
+        let text = (!sets_nothing(&computed)).then(|| {
+            let mut text = computed.style.text.clone();
+            if laid.tint.is_none() {
+                text.color = Some(tinted(computed.letters.color));
+            }
+            text
+        });
         let interactivity = &mut self.interactivity;
         let shown = self.drawing.as_ref().zip(laid.shown.as_ref());
-        paint::in_cells(&computed, bounds, || {
+        let whole = |window: &mut Window| {
             changed(&computed, bounds, window, |window| {
                 paint::beneath(&computed, bounds, window);
                 if let Some((drawing, shown)) = shown.filter(|_| computed.letters.visible) {
@@ -950,6 +1051,9 @@ impl Element for El {
                 }
                 paint::over(&computed, bounds, window);
             })
+        };
+        in_pulse(pulse, || {
+            paint::in_cells(&computed, bounds, || window.with_content_mask(seen, whole))
         });
     }
 }
@@ -967,13 +1071,14 @@ fn sets_nothing(computed: &Computed) -> bool {
 // ---------- before and after ----------
 /// What the sheet has stand before or after what is in an element.
 struct Beside {
+    path: u64,
     computed: Rc<Computed>,
     /// It is a slider's thumb, which stands at this share of its way.
     thumb: Option<f32>,
 }
 
 impl Element for Beside {
-    type RequestLayoutState = Option<AnyElement>;
+    type RequestLayoutState = (Option<AnyElement>, Option<gpui_kit::TimedTransformation>);
     type PrepaintState = Bounds<Pixels>;
 
     fn id(&self) -> Option<ElementId> {
@@ -990,7 +1095,9 @@ impl Element for Beside {
         _: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
-    ) -> (LayoutId, Option<AnyElement>) {
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let now = shown_now(self.path, &self.computed, window, cx);
+        self.computed = now.computed;
         let text = self.computed.content.clone();
         let text = text.filter(|text| !text.is_empty());
         let mut text = text.map(IntoElement::into_any_element);
@@ -1014,7 +1121,7 @@ impl Element for Beside {
             let text = text.as_mut().map(|text| text.request_layout(window, cx));
             window.request_layout(style, text, cx)
         });
-        (layout, text)
+        (layout, (text, now.pulse))
     }
 
     fn prepaint(
@@ -1022,7 +1129,7 @@ impl Element for Beside {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        text: &mut Option<AnyElement>,
+        (text, _): &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Bounds<Pixels> {
@@ -1038,13 +1145,13 @@ impl Element for Beside {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
-        text: &mut Option<AnyElement>,
+        (text, pulse): &mut Self::RequestLayoutState,
         bounds: &mut Bounds<Pixels>,
         window: &mut Window,
         cx: &mut App,
     ) {
         let computed = self.computed.clone();
-        paint::in_cells(&computed, *bounds, || {
+        let whole = |window: &mut Window| {
             changed(&computed, *bounds, window, |window| {
                 paint::beneath(&computed, *bounds, window);
                 if let Some(text) = text {
@@ -1052,6 +1159,10 @@ impl Element for Beside {
                     window.with_text_style(set, |window| text.paint(window, cx));
                 }
             })
+        };
+        let seen = cut(&computed, *bounds);
+        in_pulse(*pulse, || {
+            paint::in_cells(&computed, *bounds, || window.with_content_mask(seen, whole))
         });
     }
 }

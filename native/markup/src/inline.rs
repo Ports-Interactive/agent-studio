@@ -3,6 +3,7 @@
 //! a browser breaks them, and what does not fit on one line cut short with an ellipsis.
 use crate::{
     computed::{Aligned, Computed, Letters, White},
+    motion::tinted,
     notes::note,
     paint,
 };
@@ -144,7 +145,7 @@ fn shape(text: &str, letters: &Letters, window: &Window) -> ShapedLine {
     let run = TextRun {
         len: text.len(),
         font: letters.font(),
-        color: letters.color,
+        color: tinted(letters.color),
         background_color: None,
         underline: None,
         strikethrough: None,

@@ -37,6 +37,8 @@ pub struct Page {
     /// The widths its rules ask of what they are within, each once.
     bounds: Vec<crate::css::Width>,
     pub(crate) drawn: Drawn,
+    /// Since when what pulses does, all of it together.
+    pub(crate) began: std::time::Instant,
 }
 
 impl Global for Page {}
@@ -71,9 +73,9 @@ const TAGS: &str = "
 impl Page {
     /// Goes by `sheets`, one after another, and `own` from now on.
     pub fn show(sheet: Rc<Sheet>, own: Rc<Own>, faces: Faces, cx: &mut App) {
-        let (scale, revision) = match cx.try_global::<Self>() {
-            Some(page) => (page.scale.get(), page.revision.get() + 1),
-            None => (1., 0),
+        let (scale, revision, began) = match cx.try_global::<Self>() {
+            Some(page) => (page.scale.get(), page.revision.get() + 1, page.began),
+            None => (1., 0, cx.background_executor().now()),
         };
         let mut bounds: Vec<crate::css::Width> = Vec::new();
         for asked in sheet.rules.iter().filter_map(|rule| rule.within) {
@@ -91,6 +93,7 @@ impl Page {
             worked: RefCell::default(),
             asks: RefCell::default(),
             drawn: Drawn::default(),
+            began,
         });
     }
 
@@ -306,7 +309,7 @@ pub fn pass_over() {
 }
 
 /// One number of two, unlike that of any other two.
-fn stirred(one: u64, other: u64) -> u64 {
+pub fn stirred(one: u64, other: u64) -> u64 {
     const FAR: u64 = 0x9e37_79b9_7f4a_7c15;
     let mut own = (one ^ other.wrapping_mul(FAR)).wrapping_add(FAR);
     own = (own ^ (own >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);

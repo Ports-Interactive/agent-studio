@@ -4,6 +4,7 @@
 use crate::{
     computed::{Computed, Ink},
     css::{Declaration, Sheet},
+    motion::{pulsing, tinted},
     names::Name,
     page::{Kinds, New, Page, Placed, place, within},
     paint::clipped,
@@ -12,7 +13,7 @@ use crate::{
     value::{self, filled},
 };
 use gpui_kit::{
-    App, Bounds, Corners, Hsla, Pixels, RenderImage, Rgba, SharedString, Size,
+    App, Bounds, Corners, Hsla, Pixels, RenderImage, Rgba, SharedString, Size, TimedTransformation,
     TransformationMatrix, Window, point, px, radians, size,
 };
 use rustc_hash::FxHashMap;
@@ -582,7 +583,9 @@ impl Shown {
                     .rotate(radians(turned.to_radians()))
                     .translate(middle.scale(-scale)),
             };
-            let _ = window.paint_mask(area, self.name.clone(), turn, color, &mut |size, _| {
+            let (shown, moves) = (tinted(color), pulsing());
+            let name = self.name.clone();
+            let _ = window.paint_mask(area, name, turn, moves, shown, &mut |size, _| {
                 let size = size.map(|side| i32::from(side) as u32);
                 let Some(pixels) = self.raster(drawing, &raster, size, Some(color)) else {
                     return vec![0; (size.width * size.height) as usize];
@@ -763,6 +766,60 @@ pub(crate) struct Lies {
     pub zoom: f32,
 }
 
+/// Draws a box of one color with round corners that pulses by itself: what does is a mask to the window.
+pub(crate) fn pulsing_box(
+    bounds: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+    color: Hsla,
+    moves: TimedTransformation,
+    window: &mut Window,
+) {
+    let scale = window.scale_factor();
+    let round = [
+        corners.top_left,
+        corners.top_right,
+        corners.bottom_right,
+        corners.bottom_left,
+    ]
+    .map(|radius| radius.as_f32() * scale * FINE);
+    let key = format!("box-{round:?}");
+    let still = TransformationMatrix::unit();
+    let _ = window.paint_mask(
+        bounds,
+        key.into(),
+        still,
+        Some(moves),
+        color,
+        &mut |size, room| {
+            let size = size.map(|side| i32::from(side) as u32);
+            let mut mask = Vec::with_capacity((size.width * size.height) as usize);
+            for y in 0..size.height {
+                for x in 0..size.width {
+                    let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let (left, top) = (x * 2. < room.width, y * 2. < room.height);
+                    let radius = match (left, top) {
+                        (true, true) => round[0],
+                        (false, true) => round[1],
+                        (false, false) => round[2],
+                        (true, false) => round[3],
+                    };
+                    // How far it lies from the sides nearest to it, and past the middle of their corner.
+                    let aside = if left { x } else { room.width - x };
+                    let above = if top { y } else { room.height - y };
+                    let (dx, dy) = ((radius - aside).max(0.), (radius - above).max(0.));
+                    let from_corner = radius - dx.hypot(dy);
+                    let inside = match dx > 0. && dy > 0. {
+                        true => from_corner,
+                        false => aside.min(above),
+                    };
+                    mask.push(((inside + 0.5).clamp(0., 1.) * 255.).round() as u8);
+                }
+            }
+            mask
+        },
+    );
+}
+
 /// Draws a dot of `radius` in the middle of every `piece` of a grid that covers `area` and has one begin
 /// at `first`: a row of them is one mask, which a grid that is moved keeps.
 pub(crate) fn dots(
@@ -814,7 +871,7 @@ pub(crate) fn dots(
     let mut top = corner.y;
     while top < area.bottom() {
         let own = Bounds::new(gpui_kit::point(corner.x, top), row);
-        let _ = window.paint_mask(own, key.clone(), still, color, &mut draw);
+        let _ = window.paint_mask(own, key.clone(), still, None, color, &mut draw);
         top += piece.height;
     }
 }

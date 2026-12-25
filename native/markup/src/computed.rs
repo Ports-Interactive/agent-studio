@@ -262,6 +262,8 @@ pub struct Computed {
     pub clip: Option<Outline>,
     /// Shown in cells.
     pub cells: Option<Cells>,
+    /// Shown but for so much at its top, right, foot and left, while it moves so.
+    pub cut: Option<[Sum; 4]>,
     pub moved: (Length, Length),
     pub scale: f32,
     pub turned: f32,
@@ -424,6 +426,7 @@ pub fn compute(said: &[&Declaration], around: Option<&Computed>, setting: &Setti
         shape: None,
         clip: None,
         cells: None,
+        cut: None,
         moved: (NOTHING, NOTHING),
         scale: 1.,
         turned: 0.,

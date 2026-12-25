@@ -12,6 +12,7 @@ mod css;
 mod draw;
 mod el;
 mod inline;
+mod motion;
 mod names;
 pub mod notes;
 mod page;

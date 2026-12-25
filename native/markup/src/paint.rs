@@ -2,12 +2,14 @@
 //! pixels, which GPUI's own boxes have none of.
 use crate::{
     computed::{Cells, Computed, Layer, Outline, Paint, places, within},
-    draw::dots,
+    draw::{dots, pulsing_box},
+    motion::pulsing,
     value::{Length, Sum},
 };
 use gpui_kit::{
     BorderStyle, Bounds, BoxShadow, ContentMask, Corners, Edges, Hsla, PathBuilder, Pixels, Point,
-    Window, checkerboard, fill, linear_color_stop, linear_gradient, outline, point, px, quad, size,
+    SharedString, TimedTransformation, TransformationMatrix, Window, checkerboard, fill,
+    linear_color_stop, linear_gradient, outline, point, px, quad, size,
 };
 use smallvec::SmallVec;
 use std::cell::{Cell, RefCell};
@@ -294,6 +296,9 @@ fn paint_plain(
     let Some((from, cells)) = CELLS.get() else {
         let edges = Edges::default();
         let (bounds, corners) = clipped(bounds, corners);
+        if let (Some(moves), Some(color)) = (pulsing(), color.as_solid()) {
+            return pulsing_box(bounds, corners, color, moves, window);
+        }
         return window.paint_quad(quad(
             bounds,
             corners,
@@ -699,6 +704,49 @@ impl Rows {
         }
     }
 
+    /// Paints it as one mask, which pulses by itself.
+    fn pulse(
+        &self,
+        bounds: Bounds<Pixels>,
+        color: Hsla,
+        moves: TimedTransformation,
+        scale: f32,
+        window: &mut Window,
+    ) {
+        let left = (bounds.left().as_f32() * scale).round();
+        let top = (bounds.top().as_f32() * scale).round();
+        let own: Vec<[f32; 4]> = self
+            .0
+            .iter()
+            .map(|row| {
+                [
+                    row.left - left,
+                    row.top - top,
+                    row.right - left,
+                    row.bottom - top,
+                ]
+            })
+            .collect();
+        let key = SharedString::from(format!("rows-{own:?}"));
+        let still = TransformationMatrix::unit();
+        let _ = window.paint_mask(bounds, key, still, Some(moves), color, &mut |size, room| {
+            let size = size.map(|side| i32::from(side) as u32);
+            // How many of its own pixels one of the display's is.
+            let fine = room.width / (bounds.size.width.as_f32() * scale).max(1.);
+            let mut mask = Vec::with_capacity((size.width * size.height) as usize);
+            for y in 0..size.height {
+                for x in 0..size.width {
+                    let at = [(x as f32 + 0.5) / fine, (y as f32 + 0.5) / fine];
+                    let inside = own.iter().any(|[left, top, right, bottom]| {
+                        (*left..*right).contains(&at[0]) && (*top..*bottom).contains(&at[1])
+                    });
+                    mask.push(if inside { 255 } else { 0 });
+                }
+            }
+            mask
+        });
+    }
+
     /// Paints what of it lies outside of `hole`.
     fn paint_around(&self, hole: &Self, color: Hsla, scale: f32, window: &mut Window) {
         let mut edges: Vec<f32> = Vec::new();
@@ -755,6 +803,11 @@ fn paint_row(
 fn shaped(computed: &Computed, shape: &Outline, bounds: Bounds<Pixels>, window: &mut Window) {
     let scale = window.scale_factor();
     let rows = Rows::of(shape, bounds, scale);
+    if let (Some(moves), Some(Paint::Plain(color))) =
+        (pulsing(), computed.layers.first().map(|layer| &layer.paint))
+    {
+        return rows.pulse(bounds, *color, moves, scale, window);
+    }
     let whole = |length: Pixels| (length.as_f32() * scale).round();
     let shadow = |shadow: &BoxShadow| {
         (

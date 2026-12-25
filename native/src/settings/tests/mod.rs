@@ -7,7 +7,7 @@ use super::{Played, page};
 use crate::{
     format,
     model::{HasModel, Model, Place, staged::Staged},
-    testing::{choose_all, click, focused, keys, place, reads, settle, stage, wheel},
+    testing::{choose_all, click, keys, place, reads, settle, stage},
     ui::Measures,
 };
 use gpui_kit::{

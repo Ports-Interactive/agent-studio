@@ -67,14 +67,14 @@ Every desktop browser test checks each copy of a conversation its page syncs and
 - **An open sub-agent conversation of 300 messages**: 60 updates stream into the sub-agent while its panel is open.
 - **Responsiveness**: Connections shows all 12 accounts, the longest chat keeps fewer than 500 elements inside collapsed disclosures, and the selection covers the chat. Local runs also hold the longest main-thread task within these budgets on the development server; CI skips them because hosted runners share CPUs unpredictably:
 
-| Interaction | Budget | Current code | Regression it catches |
-| --- | --- | --- | --- |
-| Eight idle seconds | 100 ms | no task over 50 ms | polls that merge and save everything: 370–440 ms each |
-| Opening Connections | 250 ms | about 60 ms | fleet lookups copying the workspace: 1.9 s |
-| Dragging a selection, then Ctrl+A | 150 ms | no task over 50 ms | a general safety net |
-| Streaming 120 reported events | 150 ms | no task over 50 ms | saves that copy or resend the workspace, or one save per event |
-| 100 more calls into a reply of 3,000, then opening its Work history | 150 ms | 53 ms, then no task over 50 ms | work per event that grows with the calls a reply holds |
-| Each update of an open 300-message sub-agent conversation, on average | 25 ms | about 14 ms | rendering every message again on each update: 45 ms |
+| Interaction                                                           | Budget | Current code                   | Regression it catches                                          |
+| --------------------------------------------------------------------- | ------ | ------------------------------ | -------------------------------------------------------------- |
+| Eight idle seconds                                                    | 100 ms | no task over 50 ms             | polls that merge and save everything: 370–440 ms each          |
+| Opening Connections                                                   | 250 ms | about 60 ms                    | fleet lookups copying the workspace: 1.9 s                     |
+| Dragging a selection, then Ctrl+A                                     | 150 ms | no task over 50 ms             | a general safety net                                           |
+| Streaming 120 reported events                                         | 150 ms | no task over 50 ms             | saves that copy or resend the workspace, or one save per event |
+| 100 more calls into a reply of 3,000, then opening its Work history   | 150 ms | 53 ms, then no task over 50 ms | work per event that grows with the calls a reply holds         |
+| Each update of an open 300-message sub-agent conversation, on average | 25 ms  | about 14 ms                    | rendering every message again on each update: 45 ms            |
 
 Rendering collapsed content up front put about 8,500 elements inside closed disclosures. The element count catches that regression, because current style rules keep even that selection under 50 ms. Tighten a budget when the code gets faster, and keep them loose enough for a full parallel run.
 
@@ -109,32 +109,32 @@ Rules:
 
 Measured on 2026-12-23 on the reserved computer over a copy of the owner's 2,188 chats, in a window that fills a 4K display at 150% on a desktop nobody sees, two or three times each. Late are the frames that came more than half a frame after their turn; before is 2.0 without the rules above, and 1.x is its page in Edge. The last two columns say how much of its time the window's thread worked.
 
-| Action | Late: 1.x | before | now | Longest gap: 1.x | before | now | Thread: before | now |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| The wheel scrolls a chat | 1.5% | 0 to 0.1% | 0 to 0.1% | 11 ms | 7 ms | 7 ms | 63% | 38% |
-| A reply streams text | 16.4% | 0.1 to 1.3% | 0 to 0.2% | 20 ms | 9 ms | 7 ms | 40% | 18% |
-| A reply streams calls | 22.6% | 0 to 0.4% | 0% | 37 ms | 8 ms | 6 ms | 76% | 34% |
-| Typing | 3.7% | 0.1 to 1% | 0.3% | 67 ms | 10 ms | 8 ms | 17% | 8% |
-| The pointer over the sidebar | 7.1% | 0.3 to 1.1% | 0.2 to 0.3% | 11 ms | 10 ms | 9 ms | 44% | 15% |
-| Chats open, one after another | 2.7% | 3.3% | 1.7 to 2.6% | 79 ms | 22 ms | 19 ms | 27% | 15% |
-| A large chat opens, 50 frames |  | 5.5 to 5.9% | 1.2 to 3.7% |  | 45 ms | 14 ms | 56% | 34% |
-| The largest opens, 268 MB |  | 1.6 to 3.6% | 1.2 to 1.7% |  | 26 ms | 12 ms | 61% | 23% |
-| A menu, a panel, a selection |  | 0.4 to 1.6% | 0.1 to 1.2% |  | 14 ms | 12 ms | 18 to 36% | 10 to 18% |
-| A dialog with its blur |  | 1 to 1.3% | 1.2 to 1.8% |  | 13 ms | 11 ms | 24% | 15% |
-| The window is resized |  | 1.5% | 2 to 3.2% |  | 10 ms | 10 ms | 41% | 42% |
+| Action                        | Late: 1.x | before      | now         | Longest gap: 1.x | before | now   | Thread: before | now       |
+| ----------------------------- | --------- | ----------- | ----------- | ---------------- | ------ | ----- | -------------- | --------- |
+| The wheel scrolls a chat      | 1.5%      | 0 to 0.1%   | 0 to 0.1%   | 11 ms            | 7 ms   | 7 ms  | 63%            | 38%       |
+| A reply streams text          | 16.4%     | 0.1 to 1.3% | 0 to 0.2%   | 20 ms            | 9 ms   | 7 ms  | 40%            | 18%       |
+| A reply streams calls         | 22.6%     | 0 to 0.4%   | 0%          | 37 ms            | 8 ms   | 6 ms  | 76%            | 34%       |
+| Typing                        | 3.7%      | 0.1 to 1%   | 0.3%        | 67 ms            | 10 ms  | 8 ms  | 17%            | 8%        |
+| The pointer over the sidebar  | 7.1%      | 0.3 to 1.1% | 0.2 to 0.3% | 11 ms            | 10 ms  | 9 ms  | 44%            | 15%       |
+| Chats open, one after another | 2.7%      | 3.3%        | 1.7 to 2.6% | 79 ms            | 22 ms  | 19 ms | 27%            | 15%       |
+| A large chat opens, 50 frames |           | 5.5 to 5.9% | 1.2 to 3.7% |                  | 45 ms  | 14 ms | 56%            | 34%       |
+| The largest opens, 268 MB     |           | 1.6 to 3.6% | 1.2 to 1.7% |                  | 26 ms  | 12 ms | 61%            | 23%       |
+| A menu, a panel, a selection  |           | 0.4 to 1.6% | 0.1 to 1.2% |                  | 14 ms  | 12 ms | 18 to 36%      | 10 to 18% |
+| A dialog with its blur        |           | 1 to 1.3%   | 1.2 to 1.8% |                  | 13 ms  | 11 ms | 24%            | 15%       |
+| The window is resized         |           | 1.5%        | 2 to 3.2%   |                  | 10 ms  | 10 ms | 41%            | 42%       |
 
 The pages, measured the same way on 2026-12-23, twice each: Connections and Settings over the owner's fleet, the rest over `full` of `native/pictures/workspaces`. Before is 2.0 whose pages were drawn whole for each frame.
 
-| Action | Late: 1.x | before | now | Longest gap: 1.x | before | now | Thread: 1.x | before | now |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| The wheel scrolls Connections | 0.2% | 0.5 to 0.9% | 0% | 9 ms | 8 ms | 5 ms | 3% | 93% | 26% |
-| Settings | 0.4%* | 2.7 to 3.5% | 0% | 8 ms* | 11 ms | 6 ms | 11%* | 78% | 23 to 30% |
-| The time report |  | 0% | 0.1% |  | 6 ms | 8 ms |  | 40% | 23% |
-| Reservations |  | 0% | 0% |  | 6 ms | 6 ms |  | 55% | 24% |
-| From one page to the next | 2%* | 16%* | 1.5 to 1.7% | 128 ms* | 43 ms* | 34 ms | 22%* |  | 28% |
-| From one chat to the next |  | 5%* | 1.2% |  | 54 ms* | 17 ms |  |  | 18% |
-| A window over a chat is resized |  | 2.6 to 3.7% | 1.8% |  | 15 ms | 10 ms |  | 41% | 40% |
-| Over Connections |  | 33 to 41% | 33 to 35% |  | 19 ms | 25 ms |  | 66% | 65% |
+| Action                          | Late: 1.x | before      | now         | Longest gap: 1.x | before | now   | Thread: 1.x | before | now       |
+| ------------------------------- | --------- | ----------- | ----------- | ---------------- | ------ | ----- | ----------- | ------ | --------- |
+| The wheel scrolls Connections   | 0.2%      | 0.5 to 0.9% | 0%          | 9 ms             | 8 ms   | 5 ms  | 3%          | 93%    | 26%       |
+| Settings                        | 0.4%*     | 2.7 to 3.5% | 0%          | 8 ms*            | 11 ms  | 6 ms  | 11%*        | 78%    | 23 to 30% |
+| The time report                 |           | 0%          | 0.1%        |                  | 6 ms   | 8 ms  |             | 40%    | 23%       |
+| Reservations                    |           | 0%          | 0%          |                  | 6 ms   | 6 ms  |             | 55%    | 24%       |
+| From one page to the next       | 2%*       | 16%*        | 1.5 to 1.7% | 128 ms*          | 43 ms* | 34 ms | 22%*        |        | 28%       |
+| From one chat to the next       |           | 5%*         | 1.2%        |                  | 54 ms* | 17 ms |             |        | 18%       |
+| A window over a chat is resized |           | 2.6 to 3.7% | 1.8%        |                  | 15 ms  | 10 ms |             | 41%    | 40%       |
+| Over Connections                |           | 33 to 41%   | 33 to 35%   |                  | 19 ms  | 25 ms |             | 66%    | 65%       |
 
 \* beside other chats' work. That is how the owner's computer mostly is, and where the pages were felt: a frame of Connections took 3.6 ms in the middle of a quiet computer, and 6.3 ms of a busy one, where 58% came late. It takes 0.9 and 1.2 ms now, and 0.3% came late there.
 
@@ -148,17 +148,17 @@ The pages, measured the same way on 2026-12-23, twice each: Connections and Sett
 
 The window drawn as its design (docs/REVAMP.md), measured on 2026-12-25 on the reserved computer over a copy of 2,400 chats, beside 2.0 of the day before, in turns, twice each. The middle columns are what half of the frames take at most to draw.
 
-| Action | Late: before | revamp | A frame: before | revamp | Thread: before | revamp |
-| --- | --- | --- | --- | --- | --- | --- |
-| The wheel scrolls a chat | 0% | 0.3 to 0.4% | 1.3 ms | 1 ms | 40 to 43% | 35% |
-| The largest chat | 0.1% | 0.4 to 0.8% | 1.2 ms | 1.4 ms | 38% | 48% |
-| A reply streams text, which glides now | 0.1% | 0.5% | 0.9 ms | 0.9 ms | 16% | 28% |
-| A reply streams calls | 0.1% | 0.8% | 1.1 ms | 0.9 ms | 36% | 31% |
-| Typing | 0% | 0.5% | 1 ms | 1.2 ms | 8% | 9% |
-| Chats open, one after another | 1.6 to 2% | 3.2% | 1 ms | 1.2 ms | 15% | 27%, 17% since |
-| A menu | 0.1% | 2.3% | 0.8 ms | 1.1 ms | 14% | 15% |
-| A dialog | 1.2% | 1.5% | 1.1 ms | 1.4 ms | 17% | 15% |
-| All of it is drawn again, each frame | 0.2% | 1% | 2.6 ms | 4.1 ms | 71% | 99% |
+| Action                                 | Late: before | revamp      | A frame: before | revamp | Thread: before | revamp         |
+| -------------------------------------- | ------------ | ----------- | --------------- | ------ | -------------- | -------------- |
+| The wheel scrolls a chat               | 0%           | 0.3 to 0.4% | 1.3 ms          | 1 ms   | 40 to 43%      | 35%            |
+| The largest chat                       | 0.1%         | 0.4 to 0.8% | 1.2 ms          | 1.4 ms | 38%            | 48%            |
+| A reply streams text, which glides now | 0.1%         | 0.5%        | 0.9 ms          | 0.9 ms | 16%            | 28%            |
+| A reply streams calls                  | 0.1%         | 0.8%        | 1.1 ms          | 0.9 ms | 36%            | 31%            |
+| Typing                                 | 0%           | 0.5%        | 1 ms            | 1.2 ms | 8%             | 9%             |
+| Chats open, one after another          | 1.6 to 2%    | 3.2%        | 1 ms            | 1.2 ms | 15%            | 27%, 17% since |
+| A menu                                 | 0.1%         | 2.3%        | 0.8 ms          | 1.1 ms | 14%            | 15%            |
+| A dialog                               | 1.2%         | 1.5%        | 1.1 ms          | 1.4 ms | 17%            | 15%            |
+| All of it is drawn again, each frame   | 0.2%         | 1%          | 2.6 ms          | 4.1 ms | 71%            | 99%            |
 
 What came after that (rows drawn once as they come, a pointer only its own elements follow, edges that move alone) was measured beside other chats' work only: chats open with the thread at 17%, 389 frames for 737, and an edge that is dragged takes 8 ms a frame where it took 18.
 

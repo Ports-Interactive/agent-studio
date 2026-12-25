@@ -33,7 +33,8 @@ tools and the gate), `reservations/light.rs` (light commands), `reservations/mac
 (measuring the computer), `reservations/jobs.rs` (which chat a process belongs to),
 `reservations/programs.rs` (programs chats left running, and stopping them, with
 `wsl-programs.sh` and `wsl-stop.sh` inside WSL), `reservations/hold.rs` (processes that wait
-for a window to end), `reservations/builds.rs` (build slots), `reservations/named.rs` (named
+for a window to end), `reservations/behind.rs` (what chats run in the background while another
+measures), `reservations/builds.rs` (build slots), `reservations/named.rs` (named
 reservations and landing turns) and `reservations/train.rs` (merge trains). Every Windows chat and the WSL distributions this computer manages share
 one broker, since they share the computer.
 
@@ -77,7 +78,9 @@ one broker, since they share the computer.
    two windows that never opened held three and four chats for 41 and 71 minutes while their
    agent waited in `pc_wait`): how long the reservation has held the others, how many of their
    commands it refused and how many chats wait now, and what the window still waits for, so the
-   agent waits again or releases and measures later. Nothing ends by it.
+   agent waits again or releases and measures later. Nothing ends by it. A window that waits for
+   nothing that ends by itself is told of much sooner, to the chat whose work that is and then to
+   the one that measures ([below](#work-that-never-ends-by-itself)).
 4. **Measure** at once: warm up, run the whole series.
 5. **Release early:** `pc_release` right after the last measured run, before reading logs or
    writing up. The answer is the report, whose Measurement line says whether the measurement ran
@@ -161,6 +164,46 @@ of every process's that Task Manager reads (`NtQuerySystemInformation`, `every_p
 holder's reports name a distribution whose readings get no answer, and for how long; restarting
 WSL (`wsl --shutdown`) ends everything it runs, other chats' work included, so agents ask the
 user first.
+
+### Work that never ends by itself
+
+A page server goes on until somebody stops it, so one that works while nobody uses it kept a window
+closed for as long as it ran (requested 2026-12-25: "the chat "Unexpected Images Appearing Before
+Chat Ends" stuck all other chats due to a background work"). On the evening of 2026-12-24 two
+measurements waited 22 and 18 minutes, with nine and eleven chats held, the last eleven minutes of
+each for the servers that chat's agent had started for browser tests and forgotten. Four things came
+together:
+
+- The servers worked for nobody. Node on Windows reads a watched folder that was deleted without
+  end, and `npm run build` deletes `build`: about one core, from then until the server ends.
+  `vite.config.js` leaves that folder unwatched since (`src/lib/page-server.test.ts`).
+- Their agent waited in `pc_wait` for the measurement that waited for its servers, and nothing told it.
+- The chat that measured heard after ten minutes, and asked it to hand over.
+- It did, in two seconds, both times. Its servers ran on and still counted, since the reply handing
+  over had begun them itself, while both agents heard that nothing was left running. Claude Code's
+  two-hour limit on background commands ended the first, and the user's Stop the second.
+
+So `builds::lasts` tells from the last thing a command runs whether it goes on until it is stopped (a
+package's `dev`, `start`, `serve`, `preview` or `watch` script, Vite, `node serve.mjs`, `--watch`),
+ends by itself (a build, tests, a script called `check` or `verify`), or does not say. While
+everything that keeps the window closed is work left in the background that goes on
+(`Reservation::note_stuck`), its chat hears so once that lasted twenty seconds in all (`STUCK`,
+`Broker::tell_stuck`): at once where it waits, else with its next call, and how to end it, with its own
+tools or with `pc_release` and `background: true`. Work whose command does not say counts where its
+chat waits in `pc_wait` for that measurement, or in line behind it to measure. The chat that measures
+hears a minute later (`UNANSWERED`), when its window still waits for that work, and whether the other
+has read what it was told, so that it asks for a hand-over, waits on or releases. What counts for
+nothing: work the last reading found idle, which lets the window open a moment later, and other
+chats' brief commands, which come and go meanwhile. Each chat hears of the same work once. What it
+has not read is taken back once that work keeps the window closed no more, and said again where it
+does again (`forget_stale`). The history keeps who was told, when, and when it read it (`told`).
+
+Nobody hears of work that ends by itself, however long it takes, since a message costs its reader's
+attention. In the month before, 93 windows had waited twenty seconds or more for nothing but
+background work: 47 for builds, tests and pipelines (269 minutes), ten for a server (79 minutes), and
+36 for work whose command does not say (214 minutes). Of the 10,660 commands agents had left in the
+background until then, `lasts` reads 387 as going on, all but one of them servers, and 4,489 as
+ending; it knows 117 of the 124 that their agents called a server.
 
 Reservations take turns, first come first served: the first holds the computer, the others wait
 in line, and their own chats' commands wait for the first like everyone else's. A chat that
@@ -752,11 +795,26 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
   it works with. Rather than waiting for its whole reply, the chat holding the computer asks it
   with `chat_message` and `hand_over`: that chat's commands run again while it finishes, and the
   window waits for it (an open window closes again, its readings dropped). It hands over with
-  `pc_release`: Agent Studio closes the programs it left running, its commands wait like the
-  others' from then on, and its background work no longer keeps the window closed, also where its
-  reply is stopped while its programs close. Its reply
+  `pc_release` (`Broker::hand_over`): its CLI stops the commands it runs in the background, whichever
+  of its replies began them (`Broker::halt`: Claude Code's `stop_task`, Codex's
+  `thread/backgroundTerminals/terminate`), Agent Studio closes the programs it left running, and its
+  commands wait from then on, also while the reservation still waits for a lull and where its reply is
+  stopped meanwhile. The answer names each with what became of it, and what the window still waits
+  for, such as a sub-agent's command. A command that did not stop within ten seconds keeps the window
+  closed no more, and whatever the chat starts afterwards does as ever (`Reservation::lets_go`). A
+  Monitor goes on, since it rarely works and may be all that brings its agent back, and the window
+  waits while it works, as for any other work; one over a server is that server, and is stopped. A measurement of GPU work alone stops only what renders. Codex says of no command that
+  it runs in the background: one does once its agent took a step of its own after the request that
+  began it (`Broker::codex_stepped`), but for a sub-agent's, which may look at its tests now and then,
+  unless that is a server. Its reply
   ending ends the ask too, closing nothing, and a chat that read an ask hears when the
   measurement no longer needs it.
+- **Stopping background work alone.** A chat told that a window waits for its background work alone
+  has that stopped with `pc_release` and `background: true`, told or not, and nothing else
+  (`Broker::stop_background`): an editor it left open stays, and so do its own place in line and its
+  turns. Of its programs only those are closed that ran under its CLI until then, which what was
+  stopped left behind. It answers no ask to hand over, which stands until the chat hands over what it
+  holds. A bare `pc_release` always releases what the chat holds, unless it was asked to hand over.
 - **Stopping.** `pc_stop` stops what a chat that is not replying left running, or the calling
   chat's own programs: the programs `pc_status` lists for it by number, and with `background`
   the background work its CLI keeps, by releasing that CLI as History does (its next reply starts
@@ -871,7 +929,8 @@ reservation:
 
 - when the window opened after the reservation, and how long it stayed open;
 - what kept it closed, each chat's command with how long it ran meanwhile, and the chats asked
-  to hand over, with when they read the request and how and when it ended;
+  to hand over, or told that the window waited for their background work alone, with when they read
+  that, how and when it ended, and what their CLI stopped;
 - what was stopped for it, and by which chat: a chat's stops go to the reservation it holds,
   or to the one it makes next in the same reply, since a chat clears the computer before it
   reserves as often as after;

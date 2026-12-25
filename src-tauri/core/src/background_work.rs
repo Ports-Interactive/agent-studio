@@ -56,6 +56,13 @@ pub struct Run {
     pub kind: &'static str,
     pub label: String,
     pub elapsed_ms: u64,
+    /// Whether it goes on until it is stopped, where its command says (`builds::lasts`), and the CLI's
+    /// own id of it, by which it stops it: for this computer's reservations
+    /// (`reservations::BackgroundWork`), never shown.
+    #[serde(skip)]
+    pub lasts: Option<bool>,
+    #[serde(skip)]
+    pub task: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -145,6 +152,12 @@ struct Tracked {
     /// A turn the CLI began by itself started it, which no reply records: its end only takes
     /// it off the list.
     unseen: bool,
+    /// Whether it goes on until it is stopped, where its command says.
+    lasts: Option<bool>,
+}
+/// Whether `command` goes on until it is stopped, where that says so.
+fn lasts(command: Option<&str>) -> Option<bool> {
+    crate::reservations::builds::lasts(command?)
 }
 
 impl Tracked {
@@ -173,6 +186,8 @@ impl Tracked {
                 .into()
             }),
             elapsed_ms: self.elapsed(),
+            lasts: self.lasts,
+            task: None,
         }
     }
 }
@@ -283,8 +298,8 @@ struct State {
     /// The last reply that read it, under which a turn the CLI began by itself lists its work.
     last: Option<String>,
     /// The calls of such a turn that may go on in the background, by call: whether each is a
-    /// Monitor, and its description.
-    launches: HashMap<String, (bool, Option<String>)>,
+    /// Monitor, its description, and whether it goes on until it is stopped.
+    launches: HashMap<String, (bool, Option<String>, Option<bool>)>,
     /// Outcomes the CLI reported for calls of the reply that follows, by record: one that
     /// ended after the last line its reply read is settled when the reply ends.
     ended: HashMap<String, &'static str>,
@@ -297,6 +312,16 @@ struct State {
 }
 
 impl State {
+    /// `tracked` as the list has it, with the task its call became.
+    fn run(&self, tracked: &Tracked) -> Run {
+        let call = tracked.tool.id.strip_prefix("claude:");
+        let mut tasks = self.tasks.iter();
+        let task = tasks.find(|(_, by)| Some(by.as_str()) == call);
+        Run {
+            task: task.map(|(task, _)| task.clone()),
+            ..tracked.run()
+        }
+    }
     /// A turn of the CLI's own begins: what ended since its last request began it.
     fn own_turn_began(&mut self) {
         self.own.get_or_insert_with(Own::default);
@@ -351,7 +376,9 @@ impl State {
                 && block["input"]["run_in_background"] == true;
             if block["type"] == "tool_use" && (monitor || shell) {
                 let description = block["input"]["description"].as_str().map(str::to_owned);
-                self.launches.insert(call.into(), (monitor, description));
+                let lasts = lasts(block["input"]["command"].as_str());
+                self.launches
+                    .insert(call.into(), (monitor, description, lasts));
             }
         }
     }
@@ -381,7 +408,7 @@ impl Watch {
     fn listed(&self, state: &State) -> Snapshot {
         Snapshot {
             conversation_id: self.conversation.clone(),
-            runs: state.tracked.iter().map(Tracked::run).collect(),
+            runs: state.tracked.iter().map(|t| state.run(t)).collect(),
             monitored: state.monitored(),
             own: state.own_turns(),
         }
@@ -532,6 +559,7 @@ impl Watch {
                         started: Tracked::start(tool),
                         detached: false,
                         unseen: false,
+                        lasts: lasts(tool.command()),
                     });
                     events.push(self.list(&state));
                 }
@@ -738,7 +766,7 @@ impl Watch {
                 if state.following.is_some() || value["is_backgrounded"] != true {
                     return;
                 }
-                let (Some((monitor, description)), Some(run_id)) =
+                let (Some((monitor, description, lasts)), Some(run_id)) =
                     (state.launches.remove(call), state.last.clone())
                 else {
                     return;
@@ -758,6 +786,7 @@ impl Watch {
                     started: Instant::now(),
                     detached: true,
                     unseen: true,
+                    lasts,
                 });
                 events.push(self.list(state));
             }
@@ -1120,6 +1149,46 @@ mod tests {
     }
     fn taken(events: &Arc<Mutex<Vec<Event>>>) -> Vec<Event> {
         std::mem::take(&mut *events.lock().unwrap())
+    }
+    /// A hand-over to a measurement stops a chat's background commands by the task each became, and a
+    /// window that waits for one alone tells its chat by what it runs (reservations/behind.rs). The
+    /// window is told neither.
+    #[test]
+    fn a_list_names_each_task_and_whether_it_lasts_for_reservations_alone() {
+        let (watch, _) = watch();
+        let mut decoder = ToolDecoder::default();
+        let mut follow = |line: Value| {
+            watch.observe(&line.to_string());
+            for tool in decoder.decode("claude", &line) {
+                watch.tool("run", &tool);
+            }
+        };
+        watch.follow("run");
+        follow(
+            json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"serve","name":"Bash","input":{"command":"npm run dev","description":"Serve the page","run_in_background":true}}]}}),
+        );
+        follow(
+            json!({"type":"system","subtype":"task_started","task_id":"b7","tool_use_id":"serve","task_type":"local_bash"}),
+        );
+        follow(
+            json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"serve","content":"Command running in background"}]},"tool_use_result":{"backgroundTaskId":"b7"}}),
+        );
+        for _ in 0..2 {
+            let run = watch.snapshot().runs.remove(0);
+            assert_eq!(
+                (run.kind, run.label.as_str()),
+                ("command", "Serve the page")
+            );
+            assert_eq!(run.lasts, Some(true));
+            assert_eq!(run.task.as_deref(), Some("b7"));
+            let shown = serde_json::to_value(&run).unwrap();
+            assert!(
+                shown.get("lasts").is_none() && shown.get("task").is_none(),
+                "{shown}"
+            );
+            // So it is once its reply ended.
+            watch.detach("run");
+        }
     }
     fn runs(event: &Event) -> Vec<(&str, &str, &str)> {
         match event {

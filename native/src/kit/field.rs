@@ -104,7 +104,8 @@ impl RenderOnce for Typed {
             state.set_editor_style(colors);
             state.on_context_menu(menu);
             let read = InputAccessibility::new(Some(Role::TextInput));
-            state.set_accessibility(read.with_label(Some(self.label)));
+            let hint = Some(state.presentation().placeholder().clone()).filter(|own| !own.is_empty());
+            state.set_accessibility(read.with_label(Some(self.label)).with_placeholder(hint));
         });
         let disabled = self.state.read(cx).presentation().is_disabled();
         div()
@@ -216,7 +217,8 @@ impl RenderOnce for TypedArea {
             let mut colors = ui::editor_colors(&look);
             colors.foreground = color;
             let read = InputAccessibility::new(Some(Role::MultilineTextInput));
-            state.set_accessibility(read.with_label(Some(self.label)));
+            let read = read.with_label(Some(self.label));
+            state.set_accessibility(read.with_placeholder(self.hint.clone()));
             state.on_context_menu(menu);
             state.set_editor_style(colors);
             state.set_editor_paddings(Edges::default());
@@ -262,6 +264,23 @@ impl RenderOnce for TypedArea {
                     .left_0()
                     .right(px(-KEPT) - hangs)
                     .child(ui::told_disabled(disabled, Textarea::new(&self.state))),
+            )
+            // How its text breaks is known once it was laid out this wide: as high as that has it then,
+            // whatever is kept as it was drawn around it.
+            .child(
+                gpui_kit::canvas(
+                    {
+                        let state = self.state.clone();
+                        move |_, window, cx| {
+                            let now = state.read(cx).display_map().wrap_row_count();
+                            if now.clamp(own.0, own.1) != lines {
+                                window.defer(cx, move |_, cx| state.update(cx, |_, cx| cx.notify()));
+                            }
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute(),
             )
     }
 }

@@ -12,7 +12,11 @@ use crate::{
     model::Provider,
     usage::{
         credits::CREDIT_USD,
-        estimate::{AccountKeys, Estimator, Live, records::Record, records::Records, worked},
+        estimate::{
+            self, AccountKeys, Estimator, Live,
+            records::{Record, Records},
+            worked,
+        },
     },
 };
 use agent_studio_core::sends::places::model_name;
@@ -306,7 +310,7 @@ pub fn facts(
         _ => cost,
     };
     let run_of = |record: &Record| (record.start, record.start.max(record.end.unwrap_or(now)));
-    for record in chats.iter().flat_map(|chat| chat.iter()) {
+    for record in estimate::used(chats) {
         // A fork's or a conflict copy's replies are the same runs.
         if !seen.insert(&record.run) {
             continue;

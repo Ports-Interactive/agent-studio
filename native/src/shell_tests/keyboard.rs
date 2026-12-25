@@ -193,19 +193,27 @@ fn every_control_of_a_new_chat_says_what_it_is() {
     says_what_it_is("composer", None);
 }
 
-#[test]
-fn every_control_of_settings_says_what_it_is() {
-    says_what_it_is("settings", Some("settings"));
-}
+/// The pages the design's sample world shows.
+const PAGES: [&str; 12] = [
+    "now",
+    "usage/limits",
+    "usage/costs",
+    "usage/time",
+    "usage/computer",
+    "settings/accounts",
+    "settings/agents",
+    "settings/look",
+    "settings/alerts",
+    "settings/computer",
+    "settings/data",
+    "settings/about",
+];
 
 #[test]
-fn every_control_of_connections_says_what_it_is() {
-    says_what_it_is("connections", Some("connections"));
-}
-
-#[test]
-fn every_control_of_the_cost_report_says_what_it_is() {
-    says_what_it_is("usage", Some("costs"));
+fn every_control_of_the_pages_says_what_it_is() {
+    for page in PAGES {
+        says_what_it_is("world", Some(page));
+    }
 }
 
 #[test]
@@ -277,14 +285,13 @@ fn the_keyboard_goes_through_the_window_as_it_reads(cx: &mut TestAppContext) {
 #[test]
 fn every_control_is_used_or_says_that_it_cannot() {
     let work = Some("00000000-0000-4000-8000-000000000502");
-    for (app, place) in [
+    let windows = [
         ("work", work),
         ("composer", None),
-        ("settings", Some("settings")),
-        ("connections", Some("connections")),
         ("screens", None),
         ("workflows", Some(WORKFLOW)),
-    ] {
+    ];
+    for (app, place) in windows.into_iter().chain(PAGES.map(|page| ("world", Some(page)))) {
         let mut cx = TestAppContext::single();
         let (_, cx) = scene(app, place, &mut cx);
         assert_eq!(testing::dead(cx), [""; 0], "{app}");

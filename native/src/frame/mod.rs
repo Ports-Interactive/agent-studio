@@ -353,16 +353,24 @@ pub fn toggle_panel(window: &Window, cx: &mut App) {
 }
 
 /// Goes to a page of Usage: `limits`, `costs`, `time` or `computer`.
-pub fn go_usage(page: &'static str, cx: &mut App) {
+pub fn go_usage(page: impl Into<SharedString>, cx: &mut App) {
     let model = cx.model().clone();
-    model.frame.update(cx, |frame, _| frame.usage = page.into());
+    let page = page.into();
+    model.frame.update(cx, |frame, cx| {
+        frame.usage = page;
+        cx.notify();
+    });
     model.nav.update(cx, |nav, cx| nav.go(Place::Usage, cx));
 }
 
 /// Goes to a page of Settings by its name.
 pub fn go_setting(page: impl Into<SharedString>, cx: &mut App) {
     let model = cx.model().clone();
-    model.frame.update(cx, |frame, _| frame.setting = page.into());
+    let page = page.into();
+    model.frame.update(cx, |frame, cx| {
+        frame.setting = page;
+        cx.notify();
+    });
     model.nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
 }
 

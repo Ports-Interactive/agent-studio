@@ -43,7 +43,15 @@ fn draw(piece: &str, window: &mut Window, cx: &mut App) -> Option<El> {
             .key("gauge")
             .press(|_, _, cx| frame::go_usage("computer", cx)),
         "usage" => page("costs", "chart-column", "Usage", Place::Usage, cx),
-        "accounts" => page("connections", "plug", "Accounts", Place::Connections, cx),
+        "accounts" => {
+            let model = cx.model();
+            let on = *model.nav.read(cx).place() == Place::Settings
+                && model.frame.read(cx).setting == "accounts";
+            ib("plug", "Accounts")
+                .key("connections")
+                .class_if(on, "is-on")
+                .press(|_, _, cx| frame::go_setting("accounts", cx))
+        }
         "settings" => page("settings", "settings", "Settings", Place::Settings, cx),
         "time" => ib("clock", "Time and cost")
             .key("time")

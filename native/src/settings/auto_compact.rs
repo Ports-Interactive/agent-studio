@@ -1,85 +1,62 @@
-//! AutoCompactSettings.svelte and AutoCompactPicker.svelte: the size from which chats compact by
-//! themselves, for new chats of each agent on every device of the workspace, and, with the picker
-//! alone, for one chat (src/lib/auto-compact-defaults.ts).
-use super::parts::{alert, field as labelled, follow_settings, keep, then};
+//! The size from which chats compact by themselves, for new chats of each agent on every device of the
+//! workspace (src/lib/auto-compact-defaults.ts), and from which context an idle Claude chat this
+//! computer runs compacts before its prompt cache expires (src/lib/idle-compact.ts).
+use super::parts::{Kept, alert, follow_settings, keep, section, then};
 use crate::{
     format,
-    look::HasLook,
+    kit::{Choice, El, el, field, go, opt, pick},
     model::{HasModel, Provider},
-    ui::{Button, Choice, card, field, part, picker},
 };
 use gpui_kit::{
-    App, AppContext as _, Context, ElementId, Entity, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Render, RenderOnce, SharedString, Styled, Window,
-    base::input::InputState, div, px,
+    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window,
+    base::input::{InputEvent, InputState},
 };
 use serde_json::Value;
-use std::rc::Rc;
 
-/// The sizes offered beside Automatic.
-const SIZES: [u64; 4] = [100_000, 200_000, 500_000, 1_000_000];
-/// What the field for any other size holds as it opens.
-const FIRST: &str = "200000";
-const AUTOMATIC: &str = "auto";
-const CUSTOM: &str = "custom";
+/// The sizes offered beside Automatic, and those of an idle chat.
+const SIZES: [u64; 5] = [100_000, 200_000, 400_000, 500_000, 1_000_000];
+const IDLE: [u64; 3] = [100_000, 200_000, 300_000];
 
-type OnChange = Rc<dyn Fn(Option<u64>, &mut Window, &mut App)>;
-
-/// A size chats compact at by themselves: Automatic, which leaves it to the CLI, one of a few, or any
-/// other.
-#[derive(IntoElement)]
-pub struct AutoCompactPicker {
-    id: ElementId,
-    label: SharedString,
-    tokens: Option<u64>,
-    size_label: SharedString,
-    disabled: bool,
-    on_change: Option<OnChange>,
+/// Which size is chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Of {
+    New(Provider),
+    Idle,
 }
 
-/// The picker of a size, `tokens` now, or none for Automatic. It is as wide as its form, with a field
-/// below it while another size is typed.
-pub fn auto_compact_picker(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    tokens: Option<u64>,
-) -> AutoCompactPicker {
-    AutoCompactPicker {
-        id: id.into(),
-        label: label.into(),
-        tokens,
-        size_label: "Auto-compaction tokens".into(),
-        disabled: false,
-        on_change: None,
-    }
-}
-
-impl AutoCompactPicker {
-    /// The name of the field another size is typed in.
-    pub fn size_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.size_label = label.into();
-        self
+impl Of {
+    fn id(self) -> &'static str {
+        match self {
+            Self::New(provider) => provider.id(),
+            Self::Idle => "idle",
+        }
     }
 
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
+    fn path(self) -> &'static [&'static str] {
+        match self {
+            Self::New(Provider::Claude) => &["autoCompactDefaults", "claude"],
+            Self::New(_) => &["autoCompactDefaults", "codex"],
+            Self::Idle => &["preferences", "idleCompactTokens"],
+        }
     }
 
-    /// Told of the size chosen, or none for Automatic.
-    pub fn on_change(
-        mut self,
-        on_change: impl Fn(Option<u64>, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_change = Some(Rc::new(on_change));
-        self
+    fn now(self, cx: &App) -> Option<u64> {
+        let settings = cx.model().workspace.read(cx).settings();
+        match self {
+            Self::New(Provider::Claude) => settings.auto_compact_defaults.claude,
+            Self::New(Provider::Codex) => settings.auto_compact_defaults.codex,
+            Self::New(Provider::Gemini) => None,
+            Self::Idle => settings.preferences.idle_compact_tokens,
+        }
     }
 }
 
-/// Whether another size is typed, and what is.
-struct Typing {
-    open: bool,
-    size: Entity<InputState>,
+/// What can be chosen: none, a size, or to type one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Size {
+    None,
+    Tokens(u64),
+    Other,
 }
 
 /// The size `text` says, a whole number of tokens.
@@ -88,188 +65,159 @@ fn size_of(text: &str) -> Option<u64> {
 }
 
 /// The sizes to choose from. One set some other way stays a choice.
-fn choices(tokens: Option<u64>) -> Vec<Choice> {
-    let mut sizes = SIZES.to_vec();
+fn choices(of: Of, tokens: Option<u64>) -> Vec<Choice<Size>> {
+    let (offered, none): (&[u64], _) = match of {
+        Of::Idle => (&IDLE, "Never"),
+        Of::New(_) => (&SIZES, "Automatic"),
+    };
+    let mut sizes = offered.to_vec();
     sizes.extend(tokens);
     sizes.sort_unstable();
     sizes.dedup();
     let size = |size: u64| {
-        let name = format!("{} tokens", format::count(size as i64));
-        Choice::new(size.to_string(), name)
+        let compact = format::compact(size as f64);
+        let name = match of {
+            Of::Idle => format!("From {compact} tokens"),
+            Of::New(_) => format!("{compact} tokens"),
+        };
+        Choice::new(Size::Tokens(size), name)
     };
+    let other = (of != Of::Idle).then(|| Choice::new(Size::Other, "Another size…"));
     let sizes = sizes.into_iter().map(size);
-    let first = Choice::new(AUTOMATIC, "Automatic");
-    let last = Choice::new(CUSTOM, "Custom size…");
-    [first].into_iter().chain(sizes).chain([last]).collect()
+    [Choice::new(Size::None, none)]
+        .into_iter()
+        .chain(sizes)
+        .chain(other)
+        .collect()
 }
 
-impl RenderOnce for AutoCompactPicker {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let key = (self.id.clone(), "typing");
-        let typing = window.use_keyed_state(key, cx, |window, cx| Typing {
-            open: false,
-            size: cx.new(|cx| InputState::new(window, cx).default_value(FIRST)),
-        });
-        let (open, size) = {
-            let typing = typing.read(cx);
-            (typing.open, typing.size.clone())
-        };
-        let value = match self.tokens {
-            _ if open => CUSTOM.to_owned(),
-            Some(tokens) => tokens.to_string(),
-            None => AUTOMATIC.to_owned(),
-        };
-        let on_change = self.on_change.unwrap_or_else(|| Rc::new(|_, _, _| {}));
-        let set_open = {
-            let typing = typing.clone();
-            move |open: bool, cx: &mut App| {
-                typing.update(cx, |typing, cx| {
-                    typing.open = open;
-                    cx.notify();
-                })
-            }
-        };
-        let (chosen, opens) = (on_change.clone(), set_open.clone());
-        let sizes = picker(
-            self.id.clone(),
-            self.label,
-            Rc::new(choices(self.tokens)),
-            value,
-        )
-        .field()
-        .disabled(self.disabled)
-        .on_change(move |id, window, cx| {
-            let custom = id == CUSTOM;
-            opens(custom, cx);
-            if !custom {
-                chosen(id.parse().ok(), window, cx);
-            }
-        });
-        let custom = open.then(|| {
-            let typed = size_of(&size.read(cx).value());
-            let keys = size.clone();
-            let apply = Button::new(part(&self.id, "apply"), "Apply")
-                .small()
-                .disabled(self.disabled || typed.is_none())
-                .on_click(move |_, window, cx| {
-                    on_change(typed, window, cx);
-                    set_open(false, cx);
-                });
-            div()
-                .flex()
-                .gap(px(6.))
-                .capture_key_down(move |event: &KeyDownEvent, window, cx| {
-                    // A number's field steps with the arrows.
-                    let step: i64 = match event.keystroke.key.as_str() {
-                        "up" => 1,
-                        "down" => -1,
-                        _ => return,
-                    };
-                    let now = size_of(&keys.read(cx).value()).unwrap_or(0);
-                    let next = now.saturating_add_signed(step).max(1).to_string();
-                    keys.update(cx, |size, cx| size.set_value(next, window, cx));
-                    cx.stop_propagation();
-                })
-                .child(div().flex_1().min_w(px(0.)).child(
-                    field(part(&self.id, "size"), self.size_label, &size).disabled(self.disabled),
-                ))
-                .child(apply)
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .min_w(px(0.))
-            .child(sizes)
-            .children(custom)
-    }
-}
-
-pub(super) struct AutoCompact {
+pub(super) struct Compaction {
+    /// The one another size is typed for.
+    types: Option<(Of, Entity<InputState>)>,
     busy: bool,
     error: Option<SharedString>,
 }
 
-impl AutoCompact {
+impl Compaction {
     pub(super) fn new(cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             follow_settings(cx, |_, cx| cx.notify());
             Self {
+                types: None,
                 busy: false,
                 error: None,
             }
         })
     }
 
-    /// Has new chats of `provider` compact at `tokens`. Chats that exist keep theirs.
-    fn change(&mut self, provider: Provider, tokens: Option<u64>, cx: &mut Context<Self>) {
-        let now = tokens_of(provider, cx);
+    /// Keeps `tokens`. Chats that exist keep theirs.
+    fn change(&mut self, of: Of, tokens: Option<u64>, cx: &mut Context<Self>) {
+        let now = of.now(cx);
+        self.types = None;
+        cx.notify();
         if now == tokens {
             return;
         }
         self.busy = true;
         self.error = None;
-        let path: &'static [&'static str] = match provider {
-            Provider::Claude => &["autoCompactDefaults", "claude"],
-            _ => &["autoCompactDefaults", "codex"],
-        };
-        let saved = keep(vec![(path, tokens.map(Value::from))], cx);
+        let setting: Kept = (of.path(), tokens.map(Value::from));
+        let saved = keep(vec![setting], cx);
         then(cx, saved, move |card, saved, cx| {
             card.busy = false;
-            match saved {
-                Ok(()) => {
+            match (saved, of) {
+                (Ok(()), Of::New(provider)) => {
                     let next = cx.model().next.clone();
                     next.update(cx, |next, cx| next.follow_size(provider, now, tokens, cx));
                 }
-                Err(()) => card.error = Some("The setting could not be saved.".into()),
+                (Ok(()), Of::Idle) => {}
+                (Err(()), _) => card.error = Some("The setting could not be saved.".into()),
             }
         });
-        cx.notify();
     }
-}
 
-/// The size new chats of `provider` start with.
-fn tokens_of(provider: Provider, cx: &App) -> Option<u64> {
-    let settings = cx.model().workspace.read(cx).settings();
-    let sizes = &settings.auto_compact_defaults;
-    match provider {
-        Provider::Claude => sizes.claude,
-        Provider::Codex => sizes.codex,
-        Provider::Gemini => None,
+    fn choose(&mut self, of: Of, size: Size, window: &mut Window, cx: &mut Context<Self>) {
+        match size {
+            Size::None => self.change(of, None, cx),
+            Size::Tokens(tokens) => self.change(of, Some(tokens), cx),
+            Size::Other => {
+                let first = of.now(cx).unwrap_or(200_000).to_string();
+                let field = cx.new(|cx| InputState::new(window, cx).default_value(first));
+                cx.subscribe(&field, move |card: &mut Self, field, told, cx| match told {
+                    InputEvent::PressEnter { .. } => {
+                        if let Some(size) = size_of(&field.read(cx).value()) {
+                            card.change(of, Some(size), cx);
+                        }
+                    }
+                    _ => cx.notify(),
+                })
+                .detach();
+                field.update(cx, |field, cx| field.focus(window, cx));
+                self.types = Some((of, field));
+                cx.notify();
+            }
+        }
     }
-}
 
-impl Render for AutoCompact {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = cx.look();
-        let agents = [Provider::Claude, Provider::Codex].map(|provider| {
-            let id = SharedString::from(format!("compact-{}", provider.id()));
-            let label = format!("New {} chats", provider.name());
-            let change = cx.processor(move |card: &mut Self, tokens, _, cx| {
-                card.change(provider, tokens, cx);
-            });
-            let sizes = auto_compact_picker(id, label.clone(), tokens_of(provider, cx))
-                .size_label(format!("{} auto-compaction tokens", provider.name()))
-                .disabled(self.busy)
-                .on_change(change);
-            // Side by side while both have room.
-            labelled(label, None, sizes, cx)
-                .flex_grow(1.)
-                .flex_shrink(1.)
-                .flex_basis(look.text_px(220.))
+    fn line(
+        &self,
+        of: Of,
+        name: &'static str,
+        note: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> Vec<El> {
+        let tokens = of.now(cx);
+        let typed = self
+            .types
+            .as_ref()
+            .filter(|(own, _)| *own == of)
+            .map(|(_, field)| field.clone());
+        let value = match (tokens, &typed) {
+            (_, Some(_)) => Size::Other,
+            (Some(tokens), None) => Size::Tokens(tokens),
+            (None, None) => Size::None,
+        };
+        let choose = cx.processor(move |card: &mut Self, size, window, cx| {
+            card.choose(of, size, window, cx);
         });
-        card("fold-vertical", "Auto-compaction")
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_start()
-                    .gap(px(14.))
-                    .max_w(look.text_px(560.))
-                    .mt(px(14.))
-                    .children(agents),
-            )
-            .children(self.error.clone().map(|error| alert(error, cx)))
+        let picks = pick(name, value, choices(of, tokens), choose)
+            .off(self.busy)
+            .draw();
+        let key = SharedString::from(format!("compact-{}", of.id()));
+        let line = opt(name, note.map(Into::into), vec![picks.key(key).into()]);
+        let typing = typed.map(|typed| {
+            let size = size_of(&typed.read(cx).value());
+            let own = cx.weak_entity();
+            let uses =
+                go("Use it")
+                    .key("use-size")
+                    .disabled(size.is_none())
+                    .press(move |_, _, cx| {
+                        let _ = own.update(cx, |card, cx| card.change(of, size, cx));
+                    });
+            el("div.acts")
+                .child(field(&typed, "Tokens").key("size"))
+                .child(uses)
+        });
+        [line].into_iter().chain(typing).collect()
+    }
+}
+
+impl Render for Compaction {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let claude = self.line(
+            Of::New(Provider::Claude),
+            "Compact Claude chats at",
+            None,
+            cx,
+        );
+        let codex = self.line(Of::New(Provider::Codex), "Compact Codex chats at", None, cx);
+        let before = Some("Before their cache runs out");
+        let idle = self.line(Of::Idle, "Compact idle chats", before, cx);
+        section("compaction")
+            .children(claude)
+            .children(codex)
+            .children(idle)
+            .children(self.error.clone().map(alert))
     }
 }
 
@@ -279,17 +227,28 @@ mod tests {
 
     #[test]
     fn sizes_stand_in_order_with_one_set_elsewhere_among_them() {
-        format::set_locale("en-US");
-        let names = |tokens| {
-            let choices = choices(tokens).into_iter();
+        let names = |of, tokens| {
+            let choices = choices(of, tokens).into_iter();
             choices
                 .map(|choice| choice.name.to_string())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names(None).len(), 6);
-        assert_eq!(names(Some(200_000)).len(), 6);
-        assert_eq!(names(Some(300_000))[3], "300,000 tokens");
-        assert_eq!(names(Some(300_000)).last().unwrap(), "Custom size…");
+        let claude = Of::New(Provider::Claude);
+        assert_eq!(names(claude, None).len(), 7);
+        assert_eq!(names(claude, Some(200_000)).len(), 7);
+        assert_eq!(names(claude, Some(300_000))[3], "300K tokens");
+        assert_eq!(
+            names(claude, Some(300_000)).last().unwrap(),
+            "Another size…"
+        );
+        let usual = [
+            "Never",
+            "From 100K tokens",
+            "From 200K tokens",
+            "From 300K tokens",
+        ];
+        assert_eq!(names(Of::Idle, None), usual);
+        assert_eq!(names(Of::Idle, Some(150_000))[2], "From 150K tokens");
         assert_eq!(size_of(" 1200 "), Some(1200));
         assert!(
             [" ", "0", "-5", "1.5", "many"]

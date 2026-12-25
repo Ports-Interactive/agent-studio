@@ -6,7 +6,7 @@ use crate::{
     model::{HasModel, Place, staged::Staged},
     settings::Played,
     sidebar,
-    testing::{self, click, keys, place, settle},
+    testing::{self, choose, click, keys, place, settle},
 };
 use gpui_kit::{SharedString, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
@@ -49,7 +49,7 @@ fn words_are_looked_for_in_a_chat_alone(cx: &mut TestAppContext) {
         assert_eq!(on(cx), before);
         assert!(place("find-close", cx).is_none());
     }
-    for page in [Place::Settings, Place::Usage, Place::Connections] {
+    for page in [Place::Settings, Place::Usage, Place::Now] {
         cx.update(|_, cx| go(page, cx));
         settle(cx);
         keys("ctrl-f f3", cx);
@@ -189,12 +189,12 @@ fn a_new_chat_moves_to_the_least_used_account_as_settings_asks(cx: &mut TestAppC
     assert_eq!(account(cx).as_deref(), Some("mine"));
     // High enough for the whole page.
     cx.simulate_resize(size(px(1200.), px(4000.)));
-    cx.update(|_, cx| go(Place::Settings, cx));
+    cx.update(|_, cx| crate::frame::go_setting("agents", cx));
     settle(cx);
-    click("balance", cx);
+    choose("balance", "The least used account", cx);
     assert_eq!(account(cx).as_deref(), Some("other"));
     // Turned off again, the chat keeps the account it has.
-    click("balance", cx);
+    choose("balance", "The account used last", cx);
     assert_eq!(account(cx).as_deref(), Some("other"));
 }
 

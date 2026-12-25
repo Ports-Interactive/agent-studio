@@ -47,7 +47,7 @@ pub struct Reading {
     pub rows: Vec<(&'static str, String)>,
 }
 
-const NOT_REPORTED: &str = "Not reported";
+pub const NOT_REPORTED: &str = "Not reported";
 
 fn known(value: Option<f64>) -> Option<f64> {
     value.filter(|value| value.is_finite() && *value >= 0.)

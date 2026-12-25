@@ -6,9 +6,9 @@ use crate::{
     ui::{self, Measures},
 };
 use gpui_kit::{
-    AnyElement, App, AppContext, Bounds, Context, Entity, IntoElement, KeyUpEvent, Keystroke,
-    Modifiers, OperatingSystem, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, Styled,
-    TestAppContext, VisualTestContext, Window, base::Root, div, point, px, size,
+    AnyElement, AnyView, App, AppContext, Bounds, Context, Entity, IntoElement, KeyUpEvent,
+    Keystroke, Modifiers, OperatingSystem, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent,
+    Styled, TestAppContext, VisualTestContext, Window, base::Root, div, point, px, size,
 };
 use std::{collections::BTreeMap, time::Duration};
 
@@ -58,11 +58,52 @@ pub fn stage_over(cx: &mut TestAppContext) -> &mut VisualTestContext {
         let nav = cx.model().nav.read(cx);
         let over: Vec<_> = nav.over().map(|(_, view)| view.clone()).collect();
         let page = crate::kit::page(cx);
-        over.into_iter().fold(page, |page, view| page.put(view)).into_any_element()
+        over.into_iter()
+            .fold(page, |page, view| page.put(view))
+            .into_any_element()
     });
     cx.simulate_resize(size(px(1200.), px(1000.)));
     settle(cx);
     cx
+}
+
+/// A window high enough for all of a page, which holds the one `make` makes as the shell lays it, with
+/// what is opened over it.
+pub fn stage_page(
+    cx: &mut TestAppContext,
+    make: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+) -> &mut VisualTestContext {
+    use crate::kit::{self, el};
+    let mut made = None;
+    let (_, cx) = stage(cx, move |window, cx| {
+        let shown = made.get_or_insert_with(|| make(window, cx)).clone();
+        let main = el("main.main").key("main").put(shown);
+        let sheet = el("div.sheet").key("sheet").child(main);
+        let nav = cx.model().nav.read(cx);
+        let over: Vec<_> = nav.over().map(|(_, view)| view.clone()).collect();
+        let page = kit::page(cx).child(el("div.win.no-side").child(sheet));
+        let page = over.into_iter().fold(page, |page, view| page.put(view));
+        page.put(kit::over(cx)).into_any_element()
+    });
+    cx.simulate_resize(size(px(1200.), px(3000.)));
+    settle(cx);
+    cx
+}
+
+/// What the window tells for a moment, if anything.
+pub fn told_now(cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| {
+        crate::kit::over(cx)
+            .read(cx)
+            .toast()
+            .map(|toast| toast.text.to_string())
+    })
+}
+
+/// Chooses the entry `name` of the menu or the list that opens at `at`.
+pub fn choose(at: &str, name: &str, cx: &mut VisualTestContext) {
+    click(at, cx);
+    click(&format!("menu/{name}"), cx);
 }
 
 /// The numbers of `line` to a thousandth: what is moved as it was drawn is off by less than that.
@@ -199,8 +240,13 @@ pub fn places(names: &str, cx: &mut VisualTestContext) -> Vec<(String, Bounds<Pi
     })
 }
 
+#[track_caller]
 pub fn click(name: &str, cx: &mut VisualTestContext) {
-    let place = place(name, cx).unwrap_or_else(|| panic!("there is no {name}"));
+    let place = place(name, cx).unwrap_or_else(|| {
+        let near = name.split(['/', ':']).next().unwrap_or(name);
+        let near: Vec<String> = places(near, cx).into_iter().map(|(name, _)| name).collect();
+        panic!("there is no {name}, of {near:?}")
+    });
     let window = cx.update(|window, _| Bounds::new(point(px(0.), px(0.)), window.viewport_size()));
     assert!(
         window.contains(&place.center()),
@@ -281,11 +327,23 @@ pub fn reads(cx: &mut VisualTestContext) -> Vec<String> {
 /// The texts the window draws in sight that assistive technology is told nowhere: whoever does not see
 /// them does not know of them. Marks and dots between words say nothing to begin with.
 pub fn silent(cx: &mut VisualTestContext) -> Vec<String> {
-    let told = reads(cx);
+    let mut told = reads(cx);
+    let hints = told_nodes(cx).into_iter();
+    told.extend(
+        hints.filter_map(|(_, node)| Some(node["aria"]["placeholder"].as_str()?.to_owned())),
+    );
     let drawn = cx.update(|window, _| window.drawn_texts());
     let is_told = |text: &str| {
         // One that is cut where its room ends is told whole.
         let text = text.trim().trim_end_matches('…');
+        // `2/5` is told as 2 of 5.
+        let written = text.split_once('/').filter(|(one, all)| {
+            let count =
+                |part: &str| !part.is_empty() && part.chars().all(|own| own.is_ascii_digit());
+            count(one) && count(all)
+        });
+        let written = written.map(|(one, all)| format!("{one} of {all}"));
+        let text = written.as_deref().unwrap_or(text);
         let within = |line: &String| {
             line.match_indices(text).any(|(at, _)| {
                 let before = line[..at].chars().next_back();
@@ -308,6 +366,16 @@ pub fn silent(cx: &mut VisualTestContext) -> Vec<String> {
 pub fn told(cx: &mut VisualTestContext) -> Vec<String> {
     let nodes = told_nodes(cx).into_iter();
     nodes.map(|(line, _)| line).collect()
+}
+
+/// What assistive technology is told beside the names of things, as what shows while the pointer rests on
+/// them.
+pub fn described(cx: &mut VisualTestContext) -> Vec<String> {
+    reads(cx);
+    let nodes = told_nodes(cx).into_iter();
+    let nodes =
+        nodes.filter_map(|(_, node)| Some(node["aria"]["description"].as_str()?.to_owned()));
+    nodes.collect()
 }
 
 /// What assistive technology is told that cannot be used now, as `reads` has it.

@@ -1,21 +1,36 @@
 {
   "ink": {
-    "size": [640, 384],
-    "themes": ["dark"],
+    "size": [
+      640,
+      384
+    ],
+    "themes": [
+      "dark"
+    ],
     "shots": {
       "rest": []
     }
   },
   "icons": {
-    "size": [280, 270],
-    "themes": ["dark"],
+    "size": [
+      280,
+      270
+    ],
+    "themes": [
+      "dark"
+    ],
     "shots": {
       "rest": []
     }
   },
   "icons-at-100": {
-    "size": [280, 270],
-    "themes": ["dark"],
+    "size": [
+      280,
+      270
+    ],
+    "themes": [
+      "dark"
+    ],
     "of": "icons",
     "differs": [
       {
@@ -39,8 +54,13 @@
     }
   },
   "icons-at-125": {
-    "size": [280, 270],
-    "themes": ["dark"],
+    "size": [
+      280,
+      270
+    ],
+    "themes": [
+      "dark"
+    ],
     "of": "icons",
     "scale": 1.25,
     "shots": {
@@ -48,8 +68,13 @@
     }
   },
   "icons-at-200": {
-    "size": [280, 270],
-    "themes": ["dark"],
+    "size": [
+      280,
+      270
+    ],
+    "themes": [
+      "dark"
+    ],
     "of": "icons",
     "scale": 2,
     "shots": {
@@ -57,158 +82,454 @@
     }
   },
   "text": {
-    "size": [720, 340],
+    "size": [
+      720,
+      340
+    ],
     "shots": {
       "rest": []
     }
   },
   "buttons": {
-    "size": [720, 250],
+    "size": [
+      720,
+      250
+    ],
     "shots": {
       "rest": [],
-      "hover-primary": [["hover", "primary"]],
-      "hover-secondary": [["hover", "secondary"]],
-      "hover-danger": [["hover", "danger"]],
-      "hover-text": [["hover", "text"]],
-      "hover-icon": [["hover", "icon"]],
-      "press-primary": [["press", "primary"]],
-      "press-icon": [["press", "icon"]],
-      "press-secondary-40ms": [
-        ["press", "secondary"],
-        ["wait", 40]
+      "hover-primary": [
+        [
+          "hover",
+          "primary"
+        ]
       ],
-      "focus-primary": [["key", "Tab"]],
-      "focus-icon": [["key", "Tab", 7]]
+      "hover-secondary": [
+        [
+          "hover",
+          "secondary"
+        ]
+      ],
+      "hover-danger": [
+        [
+          "hover",
+          "danger"
+        ]
+      ],
+      "hover-text": [
+        [
+          "hover",
+          "text"
+        ]
+      ],
+      "hover-icon": [
+        [
+          "hover",
+          "icon"
+        ]
+      ],
+      "press-primary": [
+        [
+          "press",
+          "primary"
+        ]
+      ],
+      "press-icon": [
+        [
+          "press",
+          "icon"
+        ]
+      ],
+      "press-secondary-40ms": [
+        [
+          "press",
+          "secondary"
+        ],
+        [
+          "wait",
+          40
+        ]
+      ],
+      "focus-primary": [
+        [
+          "key",
+          "Tab"
+        ]
+      ],
+      "focus-icon": [
+        [
+          "key",
+          "Tab",
+          7
+        ]
+      ]
     }
   },
   "choices": {
-    "size": [560, 220],
+    "size": [
+      560,
+      220
+    ],
     "shots": {
       "rest": [],
-      "hover-box": [["hover", "off/box"]],
-      "check": [["click", "off/box"]],
+      "hover-box": [
+        [
+          "hover",
+          "off/box"
+        ]
+      ],
+      "check": [
+        [
+          "click",
+          "off/box"
+        ]
+      ],
       "check-40ms": [
-        ["click", "off/box"],
-        ["wait", 40]
+        [
+          "click",
+          "off/box"
+        ],
+        [
+          "wait",
+          40
+        ]
       ],
-      "focus-box": [["key", "Tab"]],
-      "hover-segment": [["hover", "segmented/wide"]],
-      "choose": [["click", "segmented/wide"]],
+      "focus-box": [
+        [
+          "key",
+          "Tab"
+        ]
+      ],
+      "hover-segment": [
+        [
+          "hover",
+          "segmented/wide"
+        ]
+      ],
+      "choose": [
+        [
+          "click",
+          "segmented/wide"
+        ]
+      ],
       "arrow": [
-        ["key", "Tab", 3],
-        ["key", "ArrowRight"]
+        [
+          "key",
+          "Tab",
+          3
+        ],
+        [
+          "key",
+          "ArrowRight"
+        ]
       ],
-      "hover-slider": [["hover", "slider"]],
+      "hover-slider": [
+        [
+          "hover",
+          "slider"
+        ]
+      ],
       "slide": [
-        ["key", "Tab", 5],
-        ["key", "ArrowRight", 3]
+        [
+          "key",
+          "Tab",
+          5
+        ],
+        [
+          "key",
+          "ArrowRight",
+          3
+        ]
       ],
-      "drag": [["press", "slider"]],
-      "focus-hue": [["key", "Tab", 6]]
+      "drag": [
+        [
+          "press",
+          "slider"
+        ]
+      ],
+      "focus-hue": [
+        [
+          "key",
+          "Tab",
+          6
+        ]
+      ]
     }
   },
   "fields": {
-    "size": [500, 200],
+    "size": [
+      500,
+      200
+    ],
     "shots": {
       "rest": [],
-      "hover": [["hover", "name"]],
-      "focus": [["click", "empty"]],
-      "hover-stepper": [["hover", "stepper"]],
+      "hover": [
+        [
+          "hover",
+          "name"
+        ]
+      ],
+      "focus": [
+        [
+          "click",
+          "empty"
+        ]
+      ],
+      "hover-stepper": [
+        [
+          "hover",
+          "stepper"
+        ]
+      ],
       "step": [
-        ["key", "Tab", 5],
-        ["key", "ArrowUp"]
+        [
+          "key",
+          "Tab",
+          5
+        ],
+        [
+          "key",
+          "ArrowUp"
+        ]
       ]
     }
   },
   "pickers": {
-    "size": [660, 420],
+    "size": [
+      660,
+      420
+    ],
     "shots": {
       "rest": [],
-      "hover": [["hover", "model"]],
-      "open": [["click", "model"]],
+      "hover": [
+        [
+          "hover",
+          "model"
+        ]
+      ],
+      "open": [
+        [
+          "click",
+          "model"
+        ]
+      ],
       "open-45ms": [
-        ["click", "model"],
-        ["wait", 45]
+        [
+          "click",
+          "model"
+        ],
+        [
+          "wait",
+          45
+        ]
       ],
       "field": [
-        ["click", "theme"],
-        ["key", "ArrowDown"]
+        [
+          "click",
+          "theme"
+        ],
+        [
+          "key",
+          "ArrowDown"
+        ]
       ],
       "search": [
-        ["click", "font"],
-        ["type", "co"]
+        [
+          "click",
+          "font"
+        ],
+        [
+          "type",
+          "co"
+        ]
       ],
-      "slider": [["click", "reasoning"]],
+      "slider": [
+        [
+          "click",
+          "reasoning"
+        ]
+      ],
       "slider-key": [
-        ["click", "reasoning"],
-        ["key", "ArrowLeft"]
+        [
+          "click",
+          "reasoning"
+        ],
+        [
+          "key",
+          "ArrowLeft"
+        ]
       ],
-      "hover-icon": [["hover", "icon"]],
-      "hover-accent": [["hover", "accent"]]
+      "hover-icon": [
+        [
+          "hover",
+          "icon"
+        ]
+      ],
+      "hover-accent": [
+        [
+          "hover",
+          "accent"
+        ]
+      ]
     }
   },
   "overlays": {
-    "size": [1200, 720],
+    "size": [
+      1200,
+      720
+    ],
     "shots": {
       "rest": [],
-      "dialog": [["click", "open"]],
-      "dialog-60ms": [
-        ["click", "open"],
-        ["wait", 60]
+      "dialog": [
+        [
+          "click",
+          "open"
+        ]
       ],
-      "menu": [["click", "more"]],
-      "menu-key": [["click", "more"], ["away"], ["key", "ArrowDown"]]
+      "dialog-60ms": [
+        [
+          "click",
+          "open"
+        ],
+        [
+          "wait",
+          60
+        ]
+      ],
+      "menu": [
+        [
+          "click",
+          "more"
+        ]
+      ],
+      "menu-key": [
+        [
+          "click",
+          "more"
+        ],
+        [
+          "away"
+        ],
+        [
+          "key",
+          "ArrowDown"
+        ]
+      ]
     }
   },
   "scrolling": {
-    "size": [820, 230],
+    "size": [
+      820,
+      230
+    ],
     "shots": {
       "rest": [],
-      "focus-text": [["click", "text"]],
-      "hover-text": [["hover", "empty"]],
-      "hover-thumb": [["hover", "thumb"]],
-      "press-thumb": [["press", "thumb"]]
+      "focus-text": [
+        [
+          "click",
+          "text"
+        ]
+      ],
+      "hover-text": [
+        [
+          "hover",
+          "empty"
+        ]
+      ],
+      "hover-thumb": [
+        [
+          "hover",
+          "thumb"
+        ]
+      ],
+      "press-thumb": [
+        [
+          "press",
+          "thumb"
+        ]
+      ]
     }
   },
   "scrolling-middle": {
     "of": "scrolling",
     "alone": true,
-    "size": [820, 230],
+    "size": [
+      820,
+      230
+    ],
     "shots": {
-      "down": [["middle", "down"]],
-      "across": [["middle", "across"]]
-    }
-  },
-  "cards": {
-    "size": [900, 910],
-    "shots": {
-      "rest": [],
-      "hover-maximize": [["hover", "maximize"]],
-      "hover-close": [["hover", "close"]],
-      "notes": [["click", "notes"], ["away"]]
+      "down": [
+        [
+          "middle",
+          "down"
+        ]
+      ],
+      "across": [
+        [
+          "middle",
+          "across"
+        ]
+      ]
     }
   },
   "marks": {
-    "size": [560, 220],
+    "size": [
+      560,
+      220
+    ],
     "shots": {
       "rest": [],
-      "hover-tab": [["hover", "tabs/month"]],
-      "choose-tab": [["click", "tabs/month"]]
+      "hover-tab": [
+        [
+          "hover",
+          "tabs/month"
+        ]
+      ],
+      "choose-tab": [
+        [
+          "click",
+          "tabs/month"
+        ]
+      ]
     }
   },
   "colors": {
-    "size": [560, 360],
+    "size": [
+      560,
+      360
+    ],
     "shots": {
       "rest": [],
-      "hover": [["hover", "accent"]],
-      "open": [["click", "accent"]],
+      "hover": [
+        [
+          "hover",
+          "accent"
+        ]
+      ],
+      "open": [
+        [
+          "click",
+          "accent"
+        ]
+      ],
       "pick": [
-        ["click", "accent"],
-        ["click", "accent/area"]
+        [
+          "click",
+          "accent"
+        ],
+        [
+          "click",
+          "accent/area"
+        ]
       ],
       "hue": [
-        ["click", "accent"],
-        ["click", "accent/hue"]
+        [
+          "click",
+          "accent"
+        ],
+        [
+          "click",
+          "accent/hue"
+        ]
       ]
     }
   },
@@ -220,8 +541,13 @@
       },
       "corners": 1.6
     },
-    "size": [640, 240],
-    "themes": ["dark"],
+    "size": [
+      640,
+      240
+    ],
+    "themes": [
+      "dark"
+    ],
     "shots": {
       "rest": []
     }
@@ -237,7 +563,10 @@
         "interface": 12
       }
     },
-    "size": [720, 250],
+    "size": [
+      720,
+      250
+    ],
     "shots": {
       "rest": []
     }
@@ -250,18 +579,36 @@
       },
       "corners": 0
     },
-    "size": [700, 480],
-    "themes": ["light"],
+    "size": [
+      700,
+      480
+    ],
+    "themes": [
+      "light"
+    ],
     "shots": {
-      "open": [["click", "model"]]
+      "open": [
+        [
+          "click",
+          "model"
+        ]
+      ]
     }
   },
   "web": {
     "inWindow": true,
-    "size": [1200, 720],
+    "size": [
+      1200,
+      720
+    ],
     "shots": {
       "rest": [],
-      "dialog": [["click", "open"]]
+      "dialog": [
+        [
+          "click",
+          "open"
+        ]
+      ]
     }
   }
 }

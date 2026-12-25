@@ -32,7 +32,7 @@ pub use dialog::{Dialog, Sure, cancel, dialog, go, open_dialog, shut_dialog, sur
 pub use drawings::{folder_icon, has_icon, icon, print};
 pub use field::{area, field, typed, typed_area};
 pub use grip::{Grip, grip};
-pub use kept::{kept, kept_but_for, sliding};
+pub use kept::{kept, kept_but_for, slides, slides_but_for, sliding};
 pub use marks::{
     Tone, css, danger, dot, figure, ib, ib_of, meter, nums, opt, press_row, soft, switch, tabs,
     tone,

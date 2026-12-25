@@ -40,6 +40,8 @@ struct ImportDialog {
     truncated: bool,
     failures: Vec<SharedString>,
     query: Option<Entity<InputState>>,
+    /// The agent whose chats are listed, or every one.
+    agent: Option<Provider>,
     account: SharedString,
     /// The chats Agent Studio itself started are listed too.
     shows_studio: bool,
@@ -71,6 +73,7 @@ pub fn open(cx: &mut App) {
             truncated: false,
             failures: Vec::new(),
             query: None,
+            agent: None,
             account: ALL.into(),
             shows_studio: false,
             selected: HashSet::new(),
@@ -81,7 +84,7 @@ pub fn open(cx: &mut App) {
             summary: None,
             shown: Rc::default(),
             accounts: Rc::default(),
-            rows: Rows::new(56.),
+            rows: Rows::new(44.),
             reads: Vec::new(),
         };
         dialog.load(cx);
@@ -241,6 +244,7 @@ impl ImportDialog {
         }
         let shows = |chat: &Listed| {
             let of = self.account == ALL || account_key(chat) == self.account;
+            let of = of && self.agent.is_none_or(|agent| agent == chat.provider);
             of && self.is_listed(chat) && chat.has(&words)
         };
         let chats = self.chats.iter().enumerate();
@@ -366,7 +370,7 @@ impl ImportDialog {
                         " Some images or records could not be read; their replies say what was left out."
                     }
                 };
-                let says = format!("Imported {} into History.{left_out}", counted(count));
+                let says = format!("{} in History now.{left_out}", counted(count));
                 dialog.summary = (count > 0).then(|| says.into());
                 dialog.arrange(cx);
             });
@@ -378,7 +382,7 @@ impl ImportDialog {
         if let Some(query) = &self.query {
             return query.clone();
         }
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search chats"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Find"));
         cx.observe(&query, |dialog, _, cx| dialog.arrange(cx))
             .detach();
         self.query = Some(query.clone());

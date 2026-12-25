@@ -37,7 +37,9 @@ mod subchats;
 mod top;
 mod watch;
 
-pub use actions::{bring_back, can_archive, dismiss, end_snooze, go_on, pin, pinned, snoozed, stay};
+pub use actions::{
+    bring_back, can_archive, dismiss, end_snooze, go_on, open, pin, pinned, snoozed, stay,
+};
 pub use deletion::{ask_to_delete, delete_chats};
 pub use lights::{
     Light, active_chats, State as LightState, next_that_needs, of as light_of, of_flow as flow_light_of, step,
@@ -45,6 +47,7 @@ pub use lights::{
 pub use lines::Standing;
 pub use menus::of_chat as chat_menu;
 pub use rows::{Used, used};
+pub use shutdown::shutdown;
 pub use opening::begin;
 pub use peek::peeks;
 pub use snoozes::Standing as Snoozed;

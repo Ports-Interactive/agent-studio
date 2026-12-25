@@ -420,7 +420,7 @@ pub fn pin(id: &SharedString, cx: &mut App) {
 
 /// Opens the chat, which the lists then show in its place: the first run of a comparison as the whole
 /// of it.
-pub(super) fn open(id: &SharedString, cx: &mut App) {
+pub fn open(id: &SharedString, cx: &mut App) {
     comparisons::show(id, cx);
     let nav = cx.model().nav.clone();
     nav.update(cx, |nav, cx| nav.go(Place::Chat(id.clone()), cx));

@@ -507,11 +507,11 @@ pub fn pulsing() -> Option<TimedTransformation> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{El, Face, Own, el};
     use gpui_kit::{
-        Context, FontFallbacks, FontFeatures, IntoElement, Render, TestAppContext,
+        AppContext as _, Context, FontFallbacks, FontFeatures, IntoElement, Render, TestAppContext,
         VisualTestContext,
     };
     use std::cell::Cell;
@@ -524,6 +524,9 @@ mod tests {
         .goes { height: 20px; background: #ff0000; animation: goes 2.6s ease-in-out infinite }
         @keyframes comes { from { opacity: 0; translate: 0 10px } }
         @keyframes goes { 50% { opacity: 0.4 } }
+        .room { container-type: inline-size }
+        .room i { display: block; height: 10px }
+        @container (max-width: 100px) { .room i { height: 30px } }
         .lists b:first-child { width: 7px }
         .lists:has(> i:first-child) { height: 40px }
     ";
@@ -546,7 +549,11 @@ mod tests {
         })
     }
 
-    fn window(shows: impl Fn() -> El + 'static, cx: &mut TestAppContext) -> &mut VisualTestContext {
+    /// A window that shows what `shows` makes, by a sheet of these tests.
+    pub(crate) fn window(
+        shows: impl Fn() -> El + 'static,
+        cx: &mut TestAppContext,
+    ) -> &mut VisualTestContext {
         cx.update(|cx| {
             let sheet = Rc::new(Page::read(&[SHEET]));
             Page::show(sheet, Rc::new(Own::default()), Rc::new(face), cx);
@@ -555,7 +562,7 @@ mod tests {
         cx
     }
 
-    fn passes(cx: &mut VisualTestContext, milliseconds: u64) {
+    pub(crate) fn passes(cx: &mut VisualTestContext, milliseconds: u64) {
         cx.executor()
             .advance_clock(Duration::from_millis(milliseconds));
         cx.update(|window, _| window.refresh());
@@ -644,6 +651,115 @@ mod tests {
         assert_eq!(at(0), shows(1.));
         assert_eq!(at(1300), shows(0.4));
         assert_eq!(at(2600), shows(1.));
+    }
+
+    /// A kept view that lies elsewhere is drawn anew as it is placed, after everything was laid out.
+    #[gpui_kit::test]
+    fn a_view_that_is_drawn_as_it_is_placed_has_the_letters_around_it(cx: &mut TestAppContext) {
+        struct Tells(Rc<RefCell<Vec<f32>>>);
+        impl Render for Tells {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let size = window.text_style().font_size.to_pixels(window.rem_size());
+                self.0.borrow_mut().push(size.as_f32());
+                el("b")
+            }
+        }
+        let sizes = Rc::new(RefCell::new(Vec::new()));
+        let lower = Rc::new(Cell::new(false));
+        let view = cx.new(|_| Tells(sizes.clone()));
+        let own = lower.clone();
+        let cx = window(
+            move || {
+                let kept = view.clone().kept(px(80.), 0).into_any_element();
+                let letters = el("div")
+                    .style("font-size: 11px")
+                    .child(el("div").put(kept));
+                let above = own.get().then(|| el("div").style("height: 7.5px"));
+                el("div").children(above).child(letters)
+            },
+            cx,
+        );
+        passes(cx, 0);
+        lower.set(true);
+        passes(cx, 0);
+        let sizes = sizes.borrow();
+        assert!(sizes.len() > 1, "it was not drawn again");
+        assert!(sizes.iter().all(|size| *size == 11.), "{sizes:?}");
+    }
+
+    /// Text is set as the sheet has it, whatever stands between two of its elements sets.
+    #[gpui_kit::test]
+    fn an_element_in_a_view_has_the_letters_of_the_sheet(cx: &mut TestAppContext) {
+        use gpui_kit::{ParentElement as _, Styled as _};
+        let size = Rc::new(Cell::new(0.));
+        let told = size.clone();
+        let cx = window(
+            move || {
+                let told = told.clone();
+                let probe = gpui_kit::canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        let size = window.text_style().font_size.to_pixels(window.rem_size());
+                        told.set(size.as_f32());
+                    },
+                );
+                let view = gpui_kit::div().text_size(px(30.)).child(el("b").put(probe));
+                el("div").style("font-size: 11px").put(view)
+            },
+            cx,
+        );
+        passes(cx, 0);
+        assert_eq!(size.get(), 11.);
+    }
+
+    /// Text is told once, wherever it stands, and a mark by what it says: the outermost element of a view,
+    /// which nothing lays out, as well as those in it.
+    #[gpui_kit::test]
+    fn what_shows_is_told_to_assistive_technology(cx: &mut TestAppContext) {
+        let shown = Rc::new(Cell::new(0));
+        let own = shown.clone();
+        let cx = window(
+            move || match own.get() {
+                0 => el("p").child("No tray here."),
+                _ => {
+                    let press = el("button")
+                        .press(|_, _, _| {})
+                        .title("Ends it")
+                        .child("Stop");
+                    let alert = el("p").role("alert").child("It failed.");
+                    let mark = el("i").title("Seen");
+                    el("div").child(press).child(alert).child(mark)
+                }
+            },
+            cx,
+        );
+        cx.simulate_accessibility_activation();
+        let mut told = |of: usize| {
+            shown.set(of);
+            passes(cx, 0);
+            let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+            let tree: serde_json::Value = serde_json::from_str(&tree.expect("a tree")).unwrap();
+            let nodes = tree["nodes"].as_object().expect("its nodes").values();
+            let told = nodes.filter_map(|node| {
+                let of = |part: &str| node["aria"][part].as_str();
+                Some(
+                    [
+                        of("role")?,
+                        of("label")?,
+                        of("description").unwrap_or_default(),
+                    ]
+                    .join("|"),
+                )
+            });
+            let mut told = told.collect::<Vec<_>>();
+            told.sort();
+            told
+        };
+        assert_eq!(told(0), ["Label|No tray here.|"]);
+        assert_eq!(
+            told(1),
+            ["Alert|It failed.|", "Button|Stop|Ends it", "Label|Seen|"]
+        );
     }
 
     #[gpui_kit::test]

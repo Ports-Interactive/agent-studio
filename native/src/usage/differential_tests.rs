@@ -8,7 +8,6 @@ use super::{
         facts::{Facts, Tally, facts},
         period::{self, Filter, Range, Split},
         rows::{self, Measure, Series},
-        words as cost_words,
     },
     credits,
     estimate::{AccountKeys, Estimator, Live, Use, records, totals},
@@ -158,25 +157,44 @@ fn limit_case(case: &Value) -> (Value, Value) {
 }
 
 fn pool_case(case: &Value) -> (Value, Value) {
-    let readings = case["readings"].as_array().unwrap().iter();
-    let readings = readings.map(|reading| pool::Reading {
-        connection: read(&reading["connectionId"]),
-        snapshot: read(&reading["snapshot"]),
-        loading: reading["loading"] == true,
-        failed: reading["failed"] == true,
-        pending: false,
-        expected: slots(&reading["expected"]),
-    });
-    let readings: Vec<pool::Reading> = readings.collect();
-    let limits = pool::together(provider(case), &readings, case["now"].as_i64().unwrap());
-    let limits = limits.iter().map(|limit| {
-        json!({
-            "id": limit.slot.id(), "counted": limit.counted, "unread": limit.unread,
+    let (provider, now) = (provider(case), case["now"].as_i64().unwrap());
+    let shows = Shows {
+        provider,
+        ..Shows::default()
+    };
+    // What each account that can be read used of a kind of limit, with its guide.
+    let own = |slot: Slot| {
+        let mut own = Vec::new();
+        for reading in case["readings"].as_array().unwrap() {
+            let snapshot: Option<UsageSnapshot> = read(&reading["snapshot"]);
+            let failed = reading["failed"] == true;
+            let standing = pace::Standing {
+                failed,
+                renewing: !failed,
+            };
+            let windows = visible_limits(snapshot.as_ref(), shows).into_iter();
+            for window in windows.filter(|window| Slot::of(window) == slot) {
+                let guide = pace::pace(&window, snapshot.as_ref(), now, standing).guide;
+                own.extend(window.used_percent.zip(guide));
+            }
+        }
+        own
+    };
+    let limits = Slot::ALL.into_iter().filter_map(|slot| {
+        let limit = pool::together(own(slot).into_iter())?;
+        Some(json!({
+            "id": slot.id(), "counted": limit.counted,
             "usedPercent": limit.used, "expectedPercent": limit.pace.recommended(),
             "state": state(limit.pace.state), "detail": limit.pace.detail,
-        })
+        }))
     });
-    (limits.collect(), case["limits"].clone())
+    // 1.x also has the limits that wait for their first reading, and counts those it cannot read.
+    let mut expected = case["limits"].as_array().unwrap().clone();
+    expected.retain(|limit| limit["counted"] != 0);
+    for limit in &mut expected {
+        limit.as_object_mut().unwrap().remove("unread");
+    }
+    (limits.collect(), expected.into())
 }
 
 /// A chat held whole, as the window reads it.
@@ -380,9 +398,7 @@ fn view(facts: &Facts, view: &Value, now: Millis) -> Value {
     let columns = buckets
         .iter()
         .map(|bucket| amount(&tally(&bucket.facts, ever)));
-    let normal_hours = normal.as_ref().map(|normal| normal.hours.clone());
     let weekdays = normal.map(|normal| [normal.weekdays, normal.hours].concat());
-    let normal_hours = normal_hours.unwrap_or_default().into_iter();
     json!({
         "period": [
             Some(period.span.from), Some(period.days),
@@ -403,8 +419,6 @@ fn view(facts: &Facts, view: &Value, now: Millis) -> Value {
         "hours": hours.hours.iter().map(amount).collect::<Vec<_>>(),
         "day": hours.cells[1].iter().map(amount).collect::<Vec<_>>(),
         "weekdays": weekdays.unwrap_or_default(),
-        "ticks": cost_words::ticks(amount(&total).unwrap_or(0.), 4.),
-        "sides": cost_words::normal_ticks(normal_hours),
         "since": period::timed_since(facts, &shown).filter(|since| *since != Millis::MAX),
         "missing": period::uncounted(facts, period.span, &filter),
     })
@@ -433,7 +447,7 @@ fn estimate_case(case: &Value) -> (Value, Value) {
     let again = estimator.estimate(&chats, &keys, &live, now as f64 / 1000.);
     assert_eq!(estimate, again);
     let facts = facts(&mut estimator, &chats, &keys, &live, now);
-    let records = chats.iter().flat_map(|chat| chat.iter()).map(|record| {
+    let records = super::estimate::used(&chats).map(|record| {
         let waits: Vec<f64> = record
             .waits
             .iter()
@@ -495,7 +509,14 @@ fn estimate_case(case: &Value) -> (Value, Value) {
     let expected = json!({
         "records": case["records"], "runs": rows("runs"), "chats": rows("chats"),
         "facts": case["facts"],
-        "views": views.map(|view| view["out"].clone()).collect::<Vec<_>>(),
+        "views": views.map(|view| {
+            let mut out = view["out"].clone();
+            // The values up the axes of 1.x's chart, which this report's columns do without.
+            for axis in ["ticks", "sides"] {
+                out.as_object_mut().unwrap().remove(axis);
+            }
+            out
+        }).collect::<Vec<_>>(),
     });
     (found, expected)
 }

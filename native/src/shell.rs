@@ -16,6 +16,7 @@ use crate::{
         arranged::{Edge, SideKind},
     },
     model::HasModel,
+    now,
     sidebar::{self, Sidebar},
     usage, window as app_window,
 };
@@ -48,6 +49,7 @@ impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         usage::start(cx);
         keys::follow(cx);
+        now::feed(cx);
         let frame = cx.model().frame.clone();
         cx.observe(&frame, |_, _, cx| {
             customize::follow(cx);

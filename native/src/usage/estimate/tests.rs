@@ -52,6 +52,8 @@ fn reply(chat: &str, from: f64, to: f64) -> Record {
         end: Some(to),
         waits: Vec::new(),
         timed: false,
+        times: None,
+        used: true,
         weight: Some(1.),
         before: None,
         after: None,

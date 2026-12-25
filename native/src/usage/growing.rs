@@ -25,9 +25,3 @@ pub fn grown_since(began: Instant, window: &mut Window, cx: &App) -> f32 {
     let share = passed.as_secs_f32() / look.duration_slow.as_secs_f32();
     eased(look.ease_out, share)
 }
-
-/// How far what is drawn as `id` has grown since it first showed.
-pub fn grown(id: &ElementId, window: &mut Window, cx: &mut App) -> f32 {
-    let began = first_shown(id, window, cx);
-    grown_since(began, window, cx)
-}

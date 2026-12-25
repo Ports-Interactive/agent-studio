@@ -477,11 +477,13 @@ impl Render for Menu {
             )
             .absolute()
         };
-        let own = el("div.menu")
+        // Tab stays within the menu, as with a dialog.
+        let own = super::dialog::keeps_the_keyboard(el("div.menu"), &self.focus)
             .class(&format!("m-{}", self.now.kind))
             .key("menu")
             .role("menu")
             .says(self.now.label.clone())
+            .track_focus(&self.focus)
             .occlude()
             .on_key_down(cx.listener(move |menu, event: &KeyDownEvent, window, cx| {
                 menu.key((&names, &acts), event, window, cx);
@@ -493,8 +495,7 @@ impl Render for Menu {
             Some(wide) => own.style(format!("width:{}px", wide.as_f32())),
             None => own,
         };
-        let own = super::scrolled("menu-scroll", own, window, cx);
-        let own = super::dialog::holds_tab(own, &self.focus);
+        let own = super::scrolled("menu-scroll", own, window, cx).track_focus(&self.focus);
         el("div")
             .key("menu-place")
             .style("position:absolute;inset:0")

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { chromium } from 'playwright';
 import { servePage } from './dump.mjs';
+import { answersOf, outside, catalogOf, clisOf, earlier, usageOf, versionOf } from './machine.mjs';
 import { extras, replyOf } from './replies.mjs';
 
 /** The page's clock stands at 11:58 of this day as it opens. */
@@ -17,7 +18,7 @@ const page_ = fileURLToPath(new URL('./page/', import.meta.url));
 /** What the page holds, as plain data. */
 const read = () => {
   const plain = (value) => JSON.parse(JSON.stringify(value, (key, own) => (typeof own === 'function' || key === 'beats' ? undefined : own)));
-  return plain({ PLACES, PROJECTS, ACCOUNTS, MODELS, CHATS, SESSIONS, PRS, RESULTS, FLOWS, SCREEN_LIST, FEED: S.feed, DRAFTS: S.drafts, FILES, TEMPLATES, SKILLS, TREE, BRANCHES });
+  return plain({ PLACES, PROJECTS, ACCOUNTS, MODELS, CHATS, SESSIONS, PRS, RESULTS, FLOWS, SCREEN_LIST, FEED: S.feed, DRAFTS: S.drafts, FILES, OUTSIDE, SPACES, TEMPLATES, SKILLS, TREE, BRANCHES });
 };
 
 const id = (() => {
@@ -44,17 +45,6 @@ function timeOf(text, fallback) {
   }
   day.setHours(+clock[1], +clock[2], 0, 0);
   return day.getTime();
-}
-
-/** When a limit starts anew, as the page writes it: `Thu 14:00`, the next one there is, in seconds. */
-function nextOf(text) {
-  const [, word, hours, minutes] = /(\w+) (\d+):(\d+)/.exec(text ?? '') ?? [];
-  if (!word) return null;
-  const day = new Date(now);
-  day.setDate(day.getDate() + ((DAYS.indexOf(word.toLowerCase()) - day.getDay() + 7) % 7));
-  day.setHours(+hours, +minutes, 0, 0);
-  if (day.getTime() <= now) day.setDate(day.getDate() + 7);
-  return Math.round(day.getTime() / 1000);
 }
 
 const PROVIDER = { Claude: 'claude', Codex: 'codex', Gemini: 'gemini' };
@@ -86,6 +76,15 @@ function workspace(world) {
   };
   const conversations = [];
   const place = new Map();
+  // Each account's replies of the last weeks stand in an old chat of its own.
+  const spent = new Set();
+  const before = (own) => {
+    if (spent.has(own.a)) return [];
+    spent.add(own.a);
+    const account = world.ACCOUNTS[own.a];
+    const models = { Claude: ['fable', 'opus', 'opus', 'sonnet'], Codex: ['astra', 'sol'], Gemini: ['neon'] }[account.agent];
+    return earlier(account, models, (m) => settings({ ...own, m, lvl: 'High' }), now, id);
+  };
   for (const chat of world.CHATS) {
     const messages = [];
     let last = now - 3600e3;
@@ -117,6 +116,7 @@ function workspace(world) {
       conversations.push({
         id: id(old.id), title: old.title, titleStatus: 'generated', settings: settings(chat), location: location(old.p), createdAt: iso(at), updatedAt: iso(at), archived: true,
         messages: [
+          ...before(old),
           { id: id(`${old.id} asked`), role: 'user', blocks: [{ type: 'markdown', text: old.title }], status: 'complete', createdAt: iso(at - 60e3) },
           { id: id(`${old.id} said`), role: 'assistant', blocks: [{ type: 'markdown', text: old.said ?? 'Done.' }], status: 'complete', createdAt: iso(at), runId: id(`run ${old.id}`), settings: settings(chat), modelName: world.MODELS[old.m].name, durationMs: 48000 },
         ],
@@ -127,18 +127,8 @@ function workspace(world) {
   const connections = accounts.flatMap((own) => own.on.map((on) => ({ id: connection(own.id, on), environmentId: id(envs[on]), accountId: id(own.id), profile: own.name.includes('CLI login') ? 'existing' : 'isolated' })));
   const statuses = Object.fromEntries(connections.map((own) => {
     const account = accounts.find((one) => id(one.id) === own.accountId);
-    return [own.id, { id: PROVIDER[account.agent], installed: true, version: '1.2.3', auth: 'ready', detail: 'Signed in', location: 'Windows', account: account.name }];
+    return [own.id, { id: PROVIDER[account.agent], installed: true, version: versionOf(PROVIDER[account.agent]), auth: 'ready', detail: 'Signed in', location: 'Windows', account: account.name }];
   }));
-  // What each account offers, and what is used of its limits.
-  const catalog = (agent) => Object.entries(world.MODELS).filter(([, own]) => own.agent === agent).map(([key, own]) => ({ id: MODEL[key], name: own.name, reasoningLevels: own.levels.map((level) => LEVEL[level]).filter((level) => level && level !== 'persistent'), defaultReasoning: '', contextWindow: 400000, fastMode: !!own.fast, persistent: own.levels.includes('Persistent') }));
-  const accountOf = (own) => accounts.find((one) => id(one.id) === own.accountId);
-  const LIMITS = { h5: ['5h', '5-hour', 300], week: ['week', 'Weekly', 10080], fable: ['fable', 'Fable weekly', 10080, 'fable'], month: ['month', '30-day', 43200] };
-  const usage = (account) => ({
-    provider: PROVIDER[account.agent],
-    checkedAt: now / 1000,
-    windows: Object.entries(account.used).map(([key, used]) => ({ id: LIMITS[key][0], label: LIMITS[key][1], usedPercent: used, windowMinutes: LIMITS[key][2], model: LIMITS[key][3] ?? null, bucket: PROVIDER[account.agent], resetsAt: key === 'h5' ? Math.round(now / 1000) + 11520 : nextOf(account.reset) })),
-  });
-  const each = (of) => Object.fromEntries(connections.map((own) => [own.id, of(accountOf(own), own)]));
   const separated = (path, on) => (on === 'win' ? path.replaceAll('/', '\\') : path || '/');
   const told = {
     // The folders of each computer, by its environment and their paths.
@@ -170,12 +160,16 @@ function workspace(world) {
     folderIcons: world.PROJECTS.filter((own) => own.path).map((own) => ({ environmentId: id(envs[own.on]), path: own.path, icon: own.icon, chosenAt: iso(now - 86400e3) })),
     pins: world.CHATS.filter((own) => own.pin).map((own) => ({ conversationId: id(own.id), at: iso(now - 86400e3) })),
     appSessions: sessions,
-    preferences: { lastProvider: 'claude', modelByProvider: { claude: 'opus', codex: 'gpt-6.3-astra', gemini: 'gemini-4-neon' }, reasoningByProvider: { claude: { opus: 'max', fable: 'max', sonnet: 'high', haiku: 'high' }, codex: { 'gpt-6.3-astra': 'high' } }, balanceAccounts: true, recentLocations: world.PROJECTS.filter((own) => own.path).map((own) => location(own.id)) },
+    preferences: { lastProvider: 'claude', modelByProvider: { claude: 'opus', codex: 'gpt-6.3-astra', gemini: 'gemini-4-neon' }, reasoningByProvider: { claude: { opus: 'max', fable: 'max', sonnet: 'high', haiku: 'high' }, codex: { 'gpt-6.3-astra': 'high' } }, balanceAccounts: true, idleCompactTokens: 200000, recentLocations: world.PROJECTS.filter((own) => own.path).map((own) => location(own.id)) },
+    autoCompactDefaults: { claude: 400000 },
     conversations,
-    accounts: { clis: ['claude', 'codex', 'gemini'].map((own) => ({ id: own, installed: true, version: '1.2.3', auth: 'ready', detail: 'Signed in', location: 'Windows' })), statuses, models: each((account) => catalog(account.agent)), usage: each(usage), presence: [{ environmentId: id('vps'), online: true, connections: connections.filter((own) => own.environmentId === id('vps')).map((own) => ({ connectionId: own.id, ...statuses[own.id] })) }] },
     inputTemplates: world.TEMPLATES.map((own) => ({ id: id(own.id), name: own.name, body: own.text })),
     told,
-    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], resource_usage: null, read_tool_output: { $by: 'toolId', ...outputs } },
+    accounts: { clis: ['claude', 'codex', 'gemini'].map((own) => ({ id: own, installed: true, version: versionOf(own), auth: 'ready', detail: 'Signed in', location: 'Windows' })), statuses, models: Object.fromEntries(connections.map((own) => [own.id, catalogOf(world, accounts.find((one) => id(one.id) === own.accountId).agent, MODEL, LEVEL)])), usage: usageOf(accounts.map((own) => ({ ...own, key: id(own.id) })), connections, now), presence: [{ environmentId: id('vps'), online: true, connections: connections.filter((own) => own.environmentId === id('vps')).map((own) => ({ connectionId: own.id, ...statuses[own.id] })), features: ['signIn', 'usage'], queues: true, repositories: true }], ...clisOf(id) },
+    answers: { installed_fonts: [{ family: 'Consolas', mono: true }], read_tool_output: { $by: 'toolId', ...outputs }, ...answersOf(world, now, id), ...outside(world, now, id, { connection, location, on: (own) => (projects.get(own.p) ?? projects.get('')).on }) },
+    // The chats that ended while their reader looked elsewhere.
+    unread: world.CHATS.filter((own) => own.in === 'chats' && (own.state === 'done' || own.log.at(-1)?.parts?.some((part) => part.k === 'fail' && !part.done))).map((own) => id(own.id)),
+    feed: world.FEED.map((own) => ({ at: iso(now + own.at * 1000), icon: own.icon, chat: id(own.c), says: own.text })),
     names: Object.fromEntries(world.CHATS.map((own) => [own.id, id(own.id)])),
   };
 }

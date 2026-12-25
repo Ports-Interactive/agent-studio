@@ -1,6 +1,10 @@
-//! New chats: which accounts take part in balancing, as tests/account-balance.spec.ts changes them.
+//! What new chats begin with, and which accounts take part in balancing, as
+//! tests/account-balance.spec.ts changes them.
 use super::*;
-use crate::model::{Place, next::Start};
+use crate::{
+    model::{Place, next::Start},
+    settings::{include, takes_new_chats},
+};
 
 /// Two accounts of Claude and one of Codex on this computer.
 fn with_accounts() -> Value {
@@ -28,24 +32,16 @@ fn with_accounts() -> Value {
     workspace
 }
 
-/// The accounts whose limits the app read, each once.
-fn read(app: &Staged) -> Vec<String> {
-    let asked = app.asked("read_usage").into_iter();
-    let mut read: Vec<String> = asked
-        .filter_map(|asked| asked["connectionId"].as_str().map(str::to_owned))
-        .collect();
-    read.sort();
-    read.dedup();
-    read
-}
-
 #[gpui_kit::test]
-fn new_chats_are_balanced_between_the_accounts_ticked(cx: &mut TestAppContext) {
-    let (Behind { app, .. }, cx) = open(with_accounts(), cx);
+fn new_chats_begin_with_a_model_on_the_account_last_used_or_the_least_used(
+    cx: &mut TestAppContext,
+) {
+    let mut workspace = with_accounts();
+    workspace["accounts"]["models"] = json!({ "one": [
+        { "id": "opus", "name": "Opus" }, { "id": "fable", "name": "Fable" }] });
+    let (Behind { app, .. }, cx) = open("agents", workspace, cx);
     let preference =
         |name: &str, cx: &mut VisualTestContext| settings(cx)["preferences"].get(name).cloned();
-    assert!(!is_there("one/box", cx));
-    assert_eq!(read(&app), Vec::<String>::new());
     let model = cx.update(|_, cx| cx.model().clone());
     let next = &model.next;
     next.update(cx, |next, cx| next.start(Start::default(), cx));
@@ -53,28 +49,46 @@ fn new_chats_are_balanced_between_the_accounts_ticked(cx: &mut TestAppContext) {
     let balanced =
         |cx: &mut VisualTestContext| next.read_with(cx, |next, _| next.scratches()[0].balanced);
 
-    click("balance/box", cx);
+    choose("begins-with", "Fable", cx);
+    let kept = settings(cx)["preferences"].clone();
+    assert_eq!(
+        (&kept["lastProvider"], &kept["modelByProvider"]["claude"]),
+        (&json!("claude"), &json!("fable"))
+    );
+
+    assert!(!is_there("balanced", cx));
+    choose("balance", "The least used account", cx);
     assert_eq!(preference("balanceAccounts", cx), Some(json!(true)));
     assert!(balanced(cx), "the new chat that is open follows at once");
-    assert!(is_there("one/box", cx) && is_there("two/box", cx));
-    assert!(!is_there("three/box", cx), "Codex has one account alone");
-    assert_eq!(read(&app), ["one", "two"]);
-
-    click("two/box", cx);
-    let left_out = Some(json!(["two"]));
-    assert_eq!(preference("balanceExcludedConnections", cx), left_out);
+    // Which of them it is chosen from is Usage's to say.
+    assert!(reads(cx).iter().any(|line| line.contains("2 of 2")));
+    cx.update(|_, cx| include(&["two".into()], false, cx));
+    settle(cx);
+    assert_eq!(
+        preference("balanceExcludedConnections", cx),
+        Some(json!(["two"]))
+    );
+    assert!(reads(cx).iter().any(|line| line.contains("1 of 2")));
     // Turned off, what was left out is kept for when it is turned on again.
-    click("balance/box", cx);
+    choose("balance", "The account used last", cx);
     assert_eq!(preference("balanceAccounts", cx), None);
-    assert!(!balanced(cx) && !is_there("two/box", cx));
-    assert_eq!(preference("balanceExcludedConnections", cx), left_out);
-    click("balance/box", cx);
-    click("two/box", cx);
-    assert_eq!(preference("balanceExcludedConnections", cx), None);
+    assert!(!balanced(cx) && !is_there("balanced", cx));
+    assert_eq!(
+        preference("balanceExcludedConnections", cx),
+        Some(json!(["two"]))
+    );
+    choose("balance", "The least used account", cx);
+    click("balanced", cx);
+    let place = cx.update(|_, cx| cx.model().nav.read(cx).place().clone());
+    assert_eq!(place, Place::Usage);
 
     refuse_saves(&app);
-    click("one/box", cx);
-    assert_eq!(preference("balanceExcludedConnections", cx), None);
+    cx.update(|_, cx| include(&["one".into()], false, cx));
+    settle(cx);
+    assert_eq!(
+        preference("balanceExcludedConnections", cx),
+        Some(json!(["two"]))
+    );
     assert!(says("The setting could not be saved.", cx));
 }
 
@@ -83,16 +97,18 @@ fn accounts_left_out_by_earlier_releases_stay_so_until_the_next_change(cx: &mut 
     let mut workspace = with_accounts();
     workspace["preferences"]["balanceAccounts"] = json!(true);
     workspace["preferences"]["balanceExcluded"] = json!(["b"]);
-    workspace["accounts"]["statuses"]["one"]["auth"] = "login".into();
-    let (Behind { app, .. }, cx) = open(workspace, cx);
-    // Neither one left out nor one to sign in to adds to what the accounts used.
-    assert_eq!(read(&app), Vec::<String>::new());
-    click("one/box", cx);
+    let (_, cx) = open("agents", workspace, cx);
+    let takes = |id: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| takes_new_chats(&[id.into()], cx))
+    };
+    assert!(takes("one", cx) && !takes("two", cx));
+    cx.update(|_, cx| include(&["one".into()], false, cx));
+    settle(cx);
     let kept = settings(cx)["preferences"].clone();
     assert_eq!(kept["balanceExcludedConnections"], json!(["two", "one"]));
     assert_eq!(kept.get("balanceExcluded"), None);
-    click("two/box", cx);
+    cx.update(|_, cx| include(&["two".into()], true, cx));
+    settle(cx);
     let kept = settings(cx)["preferences"].clone();
     assert_eq!(kept["balanceExcludedConnections"], json!(["one"]));
-    assert_eq!(read(&app), ["two"], "one that comes to take part is read");
 }

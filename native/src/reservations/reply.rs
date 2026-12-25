@@ -174,24 +174,6 @@ fn holds(name: &SharedString, item: &Active, cx: &mut App) -> El {
         .child(what_runs(name))
 }
 
-/// What `super::cards` answers.
-#[cfg(any(feature = "pictures", feature = "checks"))]
-pub(super) fn cards(
-    name: &'static str,
-    now: &crate::model::reservations::Snapshot,
-    chat: &str,
-    cx: &mut App,
-) -> Vec<gpui_kit::AnyElement> {
-    let hold = hold(now, chat, &|id| title(id, cx));
-    let (name, own) = (SharedString::from(name), SharedString::from(chat.to_owned()));
-    let mut drawn: Vec<gpui_kit::AnyElement> = active(now, chat)
-        .iter()
-        .map(|item| holds(&format!("{name}/{}", item.id).into(), item, cx).into_any_element())
-        .collect();
-    drawn.extend(hold.map(|hold| waits(&name, &hold, &own, cx).into_any_element()));
-    drawn
-}
-
 /// The call of a running reply whose row the first of `pieces` takes the place of, where one does:
 /// `work` leaves that row out and puts the piece there, and the others at the end.
 pub fn takes_row(of: &Of, cx: &App) -> Option<SharedString> {

@@ -1,15 +1,13 @@
 //! WorktreeSettings.svelte: where this computer keeps new worktrees of comparisons and chats, on a disk
 //! with room for them, since each is a whole checkout (the core's worktrees.rs).
-use super::parts::{alert, first, then};
+use super::parts::{alert, first, section, then};
 use crate::{
     chat::{FolderAsk, ask_for_folder},
-    look::HasLook,
+    kit::{el, opt, soft},
     model::{HasModel, Location, settings::Environment},
-    ui::{Button, Hinted, TextStyles, card},
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement, Render, Role,
-    SharedString, Styled, Task, Window, div, prelude::*, px,
+    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Task, Window,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -118,44 +116,28 @@ impl Worktrees {
 
 impl Render for Worktrees {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = cx.look();
         let here = cx.model().workspace.read(cx).installation().is_some();
         let folder = self.folder.clone().map(|folder| {
-            let change = Button::new("change-folder", "Change")
-                .disabled(self.busy || !here)
-                .on_click(cx.listener(|card, _, window, cx| card.choose(window, cx)));
-            let default = folder.chosen.is_some().then(|| {
-                Button::new("default-folder", "Default")
-                    .disabled(self.busy)
-                    .on_click(cx.listener(|card, _, _, cx| card.use_default(cx)))
+            let (own, default) = (cx.weak_entity(), cx.weak_entity());
+            let change = soft("Change")
+                .key("change-folder")
+                .disabled(self.busy || !here);
+            let change = change.press(move |_, window, cx| {
+                let _ = own.update(cx, |card, cx| card.choose(window, cx));
             });
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_x(px(14.))
-                .gap_y(px(10.))
-                .mt(px(14.))
-                .child(
-                    div()
-                        .id("path")
-                        .role(Role::Label)
-                        .aria_value(folder.path.clone())
-                        .hint(folder.path.clone())
-                        .one_line()
-                        .flex_grow(1.)
-                        .flex_shrink(1.)
-                        .flex_basis(look.text_px(240.))
-                        .text_color(look.text_secondary)
-                        .font(look.code.font(FontWeight(400.)))
-                        .text_size(look.text_sm)
-                        .line_height(look.code.line(look.text_sm, look.scale))
-                        .child(folder.path),
-                )
-                .child(div().flex().gap(px(8.)).child(change).children(default))
+            let default = folder.chosen.is_some().then(|| {
+                soft("Default")
+                    .key("default-folder")
+                    .disabled(self.busy)
+                    .press(move |_, _, cx| {
+                        let _ = default.update(cx, |card, cx| card.use_default(cx));
+                    })
+            });
+            let does = el("span.acts").children(default).child(change);
+            opt("Worktrees", Some(folder.path), vec![does.into()])
         });
-        card("folder-git-2", "Worktrees")
+        section("worktrees")
             .children(folder)
-            .children(self.error.clone().map(|error| alert(error, cx)))
+            .children(self.error.clone().map(alert))
     }
 }

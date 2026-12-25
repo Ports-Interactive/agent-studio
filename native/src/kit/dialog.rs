@@ -8,33 +8,32 @@ use crate::{
     web,
 };
 use gpui_kit::{
-    AnyView, App, AppContext as _, Bounds, Context, ElementId, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    KeyBinding, Render, SharedString, Styled as _, Window, actions, canvas,
+    AnyView, App, AppContext as _, Bounds, Context, ElementId, FocusHandle, HitboxBehavior,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Render, SharedString, Styled as _, Window, actions, canvas,
 };
 use std::{cell::Cell, rc::Rc};
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
-actions!(kit, [Onward, Backward]);
+actions!(around, [Onward, Back]);
 
-/// What Tab stays in.
-const HELD: &str = "Held";
+/// Where Tab is heard before the window's own way through all of it.
+const AROUND: &str = "Around";
 
 pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("tab", Onward, Some(HELD)),
-        KeyBinding::new("shift-tab", Backward, Some(HELD)),
+        KeyBinding::new("tab", Onward, Some(AROUND)),
+        KeyBinding::new("shift-tab", Back, Some(AROUND)),
     ]);
 }
 
-/// Has Tab stay in `own`, whose place for the keyboard is `focus`.
-pub(super) fn holds_tab(own: El, focus: &FocusHandle) -> El {
-    let (on, back) = (focus.clone(), focus.clone());
-    own.track_focus(focus)
-        .key_context(HELD)
-        .on_action(move |_: &Onward, window, cx| go_around(&on, false, window, cx))
-        .on_action(move |_: &Backward, window, cx| go_around(&back, true, window, cx))
+/// Has Tab stay within `own`, whose place for the keyboard is `focus`.
+pub(super) fn keeps_the_keyboard(own: El, focus: &FocusHandle) -> El {
+    let (onward, back) = (focus.clone(), focus.clone());
+    own.key_context(AROUND)
+        .on_action(move |_: &Onward, window, cx| go_around(&onward, false, window, cx))
+        .on_action(move |_: &Back, window, cx| go_around(&back, true, window, cx))
 }
 
 /// Goes on to the next place for the keyboard within `focus`, or to the one before, and around at its
@@ -154,7 +153,7 @@ impl Dialog {
     }
 
     pub fn draw(self, window: &mut Window, cx: &mut App) -> El {
-        let Standing { focus, .. } =
+        let Standing { focus, topmost, .. } =
             ui::stands_with(&self.id, self.first.as_ref(), window, cx);
         web::look_behind(window, cx);
         let shut = self.close.clone().filter(|_| !self.busy);
@@ -179,7 +178,10 @@ impl Dialog {
             })
         };
         let header = el("header")
-            .children(self.back.map(|back| leads("arrow-left", "Back", Some(back))))
+            .children(
+                self.back
+                    .map(|back| leads("arrow-left", "Back", Some(back))),
+            )
             .child(el("h2").child(self.title.clone()))
             .children(self.head)
             .children((!self.quiet).then(|| {
@@ -199,30 +201,34 @@ impl Dialog {
             Some(class) => panel.class(class),
             None => panel,
         };
-        let panel = panel
+        let panel = keeps_the_keyboard(panel, &focus)
             .key(self.id.clone())
             .role("dialog")
             .says(self.title)
+            .track_focus(&focus)
             .on_key_down(keys)
             .lies(move |bounds, _, _| own.set(bounds))
             .child(header)
             .child(body)
             .children(foot);
-        let panel = holds_tab(panel, &focus);
-        // A press beside it closes it, one that only ends there does not.
-        let beside = shut.filter(|_| !self.quiet).map(|shut| {
+        // A press beside it closes it: one that only ends there does not, nor one on what lies over it, as
+        // a menu that reaches out of it or a line that tells what was done.
+        let beside = shut.filter(|_| !self.quiet && topmost).map(|shut| {
             canvas(
-                |_, _, _| {},
-                move |_, _, window, _| {
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |_, veil, window, _| {
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                         let left = phase.bubble() && event.button == MouseButton::Left;
-                        if left && !lies.get().contains(&event.position) {
+                        let within =
+                            lies.get().contains(&event.position) || !veil.is_hovered(window);
+                        if left && !within && super::menu::open_menu(cx).is_none() {
                             shut(window, cx);
                         }
                     });
                 },
             )
             .absolute()
+            .inset_0()
         });
         let veil = el("div.veil.center").occlude();
         let veil = beside.into_iter().fold(veil, El::beneath);
@@ -236,7 +242,10 @@ pub fn go(name: impl Into<SharedString>) -> El {
 }
 
 /// The button that closes a dialog and does nothing else.
-pub fn cancel(name: impl Into<SharedString>, close: impl Fn(&mut Window, &mut App) + 'static) -> El {
+pub fn cancel(
+    name: impl Into<SharedString>,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+) -> El {
     el("button.soft")
         .child(name.into())
         .press(move |_, window, cx| close(window, cx))
@@ -335,7 +344,9 @@ impl Render for Sure {
                     run(window, cx);
                 }
             });
-        let mut dialog = dialog(SURE, self.title.clone()).size("small").on_close(close);
+        let mut dialog = dialog(SURE, self.title.clone())
+            .size("small")
+            .on_close(close);
         let mut yes = yes;
         if let Some(first) = &self.first {
             yes = yes.focused_by(first);

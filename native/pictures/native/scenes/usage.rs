@@ -5,8 +5,8 @@ use super::at;
 use agent_studio_native::{
     chat::Of,
     look::HasLook,
-    model::{HasModel, Model, Place, Provider, accounts::UsageKey},
-    ui::{TextStyles, measured},
+    model::{HasModel, Model, Place},
+    ui::measured,
     usage,
 };
 use gpui_kit::{
@@ -26,23 +26,6 @@ pub fn stage(cx: &mut App) {
 
 fn id(number: &str) -> SharedString {
     format!("00000000-0000-4000-8000-{number:0>12}").into()
-}
-
-/// Reads every account, as a list of them does once it opens.
-pub fn read_all(cx: &mut App) {
-    let model = cx.model().clone();
-    let fleet = model.workspace.read(cx).settings().fleet.clone();
-    model.accounts.update(cx, |accounts, cx| {
-        for connection in &fleet.connections {
-            let account = fleet.account(&connection.account_id);
-            let key = UsageKey {
-                provider: account.map_or(Provider::Claude, |account| account.provider),
-                connection: Some(connection.id.clone()),
-                ..UsageKey::default()
-            };
-            accounts.read_usage(&key, false, cx);
-        }
-    });
 }
 
 fn show(chat: &str, cx: &mut App) {
@@ -157,76 +140,4 @@ pub fn time_cards(window: &mut Window, cx: &mut App) -> AnyElement {
         cards.push(div().pt(px(6.)).child(card));
     }
     at(20., 20.).w(px(700.)).children(cards).into_any_element()
-}
-
-/// Accounts as the Agent picker lists them, Settings' pool, and Connections' pool and cards.
-pub fn lists(window: &mut Window, cx: &mut App) -> AnyElement {
-    let look = cx.look();
-    let connections: Vec<SharedString> = (121..=125).map(|n| id(&n.to_string())).collect();
-    let provider = |connection: &SharedString, cx: &App| {
-        let fleet = &cx.model().workspace.read(cx).settings().fleet;
-        fleet
-            .account_of(connection)
-            .map_or(Provider::Claude, |account| account.provider)
-    };
-    let accounts: Vec<(Provider, SharedString)> = connections
-        .iter()
-        .map(|connection| (provider(connection, cx), connection.clone()))
-        .collect();
-    let columns = usage::columns(&accounts, cx);
-    let mut rows = Vec::new();
-    for (provider, connection) in &accounts {
-        let bars = usage::bars_in(&columns, *provider, connection, cx);
-        rows.push(div().min_h(px(30.)).children(bars));
-    }
-    let list = div()
-        .flex()
-        .flex_col()
-        .gap(px(12.))
-        .w(columns.width(cx))
-        .children(rows);
-    let claude = [
-        connections[0].clone(),
-        connections[2].clone(),
-        connections[4].clone(),
-    ];
-    let together = usage::together(Provider::Claude, &claude, window, cx);
-    let here = vec![id("102")];
-    let overall = usage::overall(here, Provider::Claude);
-    let card = |connection: &SharedString, unavailable: Option<SharedString>| {
-        div()
-            .p(px(16.))
-            .border_1()
-            .border_color(look.border)
-            .rounded(look.radius_xl)
-            .child(usage::account(connection.clone(), unavailable))
-    };
-    let cards = div()
-        .flex()
-        .flex_col()
-        .gap(px(14.))
-        .w(px(680.))
-        .child(
-            div()
-                .border_1()
-                .border_color(look.border)
-                .rounded(look.radius_xl)
-                .child(overall),
-        )
-        .child(card(&connections[0], None))
-        .child(card(&connections[1], None))
-        .child(card(&connections[2], None))
-        .child(card(&connections[4], Some("Sign in to read usage.".into())));
-    div()
-        .size_full()
-        .relative()
-        .interface_text(&look)
-        .child(at(20., 20.).child(measured("list", list)))
-        .child(
-            at(20., 300.)
-                .w(px(320.))
-                .child(measured("together", div().children(together))),
-        )
-        .child(at(500., 20.).child(measured("cards", cards)))
-        .into_any_element()
 }

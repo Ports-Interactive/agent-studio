@@ -1,28 +1,22 @@
-//! AppUpdates.svelte: the version that runs, the releases this device follows, and the update that
-//! waits. The window holds where it stands (updates/), whatever page shows.
+//! The version that runs, the releases this device follows, and the update that waits. The window holds
+//! where it stands (updates/), whatever page shows.
 use super::{
     own::{Own, own},
-    parts::{actions, alert, field, paragraph, state, status as said, then},
+    parts::{alert, section, then},
 };
 use crate::{
     format::{self, Look, Millis},
     identity::VERSION,
-    look::HasLook,
-    ui::{
-        Button, Hinted, Kind, Segment, TextStyles, card, disclosure, measured, segmented, spoken,
-    },
+    kit::{Choice, El, el, go, icon, opt, pick, soft},
     updates::{Channel, Phase, Status},
 };
-use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render,
-    SharedString, Styled, Window, div, prelude::*, px,
-};
+use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window};
 use std::time::Duration;
 
-/// How often the card looks whether replies still run while an update waits for them, which nothing
-/// tells it.
+/// How often it is looked whether replies still run while an update waits for them, which nothing
+/// tells.
 const AGAIN: Duration = Duration::from_secs(5);
-const BLOCKED: &str = "Restart after replies running on this computer finish.";
+const BLOCKED: &str = "Once the replies running here have finished";
 
 pub struct AppUpdates {
     status: Entity<Status>,
@@ -53,7 +47,7 @@ impl AppUpdates {
         card
     }
 
-    /// The card of `status`.
+    /// The part of `status`.
     pub fn of(status: Entity<Status>, replies_running: bool, cx: &mut App) -> Entity<Self> {
         cx.new(|cx: &mut Context<Self>| {
             cx.observe(&status, |card, _, cx| {
@@ -114,104 +108,90 @@ impl AppUpdates {
         cx.notify();
     }
 
-    fn channel(&self, status: &Status, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let chosen = match status.channel {
-            Channel::Stable => "stable",
-            Channel::Beta => "beta",
-        };
+    fn channel(status: &Status, cx: &mut Context<Self>) -> El {
         let choices = vec![
-            Segment::new("stable", "Stable"),
-            Segment::new("beta", "Beta"),
+            Choice::new(Channel::Stable, "Stable"),
+            Choice::new(Channel::Beta, "Beta"),
         ];
-        let follow = cx.processor(|card: &mut Self, id: SharedString, _, cx| {
-            let channel = match &*id {
-                "beta" => Channel::Beta,
-                _ => Channel::Stable,
-            };
+        let follow = cx.processor(|card: &mut Self, channel, _, cx| {
             card.act(cx, |own, cx| own.follow(channel, cx));
         });
-        let choices = segmented("channel", "Update channel", choices, chosen)
-            .on_change(move |id, window, cx| follow(id.clone(), window, cx));
-        field("Channel", None, div().flex().child(choices), cx).my(px(14.))
+        pick("Channel", status.channel, choices, follow)
+            .draw()
+            .key("channel")
     }
 
-    /// Where the update stands, with when that was found.
-    fn standing(&self, status: &Status, cx: &App) -> AnyElement {
-        let checked = status.checked_at.and_then(|at| Millis::try_from(at).ok());
-        let mut words = summary(status);
-        if let Some(at) = checked
-            && status.phase == Phase::Current
-        {
-            words.push_str(&format!(" Checked {}.", format::time(at, Look::Time2)));
-        }
-        let Some(at) = checked else {
-            return said(words, cx);
-        };
-        div()
-            .id("standing")
-            .hint(format::time(at, Look::Moment))
-            .child(said(words, cx))
-            .into_any_element()
+    /// What can be done now: look for one, or restart into the one that waits.
+    fn action(&self, status: &Status, cx: &mut Context<Self>) -> Option<El> {
+        let own = cx.weak_entity();
+        Some(match status.phase {
+            Phase::Unavailable => return None,
+            Phase::Ready | Phase::Installing => {
+                let installing = status.phase == Phase::Installing;
+                let label = match installing || self.restarting {
+                    true => "Restarts…",
+                    false => "Restart",
+                };
+                let waits = self.replies_running && !installing;
+                let restart = go(label)
+                    .key("restart-to-update")
+                    .disabled(installing || self.busy || waits)
+                    .press(move |_, _, cx| {
+                        let _ = own.update(cx, |card, cx| card.restart(cx));
+                    });
+                match waits {
+                    true => restart.title(BLOCKED),
+                    false => restart,
+                }
+            }
+            phase => {
+                let working = matches!(phase, Phase::Checking | Phase::Downloading);
+                soft("Check")
+                    .key("check-for-updates")
+                    .disabled(working || self.busy)
+                    .press(move |_, _, cx| {
+                        let _ = own.update(cx, |card, cx| {
+                            card.act(cx, |own, cx| own.check_updates(cx));
+                        });
+                    })
+            }
+        })
     }
 
     /// What the update brings, once there is one.
-    fn notes(&self, status: &Status, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn notes(&self, status: &Status, cx: &mut Context<Self>) -> Option<El> {
         let (notes, version) = (status.notes.clone()?, status.version.as_ref()?);
         if !matches!(status.phase, Phase::Ready | Phase::Downloading) {
             return None;
         }
-        let heading = format!("What’s new in {version}");
-        let toggle = cx.processor(|card: &mut Self, open, _, cx| {
-            card.notes_open = open;
-            cx.notify();
-        });
-        let notes = disclosure("notes", heading, self.notes_open)
-            .fits()
-            .content(|_, cx| paragraph(notes, cx))
-            .on_change(toggle);
-        let most = cx.look().text_px(640.);
-        Some(div().my(px(12.)).max_w(most).child(notes))
-    }
-
-    fn action(&self, status: &Status, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = cx.look();
-        let row = actions(14.);
-        match status.phase {
-            Phase::Unavailable => row,
-            Phase::Ready | Phase::Installing => {
-                let installing = status.phase == Phase::Installing;
-                let label = if installing || self.restarting {
-                    "Restarting…"
-                } else {
-                    "Restart to update"
-                };
-                let waits = self.replies_running && !installing;
-                let restart = Button::new("restart-to-update", label)
-                    .kind(Kind::Primary)
-                    .disabled(installing || self.busy || waits)
-                    .on_click(cx.listener(|card, _, _, cx| card.restart(cx)));
-                row.child(restart).when(waits, |row| {
-                    let hint = spoken("waits", BLOCKED);
-                    let hint = hint.sized(look.text_sm, &look).text_color(look.text_muted);
-                    row.child(hint.child(BLOCKED))
-                })
-            }
-            phase => {
-                let label = match phase {
-                    Phase::Checking => "Checking…",
-                    _ => "Check for updates",
-                };
-                let working = matches!(phase, Phase::Checking | Phase::Downloading);
-                let check = cx.listener(|card, _, _, cx| {
-                    card.act(cx, |own, cx| own.check_updates(cx));
+        let (own, open) = (cx.weak_entity(), self.notes_open);
+        let heading = el("button.file-sum")
+            .key("notes")
+            .expanded(open)
+            .child(
+                icon("chevron-right", 13.)
+                    .class("turn")
+                    .class_if(open, "down"),
+            )
+            .child(el("span").child(format!("What {version} brings")))
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |card, cx| {
+                    card.notes_open = !open;
+                    cx.notify();
                 });
-                row.child(
-                    Button::new("check-for-updates", label)
-                        .disabled(working || self.busy)
-                        .on_click(check),
-                )
-            }
-        }
+            });
+        let lines = notes.lines().map(str::trim).filter(|line| !line.is_empty());
+        let lines = lines.map(|line| {
+            let line = line.trim_start_matches(['-', '*', '#']).trim_start();
+            el("li").children(crate::kit::rich(line))
+        });
+        let list = open.then(|| el("ul.news").children(lines));
+        Some(
+            el("div.file")
+                .class_if(open, "open")
+                .child(heading)
+                .children(list),
+        )
     }
 }
 
@@ -221,51 +201,63 @@ impl Render for AppUpdates {
         let available = status.phase != Phase::Unavailable;
         let said = status.message.filter(|_| available).map(Into::into);
         let error = self.error.clone().or(said);
-        let version = state(format!("Current version {VERSION}"), cx);
-        card("refresh-cw", "App updates")
-            .child(measured("version", version))
-            .when(available, |card| card.child(self.channel(&status, cx)))
-            .child(self.standing(&status, cx))
+        let channel = available.then(|| Self::channel(&status, cx));
+        let does = el("span.acts")
+            .children(channel)
+            .children(self.action(&status, cx));
+        let mut stands = summary(&status);
+        let checked = status.checked_at.and_then(|at| Millis::try_from(at).ok());
+        if self.replies_running && status.phase == Phase::Ready {
+            stands = format!("{stands}. {BLOCKED}");
+        }
+        let line = opt(
+            format!("Agent Studio {VERSION}"),
+            Some(stands.clone().into()),
+            vec![does.into()],
+        );
+        let line = match checked {
+            Some(at) => line.title(format!("Looked at {}", format::time(at, Look::Moment))),
+            None => line,
+        };
+        section("updates")
+            .child(el("h4").child("Updates"))
+            .child(line.key(SharedString::from(format!("status: {stands}"))))
             .children(self.notes(&status, cx))
-            .child(self.action(&status, cx))
-            .children(error.map(|error| alert(error, cx)))
+            .children(error.map(alert))
     }
 }
 
-/// Where an update stands, in 1.x's words (src/lib/app-updates.ts).
+/// Where an update stands.
 fn summary(status: &Status) -> String {
     let version = match &status.version {
-        Some(version) => format!("version {version}"),
+        Some(version) => version.to_string(),
         None => "the update".into(),
     };
     match status.phase {
         Phase::Unavailable => status.message.unwrap_or("Updates unavailable.").into(),
-        Phase::Idle => "Not checked yet.".into(),
-        Phase::Checking => "Checking for updates…".into(),
+        Phase::Idle => "Not looked for yet".into(),
+        Phase::Checking => "Looks for updates…".into(),
         // Updates never go back, so a copy that left Beta waits for Stable to pass it.
         Phase::Current if status.ahead => {
             let release = match status.channel {
                 Channel::Beta => "release",
                 Channel::Stable => "stable release",
             };
-            format!("Stays on {VERSION} until a newer {release}.")
+            format!("Stays until a newer {release}")
         }
-        Phase::Current => "Up to date.".into(),
+        Phase::Current => "Up to date".into(),
         Phase::Downloading => match (status.downloaded, status.total) {
             (Some(downloaded), Some(total)) if total > 0 => {
-                format!(
-                    "Downloading {version} ({}%)",
-                    downloaded.min(total) * 100 / total
-                )
+                format!("Loads {version}, {}%", downloaded.min(total) * 100 / total)
             }
-            _ => format!("Downloading {version}…"),
+            _ => format!("Loads {version}…"),
         },
         Phase::Ready => match &status.version {
-            Some(version) => format!("Version {version} is ready."),
-            None => "An update is ready.".into(),
+            Some(version) => format!("{version} is ready"),
+            None => "An update is ready".into(),
         },
-        Phase::Installing => format!("Installing {version}…"),
-        Phase::Failed => "Update failed.".into(),
+        Phase::Installing => format!("Installs {version}…"),
+        Phase::Failed => "The update failed".into(),
     }
 }
 
@@ -281,14 +273,13 @@ mod tests {
             downloaded: Some(50),
             ..Status::nothing(Channel::Stable)
         };
-        assert_eq!(summary(&status), "Downloading version 2.1.0…");
+        assert_eq!(summary(&status), "Loads 2.1.0…");
         status.total = Some(200);
-        assert_eq!(summary(&status), "Downloading version 2.1.0 (25%)");
+        assert_eq!(summary(&status), "Loads 2.1.0, 25%");
         status.phase = Phase::Ready;
-        assert_eq!(summary(&status), "Version 2.1.0 is ready.");
+        assert_eq!(summary(&status), "2.1.0 is ready");
         status.phase = Phase::Current;
         status.ahead = true;
-        let stays = format!("Stays on {VERSION} until a newer stable release.");
-        assert_eq!(summary(&status), stays);
+        assert_eq!(summary(&status), "Stays until a newer stable release");
     }
 }

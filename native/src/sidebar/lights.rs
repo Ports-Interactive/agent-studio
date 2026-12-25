@@ -140,7 +140,7 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
             1 => "A monitor watches".to_owned(),
             several => format!("{several} monitors watch"),
         };
-        return lit(State::Waits(1.), why);
+        return lit(State::Waits(0.), why);
     }
     if let Some(mark) = marks.first() {
         return lit(State::Works, mark.title.to_string());

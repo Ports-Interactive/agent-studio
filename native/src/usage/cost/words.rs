@@ -30,23 +30,6 @@ pub fn amount(value: Option<f64>, measure: Measure) -> String {
     }
 }
 
-/// The same where there is little room, as on an axis: `$1.2K`, `1.4K%` (`costMark`).
-pub fn mark(value: Option<f64>, measure: Measure) -> String {
-    let Some(known) = value else {
-        return String::new();
-    };
-    if known > 0. && known < 1000. {
-        let text = amount(value, measure);
-        return text.strip_suffix(".00").unwrap_or(&text).into();
-    }
-    let short = format::compact(known.abs());
-    let minus = if known < 0. { "-" } else { "" };
-    match measure {
-        Measure::Cost => format!("{minus}${short}"),
-        Measure::Limit(_) => format!("{minus}{short}%"),
-    }
-}
-
 fn signed(percent: f64) -> String {
     let whole = round(percent);
     match () {
@@ -78,39 +61,6 @@ pub fn normal(percent: Option<f64>) -> String {
         () if whole < 0. => format!("{}% less", -whole),
         () => "Normal".into(),
     }
-}
-
-/// The same where there is little room, as on an axis: `+15%`, `−4%`.
-pub fn normal_mark(percent: Option<f64>) -> String {
-    percent.map(signed).unwrap_or_default()
-}
-
-/// Round values up an axis, from 0 to the first that covers `most` (`axisTicks`).
-pub fn ticks(most: f64, count: f64) -> Vec<f64> {
-    if most.is_nan() || most <= 0. {
-        return vec![0.];
-    }
-    let rough = most / count;
-    let unit = 10f64.powf(rough.log10().floor());
-    let steps = [1., 2., 2.5, 5., 10.].map(|step| step * unit);
-    let step = steps.into_iter().find(|step| *step >= rough * 0.999);
-    let step = step.unwrap_or(10. * unit);
-    let mut ticks = vec![0.];
-    while ticks[ticks.len() - 1] < most * 0.999 {
-        // Without a tail of floating point.
-        let tick = ticks.len() as f64 * step;
-        ticks.push(format!("{tick:.11e}").parse().unwrap_or(tick));
-    }
-    ticks
-}
-
-/// Round values both ways from normal, to the first that covers the furthest of these: at least
-/// 20%, so that small differences look small (`normalTicks`).
-pub fn normal_ticks(values: impl Iterator<Item = Option<f64>>) -> Vec<f64> {
-    let furthest = values.flatten().map(f64::abs).fold(20., f64::max);
-    let up = ticks(furthest, 2.);
-    let down = up[1..].iter().rev().map(|tick| -tick);
-    down.chain(up.iter().copied()).collect()
 }
 
 /// `4.2 h`, `<0.1 h` (`hoursText`).
@@ -174,36 +124,31 @@ mod tests {
     const LIMIT: Measure = Measure::Limit(0);
 
     #[test]
-    fn amounts_are_written_whole_and_short() {
+    fn amounts_are_written() {
         let dollars = [
-            (12_345.4, "$12,345", "$12.3K"),
-            (99.996, "$100", "$100"),
-            (38.2, "$38.20", "$38.20"),
-            (5., "$5.00", "$5"),
-            (0.004, "<$0.01", "<$0.01"),
-            (0., "$0", "$0"),
-            (1000., "$1,000", "$1K"),
+            (12_345.4, "$12,345"),
+            (99.996, "$100"),
+            (38.2, "$38.20"),
+            (5., "$5.00"),
+            (0.004, "<$0.01"),
+            (0., "$0"),
+            (1000., "$1,000"),
         ];
-        for (value, whole, short) in dollars {
+        for (value, whole) in dollars {
             assert_eq!(amount(Some(value), Measure::Cost), whole);
-            assert_eq!(mark(Some(value), Measure::Cost), short);
         }
         let points = [
-            (2.44, "2.4%", "2.4%"),
-            (3., "3%", "3%"),
-            (9.96, "10%", "10%"),
-            (1420.2, "1,420%", "1.4K%"),
-            (0.01, "<0.1%", "<0.1%"),
-            (0., "0%", "0%"),
+            (2.44, "2.4%"),
+            (3., "3%"),
+            (9.96, "10%"),
+            (1420.2, "1,420%"),
+            (0.01, "<0.1%"),
+            (0., "0%"),
         ];
-        for (value, whole, short) in points {
+        for (value, whole) in points {
             assert_eq!(amount(Some(value), LIMIT), whole);
-            assert_eq!(mark(Some(value), LIMIT), short);
         }
-        assert_eq!(
-            (amount(None, LIMIT), mark(None, LIMIT)),
-            ("—".into(), "".into())
-        );
+        assert_eq!(amount(None, LIMIT), "—");
         assert_eq!(hours(0.02), "<0.1 h");
         assert_eq!(hours(4.24), "4.2 h");
         assert_eq!(hours(1234.5), "1,235 h");
@@ -219,21 +164,6 @@ mod tests {
         assert_eq!(normal(Some(15.2)), "15% more");
         assert_eq!(normal(Some(-4.)), "4% less");
         assert_eq!(normal(Some(0.2)), "Normal");
-        assert_eq!(
-            (normal_mark(Some(-4.)), normal_mark(None)),
-            ("−4%".into(), "".into())
-        );
-    }
-
-    #[test]
-    fn an_axis_has_round_values() {
-        assert_eq!(ticks(0., 4.), [0.]);
-        assert_eq!(ticks(100., 4.), [0., 25., 50., 75., 100.]);
-        assert_eq!(ticks(3.1, 4.), [0., 1., 2., 3., 4.]);
-        assert_eq!(ticks(0.7, 4.), [0., 0.2, 0.4, 0.6, 0.8]);
-        let normal = |values: &[f64]| normal_ticks(values.iter().copied().map(Some));
-        assert_eq!(normal(&[3., -4.]), [-20., -10., 0., 10., 20.]);
-        assert_eq!(normal(&[-45.]), [-50., -25., 0., 25., 50.]);
     }
 
     #[test]

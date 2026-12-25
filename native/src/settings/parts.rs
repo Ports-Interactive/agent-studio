@@ -1,110 +1,21 @@
-//! What the cards share: what they say, how they lay out what they set, and what they wait for.
+//! What the parts of Settings share: what they say, and what they wait for.
 use crate::{
-    look::HasLook,
+    kit::{self, El, el},
     model::{HasModel, Place, Told},
-    ui::{TextStyles, card_text, measured},
 };
-use gpui_kit::{
-    AnyElement, App, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Task, Window, div, px,
-};
+use gpui_kit::{App, Context, SharedString, Task, Window};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
-/// A line a card says by itself as `role`, `apart` from what is above and below it.
-fn told(role: Role, words: SharedString, color: Hsla, apart: f32, cx: &App) -> AnyElement {
-    let kind = if role == Role::Alert {
-        "alert"
-    } else {
-        "status"
-    };
-    let named = format!("{kind}: {words}");
-    let line = card_text(words.clone(), cx)
-        .my(px(apart))
-        .id(kind)
-        .role(role)
-        .aria_label(words)
-        .text_color(color);
-    measured(named, line).into_any_element()
+/// A part of a page of Settings: its lines one under another.
+pub(super) fn section(name: &'static str) -> El {
+    el("div.sections").key(name)
 }
 
 /// What went wrong.
-pub(super) fn alert(error: impl Into<SharedString>, cx: &App) -> AnyElement {
-    told(Role::Alert, error.into(), cx.look().danger, 6., cx)
-}
-
-/// What went wrong with a form, whose lines are apart by themselves.
-pub(super) fn alert_in_form(error: impl Into<SharedString>, cx: &App) -> AnyElement {
-    told(Role::Alert, error.into(), cx.look().danger, 0., cx)
-}
-
-/// What was done, or how something stands.
-pub(super) fn status(said: impl Into<SharedString>, cx: &App) -> AnyElement {
-    told(Role::Status, said.into(), cx.look().text_muted, 6., cx)
-}
-
-/// A paragraph of a card, which assistive technology reads as it stands there.
-pub(super) fn paragraph(words: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
-    let words = words.into();
-    card_text(words.clone(), cx)
-        .id(words.clone())
-        .role(Role::Label)
-        .aria_value(words)
-}
-
-/// A paragraph that stands out from the others, as what a card is about.
-pub(super) fn state(said: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
-    let color = cx.look().text;
-    paragraph(said, cx).text_color(color).weight(500.)
-}
-
-/// `drawn`, the heading of a card's part called `says`, `level` deep: the card's own is at 2.
-pub(super) fn heading(level: usize, says: impl Into<SharedString>, drawn: Div) -> Stateful<Div> {
-    let says = says.into();
-    drawn
-        .id(SharedString::from(format!("heading {says}")))
-        .role(Role::Heading)
-        .aria_level(level)
-        .aria_label(says)
-}
-
-/// What a card can do, side by side, `apart` below what it says.
-pub(super) fn actions(apart: f32) -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(12.))
-        .mt(px(apart))
-}
-
-/// A checkbox of a card in a line of its own. The room around it is the line's, and adds to that of
-/// what is above it.
-pub(super) fn checkbox_line(checkbox: impl IntoElement) -> Div {
-    div().flex().pt(px(14.)).pb(px(2.)).child(checkbox)
-}
-
-/// A control under what it sets, `most` wide at most.
-pub(super) fn field(
-    label: impl Into<SharedString>,
-    most: Option<Pixels>,
-    control: impl IntoElement,
-    cx: &App,
-) -> Div {
-    let look = cx.look();
-    let field = div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .min_w(px(0.))
-        .sized(look.text_sm, &look)
-        .text_color(look.text_secondary)
-        .child(label.into())
-        .child(control);
-    match most {
-        Some(most) => field.max_w(most),
-        None => field,
-    }
+pub(super) fn alert(error: impl Into<SharedString>) -> El {
+    let error = error.into();
+    kit::danger(error.clone()).key(SharedString::from(format!("alert: {error}")))
 }
 
 /// Has a card do `then` as the workspace's settings change, and not as its chats do, which is all the

@@ -1,12 +1,11 @@
-//! Workspace data of SettingsPage.svelte: a file of everything the workspace holds, and the chats of
-//! other apps taken into it.
-use super::parts::{actions, then};
+//! A file of everything the workspace holds, and the chats of the command lines taken into it.
+use super::parts::{section, then};
 use crate::{
     history,
+    kit::{el, opt, soft},
     model::HasModel,
-    ui::{Button, card, icon},
 };
-use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, Window};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -103,19 +102,26 @@ impl WorkspaceData {
 
 impl Render for WorkspaceData {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let own = cx.weak_entity();
         let label = if self.exporting {
-            "Exporting…"
+            "Exports…"
         } else {
-            "Export workspace"
+            "Export"
         };
-        let export = Button::new("export", label)
-            .leading(icon("download", 14.))
+        let export = soft(label)
+            .key("export")
             .disabled(self.exporting)
-            .on_click(cx.listener(|card, _, _, cx| card.export(cx)));
-        let import = Button::new("import", "Import chats")
-            .leading(icon("import", 14.))
-            .on_click(|_, _, cx| history::import(cx));
-        card("shield-check", "Workspace data").child(actions(14.).child(export).child(import))
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |card, cx| card.export(cx));
+            });
+        let import = soft("Choose")
+            .key("import")
+            .press(|_, _, cx| history::import(cx));
+        let from = Some("From Claude Code and Codex".into());
+        section("workspace-data")
+            .child(el("h4").child("Chats"))
+            .child(opt("Bring chats in", from, vec![import.into()]))
+            .child(opt("Export everything", None, vec![export.into()]))
     }
 }
 

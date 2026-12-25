@@ -14,6 +14,8 @@ import process from 'node:process';
 const here = fileURLToPath(new URL('.', import.meta.url));
 const world = JSON.parse(readFileSync(join(here, '../workspaces/world.json'), 'utf8'));
 const chat = (name) => world.names[name];
+const account = (name, provider) => world.fleet.accounts.find((own) => own.name === name && own.provider === provider).id;
+const computer = (name) => world.fleet.computers.find((own) => own.name === name).id;
 /** Three chats of the sample world as the runs of a comparison, the first of them picked. */
 const compared = ['Round the heights to a tenth', 'Sort the stations from north to south', 'Larger hours on a phone'].map(
   (title) => world.conversations.findLast((one) => one.title === title),
@@ -70,7 +72,27 @@ const PLACES = {
   box: [chat('tide'), ['customize', 'composer']],
   now: ['now'],
   usage: ['usage'],
-  settings: ['settings'],
+  costs: ['usage/costs'],
+  time: ['usage/time'],
+  computer: ['usage/computer'],
+  settings: ['settings/accounts'],
+  agents: ['settings/agents'],
+  looks: ['settings/look'],
+  alerts: ['settings/alerts'],
+  machine: ['settings/computer'],
+  data: ['settings/data'],
+  about: ['settings/about'],
+  account: ['settings/accounts', ['click', 'account/' + account('harbor.keeper.dev', 'claude')]],
+  signed: ['settings/accounts', ['click', `cell/${account('harbor.keeper.dev', 'claude')}/${computer('Desktop')}`]],
+  signin: ['settings/accounts', ['click', `cell/${account('Northwind', 'claude')}/${computer('Desktop')}`]],
+  addaccount: ['settings/accounts', ['click', 'add-account']],
+  addcomputer: ['settings/accounts', ['click', 'add-computer']],
+  pair: ['settings/data', ['click', 'leave'], ['click', 'sure/yes'], ['click', 'set-up-sync']],
+  leave: ['settings/data', ['click', 'leave']],
+  import: ['settings/data', ['click', 'import']],
+  space: ['settings/data', ['click', 'administration/space 1/manage']],
+  limits: ['usage/limits', ['click', 'limits/' + account('harbor.keeper.dev', 'claude')]],
+  record: ['usage/computer', ['click', 'record/0']],
   palette: [chat('tide'), ['key', 'Ctrl+K']],
   menu: [chat('tide'), ['click', 'head/more']],
 };

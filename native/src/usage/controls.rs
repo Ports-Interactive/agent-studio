@@ -4,6 +4,7 @@
 use super::{credits::Credits, state};
 use crate::{
     format::{self, Look},
+    kit,
     look::HasLook,
     model::{
         HasModel, Provider,
@@ -373,6 +374,83 @@ pub fn controls(
         .children(result)
         .children(notices);
     Some(section.into_any_element())
+}
+
+/// The same as lines of a page, each a name with what is said of it: a limit Claude refuses at, and of
+/// Codex the plan, its workspace's notices and what came of a reset. And the button that uses a reset
+/// credit, once that was asked about.
+pub fn lines(
+    whose: Whose,
+    snapshot: Option<&UsageSnapshot>,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Vec<(&'static str, SharedString)>, Option<kit::El>) {
+    let live = snapshot.and_then(|snapshot| snapshot.live.clone());
+    let live = live.unwrap_or_default();
+    if whose.provider == Provider::Claude {
+        let says = live.limit_status.as_ref().and_then(claude_says);
+        return (
+            says.map(|says| ("Claude", says.into()))
+                .into_iter()
+                .collect(),
+            None,
+        );
+    }
+    if whose.provider != Provider::Codex {
+        return (Vec::new(), None);
+    }
+    let login = live.account_changed.clone();
+    let id = ElementId::from(SharedString::from(format!(
+        "account updates {}",
+        whose.connection
+    )));
+    let kept = window.use_keyed_state(id, cx, |_, cx| {
+        Controls::new(whose.clone(), login.clone(), cx)
+    });
+    kept.update(cx, |controls, cx| controls.follow(whose.clone(), login, cx));
+    let retries = state::has_attempt(&whose.connection, cx);
+    let shown = kept.read(cx);
+    let plan = live.plan_type.filter(|plan| !plan.is_empty());
+    let mut lines: Vec<(&'static str, SharedString)> = Vec::new();
+    lines.extend(plan.map(|plan| ("Plan", plan)));
+    lines.extend(
+        shown
+            .notices
+            .iter()
+            .map(|notice| ("Notice", notice.clone())),
+    );
+    lines.extend(shown.result.clone().map(|result| ("Reset", result)));
+    let offers = can_reset(snapshot) || retries;
+    let off = whose.disabled || shown.busy;
+    let label = match (shown.busy, retries) {
+        (true, _) => "Resets…",
+        (_, true) => "Try the reset again",
+        _ => "Use a reset credit",
+    };
+    let own = kept.clone();
+    let button = offers.then(|| {
+        kit::soft(label)
+            .class("small")
+            .key(SharedString::from(format!(
+                "reset-credit/{}",
+                whose.connection
+            )))
+            .disabled(off)
+            .press(move |_, window, cx| {
+                let own = own.clone();
+                let asks = match retries {
+                    true => kit::sure("Try the same reset again?", "Try again")
+                        .text("No second credit is used."),
+                    false => kit::sure("Use one reset credit?", "Use one credit")
+                        .text(format!("The limits of {} start again.", whose.name)),
+                };
+                let redeems = move |_: &mut Window, cx: &mut App| {
+                    own.update(cx, |controls, cx| controls.redeem(cx));
+                };
+                asks.ask(redeems, window, cx);
+            })
+    });
+    (lines, button)
 }
 
 #[cfg(test)]

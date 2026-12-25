@@ -77,6 +77,22 @@ impl Staged {
         stage.answers.insert(name.into(), Arc::new(answer));
     }
 
+    /// Has the other computers of a picture answer as this one does.
+    #[cfg(feature = "pictures")]
+    pub fn answers_for_others(&self) {
+        let stage = self.clone();
+        self.answers("ask_computer", move |asked| {
+            let method = asked["method"].as_str();
+            let known = {
+                let stage = stage.lock();
+                let mut all = stage.answers.iter();
+                all.find(|(name, _)| crate::client::asked_as(name) == method)
+                    .map(|(_, answer)| answer.clone())
+            };
+            known.ok_or("That computer does not answer it.")?(&asked["args"])
+        });
+    }
+
     /// Answers the call `name` as the stage does by itself again.
     pub fn recovers(&self, name: &str) {
         self.lock().answers.remove(name);

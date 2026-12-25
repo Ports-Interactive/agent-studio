@@ -100,7 +100,9 @@ export function madeOf(world, { id, iso, now, timeOf, MODEL }) {
     const crew = chat.crew.filter((own) => own.reply === entry.id);
     for (const block of message.blocks) {
       if (block.tool?.category !== 'agent' || !crew.length) continue;
-      block.tool.agents = crew.map((own) => {
+      // Those of one provider are held by one call, the first that began first.
+      block.tool.id = 'claude:agents';
+      block.tool.agents = [...crew].reverse().map((own) => {
         const on = own.t < own.secs, steps = own.steps.slice(0, Math.floor((own.t / own.secs) * own.steps.length) + 1);
         return {
           id: own.id, name: own.name, status: on ? 'running' : 'complete', task: own.asked, startMs: block.tool.startMs, elapsedMs: Math.round(own.t * 1000), model: world.MODELS[own.m].name, reasoning: 'high',
@@ -157,9 +159,12 @@ export function madeOf(world, { id, iso, now, timeOf, MODEL }) {
   const answers = (conversations) => {
     const pulls = Object.values(world.PRS).filter((own) => world.CHATS.some((chat) => chat.prs.includes(own.id)));
     return {
-      background_work: world.CHATS.filter((own) => own.back.length).map((own) => {
-        const last = own.log.findLast((entry) => entry.k === 'reply');
-        return { conversationId: id(own.id), monitored: false, runs: own.back.map((run) => ({ id: run.id, runId: id(`run ${last?.id}`), kind: 'command', label: run.name, elapsedMs: Math.round(run.t * 1000) })) };
+      background_work: world.CHATS.filter((own) => own.back.length || own.watch).map((own) => {
+        const last = own.log.findLast((entry) => entry.k === 'reply'), runId = id(`run ${last?.id}`);
+        const runs = own.back.map((run) => ({ id: run.id, runId, kind: 'command', label: run.name, elapsedMs: Math.round(run.t * 1000) }));
+        // One that listens for something goes on once that comes.
+        if (own.watch) runs.push({ id: `watch ${own.id}`, runId, kind: 'monitor', label: own.watch, elapsedMs: 1800e3 });
+        return { conversationId: id(own.id), monitored: !!own.watch, runs };
       }),
       manage_pulls: { $by: [
         ...world.CHATS.filter((own) => own.p).map((own) => [

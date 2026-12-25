@@ -12,7 +12,7 @@ use crate::{
     questions, sidebar,
     sidebar::{Light, LightState},
     ui::account_color,
-    usage, work, workflows,
+    usage, workflows,
 };
 use gpui_kit::{App, Context, SharedString, Window};
 
@@ -195,7 +195,6 @@ impl Now {
 
     fn works(&mut self, row: &Row, light: &Light, cx: &mut Context<Self>) -> Vec<El> {
         let does = self.hold(&row.id, cx).and_then(|held| held.does.clone());
-        let does = does.or_else(|| work::doing_now(&row.id, cx));
         let does = does.unwrap_or_else(|| light.why.clone());
         let began = row
             .running()
@@ -212,7 +211,7 @@ impl Now {
         let until = limits::limited_until(row).filter(|until| *until > now);
         // What it waits for in a few words, all of it on hover.
         let does = match until {
-            Some(until) => format!("Usage limit, back {}", usage::at(until, now)),
+            Some(until) => format!("{}, back {}", limits::called(row), usage::at(until, now)),
             None => match watched(&row.id, cx) {
                 Some(watched) => watched.to_string(),
                 None => light.why.split(": ").next().unwrap_or_default().to_owned(),

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     model::{HasModel, Model, Place, staged::Staged},
-    testing::{click, focused, keys, place, reads, settle, stage},
+    testing::{click, focused, keys, place, reads, settle, stage, told_now},
     ui::measured,
 };
 use base64::Engine;
@@ -247,19 +247,12 @@ fn an_inert_text_answers_nothing(cx: &mut TestAppContext) {
 const CODE: &str = "Run it:\n\n```bash\nnpm test\nnpm run check\n```\n\nThen look.";
 
 #[gpui_kit::test]
-fn copy_gives_the_code_as_it_shows_and_says_so_for_a_moment(cx: &mut TestAppContext) {
+fn copy_gives_the_code_as_it_shows_and_says_so(cx: &mut TestAppContext) {
     let cx = shows(CODE, cx);
-    let copy = format!("code-{}/copy", 1u64 << 32);
-    let before = place(&copy, cx).expect("the copy control").size.width;
-    click(&copy, cx);
+    click(&format!("code-{}/copy", 1u64 << 32), cx);
     let code = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(code.as_deref(), Some("npm test\nnpm run check"));
-    // It says Copied, which is longer, then Copy again.
-    assert!(place(&copy, cx).unwrap().size.width > before);
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(2));
-    settle(cx);
-    assert_eq!(place(&copy, cx).unwrap().size.width, before);
+    assert_eq!(told_now(cx).as_deref(), Some("Copied."));
 }
 
 #[gpui_kit::test]
@@ -312,8 +305,10 @@ fn run_opens_a_console_in_the_folder_of_the_chat(cx: &mut TestAppContext) {
     let staged = staged("here", cx);
     staged.answers("run_in_console", |_| Ok(json!({"shell": "Git Bash"})));
     let cx = shows(CODE, cx);
+    staged.holds("run_in_console");
     let run = format!("code-{}/run", 1u64 << 32);
-    let before = place(&run, cx).expect("the run control").size.width;
+    click(&run, cx);
+    // Another press while a console opens does nothing.
     click(&run, cx);
     let asked = staged.asked("run_in_console");
     assert_eq!(asked.len(), 1);
@@ -324,27 +319,11 @@ fn run_opens_a_console_in_the_folder_of_the_chat(cx: &mut TestAppContext) {
     assert_eq!(asked[0]["shell"], "posix");
     assert_eq!(asked[0]["code"], "npm test\nnpm run check");
     // It names the shell that opened.
-    assert!(place(&run, cx).unwrap().size.width > before);
-}
-
-/// Each control goes back to rest by itself, whatever the other one does meanwhile.
-#[gpui_kit::test]
-fn copy_and_run_go_back_to_rest_apart(cx: &mut TestAppContext) {
-    let staged = staged("here", cx);
-    staged.answers("run_in_console", |_| Ok(json!({"shell": "Git Bash"})));
-    let cx = shows(CODE, cx);
-    let [copy, run] = ["copy", "run"].map(|name| format!("code-{}/{name}", 1u64 << 32));
-    let wide =
-        |cx: &mut VisualTestContext| [&copy, &run].map(|name| place(name, cx).unwrap().size.width);
-    let before = wide(cx);
-    click(&run, cx);
-    click(&copy, cx);
-    let pressed = wide(cx);
-    assert!(pressed[0] > before[0] && pressed[1] > before[1]);
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(3));
+    staged.lets_go("run_in_console");
     settle(cx);
-    assert_eq!(wide(cx), before);
+    assert_eq!(told_now(cx).as_deref(), Some("Opened in Git Bash."));
+    click(&run, cx);
+    assert_eq!(staged.asked("run_in_console").len(), 2);
 }
 
 #[gpui_kit::test]

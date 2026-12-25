@@ -10,7 +10,6 @@ use crate::{
         HasModel, Message, Status,
         limits::{self, continue_label, limit_of},
     },
-    reservations::words::sentence,
     sidebar,
     text::{Said, selectable},
     ui::{account_color, made_of},
@@ -38,15 +37,9 @@ pub fn is_open(of: &Of, cx: &App) -> bool {
     of.read(cx).is_some_and(open)
 }
 
-/// What a limit is called in few words, where its provider's text says it as those do.
+/// What stopped a reply in few words, where its provider's text says which limit that is.
 fn called(limit: &str) -> Option<String> {
-    let line = limit.lines().next()?;
-    let from = ["hit your ", "reached your "].into_iter().find_map(|before| {
-        line.find(before).map(|at| at + before.len())
-    })?;
-    let name = line[from..].split(" limit").next().filter(|name| name.len() < 30)?;
-    let has = line[from..].len() > name.len() && !name.is_empty();
-    has.then(|| format!("{} limit reached", sentence(name)))
+    limits::named(limit).map(|name| format!("{name} reached"))
 }
 
 /// The account the chat went on with after the reply `of`, where that is another.
@@ -131,8 +124,6 @@ fn limited(of: &Of, limit: &SharedString, card: El, cx: &mut App) -> El {
     let Some(message) = of.read(cx) else {
         return card;
     };
-    let provider = of.chat.read(cx).settings.provider;
-    let wait = limits::wait(message, provider);
     let plan = limits::continuation(message).filter(|_| of.last);
     let named = account(of, message, cx);
     // Another model has room where the limit is of this one alone.
@@ -141,9 +132,7 @@ fn limited(of: &Of, limit: &SharedString, card: El, cx: &mut App) -> El {
         family.len() > 2 && limit.to_lowercase().contains(&family.to_lowercase())
     });
     // The time is read only while something here changes with it.
-    let counts = wait.is_some() || plan.is_some();
-    let now = if counts { cx.clock() } else { 0 };
-    let left = wait.map_or(100, |wait| wait.left(now));
+    let now = if plan.is_some() { cx.clock() } else { 0 };
     let goes_on = plan.as_ref().and_then(|plan| match plan.held {
         true => (plan.at <= now).then(|| "the limit reset".to_owned()),
         false => {
@@ -160,7 +149,8 @@ fn limited(of: &Of, limit: &SharedString, card: El, cx: &mut App) -> El {
         el("span").child(dot).child(" ").child(name)
     }));
     let more = more.children(said);
-    let light = el("i.light.wait").own("--left", format!("{left}%"));
+    let light = sidebar::light_of(&of.chat_id, cx).draw();
+    let light = light.unwrap_or_else(|| el("i.light.wait").own("--left", "100%"));
     let short = called(limit).map(SharedString::from);
     let words = selectable(of.key("limit/words"), short.unwrap_or_else(|| limit.clone()));
     let words = el("span").child(el("b").title(limit.clone()).put(words)).child(more);

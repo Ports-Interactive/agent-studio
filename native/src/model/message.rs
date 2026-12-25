@@ -1336,6 +1336,19 @@ impl Message {
                     .any(|asked| asked.status == "pending"))
     }
 
+    /// What it asks that its user has yet to answer, in its own words.
+    pub fn asks(&self) -> Option<SharedString> {
+        let mut asked = self.questions.iter().filter(|asked| asked.status == "pending");
+        let asked = asked.next().filter(|_| self.is_running());
+        if let Some(asked) = asked {
+            return match &asked.plan_approval {
+                Some(_) => Some("A plan to approve".into()),
+                None => asked.questions.first().map(|own| own.question.clone()),
+            };
+        }
+        self.awaits_answer().then(|| "Waits for you".into())
+    }
+
     /// Whether it goes no further until its user answers (`heldForAnswer`).
     pub fn held_for_answer(&self) -> bool {
         let holds =

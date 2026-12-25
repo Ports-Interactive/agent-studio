@@ -6,7 +6,7 @@ pub mod keys;
 mod tabs;
 mod window_keys;
 
-pub use tabs::TopTabs;
+pub use tabs::{TopTabs, to_list};
 pub use window_keys::window_keys;
 
 use crate::{

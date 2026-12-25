@@ -471,6 +471,10 @@ impl Lists {
         self.under.insert(key.to_owned().into());
     }
 
+    pub fn show_silently(&mut self, scope: Scope) {
+        self.scope = scope;
+    }
+
     pub fn search_silently(&mut self, text: &str) {
         self.search = text.to_owned().into();
     }

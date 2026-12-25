@@ -1,8 +1,8 @@
 //! What one does with a reply's work in the window's own chat: following it while it runs, opening what
 //! its calls did and returned, and what stands under it. The rules themselves are tested beside them.
-mod footer;
+mod after;
 mod live;
-mod results;
+mod past;
 mod shown;
 
 use crate::{
@@ -16,7 +16,7 @@ use gpui_kit::{
     VisualTestContext, div, px, size,
 };
 use serde_json::{Value, json};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 const CHAT: &str = "chat";
 const REPLY: &str = "reply";
@@ -142,6 +142,8 @@ fn open(messages: Vec<Value>, cx: &mut TestAppContext) -> Shown<'_> {
             .child(page)
             .into_any_element()
     });
+    // What an agent does shows at once, unless a test says otherwise.
+    cx.update(|_, cx| crate::look::set("acts.pace", "live", cx));
     // All of the chat is on screen, whose column draws nothing else.
     cx.simulate_resize(size(px(900.), px(3000.)));
     settle(cx);
@@ -153,9 +155,9 @@ fn open(messages: Vec<Value>, cx: &mut TestAppContext) -> Shown<'_> {
     }
 }
 
-/// The name of a row of a reply's work.
-fn row(part: &str) -> String {
-    format!("{REPLY}/work//{part}/row")
+/// The name of a part of a reply's work.
+fn part(name: &str) -> String {
+    format!("{REPLY}/work//{name}")
 }
 
 impl Shown<'_> {
@@ -247,33 +249,29 @@ impl Shown<'_> {
         of.map(str::to_owned).collect()
     }
 
-    /// The rows of the last reply's work, from its beginning.
-    fn rows(&mut self) -> Vec<String> {
-        let buttons = self.all("Button");
-        // It follows what the user asked, and its footer follows it.
-        let from = buttons.iter().rposition(|name| name == "Rewind here");
-        let buttons = buttons.into_iter().skip(from.map_or(0, |from| from + 1));
-        let under = [
-            "Reply time",
-            "Files edited",
-            "Memories",
-            "Plan",
-            "Sub-agents, ",
-            "Background work",
-            "Fork from here",
-            "Undo edits",
-            "Retry",
-            "Jump to latest",
-            // The composer's.
-            "Open Connections",
-            "Attach images",
-            "Templates",
-            "Send message",
-            "Steer",
-            "Stop",
-        ];
-        let ends = |name: &String| under.iter().any(|other| name.starts_with(other));
-        buttons.take_while(|name| !ends(name)).collect()
+    /// The entries of the last reply's work that show, from its beginning.
+    fn entries(&mut self) -> Vec<String> {
+        let places = testing::places(&part(""), self.cx);
+        let mut own: Vec<(f32, String)> = places
+            .into_iter()
+            .filter_map(|(name, at)| {
+                let name = name.strip_prefix(&part(""))?.to_owned();
+                let kinds = ["call:", "progress:", "reasoning:", "shown:", "compaction:", "note:"];
+                let is = kinds.iter().any(|kind| name.starts_with(kind))
+                    || name.ends_with("/sum")
+                    || name.contains("/step-")
+                    || matches!(&*name, "history" | "collapse");
+                (is && !name.contains(":stretch")).then(|| (at.top().as_f32(), name))
+            })
+            .collect();
+        own.sort_by(|a, b| a.0.total_cmp(&b.0));
+        own.into_iter().map(|(_, name)| name).collect()
+    }
+
+    /// So much time goes by in the window, as frames follow one another.
+    fn passes(&mut self, seconds: u64) {
+        self.cx.executor().advance_clock(Duration::from_secs(seconds));
+        settle(self.cx);
     }
 
     fn reads(&mut self, text: &str) -> bool {

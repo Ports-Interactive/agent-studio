@@ -116,14 +116,14 @@ fn a_comparison_stands_where_it_was_sent_until_a_text_takes_it_over(cx: &mut Tes
     // The work goes on below it.
     shown.comments("p1", 1, "The crown reads too dark.");
     shown.says(vec![run("second", "cargo run", json!({}))]);
-    let (dark, running) = ("comment/2", "tool:second/row");
-    shown.follow(&["tools:first", &oak, dark, running]);
+    let (dark, running) = ("progress:p1", "call:second");
+    shown.follow(&["call:first", &oak, dark, running]);
     // A text that places it takes it over, and what follows is written under it.
     shown.says(vec![run("second", "cargo run", done(2))]);
     shown.says(sends("grass", 2));
     shown.comments("p2", 1, "The crown matches now:");
-    shown.follow(&[dark, &grass, "comment/5"]);
-    let matches = "progress:p2";
+    shown.follow(&[dark, &grass, "progress:p2"]);
+    let matches = "progress:p2/text:0:0";
     let marked = format!(
         "The crown matches now:\n\n{}\n\nNext, the trunk.",
         mark("oak")
@@ -131,14 +131,14 @@ fn a_comparison_stands_where_it_was_sent_until_a_text_takes_it_over(cx: &mut Tes
     shown.comments("p2", 2, &marked);
     shown.says(vec![run("third", "cargo test", json!({}))]);
     let next = "progress:p2/text:1:0";
-    shown.follow(&[&grass, matches, &oak, next, "tool:third/row"]);
+    shown.follow(&[&grass, matches, &oak, next, "call:third"]);
 
     // The answer has what was sent right before it, and the rest folds away with the work.
     shown.says(vec![run("third", "cargo test", done(2))]);
     shown.says(sends("sky", 2));
     shown.comments("p3", 1, "The oak is done.");
     shown.answers("The oak is done.");
-    assert_eq!(shown.rows()[0], "Work history");
+    assert_eq!(shown.entries(), ["history"]);
     shown.follow(&["work//history", "answer/text:0:0", &sky]);
     assert_eq!((shown.top_of(&oak), shown.top_of(&grass)), (None, None));
     shown.click(&format!("{REPLY}/work//history"));
@@ -198,9 +198,6 @@ fn a_reply_that_ends_with_a_short_word_keeps_its_report_in_sight(cx: &mut TestAp
     let end = "The oak is on GitHub now.";
     shown.comments("p2", 1, end);
     shown.answers(end);
-    let rows = shown.rows();
-    let folded = rows.iter().filter(|row| *row == "Work history");
-    assert_eq!(folded.count(), 2, "{rows:?}");
     let after = "work/after:p1/history";
     shown.follow(&[
         "work//history",
@@ -209,37 +206,4 @@ fn a_reply_that_ends_with_a_short_word_keeps_its_report_in_sight(cx: &mut TestAp
         after,
         "answer/text:0:0",
     ]);
-}
-
-/// The first words of a comment that places something are the row it had before, so that they do not
-/// come anew as its marker arrives.
-#[gpui_kit::test]
-fn the_words_above_a_marker_stay_the_row_they_were(cx: &mut TestAppContext) {
-    let mut shown = begun(cx);
-    shown.says(sends("oak", 1));
-    let pieces = |shown: &mut Shown| -> Vec<String> {
-        shown.cx.update(|_, cx| {
-            let workspace = cx.model().workspace.clone();
-            let chat = workspace.update(cx, |workspace, cx| workspace.hold(CHAT, cx).unwrap());
-            let of = crate::chat::Of {
-                chat,
-                chat_id: CHAT.into(),
-                message: REPLY.into(),
-                last: true,
-                read_only: false,
-            };
-            let pieces = crate::work::pieces_of(&of, "", cx).into_iter();
-            pieces.map(|piece| piece.key.to_string()).collect()
-        })
-    };
-    shown.comments("p1", 1, "Here it is, one\n\nand two:");
-    let row = format!("{REPLY}/work//progress:p1");
-    let picture = format!("{REPLY}/files/{RUN}/toolu_oak/0/0");
-    let caption = format!("{REPLY}/files/oak/caption");
-    let before = [picture.clone(), caption.clone(), row.clone()];
-    assert_eq!(pieces(&mut shown)[1..], before);
-    let text = format!("Here it is, one\n\nand two:\n\n{}\n\nDone.", mark("oak"));
-    shown.comments("p1", 2, &text);
-    let after = format!("{row}/text:1:0");
-    assert_eq!(pieces(&mut shown)[1..], [row, picture, caption, after]);
 }

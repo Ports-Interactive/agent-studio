@@ -1,0 +1,9 @@
+{
+  "paper": { "mode": "light" },
+  "focus": { "side": { "kind": "rail" }, "top": { "tabs": false }, "panel": { "open": false }, "limits": "ring", "chat": { "width": "narrow", "work": "line", "live": "line", "thoughts": "hidden", "strip": false }, "chatText": 15, "chatFont": "Source Serif 4", "lines": "none" },
+  "control": { "dark": { "theme": "midnight" }, "density": "compact", "row": { "lines": 2 }, "side": { "width": 310, "group": "state" }, "limits": "bars", "frame": "full", "corners": "subtle", "lines": "strong", "chat": { "work": "all" } },
+  "pixels": { "game": 1 },
+  "terminal": { "game": 1, "dark": { "theme": "black", "colors": { "accent": "#7cdd93" } }, "font": "JetBrains Mono", "text": 12, "chatText": 13, "lines": "strong", "frame": "full", "density": "compact", "composer": "line", "chat": { "mine": "plain", "marks": "name" } },
+  "reading": { "mode": "light", "light": { "theme": "sepia" }, "chatFont": "Source Serif 4", "chatText": 16, "density": "roomy", "chat": { "width": "narrow", "work": "line", "live": "line", "thoughts": "hidden", "strip": false }, "panel": { "open": false }, "lines": "none" },
+  "before": { "side": { "width": 236, "find": "field", "lights": false }, "lists": ["chats", "flows", "history", "screens"], "top": { "tabs": false }, "head": ["archive", "snooze", "pin", "flow", "fork", "time", "context", "instructions"], "tools": ["mode", "fast", "attach", "templates"], "engine": "two", "limits": "bars", "foot": ["meters", "gauge", "usage", "accounts", "settings", "power"], "chat": { "marks": "tile", "work": "steps", "thoughts": "grouped", "strip": false }, "panel": { "open": false }, "composer": "tall" }
+}

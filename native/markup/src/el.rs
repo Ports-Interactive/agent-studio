@@ -826,7 +826,15 @@ impl Element for El {
         let by = moved(&computed, bounds);
         let bounds = bounds + by;
         if computed.contains {
-            note_room(placed.path, bounds.size.width.as_f32(), window, cx);
+            // Of what is in it, as `@container` measures.
+            let inside = paint::inside(&computed, bounds, window).size.width;
+            note_room(
+                placed.path,
+                inside.as_f32(),
+                computed.letters.size,
+                window,
+                cx,
+            );
         }
         note(self.note, bounds);
         if let Some(lies) = &self.lies {

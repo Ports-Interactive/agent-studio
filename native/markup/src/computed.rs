@@ -260,8 +260,8 @@ pub struct Computed {
     pub brightness: f32,
     pub shape: Option<Outline>,
     pub clip: Option<Outline>,
-    /// Shown in cells: the length of one and how much of it shows.
-    pub cells: Option<(f32, f32)>,
+    /// Shown in cells.
+    pub cells: Option<Cells>,
     pub moved: (Length, Length),
     pub scale: f32,
     pub turned: f32,
@@ -275,6 +275,13 @@ pub struct Computed {
     pub cover: Option<SharedString>,
     /// How much larger everything in it is than it says, with all it is in.
     pub zoom: f32,
+}
+
+/// Shown in cells side by side and one above another: how long each is and how much of it shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cells {
+    pub across: Option<(f32, f32)>,
+    pub down: Option<(f32, f32)>,
 }
 
 /// `vertical-align`.
@@ -300,6 +307,8 @@ const NOTHING: Length = Length::Of(Sum { px: 0., share: 0. });
 
 /// What a page is worked out with beside its sheet.
 pub struct Setting<'a> {
+    /// A button in a block is no wider than what is in it, as no other box of its kind.
+    pub shrinks: bool,
     /// How many pixels of the display one of the window's is.
     pub scale: f32,
     pub face: &'a dyn Fn(&str) -> Rc<Face>,
@@ -610,6 +619,9 @@ fn mixed(length: Option<Length>) -> Option<Calc> {
         Length::Of(sum) if sum.px != 0. && sum.share != 0. => Some(Calc::Sum(of(sum))),
         Length::Least(one, other) => Some(Calc::Least(of(one), of(other))),
         Length::Most(one, other) => Some(Calc::Most(of(one), of(other))),
+        Length::MinContent => Some(Calc::MinContent),
+        Length::MaxContent => Some(Calc::MaxContent),
+        Length::FitContent => Some(Calc::FitContent),
         _ => None,
     }
 }
@@ -823,7 +835,18 @@ impl Computed {
             (Height, MinHeight, MaxHeight, false),
         ] {
             let (size, least, most) = (length(size), length(least), length(most));
-            let (own, own_least, own_most) = (mixed(size), mixed(least), mixed(most));
+            let (mut own, own_least, own_most) = (mixed(size), mixed(least), mixed(most));
+            let auto = matches!(size, None | Some(Length::Auto));
+            if wide && auto && setting.shrinks && !self.absolute {
+                own = Some(Calc::FitContent);
+            }
+            // What a least or a most may not be by what is in it.
+            let of_length = |calc: Option<Calc>| {
+                calc.filter(|calc| {
+                    !matches!(calc, Calc::MinContent | Calc::MaxContent | Calc::FitContent)
+                })
+            };
+            let (own_least, own_most) = (of_length(own_least), of_length(own_most));
             let most = match most {
                 Some(Length::None | Length::Auto) | None => None,
                 Some(most) => Some(laid(most)),
@@ -1065,17 +1088,28 @@ impl Computed {
         };
         self.shape = outline(Shape);
         self.clip = outline(ClipPath);
-        if let Some(mask) = of(Mask)
-            && let Some(inside) = mask.trim().strip_prefix("repeating-linear-gradient(90deg,")
-        {
-            // `#000 0 4px, transparent 0 5.33px`: so much of each stretch shows.
-            let ends = split(inside, ',').into_iter().filter_map(|stop| {
-                let last = *words(stop.trim_end_matches(')')).last()?;
-                value::px(last, units)
-            });
-            if let [shows, all, ..] = ends.collect::<Vec<_>>().as_slice() {
-                self.cells = Some((*all, *shows));
+        if let Some(mask) = of(Mask) {
+            let mut cells = Cells::default();
+            for layer in split(&mask, ',') {
+                // `#000 0 4px, transparent 0 5.33px`: so much of each stretch shows.
+                let Some(inside) = layer.strip_prefix("repeating-linear-gradient(") else {
+                    continue;
+                };
+                let across = inside.starts_with("90deg");
+                let ends = split(inside, ',').into_iter().filter_map(|stop| {
+                    let last = *words(stop.trim_end_matches(')')).last()?;
+                    value::px(last, units)
+                });
+                let ends: Vec<f32> = ends.collect();
+                if let [.., shows, all] = ends.as_slice() {
+                    let own = Some((*all, *shows));
+                    match across {
+                        true => cells.across = own,
+                        false => cells.down = own,
+                    }
+                }
             }
+            self.cells = (cells != Cells::default()).then_some(cells);
         }
     }
 

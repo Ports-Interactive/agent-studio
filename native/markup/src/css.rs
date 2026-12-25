@@ -104,11 +104,26 @@ pub struct Rule {
     pub order: u32,
 }
 
-/// The widths a rule holds for.
+/// The widths a rule holds for, in pixels or in the size of the container's letters.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Width {
-    pub least: Option<f32>,
-    pub most: Option<f32>,
+    pub least: Option<Bound>,
+    pub most: Option<Bound>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bound {
+    Px(f32),
+    Em(f32),
+}
+
+impl Bound {
+    pub fn px(self, em: f32) -> f32 {
+        match self {
+            Self::Px(px) => px,
+            Self::Em(times) => times * em,
+        }
+    }
 }
 
 /// A moment of an animation, by its share of the time.
@@ -371,7 +386,9 @@ fn widths(asked: &str) -> Width {
         let Some((name, value)) = part.split_once(':') else {
             continue;
         };
-        let value = value.trim().trim_end_matches("px").parse().ok();
+        let value = value.trim();
+        let number = |unit: &str| value.strip_suffix(unit)?.parse::<f32>().ok();
+        let value = number("px").map(Bound::Px).or(number("em").map(Bound::Em));
         match name.trim() {
             "min-width" => widths.least = value,
             "max-width" => widths.most = value,
@@ -398,7 +415,6 @@ fn of_a_page(name: &str) -> bool {
             | "counter-reset"
             | "clear"
             | "corner-shape"
-            | "container"
             | "list-style"
             | "mask-composite"
             | "offset-rotate"
@@ -511,6 +527,11 @@ fn long(name: &str, value: &str, put: Put) -> bool {
                 }
             }
         }
+        // Its name, and what of it is asked: `side / inline-size`.
+        "container" => put(
+            Container,
+            split(value, '/').last().copied().unwrap_or("none"),
+        ),
         "font" => return font(value, put),
         _ => return false,
     }
@@ -710,7 +731,7 @@ mod tests {
         ]);
         let orders: Vec<_> = sheet.rules.iter().map(|rule| rule.order).collect();
         assert_eq!(orders, [0, 1, 2]);
-        assert_eq!(sheet.rules[2].within.unwrap().most, Some(300.));
+        assert_eq!(sheet.rules[2].within.unwrap().most, Some(Bound::Px(300.)));
         let moments: Vec<_> = sheet.frames[&Name::of("fade")]
             .iter()
             .map(|frame| frame.at)

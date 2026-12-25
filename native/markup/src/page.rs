@@ -34,6 +34,8 @@ pub struct Page {
     revision: Cell<u64>,
     worked: RefCell<FxHashMap<u64, Rc<Worked>>>,
     asks: RefCell<FxHashMap<Sign, Asks>>,
+    /// The widths its rules ask of what they are within, each once.
+    bounds: Vec<crate::css::Width>,
     pub(crate) drawn: Drawn,
 }
 
@@ -73,7 +75,14 @@ impl Page {
             Some(page) => (page.scale.get(), page.revision.get() + 1),
             None => (1., 0),
         };
+        let mut bounds: Vec<crate::css::Width> = Vec::new();
+        for asked in sheet.rules.iter().filter_map(|rule| rule.within) {
+            if !bounds.contains(&asked) {
+                bounds.push(asked);
+            }
+        }
         cx.set_global(Self {
+            bounds,
             sheet,
             own,
             faces,
@@ -134,8 +143,8 @@ pub struct Placed {
     key: u64,
     pub worked: Rc<Worked>,
     pub asks: Asks,
-    /// How wide the nearest box around it is whose rules go by that.
-    room: Option<f32>,
+    /// How wide the nearest box around it is whose rules go by that, and how large its letters are.
+    room: Option<Room>,
 }
 
 impl Placed {
@@ -152,6 +161,9 @@ impl Placed {
         self.key
     }
 }
+
+/// How wide a container is, and the size of its letters.
+type Room = (f32, f32);
 
 /// An element as it is about to be placed.
 struct Standing<'a> {
@@ -374,12 +386,10 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
     };
     let states = new.states | (new.touched)(path, asks, window, cx);
     let room = parent.and_then(|parent| match parent.worked.own.contains {
-        true => cx
-            .try_global::<Rooms>()?
-            .0
-            .borrow()
-            .get(&parent.path)
-            .copied(),
+        true => {
+            let wide = *cx.try_global::<Rooms>()?.0.borrow().get(&parent.path)?;
+            Some((wide, parent.worked.own.letters.size))
+        }
         false => parent.room,
     });
     let standing = Standing {
@@ -410,8 +420,13 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
             own.value.hash(&mut hash);
             format!("{:?}", own.what).hash(&mut hash);
         }
-        // Whole pixels tell enough: rules change at one.
-        room.map(|room| room.round() as i64).hash(&mut hash);
+        // Which rules hold by it tells enough.
+        if let Some(room) = room {
+            let page = cx.global::<Page>();
+            for asked in &page.bounds {
+                asked.holds(room).hash(&mut hash);
+            }
+        }
         hash.finish()
     };
     let page = cx.global::<Page>();
@@ -455,13 +470,15 @@ impl Global for Rooms {}
 
 /// Notes how wide a box came out whose rules go by that. The frame is drawn again before it shows
 /// where that changes them.
-pub fn note_room(path: u64, width: f32, window: &mut Window, cx: &mut App) {
+pub fn note_room(path: u64, width: f32, em: f32, window: &mut Window, cx: &mut App) {
     let rooms = cx.default_global::<Rooms>();
     let before = rooms.0.borrow_mut().insert(path, width);
     let page = cx.global::<Page>();
     let holds = |width: f32| {
-        let asked = page.sheet.rules.iter().filter_map(|rule| rule.within);
-        asked.map(|asked| asked.holds(width)).collect::<Vec<_>>()
+        let asked = page.bounds.iter();
+        asked
+            .map(|asked| asked.holds((width, em)))
+            .collect::<Vec<_>>()
     };
     let changes = match before {
         Some(before) => before != width && holds(before) != holds(width),
@@ -475,7 +492,7 @@ pub fn note_room(path: u64, width: f32, window: &mut Window, cx: &mut App) {
 fn work_out(
     standing: &Standing,
     [hinted, said]: [&[Declaration]; 2],
-    room: Option<f32>,
+    room: Option<Room>,
     window: &mut Window,
     cx: &App,
 ) -> Worked {
@@ -509,7 +526,11 @@ fn work_out(
         text.advance(id, px(size), '0')
             .map_or(size * 0.6, |advance| advance.width.as_f32())
     };
+    let in_block =
+        |parent: &Rc<Placed>| parent.computed().style.display == Some(gpui_kit::Display::Block);
+    let is_button = standing.sign.tag.map(Name::text) == Some("button");
     let setting = Setting {
+        shrinks: is_button && standing.parent.is_some_and(in_block),
         scale: page.scale.get(),
         face: &|family| (page.faces)(family, cx),
         zero: &zero,
@@ -559,8 +580,9 @@ fn work_out(
 }
 
 impl crate::css::Width {
-    pub fn holds(self, width: f32) -> bool {
-        self.least.is_none_or(|least| width >= least) && self.most.is_none_or(|most| width <= most)
+    fn holds(self, (width, em): Room) -> bool {
+        let least = self.least.is_none_or(|least| width >= least.px(em));
+        least && self.most.is_none_or(|most| width <= most.px(em))
     }
 }
 

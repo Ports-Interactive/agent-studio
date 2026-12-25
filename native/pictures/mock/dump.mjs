@@ -1,7 +1,9 @@
 // What the design's page holds at a place, as the native side can draw it again: every element with
 // its tag, classes, attributes and text, and where Edge laid it out (native/markup/examples/shoot.rs).
 //
-//   node native/pictures/mock/dump.mjs <page folder> <out folder> [place,…] [look] [width x height]
+//   node native/pictures/mock/dump.mjs <page folder> <out folder> [place,…|all] [look] [width x height]
+//
+// A look is one of looks.json by its name, or what it changes as JSON.
 import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
@@ -143,7 +145,8 @@ async function main() {
   const args = ['--force-color-profile=srgb', '--force-device-scale-factor=1.5'];
   const browser = await chromium.launch({ channel: 'msedge', args });
   await mkdir(out, { recursive: true });
-  const looks = look ? JSON.parse(look) : null;
+  const named = JSON.parse(await readFile(new URL('looks.json', import.meta.url)));
+  const looks = look ? (named[look] ?? JSON.parse(look)) : null;
   await Promise.all(
     Array.from({ length: 5 }, async () => {
       const context = await browser.newContext({ viewport: null, colorScheme: 'dark', reducedMotion: 'reduce', locale: 'en-US' });

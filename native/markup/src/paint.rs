@@ -1,7 +1,7 @@
 //! How a box is drawn: its shadows, what fills it, its line, and the corners of the look drawn in
 //! pixels, which GPUI's own boxes have none of.
 use crate::{
-    computed::{Computed, Layer, Outline, Paint, places, within},
+    computed::{Cells, Computed, Layer, Outline, Paint, places, within},
     draw::dots,
     value::{Length, Sum},
 };
@@ -9,12 +9,12 @@ use gpui_kit::{
     BorderStyle, Bounds, BoxShadow, ContentMask, Corners, Edges, Hsla, PathBuilder, Pixels, Point,
     Window, checkerboard, fill, linear_color_stop, linear_gradient, outline, point, px, quad, size,
 };
+use smallvec::SmallVec;
 use std::cell::{Cell, RefCell};
 
 thread_local! {
-    /// While a bar is drawn in cells: where they begin, how long each stretch is and how much of it
-    /// shows.
-    static CELLS: Cell<Option<(Pixels, Pixels, Pixels)>> = const { Cell::new(None) };
+    /// While something is drawn in cells: where they begin and what they are.
+    static CELLS: Cell<Option<(Point<Pixels>, Cells)>> = const { Cell::new(None) };
 }
 
 thread_local! {
@@ -79,10 +79,10 @@ pub fn clipped(
 
 /// Draws `draw` in the cells `computed` asks for, from the left of `bounds`.
 pub fn in_cells<R>(computed: &Computed, bounds: Bounds<Pixels>, draw: impl FnOnce() -> R) -> R {
-    let Some((all, shows)) = computed.cells else {
+    let Some(cells) = computed.cells else {
         return draw();
     };
-    let before = CELLS.replace(Some((bounds.left(), px(all), px(shows))));
+    let before = CELLS.replace(Some((bounds.origin, cells)));
     let result = draw();
     CELLS.set(before);
     result
@@ -291,7 +291,7 @@ fn paint_plain(
 ) {
     let clear = gpui_kit::transparent_black();
     let color = color.into();
-    let Some((from, all, shows)) = CELLS.get() else {
+    let Some((from, cells)) = CELLS.get() else {
         let edges = Edges::default();
         let (bounds, corners) = clipped(bounds, corners);
         return window.paint_quad(quad(
@@ -303,21 +303,37 @@ fn paint_plain(
             BorderStyle::Solid,
         ));
     };
-    let mut at = from
-        + all
-            * ((bounds.left() - from).as_f32() / all.as_f32())
-                .floor()
-                .max(0.);
-    while at < bounds.right() {
-        let own = Bounds::from_corners(
-            point(at.max(bounds.left()), bounds.top()),
-            point((at + shows).min(bounds.right()), bounds.bottom()),
-        );
-        if own.size.width > px(0.) {
+    let columns = stretches(bounds.left(), bounds.right(), from.x, cells.across);
+    let rows = stretches(bounds.top(), bounds.bottom(), from.y, cells.down);
+    for (top, bottom) in &rows {
+        for (left, right) in &columns {
+            let own = Bounds::from_corners(point(*left, *top), point(*right, *bottom));
             window.paint_quad(fill(own, color));
         }
-        at += all;
     }
+}
+
+/// The parts from `start` to `end` that cells show which begin at `from`, all of it without any.
+fn stretches(
+    start: Pixels,
+    end: Pixels,
+    from: Pixels,
+    cells: Option<(f32, f32)>,
+) -> SmallVec<[(Pixels, Pixels); 32]> {
+    let Some((all, shows)) = cells.filter(|(all, _)| *all > 0.) else {
+        return SmallVec::from_slice(&[(start, end)]);
+    };
+    let first = ((start - from).as_f32() / all).floor().max(0.);
+    let mut at = from + px(all * first);
+    let mut found = SmallVec::new();
+    while at < end {
+        let (low, high) = (at.max(start), (at + px(shows)).min(end));
+        if low < high {
+            found.push((low, high));
+        }
+        at += px(all);
+    }
+    found
 }
 
 fn paint_in(
@@ -356,6 +372,8 @@ fn paint_in(
             // Two colors over all of it are one box, which keeps its corners.
             if let [(from, 0.), (to, 1.)] = stops.as_slice()
                 && !repeats
+                && from.a > 0.
+                && to.a > 0.
             {
                 let turn = if across { 90. } else { 180. };
                 let shades = linear_gradient(
@@ -371,6 +389,12 @@ fn paint_in(
                 false => 1,
             };
             let mut stretch = |from: f32, to: f32, first: Hsla, last: Hsla| {
+                // What is clear fades into the other color, and not into black.
+                let (first, last) = match (first.a == 0., last.a == 0.) {
+                    (true, false) => (Hsla { a: 0., ..last }, last),
+                    (false, true) => (first, Hsla { a: 0., ..first }),
+                    _ => (first, last),
+                };
                 let (from, to) = (from.clamp(0., 1.), to.clamp(0., 1.));
                 if to <= from || (first.a == 0. && last.a == 0.) {
                     return;

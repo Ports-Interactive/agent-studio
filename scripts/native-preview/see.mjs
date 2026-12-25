@@ -47,10 +47,15 @@ const DOES = {
   },
   async key(id, what) {
     const [key, ...held] = what.split('+').map(Number);
+    await desktop.activate(id);
     await desktop.press(id, key, held);
     await sleep(400);
   },
-  type: (id, text) => desktop.type(id, text),
+  // Only a window with the keyboard hears what is typed, which nothing gives it on that desktop.
+  async type(id, text) {
+    await desktop.activate(id);
+    await desktop.type(id, text);
+  },
   wait: (_, ms) => sleep(Number(ms)),
   async wheel(_, notches) {
     await desktop.wheel(Math.round(size[0] / 2), Math.round(size[1] / 2), Number(notches));

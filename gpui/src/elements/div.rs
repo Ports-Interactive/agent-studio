@@ -3746,7 +3746,13 @@ impl Interactivity {
         style
     }
 
-    pub(crate) fn write_a11y_info(&self, node: &mut accesskit::Node) {
+    /// The role this element was given, for elements of other kinds that hold an [`Interactivity`].
+    pub fn a11y_role(&self) -> Option<accesskit::Role> {
+        self.override_role
+    }
+
+    /// Tells assistive technology what this element was given to say, as [`Div`] does.
+    pub fn write_a11y_info(&self, node: &mut accesskit::Node) {
         if let Some(id) = &self.aria.author_id {
             node.set_author_id(id.to_string());
         }

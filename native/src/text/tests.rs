@@ -90,7 +90,7 @@ fn shows_as<'a>(
 fn letter(name: &str, line: usize, column: f32, cx: &mut VisualTestContext) -> Point<Pixels> {
     let bounds = place(name, cx).unwrap_or_else(|| panic!("there is no {name}"));
     let across = column * WIDE * SIZE;
-    bounds.origin + point(px(across), px(23.8 * line as f32 + 12.))
+    bounds.origin + point(px(across), px(23.1 * line as f32 + 12.))
 }
 
 fn press(at: Point<Pixels>, times: usize, modifiers: Modifiers, cx: &mut VisualTestContext) {

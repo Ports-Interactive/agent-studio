@@ -565,10 +565,7 @@ impl Arranged {
                 chat: usual.sizes.chat + f64::from(self.chat_text - 14.),
                 code: usual.sizes.code + f64::from(self.code_text - 11.),
             },
-            line_spacing: match self.leading == 1.65 {
-                true => usual.line_spacing,
-                false => f64::from(self.leading),
-            },
+            line_spacing: (f64::from(self.leading) * 100.).round() / 100.,
             ligatures: self.ligatures,
             chat_width: match self.chat.width {
                 Width::Normal => usual.chat_width,
@@ -836,6 +833,16 @@ mod tests {
         assert_eq!((own.corners, own.row.subs), (Corners::Square, Subs::Off));
         assert!(!own.foot.contains(&"meters".into()));
         assert_eq!(taken_over(None, None), json!({}));
+    }
+
+    #[test]
+    fn lines_stand_as_far_apart_as_chosen() {
+        let own = Arranged::default();
+        assert_eq!(own.appearance(&[]).line_spacing, 1.65);
+        for chosen in [1.6, 1.7] {
+            let own = own.with("leading", chosen.into());
+            assert_eq!(own.appearance(&[]).line_spacing, chosen);
+        }
     }
 
     #[test]

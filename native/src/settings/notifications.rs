@@ -181,7 +181,10 @@ impl Notifications {
             })
             .key(SharedString::from(format!("tells/{}", what.id())))
         });
-        [el("h4").child("When")].into_iter().chain(switches).collect()
+        [el("h4").child("When")]
+            .into_iter()
+            .chain(switches)
+            .collect()
     }
 }
 
@@ -211,7 +214,9 @@ impl Render for Notifications {
                 let _ = test.update(cx, |card, cx| card.test(cx));
             });
         section
-            .child(switch("Tell me on this computer", None, enabled, !self.busy, tells).key("tells"))
+            .child(
+                switch("Tell me on this computer", None, enabled, !self.busy, tells).key("tells"),
+            )
             .child(switch("Play the chime", None, sound, !self.busy, chimes).key("chime"))
             .children(Self::of_what(cx))
             .child(el("div.acts").child(test))

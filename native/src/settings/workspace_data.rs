@@ -103,11 +103,20 @@ impl WorkspaceData {
 impl Render for WorkspaceData {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let own = cx.weak_entity();
-        let label = if self.exporting { "Exports…" } else { "Export" };
-        let export = soft(label).key("export").disabled(self.exporting).press(move |_, _, cx| {
-            let _ = own.update(cx, |card, cx| card.export(cx));
-        });
-        let import = soft("Choose").key("import").press(|_, _, cx| history::import(cx));
+        let label = if self.exporting {
+            "Exports…"
+        } else {
+            "Export"
+        };
+        let export = soft(label)
+            .key("export")
+            .disabled(self.exporting)
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |card, cx| card.export(cx));
+            });
+        let import = soft("Choose")
+            .key("import")
+            .press(|_, _, cx| history::import(cx));
         let from = Some("From Claude Code and Codex".into());
         section("workspace-data")
             .child(el("h4").child("Chats"))

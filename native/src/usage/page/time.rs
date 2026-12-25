@@ -10,13 +10,8 @@ use crate::{
     sidebar,
     usage::{cost::period::Range, estimate::records::Times, state},
 };
-use gpui_kit::{
-    App, Context, IntoElement, Render, SharedString, Task, Window,
-};
-use std::{
-    collections::HashSet,
-    time::Duration,
-};
+use gpui_kit::{App, Context, IntoElement, Render, SharedString, Task, Window};
+use std::{collections::HashSet, time::Duration};
 
 /// How often it is added up again while it shows.
 const AGAIN: Duration = Duration::from_secs(5);
@@ -45,7 +40,9 @@ impl Sums {
             let mut own = 0.;
             for record in records.iter() {
                 let Some(times) = record.times else { continue };
-                if from.is_some_and(|from| record.start < from) || !counted.insert(record.run.clone()) {
+                if from.is_some_and(|from| record.start < from)
+                    || !counted.insert(record.run.clone())
+                {
                     continue;
                 }
                 own += times.all();
@@ -55,7 +52,8 @@ impl Sums {
                 sums.longest.push((row.id.clone(), own));
             }
         }
-        sums.longest.sort_by(|(_, one), (_, other)| other.total_cmp(one));
+        sums.longest
+            .sort_by(|(_, one), (_, other)| other.total_cmp(one));
         sums.longest.truncate(LONGEST);
         sums
     }
@@ -112,11 +110,16 @@ impl TimeView {
         ];
         let shown = parts.iter().filter(|(_, _, seconds)| *seconds > 0.);
         let bars = shown.map(|(class, name, seconds)| {
-            el("i").class(class).title(*name).style(format!("flex:{seconds}"))
+            el("i")
+                .class(class)
+                .title(*name)
+                .style(format!("flex:{seconds}"))
         });
         let keys = parts.map(|(class, name, seconds)| {
             let share = (seconds / whole * 100.).round();
-            el("span").child(el("i").class(class)).child(format!("{name} {share}%"))
+            el("span")
+                .child(el("i").class(class))
+                .child(format!("{name} {share}%"))
         });
         let most = self.sums.longest.first().map_or(1., |(_, most)| *most);
         let chats: Vec<El> = self
@@ -161,9 +164,14 @@ impl Render for TimeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::ui::draws("usage/time");
         let (wide, measures) = wide_in("usage/time", window, cx);
-        el("div")
-            .key("time")
-            .put(measures)
-            .child(slides("usage/time", "time/part", wide, self.range, Self::drawn, window, cx))
+        el("div").key("time").put(measures).child(slides(
+            "usage/time",
+            "time/part",
+            wide,
+            self.range,
+            Self::drawn,
+            window,
+            cx,
+        ))
     }
 }

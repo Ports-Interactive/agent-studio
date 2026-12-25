@@ -27,7 +27,10 @@ impl Dialogs {
 
 /// A sentence with a name in it that stands out.
 fn naming(before: &'static str, name: &SharedString, after: &'static str) -> El {
-    el("p").child(before).child(el("b").child(name.clone())).child(after)
+    el("p")
+        .child(before)
+        .child(el("b").child(name.clone()))
+        .child(after)
 }
 
 impl Administration {
@@ -102,7 +105,13 @@ impl Administration {
                     let step = if may { Step::Rotate } else { Step::Disable };
                     let _ = own.update(cx, |this, cx| this.go(step, cx));
                 };
-                let may = switch("May sign in", None, workspace.enabled, self.can_change(), may);
+                let may = switch(
+                    "May sign in",
+                    None,
+                    workspace.enabled,
+                    self.can_change(),
+                    may,
+                );
                 form.push(may.key("administration/may-sign-in").into());
             }
         }
@@ -145,7 +154,12 @@ impl Administration {
             .press(Self::does(cx, |this, cx| this.leave(cx)));
         shell
             .child(el("p").child("It is shown this once. Whoever has it can open the workspace."))
-            .child(el("code.key").key("administration/key").says(key.clone()).child(key))
+            .child(
+                el("code.key")
+                    .key("administration/key")
+                    .says(key.clone())
+                    .child(key),
+            )
             .foot(copy)
             .foot(done)
     }
@@ -157,7 +171,14 @@ impl Administration {
         let (does, asks) = match step {
             Step::Transfer => {
                 let name = self.written(cx);
-                ("Hand it over", naming("", &name, " administers from then on. This workspace becomes a member."))
+                (
+                    "Hand it over",
+                    naming(
+                        "",
+                        &name,
+                        " administers from then on. This workspace becomes a member.",
+                    ),
+                )
             }
             Step::Rotate => {
                 let after = " get a new key? Its devices sign in again with it.";
@@ -194,7 +215,10 @@ impl Render for Dialogs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.of.update(cx, |this, cx| {
             let step = this.step.unwrap_or(Step::Create);
-            let name = this.chosen().map(|own| own.name.clone()).unwrap_or_default();
+            let name = this
+                .chosen()
+                .map(|own| own.name.clone())
+                .unwrap_or_default();
             let title: SharedString = match step {
                 Step::Create => "New workspace".into(),
                 Step::Manage => name,
@@ -213,7 +237,10 @@ impl Render for Dialogs {
                     _ => this.leave(cx),
                 });
             };
-            let shell = dialog(NAME, title).size("small").busy(this.busy).on_close(close);
+            let shell = dialog(NAME, title)
+                .size("small")
+                .busy(this.busy)
+                .on_close(close);
             let shell = match step {
                 Step::Create | Step::Manage => this.form(shell, window, cx),
                 Step::Key => this.key(shell, cx),
@@ -225,7 +252,10 @@ impl Render for Dialogs {
                     .role("alert")
                     .child(error)
             });
-            shell.children(error).children(this.warned(cx)).draw(window, cx)
+            shell
+                .children(error)
+                .children(this.warned(cx))
+                .draw(window, cx)
         })
     }
 }

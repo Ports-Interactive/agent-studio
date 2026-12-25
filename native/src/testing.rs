@@ -6,9 +6,9 @@ use crate::{
     ui::{self, Measures},
 };
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Bounds, Context, Entity, IntoElement, KeyUpEvent, Keystroke,
-    Modifiers, OperatingSystem, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, Styled,
-    TestAppContext, VisualTestContext, Window, base::Root, div, point, px, size,
+    AnyElement, AnyView, App, AppContext, Bounds, Context, Entity, IntoElement, KeyUpEvent,
+    Keystroke, Modifiers, OperatingSystem, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent,
+    Styled, TestAppContext, VisualTestContext, Window, base::Root, div, point, px, size,
 };
 use std::{collections::BTreeMap, time::Duration};
 
@@ -58,7 +58,9 @@ pub fn stage_over(cx: &mut TestAppContext) -> &mut VisualTestContext {
         let nav = cx.model().nav.read(cx);
         let over: Vec<_> = nav.over().map(|(_, view)| view.clone()).collect();
         let page = crate::kit::page(cx);
-        over.into_iter().fold(page, |page, view| page.put(view)).into_any_element()
+        over.into_iter()
+            .fold(page, |page, view| page.put(view))
+            .into_any_element()
     });
     cx.simulate_resize(size(px(1200.), px(1000.)));
     settle(cx);
@@ -90,7 +92,12 @@ pub fn stage_page(
 
 /// What the window tells for a moment, if anything.
 pub fn told_now(cx: &mut VisualTestContext) -> Option<String> {
-    cx.update(|_, cx| crate::kit::over(cx).read(cx).toast().map(|toast| toast.text.to_string()))
+    cx.update(|_, cx| {
+        crate::kit::over(cx)
+            .read(cx)
+            .toast()
+            .map(|toast| toast.text.to_string())
+    })
 }
 
 /// Chooses the entry `name` of the menu or the list that opens at `at`.
@@ -322,14 +329,17 @@ pub fn reads(cx: &mut VisualTestContext) -> Vec<String> {
 pub fn silent(cx: &mut VisualTestContext) -> Vec<String> {
     let mut told = reads(cx);
     let hints = told_nodes(cx).into_iter();
-    told.extend(hints.filter_map(|(_, node)| Some(node["aria"]["placeholder"].as_str()?.to_owned())));
+    told.extend(
+        hints.filter_map(|(_, node)| Some(node["aria"]["placeholder"].as_str()?.to_owned())),
+    );
     let drawn = cx.update(|window, _| window.drawn_texts());
     let is_told = |text: &str| {
         // One that is cut where its room ends is told whole.
         let text = text.trim().trim_end_matches('…');
         // `2/5` is told as 2 of 5.
         let written = text.split_once('/').filter(|(one, all)| {
-            let count = |part: &str| !part.is_empty() && part.chars().all(|own| own.is_ascii_digit());
+            let count =
+                |part: &str| !part.is_empty() && part.chars().all(|own| own.is_ascii_digit());
             count(one) && count(all)
         });
         let written = written.map(|(one, all)| format!("{one} of {all}"));
@@ -363,7 +373,8 @@ pub fn told(cx: &mut VisualTestContext) -> Vec<String> {
 pub fn described(cx: &mut VisualTestContext) -> Vec<String> {
     reads(cx);
     let nodes = told_nodes(cx).into_iter();
-    let nodes = nodes.filter_map(|(_, node)| Some(node["aria"]["description"].as_str()?.to_owned()));
+    let nodes =
+        nodes.filter_map(|(_, node)| Some(node["aria"]["description"].as_str()?.to_owned()));
     nodes.collect()
 }
 

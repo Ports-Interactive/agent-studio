@@ -361,7 +361,7 @@ impl Making<'_> {
                 color: Tint::ONE,
             }]
         };
-        let chart = Chart {
+        Chart {
             label: format!("{shown_name} by {}", unit.name()),
             columns,
             series: parted.map_or_else(one, |(_, series)| series),
@@ -370,8 +370,7 @@ impl Making<'_> {
             labelled: true,
             from_start: unit == Unit::Hour,
             middle: None,
-        };
-        chart
+        }
     }
 
     /// The accounts or the models, each within the other's choice, `always` ones listed whatever
@@ -497,10 +496,13 @@ impl Making<'_> {
         let made = |some: &Vec<&Fact>| -> Vec<Line> {
             let series = self.series(split, some, 6);
             let amounts = parts(some, self.limits, self.measure, split, &series);
-            let lines = series.into_iter().zip(amounts).map(|(series, amount)| Line {
-                name: series.name,
-                value: words::amount(Some(amount), self.measure),
-            });
+            let lines = series
+                .into_iter()
+                .zip(amounts)
+                .map(|(series, amount)| Line {
+                    name: series.name,
+                    value: words::amount(Some(amount), self.measure),
+                });
             lines.collect()
         };
         let days = hours.iter().map(|day| day.iter().map(made).collect());
@@ -654,7 +656,9 @@ impl View {
 
     /// What an hour of the day was made of, on one day of the week or on all of them.
     pub fn lines_at(&self, hour: usize, day: Option<usize>) -> &[Line] {
-        let lines = self.lines.get(day.map_or(7, |day| day));
-        lines.and_then(|hours| hours.get(hour)).map_or(&[], Vec::as_slice)
+        let lines = self.lines.get(day.unwrap_or(7));
+        lines
+            .and_then(|hours| hours.get(hour))
+            .map_or(&[], Vec::as_slice)
     }
 }

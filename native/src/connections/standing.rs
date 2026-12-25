@@ -121,7 +121,10 @@ impl<'a> Standing<'a> {
 
     /// What stands for the computer `view`: a server, as Linux is, or a computer of a desk.
     pub fn icon(&self, view: &ComputerView) -> &'static str {
-        let linux = view.environments.iter().any(|place| place.platform == "linux");
+        let linux = view
+            .environments
+            .iter()
+            .any(|place| place.platform == "linux");
         match view.wsl || linux || self.is_server(view) {
             true => "server",
             false => "laptop",

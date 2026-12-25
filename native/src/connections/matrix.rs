@@ -12,15 +12,12 @@ use crate::{
     kit::{self, Child, El, Press, danger, dot, el, icon, item, menu},
     look::HasLook,
     model::{
-        HasModel, Place, Provider, Start,
-        fleet,
+        HasModel, Place, Provider, Start, fleet,
         settings::{Account, ComputerView},
     },
     ui::account_color,
 };
-use gpui_kit::{
-    App, Context, IntoElement, Render, SharedString, Task, Window,
-};
+use gpui_kit::{App, Context, IntoElement, Render, SharedString, Task, Window};
 use std::time::Duration;
 
 /// How often WSL is asked what runs while the page shows.
@@ -56,9 +53,13 @@ impl Matrix {
         cx.observe(&model.accounts, |_, _, cx| cx.notify()).detach();
         cx.observe(&model.clis, |_, _, cx| cx.notify()).detach();
         cx.observe(&model.sign_ins, |_, _, cx| cx.notify()).detach();
-        cx.observe(&model.cli_updates, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model.cli_updates, |_, _, cx| cx.notify())
+            .detach();
         cx.observe(&model.link, |_, _, cx| cx.notify()).detach();
-        cx.observe_in(&model.nav, window, |page, _, window, cx| page.follow(window, cx)).detach();
+        cx.observe_in(&model.nav, window, |page, _, window, cx| {
+            page.follow(window, cx)
+        })
+        .detach();
         let polls = crate::usage::while_shown(shows, WSL, Self::look, window, cx);
         cx.defer_in(window, |page, window, cx| page.follow(window, cx));
         Self {
@@ -130,13 +131,17 @@ impl Matrix {
     }
 
     /// What can be done with a computer, at its name.
-    fn computer_menu(page: &gpui_kit::WeakEntity<Self>, view: &ComputerView, cx: &App) -> Vec<Child> {
+    fn computer_menu(
+        page: &gpui_kit::WeakEntity<Self>,
+        view: &ComputerView,
+        cx: &App,
+    ) -> Vec<Child> {
         let standing = Standing::of(cx);
         let own = standing.own_computer() == Some(&view.id);
         let mut entries: Vec<Child> = Vec::new();
         if own {
             let renames = item("Rename").icon("pencil");
-            entries.push(renames.press(|window, cx| ComputerDialog::open(window, cx)).into());
+            entries.push(renames.press(ComputerDialog::open).into());
         }
         let adds = !standing.addable(&view.id).is_empty();
         let on = view.id.clone();
@@ -218,7 +223,10 @@ impl Matrix {
     fn on_computer(agent: Provider, view: &ComputerView, cx: &App) -> El {
         let standing = Standing::of(cx);
         let count = standing.accounts_on(&view.id, agent).len();
-        let here = view.environments.iter().find(|place| standing.is_here(&place.id));
+        let here = view
+            .environments
+            .iter()
+            .find(|place| standing.is_here(&place.id));
         let key = |what: &str| SharedString::from(format!("{what}/{}/{}", agent.id(), view.id));
         if let Some(place) = here.filter(|_| view.wsl && agent != Provider::Gemini) {
             let installing = standing.clis.is_installing(&place.id, agent);
@@ -246,7 +254,9 @@ impl Matrix {
             let sign_ins = cx.model().sign_ins.read(cx);
             let waits = sign_ins.waits(agent.id());
             let ready = status.is_some_and(|status| status.auth == "ready");
-            let says = blocked.clone().unwrap_or_else(|| format!("Sign in to {}", agent.name()));
+            let says = blocked
+                .clone()
+                .unwrap_or_else(|| format!("Sign in to {}", agent.name()));
             let mark: Child = match waits {
                 true => el("i.light.work").into(),
                 false => icon("plus", 14.).into(),
@@ -262,7 +272,11 @@ impl Matrix {
                     .press(move |_, window, cx| SignIn::open(agent, None, &on, window, cx));
             }
         }
-        el("small").child(if count > 0 { count.to_string() } else { String::new() })
+        el("small").child(if count > 0 {
+            count.to_string()
+        } else {
+            String::new()
+        })
     }
 
     /// The agent's version on this computer.
@@ -276,7 +290,10 @@ impl Matrix {
 
     fn cell(account: &Account, view: &ComputerView, cx: &App) -> El {
         let standing = Standing::of(cx);
-        let own = standing.connections_on(&account.id, Some(&view.id)).first().copied();
+        let own = standing
+            .connections_on(&account.id, Some(&view.id))
+            .first()
+            .copied();
         let named = |says: &str| {
             let says = format!("on {}: {says}", view.name);
             (format!("{} {says}", account.name), first_large(&says))
@@ -287,7 +304,10 @@ impl Matrix {
             None => {
                 // Antigravity keeps no accounts apart but on Windows.
                 let never = account.provider == Provider::Gemini
-                    && !view.environments.iter().any(|place| place.platform == "windows");
+                    && !view
+                        .environments
+                        .iter()
+                        .any(|place| place.platform == "windows");
                 if never {
                     return el("span.mx");
                 }
@@ -329,8 +349,12 @@ impl Matrix {
                     _ => ("warn", warns()),
                 };
                 // What its CLI said of it, where that is no more than signed in.
-                let known = standing.status_of(&own.id).filter(|_| standing.is_here(&own.environment_id));
-                let why = known.map(|known| known.detail.as_ref()).filter(|why| !why.is_empty());
+                let known = standing
+                    .status_of(&own.id)
+                    .filter(|_| standing.is_here(&own.environment_id));
+                let why = known
+                    .map(|known| known.detail.as_ref())
+                    .filter(|why| !why.is_empty());
                 let (says, title) = match (status, why) {
                     (Status::Connected, _) => {
                         (named("Signed in").0, format!("Signed in on {}", view.name))
@@ -357,8 +381,12 @@ impl Matrix {
             Some(Status::SignInNeeded | Status::Unsure | Status::CheckFailed) => signs,
             Some(_) => own.is_some_and(|own| sign_ins.waits(&own.id)),
         };
-        let (provider, id, view, name) =
-            (account.provider, account.id.clone(), view.clone(), account.name.clone());
+        let (provider, id, view, name) = (
+            account.provider,
+            account.id.clone(),
+            view.clone(),
+            account.name.clone(),
+        );
         let button = el("button.mx")
             .key(SharedString::from(format!("cell/{id}/{}", view.id)))
             .says(cell.says)
@@ -389,8 +417,12 @@ impl Matrix {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (account, name, connection, view) =
-            (account.clone(), name.clone(), connection.clone(), view.clone());
+        let (account, name, connection, view) = (
+            account.clone(),
+            name.clone(),
+            connection.clone(),
+            view.clone(),
+        );
         menu("signed", press).label(name.clone()).open(
             move |_, cx| {
                 let look = cx.look();
@@ -407,7 +439,10 @@ impl Matrix {
                 let again = connection.clone();
                 let says = format!(" {name}, {}", view.name);
                 vec![
-                    el("div.menu-note").child(dot(color, None)).child(says).into(),
+                    el("div.menu-note")
+                        .child(dot(color, None))
+                        .child(says)
+                        .into(),
                     item("New chat here")
                         .icon("plus")
                         .press(move |_, cx| composer::new_chat(start.clone(), cx))
@@ -476,7 +511,10 @@ impl Matrix {
         }
         for view in computers {
             for agent in AGENTS {
-                let place = view.environments.iter().find(|place| standing.is_here(&place.id));
+                let place = view
+                    .environments
+                    .iter()
+                    .find(|place| standing.is_here(&place.id));
                 let failed = place.and_then(|place| standing.clis.install_error(&place.id, agent));
                 troubles.extend(failed.cloned());
             }
@@ -505,12 +543,21 @@ impl Render for Matrix {
         if computers.is_empty() {
             return section.child(el("p.none").child("Looks for the accounts of this computer…"));
         }
-        let accounts = cx.model().workspace.read(cx).settings().fleet.accounts.clone();
+        let accounts = cx
+            .model()
+            .workspace
+            .read(cx)
+            .settings()
+            .fleet
+            .accounts
+            .clone();
         let rows = AGENTS.into_iter().flat_map(|agent| {
             let name = el("b")
                 .child(agent.name())
                 .children(Self::version(agent, cx).map(|version| el("small").child(version)));
-            let counts = computers.iter().map(|view| Self::on_computer(agent, view, cx));
+            let counts = computers
+                .iter()
+                .map(|view| Self::on_computer(agent, view, cx));
             let head = el("div.mx-row.mx-agent").child(name).children(counts);
             let own = accounts.iter().filter(|account| account.provider == agent);
             let own = own.map(|account| Self::account(account, &computers, cx));
@@ -522,7 +569,10 @@ impl Render for Matrix {
             .child(Self::head(&computers, cx))
             .children(rows);
         let adds = |key: &'static str, sign: &'static str, name: &'static str| {
-            crate::kit::el_of(sign).key(key).child(icon("plus", 14.)).child(name)
+            crate::kit::el_of(sign)
+                .key(key)
+                .child(icon("plus", 14.))
+                .child(name)
         };
         let troubles = self.troubles(&computers, cx).into_iter().map(danger);
         section.child(matrix).children(troubles).child(

@@ -91,9 +91,17 @@ pub fn may_let_go(connection: &str, cx: &App) -> bool {
 }
 
 /// Asks before the account of `connection` signs out on its computer, called `computer`.
-pub fn sign_out(connection: &SharedString, computer: &SharedString, window: &mut Window, cx: &mut App) {
+pub fn sign_out(
+    connection: &SharedString,
+    computer: &SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let fleet = &cx.model().workspace.read(cx).settings().fleet;
-    let Some(name) = fleet.account_of(connection).map(|account| account.name.clone()) else {
+    let Some(name) = fleet
+        .account_of(connection)
+        .map(|account| account.name.clone())
+    else {
         return;
     };
     let (id, computer) = (connection.clone(), computer.clone());
@@ -121,7 +129,10 @@ pub fn remove(
     let Some(name) = fleet.account(account).map(|own| own.name.clone()) else {
         return;
     };
-    let ids: Vec<_> = fleet.connections_of(account).map(|own| own.id.clone()).collect();
+    let ids: Vec<_> = fleet
+        .connections_of(account)
+        .map(|own| own.id.clone())
+        .collect();
     let account = account.clone();
     let asks = kit::sure(format!("Remove {name}?"), "Remove").danger();
     let asks = match ids.is_empty() {

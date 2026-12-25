@@ -9,14 +9,11 @@ use super::{
 use crate::{
     format,
     kit::{self, Choice, cancel, dialog, el, go, opt, pick, tabs},
-    model::{
-        HasModel, Provider, account_colors::PALETTE, accounts::ProviderStatus, fleet, new_id,
-    },
+    model::{HasModel, Provider, account_colors::PALETTE, accounts::ProviderStatus, fleet, new_id},
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Render, SharedString, Task,
-    Window,
-    base::input::InputState,
+    Window, base::input::InputState,
 };
 use serde_json::json;
 
@@ -63,7 +60,9 @@ pub fn connect(
     }
     if !standing.has_cli(environment, provider) {
         let name = provider.name();
-        return Task::ready(Err(format!("Install the {name} CLI on that computer first.")));
+        return Task::ready(Err(format!(
+            "Install the {name} CLI on that computer first."
+        )));
     }
     let here = standing.is_here(environment);
     let connection = new_id();
@@ -101,14 +100,18 @@ pub fn connect(
         cx.update(|cx| {
             let model = cx.model().clone();
             if let Err(error) = saved {
-                model.accounts.update(cx, |accounts, cx| accounts.forget(&connection, cx));
+                model
+                    .accounts
+                    .update(cx, |accounts, cx| accounts.forget(&connection, cx));
                 return Err(error);
             }
             let fleet = &model.workspace.read(cx).settings().fleet;
             let own = fleet.connection(&connection);
             // One that borrows its account's Windows login has nothing to sign in to.
             if own.is_some_and(|own| fleet.lending(own).is_some()) {
-                model.accounts.update(cx, |accounts, cx| accounts.check(&connection, cx));
+                model
+                    .accounts
+                    .update(cx, |accounts, cx| accounts.check(&connection, cx));
                 model.clis.update(cx, |clis, cx| clis.refresh(cx));
             }
             Ok(connection)
@@ -151,7 +154,10 @@ impl AddAccount {
             .filter_map(|account| settings.account_color(&account.id))
             .collect();
         let count = |color: &str| taken.iter().filter(|own| **own == color).count();
-        let color = PALETTE.into_iter().min_by_key(|color| count(color)).unwrap_or("gray");
+        let color = PALETTE
+            .into_iter()
+            .min_by_key(|color| count(color))
+            .unwrap_or("gray");
         let dialog = cx.new(|cx| Self {
             provider: provider.unwrap_or(Provider::Claude),
             view,
@@ -179,7 +185,9 @@ impl AddAccount {
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.typed(cx);
         let standing = Standing::of(cx);
-        let place = standing.environment_for(&self.view).map(|place| place.id.clone());
+        let place = standing
+            .environment_for(&self.view)
+            .map(|place| place.id.clone());
         let Some(environment) = place.filter(|_| !self.busy && !name.is_empty()) else {
             return;
         };
@@ -235,7 +243,9 @@ impl Render for AddAccount {
         });
         let none = computers.is_empty().then(|| {
             let name = self.provider.name();
-            el("p.error").child(format!("Install the {name} CLI on one of your computers first."))
+            el("p.error").child(format!(
+                "Install the {name} CLI on one of your computers first."
+            ))
         });
         let blocked = self.busy || self.typed(cx).is_empty() || computers.is_empty();
         let own = cx.weak_entity();
@@ -245,7 +255,9 @@ impl Render for AddAccount {
             .press(move |_, window, cx| {
                 let _ = own.update(cx, |own, cx| own.add(window, cx));
             });
-        let places = pick("Computer", self.view.clone(), computers, on).off(self.busy).draw();
+        let places = pick("Computer", self.view.clone(), computers, on)
+            .off(self.busy)
+            .draw();
         dialog(NAME, "New account")
             .size("small")
             .busy(self.busy)
@@ -258,7 +270,11 @@ impl Render for AddAccount {
                     .child(el("span").child("Color"))
                     .child(self.colors.draw(&self.color, self.busy, colors, cx)),
             )
-            .child(opt("Sign in on", None, vec![places.key("account-computer").into()]))
+            .child(opt(
+                "Sign in on",
+                None,
+                vec![places.key("account-computer").into()],
+            ))
             .children(none)
             .children(self.error.as_ref().map(trouble))
             .foot(cancel("Cancel", close).disabled(self.busy))

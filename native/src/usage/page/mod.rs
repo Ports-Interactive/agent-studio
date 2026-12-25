@@ -16,8 +16,8 @@ use crate::{
     ui::{container_width_of, draws},
 };
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, ElementId, IntoElement,
-    Pixels, Render, ScrollHandle, SharedString, Task, Window, px,
+    AnyView, App, AppContext as _, Context, ElementId, IntoElement, Pixels, Render, ScrollHandle,
+    SharedString, Task, Window, px,
 };
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
@@ -61,8 +61,10 @@ pub fn while_shown<T: 'static>(
         }
     };
     let again = look.clone();
-    cx.observe(&model.nav, move |view, _, cx| look(view, cx)).detach();
-    cx.observe(&model.frame, move |view, _, cx| again(view, cx)).detach();
+    cx.observe(&model.nav, move |view, _, cx| look(view, cx))
+        .detach();
+    cx.observe(&model.frame, move |view, _, cx| again(view, cx))
+        .detach();
     cx.observe_window_activation(window, move |view, window, cx| {
         if window.is_window_active() && shows(cx) {
             act(view, cx);
@@ -144,10 +146,14 @@ impl Render for UsagePage {
         let now = Self::now(cx);
         let (view, scroll) = self.view(window, cx);
         let list = PAGES.map(|(id, name)| (id, SharedString::from(name), None));
-        let choose = tabs("Usage", &now, list.into(), |page, _, cx| frame::go_usage(page, cx));
+        let choose = tabs("Usage", &now, list.into(), |page, _, cx| {
+            frame::go_usage(page, cx)
+        });
         let does = vec![choose, el("span.gap")];
         let head = frame::page_head("Usage", Some("chart-column"), does, window, cx);
-        let page = el("div.page").key(SharedString::from(format!("usage/{now}/page"))).put(view);
+        let page = el("div.page")
+            .key(SharedString::from(format!("usage/{now}/page")))
+            .put(view);
         let scrolls = SharedString::from(format!("usage/{now}/scroll"));
         el("div.view")
             .key("usage")
@@ -161,11 +167,16 @@ pub fn periods(cx: &App) -> kit::El {
     use super::{cost::period::Range, state};
     let chosen = state::held(cx).map(|usage| usage.read(cx).choices.range);
     let list = Range::ALL.map(|range| (range, SharedString::from(range.name()), None));
-    tabs("Period", &chosen.unwrap_or_default(), list.into(), |range, _, cx| {
-        state::state(cx).update(cx, |usage, cx| {
-            usage.choices.range = range;
-            cx.notify();
-        });
-    })
+    tabs(
+        "Period",
+        &chosen.unwrap_or_default(),
+        list.into(),
+        |range, _, cx| {
+            state::state(cx).update(cx, |usage, cx| {
+                usage.choices.range = range;
+                cx.notify();
+            });
+        },
+    )
     .class("small")
 }

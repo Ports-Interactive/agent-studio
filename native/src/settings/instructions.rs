@@ -130,7 +130,9 @@ impl Instructions {
         let text = of.text(base.as_ref());
         cx.new(|cx| {
             let field = cx.new(|cx| {
-                TextareaState::new(window, cx).placeholder("None").default_value(text)
+                TextareaState::new(window, cx)
+                    .placeholder("None")
+                    .default_value(text)
             });
             cx.subscribe(&field, |_: &mut Self, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -173,12 +175,7 @@ impl Instructions {
         cx.notify();
     }
 
-    fn store(
-        &mut self,
-        next: Option<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn store(&mut self, next: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
         let kept = self.of.kept(cx);
         if kept != self.base {
@@ -223,14 +220,20 @@ impl Render for Instructions {
                 });
             });
         let (name, nothing) = match self.of {
-            Of::Claude => ("Back to the default", draft == CLAUDE_DEFAULT && self.base.is_none()),
+            Of::Claude => (
+                "Back to the default",
+                draft == CLAUDE_DEFAULT && self.base.is_none(),
+            ),
             Of::Codex => ("Clear", self.base.is_none() && draft.is_empty()),
         };
         let own = cx.weak_entity();
         let reset = (!nothing).then(|| {
-            soft(name).key(id("reset")).disabled(self.busy).press(move |_, window, cx| {
-                let _ = own.update(cx, |card, cx| card.store(None, window, cx));
-            })
+            soft(name)
+                .key(id("reset"))
+                .disabled(self.busy)
+                .press(move |_, window, cx| {
+                    let _ = own.update(cx, |card, cx| card.store(None, window, cx));
+                })
         });
         let focuses = self.field.clone();
         let label = format!("Instructions for {agent}");
@@ -239,7 +242,12 @@ impl Render for Instructions {
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 focuses.focus_handle(cx).focus(window, cx);
             })
-            .child(typed_area(&self.field, label).rows(5).grows(gpui_kit::px(320.)).spelled());
+            .child(
+                typed_area(&self.field, label)
+                    .rows(5)
+                    .grows(gpui_kit::px(320.))
+                    .spelled(),
+            );
         section("text")
             .child(field)
             .child(

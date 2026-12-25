@@ -83,7 +83,10 @@ fn parts_of(id: &str, window: &mut Window, cx: &mut App) -> Vec<Part> {
         ],
         "data" => vec![
             ("sync", connections::sync(cx)),
-            ("workspace-data", workspace_data::WorkspaceData::new(cx).into()),
+            (
+                "workspace-data",
+                workspace_data::WorkspaceData::new(cx).into(),
+            ),
         ],
         "about" => vec![("about", about::About::new(cx).into())],
         _ => vec![("accounts", connections::accounts(window, cx))],
@@ -95,7 +98,8 @@ fn found(sought: &str) -> Vec<&'static (&'static str, &'static str, &'static str
     let sought = sought.trim().to_lowercase();
     let holds = |text: &str| text.to_lowercase().contains(&sought);
     let all = SETTINGS.iter();
-    all.filter(|(_, name, _, words)| holds(name) || holds(words)).collect()
+    all.filter(|(_, name, _, words)| holds(name) || holds(words))
+        .collect()
 }
 
 impl Settings {
@@ -145,7 +149,9 @@ impl Settings {
 
     fn list(&self, now: &str, cx: &App) -> El {
         let found = found(&self.find.read(cx).value());
-        let none = found.is_empty().then(|| el("p.none").child("Nothing found."));
+        let none = found
+            .is_empty()
+            .then(|| el("p.none").child("Nothing found."));
         let entries = found.into_iter().map(|(id, name, glyph, _)| {
             el("button")
                 .key(SharedString::from(format!("setting/{id}")))
@@ -157,7 +163,11 @@ impl Settings {
         });
         el("nav")
             .says("Settings")
-            .child(el("input.field").key("find-setting").child(typed(&self.find, "Find a setting")))
+            .child(
+                el("input.field")
+                    .key("find-setting")
+                    .child(typed(&self.find, "Find a setting")),
+            )
             .children(entries)
             .children(none)
     }
@@ -189,18 +199,32 @@ impl Render for Settings {
         let id = ElementId::from("settings");
         let (wide, measures) = container_width_of(&id, px(expected), window, cx);
         let wide = wide.min(px(WIDEST));
-        let name = SETTINGS.iter().find(|(id, ..)| *id == now).map_or("", |own| own.1);
-        let parts: Vec<Child> = parts.into_iter().map(|part| Self::slides(part, wide, cx)).collect();
+        let name = SETTINGS
+            .iter()
+            .find(|(id, ..)| *id == now)
+            .map_or("", |own| own.1);
+        let parts: Vec<Child> = parts
+            .into_iter()
+            .map(|part| Self::slides(part, wide, cx))
+            .collect();
         let column = el("div.narrow")
             .key(SharedString::from(format!("setting/{now}/page")))
             .child(el("h3").child(name))
             .children(parts);
         let column = el("div").put(measures).child(column);
-        let page = el("div.page.settings").child(self.list(now, cx)).child(column);
+        let page = el("div.page.settings")
+            .child(self.list(now, cx))
+            .child(column);
         let scrolls = SharedString::from(format!("settings/{now}/scroll"));
         el("div.view")
             .key("settings")
-            .child(frame::page_head("Settings", Some("settings"), Vec::new(), window, cx))
+            .child(frame::page_head(
+                "Settings",
+                Some("settings"),
+                Vec::new(),
+                window,
+                cx,
+            ))
             .child(scrolled_by(scrolls, &scroll, page, window, cx))
     }
 }

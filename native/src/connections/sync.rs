@@ -6,9 +6,7 @@ use crate::{
     kit::{self, El, danger, el, go, icon, opt, soft},
     model::{HasModel, Link, fleet},
 };
-use gpui_kit::{
-    App, AsyncApp, Context, IntoElement, Render, SharedString, Window,
-};
+use gpui_kit::{App, AsyncApp, Context, IntoElement, Render, SharedString, Window};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -129,31 +127,38 @@ impl Sync {
     /// The button that leaves the relay, once that was asked about.
     fn leaves(&self, cx: &Context<Self>) -> El {
         let own = cx.weak_entity();
-        soft("Disconnect").key("leave").disabled(self.busy).press(move |_, window, cx| {
-            let own = own.clone();
-            kit::sure("Stop syncing?", "Stop syncing")
-                .danger()
-                .text("What is on this computer stays. Your other devices keep what they have.")
-                .ask(
-                    move |_, cx| {
-                        let _ = own.update(cx, |own, cx| own.leave(cx));
-                    },
-                    window,
-                    cx,
-                );
-        })
+        soft("Disconnect")
+            .key("leave")
+            .disabled(self.busy)
+            .press(move |_, window, cx| {
+                let own = own.clone();
+                kit::sure("Stop syncing?", "Stop syncing")
+                    .danger()
+                    .text("What is on this computer stays. Your other devices keep what they have.")
+                    .ask(
+                        move |_, cx| {
+                            let _ = own.update(cx, |own, cx| own.leave(cx));
+                        },
+                        window,
+                        cx,
+                    );
+            })
     }
 
     /// The computers the relay reaches, each with how it stands.
     fn computers(cx: &App) -> Vec<El> {
         let standing = Standing::of(cx);
-        let lines = standing.computers().into_iter().filter(|view| !view.wsl).map(|view| {
-            let (state, _) = standing.state(&view);
-            el("div.line")
-                .child(icon(standing.icon(&view), 16.))
-                .child(el("span.name").child(el("span").child(view.name.clone())))
-                .child(el("small").child(state))
-        });
+        let lines = standing
+            .computers()
+            .into_iter()
+            .filter(|view| !view.wsl)
+            .map(|view| {
+                let (state, _) = standing.state(&view);
+                el("div.line")
+                    .child(icon(standing.icon(&view), 16.))
+                    .child(el("span.name").child(el("span").child(view.name.clone())))
+                    .child(el("small").child(state))
+            });
         lines.collect()
     }
 }
@@ -170,9 +175,12 @@ impl Render for Sync {
         };
         let conflicts = error.as_ref().is_some_and(|error| error.contains(CONFLICT));
         let sets_up = || {
-            go("Set up").key("set-up-sync").disabled(self.busy).press(|_, window, cx| {
-                PairDialog::open(window, cx);
-            })
+            go("Set up")
+                .key("set-up-sync")
+                .disabled(self.busy)
+                .press(|_, window, cx| {
+                    PairDialog::open(window, cx);
+                })
         };
         // One that does not answer is left from here too; it was paired, or is being found again.
         let does: Vec<El> = match (paired, error.is_some()) {

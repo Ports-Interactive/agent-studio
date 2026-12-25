@@ -1,7 +1,7 @@
 //! What the page of costs does under the pointer: what is chosen is what everything on it tells.
 use crate::{
     format, frame,
-    model::{Model, Place, HasModel},
+    model::{HasModel, Model, Place},
     testing::{click, reads, settle, silent, stage_page},
     usage,
 };
@@ -81,7 +81,10 @@ fn what_is_chosen_is_what_everything_tells(cx: &mut TestAppContext) {
     let cx = stage_page(cx, usage::page);
     let has = |cx: &mut VisualTestContext, line: &str| {
         let lines = lines(cx);
-        assert!(lines.iter().any(|own| own == line), "{line} is not in {lines:#?}");
+        assert!(
+            lines.iter().any(|own| own == line),
+            "{line} is not in {lines:#?}"
+        );
     };
     has(cx, "Main: $60.00, Share 75%");
     has(cx, "Fable 5.2: $20.00, Share 25%");
@@ -89,7 +92,11 @@ fn what_is_chosen_is_what_everything_tells(cx: &mut TestAppContext) {
     // An account chosen, everything else is about it.
     click("costs/account/claude:main", cx);
     has(cx, "Opus 5.5: $60.00, Share 100%");
-    assert!(!lines(cx).iter().any(|line| line.starts_with("Fable")), "{:?}", lines(cx));
+    assert!(
+        !lines(cx).iter().any(|line| line.starts_with("Fable")),
+        "{:?}",
+        lines(cx)
+    );
     // To choose it instead.
     has(cx, "Other: $20.00, Share 25%");
     click("only account", cx);
@@ -112,5 +119,9 @@ fn what_is_chosen_is_what_everything_tells(cx: &mut TestAppContext) {
     assert_eq!(lines(cx), rates);
     click("costs/account/claude:main", cx);
     click("tab/Today", cx);
-    assert!(lines(cx).iter().all(|line| !line.starts_with("Opus")), "{:?}", lines(cx));
+    assert!(
+        lines(cx).iter().all(|line| !line.starts_with("Opus")),
+        "{:?}",
+        lines(cx)
+    );
 }

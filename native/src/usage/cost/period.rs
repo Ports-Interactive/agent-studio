@@ -54,7 +54,9 @@ impl Range {
     pub fn since(self, now: Millis) -> Option<Millis> {
         let days = self.days()?;
         // A day of another length than the others is still the day before.
-        Some(start_of_day(start_of_day(now) - (days - 1) * 86_400_000 + 43_200_000))
+        Some(start_of_day(
+            start_of_day(now) - (days - 1) * 86_400_000 + 43_200_000,
+        ))
     }
 
     fn days(self) -> Option<i64> {

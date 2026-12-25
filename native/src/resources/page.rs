@@ -13,8 +13,7 @@ use crate::{
     reservations, sidebar,
 };
 use gpui_kit::{
-    App, Context, InteractiveElement as _, IntoElement, MouseButton, Render, SharedString,
-    Window,
+    App, Context, InteractiveElement as _, IntoElement, MouseButton, Render, SharedString, Window,
 };
 use std::{collections::HashSet, fmt::Write as _};
 
@@ -69,7 +68,11 @@ pub fn figures(cx: &mut App) -> El {
     };
     let own = |split: Split, says: fn(f64) -> String| {
         let others = (split.total - split.studio).max(0.);
-        format!("Agent Studio {}, everything else {}", says(split.studio), says(others))
+        format!(
+            "Agent Studio {}, everything else {}",
+            says(split.studio),
+            says(others)
+        )
     };
     let figure = |name: &'static str, value: String, says: [String; 2], wave: El| {
         el("div")
@@ -86,7 +89,10 @@ pub fn figures(cx: &mut App) -> El {
     let cpu = figure(
         "CPU",
         whole(usage.cpu.total),
-        [own(usage.cpu, percent), most(|point| Some(point.cpu.total), percent)],
+        [
+            own(usage.cpu, percent),
+            most(|point| Some(point.cpu.total), percent),
+        ],
         wave(&history, |point| Some(point.cpu.total / 100.)),
     );
     let of_memory = Split {
@@ -96,14 +102,20 @@ pub fn figures(cx: &mut App) -> El {
     let ram = figure(
         "Memory",
         format!("{:.0} of {:.0} GB", held.used / GB, held.total / GB),
-        [own(of_memory, memory), most(|point| Some(point.memory.total), memory)],
+        [
+            own(of_memory, memory),
+            most(|point| Some(point.memory.total), memory),
+        ],
         wave(&history, move |point| Some(point.memory.total / all)),
     );
     let gpu = usage.gpu.map(|gpu| {
         figure(
             "Graphics",
             whole(gpu.total),
-            [own(gpu, percent), most(|point| Some(point.gpu?.total), percent)],
+            [
+                own(gpu, percent),
+                most(|point| Some(point.gpu?.total), percent),
+            ],
             wave(&history, |point| Some(point.gpu?.total / 100.)),
         )
     });
@@ -125,13 +137,25 @@ fn graphics(adapters: &[Adapter]) -> Vec<El> {
         let mut facts = vec![format!("Agent Studio {}", percent(adapter.studio))];
         if let Some(used) = adapter.memory_used {
             let all = adapter.memory_total.filter(|all| *all > 0.);
-            let all = all.map(|all| format!(" of {}", memory(all))).unwrap_or_default();
+            let all = all
+                .map(|all| format!(" of {}", memory(all)))
+                .unwrap_or_default();
             let own = memory(adapter.studio_memory);
-            facts.push(format!("{}{all} of memory, {own} of it Agent Studio’s", memory(used)));
+            facts.push(format!(
+                "{}{all} of memory, {own} of it Agent Studio’s",
+                memory(used)
+            ));
         }
-        let busy = adapter.engines.iter().filter(|engine| engine.utilization > 0.);
+        let busy = adapter
+            .engines
+            .iter()
+            .filter(|engine| engine.utilization > 0.);
         facts.extend(busy.map(|engine| {
-            format!("{} {}", engine_name(&engine.kind), percent(engine.utilization))
+            format!(
+                "{} {}",
+                engine_name(&engine.kind),
+                percent(engine.utilization)
+            )
         }));
         let name = el("span.name")
             .child(el("span").child(adapter.name.clone()))
@@ -179,10 +203,16 @@ const COLUMNS: [(Column, &str); 3] = [
 
 fn numbers(uses: &Use) -> Vec<El> {
     let cell = |column: Column| {
-        let held = uses.gpu_memory.filter(|held| column == Column::Gpu && *held > 0.);
+        let held = uses
+            .gpu_memory
+            .filter(|held| column == Column::Gpu && *held > 0.);
         let of_it = held.map(|held| format!(", {} of its memory", memory(held)));
         el("span")
-            .title(format!("{}{}", column.says(uses), of_it.unwrap_or_default()))
+            .title(format!(
+                "{}{}",
+                column.says(uses),
+                of_it.unwrap_or_default()
+            ))
             .child(figure_of(column, uses))
     };
     COLUMNS.map(|(column, _)| cell(column)).into()
@@ -209,9 +239,11 @@ impl Programs {
                 let _ = own.update(cx, |own, cx| own.toggle(&id, cx));
             }
         };
-        let says = COLUMNS.iter().fold(name.to_string(), |says, (column, name)| {
-            format!("{says}, {name} {}", figure_of(*column, &owner.uses))
-        });
+        let says = COLUMNS
+            .iter()
+            .fold(name.to_string(), |says, (column, name)| {
+                format!("{says}, {name} {}", figure_of(*column, &owner.uses))
+            });
         let (press, menu) = (toggles.clone(), toggles);
         let opens = chat.clone();
         let row = el("button")
@@ -231,24 +263,30 @@ impl Programs {
             })
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 let (chat, menu) = (chat.clone(), menu.clone());
-                menu_here("programs", event.position).label("Programs").open(
-                    move |_, _| {
-                        let (chat, menu) = (chat.clone(), menu.clone());
-                        let opens = chat.map(|chat| {
-                            item("Open the chat")
-                                .icon("message-square")
-                                .press(move |_, cx| sidebar::open(&chat, cx))
-                                .into()
-                        });
-                        let shows = item(if open { "Hide its programs" } else { "Its programs" })
+                menu_here("programs", event.position)
+                    .label("Programs")
+                    .open(
+                        move |_, _| {
+                            let (chat, menu) = (chat.clone(), menu.clone());
+                            let opens = chat.map(|chat| {
+                                item("Open the chat")
+                                    .icon("message-square")
+                                    .press(move |_, cx| sidebar::open(&chat, cx))
+                                    .into()
+                            });
+                            let shows = item(if open {
+                                "Hide its programs"
+                            } else {
+                                "Its programs"
+                            })
                             .icon("list")
                             .off(!has_any)
                             .press(move |_, cx| menu(cx));
-                        opens.into_iter().chain([shows.into()]).collect()
-                    },
-                    window,
-                    cx,
-                );
+                            opens.into_iter().chain([shows.into()]).collect()
+                        },
+                        window,
+                        cx,
+                    );
             });
         let mut rows = vec![row];
         if open {
@@ -261,16 +299,23 @@ impl Programs {
         let count = owner.programs.len();
         let all = self.all.contains(id);
         let shown = if all { count } else { count.min(FIRST) };
-        let order = program_order(&owner.programs, self.sort).into_iter().take(shown);
+        let order = program_order(&owner.programs, self.sort)
+            .into_iter()
+            .take(shown);
         let mut rows: Vec<El> = order
             .map(|at| {
                 let program = &owner.programs[at];
-                let wsl = program.distribution.as_ref().map(|_| ", WSL").unwrap_or_default();
+                let wsl = program
+                    .distribution
+                    .as_ref()
+                    .map(|_| ", WSL")
+                    .unwrap_or_default();
                 let several = match program.processes {
                     0 | 1 => String::new(),
                     several => format!(" ×{several}"),
                 };
-                let name = el("span").child(el("small").child(format!("{}{wsl}{several}", program.name)));
+                let name =
+                    el("span").child(el("small").child(format!("{}{wsl}{several}", program.name)));
                 el("div.under").child(name).children(numbers(&program.uses))
             })
             .collect();
@@ -281,7 +326,11 @@ impl Programs {
             rows.push(el("div.under").child(name).children(ended));
         }
         if count > FIRST {
-            let label = if all { "Show fewer".into() } else { format!("Show all {count}") };
+            let label = if all {
+                "Show fewer".into()
+            } else {
+                format!("Show all {count}")
+            };
             let (own, id) = (cx.weak_entity(), id.clone());
             let more = el("button.under")
                 .key(SharedString::from(format!("uses/{id}/more")))
@@ -304,13 +353,16 @@ impl Programs {
         let mut named: Vec<(SharedString, &OwnerUse)> = owners
             .map(|owner| {
                 let name = owner_name(&owner.owner, &|id| reservations::title(id, cx));
-                let name = if name == "App" { "Agent Studio".into() } else { name };
+                let name = if name == "App" {
+                    "Agent Studio".into()
+                } else {
+                    name
+                };
                 (name, owner)
             })
             .collect();
-        named.sort_by(|(one, a), (other, b)| {
-            by_column(self.sort, (&a.uses, one), (&b.uses, other))
-        });
+        named
+            .sort_by(|(one, a), (other, b)| by_column(self.sort, (&a.uses, one), (&b.uses, other)));
         let heads = COLUMNS.map(|(column, name)| {
             let own = cx.weak_entity();
             el("button")

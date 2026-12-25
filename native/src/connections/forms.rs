@@ -7,7 +7,12 @@ use gpui_kit::{
 };
 
 /// Opens `dialog` over the window under the name `id`.
-pub fn open_dialog<V: Render>(id: &'static str, dialog: Entity<V>, window: &mut Window, cx: &mut App) {
+pub fn open_dialog<V: Render>(
+    id: &'static str,
+    dialog: Entity<V>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     kit::open_dialog(id, dialog, window, cx);
 }
 
@@ -27,7 +32,11 @@ pub fn text_state<F: 'static>(
     cx: &mut Context<F>,
 ) -> Entity<InputState> {
     let (text, hint) = (text.into(), hint.into());
-    let field = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(text));
+    let field = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(hint)
+            .default_value(text)
+    });
     cx.subscribe_in(
         &field,
         window,

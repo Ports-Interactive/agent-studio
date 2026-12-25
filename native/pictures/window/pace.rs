@@ -6,7 +6,7 @@ use crate::{
     scenes::web::{Chat, VISUAL, VISUALS, shown},
     window::Stage,
 };
-use agent_studio_native::look::{self, HasLook, Mode, appearance::Preference};
+use agent_studio_native::look::{self, HasLook, Mode};
 use anyhow::{Result, ensure};
 use gpui_kit::{App, AsyncApp, Window, point, px};
 use std::{cell::RefCell, rc::Rc, time::Instant};
@@ -81,15 +81,15 @@ pub async fn frames_keep_pace(say: &impl Fn(&str), scale: f32, cx: &mut AsyncApp
     let turn = |at: usize, _: &mut Window, cx: &mut App| {
         if at.is_multiple_of(60) {
             let other = match cx.look().mode {
-                Mode::Dark => Preference::Light,
-                Mode::Light => Preference::Dark,
+                Mode::Dark => "light",
+                Mode::Light => "dark",
             };
-            look::prefer(other, cx);
+            look::set("mode", other, cx);
         }
     };
     let took = frames(&stage, cx, turn).await?;
     judge("a theme takes another's place", LATE, took);
-    cx.update(|cx| look::prefer(Preference::Dark, cx));
+    cx.update(|cx| look::set("mode", "dark", cx));
     stage.close(cx).await;
     ensure!(slow.is_empty(), "late frames: {}", slow.join(", "));
     Ok(())

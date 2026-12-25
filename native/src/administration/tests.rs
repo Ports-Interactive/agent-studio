@@ -83,7 +83,9 @@ fn staged<'a>(
         let over: Vec<_> = nav.over().map(|(_, view)| view.clone()).collect();
         let shown = *nav.place() == Place::Settings;
         let card = shown.then(|| super::card(window, cx)).flatten();
-        let page = card.into_iter().fold(kit::page(cx), |page, card| page.put(card));
+        let page = card
+            .into_iter()
+            .fold(kit::page(cx), |page, card| page.put(card));
         let page = over.into_iter().fold(page, |page, view| page.put(view));
         page.into_any_element()
     });
@@ -126,7 +128,9 @@ fn a_member_sees_nothing_of_it(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_new_workspaces_key_shows_once(cx: &mut TestAppContext) {
     let (staged, cx) = staged("owner", cx);
-    assert!(is_shown("administration/ana/manage", cx) && is_shown("administration/owner/manage", cx));
+    assert!(
+        is_shown("administration/ana/manage", cx) && is_shown("administration/owner/manage", cx)
+    );
     click("administration/create", cx);
     assert!(
         !is_shown("administration/role", cx),
@@ -195,7 +199,9 @@ fn handing_the_administration_over_is_confirmed_and_ends_it_here(cx: &mut TestAp
     click("administration/confirm", cx);
     let wants = json!({ "name": "Ana", "role": "admin" });
     assert_eq!(changes(&staged), [("PUT /ana".to_owned(), wants)]);
-    assert!(!is_shown("workspace-administration", cx) && !is_shown("administration/ana/manage", cx));
+    assert!(
+        !is_shown("workspace-administration", cx) && !is_shown("administration/ana/manage", cx)
+    );
     assert!(
         is_shown("administration/feedback", cx),
         "it says what became of it"
@@ -212,7 +218,9 @@ fn a_key_that_comes_after_this_relay_was_left_shows_nowhere(cx: &mut TestAppCont
     let link = cx.update(|_, cx| cx.model().link.clone());
     link.update(cx, |link, cx| link.disconnect(cx).detach());
     settle(cx);
-    assert!(!is_shown("workspace-administration", cx) && !is_shown("administration/ana/manage", cx));
+    assert!(
+        !is_shown("workspace-administration", cx) && !is_shown("administration/ana/manage", cx)
+    );
     let made = json!({ "id": "late", "name": "Late", "role": "member", "enabled": true });
     let answer = json!({ "status": 201, "body": { "workspace": made, "token": KEY } });
     staged.release("relay_request", Ok(answer));

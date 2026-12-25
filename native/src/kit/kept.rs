@@ -10,7 +10,9 @@ use std::hash::Hash;
 /// A part made as it is laid out, by when it is known what it stands in: the width that has its rules
 /// hold, above all.
 #[derive(IntoElement)]
-struct Part(Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>);
+struct Part(Makes);
+
+type Makes = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 impl RenderOnce for Part {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -19,7 +21,7 @@ impl RenderOnce for Part {
 }
 
 impl Part {
-    fn new(make: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static) -> Child {
+    fn of(make: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static) -> Child {
         Child::Any(Self(Box::new(make)).into_any_element())
     }
 }
@@ -50,7 +52,7 @@ pub fn kept_but_for(
     _: &mut App,
 ) -> Child {
     let (id, but_for) = (id.into(), but_for.to_vec());
-    Part::new(move |window, cx| {
+    Part::of(move |window, cx| {
         let of = (ui::made_of((of, standing(cx))), but_for.as_slice());
         ui::kept_but_for(name, id, width, of, draw, window, cx)
     })
@@ -78,7 +80,7 @@ fn sliding_but_for(
     draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
 ) -> Child {
     let (id, but_for) = (id.into(), but_for.to_vec());
-    Part::new(move |window, cx| {
+    Part::of(move |window, cx| {
         let of = (ui::made_of((of, standing(cx))), but_for.as_slice());
         ui::sliding_but_for(name, id, width, of, draw, window, cx)
     })

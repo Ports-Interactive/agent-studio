@@ -20,8 +20,7 @@ use crate::{
     },
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, Pixels, Render, SharedString, Task,
-    Window,
+    App, AppContext as _, Context, Entity, IntoElement, Pixels, Render, SharedString, Task, Window,
 };
 use std::rc::Rc;
 
@@ -60,12 +59,17 @@ impl CostPage {
                 cx.notify();
             })
             .detach();
-            cx.on_release(|page: &mut Self, cx| page.look(false, cx)).detach();
+            cx.on_release(|page: &mut Self, cx| page.look(false, cx))
+                .detach();
             let model = cx.model().clone();
-            cx.observe_in(&model.nav, window, |page, _, window, cx| page.follow(window, cx))
-                .detach();
-            cx.observe_in(&model.frame, window, |page, _, window, cx| page.follow(window, cx))
-                .detach();
+            cx.observe_in(&model.nav, window, |page, _, window, cx| {
+                page.follow(window, cx)
+            })
+            .detach();
+            cx.observe_in(&model.frame, window, |page, _, window, cx| {
+                page.follow(window, cx)
+            })
+            .detach();
             cx.observe_window_visibility(window, |page, _, window, cx| page.follow(window, cx))
                 .detach();
             let mut page = Self {
@@ -156,7 +160,9 @@ impl CostPage {
             Some(limit) if limit == "Weekly" => "Weekly limits".into(),
             Some(limit) => limit,
         };
-        let below = [tile.unit, &tile.change].into_iter().filter(|text| !text.is_empty());
+        let below = [tile.unit, &tile.change]
+            .into_iter()
+            .filter(|text| !text.is_empty());
         let below = below.collect::<Vec<_>>().join(" ");
         let figure = el("button")
             .key(SharedString::from(format!("costs/{name}")))
@@ -203,7 +209,10 @@ impl CostPage {
                     .press(move |_, _, cx| lets_go(cx)),
             )
         });
-        let amounts = vec![(false, "Total".into(), None), (true, view.rate_name().into(), None)];
+        let amounts = vec![
+            (false, "Total".into(), None),
+            (true, view.rate_name().into(), None),
+        ];
         let amounts = tabs("Amounts", &choices.rate, amounts, move |rate, _, cx| {
             let _ = page.update(cx, |page, cx| page.choose(|own| own.rate = rate, cx));
         });
@@ -220,20 +229,37 @@ impl CostPage {
         let most = most.fold(0., f64::max).max(f64::MIN_POSITIVE);
         // Each is named while the names have room beside one another.
         let every = chart.columns.len().div_ceil(14).max(1);
-        let from_end = if chart.from_start { 0 } else { (chart.columns.len() + every - 1) % every };
+        let from_end = if chart.from_start {
+            0
+        } else {
+            (chart.columns.len() + every - 1) % every
+        };
         let columns = chart.columns.iter().enumerate().map(|(at, column)| {
             let parts = column_parts(column);
-            let bars = parts.iter().filter(|(_, value)| *value > 0.).map(|(series, value)| {
-                let color = css(chart.series[*series].color.color(look));
-                el("i").style(format!("height:{}px;background:{color}", value / most * HIGH))
-            });
+            let bars = parts
+                .iter()
+                .filter(|(_, value)| *value > 0.)
+                .map(|(series, value)| {
+                    let color = css(chart.series[*series].color.color(look));
+                    el("i").style(format!(
+                        "height:{}px;background:{color}",
+                        value / most * HIGH
+                    ))
+                });
             let named = at % every == from_end;
             el("div")
                 .title(column_says(chart, column, &parts))
                 .child(el("span").children(bars))
-                .child(el("small").child(if named { column.mark.clone() } else { "".into() }))
+                .child(el("small").child(if named {
+                    column.mark.clone()
+                } else {
+                    "".into()
+                }))
         });
-        el("div.columns").role("group").says(chart.label.clone()).children(columns)
+        el("div.columns")
+            .role("group")
+            .says(chart.label.clone())
+            .children(columns)
     }
 
     fn list(view: &Rc<View>, split: Split, cx: &Context<Self>) -> Vec<El> {
@@ -251,22 +277,27 @@ impl CostPage {
             let mark = match split {
                 Split::Account => dot(view.names.color(split, &key).color(&look), Some(11.)),
                 Split::Model => {
-                    let provider = facts.model(&key).map_or(Provider::Claude, |own| own.provider);
+                    let provider = facts
+                        .model(&key)
+                        .map_or(Provider::Claude, |own| own.provider);
                     let name = view.names.of(facts, split, &key);
                     print(&ModelMark::of(provider, &name), 17., None)
                 }
             };
-            let share = row.value.map_or(0., |value| value / most.max(f64::MIN_POSITIVE) * 100.);
+            let share = row
+                .value
+                .map_or(0., |value| value / most.max(f64::MIN_POSITIVE) * 100.);
             let aside = view.aside(row);
             let aside = (!aside.is_empty()).then(|| format!("{} {aside}", view.aside_name()));
             let change = Some(row.change.clone()).filter(|change| !change.is_empty());
-            let change = change.map(|change| {
-                format!("{change} against {}", view.choices.range.before())
-            });
+            let change =
+                change.map(|change| format!("{change} against {}", view.choices.range.before()));
             let says: Vec<String> = aside.into_iter().chain(change).collect();
             let name = view.names.of(facts, split, &key);
             let amount = words::amount(row.value, view.measure);
-            let whole = [format!("{name}: {amount}")].into_iter().chain(says.iter().cloned());
+            let whole = [format!("{name}: {amount}")]
+                .into_iter()
+                .chain(says.iter().cloned());
             let line = el("button.line.bar-line")
                 .key(SharedString::from(format!("costs/{}/{key}", split.name())))
                 .class_if(chosen == Some(&key), "on")
@@ -292,7 +323,10 @@ impl CostPage {
             false => value - heat.from,
         };
         let cells = heat.cells.iter().flatten().flatten();
-        let most = cells.map(|value| reach(*value)).fold(0., f64::max).max(f64::MIN_POSITIVE);
+        let most = cells
+            .map(|value| reach(*value))
+            .fold(0., f64::max)
+            .max(f64::MIN_POSITIVE);
         let mut grid: Vec<El> = Vec::new();
         for (day, hours) in heat.cells.iter().enumerate() {
             let named = words::weekday(day, Look::ShortWeekday);
@@ -300,7 +334,11 @@ impl CostPage {
             let whole = format!("{}: {all}", words::weekday(day, Look::Weekday));
             grid.push(el("small").title(whole).child(named));
             for (hour, value) in hours.iter().enumerate() {
-                let at = format!("{}, {}", words::weekday(day, Look::Weekday), words::hour_span(hour));
+                let at = format!(
+                    "{}, {}",
+                    words::weekday(day, Look::Weekday),
+                    words::hour_span(hour)
+                );
                 let mut says = vec![format!("{at}: {}", heat.says.whole(*value))];
                 says.extend(heat.notes[day][hour].clone());
                 says.extend(view.lines_at(hour, Some(day)).iter().map(line_says));
@@ -310,14 +348,26 @@ impl CostPage {
                     Some(_) if view.choices.rate && !heat.both => 0.12 + strong * 0.88,
                     _ => strong,
                 };
-                let cell = el("i").own("--v", format!("{strong:.2}")).title(says.join("\n"));
-                grid.push(cell.class_if(heat.both && value.is_some_and(|value| value < 0.), "under"));
+                let cell = el("i")
+                    .own("--v", format!("{strong:.2}"))
+                    .title(says.join("\n"));
+                grid.push(
+                    cell.class_if(heat.both && value.is_some_and(|value| value < 0.), "under"),
+                );
             }
         }
         grid.push(el("small"));
         for (hour, column) in day_chart.columns.iter().enumerate() {
-            let name = if hour % 6 == 0 { hour.to_string() } else { String::new() };
-            let mut says = vec![format!("{}: {}", column.title, day_chart.says.whole(column.total))];
+            let name = if hour % 6 == 0 {
+                hour.to_string()
+            } else {
+                String::new()
+            };
+            let mut says = vec![format!(
+                "{}: {}",
+                column.title,
+                day_chart.says.whole(column.total)
+            )];
             says.extend(column.note.clone());
             says.extend(view.lines_at(hour, None).iter().map(line_says));
             grid.push(el("small.heat-h").title(says.join("\n")).child(name));
@@ -325,8 +375,14 @@ impl CostPage {
         let compared = heat.both.then(|| {
             el("p.none").child("Compared with what each account and model normally takes")
         });
-        let heat = el("div.heat").role("group").says(heat.label.clone()).children(grid);
-        [el("h4").child("By hour of the day"), heat].into_iter().chain(compared).collect()
+        let heat = el("div.heat")
+            .role("group")
+            .says(heat.label.clone())
+            .children(grid);
+        [el("h4").child("By hour of the day"), heat]
+            .into_iter()
+            .chain(compared)
+            .collect()
     }
 
     fn drawn(&mut self, _: &mut Window, cx: &mut Context<Self>) -> El {
@@ -340,11 +396,20 @@ impl CostPage {
         let look = cx.look();
         let since = view.since.map(|since| match since {
             format::Millis::MAX => "Hours worked not known".to_owned(),
-            since => format!("Hours worked known since {}", format::time(since, Look::MonthDay)),
+            since => format!(
+                "Hours worked known since {}",
+                format::time(since, Look::MonthDay)
+            ),
         });
         let missing = Some(view.missing.clone()).filter(|says| !says.is_empty());
-        let notes = missing.into_iter().chain(since).map(|says| el("p.none").child(says));
-        let hours = view.hours.as_ref().map(|(chart, heat)| Self::hours(view, chart, heat));
+        let notes = missing
+            .into_iter()
+            .chain(since)
+            .map(|says| el("p.none").child(says));
+        let hours = view
+            .hours
+            .as_ref()
+            .map(|(chart, heat)| Self::hours(view, chart, heat));
         let named = |name: &'static str, rows: Vec<El>| -> Vec<Child> {
             let head = (!rows.is_empty()).then(|| el("h4").child(name));
             head.into_iter().chain(rows).map(Into::into).collect()
@@ -383,12 +448,20 @@ fn column_says(chart: &Chart, column: &Column, parts: &[(usize, f64)]) -> String
     let Says::Amount(_) = chart.says else {
         return format!("{}: {}", column.title, chart.says.whole(column.total));
     };
-    let mut lines = vec![format!("{}: {}", column.title, chart.says.whole(column.total))];
+    let mut lines = vec![format!(
+        "{}: {}",
+        column.title,
+        chart.says.whole(column.total)
+    )];
     lines.extend(column.note.clone());
     if chart.series.len() > 1 {
         let told = parts.iter().filter(|(_, value)| *value > 0.);
         lines.extend(told.map(|(at, value)| {
-            format!("{} {}", chart.series[*at].name, chart.says.whole(Some(*value)))
+            format!(
+                "{} {}",
+                chart.series[*at].name,
+                chart.says.whole(Some(*value))
+            )
         }));
     }
     lines.join("\n")
@@ -400,9 +473,14 @@ impl Render for CostPage {
         let (wide, measures) = wide_in("usage/costs", window, cx);
         let view = self.view(room_in(column_in(wide)), cx);
         let of = view.as_ref().map(|view| Rc::as_ptr(view).addr());
-        el("div")
-            .key("costs")
-            .put(measures)
-            .child(slides("costs/all", "costs/part", wide, of, Self::drawn, window, cx))
+        el("div").key("costs").put(measures).child(slides(
+            "costs/all",
+            "costs/part",
+            wide,
+            of,
+            Self::drawn,
+            window,
+            cx,
+        ))
     }
 }

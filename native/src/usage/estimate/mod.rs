@@ -191,7 +191,10 @@ fn add(uses: &mut Vec<Use>, used: Use) {
 
 /// The replies of `chats` that tell something of what they used, as costs and limits go by.
 pub fn used(chats: &[Records]) -> impl Iterator<Item = &Record> {
-    chats.iter().flat_map(|chat| chat.iter()).filter(|record| record.used)
+    chats
+        .iter()
+        .flat_map(|chat| chat.iter())
+        .filter(|record| record.used)
 }
 
 /// How much of each limit the replies and the chats of a workspace used.

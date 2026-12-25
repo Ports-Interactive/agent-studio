@@ -36,7 +36,12 @@ pub fn sync(cx: &mut App) -> AnyView {
 }
 
 /// Opens what can be done about the account `account`, as seen on the computer `view`.
-pub fn manage(account: &SharedString, view: Option<SharedString>, window: &mut Window, cx: &mut App) {
+pub fn manage(
+    account: &SharedString,
+    view: Option<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     manage::ManageAccount::open(account.clone(), view, window, cx);
 }
 
@@ -103,7 +108,10 @@ mod name_tests {
             });
             short_names(&views.collect::<Vec<_>>())
         };
-        assert_eq!(of(&["Desktop", "WSL · Ubuntu", "VPS"]), ["Desktop", "WSL", "VPS"]);
+        assert_eq!(
+            of(&["Desktop", "WSL · Ubuntu", "VPS"]),
+            ["Desktop", "WSL", "VPS"]
+        );
         let two = ["WSL · Ubuntu", "WSL · Debian"];
         assert_eq!(of(&two), two);
     }

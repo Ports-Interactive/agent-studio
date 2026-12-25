@@ -73,9 +73,11 @@ impl ImportDialog {
         let shows = switch("Those started here", None, self.shows_studio, true, studio);
         vec![
             field(&query, "Find a chat").key("import/search"),
-            el("div.f-top")
-                .child(el("small").child(says))
-                .child(el("span.acts").child(shows.key("import/studio")).child(again)),
+            el("div.f-top").child(el("small").child(says)).child(
+                el("span.acts")
+                    .child(shows.key("import/studio"))
+                    .child(again),
+            ),
         ]
     }
 
@@ -96,9 +98,8 @@ impl ImportDialog {
         let settings = cx.model().workspace.read(cx).settings();
         let account = chat.connection_id.as_deref();
         let account = account.and_then(|id| settings.fleet.connection(id));
-        let account = account.map(|own| {
-            account_color(settings.account_color(&own.account_id), &look)
-        });
+        let account =
+            account.map(|own| account_color(settings.account_color(&own.account_id), &look));
         let model = chat.model.as_deref().unwrap_or_default();
         // A print goes by the name a model is called by.
         let model = places::model_name(model);
@@ -108,8 +109,8 @@ impl ImportDialog {
             folder => folder.to_owned(),
         };
         let from = Some(chat.origin.name(chat.provider).to_owned());
-        let whose = (self.account == super::ALL)
-            .then(|| account_name(chat, &settings.fleet).to_string());
+        let whose =
+            (self.account == super::ALL).then(|| account_name(chat, &settings.fleet).to_string());
         let model = chat.model.as_deref().map(places::model_name);
         let archived = chat.archived.then(|| "Archived".to_owned());
         let warns = chat.unavailable.as_ref().filter(|_| holds.is_none());
@@ -117,12 +118,21 @@ impl ImportDialog {
             Some(_) => format!("{why} It can still be brought in to read."),
             None => why.to_string(),
         });
-        let hint = [Some(chat.path.to_string()), from, whose, model, archived, chat.preview.as_ref().map(ToString::to_string)];
+        let hint = [
+            Some(chat.path.to_string()),
+            from,
+            whose,
+            model,
+            archived,
+            chat.preview.as_ref().map(ToString::to_string),
+        ];
         let hint = hint.into_iter().flatten().filter(|part| !part.is_empty());
         let hint = hint.collect::<Vec<_>>().join("\n");
         let under = warns.unwrap_or(folder);
         let end = match &holds {
-            Some(_) if chat.imported || self.imported.contains_key(&chat.key) => "In History".into(),
+            Some(_) if chat.imported || self.imported.contains_key(&chat.key) => {
+                "In History".into()
+            }
             Some(_) => "Started here".into(),
             None => when(chat, cx.model().clock.read(cx).now()),
         };
@@ -158,7 +168,9 @@ impl ImportDialog {
             )
             .child(el("small").child(end))
             .children(open)
-            .pointed(usable.then(|| move |_: &kit::Press, _: &mut Window, cx: &mut gpui_kit::App| toggles(cx)))
+            .pointed(usable.then_some(
+                move |_: &kit::Press, _: &mut Window, cx: &mut gpui_kit::App| toggles(cx),
+            ))
     }
 
     fn list(&self, cx: &mut Context<Self>) -> El {
@@ -179,7 +191,10 @@ impl ImportDialog {
                 div().pb(px(BETWEEN)).children(row).into_any_element()
             })
         });
-        el("div.f-list.long").role("list").says("Chats").put(list.flex_1().min_h(px(0.)))
+        el("div.f-list.long")
+            .role("list")
+            .says("Chats")
+            .put(list.flex_1().min_h(px(0.)))
     }
 
     /// What could not be read or imported, a line for each.
@@ -195,15 +210,19 @@ impl ImportDialog {
         if let Some(progress) = self.progress {
             let left = progress.of - progress.done;
             let own = cx.weak_entity();
-            let stop = soft(if self.stopping { "Stops…" } else { "Stop after this one" })
-                .key("import/stop")
-                .disabled(self.stopping)
-                .press(move |_, _, cx| {
-                    let _ = own.update(cx, |dialog, cx| {
-                        dialog.stopping = true;
-                        cx.notify();
-                    });
+            let stop = soft(if self.stopping {
+                "Stops…"
+            } else {
+                "Stop after this one"
+            })
+            .key("import/stop")
+            .disabled(self.stopping)
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |dialog, cx| {
+                    dialog.stopping = true;
+                    cx.notify();
                 });
+            });
             let says = el("span").child(format!("{} left", many(left, "chat", "chats")));
             return vec![
                 el("p.does").child(el("i.light.work")).child(says).into(),
@@ -222,7 +241,11 @@ impl ImportDialog {
             });
         let own = cx.weak_entity();
         let count = self.selected.len();
-        let label = if count > 0 { format!("Bring in {count}") } else { "Bring in".into() };
+        let label = if count > 0 {
+            format!("Bring in {count}")
+        } else {
+            "Bring in".into()
+        };
         let run = go(label)
             .key("import/confirm")
             .disabled(count == 0)
@@ -240,9 +263,9 @@ impl ImportDialog {
 
 impl Render for ImportDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let truncated = self.truncated.then(|| {
-            el("p.d-note").child("The 5,000 most recent chats of each place are listed.")
-        });
+        let truncated = self
+            .truncated
+            .then(|| el("p.d-note").child("The 5,000 most recent chats of each place are listed."));
         let toolbar = self.toolbar(cx);
         let finds = self.finds(window, cx);
         let search = self.query(window, cx).focus_handle(cx);
@@ -257,6 +280,8 @@ impl Render for ImportDialog {
             .children(Self::troubles("import/failures", &self.failures))
             .children(Self::troubles("import/errors", &self.errors));
         let foot = self.foot(cx);
-        foot.into_iter().fold(shell, |shell, part| shell.foot(part)).draw(window, cx)
+        foot.into_iter()
+            .fold(shell, |shell, part| shell.foot(part))
+            .draw(window, cx)
     }
 }

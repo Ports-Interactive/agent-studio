@@ -18,9 +18,16 @@ pub struct ComputerView {
 impl ComputerView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let model = cx.model().clone();
-        cx.observe_in(&model.nav, window, |view, _, window, cx| view.follow(window, cx)).detach();
-        cx.observe_in(&model.frame, window, |view, _, window, cx| view.follow(window, cx)).detach();
-        cx.observe_window_visibility(window, |view, _, window, cx| view.follow(window, cx)).detach();
+        cx.observe_in(&model.nav, window, |view, _, window, cx| {
+            view.follow(window, cx)
+        })
+        .detach();
+        cx.observe_in(&model.frame, window, |view, _, window, cx| {
+            view.follow(window, cx)
+        })
+        .detach();
+        cx.observe_window_visibility(window, |view, _, window, cx| view.follow(window, cx))
+            .detach();
         cx.on_release(|view, cx| {
             if view.looks {
                 let resources = cx.model().resources.clone();
@@ -82,7 +89,10 @@ impl Render for ComputerView {
             window,
             cx,
         );
-        let column = el("div.narrow.wide-ish").child(figures).child(kept).child(programs);
+        let column = el("div.narrow.wide-ish")
+            .child(figures)
+            .child(kept)
+            .child(programs);
         el("div").key("computer").put(measures).child(column)
     }
 }

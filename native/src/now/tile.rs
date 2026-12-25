@@ -29,7 +29,10 @@ fn place_of(location: Option<&Location>, cx: &App) -> String {
     if Some(&on) == here.as_ref() {
         return folder.to_owned();
     }
-    let view = fleet.computer_views().into_iter().find(|view| view.id == on);
+    let view = fleet
+        .computer_views()
+        .into_iter()
+        .find(|view| view.id == on);
     match view {
         Some(view) => format!("{folder}, {}", view.name),
         None => folder.to_owned(),
@@ -57,8 +60,13 @@ fn head(row: &Row, cx: &App) -> El {
 /// The steps of the plan of a chat that works, which lead to its Work tab.
 fn steps(row: &Row) -> Option<El> {
     let running = row.tail().rev().filter(|message| message.is_running());
-    let plan = running.filter_map(|reply| reply.plan.as_ref()).find(|plan| !plan.steps.is_empty())?;
-    let now = plan.steps.iter().find(|step| step.status == StepStatus::Running);
+    let plan = running
+        .filter_map(|reply| reply.plan.as_ref())
+        .find(|plan| !plan.steps.is_empty())?;
+    let now = plan
+        .steps
+        .iter()
+        .find(|step| step.status == StepStatus::Running);
     let segments = plan.steps.iter().map(|step| match step.status {
         StepStatus::Complete => el("i.done"),
         StepStatus::Running => el("i.now"),
@@ -130,7 +138,10 @@ impl Now {
                 .key(SharedString::from(format!("now/answer/{id}")))
                 .press(move |_, _, cx| sidebar::open(&id, cx))
         };
-        let reply = row.running().filter(|reply| reply.awaits_answer()).map(|own| own.id.clone());
+        let reply = row
+            .running()
+            .filter(|reply| reply.awaits_answer())
+            .map(|own| own.id.clone());
         let chat = self.hold(id, cx).map(|held| held.chat.clone());
         let Some((chat, message)) = chat.zip(reply) else {
             // A run of a comparison asks, which its own column answers.
@@ -160,29 +171,35 @@ impl Now {
     /// What went wrong, with going over it again.
     fn failed(row: &Row) -> El {
         let last = row.last().and_then(|last| last.error.clone());
-        let says = last.filter(|says| !says.is_empty()).unwrap_or_else(|| "The reply failed.".into());
+        let says = last
+            .filter(|says| !says.is_empty())
+            .unwrap_or_else(|| "The reply failed.".into());
         let (again, opened) = (row.id.clone(), row.id.clone());
-        el("div.ask.bad").child(el("p").children(rich(&says))).child(
-            el("div.acts")
-                .child(
-                    el("button.go")
-                        .key(SharedString::from(format!("now/again/{again}")))
-                        .child("Try again")
-                        .press(move |_, _, cx| composer::retry(&again, cx)),
-                )
-                .child(
-                    soft("Open")
-                        .key(SharedString::from(format!("now/answer/{opened}")))
-                        .press(move |_, _, cx| sidebar::open(&opened, cx)),
-                ),
-        )
+        el("div.ask.bad")
+            .child(el("p").children(rich(&says)))
+            .child(
+                el("div.acts")
+                    .child(
+                        el("button.go")
+                            .key(SharedString::from(format!("now/again/{again}")))
+                            .child("Try again")
+                            .press(move |_, _, cx| composer::retry(&again, cx)),
+                    )
+                    .child(
+                        soft("Open")
+                            .key(SharedString::from(format!("now/answer/{opened}")))
+                            .press(move |_, _, cx| sidebar::open(&opened, cx)),
+                    ),
+            )
     }
 
     fn works(&mut self, row: &Row, light: &Light, cx: &mut Context<Self>) -> Vec<El> {
         let does = self.hold(&row.id, cx).and_then(|held| held.does.clone());
         let does = does.or_else(|| work::doing_now(&row.id, cx));
         let does = does.unwrap_or_else(|| light.why.clone());
-        let began = row.running().and_then(|reply| format::parse(&reply.created_at));
+        let began = row
+            .running()
+            .and_then(|reply| format::parse(&reply.created_at));
         let line = el("p.does")
             .child(el("i.light.work"))
             .child(el("span").child(does))
@@ -226,7 +243,9 @@ impl Now {
                         let entries = other_accounts(&row, cx).into_iter().map(|(own, name)| {
                             let settings = cx.model().workspace.read(cx).settings();
                             let account = settings.fleet.connection(&own);
-                            let account = account.map(|own| own.account_id.clone()).unwrap_or_default();
+                            let account = account
+                                .map(|own| own.account_id.clone())
+                                .unwrap_or_default();
                             let color = account_color(settings.account_color(&account), &look);
                             let left = usage::stands(row.settings.provider, &own, cx);
                             let (chat, to) = (id.clone(), own);
@@ -255,7 +274,11 @@ impl Now {
         vec![
             el("p.does.says-short").children(rich(&said)),
             el("div.acts")
-                .child(soft("Read").key(key("read")).press(move |_, _, cx| sidebar::open(&read, cx)))
+                .child(
+                    soft("Read")
+                        .key(key("read"))
+                        .press(move |_, _, cx| sidebar::open(&read, cx)),
+                )
                 .child(soft("To history").key(key("away")).press(move |_, _, cx| {
                     sidebar::archive(&away, cx);
                 })),
@@ -271,13 +294,18 @@ impl Now {
         cx: &mut Context<Self>,
     ) -> Option<El> {
         let row = cx.model().workspace.read(cx).row(id)?.clone();
-        let tile = el("article.tile").key(SharedString::from(format!("now/tile/{id}"))).child(head(&row, cx));
+        let tile = el("article.tile")
+            .key(SharedString::from(format!("now/tile/{id}")))
+            .child(head(&row, cx));
         Some(match light.state? {
             LightState::Asks => {
                 let asked = self.asked(&row, window, cx);
                 tile.class("is-needs").children(asked)
             }
-            LightState::Failed => tile.class("is-needs").class("is-bad").child(Self::failed(&row)),
+            LightState::Failed => tile
+                .class("is-needs")
+                .class("is-bad")
+                .child(Self::failed(&row)),
             LightState::Works => tile.class("is-work").children(self.works(&row, light, cx)),
             LightState::Waits(_) => tile.class("is-wait").children(Self::waits(&row, light, cx)),
             LightState::Done => tile.class("is-done").children(Self::done(&row)),
@@ -289,7 +317,9 @@ impl Now {
         let own = run.id.clone();
         let glyph = if run.dynamic { "target" } else { "workflow" };
         let now = cx.model().clock.read(cx).now();
-        let began = run.began.map(|at| format!("Workflow, started {}", usage::at(at, now)));
+        let began = run
+            .began
+            .map(|at| format!("Workflow, started {}", usage::at(at, now)));
         let head = el("button.tile-head")
             .key(SharedString::from(format!("now/open/{own}")))
             .child(el("span.tile-icon").child(icon(glyph, 16.)))

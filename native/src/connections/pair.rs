@@ -80,7 +80,9 @@ impl PairDialog {
 impl Render for PairDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let close = |_: &mut Window, cx: &mut App| kit::shut_dialog(NAME, cx);
-        let empty = [&self.url, &self.key].iter().any(|own| Self::typed(own, cx).is_empty());
+        let empty = [&self.url, &self.key]
+            .iter()
+            .any(|own| Self::typed(own, cx).is_empty());
         let own = cx.weak_entity();
         let pair = go(if self.busy { "Pairs…" } else { "Pair" })
             .key("pair/submit")

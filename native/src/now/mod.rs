@@ -1,9 +1,9 @@
 //! Now: every chat that needs its user, works, waits or has ended, as columns or as a list, each with what
 //! it asks answered in place; this computer and the accounts at a glance; and what happened.
 mod feed;
-mod tile;
 #[cfg(test)]
 mod tests;
+mod tile;
 
 pub use feed::{Feed, News, Of, feed};
 
@@ -68,17 +68,23 @@ fn column_of(what: Standing) -> (&'static str, &'static str) {
     }
 }
 
-const COLUMNS: [Standing; 4] =
-    [Standing::Needs, Standing::Works, Standing::Waits, Standing::Done];
+const COLUMNS: [Standing; 4] = [
+    Standing::Needs,
+    Standing::Works,
+    Standing::Waits,
+    Standing::Done,
+];
 
 impl Now {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let model = cx.model().clone();
         let watch = sidebar::pending_watch(cx);
         cx.observe(&watch, |_, _, cx| cx.notify()).detach();
-        cx.observe(&model.workspace, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model.workspace, |_, _, cx| cx.notify())
+            .detach();
         cx.observe(&model.replies, |_, _, cx| cx.notify()).detach();
-        cx.observe(&model.reservations, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model.reservations, |_, _, cx| cx.notify())
+            .detach();
         cx.observe(&model.flows, |_, _, cx| cx.notify()).detach();
         let feed = feed(cx);
         cx.observe(&feed, |_, _, cx| cx.notify()).detach();
@@ -114,7 +120,11 @@ impl Now {
                 }
             });
             let does = does(chat.read(cx));
-            let held = Held { chat, does, _follows: follows };
+            let held = Held {
+                chat,
+                does,
+                _follows: follows,
+            };
             self.held.insert(id.clone(), held);
         }
         self.held.get(id)
@@ -125,7 +135,10 @@ impl Now {
         let own = cx.own().now.clone();
         let whole = el("div.instruments");
         let resources = cx.model().resources.clone();
-        let usage = own.computer.then(|| Resources::read(&resources, cx)).flatten();
+        let usage = own
+            .computer
+            .then(|| Resources::read(&resources, cx))
+            .flatten();
         let computer = usage.map(|usage| {
             let held = usage.memory;
             let all = if held.total > 0. { held.total } else { 1. };
@@ -136,9 +149,11 @@ impl Now {
                 usage.gpu.map(|gpu| ("Graphics", used(gpu))),
             ];
             let gauges: Vec<(&str, f64)> = gauges.into_iter().flatten().collect();
-            let says = gauges.iter().fold(String::from("This computer"), |says, (name, used)| {
-                format!("{says}, {name} {}%", used.round())
-            });
+            let says = gauges
+                .iter()
+                .fold(String::from("This computer"), |says, (name, used)| {
+                    format!("{says}, {name} {}%", used.round())
+                });
             let gauges = gauges.into_iter().map(|(name, used)| {
                 el("span")
                     .title(format!("{name} {}%", used.round()))
@@ -164,8 +179,10 @@ impl Now {
             let shows = |what: &Standing| matches!(what, Standing::Needs | Standing::Works);
             lit.iter().any(|(what, own, _)| shows(what) && own == id)
         });
-        let asks: Vec<workflows::Listed> =
-            workflows::running(cx).into_iter().filter(|run| run.asks).collect();
+        let asks: Vec<workflows::Listed> = workflows::running(cx)
+            .into_iter()
+            .filter(|run| run.asks)
+            .collect();
         let mut columns: Vec<El> = Vec::new();
         for what in COLUMNS {
             let (class, name) = column_of(what);
@@ -177,8 +194,15 @@ impl Now {
                 tiles.extend(asks.iter().map(|run| Self::flow(run, cx)));
             }
             let light = crate::kit::el_of(&format!("i.light.{class}")).own("--left", "60%");
-            let light = if what == Standing::Needs { light.child("?") } else { light };
-            let head = el("h3").child(light).child(name).child(el("small").child(tiles.len().to_string()));
+            let light = if what == Standing::Needs {
+                light.child("?")
+            } else {
+                light
+            };
+            let head = el("h3")
+                .child(light)
+                .child(name)
+                .child(el("small").child(tiles.len().to_string()));
             let none = tiles.is_empty().then(|| el("p.none").child("Nothing"));
             columns.push(
                 el("section")
@@ -206,7 +230,10 @@ impl Now {
                 Of::Flow(id) => workflows::title(id, cx),
             };
             let of = own.of.clone();
-            let says = el("span").child(name).child(" ").child(el("small").child(own.says.clone()));
+            let says = el("span")
+                .child(name)
+                .child(" ")
+                .child(el("small").child(own.says.clone()));
             el("button.line")
                 .key(SharedString::from(format!("now/news/{at}")))
                 .child(icon(own.icon, 15.))
@@ -217,16 +244,24 @@ impl Now {
                     Of::Flow(id) => frame::go(Place::Workflow(id.clone()), false, cx),
                 })
         });
-        el("section.feed").child(el("h3").child("What happened")).children(lines.collect::<Vec<_>>())
+        el("section.feed")
+            .child(el("h3").child("What happened"))
+            .children(lines.collect::<Vec<_>>())
     }
 
     /// The switch that turns the computer off once every chat has finished.
     fn power(cx: &mut Context<Self>) -> El {
         let shutdown = sidebar::shutdown(cx);
         let (on, hint) = (shutdown.read(cx).is_on(), shutdown.read(cx).hint());
-        switch("Shut down when all finish", None, on, true, move |_, _, cx| {
-            shutdown.update(cx, |shutdown, cx| shutdown.toggle(cx));
-        })
+        switch(
+            "Shut down when all finish",
+            None,
+            on,
+            true,
+            move |_, _, cx| {
+                shutdown.update(cx, |shutdown, cx| shutdown.toggle(cx));
+            },
+        )
         .key("shut-down")
         .title(hint)
     }
@@ -252,13 +287,24 @@ impl Render for Now {
         // Each is drawn again for what it shows alone, not for this page, which is drawn as it scrolls.
         let but_for = &[cx.entity_id()][..];
         let glance = (made_of((own.computer, own.accounts)), but_for);
-        let board = (made_of((shown, own.kind == NowKind::List, self.turns)), but_for);
+        let board = (
+            made_of((shown, own.kind == NowKind::List, self.turns)),
+            but_for,
+        );
         let parts = [
             (own.computer || own.accounts).then(|| {
                 let name = "now/glance";
                 slides_but_for(name, name, wide, glance, Self::instruments, window, cx)
             }),
-            Some(slides_but_for("now/board", "now/board", wide, board, Self::board, window, cx)),
+            Some(slides_but_for(
+                "now/board",
+                "now/board",
+                wide,
+                board,
+                Self::board,
+                window,
+                cx,
+            )),
             (own.feed && !feed(cx).read(cx).news().is_empty()).then(|| {
                 let name = "now/news";
                 slides_but_for(name, name, wide, (0, but_for), Self::news, window, cx)
@@ -280,10 +326,13 @@ impl Render for Now {
                     cx,
                 );
             });
-        el("div.view")
-            .key("now")
-            .child(head)
-            .child(scrolled_by("now/scroll", &self.scroll, page, window, cx))
+        el("div.view").key("now").child(head).child(scrolled_by(
+            "now/scroll",
+            &self.scroll,
+            page,
+            window,
+            cx,
+        ))
     }
 }
 

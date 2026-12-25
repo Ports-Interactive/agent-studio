@@ -6,14 +6,11 @@
 //! A running reply ends with `pieces`, the first of which stands in place of the row of the call
 //! `takes_row` names, and its heading says `live_label` in place of Responding.
 mod active;
-mod drawn;
 pub mod history;
 mod hold;
-mod hold_card;
 mod page;
 mod record;
 mod reply;
-mod signs;
 mod standing;
 #[cfg(test)]
 mod tests;
@@ -21,18 +18,15 @@ pub mod words;
 
 use crate::{
     model::{HasModel, reservations},
-    screens,
-    workflows,
+    screens, workflows,
 };
-#[cfg(any(feature = "pictures", feature = "checks"))]
-use gpui_kit::AnyElement;
 use gpui_kit::{App, SharedString};
 use words::Job;
 
+pub use page::Kept;
 pub use reply::{Live, LiveSign, live_label, pieces, takes_row};
 pub use reservations::Message;
 pub use standing::{Mark, MarkKind};
-pub use page::Kept;
 
 /// Shows who holds the computer and what waits for it, as `/reservations` does.
 pub fn open(cx: &mut App) {
@@ -84,16 +78,4 @@ pub fn waiting(cx: &App) -> usize {
 /// The messages between chats whose reader has not read them yet, the oldest first.
 pub fn messages(cx: &App) -> Vec<Message> {
     cx.model().reservations.read(cx).now().messages.clone()
-}
-
-/// The cards a running reply of `chat` has while this computer is held as `now` says: what it waits
-/// for, then what it has under way. For native/pictures, whose scenes have no replies.
-#[cfg(any(feature = "pictures", feature = "checks"))]
-pub fn cards(
-    name: &'static str,
-    now: &reservations::Snapshot,
-    chat: &str,
-    cx: &mut App,
-) -> Vec<AnyElement> {
-    reply::cards(name, now, chat, cx)
 }

@@ -26,11 +26,16 @@ fn note(updates: &[&CliUpdate], place: impl Fn(&CliUpdate) -> SharedString) -> O
     if updates.iter().any(|update| update.phase == Phase::Checking) {
         return Some("Looks for updates…".into());
     }
-    let same = updates.iter().all(|update| version(update) == version(first));
+    let same = updates
+        .iter()
+        .all(|update| version(update) == version(first));
     let versions = match same {
         true => {
             let version = version(first).unwrap_or_else(|| "Unknown version".into());
-            format!("{version} on {}", many(updates.len(), "computer", "computers"))
+            format!(
+                "{version} on {}",
+                many(updates.len(), "computer", "computers")
+            )
         }
         false => {
             let each = updates.iter().map(|update| {
@@ -40,7 +45,9 @@ fn note(updates: &[&CliUpdate], place: impl Fn(&CliUpdate) -> SharedString) -> O
             each.collect::<Vec<_>>().join(", ")
         }
     };
-    let failed = updates.iter().filter(|update| update.phase == Phase::Failed);
+    let failed = updates
+        .iter()
+        .filter(|update| update.phase == Phase::Failed);
     let failed: Vec<String> = failed.map(|update| place(update).to_string()).collect();
     Some(match failed.is_empty() {
         true => versions,
@@ -86,15 +93,24 @@ impl Render for CliUpdates {
         };
         let place = |update: &CliUpdate| {
             let workspace = cx.model().workspace.read(cx);
-            let place = workspace.settings().fleet.environment(&update.environment_id);
+            let place = workspace
+                .settings()
+                .fleet
+                .environment(&update.environment_id);
             place.map_or("This computer".into(), |place| place.name.clone())
         };
         let switches = UPDATED.map(|provider| {
-            let own = updates.statuses.iter().filter(|update| update.provider == provider);
+            let own = updates
+                .statuses
+                .iter()
+                .filter(|update| update.provider == provider);
             let own: Vec<&CliUpdate> = own.collect();
             let note = note(&own, place);
             let says = own.iter().map(|update| {
-                let version = update.version.clone().unwrap_or_else(|| "Unknown version".into());
+                let version = update
+                    .version
+                    .clone()
+                    .unwrap_or_else(|| "Unknown version".into());
                 format!("{}, {version}: {}", place(update), update.summary())
             });
             let says = says.collect::<Vec<_>>().join("\n");
@@ -113,15 +129,22 @@ impl Render for CliUpdates {
                 false => own.title(says),
             }
         });
-        let checking = updates.statuses.iter().any(|update| update.phase == Phase::Checking);
+        let checking = updates
+            .statuses
+            .iter()
+            .any(|update| update.phase == Phase::Checking);
         let working = self.busy || checking;
         let own = cx.weak_entity();
-        let check = soft(if working { "Looks for updates…" } else { "Look for updates" })
-            .key("check-clis")
-            .disabled(working)
-            .press(move |_, _, cx| {
-                let _ = own.update(cx, |card, cx| card.act(cx, |held, cx| held.check(cx)));
-            });
+        let check = soft(if working {
+            "Looks for updates…"
+        } else {
+            "Look for updates"
+        })
+        .key("check-clis")
+        .disabled(working)
+        .press(move |_, _, cx| {
+            let _ = own.update(cx, |card, cx| card.act(cx, |held, cx| held.check(cx)));
+        });
         section
             .children(switches)
             .children(updates.notice.map(|notice| el("p.none").child(notice)))
@@ -147,7 +170,10 @@ mod tests {
             update("Windows", "2.1.0", Phase::Current),
             update("WSL", "2.1.0", Phase::Current),
         );
-        assert_eq!(note(&[&one, &other], place).unwrap(), "2.1.0 on 2 computers");
+        assert_eq!(
+            note(&[&one, &other], place).unwrap(),
+            "2.1.0 on 2 computers"
+        );
         let failed = update("WSL", "2.0.9", Phase::Failed);
         assert_eq!(
             note(&[&one, &failed], place).unwrap(),

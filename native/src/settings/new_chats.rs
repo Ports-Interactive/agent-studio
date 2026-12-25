@@ -4,22 +4,18 @@ use super::parts::{Kept, alert, follow_settings, keep, section, then};
 use crate::{
     frame,
     kit::{Choice, opt, pick, soft, tell},
-    model::{
-        HasModel, Provider,
-        accounts::model_choices,
-        balance,
-        names::selected_model_name,
-    },
+    model::{HasModel, Provider, accounts::model_choices, balance, names::selected_model_name},
 };
-use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window,
-};
+use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
 const UNSAVED: &str = "The setting could not be saved.";
 /// The order the agents stand in.
 const AGENTS: [Provider; 3] = [Provider::Claude, Provider::Codex, Provider::Gemini];
+
+/// What new chats begin with: an agent and its model.
+type Begins = (Provider, SharedString);
 
 pub(super) struct NewChats {
     busy: bool,
@@ -34,7 +30,9 @@ fn left_out(cx: &App) -> HashSet<SharedString> {
 /// Whether new chats may start on every one of `connections` as they are balanced.
 pub fn takes_new_chats(connections: &[SharedString], cx: &App) -> bool {
     let left_out = left_out(cx);
-    !connections.iter().any(|connection| left_out.contains(connection))
+    !connections
+        .iter()
+        .any(|connection| left_out.contains(connection))
 }
 
 /// Has balancing choose the accounts of `connections` or leave them out, on their computers alone.
@@ -110,7 +108,7 @@ impl NewChats {
     }
 
     /// The models to begin with, each with its agent, and the one that is chosen.
-    fn models(cx: &mut Context<Self>) -> (Vec<Choice<(Provider, SharedString)>>, (Provider, SharedString)) {
+    fn models(cx: &mut Context<Self>) -> (Vec<Choice<Begins>>, Begins) {
         let settings = cx.model().workspace.read(cx).settings();
         let preferences = settings.preferences.clone();
         let of = |provider: Provider| {
@@ -150,14 +148,19 @@ impl Render for NewChats {
         let begin = cx.processor(|card: &mut Self, (provider, model), _, cx| {
             card.begin_with(provider, model, cx);
         });
-        let models = pick("Model", now, models, begin).off(self.busy).draw().key("begins-with");
+        let models = pick("Model", now, models, begin)
+            .off(self.busy)
+            .draw()
+            .key("begins-with");
         let least = balances(cx);
         let choose = cx.processor(|card: &mut Self, least, _, cx| card.balance(least, cx));
         let accounts = vec![
             Choice::new(true, "The least used account"),
             Choice::new(false, "The account used last"),
         ];
-        let account = pick("Account", least, accounts, choose).off(self.busy).draw();
+        let account = pick("Account", least, accounts, choose)
+            .off(self.busy)
+            .draw();
         let from = least.then(|| {
             let left_out = left_out(cx);
             let fleet = &cx.model().workspace.read(cx).settings().fleet;
@@ -165,8 +168,11 @@ impl Render for NewChats {
             let of = |own: &&SharedString| fleet.connection(own).map(|own| own.account_id.clone());
             let all = groups.iter().flat_map(|group| &group.connections);
             // An account counts once, and may be taken on some of its computers alone.
-            let taken: HashSet<_> =
-                all.clone().filter(|own| !left_out.contains(*own)).filter_map(|own| of(&own)).collect();
+            let taken: HashSet<_> = all
+                .clone()
+                .filter(|own| !left_out.contains(*own))
+                .filter_map(|own| of(&own))
+                .collect();
             let all: HashSet<_> = all.filter_map(|own| of(&own)).collect();
             (!all.is_empty()).then(|| {
                 let leads = soft(format!("{} of {}", taken.len(), all.len()))

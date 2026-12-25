@@ -70,12 +70,18 @@ fn asks(events: &[Event]) -> Option<(&'static str, &'static str)> {
 impl Feed {
     fn new(cx: &mut Context<Self>) -> Self {
         let model = cx.model().clone();
-        cx.subscribe(&model.replies, |feed, _, told, cx| feed.replied(told, cx)).detach();
-        cx.observe(&model.reservations, |feed, _, cx| feed.mailed(cx)).detach();
-        cx.observe(&model.flows, |feed, _, cx| feed.ran(cx)).detach();
-        let mut feed = Self::default();
+        cx.subscribe(&model.replies, |feed, _, told, cx| feed.replied(told, cx))
+            .detach();
+        cx.observe(&model.reservations, |feed, _, cx| feed.mailed(cx))
+            .detach();
+        cx.observe(&model.flows, |feed, _, cx| feed.ran(cx))
+            .detach();
         // What was there before is no news.
-        feed.mail = reservations::messages(cx).iter().map(|own| own.id).collect();
+        let mail = reservations::messages(cx);
+        let mut feed = Self {
+            mail: mail.iter().map(|own| own.id).collect(),
+            ..Self::default()
+        };
         for run in workflows::running(cx) {
             feed.runs.insert(run.id.clone());
             if run.asks {
@@ -150,7 +156,12 @@ impl Feed {
                 continue;
             }
             let to = reservations::title(&message.to, cx);
-            self.note("mail", Of::Chat(message.from), format!("wrote to “{to}”"), cx);
+            self.note(
+                "mail",
+                Of::Chat(message.from),
+                format!("wrote to “{to}”"),
+                cx,
+            );
         }
     }
 
@@ -171,7 +182,10 @@ impl Feed {
             }
         }
         for run in workflows::all_runs(cx) {
-            if run.ended.is_none() || !self.runs.contains(&run.id) || !self.ended.insert(run.id.clone()) {
+            if run.ended.is_none()
+                || !self.runs.contains(&run.id)
+                || !self.ended.insert(run.id.clone())
+            {
                 continue;
             }
             let (icon, says) = match run.status.as_ref() {

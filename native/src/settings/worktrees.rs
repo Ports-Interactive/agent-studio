@@ -119,14 +119,19 @@ impl Render for Worktrees {
         let here = cx.model().workspace.read(cx).installation().is_some();
         let folder = self.folder.clone().map(|folder| {
             let (own, default) = (cx.weak_entity(), cx.weak_entity());
-            let change = soft("Change").key("change-folder").disabled(self.busy || !here);
+            let change = soft("Change")
+                .key("change-folder")
+                .disabled(self.busy || !here);
             let change = change.press(move |_, window, cx| {
                 let _ = own.update(cx, |card, cx| card.choose(window, cx));
             });
             let default = folder.chosen.is_some().then(|| {
-                soft("Default").key("default-folder").disabled(self.busy).press(move |_, _, cx| {
-                    let _ = default.update(cx, |card, cx| card.use_default(cx));
-                })
+                soft("Default")
+                    .key("default-folder")
+                    .disabled(self.busy)
+                    .press(move |_, _, cx| {
+                        let _ = default.update(cx, |card, cx| card.use_default(cx));
+                    })
             });
             let does = el("span.acts").children(default).child(change);
             opt("Worktrees", Some(folder.path), vec![does.into()])

@@ -6,8 +6,8 @@ use crate::{
     model::{HasModel, Model, Place, Provider, staged::Staged},
     shell::Shell,
     testing::{
-        choose, choose_all, click, dead, disabled, keys, place, reads, settle, silent,
-        stage, told_now,
+        choose, choose_all, click, dead, disabled, keys, place, reads, settle, silent, stage,
+        told_now,
     },
 };
 use gpui_kit::{
@@ -200,8 +200,13 @@ impl Page<'_> {
 
     /// The names of the accounts as they are kept.
     fn names(&self) -> Vec<String> {
-        let accounts = self.fleet()["accounts"].as_array().cloned().unwrap_or_default();
-        let names = accounts.iter().filter_map(|own| own["name"].as_str().map(str::to_owned));
+        let accounts = self.fleet()["accounts"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let names = accounts
+            .iter()
+            .filter_map(|own| own["name"].as_str().map(str::to_owned));
         names.collect()
     }
 
@@ -364,7 +369,10 @@ fn sign_ins_open_side_by_side(cx: &mut TestAppContext) {
     done["phase"] = "connected".into();
     page.tells(done);
     assert!(!page.has("sign-in"));
-    assert_eq!(page.told().as_deref(), Some("Second is signed in on Desktop."));
+    assert_eq!(
+        page.told().as_deref(),
+        Some("Second is signed in on Desktop.")
+    );
 }
 
 #[gpui_kit::test]
@@ -427,7 +435,12 @@ fn an_account_is_added_and_its_sign_in_can_be_tried_again(cx: &mut TestAppContex
     assert!(!page.has("account-name") && page.has("sign-in"));
     page.is_read("Sign in on Desktop");
     let colors = page.staged.settings()["accountColors"].clone();
-    let colors: Vec<_> = colors.as_array().unwrap().iter().map(|own| own["color"].clone()).collect();
+    let colors: Vec<_> = colors
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|own| own["color"].clone())
+        .collect();
     assert!(colors.contains(&json!("pink")), "{colors:?}");
     page.click("sign-in/open");
     page.staged
@@ -436,7 +449,10 @@ fn an_account_is_added_and_its_sign_in_can_be_tried_again(cx: &mut TestAppContex
     page.is_read("The browser did not open.");
     let added = page.connections("Company");
     assert_eq!(added.len(), 1);
-    assert_eq!((&added[0]["profile"], &added[0]["environmentId"]), (&json!("isolated"), &json!("win")));
+    assert_eq!(
+        (&added[0]["profile"], &added[0]["environmentId"]),
+        (&json!("isolated"), &json!("win"))
+    );
     let id = added[0]["id"].as_str().unwrap().to_owned();
     page.staged
         .answers("sign_in", move |_| Ok(waits("s", &id, "claude")));
@@ -444,18 +460,30 @@ fn an_account_is_added_and_its_sign_in_can_be_tried_again(cx: &mut TestAppContex
     page.is_read("Finish in your browser. This closes by itself.");
     let asked = page.staged.asked("sign_in");
     assert_eq!(asked[0], asked[1], "the same one is tried again");
-    assert_eq!(page.names(), ["Personal", "Second", "Codex", "Google", "Company"]);
+    assert_eq!(
+        page.names(),
+        ["Personal", "Second", "Codex", "Google", "Company"]
+    );
 }
 
 /// An account is signed in on another computer from its cell there, as the same account.
 #[gpui_kit::test]
 fn an_account_is_signed_in_on_another_computer(cx: &mut TestAppContext) {
     let mut page = open(far(true, json!(["signIn", "server"]), &[]), cx);
-    page.staged
-        .answers("sign_in", |asked| Ok(waits("s", asked["connectionId"].as_str().unwrap(), "claude")));
+    page.staged.answers("sign_in", |asked| {
+        Ok(waits(
+            "s",
+            asked["connectionId"].as_str().unwrap(),
+            "claude",
+        ))
+    });
     page.click("cell/a2/pc");
     page.is_read("Sign in on Desktop");
-    assert_eq!(page.connections("Second").len(), 1, "looking at it adds nothing");
+    assert_eq!(
+        page.connections("Second").len(),
+        1,
+        "looking at it adds nothing"
+    );
     page.click("sign-in/open");
     let there = page.connections("Second");
     assert_eq!(there.len(), 2);
@@ -647,7 +675,10 @@ fn an_account_renamed_on_one_computer_becomes_one_of_its_own_there(cx: &mut Test
     workspace["accounts"]["statuses"]["w1"] = ready("claude", "me@a.b");
     let mut page = open(workspace, cx);
     page.choose("cell/a1/u", "Manage");
-    assert!(!page.has("rename-elsewhere"), "it asks once there is another name");
+    assert!(
+        !page.has("rename-elsewhere"),
+        "it asks once there is another name"
+    );
     page.write("edit-account-name", "Mine");
     page.is_read("Also rename on Desktop");
     page.click("manage-account/save");
@@ -825,7 +856,9 @@ fn settings_changed_on_both_devices_are_taken_from_the_relay(cx: &mut TestAppCon
         .answers("relay_sync", |_| Ok(json!({ "left": 0, "notice": "" })));
     page.click("take-relay-settings");
     assert_eq!(page.names()[0], "As the relay has it");
-    let notice = page.cx.update(|_, cx| cx.model().nav.read(cx).notice().cloned());
+    let notice = page
+        .cx
+        .update(|_, cx| cx.model().nav.read(cx).notice().cloned());
     let told: SharedString = notice.expect("it says where the backup is");
     assert!(told.contains("C:/backup.json"), "{told}");
     page.is_read("last at");

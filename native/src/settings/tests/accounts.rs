@@ -33,7 +33,9 @@ fn with_accounts() -> Value {
 }
 
 #[gpui_kit::test]
-fn new_chats_begin_with_a_model_on_the_account_last_used_or_the_least_used(cx: &mut TestAppContext) {
+fn new_chats_begin_with_a_model_on_the_account_last_used_or_the_least_used(
+    cx: &mut TestAppContext,
+) {
     let mut workspace = with_accounts();
     workspace["accounts"]["models"] = json!({ "one": [
         { "id": "opus", "name": "Opus" }, { "id": "fable", "name": "Fable" }] });
@@ -49,7 +51,10 @@ fn new_chats_begin_with_a_model_on_the_account_last_used_or_the_least_used(cx: &
 
     choose("begins-with", "Fable", cx);
     let kept = settings(cx)["preferences"].clone();
-    assert_eq!((&kept["lastProvider"], &kept["modelByProvider"]["claude"]), (&json!("claude"), &json!("fable")));
+    assert_eq!(
+        (&kept["lastProvider"], &kept["modelByProvider"]["claude"]),
+        (&json!("claude"), &json!("fable"))
+    );
 
     assert!(!is_there("balanced", cx));
     choose("balance", "The least used account", cx);
@@ -59,13 +64,19 @@ fn new_chats_begin_with_a_model_on_the_account_last_used_or_the_least_used(cx: &
     assert!(reads(cx).iter().any(|line| line.contains("2 of 2")));
     cx.update(|_, cx| include(&["two".into()], false, cx));
     settle(cx);
-    assert_eq!(preference("balanceExcludedConnections", cx), Some(json!(["two"])));
+    assert_eq!(
+        preference("balanceExcludedConnections", cx),
+        Some(json!(["two"]))
+    );
     assert!(reads(cx).iter().any(|line| line.contains("1 of 2")));
     // Turned off, what was left out is kept for when it is turned on again.
     choose("balance", "The account used last", cx);
     assert_eq!(preference("balanceAccounts", cx), None);
     assert!(!balanced(cx) && !is_there("balanced", cx));
-    assert_eq!(preference("balanceExcludedConnections", cx), Some(json!(["two"])));
+    assert_eq!(
+        preference("balanceExcludedConnections", cx),
+        Some(json!(["two"]))
+    );
     choose("balance", "The least used account", cx);
     click("balanced", cx);
     let place = cx.update(|_, cx| cx.model().nav.read(cx).place().clone());
@@ -74,7 +85,10 @@ fn new_chats_begin_with_a_model_on_the_account_last_used_or_the_least_used(cx: &
     refuse_saves(&app);
     cx.update(|_, cx| include(&["one".into()], false, cx));
     settle(cx);
-    assert_eq!(preference("balanceExcludedConnections", cx), Some(json!(["two"])));
+    assert_eq!(
+        preference("balanceExcludedConnections", cx),
+        Some(json!(["two"]))
+    );
     assert!(says("The setting could not be saved.", cx));
 }
 

@@ -10,7 +10,8 @@ use crate::{
     usage,
 };
 use gpui_kit::{
-    AnyElement, AnyView, ParentElement, Styled, TestAppContext, VisualTestContext, div, prelude::*, px,
+    AnyElement, AnyView, ParentElement, Styled, TestAppContext, VisualTestContext, div, prelude::*,
+    px,
 };
 use serde_json::{Value, json};
 
@@ -72,7 +73,9 @@ fn opened<'a>(state: Value, history: Vec<Value>, cx: &'a mut TestAppContext) -> 
             over.map(|(_, view)| view.clone()).collect()
         };
         let page = kit::page(cx).put(div().w(px(560.)).children(cards));
-        over.into_iter().fold(page, |page, view| page.put(view)).into_any_element()
+        over.into_iter()
+            .fold(page, |page, view| page.put(view))
+            .into_any_element()
     });
     let mut opened = Opened { staged, cx };
     opened.tells(state);
@@ -138,7 +141,10 @@ impl Opened<'_> {
     /// Fails if this is read.
     fn never(&mut self, line: &str) {
         let read = reads(self.cx);
-        assert!(!read.iter().any(|read| read.contains(line)), "{line:?} is read");
+        assert!(
+            !read.iter().any(|read| read.contains(line)),
+            "{line:?} is read"
+        );
     }
 
     /// What `of` answers of the running reply.
@@ -157,7 +163,11 @@ impl Opened<'_> {
 
 /// How the window writes the time a measurement was asked for.
 fn when(at: i64) -> String {
-    format!("{} {}", format::day(at, NOW), format::time(at, Look::Time24))
+    format!(
+        "{} {}",
+        format::day(at, NOW),
+        format::time(at, Look::Time24)
+    )
 }
 
 fn measured() -> Value {
@@ -492,6 +502,8 @@ fn a_card_leads_to_what_runs_on_this_computer(cx: &mut TestAppContext) {
     let name = opened.named("/what-runs");
     click(&name, opened.cx);
     assert_eq!(opened.place(), Place::Usage);
-    let page = opened.cx.update(|_, cx| cx.model().frame.read(cx).usage.to_string());
+    let page = opened
+        .cx
+        .update(|_, cx| cx.model().frame.read(cx).usage.to_string());
     assert_eq!(page, "computer");
 }

@@ -50,17 +50,31 @@ impl About {
         let version = release.version.clone();
         let open = self.open.get(&version).copied().unwrap_or(open_first);
         let day = format::parse(&format!("{}T12:00:00Z", release.date));
-        let day = day.map(|at| format::time(at, Look::Date)).unwrap_or_default();
+        let day = day
+            .map(|at| format::time(at, Look::Date))
+            .unwrap_or_default();
         let current = version == VERSION;
-        let says = if current { "Current".to_owned() } else { day.clone() };
-        let named = if current { format!("{version}, Current, {day}") } else { format!("{version}, {day}") };
+        let says = if current {
+            "Current".to_owned()
+        } else {
+            day.clone()
+        };
+        let named = if current {
+            format!("{version}, Current, {day}")
+        } else {
+            format!("{version}, {day}")
+        };
         let (own, toggled) = (cx.weak_entity(), version.clone());
         let heading = el("button.file-sum")
             .key(SharedString::from(format!("release/{version}")))
             .expanded(open)
             .says(named)
             .title(day)
-            .child(icon("chevron-right", 13.).class("turn").class_if(open, "down"))
+            .child(
+                icon("chevron-right", 13.)
+                    .class("turn")
+                    .class_if(open, "down"),
+            )
             .child(el("span").child(version))
             .child(el("small").child(says))
             .press(move |_, _, cx| {
@@ -82,7 +96,10 @@ fn body(release: &Release) -> Vec<El> {
     }
     for group in &release.groups {
         said.push(el("p.first").child(el("b").child(group.title.clone())));
-        let changes = group.changes.iter().map(|change| el("li").children(rich(change)));
+        let changes = group
+            .changes
+            .iter()
+            .map(|change| el("li").children(rich(change)));
         said.push(el("ul.news").children(changes));
     }
     said
@@ -113,12 +130,15 @@ impl Render for About {
                 false => format!("Show all {}", releases.len()),
             };
             let own = cx.weak_entity();
-            let more = soft(label).class("small").key("rest").press(move |_, _, cx| {
-                let _ = own.update(cx, |card, cx| {
-                    card.all = !card.all;
-                    cx.notify();
+            let more = soft(label)
+                .class("small")
+                .key("rest")
+                .press(move |_, _, cx| {
+                    let _ = own.update(cx, |card, cx| {
+                        card.all = !card.all;
+                        cx.notify();
+                    });
                 });
-            });
             el("div.acts").child(more)
         });
         section.children(rows).children(rest)

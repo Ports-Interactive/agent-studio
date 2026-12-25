@@ -15,8 +15,8 @@ use crate::{
     ui::account_color,
 };
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, IntoElement, Render, SharedString,
-    Task, Window, base::input::InputState,
+    App, AppContext as _, ClipboardItem, Context, Entity, IntoElement, Render, SharedString, Task,
+    Window, base::input::InputState,
 };
 
 const NAME: &str = "sign-in";
@@ -66,7 +66,10 @@ impl SignIn {
             return;
         };
         let connection = account.as_ref().and_then(|account| {
-            standing.connections_on(account, Some(view)).first().copied()
+            standing
+                .connections_on(account, Some(view))
+                .first()
+                .copied()
         });
         let environment = match connection {
             Some(own) => own.environment_id.clone(),
@@ -79,8 +82,10 @@ impl SignIn {
         let connection = connection.map(|own| own.id.clone());
         let model = cx.model().clone();
         let view = cx.new(|cx| {
-            cx.observe(&model.sign_ins, |own: &mut Self, _, cx| own.follow(cx)).detach();
-            cx.observe(&model.accounts, |own: &mut Self, _, cx| own.follow(cx)).detach();
+            cx.observe(&model.sign_ins, |own: &mut Self, _, cx| own.follow(cx))
+                .detach();
+            cx.observe(&model.accounts, |own: &mut Self, _, cx| own.follow(cx))
+                .detach();
             Self {
                 provider,
                 account,
@@ -100,7 +105,10 @@ impl SignIn {
     /// Opens it for `connection`, on its computer.
     pub fn of(connection: &str, window: &mut Window, cx: &mut App) {
         let fleet = &cx.model().workspace.read(cx).settings().fleet;
-        let Some((own, account)) = fleet.connection(connection).zip(fleet.account_of(connection)) else {
+        let Some((own, account)) = fleet
+            .connection(connection)
+            .zip(fleet.account_of(connection))
+        else {
             return;
         };
         let place = fleet.environment(&own.environment_id);
@@ -146,7 +154,9 @@ impl SignIn {
     /// Something was told of the sign-ins or the accounts: it closes once the account is there.
     fn follow(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        let connected = self.under(cx).is_some_and(|under| under.phase == Phase::Connected);
+        let connected = self
+            .under(cx)
+            .is_some_and(|under| under.phase == Phase::Connected);
         if self.is_ready(cx) && (!self.was_ready || connected) {
             let says = format!("{} is signed in on {}.", self.name(cx), self.computer);
             close(cx);
@@ -160,14 +170,15 @@ impl SignIn {
         }
         (self.opens, self.error) = (true, None);
         cx.notify();
-        let made: Task<Result<Option<SharedString>, String>> = match (&self.connection, &self.account) {
-            (None, Some(account)) => {
-                let whose = Whose::Known(account.clone());
-                let made = add::connect(self.provider, whose, &self.environment, cx);
-                cx.spawn(async move |_, _| made.await.map(Some))
-            }
-            (connection, _) => Task::ready(Ok(connection.clone())),
-        };
+        let made: Task<Result<Option<SharedString>, String>> =
+            match (&self.connection, &self.account) {
+                (None, Some(account)) => {
+                    let whose = Whose::Known(account.clone());
+                    let made = add::connect(self.provider, whose, &self.environment, cx);
+                    cx.spawn(async move |_, _| made.await.map(Some))
+                }
+                (connection, _) => Task::ready(Ok(connection.clone())),
+            };
         let provider = self.provider;
         cx.spawn(async move |own, cx| {
             let opened = async {
@@ -178,7 +189,9 @@ impl SignIn {
                     // One that borrows its account's login of Windows has nothing to sign in to.
                     let lends = connection.as_ref().is_some_and(|id| {
                         let fleet = &cx.model().workspace.read(cx).settings().fleet;
-                        fleet.connection(id).is_some_and(|own| fleet.lending(own).is_some())
+                        fleet
+                            .connection(id)
+                            .is_some_and(|own| fleet.lending(own).is_some())
                     });
                     match lends {
                         true => Task::ready(Ok(())),
@@ -236,7 +249,9 @@ impl SignIn {
     fn cancel(&mut self, cx: &mut Context<Self>) {
         if let Some(under) = self.under(cx).filter(|under| under.phase == Phase::Waiting) {
             let sign_ins = cx.model().sign_ins.clone();
-            sign_ins.update(cx, |all, cx| all.cancel(&under.id, cx)).detach();
+            sign_ins
+                .update(cx, |all, cx| all.cancel(&under.id, cx))
+                .detach();
         }
         close(cx);
     }
@@ -292,7 +307,11 @@ impl SignIn {
     /// Why it cannot be opened now.
     fn blocked(&self, cx: &App) -> Option<String> {
         let standing = Standing::of(cx);
-        match self.connection.as_ref().and_then(|id| standing.fleet.connection(id)) {
+        match self
+            .connection
+            .as_ref()
+            .and_then(|id| standing.fleet.connection(id))
+        {
             Some(own) => standing.sign_in_blocked(own, self.provider),
             None if standing.is_here(&self.environment) => {
                 own_sign_in_blocked(standing.own_login(self.provider), self.provider)
@@ -314,14 +333,30 @@ fn page_of(provider: Provider) -> &'static str {
 impl Render for SignIn {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let under = self.under(cx);
-        let waiting = under.as_ref().filter(|under| under.phase == Phase::Waiting).cloned();
+        let waiting = under
+            .as_ref()
+            .filter(|under| under.phase == Phase::Waiting)
+            .cloned();
         // The field shows at once where its page always ends with a code.
-        if waiting.as_ref().is_some_and(|under| under.code && under.code_expected) && self.code.is_none() {
-            self.code = Some(text_state("", "Code from the page", Self::send_code, window, cx));
+        if waiting
+            .as_ref()
+            .is_some_and(|under| under.code && under.code_expected)
+            && self.code.is_none()
+        {
+            self.code = Some(text_state(
+                "",
+                "Code from the page",
+                Self::send_code,
+                window,
+                cx,
+            ));
         }
         let look = cx.look();
         let settings = cx.model().workspace.read(cx).settings();
-        let color = self.account.as_ref().and_then(|id| settings.account_color(id));
+        let color = self
+            .account
+            .as_ref()
+            .and_then(|id| settings.account_color(id));
         let who = el("div.who-line")
             .child(dot(account_color(color, &look), Some(11.)))
             .child(el("b").child(self.name(cx)))
@@ -346,11 +381,16 @@ impl Render for SignIn {
         let ended = under.filter(|under| {
             matches!(under.phase, Phase::Failed | Phase::Expired) && !under.message.is_empty()
         });
-        let ended = ended.filter(|_| error.is_none()).map(|under| trouble(&under.message));
+        let ended = ended
+            .filter(|_| error.is_none())
+            .map(|under| trouble(&under.message));
         let blocked = self.blocked(cx);
         let standing = Standing::of(cx);
         // Which login to sign in with inside a distribution, where the account is one on Windows.
-        let same = self.connection.as_ref().and_then(|id| standing.fleet.connection(id));
+        let same = self
+            .connection
+            .as_ref()
+            .and_then(|id| standing.fleet.connection(id));
         let same = same.and_then(|own| standing.login_on_windows(own));
         let says = match same {
             Some(login) => format!(
@@ -367,7 +407,11 @@ impl Render for SignIn {
             .key("sign-in/open")
             .disabled(opening || blocked.is_some())
             .child(icon("external-link", 14.))
-            .child(if opening { "Opens…" } else { "Open the sign-in page" })
+            .child(if opening {
+                "Opens…"
+            } else {
+                "Open the sign-in page"
+            })
             .press(move |_, _, cx| {
                 let _ = own.update(cx, |own, cx| own.begin(cx));
             });

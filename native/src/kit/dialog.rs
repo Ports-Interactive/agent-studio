@@ -178,7 +178,10 @@ impl Dialog {
             })
         };
         let header = el("header")
-            .children(self.back.map(|back| leads("arrow-left", "Back", Some(back))))
+            .children(
+                self.back
+                    .map(|back| leads("arrow-left", "Back", Some(back))),
+            )
             .child(el("h2").child(self.title.clone()))
             .children(self.head)
             .children((!self.quiet).then(|| {
@@ -216,7 +219,8 @@ impl Dialog {
                 move |_, veil, window, _| {
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                         let left = phase.bubble() && event.button == MouseButton::Left;
-                        let within = lies.get().contains(&event.position) || !veil.is_hovered(window);
+                        let within =
+                            lies.get().contains(&event.position) || !veil.is_hovered(window);
                         if left && !within && super::menu::open_menu(cx).is_none() {
                             shut(window, cx);
                         }
@@ -238,7 +242,10 @@ pub fn go(name: impl Into<SharedString>) -> El {
 }
 
 /// The button that closes a dialog and does nothing else.
-pub fn cancel(name: impl Into<SharedString>, close: impl Fn(&mut Window, &mut App) + 'static) -> El {
+pub fn cancel(
+    name: impl Into<SharedString>,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+) -> El {
     el("button.soft")
         .child(name.into())
         .press(move |_, window, cx| close(window, cx))
@@ -337,7 +344,9 @@ impl Render for Sure {
                     run(window, cx);
                 }
             });
-        let mut dialog = dialog(SURE, self.title.clone()).size("small").on_close(close);
+        let mut dialog = dialog(SURE, self.title.clone())
+            .size("small")
+            .on_close(close);
         let mut yes = yes;
         if let Some(first) = &self.first {
             yes = yes.focused_by(first);

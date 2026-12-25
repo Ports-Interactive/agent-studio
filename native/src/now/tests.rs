@@ -54,17 +54,21 @@ fn question() -> Value {
 }
 
 /// The window over these chats, showing Now, whose app runs the replies that run.
-fn open(chats: Vec<Value>, more: Value, cx: &mut TestAppContext) -> (Staged, &mut VisualTestContext) {
+fn open(
+    chats: Vec<Value>,
+    more: Value,
+    cx: &mut TestAppContext,
+) -> (Staged, &mut VisualTestContext) {
     format::set_locale("en-US");
-    let live = chats.iter().filter(|chat| chat["messages"][1]["status"] == "running");
+    let live = chats
+        .iter()
+        .filter(|chat| chat["messages"][1]["status"] == "running");
     let live = live.map(|chat| {
         json!({ "runId": chat["messages"][1]["runId"], "conversationId": chat["id"], "job": false,
             "ended": false, "seq": 0 })
     });
     let live: Vec<Value> = live.collect();
-    let connection = |id: &str, account: &str| {
-        json!({ "id": id, "environmentId": "win", "accountId": account, "profile": "isolated" })
-    };
+    let connection = |id: &str, account: &str| json!({ "id": id, "environmentId": "win", "accountId": account, "profile": "isolated" });
     let ready = json!({ "id": "claude", "installed": true, "auth": "ready" });
     let mut workspace = json!({
         "version": 3,
@@ -88,7 +92,11 @@ fn open(chats: Vec<Value>, more: Value, cx: &mut TestAppContext) -> (Staged, &mu
     let staged = cx.update(|cx| {
         look::init(&Default::default(), None, cx);
         let staged = Model::stage(workspace, format::parse(NOW).unwrap(), cx);
-        for name in ["answer_question", "desktop_notification", "release_conversation"] {
+        for name in [
+            "answer_question",
+            "desktop_notification",
+            "release_conversation",
+        ] {
             staged.answers(name, |_| Ok(Value::Null));
         }
         let nav = cx.model().nav.clone();
@@ -111,7 +119,10 @@ fn column(name: &str, cx: &mut VisualTestContext) -> Vec<String> {
     let mut tiles = crate::testing::places("now/tile/", cx);
     tiles.retain(|(_, at)| column.contains(&at.center()));
     tiles.sort_by(|(_, one), (_, other)| one.top().partial_cmp(&other.top()).unwrap());
-    tiles.into_iter().map(|(name, _)| name.trim_start_matches("now/tile/").to_owned()).collect()
+    tiles
+        .into_iter()
+        .map(|(name, _)| name.trim_start_matches("now/tile/").to_owned())
+        .collect()
 }
 
 fn shown(cx: &mut VisualTestContext) -> Place {
@@ -121,7 +132,10 @@ fn shown(cx: &mut VisualTestContext) -> Place {
 #[track_caller]
 fn is_read(text: &str, cx: &mut VisualTestContext) {
     let read = reads(cx);
-    assert!(read.iter().any(|line| line.contains(text)), "nothing reads {text}: {read:#?}");
+    assert!(
+        read.iter().any(|line| line.contains(text)),
+        "nothing reads {text}: {read:#?}"
+    );
 }
 
 #[gpui_kit::test]
@@ -133,8 +147,18 @@ fn each_chat_stands_where_what_it_does_has_it(cx: &mut TestAppContext) {
         { "id": "1", "title": "Read", "status": "complete" },
         { "id": "2", "title": "Write", "status": "running" }] });
     let chats = vec![
-        chat("asks", "Which store", "14:50", runs(json!({ "questions": question() }))),
-        chat("works", "Move the store", "14:55", runs(json!({ "plan": plan }))),
+        chat(
+            "asks",
+            "Which store",
+            "14:50",
+            runs(json!({ "questions": question() })),
+        ),
+        chat(
+            "works",
+            "Move the store",
+            "14:55",
+            runs(json!({ "plan": plan })),
+        ),
         chat("ends", "Name the store", "14:58", runs(json!({}))),
         chat("fails", "Test the store", "14:57", runs(json!({}))),
         chat("waits", "Empty the store", "14:00", limited),
@@ -152,7 +176,13 @@ fn each_chat_stands_where_what_it_does_has_it(cx: &mut TestAppContext) {
     assert_eq!(column("work", cx), ["works"]);
     assert_eq!(column("wait", cx), ["waits"]);
     assert_eq!(column("done", cx), ["ends"]);
-    for text in ["Needs you", "Move the store", "studio", "Usage limit, back", "Its answer is ready."] {
+    for text in [
+        "Needs you",
+        "Move the store",
+        "studio",
+        "Usage limit, back",
+        "Its answer is ready.",
+    ] {
         is_read(text, cx);
     }
     // Its plan leads to where that shows.
@@ -170,12 +200,20 @@ fn each_chat_stands_where_what_it_does_has_it(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_question_is_answered_in_place(cx: &mut TestAppContext) {
-    let chats = vec![chat("asks", "Which store", "14:50", runs(json!({ "questions": question() })))];
+    let chats = vec![chat(
+        "asks",
+        "Which store",
+        "14:50",
+        runs(json!({ "questions": question() })),
+    )];
     let (staged, cx) = open(chats, json!({}), cx);
     is_read("Where does it keep them?", cx);
     let options = crate::testing::places("question/", cx);
     let first = options.iter().find(|(name, _)| name.ends_with("/option-0"));
-    let first = first.unwrap_or_else(|| panic!("no answer in {options:#?}")).0.clone();
+    let first = first
+        .unwrap_or_else(|| panic!("no answer in {options:#?}"))
+        .0
+        .clone();
     click(&first, cx);
     let send = first.replace("/option-0", "/send");
     if place(&send, cx).is_some() {
@@ -201,7 +239,8 @@ fn a_chat_that_works_tells_what_it_does(cx: &mut TestAppContext) {
     staged.says("works-run", vec![json!({ "kind": "tool", "tool": runs })]);
     settle(cx);
     is_read("npm test", cx);
-    let writes = |text: &str| staged.says("works-run", vec![json!({ "kind": "text", "text": text })]);
+    let writes =
+        |text: &str| staged.says("works-run", vec![json!({ "kind": "text", "text": text })]);
     writes("It keeps");
     settle(cx);
     is_read("Writing", cx);
@@ -225,13 +264,25 @@ fn a_plan_is_approved_in_place_or_changed_in_its_chat(cx: &mut TestAppContext) {
                     { "label": "Decline", "description": "" }] }] }])
     };
     let chats = vec![
-        chat("one", "Move the store", "14:55", runs(json!({ "questions": plan("first") }))),
-        chat("two", "Name the store", "14:58", runs(json!({ "questions": plan("second") }))),
+        chat(
+            "one",
+            "Move the store",
+            "14:55",
+            runs(json!({ "questions": plan("first") })),
+        ),
+        chat(
+            "two",
+            "Name the store",
+            "14:58",
+            runs(json!({ "questions": plan("second") })),
+        ),
     ];
     let (staged, cx) = open(chats, json!({}), cx);
     is_read("Keep them apart", cx);
     let named = |end: &str, cx: &mut VisualTestContext| {
-        let names = crate::testing::places("", cx).into_iter().map(|(name, _)| name);
+        let names = crate::testing::places("", cx)
+            .into_iter()
+            .map(|(name, _)| name);
         let mut names = names.filter(|name| name.ends_with(end));
         names.next().unwrap_or_else(|| panic!("there is no {end}"))
     };
@@ -255,7 +306,10 @@ fn one_that_failed_is_tried_again_and_one_that_finished_is_put_away(cx: &mut Tes
     staged.ends("ends-run", "complete");
     settle(cx);
     click("now/again/fails", cx);
-    assert_eq!(staged.asked("send_message")[0]["ask"]["conversationId"], "fails");
+    assert_eq!(
+        staged.asked("send_message")[0]["ask"]["conversationId"],
+        "fails"
+    );
     assert_eq!(shown(cx), Place::Now);
     click("now/away/ends", cx);
     assert_eq!(staged.chat("ends").unwrap()["archived"], true);
@@ -273,7 +327,10 @@ fn a_chat_at_its_limit_goes_on_with_another_account(cx: &mut TestAppContext) {
     let sent = staged.asked("send_message");
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0]["ask"]["message"]["sentBy"], "limit");
-    assert_eq!(staged.chat("waits").unwrap()["settings"]["connectionId"], "its");
+    assert_eq!(
+        staged.chat("waits").unwrap()["settings"]["connectionId"],
+        "its"
+    );
 }
 
 #[gpui_kit::test]
@@ -304,7 +361,11 @@ fn what_happened_is_told_until_the_app_ends(cx: &mut TestAppContext) {
     let message = json!({ "id": 7, "from": "first", "to": "second", "sentAt": 0 });
     cx.update(|_, cx| {
         let client = cx.model().client.clone();
-        client.tell("studio-pc", &json!({ "revision": 2, "messages": [message] }), cx);
+        client.tell(
+            "studio-pc",
+            &json!({ "revision": 2, "messages": [message] }),
+            cx,
+        );
     });
     settle(cx);
     assert_eq!(told(cx)[0], "wrote to “Name the store”");
@@ -339,7 +400,11 @@ fn the_computer_and_the_accounts_show_at_a_glance(cx: &mut TestAppContext) {
     let usage = json!({ "at": 0, "cores": 8, "cpu": { "total": 30, "studio": 10 },
         "memory": { "total": 64. * gigabyte, "used": 32. * gigabyte, "studio": gigabyte } });
     let more = json!({ "answers": { "resource_usage": usage, "live_runs": [] } });
-    let (_, cx) = open(vec![chat("rests", "An old one", "09:00", json!({}))], more, cx);
+    let (_, cx) = open(
+        vec![chat("rests", "An old one", "09:00", json!({}))],
+        more,
+        cx,
+    );
     is_read("CPU", cx);
     // Its graphics cannot be read here, and are left out.
     assert!(!reads(cx).iter().any(|line| line.contains("Graphics")));

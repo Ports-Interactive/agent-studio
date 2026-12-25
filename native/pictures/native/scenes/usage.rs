@@ -5,7 +5,7 @@ use super::at;
 use agent_studio_native::{
     chat::Of,
     look::HasLook,
-    model::{HasModel, Model, Place, Provider, accounts::UsageKey},
+    model::{HasModel, Model, Place},
     ui::measured,
     usage,
 };
@@ -26,23 +26,6 @@ pub fn stage(cx: &mut App) {
 
 fn id(number: &str) -> SharedString {
     format!("00000000-0000-4000-8000-{number:0>12}").into()
-}
-
-/// Reads every account, as a list of them does once it opens.
-pub fn read_all(cx: &mut App) {
-    let model = cx.model().clone();
-    let fleet = model.workspace.read(cx).settings().fleet.clone();
-    model.accounts.update(cx, |accounts, cx| {
-        for connection in &fleet.connections {
-            let account = fleet.account(&connection.account_id);
-            let key = UsageKey {
-                provider: account.map_or(Provider::Claude, |account| account.provider),
-                connection: Some(connection.id.clone()),
-                ..UsageKey::default()
-            };
-            accounts.read_usage(&key, false, cx);
-        }
-    });
 }
 
 fn show(chat: &str, cx: &mut App) {

@@ -10,9 +10,7 @@ use crate::{
     kit::{Choice, El, el, go, icon, opt, pick, soft},
     updates::{Channel, Phase, Status},
 };
-use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window,
-};
+use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window};
 use std::time::Duration;
 
 /// How often it is looked whether replies still run while an update waits for them, which nothing
@@ -118,7 +116,9 @@ impl AppUpdates {
         let follow = cx.processor(|card: &mut Self, channel, _, cx| {
             card.act(cx, |own, cx| own.follow(channel, cx));
         });
-        pick("Channel", status.channel, choices, follow).draw().key("channel")
+        pick("Channel", status.channel, choices, follow)
+            .draw()
+            .key("channel")
     }
 
     /// What can be done now: look for one, or restart into the one that waits.
@@ -168,7 +168,11 @@ impl AppUpdates {
         let heading = el("button.file-sum")
             .key("notes")
             .expanded(open)
-            .child(icon("chevron-right", 13.).class("turn").class_if(open, "down"))
+            .child(
+                icon("chevron-right", 13.)
+                    .class("turn")
+                    .class_if(open, "down"),
+            )
             .child(el("span").child(format!("What {version} brings")))
             .press(move |_, _, cx| {
                 let _ = own.update(cx, |card, cx| {
@@ -182,7 +186,12 @@ impl AppUpdates {
             el("li").children(crate::kit::rich(line))
         });
         let list = open.then(|| el("ul.news").children(lines));
-        Some(el("div.file").class_if(open, "open").child(heading).children(list))
+        Some(
+            el("div.file")
+                .class_if(open, "open")
+                .child(heading)
+                .children(list),
+        )
     }
 }
 
@@ -193,7 +202,9 @@ impl Render for AppUpdates {
         let said = status.message.filter(|_| available).map(Into::into);
         let error = self.error.clone().or(said);
         let channel = available.then(|| Self::channel(&status, cx));
-        let does = el("span.acts").children(channel).children(self.action(&status, cx));
+        let does = el("span.acts")
+            .children(channel)
+            .children(self.action(&status, cx));
         let mut stands = summary(&status);
         let checked = status.checked_at.and_then(|at| Millis::try_from(at).ok());
         if self.replies_running && status.phase == Phase::Ready {

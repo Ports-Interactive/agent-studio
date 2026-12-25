@@ -389,13 +389,21 @@ pub fn lines(
     let live = live.unwrap_or_default();
     if whose.provider == Provider::Claude {
         let says = live.limit_status.as_ref().and_then(claude_says);
-        return (says.map(|says| ("Claude", says.into())).into_iter().collect(), None);
+        return (
+            says.map(|says| ("Claude", says.into()))
+                .into_iter()
+                .collect(),
+            None,
+        );
     }
     if whose.provider != Provider::Codex {
         return (Vec::new(), None);
     }
     let login = live.account_changed.clone();
-    let id = ElementId::from(SharedString::from(format!("account updates {}", whose.connection)));
+    let id = ElementId::from(SharedString::from(format!(
+        "account updates {}",
+        whose.connection
+    )));
     let kept = window.use_keyed_state(id, cx, |_, cx| {
         Controls::new(whose.clone(), login.clone(), cx)
     });
@@ -405,7 +413,12 @@ pub fn lines(
     let plan = live.plan_type.filter(|plan| !plan.is_empty());
     let mut lines: Vec<(&'static str, SharedString)> = Vec::new();
     lines.extend(plan.map(|plan| ("Plan", plan)));
-    lines.extend(shown.notices.iter().map(|notice| ("Notice", notice.clone())));
+    lines.extend(
+        shown
+            .notices
+            .iter()
+            .map(|notice| ("Notice", notice.clone())),
+    );
     lines.extend(shown.result.clone().map(|result| ("Reset", result)));
     let offers = can_reset(snapshot) || retries;
     let off = whose.disabled || shown.busy;
@@ -418,7 +431,10 @@ pub fn lines(
     let button = offers.then(|| {
         kit::soft(label)
             .class("small")
-            .key(SharedString::from(format!("reset-credit/{}", whose.connection)))
+            .key(SharedString::from(format!(
+                "reset-credit/{}",
+                whose.connection
+            )))
             .disabled(off)
             .press(move |_, window, cx| {
                 let own = own.clone();

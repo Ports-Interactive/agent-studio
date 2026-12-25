@@ -79,11 +79,7 @@ fn listed(cx: &mut VisualTestContext) -> usize {
 
 /// Whether the chat `key` is listed above `other`.
 fn is_above(key: &str, other: &str, cx: &mut VisualTestContext) -> bool {
-    let mut top = |key: &str| {
-        place(&format!("import/{key}/chosen"), cx)
-            .unwrap()
-            .top()
-    };
+    let mut top = |key: &str| place(&format!("import/{key}/chosen"), cx).unwrap().top();
     top(key) < top(other)
 }
 

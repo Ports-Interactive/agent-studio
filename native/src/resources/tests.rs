@@ -166,14 +166,28 @@ fn the_page_tells_what_the_computer_is_at_and_who_uses_it(cx: &mut TestAppContex
         "Agent Studio 3.0%, 6.0 GB of 16.0 GB of memory, 1.8 GB of it Agent Studio’s, 3D 12%, \
          Video decode 1.5%",
     ]);
-    assert!(!reads(opened.cx).iter().any(|line| line.contains("Copy")), "it does nothing");
+    assert!(
+        !reads(opened.cx).iter().any(|line| line.contains("Copy")),
+        "it does nothing"
+    );
     assert_eq!(silent(opened.cx), Vec::<String>::new());
     // Whoever takes the most leads, by the column that is chosen.
-    let by_cpu = ["Your programs", "Level art", "System", "Agent Studio", "Codex outside Agent Studio"];
+    let by_cpu = [
+        "Your programs",
+        "Level art",
+        "System",
+        "Agent Studio",
+        "Codex outside Agent Studio",
+    ];
     assert_eq!(opened.owners(), by_cpu);
     click("uses/by Memory", opened.cx);
-    let by_memory =
-        ["Codex outside Agent Studio", "Your programs", "Level art", "System", "Agent Studio"];
+    let by_memory = [
+        "Codex outside Agent Studio",
+        "Your programs",
+        "Level art",
+        "System",
+        "Agent Studio",
+    ];
     assert_eq!(opened.owners(), by_memory);
 
     // A press shows the programs of whoever is no chat, the first of a long list until all are asked for.
@@ -195,7 +209,9 @@ fn the_page_tells_what_the_computer_is_at_and_who_uses_it(cx: &mut TestAppContex
 fn a_chat_opens_from_its_row(cx: &mut TestAppContext) {
     let opened = opened(reading(), cx);
     click("uses/chat:art", opened.cx);
-    let shown = opened.cx.update(|_, cx| cx.model().nav.read(cx).place().clone());
+    let shown = opened
+        .cx
+        .update(|_, cx| cx.model().nav.read(cx).place().clone());
     assert_eq!(shown, Place::Chat("art".into()));
 }
 
@@ -227,5 +243,9 @@ fn a_computer_that_cannot_be_read_says_so(cx: &mut TestAppContext) {
         .answers("resource_usage", move |_| Ok(rest.clone()));
     opened.passes(4);
     opened.reads(&["Group CPU 23%", "Group Memory"]);
-    assert!(!reads(opened.cx).iter().any(|line| line.starts_with("Group Graphics")));
+    assert!(
+        !reads(opened.cx)
+            .iter()
+            .any(|line| line.starts_with("Group Graphics"))
+    );
 }

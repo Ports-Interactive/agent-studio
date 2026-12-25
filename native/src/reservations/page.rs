@@ -17,9 +17,7 @@ use crate::{
     },
     sidebar,
 };
-use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window,
-};
+use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window};
 use serde_json::{json, value::RawValue};
 use std::{collections::HashSet, rc::Rc};
 
@@ -132,7 +130,10 @@ impl Line {
         let chat = self.chat.filter(row);
         let says = [&self.says, &self.under, self.stands].map(ToString::to_string);
         let says = says.into_iter().chain(self.since.clone());
-        let says = says.filter(|part: &String| !part.is_empty()).collect::<Vec<_>>().join(", ");
+        let says = says
+            .filter(|part: &String| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
         let name = named(self.name).child(el("small").child(self.under));
         let line = match &chat {
             Some(_) => el("button.line"),
@@ -184,7 +185,10 @@ fn state(reservation: &Reservation) -> String {
         (Phase::Draining, _) => format!("{held} until what they run ends"),
         (Phase::Queued, _) => "after the one before it".into(),
         (Phase::Lull, Some(at)) => {
-            format!("waits until nothing heavy runs, or until {}", words::clock(at))
+            format!(
+                "waits until nothing heavy runs, or until {}",
+                words::clock(at)
+            )
         }
         (Phase::Lull, None) => "waits until nothing heavy runs".into(),
     }
@@ -199,14 +203,27 @@ fn computer(now: &Snapshot, cx: &mut App) -> Vec<El> {
         let line = Line::new(sign("gauge"), &reservation.purpose, under)
             .stands(if measures { "Measures" } else { "Waits" })
             .of(&reservation.conversation_id)
-            .since(Some(reservation.opened_at.unwrap_or(reservation.asked_at)), cx);
+            .since(
+                Some(reservation.opened_at.unwrap_or(reservation.asked_at)),
+                cx,
+            );
         lines.push(line.draw(format!("pc/{}", reservation.id), cx));
-        let blockers = reservation.waiting_for.iter().enumerate().filter(|_| !measures);
+        let blockers = reservation
+            .waiting_for
+            .iter()
+            .enumerate()
+            .filter(|_| !measures);
         for (at, blocker) in blockers {
             let whose = title(&blocker.conversation_id, cx);
             let (says, under) = match blocker.hand_over {
-                true => (whose.to_string(), "asked to hand over what it holds".to_owned()),
-                false => (blocker.label.to_string(), format!("{whose}, the measurement waits for it")),
+                true => (
+                    whose.to_string(),
+                    "asked to hand over what it holds".to_owned(),
+                ),
+                false => (
+                    blocker.label.to_string(),
+                    format!("{whose}, the measurement waits for it"),
+                ),
             };
             let line = Line::new(sign("activity"), &says, under)
                 .stands("Runs")
@@ -216,11 +233,22 @@ fn computer(now: &Snapshot, cx: &mut App) -> Vec<El> {
         }
     }
     // Earliest first, each with what it asked to run where that is told.
-    let told: Vec<(SharedString, Option<SharedString>, Option<Millis>)> = match now.waits.is_empty() {
-        true => now.waiting.iter().map(|chat| (chat.clone(), None, None)).collect(),
+    let told: Vec<(SharedString, Option<SharedString>, Option<Millis>)> = match now.waits.is_empty()
+    {
+        true => now
+            .waiting
+            .iter()
+            .map(|chat| (chat.clone(), None, None))
+            .collect(),
         false => {
             let waits = now.waits.iter();
-            let waits = waits.map(|own| (own.conversation_id.clone(), own.label.clone(), Some(own.since)));
+            let waits = waits.map(|own| {
+                (
+                    own.conversation_id.clone(),
+                    own.label.clone(),
+                    Some(own.since),
+                )
+            });
             waits.collect()
         }
     };
@@ -261,7 +289,12 @@ fn builds(now: &Snapshot, cx: &mut App) -> Vec<El> {
         lines.push(line.draw(format!("pc/work/{at}"), cx));
     }
     // Then the builds none of them stands for, such as one outside Agent Studio.
-    for (at, build) in now.builds.iter().flat_map(|builds| &builds.running).enumerate() {
+    for (at, build) in now
+        .builds
+        .iter()
+        .flat_map(|builds| &builds.running)
+        .enumerate()
+    {
         let chat = build.conversation_id.as_ref();
         let told = |chat: &SharedString| now.works.iter().any(|work| work.conversation_id == *chat);
         if chat.is_some_and(told) {
@@ -279,9 +312,13 @@ fn builds(now: &Snapshot, cx: &mut App) -> Vec<El> {
             false => slot_reason(slot, &now.slots, now.builds.as_ref()),
         };
         let why = why.unwrap_or_else(|| "waits for a build slot".into());
-        let line = Line::new(waits(), &slot.label, format!("{whose}, {}", begins_small(&why)))
-            .of(&slot.conversation_id)
-            .since(Some(slot.since), cx);
+        let line = Line::new(
+            waits(),
+            &slot.label,
+            format!("{whose}, {}", begins_small(&why)),
+        )
+        .of(&slot.conversation_id)
+        .since(Some(slot.since), cx);
         lines.push(line.draw(format!("pc/slot/{at}"), cx));
     }
     lines
@@ -320,13 +357,20 @@ fn train(train: &Train, cx: &mut App) -> Vec<El> {
         let says = format!("`{}` {}", car.branch, car.purpose);
         let under = match car.riding {
             true => format!("{whose}, on the merge train of {}", train.repository),
-            false => format!("{whose}, waits for the next merge train of {}", train.repository),
+            false => format!(
+                "{whose}, waits for the next merge train of {}",
+                train.repository
+            ),
         };
         let line = match car.riding {
             true => Line::new(sign("git-merge"), &says, under).stands("Lands"),
             false => Line::new(waits(), &says, under),
         };
-        let since = if car.riding { train.started_at } else { Some(car.queued_at) };
+        let since = if car.riding {
+            train.started_at
+        } else {
+            Some(car.queued_at)
+        };
         let line = line.of(&car.conversation_id).since(since, cx);
         lines.push(line.draw(format!("pc/car/{}", car.id), cx));
     }
@@ -395,7 +439,11 @@ impl Kept {
     /// Shows all of a list, or its first ones again.
     fn more(&self, list: List, count: usize, cx: &Context<Self>) -> Option<El> {
         let all = self.all.contains(&list);
-        let label = if all { "Show fewer".into() } else { format!("Show all {count}") };
+        let label = if all {
+            "Show fewer".into()
+        } else {
+            format!("Show all {count}")
+        };
         let own = cx.weak_entity();
         (count > list.first()).then(|| {
             let more = el("button.soft.small")
@@ -429,9 +477,16 @@ impl Kept {
         };
         let when = when(record.asked_at, self.read_at);
         let whose = title(&record.conversation_id, cx);
-        let does = if record.window_ms.is_some() { "Measured" } else { "Waited" };
+        let does = if record.window_ms.is_some() {
+            "Measured"
+        } else {
+            "Waited"
+        };
         let took = time(record.window_ms.unwrap_or(record.waited()) as f64 / 1000.);
-        let says = format!("{}, {whose}, {when}{beside}, {does}, {took}", record.purpose);
+        let says = format!(
+            "{}, {whose}, {when}{beside}, {does}, {took}",
+            record.purpose
+        );
         let history = self.history.clone();
         let read_at = self.read_at;
         el("button.line")
@@ -439,7 +494,9 @@ impl Kept {
             .says(says)
             .title(whose)
             .child(sign("gauge"))
-            .child(named(label(&record.purpose)).child(el("small").child(format!("{when}{beside}"))))
+            .child(
+                named(label(&record.purpose)).child(el("small").child(format!("{when}{beside}"))),
+            )
             .child(el("span.nums").child(does))
             .child(el("time").child(took))
             .press(move |_, window, cx| record::open(history.clone(), at, read_at, window, cx))
@@ -451,14 +508,25 @@ impl Kept {
         let waited = waited.map(|ms| format!("waited {}", time(ms as f64 / 1000.)));
         let when = Some(when(turn.asked_at, self.read_at));
         let end = turn.end().map(ToOwned::to_owned);
-        let said = [Some(whose.to_string()), Some(turn.purpose.to_string()), when, waited, end];
+        let said = [
+            Some(whose.to_string()),
+            Some(turn.purpose.to_string()),
+            when,
+            waited,
+            end,
+        ];
         let under = said.into_iter().flatten().collect::<Vec<_>>().join(", ");
-        let mut line = Line::new(sign("git-merge"), &turn_name(&turn.name, turn.landing), under);
+        let mut line = Line::new(
+            sign("git-merge"),
+            &turn_name(&turn.name, turn.landing),
+            under,
+        );
         if let Some(held) = turn.held_ms {
             line = line.stands("Held");
             line.since = Some(time(held as f64 / 1000.));
         }
-        line.of(&turn.conversation_id).draw(format!("turn/{at}"), cx)
+        line.of(&turn.conversation_id)
+            .draw(format!("turn/{at}"), cx)
     }
 
     /// What its reservations took together.
@@ -469,7 +537,11 @@ impl Kept {
         }
         let took = |ms: Millis| time(ms as f64 / 1000.);
         let mut says = vec![
-            format!("{}, {} in all", plural(totals.count, "measurement", "measurements"), took(totals.measured)),
+            format!(
+                "{}, {} in all",
+                plural(totals.count, "measurement", "measurements"),
+                took(totals.measured)
+            ),
             format!("{} beside other work", totals.contaminated),
             format!("waited {}", took(totals.waited)),
         ];
@@ -486,7 +558,11 @@ impl Kept {
 
 /// The day and time of `at`, told `now`.
 pub(super) fn when(at: Millis, now: Millis) -> String {
-    format!("{} {}", format::day(at, now), format::time(at, Look::Time24))
+    format!(
+        "{} {}",
+        format::day(at, now),
+        format::time(at, Look::Time24)
+    )
 }
 
 impl Render for Kept {
@@ -501,19 +577,30 @@ impl Render for Kept {
             .map(|(at, own)| self.record(at, own, cx))
             .collect();
         let turns = &history.turns[..self.shown(List::Turns, history.turns.len())];
-        let turns: Vec<El> = turns.iter().enumerate().map(|(at, own)| self.turn(at, own, cx)).collect();
+        let turns: Vec<El> = turns
+            .iter()
+            .enumerate()
+            .map(|(at, own)| self.turn(at, own, cx))
+            .collect();
         let none = live.is_empty() && records.is_empty() && turns.is_empty() && self.loaded;
         let none = match self.failed {
             true => Some("The history could not be read."),
             false => none.then_some("Nothing runs now."),
         };
         let builds = now.builds.as_ref();
-        let slots = builds.map(|builds| builds.slots).or(now.build_slots).filter(|slots| *slots > 0);
+        let slots = builds
+            .map(|builds| builds.slots)
+            .or(now.build_slots)
+            .filter(|slots| *slots > 0);
         let head = el("h4").child("Builds, tests and measurements");
         let once = slots.map(|slots| {
             let free = builds.and_then(|builds| builds.available);
             let free = free.map(|free| format!(", {} free", format::bytes(free)));
-            format!("{} at once{}", plural(slots, "build", "builds"), free.unwrap_or_default())
+            format!(
+                "{} at once{}",
+                plural(slots, "build", "builds"),
+                free.unwrap_or_default()
+            )
         });
         let says: Vec<String> = once.into_iter().chain(self.together()).collect();
         let head = match says.is_empty() {

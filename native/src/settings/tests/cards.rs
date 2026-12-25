@@ -31,7 +31,9 @@ fn alerts_are_tried_muted_and_turned_off(cx: &mut TestAppContext) {
     click("tells", cx);
     let asked = app.asked("set_desktop_notifications");
     assert_eq!(asked[1], json!({ "enabled": false, "sound": false }));
-    app.answers("desktop_notification", |_| panic!("nothing is sent while it is off"));
+    app.answers("desktop_notification", |_| {
+        panic!("nothing is sent while it is off")
+    });
     click("test", cx);
 
     // What went wrong with an alert since is said a moment later.
@@ -56,7 +58,10 @@ fn what_is_told_of_is_chosen_one_by_one(cx: &mut TestAppContext) {
         let device = cx.model().device.read(cx);
         device.get("agent-studio.alerts").map(str::to_owned)
     });
-    assert!(kept.is_some_and(|kept| kept.contains("ends")), "this device keeps it");
+    assert!(
+        kept.is_some_and(|kept| kept.contains("ends")),
+        "this device keeps it"
+    );
     click("tells/ends", cx);
     assert!(told(Tells::Ends, cx));
 }
@@ -138,7 +143,8 @@ fn updates_follow_the_channel_and_restart_when_asked(cx: &mut TestAppContext) {
     workspace["answers"]["app_update_status"] =
         json!({ "phase": "current", "channel": "stable", "ahead": true });
     let (Behind { window, .. }, cx) = open("computer", workspace, cx);
-    let stands = |stands: &str, cx: &mut VisualTestContext| is_there(&format!("status: {stands}"), cx);
+    let stands =
+        |stands: &str, cx: &mut VisualTestContext| is_there(&format!("status: {stands}"), cx);
     assert!(stands("Stays until a newer stable release", cx));
     click("check-for-updates", cx);
     choose("channel", "Beta", cx);
@@ -161,7 +167,8 @@ fn updates_follow_the_channel_and_restart_when_asked(cx: &mut TestAppContext) {
     };
     phase(Phase::Ready, cx);
     assert!(stands("3.0.0 is ready", cx));
-    let brings = |cx: &mut VisualTestContext| reads(cx).iter().any(|line| line.contains("Faster sync"));
+    let brings =
+        |cx: &mut VisualTestContext| reads(cx).iter().any(|line| line.contains("Faster sync"));
     assert!(!brings(cx));
     click("notes", cx);
     assert!(brings(cx));
@@ -382,7 +389,10 @@ fn about_opens_the_running_release_and_shows_the_rest_when_asked(cx: &mut TestAp
     let releases = changelog::read();
     let change = releases[0].groups[0].changes[0].replace('`', "");
     let brings = |cx: &mut VisualTestContext| {
-        reads(cx).iter().filter(|line| line.contains(&change)).count()
+        reads(cx)
+            .iter()
+            .filter(|line| line.contains(&change))
+            .count()
     };
     // The first is this version, which is open.
     assert_eq!(brings(cx), 1);
@@ -404,8 +414,19 @@ fn assistive_technology_reads_what_the_pages_say(cx: &mut TestAppContext) {
         "environmentId": "win", "phase": "updated", "previous": "1.0.0", "version": "1.1.0" }]);
     let (_, cx) = open("computer", workspace, cx);
     for (page, lines) in [
-        ("computer", &["This computer", "C:\\Data\\worktrees", "Update Codex by itself", "1.1.0"][..]),
-        ("agents", &["Instructions for every chat", "Compact idle chats"]),
+        (
+            "computer",
+            &[
+                "This computer",
+                "C:\\Data\\worktrees",
+                "Update Codex by itself",
+                "1.1.0",
+            ][..],
+        ),
+        (
+            "agents",
+            &["Instructions for every chat", "Compact idle chats"],
+        ),
         ("alerts", &["Tell me on this computer", "A chat needs me"]),
         ("data", &["Sync", "Bring chats in", "Export everything"]),
         ("about", &[VERSION]),
@@ -413,7 +434,10 @@ fn assistive_technology_reads_what_the_pages_say(cx: &mut TestAppContext) {
         go(page, cx);
         let read = reads(cx);
         for line in lines {
-            assert!(read.iter().any(|read| read.contains(line)), "{page}, {line}: {read:#?}");
+            assert!(
+                read.iter().any(|read| read.contains(line)),
+                "{page}, {line}: {read:#?}"
+            );
         }
         assert_eq!(silent(cx), Vec::<String>::new(), "{page}");
         assert_eq!(dead(cx), Vec::<String>::new(), "{page}");

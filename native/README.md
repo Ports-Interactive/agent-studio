@@ -20,7 +20,7 @@ To run beside one, give it another: `TAURI_CONFIG='{"identifier":"…","productN
 | `src/start.rs` | The app's start, in 1.x's order: helpers, the startup guard, server mode, one instance, then the core and the window |
 | `src/window/`, `shell.rs` | The window, and the shell that says where its screens go |
 | `src/model/` | What the window holds of the app, for every screen to show and none to own |
-| `src/sidebar/`, `chat/`, `work/`, `composer/`, `questions/`, `panels/`, `screens/`, `viewers/`, `connections/`, `settings/`, `usage/`, `workflows/`, `reservations/`, `resources/`, `context/`, `history/`, `worktrees/`, `comparisons/`, `administration/` | The screens, an area each: [SCREENS.md](SCREENS.md) says what each replaces and how one is made |
+| `src/sidebar/`, `now/`, `chat/`, `work/`, `composer/`, `questions/`, `panels/`, `screens/`, `viewers/`, `connections/`, `settings/`, `usage/`, `workflows/`, `reservations/`, `resources/`, `context/`, `history/`, `worktrees/`, `comparisons/`, `administration/` | The screens, an area each: [SCREENS.md](SCREENS.md) says what each replaces and how one is made |
 | `src/tray.rs`, `badge.rs`, `alerts.rs`, `autostart.rs`, `instance.rs` | What the system shows and starts of the app |
 | `src/watchdog/`, `health.rs`, `updates/` | The watch over the window, and the app's updates |
 | `src/look/` | The tokens, themes, fonts and sizes of Settings → Appearance |

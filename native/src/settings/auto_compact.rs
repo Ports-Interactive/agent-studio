@@ -84,7 +84,11 @@ fn choices(of: Of, tokens: Option<u64>) -> Vec<Choice<Size>> {
     };
     let other = (of != Of::Idle).then(|| Choice::new(Size::Other, "Another size…"));
     let sizes = sizes.into_iter().map(size);
-    [Choice::new(Size::None, none)].into_iter().chain(sizes).chain(other).collect()
+    [Choice::new(Size::None, none)]
+        .into_iter()
+        .chain(sizes)
+        .chain(other)
+        .collect()
 }
 
 pub(super) struct Compaction {
@@ -162,7 +166,11 @@ impl Compaction {
         cx: &mut Context<Self>,
     ) -> Vec<El> {
         let tokens = of.now(cx);
-        let typed = self.types.as_ref().filter(|(own, _)| *own == of).map(|(_, field)| field.clone());
+        let typed = self
+            .types
+            .as_ref()
+            .filter(|(own, _)| *own == of)
+            .map(|(_, field)| field.clone());
         let value = match (tokens, &typed) {
             (_, Some(_)) => Size::Other,
             (Some(tokens), None) => Size::Tokens(tokens),
@@ -171,16 +179,24 @@ impl Compaction {
         let choose = cx.processor(move |card: &mut Self, size, window, cx| {
             card.choose(of, size, window, cx);
         });
-        let picks = pick(name, value, choices(of, tokens), choose).off(self.busy).draw();
+        let picks = pick(name, value, choices(of, tokens), choose)
+            .off(self.busy)
+            .draw();
         let key = SharedString::from(format!("compact-{}", of.id()));
         let line = opt(name, note.map(Into::into), vec![picks.key(key).into()]);
         let typing = typed.map(|typed| {
             let size = size_of(&typed.read(cx).value());
             let own = cx.weak_entity();
-            let uses = go("Use it").key("use-size").disabled(size.is_none()).press(move |_, _, cx| {
-                let _ = own.update(cx, |card, cx| card.change(of, size, cx));
-            });
-            el("div.acts").child(field(&typed, "Tokens").key("size")).child(uses)
+            let uses =
+                go("Use it")
+                    .key("use-size")
+                    .disabled(size.is_none())
+                    .press(move |_, _, cx| {
+                        let _ = own.update(cx, |card, cx| card.change(of, size, cx));
+                    });
+            el("div.acts")
+                .child(field(&typed, "Tokens").key("size"))
+                .child(uses)
         });
         [line].into_iter().chain(typing).collect()
     }
@@ -188,7 +204,12 @@ impl Compaction {
 
 impl Render for Compaction {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let claude = self.line(Of::New(Provider::Claude), "Compact Claude chats at", None, cx);
+        let claude = self.line(
+            Of::New(Provider::Claude),
+            "Compact Claude chats at",
+            None,
+            cx,
+        );
         let codex = self.line(Of::New(Provider::Codex), "Compact Codex chats at", None, cx);
         let before = Some("Before their cache runs out");
         let idle = self.line(Of::Idle, "Compact idle chats", before, cx);
@@ -208,17 +229,31 @@ mod tests {
     fn sizes_stand_in_order_with_one_set_elsewhere_among_them() {
         let names = |of, tokens| {
             let choices = choices(of, tokens).into_iter();
-            choices.map(|choice| choice.name.to_string()).collect::<Vec<_>>()
+            choices
+                .map(|choice| choice.name.to_string())
+                .collect::<Vec<_>>()
         };
         let claude = Of::New(Provider::Claude);
         assert_eq!(names(claude, None).len(), 7);
         assert_eq!(names(claude, Some(200_000)).len(), 7);
         assert_eq!(names(claude, Some(300_000))[3], "300K tokens");
-        assert_eq!(names(claude, Some(300_000)).last().unwrap(), "Another size…");
-        let usual = ["Never", "From 100K tokens", "From 200K tokens", "From 300K tokens"];
+        assert_eq!(
+            names(claude, Some(300_000)).last().unwrap(),
+            "Another size…"
+        );
+        let usual = [
+            "Never",
+            "From 100K tokens",
+            "From 200K tokens",
+            "From 300K tokens",
+        ];
         assert_eq!(names(Of::Idle, None), usual);
         assert_eq!(names(Of::Idle, Some(150_000))[2], "From 150K tokens");
         assert_eq!(size_of(" 1200 "), Some(1200));
-        assert!([" ", "0", "-5", "1.5", "many"].iter().all(|it| size_of(it).is_none()));
+        assert!(
+            [" ", "0", "-5", "1.5", "many"]
+                .iter()
+                .all(|it| size_of(it).is_none())
+        );
     }
 }

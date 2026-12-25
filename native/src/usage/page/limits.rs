@@ -6,7 +6,8 @@ use crate::{
     connections::{self, Standing},
     format::{self, Look, Millis},
     kit::{
-        self, Child, Choice, El, Tone, dot, el, icon, meter, pick, print, slides_but_for, soft, tabs,
+        self, Child, Choice, El, Tone, dot, el, icon, meter, pick, print, slides_but_for, soft,
+        tabs,
     },
     look::HasLook,
     model::{
@@ -28,9 +29,7 @@ use crate::{
     },
     workflows,
 };
-use gpui_kit::{
-    App, Context, EntityId, IntoElement, Render, SharedString, Task, Window,
-};
+use gpui_kit::{App, Context, EntityId, IntoElement, Render, SharedString, Task, Window};
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,
@@ -148,24 +147,33 @@ pub(super) fn rows(on: Option<&ComputerView>, cx: &mut App) -> Vec<Row> {
     let fleet = &settings.fleet;
     let row = |account: &crate::model::settings::Account| {
         let all: Vec<_> = fleet.connections_of(&account.id).collect();
-        let shown = all.iter().filter(|own| {
-            on.is_none_or(|on| fleet.is_on(&own.environment_id, &on.id))
-        });
+        let shown = all
+            .iter()
+            .filter(|own| on.is_none_or(|on| fleet.is_on(&own.environment_id, &on.id)));
         // Its newest reading that can be had.
         let mut read: Vec<(SharedString, Stands)> = shown
-            .map(|own| (own.id.clone(), readings::reading(account.provider, &own.id, cx)))
+            .map(|own| {
+                (
+                    own.id.clone(),
+                    readings::reading(account.provider, &own.id, cx),
+                )
+            })
             .collect();
         read.sort_by(|(_, one), (_, other)| {
             let of = |stands: &Stands| {
                 let snapshot = stands.reading.snapshot.as_ref();
-                (!stands.reading.failed, snapshot.map_or(0., |own| own.checked_at))
+                (
+                    !stands.reading.failed,
+                    snapshot.map_or(0., |own| own.checked_at),
+                )
             };
             let ((one, at), (other, before)) = (of(one), of(other));
             other.cmp(&one).then(before.total_cmp(&at))
         });
         let stands = read.first()?.1.clone();
         let there = computers.iter().zip(&short).filter(|(computer, _)| {
-            all.iter().any(|own| fleet.is_on(&own.environment_id, &computer.id))
+            all.iter()
+                .any(|own| fleet.is_on(&own.environment_id, &computer.id))
         });
         let snapshot = stands.reading.snapshot.as_ref();
         let paces = pace::Standing {
@@ -173,7 +181,9 @@ pub(super) fn rows(on: Option<&ComputerView>, cx: &mut App) -> Vec<Row> {
             renewing: !stands.reading.failed,
         };
         let windows = account_limits(snapshot, account.provider, false).into_iter();
-        let limits = windows.map(|window| Limit::new(window, snapshot, now, paces)).collect();
+        let limits = windows
+            .map(|window| Limit::new(window, snapshot, now, paces))
+            .collect();
         Some(Row {
             account: account.id.clone(),
             name: account.name.clone(),
@@ -219,8 +229,11 @@ pub fn purses(cx: &mut App) -> Option<El> {
             })
             .collect();
         let named = el("small").child(agent.name());
-        (!bars.is_empty())
-            .then(|| el("span").child(named).child(el("span.mini").children(bars)))
+        (!bars.is_empty()).then(|| {
+            el("span")
+                .child(named)
+                .child(el("span.mini").children(bars))
+        })
     });
     let groups: Vec<El> = groups.collect();
     (!groups.is_empty()).then(|| {
@@ -251,7 +264,10 @@ pub fn limit_cards(account: &str, cx: &mut App) -> Vec<El> {
     let Some(row) = rows.iter().find(|row| row.account == *account) else {
         return Vec::new();
     };
-    let shown = row.limits.iter().filter_map(|limit| Some((limit, limit.used()?)));
+    let shown = row
+        .limits
+        .iter()
+        .filter_map(|limit| Some((limit, limit.used()?)));
     let cards = shown.map(|(limit, used)| {
         let stands = tone(&limit.pace);
         let resets = reset_time(&limit.window.resets_at).map(|then| at(then, now));
@@ -280,11 +296,13 @@ pub fn read_all(force: bool, cx: &mut App) {
         let known = accounts.read(cx);
         let own = fleet.connections.iter().filter_map(|own| {
             let provider = fleet.account(&own.account_id)?.provider;
-            known.can_ask(provider, Some(&own.id), cx).then(|| UsageKey {
-                provider,
-                connection: Some(own.id.clone()),
-                ..UsageKey::default()
-            })
+            known
+                .can_ask(provider, Some(&own.id), cx)
+                .then(|| UsageKey {
+                    provider,
+                    connection: Some(own.id.clone()),
+                    ..UsageKey::default()
+                })
         });
         own.collect()
     };
@@ -312,7 +330,8 @@ impl LimitsView {
         let shown = |cx: &App| shows("limits", cx);
         let rounds = while_shown(shown, AGAIN, |_, cx| read_all(false, cx), window, cx);
         // Accounts that became ready, here or elsewhere, are read at once.
-        cx.observe(&model.accounts, |view: &mut Self, _, cx| view.read_new(cx)).detach();
+        cx.observe(&model.accounts, |view: &mut Self, _, cx| view.read_new(cx))
+            .detach();
         read_all(false, cx);
         let mut view = Self {
             on: EVERYWHERE.into(),
@@ -364,7 +383,11 @@ impl LimitsView {
     fn resets(row: &Row, now: Millis) -> El {
         let small = el("small.lt-reset");
         let of = |limit: &Limit| reset_time(&limit.window.resets_at).map(|then| at(then, now));
-        if let Some(full) = row.limits.iter().find(|limit| limit.pace.state == State::Exhausted) {
+        if let Some(full) = row
+            .limits
+            .iter()
+            .find(|limit| limit.pace.state == State::Exhausted)
+        {
             let back = of(full).map_or("Used up".into(), |then| format!("Back {then}"));
             return small.child(el("b").child(back));
         }
@@ -389,7 +412,11 @@ impl LimitsView {
                 format!("Ahead of even use by {}%", past.round().max(1.))
             }
             (_, Some(budget), _) => {
-                format!("{} {} lasts until {until}", percentage(budget.share), per(budget.unit))
+                format!(
+                    "{} {} lasts until {until}",
+                    percentage(budget.share),
+                    per(budget.unit)
+                )
             }
             _ => format!("{}% used", used.round()),
         }
@@ -400,18 +427,35 @@ impl LimitsView {
         for limit in &row.limits {
             let says = Self::left(limit, now);
             let name = named(&limit.window, row.provider);
-            lines.push(el("p").child(el("b").child(name)).child(el("span").child(says)));
+            lines.push(
+                el("p")
+                    .child(el("b").child(name))
+                    .child(el("span").child(says)),
+            );
         }
         let snapshot = row.stands.reading.snapshot.as_ref();
         let credits = credits::reading(row.provider, snapshot);
         if let Some(own) = credits.filter(|own| own.value != credits::NOT_REPORTED) {
-            let rows = own.rows.iter().map(|(name, value)| format!("{name} {value}"));
+            let rows = own
+                .rows
+                .iter()
+                .map(|(name, value)| format!("{name} {value}"));
             let says: Vec<String> = [own.value.to_string()].into_iter().chain(rows).collect();
-            lines.push(el("p").child(el("b").child("Credits")).child(el("span").child(says.join(", "))));
+            lines.push(
+                el("p")
+                    .child(el("b").child("Credits"))
+                    .child(el("span").child(says.join(", "))),
+            );
         }
         let connection = row.connections.first().cloned();
-        let trouble = connection.as_ref().and_then(|own| connections::trouble(own, cx));
-        let trouble = trouble.map(|says| el("p").child(el("b").child("Now")).child(el("span").child(says)));
+        let trouble = connection
+            .as_ref()
+            .and_then(|own| connections::trouble(own, cx));
+        let trouble = trouble.map(|says| {
+            el("p")
+                .child(el("b").child("Now"))
+                .child(el("span").child(says))
+        });
         let workspace = cx.model().workspace.read(cx);
         let mut chats: Vec<_> = workspace
             .rows()
@@ -471,8 +515,15 @@ impl LimitsView {
             }
         };
         let said = said.into_iter();
-        let said = said.map(|(name, says)| el("p").child(el("b").child(name)).child(el("span").child(says)));
-        let acts = el("div.acts").children(chats).children(start).children(resets);
+        let said = said.map(|(name, says)| {
+            el("p")
+                .child(el("b").child(name))
+                .child(el("span").child(says))
+        });
+        let acts = el("div.acts")
+            .children(chats)
+            .children(start)
+            .children(resets);
         el("div.lt-more")
             .children(lines)
             .children(said)
@@ -511,7 +562,10 @@ impl LimitsView {
             None => el("span"),
         });
         let takes = settings::takes_new_chats(&row.connections, cx);
-        let (own, says) = (row.connections.clone(), format!("New chats may start on {}", row.name));
+        let (own, says) = (
+            row.connections.clone(),
+            format!("New chats may start on {}", row.name),
+        );
         let pool = el("input")
             .attr("type", "checkbox")
             .key(SharedString::from(format!("limits/pool/{}", row.account)))
@@ -541,7 +595,9 @@ impl LimitsView {
         columns: &[Option<Kind>],
         cx: &App,
     ) -> Option<El> {
-        let taking = rows.iter().filter(|row| settings::takes_new_chats(&row.connections, cx));
+        let taking = rows
+            .iter()
+            .filter(|row| settings::takes_new_chats(&row.connections, cx));
         let taking: Vec<&Row> = taking.collect();
         if taking.len() < 2 {
             return None;
@@ -560,7 +616,9 @@ impl LimitsView {
         let cells: Vec<El> = limits
             .iter()
             .map(|limit| {
-                let Some(limit) = limit else { return el("span") };
+                let Some(limit) = limit else {
+                    return el("span");
+                };
                 let shown = tone(&limit.pace);
                 let of = kit::many(limit.counted, "account", "accounts");
                 let even = limit.pace.recommended().map(percentage).unwrap_or_default();
@@ -607,11 +665,17 @@ impl LimitsView {
             }
         };
         let names = columns.map(|kind| {
-            el("small").role("columnheader").child(kind.map_or("", Kind::name))
+            el("small")
+                .role("columnheader")
+                .child(kind.map_or("", Kind::name))
         });
         let head = el("div.lt-row.lt-head")
             .role("row")
-            .child(el("b").child(agent.name()).child(el("small").child(rows.len().to_string())))
+            .child(
+                el("b")
+                    .child(agent.name())
+                    .child(el("small").child(rows.len().to_string())),
+            )
             .children(names)
             .child(el("small").child("Resets"))
             .child(el("small.lt-pool").child("New chats"));
@@ -688,8 +752,12 @@ impl Render for LimitsView {
         // The chats count for what an account tells alone.
         let workspace = cx.model().workspace.clone();
         let settings = workspace.read(cx).settings().number();
-        let but_for: Vec<EntityId> =
-            self.open.is_empty().then(|| workspace.entity_id()).into_iter().collect();
+        let but_for: Vec<EntityId> = self
+            .open
+            .is_empty()
+            .then(|| workspace.entity_id())
+            .into_iter()
+            .collect();
         let sections: Vec<Child> = AGENTS
             .into_iter()
             .filter(|agent| rows.iter().any(|row| row.provider == *agent))
@@ -699,10 +767,20 @@ impl Render for LimitsView {
                 let draw = move |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                     view.agent(agent, window, cx)
                 };
-                slides_but_for("usage/limits/agent", id, wide, (of, &but_for), draw, window, cx)
+                slides_but_for(
+                    "usage/limits/agent",
+                    id,
+                    wide,
+                    (of, &but_for),
+                    draw,
+                    window,
+                    cx,
+                )
             })
             .collect();
-        let none = sections.is_empty().then(|| el("p.none").child("No accounts here."));
+        let none = sections
+            .is_empty()
+            .then(|| el("p.none").child("No accounts here."));
         let column = el("div.narrow.wide-ish")
             .child(filters)
             .child(el("div.lt").role("table").says("Limits").children(sections))
@@ -725,11 +803,17 @@ mod tests {
         };
         assert_eq!(of(300., None, Provider::Claude), Some(Kind::FiveHour));
         assert_eq!(of(10_080., None, Provider::Claude), Some(Kind::Week));
-        assert_eq!(of(10_080., Some("Fable"), Provider::Claude), Some(Kind::Fable));
+        assert_eq!(
+            of(10_080., Some("Fable"), Provider::Claude),
+            Some(Kind::Fable)
+        );
         // Another model's own has none, and is told with the rest once the account is opened.
         assert_eq!(of(10_080., Some("opus"), Provider::Claude), None);
         assert_eq!(of(43_200., None, Provider::Codex), Some(Kind::Month));
-        assert_eq!(of(10_080., Some("spark"), Provider::Codex), Some(Kind::Week));
+        assert_eq!(
+            of(10_080., Some("spark"), Provider::Codex),
+            Some(Kind::Week)
+        );
         assert_eq!(of(60., None, Provider::Codex), None);
     }
 
@@ -741,7 +825,13 @@ mod tests {
         assert_eq!(at(hours(5), now), "15:00");
         assert!(at(hours(48), now).ends_with(" 10:00"));
         assert!(!at(hours(24 * 12), now).contains(':'));
-        assert_eq!(cut("Show the wind under the tide of tomorrow", 28), "Show the wind under the tid…");
-        assert_eq!((per("day"), per("hour")), ("a day".into(), "an hour".into()));
+        assert_eq!(
+            cut("Show the wind under the tide of tomorrow", 28),
+            "Show the wind under the tid…"
+        );
+        assert_eq!(
+            (per("day"), per("hour")),
+            ("a day".into(), "an hour".into())
+        );
     }
 }

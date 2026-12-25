@@ -550,7 +550,10 @@ pub(crate) mod tests {
     }
 
     /// A window that shows what `shows` makes, by a sheet of these tests.
-    pub(crate) fn window(shows: impl Fn() -> El + 'static, cx: &mut TestAppContext) -> &mut VisualTestContext {
+    pub(crate) fn window(
+        shows: impl Fn() -> El + 'static,
+        cx: &mut TestAppContext,
+    ) -> &mut VisualTestContext {
         cx.update(|cx| {
             let sheet = Rc::new(Page::read(&[SHEET]));
             Page::show(sheet, Rc::new(Own::default()), Rc::new(face), cx);
@@ -668,7 +671,9 @@ pub(crate) mod tests {
         let cx = window(
             move || {
                 let kept = view.clone().kept(px(80.), 0).into_any_element();
-                let letters = el("div").style("font-size: 11px").child(el("div").put(kept));
+                let letters = el("div")
+                    .style("font-size: 11px")
+                    .child(el("div").put(kept));
                 let above = own.get().then(|| el("div").style("height: 7.5px"));
                 el("div").children(above).child(letters)
             },
@@ -717,7 +722,10 @@ pub(crate) mod tests {
             move || match own.get() {
                 0 => el("p").child("No tray here."),
                 _ => {
-                    let press = el("button").press(|_, _, _| {}).title("Ends it").child("Stop");
+                    let press = el("button")
+                        .press(|_, _, _| {})
+                        .title("Ends it")
+                        .child("Stop");
                     let alert = el("p").role("alert").child("It failed.");
                     let mark = el("i").title("Seen");
                     el("div").child(press).child(alert).child(mark)
@@ -734,14 +742,24 @@ pub(crate) mod tests {
             let nodes = tree["nodes"].as_object().expect("its nodes").values();
             let told = nodes.filter_map(|node| {
                 let of = |part: &str| node["aria"][part].as_str();
-                Some([of("role")?, of("label")?, of("description").unwrap_or_default()].join("|"))
+                Some(
+                    [
+                        of("role")?,
+                        of("label")?,
+                        of("description").unwrap_or_default(),
+                    ]
+                    .join("|"),
+                )
             });
             let mut told = told.collect::<Vec<_>>();
             told.sort();
             told
         };
         assert_eq!(told(0), ["Label|No tray here.|"]);
-        assert_eq!(told(1), ["Alert|It failed.|", "Button|Stop|Ends it", "Label|Seen|"]);
+        assert_eq!(
+            told(1),
+            ["Alert|It failed.|", "Button|Stop|Ends it", "Label|Seen|"]
+        );
     }
 
     #[gpui_kit::test]

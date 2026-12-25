@@ -15,8 +15,8 @@ use crate::{
     model::new_id,
 };
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement, Render, SharedString, Task,
-    Window,
+    App, AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement, Render,
+    SharedString, Task, Window,
     base::input::{InputEvent, TextareaState},
 };
 use serde_json::{Value, json};
@@ -65,9 +65,11 @@ impl Picture {
             .child(line(78))
             .child(line(58))
             .child(el("b.lp-box").child(el("u")));
-        let panel = self.own.panel.open.then(|| {
-            el("i.lp-panel").children([el("b"), el("b"), el("b")])
-        });
+        let panel = self
+            .own
+            .panel
+            .open
+            .then(|| el("i.lp-panel").children([el("b"), el("b"), el("b")]));
         let whole = el("span.look-pic").class_if(self.own.is_pixels(), "px");
         let values = self.values.iter();
         let whole = values.fold(whole, |whole, (name, value)| whole.own(name, value));
@@ -152,7 +154,9 @@ fn keeps(_: &kit::Press, window: &mut Window, cx: &mut App) {
         tell(format!("“{name}” is kept."), cx);
         Task::ready(Ok(()))
     };
-    kit::name("Keep this look", "Keep").value("My look").ask(keep, window, cx);
+    kit::name("Keep this look", "Keep")
+        .value("My look")
+        .ask(keep, window, cx);
 }
 
 fn copies(_: &kit::Press, _: &mut Window, cx: &mut App) {
@@ -188,9 +192,13 @@ impl Render for Looks {
                 el("div.acts")
                     .child(soft("Keep this look").key("look-keep").press(keeps))
                     .child(soft("Copy as text").key("look-copy").press(copies))
-                    .child(soft("Paste a look").key("look-paste").press(|_, window, cx| {
-                        Paste::open(window, cx);
-                    })),
+                    .child(
+                        soft("Paste a look")
+                            .key("look-paste")
+                            .press(|_, window, cx| {
+                                Paste::open(window, cx);
+                            }),
+                    ),
             )
     }
 }
@@ -267,10 +275,15 @@ impl Render for Paste {
         let close = |_: &mut Window, cx: &mut App| shut_dialog(PASTE, cx);
         let empty = self.text.read(cx).value().trim().is_empty();
         let own = cx.weak_entity();
-        let uses = go("Use it").key("look-use").disabled(empty).press(move |_, _, cx| {
-            let _ = own.update(cx, |own, cx| own.wear(cx));
-        });
-        let bad = self.bad.then(|| el("p.error").role("alert").child("This is not a look."));
+        let uses = go("Use it")
+            .key("look-use")
+            .disabled(empty)
+            .press(move |_, _, cx| {
+                let _ = own.update(cx, |own, cx| own.wear(cx));
+            });
+        let bad = self
+            .bad
+            .then(|| el("p.error").role("alert").child("This is not a look."));
         dialog(PASTE, "Paste a look")
             .size("small")
             .on_close(close)

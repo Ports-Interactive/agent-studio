@@ -6,12 +6,12 @@ use super::{
     standing::Standing,
 };
 use crate::{
-    kit::{self, Choice, cancel, dialog, el, go, icon, opt, pick, soft},
+    kit::{self, Choice, cancel, dialog, el, go, icon, opt, pick},
     model::{HasModel, Pairing, fleet},
 };
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement, Render, SharedString,
-    Window, base::input::InputState,
+    App, AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement, Render,
+    SharedString, Window, base::input::InputState,
 };
 
 const NAME: &str = "computer";
@@ -27,7 +27,9 @@ pub struct ComputerDialog {
 impl ComputerDialog {
     pub fn open(window: &mut Window, cx: &mut App) {
         let standing = Standing::of(cx);
-        let own = standing.own_computer().and_then(|id| standing.fleet.computer(id));
+        let own = standing
+            .own_computer()
+            .and_then(|id| standing.fleet.computer(id));
         let Some((name, group)) = own.map(|own| (own.name.clone(), own.id.clone())) else {
             return;
         };
@@ -86,7 +88,11 @@ impl Render for ComputerDialog {
                 cx.notify();
             });
             let picks = pick("Under", self.group.clone(), choices, choose).off(self.busy);
-            opt("Stands under", None, vec![picks.draw().key("computer-group").into()])
+            opt(
+                "Stands under",
+                None,
+                vec![picks.draw().key("computer-group").into()],
+            )
         });
         let own = cx.weak_entity();
         let save = go("Rename")
@@ -116,7 +122,8 @@ impl AddComputer {
     pub fn open(window: &mut Window, cx: &mut App) {
         let dialog = cx.new(|cx| {
             let link = cx.model().link.clone();
-            cx.observe(&link, |_: &mut Self, _, cx| cx.notify()).detach();
+            cx.observe(&link, |_: &mut Self, _, cx| cx.notify())
+                .detach();
             Self
         });
         open_dialog(ADD, dialog, window, cx);
@@ -129,12 +136,18 @@ impl Render for AddComputer {
         let dialog = dialog(ADD, "Add a computer").size("small").on_close(close);
         let link = cx.model().link.read(cx);
         let Pairing::Paired(address) = link.pairing() else {
-            let sets_up = go("Set up sync").key("add-computer/pair").press(|_, window, cx| {
-                kit::shut_dialog(ADD, cx);
-                PairDialog::open(window, cx);
-            });
+            let sets_up = go("Set up sync")
+                .key("add-computer/pair")
+                .press(|_, window, cx| {
+                    kit::shut_dialog(ADD, cx);
+                    PairDialog::open(window, cx);
+                });
             return dialog
-                .child(el("p").child("Your computers meet over a relay of your own. Set it up here first."))
+                .child(
+                    el("p").child(
+                        "Your computers meet over a relay of your own. Set it up here first.",
+                    ),
+                )
                 .foot(cancel("Cancel", close))
                 .foot(sets_up)
                 .draw(window, cx);

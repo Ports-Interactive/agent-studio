@@ -36,10 +36,17 @@ pub fn small_meters(cx: &mut App) -> Option<El> {
     });
     let waits = reservations::waiting(cx);
     let waits = (waits > 0).then(|| {
-        let words = if waits == 1 { "1 waits".into() } else { format!("{waits} wait") };
+        let words = if waits == 1 {
+            "1 waits".into()
+        } else {
+            format!("{waits} wait")
+        };
         el("small").child(words)
     });
-    let meters = el("button.meters").key("resources-meters").title(title).says("This computer");
+    let meters = el("button.meters")
+        .key("resources-meters")
+        .title(title)
+        .says("This computer");
     let meters = meters.children(bars).children(waits);
     Some(meters.press(|_, _, cx| crate::frame::go_usage("computer", cx)))
 }

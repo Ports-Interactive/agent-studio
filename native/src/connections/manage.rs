@@ -211,8 +211,13 @@ impl ManageAccount {
                 return cx.notify();
             }
         };
-        let named = self.account(cx).is_some_and(|account| account.name == changed.name);
-        let moved = changed.sources.iter().any(|(id, source)| self.before.get(id) != Some(source));
+        let named = self
+            .account(cx)
+            .is_some_and(|account| account.name == changed.name);
+        let moved = changed
+            .sources
+            .iter()
+            .any(|(id, source)| self.before.get(id) != Some(source));
         if named && !moved && changed.color.is_none() && changed.apart.is_none() {
             return close(cx);
         }
@@ -333,13 +338,17 @@ impl ManageAccount {
             false => says,
         };
         let allow = asks.then(|| {
-            soft(if allowing { "Waits for Windows…" } else { "Allow" })
-                .key("allow-sharing")
-                .disabled(allowing)
-                .press(|_, _, cx| {
-                    let clis = cx.model().clis.clone();
-                    clis.update(cx, |clis, cx| clis.allow_sharing(cx));
-                })
+            soft(if allowing {
+                "Waits for Windows…"
+            } else {
+                "Allow"
+            })
+            .key("allow-sharing")
+            .disabled(allowing)
+            .press(|_, _, cx| {
+                let clis = cx.model().clis.clone();
+                clis.update(cx, |clis, cx| clis.allow_sharing(cx));
+            })
         });
         // Which computer's it is, where the account is on several.
         let note = match (computer, note) {
@@ -356,8 +365,11 @@ impl ManageAccount {
     /// The computers, each with whether the account is signed in there.
     fn places(&self, account: &Account, cx: &mut Context<Self>) -> Vec<El> {
         let standing = Standing::of(cx);
-        let connectable: Vec<SharedString> =
-            standing.connectable(account).into_iter().map(|own| own.id).collect();
+        let connectable: Vec<SharedString> = standing
+            .connectable(account)
+            .into_iter()
+            .map(|own| own.id)
+            .collect();
         let computers = standing.computers().into_iter();
         let lines = computers.map(|computer| {
             let glyph = standing.icon(&computer);
@@ -366,7 +378,10 @@ impl ManageAccount {
             let status = first.map(|own| standing.status(own));
             let says = status.filter(|status| !matches!(status, Status::Connected));
             let does = match first {
-                Some(own) if status == Some(Status::Connected) || !standing.signs_in(own, account.provider) => {
+                Some(own)
+                    if status == Some(Status::Connected)
+                        || !standing.signs_in(own, account.provider) =>
+                {
                     let (id, named) = (own.id.clone(), computer.name.clone());
                     let may = letting_go::may_let_go(&own.id, cx);
                     let leaves = soft("Sign out")
@@ -394,7 +409,10 @@ impl ManageAccount {
             };
             let name = el("span.name").child(el("span").child(computer.name.clone()));
             let name = name.children(says.map(|status| el("small").child(status.text())));
-            el("div.line").child(icon(glyph, 16.)).child(name).child(does)
+            el("div.line")
+                .child(icon(glyph, 16.))
+                .child(name)
+                .child(does)
         });
         lines.collect()
     }
@@ -416,7 +434,9 @@ impl Render for ManageAccount {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let account = Standing::of(cx).fleet.account(&self.account).cloned();
         let Some(account) = account else {
-            return dialog(NAME, "Account").on_close(|_, cx| close(cx)).draw(window, cx);
+            return dialog(NAME, "Account")
+                .on_close(|_, cx| close(cx))
+                .draw(window, cx);
         };
         let limits = usage::limit_cards(&account.id, cx);
         let standing = Standing::of(cx);
@@ -437,9 +457,10 @@ impl Render for ManageAccount {
             .map(|own| (own.clone(), on(own).filter(|_| several)))
             .collect();
         let ids: Vec<SharedString> = connections.iter().map(|own| own.id.clone()).collect();
-        let removable = standing.connections_on(&account.id, None).iter().all(|own| {
-            letting_go::may_let_go(&own.id, cx)
-        });
+        let removable = standing
+            .connections_on(&account.id, None)
+            .iter()
+            .all(|own| letting_go::may_let_go(&own.id, cx));
         let everywhere = (!elsewhere.is_empty() && renamed).then(|| {
             let change = cx.processor(|form: &mut Self, everywhere, _, cx| {
                 form.everywhere = everywhere;
@@ -460,9 +481,15 @@ impl Render for ManageAccount {
         let places = self.places(&account, cx);
         let takes = settings::takes_new_chats(&ids, cx);
         let pool = (!ids.is_empty()).then(|| {
-            switch("New chats may start on it", None, takes, true, move |on, _, cx| {
-                settings::include(&ids, on, cx);
-            })
+            switch(
+                "New chats may start on it",
+                None,
+                takes,
+                true,
+                move |on, _, cx| {
+                    settings::include(&ids, on, cx);
+                },
+            )
             .key("takes-new-chats")
         });
         let removed = account.id.clone();

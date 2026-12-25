@@ -23,15 +23,9 @@ fn limit(id: &str, label: &str, used: f64, minutes: f64, days: f64) -> Value {
 
 /// Three accounts of Claude, one of them on a server alone, and one of Codex.
 fn workspace() -> Value {
-    let account = |id: &str, name: &str, provider: &str| {
-        json!({ "id": id, "name": name, "provider": provider, "purpose": "personal" })
-    };
-    let connection = |id: &str, account: &str, place: &str| {
-        json!({ "id": id, "accountId": account, "environmentId": place, "profile": "isolated" })
-    };
-    let read = |provider: &str, windows: Value| {
-        json!({ "provider": provider, "checkedAt": now() / 1000, "windows": windows })
-    };
+    let account = |id: &str, name: &str, provider: &str| json!({ "id": id, "name": name, "provider": provider, "purpose": "personal" });
+    let connection = |id: &str, account: &str, place: &str| json!({ "id": id, "accountId": account, "environmentId": place, "profile": "isolated" });
+    let read = |provider: &str, windows: Value| json!({ "provider": provider, "checkedAt": now() / 1000, "windows": windows });
     let ready = |provider: &str| json!({ "id": provider, "installed": true, "auth": "ready" });
     json!({
         "version": 3,
@@ -84,20 +78,33 @@ fn open<'a>(
 fn accounts(cx: &mut VisualTestContext) -> Vec<String> {
     let mut rows = crate::testing::places("limits/pool/", cx);
     rows.sort_by(|(_, one), (_, other)| one.top().partial_cmp(&other.top()).unwrap());
-    rows.into_iter().map(|(name, _)| name.trim_start_matches("limits/pool/").to_owned()).collect()
+    rows.into_iter()
+        .map(|(name, _)| name.trim_start_matches("limits/pool/").to_owned())
+        .collect()
 }
 
 #[track_caller]
 fn is_read(text: &str, cx: &mut VisualTestContext) {
     let read = reads(cx);
-    assert!(read.iter().any(|line| line.contains(text)), "nothing reads {text}: {read:#?}");
+    assert!(
+        read.iter().any(|line| line.contains(text)),
+        "nothing reads {text}: {read:#?}"
+    );
 }
 
 #[gpui_kit::test]
 fn every_account_stands_with_its_limits(cx: &mut TestAppContext) {
     let (_, cx) = open("limits", workspace(), cx);
     assert_eq!(accounts(cx), ["a", "b", "c", "x"]);
-    for text in ["Weekly", "Fable weekly", "30-day", "20%", "100%", "Back ", "Overall"] {
+    for text in [
+        "Weekly",
+        "Fable weekly",
+        "30-day",
+        "20%",
+        "100%",
+        "Back ",
+        "Overall",
+    ] {
         is_read(text, cx);
     }
     assert_eq!(silent(cx), Vec::<String>::new());
@@ -107,7 +114,11 @@ fn every_account_stands_with_its_limits(cx: &mut TestAppContext) {
     assert_eq!(accounts(cx), ["c"]);
     click("tab/All", cx);
     choose("limits/order", "Least used first", cx);
-    assert_eq!(accounts(cx), ["c", "a", "b", "x"], "by the limit that would stop each first");
+    assert_eq!(
+        accounts(cx),
+        ["c", "a", "b", "x"],
+        "by the limit that would stop each first"
+    );
 }
 
 #[gpui_kit::test]
@@ -130,7 +141,9 @@ fn an_account_tells_more_and_is_left_out_of_new_chats(cx: &mut TestAppContext) {
     assert_eq!(kept, json!(["a1"]));
     assert_ne!(overall(cx), before, "it counts no more");
     click("limits/pool/a", cx);
-    let kept = staged.settings()["preferences"].get("balanceExcludedConnections").cloned();
+    let kept = staged.settings()["preferences"]
+        .get("balanceExcludedConnections")
+        .cloned();
     assert_eq!(kept, None);
 }
 
@@ -156,12 +169,23 @@ fn time_is_told_over_every_chat(cx: &mut TestAppContext) {
         chat("old", "An old one", "02", 800 * minutes),
     ]);
     let (_, cx) = open("time", workspace, cx);
-    for text in ["All replies", "2h", "Model 50%", "Commands 25%", "Waiting 25%", "Longest chats"] {
+    for text in [
+        "All replies",
+        "2h",
+        "Model 50%",
+        "Commands 25%",
+        "Waiting 25%",
+        "Longest chats",
+    ] {
         is_read(text, cx);
     }
     let lines = |cx: &mut VisualTestContext| {
         let read = reads(cx).into_iter();
-        let named = |line: &String| ["long one", "short one", "old one"].iter().any(|own| line.contains(own));
+        let named = |line: &String| {
+            ["long one", "short one", "old one"]
+                .iter()
+                .any(|own| line.contains(own))
+        };
         read.filter(named).count()
     };
     assert_eq!(lines(cx), 2, "of the last seven days");

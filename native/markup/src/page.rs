@@ -728,9 +728,7 @@ mod tests {
         motion::tests::{passes, window},
         standing,
     };
-    use gpui_kit::{
-        AppContext as _, Context, IntoElement, Render, TestAppContext, Window, px,
-    };
+    use gpui_kit::{AppContext as _, Context, IntoElement, Render, TestAppContext, Window, px};
     use std::{cell::Cell, rc::Rc};
 
     /// What is kept as it was drawn goes by the room it is in as anything else does.

@@ -13,7 +13,6 @@ mod overlays;
 mod panels;
 mod pickers;
 mod prose;
-mod reservations;
 mod screens;
 mod scrolling;
 mod template_fields;
@@ -268,8 +267,6 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Scen
             let state = viewers::State::new(name, cx);
             Box::new(move |_, cx| viewers::draw_attached(&state, cx))
         }
-        "reservation-holds" => reservations::cards("holds", 2, [740., 310.], cx),
-        "reservation-actives" => reservations::cards("underWay", 3, [420., 390.], cx),
         "bars" => bars::draw(cx),
         name if name.starts_with("context") => {
             context::open(name, cx);

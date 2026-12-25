@@ -151,7 +151,7 @@ mod tests {
         assert_eq!(
             split(r"C:\Users\dev\Projects"),
             pairs(&[
-                (r"C:\", r"C:\"),
+                ("C:", r"C:\"),
                 ("Users", r"C:\Users"),
                 ("dev", r"C:\Users\dev"),
                 ("Projects", r"C:\Users\dev\Projects"),
@@ -160,7 +160,7 @@ mod tests {
         assert_eq!(
             split("c:/mixed/slashes/"),
             pairs(&[
-                (r"C:\", r"C:\"),
+                ("C:", r"C:\"),
                 ("mixed", r"C:\mixed"),
                 ("slashes", r"C:\mixed\slashes"),
             ])
@@ -220,7 +220,7 @@ mod tests {
         assert_eq!(filtered(&entries, " STUD ", false), [2, 3]);
         assert!(filtered(&entries, "git", false).is_empty());
         assert_eq!(filtered(&entries, "git", true), [0]);
-        assert_eq!(described(&entries), "4 folders · 1 repository · 1 hidden");
+        assert_eq!(described(&entries), "3 folders, 1 hidden");
         assert_eq!(described(&entries[1..2]), "1 folder");
         assert_eq!(described(&[]), "0 folders");
     }

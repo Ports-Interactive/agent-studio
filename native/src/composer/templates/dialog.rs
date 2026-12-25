@@ -336,6 +336,7 @@ impl Templates {
                 .key(SharedString::from(format!("template-field/{name}")))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     focuses.focus_handle(cx).focus(window, cx);
+                    window.prevent_default();
                 })
                 .child(own);
             labelled(capital(name), own)
@@ -357,8 +358,7 @@ impl Templates {
             }
             Shows::Edit(previous) => {
                 let ready = !self.name.read(cx).value().trim().is_empty()
-                    && !self.body.read(cx).value().trim().is_empty()
-                    && fields::names(&self.body.read(cx).value()).is_ok();
+                    && !self.body.read(cx).value().trim().is_empty();
                 let mut foot = Vec::new();
                 if let Some(template) = previous.clone() {
                     let own = cx.entity();

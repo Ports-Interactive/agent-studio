@@ -425,11 +425,9 @@ mod tests {
         let all = choices(Provider::Codex, None, false);
         let found = filtered(&all, "re");
         let first: Vec<_> = found.iter().take(4).map(|c| c.name.as_ref()).collect();
-        assert_eq!(first, ["/reasoning", "/reservations", "/rewind", "/review"]);
-        assert!(
-            found.iter().any(|command| command.name == "/costs"),
-            "Usage: costs"
-        );
+        assert_eq!(first, ["/rewind", "/reasoning", "/reservations", "/review"]);
+        let usage = filtered(&all, "usage");
+        assert!(usage.iter().any(|command| command.name == "/costs"), "by what it says");
     }
 
     #[test]

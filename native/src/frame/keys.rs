@@ -188,7 +188,7 @@ fn run(does: Does, window: &mut Window, cx: &mut App) -> bool {
         Now => model.nav.update(cx, |nav, cx| nav.go(Place::Now, cx)),
         Panel if chat.is_some() => toggle_panel(window, cx),
         Find if chat.is_some() => crate::chat::open_find(cx),
-        Plan => return composer::toggle_plan(cx),
+        Plan => return composer::plan_key(window, cx),
         Next => sidebar::step(true, cx),
         Prev => sidebar::step(false, cx),
         Needs => {

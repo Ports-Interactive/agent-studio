@@ -5,7 +5,6 @@
 //! The message box calls `starts` for what stands under it, `branches` for their menu, `preparing` for
 //! its line while something is prepared, and `prepare` before a new chat's first message goes. The lists call `removable` and `ask_to_remove`
 //! for a chat's menu, and `held_by` and `deleting` as one is deleted.
-mod paths;
 mod removal;
 mod repository;
 mod starts;
@@ -14,7 +13,6 @@ mod switch;
 mod tests;
 mod tool;
 
-pub(crate) use paths::path_in;
 pub use repository::{Held, moved_mentions};
 pub use starts::{Prepared, Preparing};
 pub use tool::{apart, branches, choose_apart, has_branches, look_again, starts};

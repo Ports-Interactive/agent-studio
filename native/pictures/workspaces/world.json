@@ -679,7 +679,12 @@
      },
      "modelName": "Fable 5.5",
      "executionLabel": "Desktop / Windows",
-     "durationMs": 412000
+     "durationMs": 412000,
+     "usage": {
+      "contextInput": 96000,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ]
   },
@@ -1218,6 +1223,11 @@
         "status": "pending"
        }
       ]
+     },
+     "usage": {
+      "contextInput": 143660.00000000146,
+      "contextWindow": 400000,
+      "compactWindow": 400000
      }
     }
    ]
@@ -1256,7 +1266,12 @@
       "connectionId": "00000000-0000-4000-8000-000000000017"
      },
      "modelName": "Astra 6.3",
-     "executionLabel": "Desktop / Windows"
+     "executionLabel": "Desktop / Windows",
+     "usage": {
+      "contextInput": 24000,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ],
    "startedBy": {
@@ -1365,7 +1380,12 @@
      },
      "modelName": "Sol 6.2",
      "executionLabel": "Desktop / Windows",
-     "durationMs": 96000
+     "durationMs": 96000,
+     "usage": {
+      "contextInput": 22000,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ],
    "startedBy": {
@@ -1449,7 +1469,12 @@
      },
      "modelName": "Neon 4",
      "executionLabel": "Desktop / Windows",
-     "durationMs": 38000
+     "durationMs": 38000,
+     "usage": {
+      "contextInput": 15000,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ],
    "startedBy": {
@@ -1593,7 +1618,12 @@
         }
        ]
       }
-     ]
+     ],
+     "usage": {
+      "contextInput": 64300.00000000003,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ]
   },
@@ -1717,7 +1747,12 @@
      },
      "modelName": "Sonnet 5.6",
      "executionLabel": "Desktop / Windows",
-     "durationMs": 400000
+     "durationMs": 400000,
+     "usage": {
+      "contextInput": 38000,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ]
   },
@@ -1802,7 +1837,12 @@
       "connectionId": "00000000-0000-4000-8000-000000000035"
      },
      "modelName": "Opus 5.6",
-     "executionLabel": "Desktop / Windows"
+     "executionLabel": "Desktop / Windows",
+     "usage": {
+      "contextInput": 49749.999999999985,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ]
   },
@@ -1847,7 +1887,12 @@
       "connectionId": "00000000-0000-4000-8000-000000000024"
      },
      "modelName": "Neon 4",
-     "executionLabel": "Desktop / Windows"
+     "executionLabel": "Desktop / Windows",
+     "usage": {
+      "contextInput": 19879.999999999996,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ]
   },
@@ -1949,6 +1994,11 @@
      "autoContinue": {
       "at": "2026-12-24T18:22:00.000Z",
       "changedAt": "2026-12-24T14:57:30.000Z"
+     },
+     "usage": {
+      "contextInput": 90695.00000000033,
+      "contextWindow": 400000,
+      "compactWindow": 400000
      }
     }
    ]
@@ -2074,7 +2124,12 @@
       "connectionId": "00000000-0000-4000-8000-000000000003"
      },
      "modelName": "Sonnet 5.6",
-     "executionLabel": "Desktop / Windows"
+     "executionLabel": "Desktop / Windows",
+     "usage": {
+      "contextInput": 57719.99999999997,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ]
   },
@@ -2169,6 +2224,11 @@
         "status": "pending"
        }
       ]
+     },
+     "usage": {
+      "contextInput": 76300.00000000041,
+      "contextWindow": 400000,
+      "compactWindow": 400000
      }
     }
    ]
@@ -2338,7 +2398,12 @@
      },
      "modelName": "Fable 5.5",
      "executionLabel": "Desktop / Windows",
-     "durationMs": 96000
+     "durationMs": 96000,
+     "usage": {
+      "contextInput": 118000,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ]
   },
@@ -2440,7 +2505,12 @@
      "modelName": "Opus 5.6",
      "executionLabel": "Desktop / Windows",
      "durationMs": 48000,
-     "error": "The server refused the key. Nothing was changed on it."
+     "error": "The server refused the key. Nothing was changed on it.",
+     "usage": {
+      "contextInput": 68585.00000000032,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ]
   },
@@ -2510,7 +2580,12 @@
       "connectionId": "00000000-0000-4000-8000-000000000066"
      },
      "modelName": "Opus 5.6",
-     "executionLabel": "Desktop / Windows"
+     "executionLabel": "Desktop / Windows",
+     "usage": {
+      "contextInput": 362980.00000000023,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ]
   },
@@ -2559,7 +2634,12 @@
      },
      "modelName": "Opus 5.6",
      "executionLabel": "Desktop / Windows",
-     "durationMs": 52000
+     "durationMs": 52000,
+     "usage": {
+      "contextInput": 16000,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ]
   },
@@ -2624,7 +2704,12 @@
      },
      "modelName": "Haiku 5.5",
      "executionLabel": "Desktop / Windows",
-     "durationMs": 158000
+     "durationMs": 158000,
+     "usage": {
+      "contextInput": 14000,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ]
   },
@@ -2700,7 +2785,12 @@
      },
      "modelName": "Opus 5.6",
      "executionLabel": "Desktop / Windows",
-     "durationMs": 74000
+     "durationMs": 74000,
+     "usage": {
+      "contextInput": 31000,
+      "contextWindow": 400000,
+      "compactWindow": 400000
+     }
     }
    ]
   },

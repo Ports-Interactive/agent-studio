@@ -19,3 +19,5 @@
 .as .runs .switch { min-height: 30px; margin-left: 6px; color: var(--text-muted); font-size: var(--fs-s); } .as .f-list .line.on { background: var(--hover); }
 .as .composer textarea { overflow: visible; } .as .f-list { display: block; overflow: hidden; } .as .menu > .menu-find { display: block; width: auto; }
 .as .field:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.as .engine > span:not(.print, .lvl) { overflow: hidden; text-overflow: ellipsis; } .as .engine { flex: 0 1 auto; min-width: 58px; }
+.as .compare-asked .short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } .as .compare-asked :is(small, .link) { margin-left: 8px; } .as .compare-in .acts { color: var(--text-muted); font: 400 var(--fs-s) / 1.5 var(--ui); }

@@ -210,6 +210,7 @@ impl Composer {
             .lies(move |bounds, _, _| written.set(bounds))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 focuses.focus_handle(cx).focus(window, cx);
+                window.prevent_default();
             })
             .capture_any_mouse_up(cx.listener(|it, _, _, cx| it.look_again(cx)))
             .capture_action(cx.listener(Self::enter))

@@ -276,6 +276,17 @@ impl Scene {
         }
     }
 
+    /// Where each sprite that moves was laid out, and how much of its color showed as it was moved
+    /// last.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn moving_marks(&self) -> Vec<(Bounds<ScaledPixels>, f32)> {
+        let shown = self.animations.iter().filter_map(|animation| {
+            let sprite = self.monochrome_sprites.get(animation.sprite_index)?;
+            Some((sprite.bounds, sprite.color.a / animation.base_color.a))
+        });
+        shown.collect()
+    }
+
     pub fn len(&self) -> usize {
         self.paint_operations.len()
     }

@@ -3927,6 +3927,15 @@ impl Window {
         self.rendered_frame.scene.underlines.clone()
     }
 
+    /// The marks that the window moves by itself, as the most recently rendered frame would show them
+    /// now: where each was laid out, and how much of its color shows. Tests hold that what fades and
+    /// comes back does so together, whenever each of it was drawn.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn moving_marks(&mut self, cx: &App) -> Vec<(Bounds<ScaledPixels>, f32)> {
+        self.advance_scene_animations(cx);
+        self.rendered_frame.scene.moving_marks()
+    }
+
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
         self.platform_window.resize(size);

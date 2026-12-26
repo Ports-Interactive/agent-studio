@@ -177,7 +177,7 @@ const Row = ({ c, sub, among }) => {
 /** Below a chat stands only what is at work: what has ended is kept on its Work tab. */
 const Under = ({ c }) => {
   const subs = cfg.row.subs, helpers = subs === 'all' ? c.helpers.filter((h) => h.t < h.secs && !h.cut) : [], more = subs === 'off' ? [] : chats().filter((x) => x.under === c.id && (x.run || /needs|wait/.test(x.state) || (x.state === 'done' && x.mine) || (S.page === 'chat' && S.chat === x.id)));
-  return html`${helpers.map((h) => html`<div class="row sub" key=${h.id} data-part="row"><button type="button" title=${helperNow(h)} onClick=${() => { S.chat = c.id; showTab('work', { kind: 'agent', id: h.id }); }}><${Print} m=${h.m} a=${cfg.row.account ? c.a : undefined} s=${15} /><span class="name"><span>${h.name}</span></span><span class="end">${cfg.row.time && html`<time>${time(h.t)}</time>`}<i class="light work" /></span></button></div>`)}${more.map((x) => html`<${Row} key=${x.id} c=${x} sub />`)}`;
+  return html`${helpers.map((h) => html`<div class="row sub" key=${h.id} data-part="row"><button type="button" title=${helperNow(h)} onClick=${() => { S.chat = c.id; showTab('work', { kind: 'agent', id: h.id }); }}><${Print} m=${h.m} a=${cfg.row.account ? c.a : undefined} s=${15} /><span class="name"><span>${h.name}</span></span><span class="end">${cfg.row.time && html`<time>${time(h.t)}</time>`}<${Goes} /></span></button></div>`)}${more.map((x) => html`<${Row} key=${x.id} c=${x} sub />`)}`;
 };
 const helperNow = (h) => (h.t >= h.secs ? h.found : h.steps[Math.min(h.steps.length - 1, Math.floor((h.t / h.secs) * h.steps.length))]);
 const Group = ({ id, icon, name, note, list, plus, children, open = true, act, days }) => {

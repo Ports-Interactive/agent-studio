@@ -1,8 +1,8 @@
 //! How a box is drawn: its shadows, what fills it, its line, and the corners of the look drawn in
 //! pixels, which GPUI's own boxes have none of.
 use crate::{
-    computed::{Cells, Computed, Layer, Outline, Paint, places, within},
-    draw::{dots, pulsing_box, pulsing_round},
+    computed::{Cells, Computed, Layer, Outline, Paint, Round, places, within},
+    draw::{dots, pulsing_box, round_within},
     glow::glow,
     motion::pulsing,
     value::{Length, Sum},
@@ -148,19 +148,20 @@ pub fn beneath(computed: &Computed, bounds: Bounds<Pixels>, window: &mut Window)
     }
 }
 
-/// Draws the round that shows of the one color of a box, whose radius is so much of its side.
-fn rounded(computed: &Computed, round: f32, bounds: Bounds<Pixels>, window: &mut Window) {
+/// Draws the round that shows of the one color of a box. One that stands still is drawn as one that pulses,
+/// so that its size and its place are the same whether anything moves or not.
+fn rounded(computed: &Computed, round: Round, bounds: Bounds<Pixels>, window: &mut Window) {
     let Some(Paint::Plain(color)) = computed.layers.last().map(|layer| &layer.paint) else {
         return;
     };
-    let color = lit(*color, computed);
-    let [wide, high] = [bounds.size.width, bounds.size.height].map(|side| side.as_f32());
-    let radius = px(round * wide.hypot(high) / std::f32::consts::SQRT_2);
-    if let Some(moves) = pulsing() {
-        return pulsing_round(bounds, radius, color, moves, window);
-    }
-    let own = Bounds::centered_at(bounds.center(), size(radius * 2., radius * 2.));
-    window.paint_quad(fill(own, color).corner_radii(radius));
+    round_within(bounds, round, lit(*color, computed), pulsing(), window);
+}
+
+/// How far it is from where something was laid out to the pixel of the display its box is drawn from.
+fn to_whole_pixels(from: Point<Pixels>, window: &Window) -> Point<Pixels> {
+    let scale = window.scale_factor();
+    // As the window has it for boxes, one just between two goes on to the further one.
+    from.map(|at| px((at.as_f32() * scale + 0.5 + 1. / 256.).floor() / scale) - at)
 }
 
 /// How wide the line around a box is at each side, and its color, where it has one.
@@ -293,6 +294,10 @@ fn fill_layer(
         area = inside(computed, bounds, window);
     }
     let Some((wide, high)) = layer.size else {
+        // What goes around is drawn as a line is, at any place: it is to stand as the box it is of does.
+        if let Paint::Conic { .. } = layer.paint {
+            area.origin += to_whole_pixels(bounds.origin, window);
+        }
         return paint_in(computed, &layer.paint, area, corners, window);
     };
     let of = |length: Length, whole: Pixels| match length {
@@ -623,13 +628,10 @@ fn slice(
     if to <= from {
         return;
     }
-    if to - from >= 0.999 {
-        let whole = match hollow > 0. {
-            true => gpui_kit::outline(bounds, color, gpui_kit::BorderStyle::Solid)
-                .border_widths(radius * (1. - hollow)),
-            false => fill(bounds, color),
-        };
-        return window.paint_quad(whole.corner_radii(radius));
+    // A ring that is whole is drawn as its parts are, or it would be thinner than they: a box's line is as
+    // wide as whole pixels.
+    if to - from >= 0.999 && hollow == 0. {
+        return window.paint_quad(fill(bounds, color).corner_radii(radius));
     }
     let middle = bounds.center();
     let at = |share: f32, out: Pixels| -> Point<Pixels> {

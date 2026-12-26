@@ -263,8 +263,8 @@ pub struct Computed {
     pub brightness: f32,
     pub shape: Option<Outline>,
     pub clip: Option<Outline>,
-    /// Of its background the round in its middle alone shows, whose radius is so much of its side.
-    pub round: Option<f32>,
+    /// Of its background the round in its middle alone shows.
+    pub round: Option<Round>,
     /// Its corners are cut out square rather than round.
     pub notched: bool,
     /// Shown in cells.
@@ -286,6 +286,48 @@ pub struct Computed {
     pub cover: Option<SharedString>,
     /// How much larger everything in it is than it says, with all it is in.
     pub zoom: f32,
+}
+
+/// The round in the middle of a box that alone shows of it. Its radius is a share of the box's side: the one
+/// it had, the one it comes to, and how far it is from that to this.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Round {
+    from: f32,
+    to: f32,
+    along: f32,
+}
+
+impl Round {
+    pub fn of(share: f32) -> Self {
+        Self {
+            from: share,
+            to: share,
+            along: 1.,
+        }
+    }
+
+    /// On its way from what shows of `from` to `to`.
+    pub fn between(from: Self, to: Self, along: f32) -> Self {
+        Self {
+            from: from.from + (from.to - from.from) * from.along,
+            to: to.to,
+            along,
+        }
+    }
+
+    /// How many pixels of the display it is wide in a box of `side`. At rest it leaves whole ones free around
+    /// it, as many at either side: so its edge is as sharp as a box's, and it stands in the very middle of
+    /// what is around it, whatever size it has. On its way it goes from the one such size to the other.
+    pub fn across(self, side: f32) -> f32 {
+        let room = ((side * 64.).round() / 64.).ceil();
+        let at_rest = |share: f32| {
+            let free = room / 2. - side * share;
+            // Between two it is the smaller one, though a float may have it a hair before the middle.
+            room - 2. * (free + 0.5 + 1. / 256.).floor()
+        };
+        let (from, to) = (at_rest(self.from), at_rest(self.to));
+        from + (to - from) * self.along
+    }
 }
 
 /// Shown in cells side by side and one above another: how long each is and how much of it shows.
@@ -1130,7 +1172,7 @@ impl Computed {
         self.round = of(ClipPath).and_then(|text| {
             let inside = text.trim().strip_prefix("circle(")?.strip_suffix(')')?;
             let share: f32 = inside.trim().strip_suffix('%')?.parse().ok()?;
-            Some(share / 100.)
+            Some(Round::of(share / 100.))
         });
         self.notched = of(CornerShape).is_some_and(|text| text.trim() == "notch");
         if let Some(mask) = of(Mask) {

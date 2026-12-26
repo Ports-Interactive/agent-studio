@@ -54,6 +54,11 @@ pub fn finished() -> El {
     el("i.light.done").child(icon("check", 9.))
 }
 
+/// The light of what works: a dot, and around it the steps of a plan once it has one.
+pub fn working() -> El {
+    el("i.light.goes").child(el("b.far")).child(el("b.heart"))
+}
+
 /// The light of what waits for something, and nobody knows for how long.
 pub fn waiting() -> El {
     el("i.light.still")
@@ -136,15 +141,14 @@ impl Light {
     /// It is known by what it is of: where another chat comes to show, its light is there at once.
     fn at_work(&self) -> El {
         let of = self.of.clone().unwrap_or_default();
-        let own = el("i.light.goes").key(SharedString::from(format!("light/{of}")));
-        let own = match self.plan {
+        let own = working().key(SharedString::from(format!("light/{of}")));
+        match self.plan {
             Some(plan) => own
                 .class("planned")
                 .own("--at", format!("{}%", plan.share() * 100.))
                 .title(format!("{}, {}", self.why, plan.text().to_lowercase())),
             None => own.title(self.why.clone()),
-        };
-        own.child(el("b.far")).child(el("b.heart"))
+        }
     }
 }
 

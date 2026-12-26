@@ -125,9 +125,9 @@
 .as .light.work { width: 10px; height: 10px; margin: 0 2px; background: var(--accent-strong); }
 /* A chat at work: a dot, which draws in as the steps of its plan come to stand around it. */
 .as .light.goes { position: relative; } .as .light b { display: block; }
-.as .light .heart { width: 10px; height: 10px; background: var(--accent-strong); clip-path: circle(50%); transition: clip-path 0.45s cubic-bezier(0.3, 0.7, 0.2, 1); }
+.as .light .heart { width: 14px; height: 14px; background: var(--accent-strong); clip-path: circle(35.71%); transition: clip-path 0.45s cubic-bezier(0.3, 0.7, 0.2, 1); }
 .as .light .far { position: absolute; inset: 0; border-radius: 99px; background: conic-gradient(var(--accent-strong) var(--at, 0%), color-mix(in srgb, var(--accent-strong) 25%, transparent) 0); mask: radial-gradient(farthest-side, transparent 75%, #000 78%); opacity: 0; scale: 0.7; transition: background 0.6s cubic-bezier(0.3, 0.7, 0.2, 1), opacity 0.3s, scale 0.45s cubic-bezier(0.3, 0.7, 0.2, 1); }
-.as .light.planned .heart { clip-path: circle(25%); } .as .light.planned .far { opacity: 1; scale: 1; }
+.as .light.planned .heart { clip-path: circle(17.86%); } .as .light.planned .far { opacity: 1; scale: 1; }
 .as .print { display: inline-block; flex: none; border-radius: 26%; overflow: hidden; }
 .as .print[data-framed] { padding: 2.4px; background: var(--of); }
 .as .print[data-framed] svg { border-radius: 20%; box-shadow: 0 0 0 1px var(--bg-sidebar); }

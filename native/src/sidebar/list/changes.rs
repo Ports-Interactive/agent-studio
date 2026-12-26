@@ -367,7 +367,7 @@ impl Changed {
 #[cfg(test)]
 mod tests {
     use super::{
-        super::places::tests::{Chance, VIEW, lines, spaced},
+        super::places::tests::{Chance, VIEW, lines, project, spaced},
         *,
     };
 
@@ -1111,6 +1111,30 @@ mod tests {
     }
 
     #[test]
+    fn snoozed_rows_of_a_project_close_up_among_themselves() {
+        // Of two projects, the second of which begins with c1.
+        let all = ["!", "c3", "c6", "c9", "c1", "c4", "@a", "A", "a"];
+        let without = |row: &str| -> Vec<&str> {
+            let others = all.iter().copied();
+            others.filter(|own| *own != row).collect()
+        };
+        let list = List::laid(&all, 0., spaced);
+        assert_eq!(list.y("c1") - list.y("c9"), 30. + 11.);
+        // The next of it comes where the first was, and nothing above goes.
+        let first = list.goes(&without("c1"), Does::acts("c1"));
+        assert_eq!(first.y("c4"), list.y("c1"));
+        assert_eq!(first.y("c9"), list.y("c9"));
+        // With the last of one the next begins, as far from those above as it has to be.
+        let last = list.goes(&without("c9"), Does::acts("c9"));
+        assert_eq!(last.y("c6"), list.y("c6"));
+        assert_eq!(last.y("c1"), list.y("c9") + 10.);
+        // By itself, as another device has it, each leaves its room.
+        for row in ["c1", "c9", "c3"] {
+            list.now(&without(row)).stands(&list, &[]);
+        }
+    }
+
+    #[test]
     fn what_its_reader_folds_stays_as_the_rest_closes_up_to_it() {
         let list = List::new(&["A", "a", "b", "c", "d", "B", "e", "f"], 0.);
         let left = list.now(&["A", "a", "c", "B", "e", "f"]);
@@ -1183,7 +1207,7 @@ mod tests {
     }
 
     /// The folders of a sidebar in their order, each computer standing by its first, the computers
-    /// folded away, and the snoozed rows atop them all, which fold away too.
+    /// folded away, and the snoozed rows atop them all by project, which fold away too.
     #[derive(Clone, Debug, Default)]
     struct Many {
         folders: Vec<Folder>,
@@ -1344,7 +1368,11 @@ mod tests {
                 // It is snoozed, and one that was is no more, by its reader or elsewhere.
                 12 | 13 => {
                     let row = self.take(at);
-                    self.snoozed.insert(0, row);
+                    // The first of its project.
+                    let own = |row: &Row| project(&row.0);
+                    let before = |other: &&Row| own(other) < own(&row);
+                    let to = self.snoozed.iter().take_while(before).count();
+                    self.snoozed.insert(to, row);
                     does.acts.extend((kind == 12).then_some(named));
                 }
                 14 if !self.snoozed.is_empty() => {

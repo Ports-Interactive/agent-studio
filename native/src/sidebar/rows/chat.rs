@@ -105,6 +105,14 @@ pub(in crate::sidebar) fn chat(
     let does = two.then(|| does(id, &light, window, cx)).flatten();
     let says_where = two && does.is_none();
     let is_apart = is_apart(id, of, cx);
+    // Of the snoozed chats of a project the first names it for all, and stands apart from those before.
+    let (names, is_parted) = {
+        let board = of.shown.board.borrow();
+        let group = board.group_of(of.shown.scope);
+        let begins = group.begins(id);
+        let follows = begins.is_none() && group.is_snoozed(id);
+        (is_apart && !follows, begins.is_some_and(|at| at > 0))
+    };
     let key = super::super::lines::chat_key(id);
     let project = (says_where || is_apart).then(|| project(&row, &key, of, cx));
     let (folder, project) = project.unzip();
@@ -128,7 +136,7 @@ pub(in crate::sidebar) fn chat(
         false => None,
     };
     let end = el("span.end")
-        .children(project.filter(|_| !says_where))
+        .children(project.filter(|_| names && !says_where))
         .children(below.map(|count| el("small").child(format!("+{count}"))))
         .children(steps.map(|plan| el("small").child(format!("{}/{}", plan.count, plan.total))))
         .children(time)
@@ -160,6 +168,7 @@ pub(in crate::sidebar) fn chat(
     let whole = customize::part(el("div.row"), "row", customize::of(id), current)
         .class_if(current, "on")
         .class_if(two, "two")
+        .class_if(is_parted, "parted")
         .on_mouse_down(MouseButton::Middle, |_, window, _| window.prevent_default())
         .on_mouse_up(MouseButton::Middle, move |_, window, cx| {
             open(&middle, true, window, cx)
@@ -236,7 +245,7 @@ type Act = fn(&SharedString, &mut App);
 
 /// The chats that are back by themselves: snoozed until this start, or stopped by a limit that has reset.
 pub(in crate::sidebar) fn backs(
-    chats: &[(SharedString, bool)],
+    projects: &[Vec<(SharedString, bool)>],
     places: impl Fn(&SharedString, &mut App) -> FocusHandle,
     of: &Drawing,
     cx: &mut App,
@@ -251,7 +260,12 @@ pub(in crate::sidebar) fn backs(
         .role("group")
         .says("Back again")
         .child(heading);
-    for (id, reset) in chats {
+    let chats = projects.iter().enumerate().flat_map(|(at, own)| {
+        // The first of a project names it for all, and stands apart from those before.
+        let chats = own.iter().enumerate();
+        chats.map(move |(place, chat)| (place == 0, place == 0 && at > 0, chat))
+    });
+    for (names, is_parted, (id, reset)) in chats {
         let Some(row) = cx.model().workspace.read(cx).row(id).cloned() else {
             continue;
         };
@@ -268,7 +282,7 @@ pub(in crate::sidebar) fn backs(
             .says(format!("{}, {folder}, {}", row.title, told.to_lowercase()))
             .child(print_of(&used, 17., own.row.account))
             .child(named(row.title.clone(), why.map(Into::into)))
-            .child(el("span.end").child(project))
+            .children(names.then(|| el("span.end").child(project)))
             .press(move |_, _, cx| actions::open_card(&opened, cx));
         let snooze: Act = |id, cx| _ = actions::snooze(id, cx);
         let end: Act = |id, cx| actions::end_snooze(id, cx);
@@ -300,6 +314,7 @@ pub(in crate::sidebar) fn backs(
                 .key(SharedString::from(format!("card:{id}")))
                 .class_if(why.is_some(), "two")
                 .class_if(current, "on")
+                .class_if(is_parted, "parted")
                 .child(face)
                 .children(acts),
         );

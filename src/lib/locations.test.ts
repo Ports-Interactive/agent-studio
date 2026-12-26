@@ -4,6 +4,7 @@ import { registerInstallation, registerWslEnvironments, type Account, type Fleet
 import {
   addHostAccounts,
   anotherLogin,
+  byProject,
   conversationLocation,
   ensureLocationConnections,
   firstUses,
@@ -874,6 +875,45 @@ describe('computer and folder chat scope', () => {
     // Without its first chat a folder stays where that had put it: its icon says when that was.
     const [later, between] = [chat('later', 20, at('/late')), chat('between', 6, at('/between'))];
     expect(active(later, between, first)).toEqual([['/early', '/late', '/between']]);
+  });
+  it('has chats out of their folders stand by project, as the folders do', () => {
+    const { workspace, installation, location } = fixture();
+    const at = (path: string) => ({ ...location, path });
+    const alone = { computerId: installation.computerId, environmentId: installation.id, path: '' };
+    // Each folder came to be with its first chat, and the chats of none follow whatever they did.
+    const all = (
+      [
+        ['own', alone],
+        ['a1', at('/a')],
+        ['b1', at('/b')],
+        ['a2', at('/a')],
+        ['own too', alone],
+        ['b2', at('/b')],
+      ] as const
+    ).map(
+      ([title, place], minute) =>
+        ({
+          id: title,
+          settings: settingsFor(workspace.preferences),
+          location: place,
+          title,
+          createdAt: new Date(Date.UTC(2026, 8, 1, 10, minute)).toISOString(),
+          updatedAt: '',
+          messages: [],
+          archived: true,
+        }) as Conversation,
+    );
+    const uses = firstUses(all, [], workspace.fleet, installation);
+    const snoozed = ['own', 'b2', 'a2', 'own too', 'b1', 'a1'].map(
+      (id) => all.find((c) => c.id === id)!,
+    );
+    const listed = (order?: SidebarOrder) =>
+      byProject(snoozed, workspace.fleet, installation, orderIndex(order), uses).map((c) => c.id);
+    // In each the one snoozed last stays first.
+    expect(listed()).toEqual(['a2', 'a1', 'b2', 'b1', 'own', 'own too']);
+    // A folder the reader placed takes its chats along here as well.
+    const placed = [{ id: locationKey(at('/b')), rank: 'V', at: '2026-09-02T10:00:00.000Z' }];
+    expect(listed({ folders: placed })).toEqual(['b2', 'b1', 'a2', 'a1', 'own', 'own too']);
   });
   it('keeps chats, pinned chats, folders and computers where the reader placed them', () => {
     const { workspace, installation, location } = fixture();

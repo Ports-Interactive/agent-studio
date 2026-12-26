@@ -5746,6 +5746,21 @@ impl Window {
         }
     }
 
+    /// [`Self::sight`], or where nothing shows there, as in a box that lies out of sight of what
+    /// scrolls it, what shows of the innermost around it of which something does. What is to come into
+    /// view is brought there. It should only be called during element drawing.
+    pub fn sight_around(&self) -> Bounds<Pixels> {
+        self.invalidator.debug_assert_paint_or_prepaint();
+        let shows = |mask: &ContentMask<Pixels>| match &self.slide_clip {
+            Some(clip) => mask.intersect(clip).bounds,
+            None => mask.bounds,
+        };
+        let mut around = self.content_mask_stack.iter().rev().map(shows);
+        around
+            .find(|shown| !shown.is_empty())
+            .unwrap_or_else(|| self.sight())
+    }
+
     /// Obtain the current content mask. This method should only be called during element drawing.
     pub fn content_mask(&self) -> ContentMask<Pixels> {
         self.invalidator.debug_assert_paint_or_prepaint();

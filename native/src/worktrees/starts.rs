@@ -13,14 +13,14 @@ use crate::{
     model::{
         HasModel, Location, Place, Scratch, Told, new_id,
         next::ScratchesChanged,
-        settings::{Worktree, list_of},
+        settings::{LastBranch, Worktree, list_of, object_of},
     },
 };
 use futures::{FutureExt, channel::oneshot, future::Shared};
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Task, WeakEntity,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -253,8 +253,17 @@ impl Starts {
         })
     }
 
-    pub fn branch(cx: &App) -> Option<SharedString> {
-        Self::scratch(cx)?.branch.clone()
+    /// The branch the new chat shown asks for in `folder`, which it is to start in: the one chosen for
+    /// it, else the one last chosen there (`startBranch`).
+    pub fn branch(&self, folder: &Location, cx: &App) -> Option<SharedString> {
+        let scratch = Self::scratch(cx)?;
+        let known = self.known.get(&folder.key());
+        repository::asked(
+            known.map(|known| &*known.repository),
+            Self::apart(folder, cx),
+            scratch.branch.as_ref(),
+            scratch.last_branch.as_ref(),
+        )
     }
 
     fn change(change: impl FnOnce(&mut Scratch), cx: &mut App) {
@@ -265,8 +274,20 @@ impl Starts {
         next.update(cx, |next, cx| next.change_scratch(&id, change, cx));
     }
 
+    /// Chooses the branch the new chat starts from, which the next ones in its folder then start from.
     pub fn choose_branch(branch: SharedString, cx: &mut App) {
         Self::change(|scratch| scratch.branch = Some(branch), cx);
+        Self::remember_branch(cx);
+    }
+
+    /// Keeps the branch chosen for the new chat, if one was, for the next ones in its folder.
+    fn remember_branch(cx: &mut App) {
+        let chosen = Self::scratch(cx).and_then(|scratch| scratch.branch.clone());
+        let shown = Self::of(cx).read(cx).repository(cx);
+        if let Some((branch, (folder, known))) = chosen.zip(shown) {
+            let last = known.repository.as_last(branch, Self::apart(&folder, cx));
+            keep_last(&folder, last, cx);
+        }
     }
 
     /// Chooses whether the new chat gets a worktree, which the next one in its folder then follows.
@@ -280,11 +301,7 @@ impl Starts {
         workspace.update(cx, |workspace, cx| {
             workspace.change_settings(
                 |raw| {
-                    let preferences = raw.entry("preferences").or_insert_with(|| json!({}));
-                    let Some(preferences) = preferences.as_object_mut() else {
-                        return;
-                    };
-                    let folders = list_of(preferences, "worktreeFolders");
+                    let folders = list_of(object_of(raw, "preferences"), "worktreeFolders");
                     folders.retain(|known| *known != *key);
                     if apart {
                         folders.push(Value::from(key));
@@ -293,6 +310,7 @@ impl Starts {
                 cx,
             )
         });
+        Self::remember_branch(cx);
     }
 
     /// What is being prepared for the new chat the window shows.
@@ -343,7 +361,8 @@ impl Starts {
             return Task::ready(Ok(Some(Prepared::in_place(location))));
         };
         let apart = Self::apart(&folder, cx);
-        if !apart && scratch.branch.is_none() {
+        let chosen = self.branch(&folder, cx);
+        if !apart && chosen.is_none() {
             return Task::ready(Ok(Some(Prepared::in_place(location))));
         }
         let begun = Begun {
@@ -351,7 +370,7 @@ impl Starts {
             id: new_id(),
             folder,
             apart,
-            chosen: scratch.branch.clone(),
+            chosen,
             name: worktree_name(text),
         };
         let status = match (&begun.chosen, apart) {
@@ -394,6 +413,27 @@ pub(super) fn answers_about(environment: &str, cx: &App) -> bool {
             let mut others = model.accounts.read(cx).presence().iter();
             others.any(|other| other.environment_id == host && other.repositories)
         }
+    }
+}
+
+/// Keeps `last` as the branch last chosen for a new chat in `folder`.
+fn keep_last(folder: &Location, last: LastBranch, cx: &mut App) {
+    let workspace = cx.model().workspace.clone();
+    let key = folder.key();
+    let keep = |raw: &mut Map<String, Value>| {
+        let folders = object_of(object_of(raw, "preferences"), "branchByFolder");
+        folders.insert(key, json!(last));
+    };
+    workspace.update(cx, |workspace, cx| workspace.change_settings(keep, cx));
+}
+
+/// A chat put `folder` on the branch chosen for it, whose own branch says from here on where the chats
+/// in it start: the one last chosen is for worktrees alone again (`leaveLastBranch`).
+pub(super) fn leave_last(folder: &Location, cx: &mut App) {
+    let preferences = &cx.model().workspace.read(cx).settings().preferences;
+    let last = preferences.last_branch(folder);
+    if let Some(last) = last.filter(|last| last.on.is_some()) {
+        keep_last(folder, LastBranch { on: None, ..last }, cx);
     }
 }
 
@@ -449,12 +489,19 @@ async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) ->
         Some(_) => 0,
         None => working.map_err(gone)?,
     };
+    // The folder is there from then on, whatever became of the chat meanwhile.
+    let arrives = |switched: Option<&Switched>, cx: &mut AsyncApp| {
+        if switched == Some(&Switched::Done) {
+            cx.update(|cx| leave_last(folder, cx));
+        }
+    };
     let mut switched = None;
     if working == 0 {
         let asked = starts.update(cx, |_, cx| {
             repository::switch(&folder.environment_id, &folder.path, &branch.name, None, cx)
         });
         let answer = asked.map_err(gone)?.await;
+        arrives(answer.as_ref().ok(), cx);
         if !wanted(cx) {
             return Ok(None);
         }
@@ -465,13 +512,13 @@ async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) ->
         _ => None,
     };
     if switched.is_none() || changes.is_some() {
-        let current = repository.current.as_ref().or(repository.commit.as_ref());
-        let current = current.cloned().unwrap_or_default();
+        let current = repository.stands_on().cloned().unwrap_or_default();
         let (close, closed) = oneshot::channel();
         cx.update(|cx| {
             SwitchBranch::new(folder, &branch.name, current, working, changes, close, cx).open(cx);
         });
         switched = closed.await.ok().flatten();
+        arrives(switched.as_ref(), cx);
     }
     let Some(switched) = switched.filter(|_| wanted(cx)) else {
         return Ok(None);

@@ -159,16 +159,25 @@ test('a new chat starts in a worktree of its own, made from the branch chosen', 
   await expect(page.getByTestId('message').last()).toHaveAttribute('data-status', 'complete');
   await picture(page, 'chat');
 
-  // A new chat in that folder starts from its own branch again, in a worktree as last chosen.
+  // A new chat in that folder starts from the branch last chosen there, in a worktree as well.
   await page.getByRole('button', { name: 'New conversation in studio' }).click();
   await expect(folder(page)).toHaveAttribute('title', studio);
-  await expect(branch(page)).toHaveAttribute('title', 'Worktree from main');
-  // It stays chosen over a restart, for that folder only.
+  await expect(branch(page)).toHaveAttribute('title', 'Worktree from develop');
+  await composer(page).fill('And its tests');
+  await send(page).click();
+  await expect.poll(async () => (await calls(page, 'create')).length).toBe(2);
+  expect((await calls(page, 'create'))[1]).toMatchObject({ path: studio, branch: 'develop' });
+  await finish(page, (await requests(page))[1].runId);
+  await page.getByRole('button', { name: 'New conversation in studio' }).click();
+  // Both stay chosen over a restart, for that folder only.
   await expect
     .poll(async () => (await saved(page)).preferences.worktreeFolders?.length)
     .toBe(1);
+  expect(Object.values((await saved(page)).preferences.branchByFolder)).toEqual([
+    { branch: 'develop' },
+  ]);
   await page.reload();
-  await expect(branch(page)).toHaveAttribute('title', 'Worktree from main');
+  await expect(branch(page)).toHaveAttribute('title', 'Worktree from develop');
   await folder(page).click();
   await page.getByRole('option', { name: 'Standalone', exact: true }).click();
   await expect(branch(page)).toHaveCount(0);
@@ -229,6 +238,71 @@ test('a chat on another branch puts its folder on it, with its changes stashed o
   await send(page).click();
   await expect.poll(async () => (await requests(page)).length).toBe(2);
   expect(await calls(page, 'switch')).toHaveLength(3);
+});
+
+test('without a worktree a new chat moves its folder only where its reader wants it', async ({
+  page,
+}) => {
+  await open(page);
+  const another = () => page.getByRole('button', { name: 'New conversation in studio' }).click();
+  // Somebody else puts the folder on a branch, which coming back to the window shows.
+  const put = async (current: string) => {
+    await keep(page, 'test-repository', { ...repository, current });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  };
+  await chooseWorktree(page);
+  await chooseBranch(page, 'develop');
+  await startApart(page, 'Apart');
+  await another();
+  await expect(branch(page)).toHaveAttribute('title', 'Worktree from develop');
+  // What was chosen for a worktree says nothing of the folder, which stays as it is.
+  await chooseWorktree(page, false);
+  await expect(branch(page)).toHaveAttribute('title', 'Branch · main');
+  await expect(branch(page)).not.toHaveClass(/accent/);
+  await chooseWorktree(page);
+  await expect(branch(page)).toHaveAttribute('title', 'Worktree from develop');
+  await chooseWorktree(page, false);
+  await composer(page).fill('In the folder');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  expect((await requests(page))[1].location?.path).toBe(studio);
+  expect(await calls(page, 'switch')).toEqual([]);
+  await finish(page, (await requests(page))[1].runId);
+
+  // A branch chosen for the folder itself is the next chat's too, also where the first was left
+  // before anything was written.
+  await another();
+  await expect(branch(page)).toHaveAttribute('title', 'Branch · main');
+  await chooseBranch(page, 'develop');
+  await rows(page).filter({ hasText: 'Apart' }).click();
+  await another();
+  await expect(branch(page)).toHaveAttribute('title', 'Branch · develop');
+  await expect(branch(page)).toHaveClass(/accent/);
+  // Not once somebody put the folder elsewhere: there it stays.
+  await put('feature/search');
+  await expect(branch(page)).toHaveAttribute('title', 'Branch · feature/search');
+  await composer(page).fill('Where it is now');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(3);
+  expect(await calls(page, 'switch')).toEqual([]);
+  await finish(page, (await requests(page))[2].runId);
+
+  // Nor once a chat put the folder on it, which then says so itself, wherever it goes next.
+  await another();
+  await chooseBranch(page, 'develop');
+  await composer(page).fill('On develop');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(4);
+  expect(await calls(page, 'switch')).toHaveLength(1);
+  await finish(page, (await requests(page))[3].runId);
+  await another();
+  await expect(branch(page)).toHaveAttribute('title', 'Branch · develop');
+  await expect(branch(page)).not.toHaveClass(/accent/);
+  await put('feature/search');
+  await expect(branch(page)).toHaveAttribute('title', 'Branch · feature/search');
+  // It is still the last one chosen, for a worktree.
+  await chooseWorktree(page);
+  await expect(branch(page)).toHaveAttribute('title', 'Worktree from develop');
 });
 
 test('chats replying in the folder are named before its branch changes under them', async ({
@@ -359,7 +433,8 @@ test('a draft keeps the branch and the worktree chosen for it', async ({ page })
   await chooseBranch(page, 'develop');
   await composer(page).fill('On develop');
   await page.getByRole('button', { name: 'New conversation in studio' }).click();
-  await expect(branch(page)).toHaveAttribute('title', 'Branch · main');
+  await expect(branch(page)).toHaveAttribute('title', 'Branch · develop');
+  await chooseBranch(page, 'main');
   await chooseWorktree(page);
   await composer(page).fill('On main, apart');
   await drafts(page).filter({ hasText: 'On develop' }).click();
@@ -375,7 +450,7 @@ test('a draft keeps the branch and the worktree chosen for it', async ({ page })
     )
     .toEqual([
       ['On develop', 'develop', undefined],
-      ['On main, apart', undefined, true],
+      ['On main, apart', 'main', true],
     ]);
   await page.reload();
   await drafts(page).filter({ hasText: 'On develop' }).click();
@@ -393,6 +468,44 @@ test('a draft keeps the branch and the worktree chosen for it', async ({ page })
   await expect(page.getByRole('option', { name: 'develop', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(branch(page)).toHaveAttribute('title', 'Worktree from main');
+});
+
+test('a draft goes on from the branch it began with, whatever other chats choose', async ({
+  page,
+}) => {
+  await open(page);
+  const another = () => page.getByRole('button', { name: 'New conversation in studio' }).click();
+  await chooseWorktree(page);
+  await chooseBranch(page, 'develop');
+  await startApart(page, 'First');
+  await another();
+  await composer(page).fill('Later, from develop');
+  await another();
+  await chooseBranch(page, 'feature/search');
+  await composer(page).fill('From the other one');
+  const later = drafts(page).filter({ hasText: 'Later, from develop' });
+  await later.click();
+  await expect(branch(page)).toHaveAttribute('title', 'Worktree from develop');
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (JSON.parse(localStorage.getItem('test-drafts') ?? 'null')?.drafts ?? [])
+          .map((draft: any) => [draft.text, draft.scratch?.branch, draft.scratch?.lastBranch])
+          .sort(),
+      ),
+    )
+    .toEqual([
+      ['From the other one', 'feature/search', { branch: 'develop' }],
+      ['Later, from develop', undefined, { branch: 'develop' }],
+    ]);
+  await page.reload();
+  await later.click();
+  await expect(branch(page)).toHaveAttribute('title', 'Worktree from develop');
+  await send(page).click();
+  await expect.poll(async () => (await calls(page, 'create')).at(-1)?.branch).toBe('develop');
+  // The next new chat has the one chosen last.
+  await another();
+  await expect(branch(page)).toHaveAttribute('title', 'Worktree from feature/search');
 });
 
 test('only a new chat in a git repository has them', async ({ page }) => {

@@ -4,7 +4,7 @@
 use crate::{
     composer::{images::Attached, mentions},
     format::Millis,
-    model::{ChatSettings, Flow, Location, Mention, Scratch, new_id},
+    model::{ChatSettings, Flow, Location, Mention, Scratch, new_id, settings::LastBranch},
 };
 use gpui_kit::SharedString;
 use serde::Deserialize;
@@ -159,6 +159,7 @@ pub struct Place {
     pub created_at: Millis,
     pub branch: Option<SharedString>,
     pub worktree: Option<bool>,
+    pub last_branch: Option<LastBranch>,
     pub flow: Option<Flow>,
 }
 
@@ -171,6 +172,7 @@ impl Place {
             created_at: scratch.created_at,
             branch: scratch.branch.clone().filter(|branch| !branch.is_empty()),
             worktree: scratch.worktree,
+            last_branch: scratch.last_branch.clone(),
             flow: scratch.flow.clone(),
         }
     }
@@ -187,6 +189,7 @@ impl Place {
             balanced: false,
             branch: self.branch,
             worktree: self.worktree,
+            last_branch: self.last_branch,
             flow: self.flow,
             title: content.title(),
             filled: !content.is_empty(),
@@ -214,6 +217,8 @@ impl Place {
             created_at: stamp(of.get("createdAt"))?,
             branch: part::<SharedString>(of, "branch").filter(|branch| !branch.is_empty()),
             worktree: part(of, "worktree"),
+            last_branch: part::<LastBranch>(of, "lastBranch")
+                .filter(|last| !last.branch.is_empty()),
             flow,
         })
     }
@@ -233,6 +238,10 @@ impl Place {
             ("settings", self.settings.as_ref().map(|value| json!(value))),
             ("branch", self.branch.as_ref().map(|value| json!(value))),
             ("worktree", self.worktree.map(Value::Bool)),
+            (
+                "lastBranch",
+                self.last_branch.as_ref().map(|value| json!(value)),
+            ),
             ("workflow", flow),
         ] {
             if let Some(value) = value {

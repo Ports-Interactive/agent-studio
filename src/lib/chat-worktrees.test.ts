@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  asLastBranch,
+  askedBranch,
   listedBranches,
   lostWork,
   movedMentions,
@@ -125,6 +127,60 @@ describe('the branches a new chat can start from', () => {
     expect(
       startingBranch({ ...repository, current: undefined, commit: 'abc1234' }),
     ).toBeUndefined();
+  });
+});
+
+describe('the branch last chosen in a folder', () => {
+  const on = (current?: string): Repository => ({
+    repository: true,
+    ...(current ? { current } : {}),
+    commit: 'a1b2c3d',
+    default: 'main',
+    branches: ['2.0', 'main', 'develop'].map((name) => ({ name })),
+  });
+
+  it('is what the next worktrees there are made from, wherever the folder is', () => {
+    const last = asLastBranch(on('develop'), '2.0', true);
+    expect(last).toEqual({ branch: '2.0' });
+    for (const folder of [on('develop'), on('main'), on(), undefined])
+      expect(askedBranch(folder, true, undefined, last)).toBe('2.0');
+    // One chosen for a chat comes first, and a folder nobody chose one in is taken as it is.
+    expect(askedBranch(on('develop'), true, 'main', last)).toBe('main');
+    expect(askedBranch(on('develop'), true)).toBeUndefined();
+    // It stands by its name, the folder's own branch too.
+    const own = asLastBranch(on('develop'), 'develop', true);
+    expect(askedBranch(on('main'), true, undefined, own)).toBe('develop');
+  });
+
+  it('never moves the folder for a chat that chose none, unless it was to go there itself', () => {
+    // Chosen for a worktree, it says nothing of the folder.
+    const apart = asLastBranch(on('develop'), '2.0', true);
+    expect(askedBranch(on('develop'), false, undefined, apart)).toBeUndefined();
+    // Chosen for the folder, it holds while that is where it was.
+    const itself = asLastBranch(on('develop'), '2.0', false);
+    expect(itself).toEqual({ branch: '2.0', on: 'develop' });
+    expect(askedBranch(on('develop'), false, undefined, itself)).toBe('2.0');
+    for (const folder of [on('main'), on('2.0'), on(), undefined])
+      expect(askedBranch(folder, false, undefined, itself)).toBeUndefined();
+    expect(askedBranch(on('main'), true, undefined, itself)).toBe('2.0');
+    // A folder on no branch is at its commit.
+    const loose = asLastBranch(on(), '2.0', false);
+    expect(loose).toEqual({ branch: '2.0', on: 'a1b2c3d' });
+    expect(askedBranch(on(), false, undefined, loose)).toBe('2.0');
+    expect(askedBranch({ ...on(), commit: 'b2c3d4e' }, false, undefined, loose)).toBeUndefined();
+    // On the branch already, there is nothing to put it on.
+    expect(asLastBranch(on('develop'), 'develop', false)).toEqual({ branch: 'develop' });
+  });
+
+  it('gives way to the folder’s own once the repository has it no more', () => {
+    for (const apart of [true, false]) {
+      const last = asLastBranch(on('develop'), '2.0', apart);
+      const without = { ...on('develop'), branches: [{ name: 'main' }, { name: 'develop' }] };
+      expect(askedBranch(without, apart, undefined, last)).toBeUndefined();
+      expect(startingBranch(without, askedBranch(without, apart, undefined, last))).toBe('develop');
+      // It is kept, for the branch may come back.
+      expect(askedBranch(on('develop'), apart, undefined, last)).toBe('2.0');
+    }
   });
 });
 
@@ -298,5 +354,22 @@ describe('a new chat not sent yet', () => {
     const read = readSavedDrafts(JSON.parse(JSON.stringify(savedDraftsFile([saved]))));
     expect(savedScratch(read.get(key)!)).toMatchObject({ branch: 'release/2.0', worktree: true });
     expect(restoredDraft(read.get(key)!).text).toBe('Ship it');
+  });
+
+  it('keeps the branch it began with, which is no choice of its own', () => {
+    const place = { computerId: id(), createdAt: 1, worktree: true };
+    const read = (scratch: unknown) => {
+      const key = `scratch:${id()}`;
+      const file = { version: 1, drafts: [{ key, text: 'Ship it', scratch, updatedAt: 2 }] };
+      return savedScratch(readSavedDrafts(file).get(key)!)!;
+    };
+    for (const lastBranch of [{ branch: '2.0' }, { branch: '2.0', on: 'develop' }]) {
+      const scratch = read({ ...place, lastBranch });
+      expect(scratch).toMatchObject({ ...place, lastBranch });
+      expect(scratch.branch).toBeUndefined();
+    }
+    // One that cannot be read takes nothing else of the draft with it.
+    for (const lastBranch of ['2.0', { branch: '' }, { branch: '2.0', on: '' }, { later: 1 }])
+      expect(read({ ...place, lastBranch })).toMatchObject(place);
   });
 });

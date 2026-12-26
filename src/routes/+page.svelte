@@ -501,12 +501,15 @@
   import CompareRuns from '$lib/components/CompareRuns.svelte';
   import ComparisonDialog from '$lib/components/ComparisonDialog.svelte';
   import {
+    asLastBranch,
+    askedBranch,
     lostWork,
     movedMentions,
     startingBranch,
     worktreeName,
     type ChatWorktree,
     type HeldWork,
+    type LastBranch,
     type Switched,
   } from '$lib/chat-worktrees';
   import { Repositories } from '$lib/repositories.svelte';
@@ -810,9 +813,10 @@
   let draftBalanced = $state(false);
   let draftLocation = $state<ChatLocation>();
   // Where a new chat in a git repository starts (docs/WORKTREES.md): the branch chosen for it, or
-  // the one its folder is on, and whether it gets a worktree of its own, or as the last new chat
-  // in that folder did.
+  // the one last chosen in its folder when it began there, or the one the folder is on, and whether
+  // it gets a worktree of its own, or as the last new chat in that folder did.
   let draftBranch = $state<string>();
+  let draftLastBranch = $state.raw<LastBranch>();
   let draftWorktree = $state<boolean>();
   let draftComputerId = $state('');
   let folderBrowserOpen = $state(false);
@@ -1011,6 +1015,7 @@
       location: locationPending ? undefined : $state.snapshot(draftLocation),
       settings: $state.snapshot(draftSettings),
       branch: draftBranch,
+      lastBranch: draftLastBranch,
       worktree: draftWorktree,
     };
     untrack(() => {
@@ -6593,6 +6598,7 @@
         location: $state.snapshot(scratch.location),
         settings: following(settings),
         branch: scratch.branch,
+        lastBranch: $state.snapshot(scratch.lastBranch),
         worktree: scratch.worktree,
       });
     }
@@ -7414,6 +7420,7 @@
         draftSettings = settingsAtLocation(draftSettings, draftLocation);
       } else delete draftSettings.connectionId;
     }
+    draftLastBranch = lastBranchAt(draftLocation);
     if (draftLocation && !draftLocation.path) {
       const scope = { ...draftLocation };
       ensureLocationConnections(workspace.fleet, scope, loginIdentities());
@@ -7484,6 +7491,7 @@
     draftComputerId = id;
     draftLocation = undefined;
     draftBranch = undefined;
+    draftLastBranch = undefined;
     draftWorktree = undefined;
     draftSettings = { ...draftSettings, connectionId: undefined };
     locationPending = true;
@@ -7544,6 +7552,7 @@
         : settingsAtLocation(selectedSettings, location);
       draftLocation = { ...location };
       draftBranch = undefined;
+      draftLastBranch = lastBranchAt(location);
       draftWorktree = undefined;
       locationPending = false;
       draftComputerId = locationComputerId(location);
@@ -7637,6 +7646,10 @@
       (draftWorktree ??
         !!workspace.preferences.worktreeFolders?.includes(locationKey(startFolder))),
   );
+  // The branch the new chat asks for: the one chosen for it, else the one last chosen there.
+  const startBranch = $derived(
+    askedBranch(startRepository, startApart, draftBranch, draftLastBranch),
+  );
   // A folder's repository is read as a new chat shows it and as its branches are listed, and again
   // when the reader returns to the window.
   const startKey = $derived(startFolder ? locationKey(startFolder) : '');
@@ -7653,6 +7666,34 @@
     const key = locationKey(startFolder);
     const others = (workspace.preferences.worktreeFolders ?? []).filter((k) => k !== key);
     workspace.preferences.worktreeFolders = apart ? [...others, key] : others;
+    rememberBranch();
+    saveLocalSoon();
+  }
+  function chooseBranch(branch: string) {
+    draftBranch = branch;
+    rememberBranch();
+    saveLocalSoon();
+  }
+  // The branch last chosen for a new chat in a folder, which another one there begins with.
+  function lastBranchAt(location?: ChatLocation): LastBranch | undefined {
+    const key = location?.path && locationKey(location);
+    return key ? $state.snapshot(workspace.preferences.branchByFolder?.[key]) : undefined;
+  }
+  function keepLastBranch(location: ChatLocation, last: LastBranch) {
+    const others = workspace.preferences.branchByFolder;
+    workspace.preferences.branchByFolder = { ...others, [locationKey(location)]: last };
+  }
+  // The branch chosen for this chat is the next one's in its folder.
+  function rememberBranch() {
+    if (!startFolder || !startRepository || !draftBranch) return;
+    keepLastBranch(startFolder, asLastBranch(startRepository, draftBranch, startApart));
+  }
+  // A chat put a folder on the branch chosen for it, whose own branch says from here on where the
+  // chats in it start: the one last chosen is for worktrees alone again.
+  function leaveLastBranch(location: ChatLocation) {
+    const last = lastBranchAt(location);
+    if (!last?.on) return;
+    keepLastBranch(location, { branch: last.branch });
     saveLocalSoon();
   }
   type ChatStart = { id: string; location: ChatLocation; worktree?: ChatWorktree };
@@ -7675,7 +7716,7 @@
     const key = scratchId;
     const session = workspaceSession;
     const apart = startApart;
-    const chosen = draftBranch;
+    const chosen = startBranch;
     if (!apart && !chosen) return { id, location: folder };
     starting[key] = {
       id,
@@ -7744,6 +7785,7 @@
           };
         });
       }
+      if (switched?.result === 'done' && session === workspaceSession) leaveLastBranch(folder);
       if (!switched || !wanted()) return;
       void repositories.read(folder);
       return switched.result === 'elsewhere'
@@ -8519,6 +8561,7 @@
         : settingsAtLocation(settings, location);
     draftBalanced = !!scratch.balanced;
     draftBranch = scratch.branch;
+    draftLastBranch = $state.snapshot(scratch.lastBranch);
     draftWorktree = scratch.worktree;
     activeId = null;
     scratchId = scratch.id;
@@ -9008,6 +9051,7 @@
       (scratch.computerId === place.computerId &&
         scratch.branch === place.branch &&
         scratch.worktree === place.worktree &&
+        JSON.stringify(scratch.lastBranch) === JSON.stringify(place.lastBranch) &&
         JSON.stringify(scratch.location) === JSON.stringify(place.location) &&
         JSON.stringify(scratch.settings) === JSON.stringify(place.settings))
     )
@@ -9016,6 +9060,7 @@
     scratch.location = place.location;
     scratch.settings = place.settings;
     scratch.branch = place.branch;
+    scratch.lastBranch = place.lastBranch;
     scratch.worktree = place.worktree;
     const key = draftKey.scratch(id);
     const draft = drafts.get(key);
@@ -9025,7 +9070,7 @@
   function scratchPlace(key: string): SavedScratch | undefined {
     const scratch = scratchFor(key);
     if (!scratch) return;
-    const { computerId, location, settings, createdAt, branch, worktree, workflow } =
+    const { computerId, location, settings, createdAt, branch, lastBranch, worktree, workflow } =
       $state.snapshot(scratch);
     return {
       computerId,
@@ -9033,6 +9078,7 @@
       ...(settings ? { settings } : {}),
       createdAt,
       ...(branch ? { branch } : {}),
+      ...(lastBranch ? { lastBranch } : {}),
       ...(worktree === undefined ? {} : { worktree }),
       ...(workflow ? { workflow } : {}),
     };
@@ -13125,11 +13171,11 @@
                   <!-- Where a new chat starts, or the worktree a chat works in, is the last tool. -->
                   {#if startRepository}<ChatStart
                       repository={startRepository}
-                      branch={startingBranch(startRepository, draftBranch)}
+                      branch={startingBranch(startRepository, startBranch)}
                       worktree={startApart}
                       disabled={!loaded || selectingLocation || !!startingHere}
                       bind:open={branchPickerOpen}
-                      onbranch={(branch) => (draftBranch = branch)}
+                      onbranch={chooseBranch}
                       onworktree={chooseWorktree}
                     />{:else if active?.worktree}{@const worktree = active.worktree}<span
                       class="composer-worktree"

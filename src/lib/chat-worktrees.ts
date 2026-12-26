@@ -97,6 +97,22 @@ export const chatWorktreeSchema = z.object({
 export type ChatWorktree = z.infer<typeof chatWorktreeSchema>;
 
 /**
+ * The branch last chosen for a new chat in a folder, which the next ones there start from
+ * (requested 2026-12-26: "Save/keep the latest branch I selected when creating a new
+ * chat/session").
+ */
+export const lastBranchSchema = z.object({
+  branch: name,
+  /**
+   * What the folder was on when it was itself to be put on that branch, by a chat without a
+   * worktree: for such chats it holds while the folder is still there. Without it, it is for
+   * worktrees alone.
+   */
+  on: name.optional(),
+});
+export type LastBranch = z.infer<typeof lastBranchSchema>;
+
+/**
  * What a chat's worktree and branch are called after: its message's first words, as plain
  * letters and digits. Short, since the folder's path counts against what Windows allows.
  */
@@ -128,11 +144,41 @@ export function listedBranches(repository: Repository): Branch[] {
   return [...repository.branches].sort((a, b) => rank(a) - rank(b));
 }
 
+const has = (repository: Repository, name: string) =>
+  repository.branches.some((branch) => branch.name === name);
+
 /** The branch a new chat starts from: the chosen one while the repository has it. */
 export const startingBranch = (repository: Repository, chosen?: string) =>
-  chosen && repository.branches.some((branch) => branch.name === chosen)
-    ? chosen
-    : repository.current;
+  chosen && has(repository, chosen) ? chosen : repository.current;
+
+/** What a folder is on: its branch, or its commit when it is on none. */
+const standsOn = (repository: Repository) => repository.current ?? repository.commit;
+
+/** What the next new chats in a folder start from, once `branch` was chosen for one there. */
+export function asLastBranch(repository: Repository, branch: string, apart: boolean): LastBranch {
+  // A folder that is on the branch already has nothing to be put on.
+  const on = apart || branch === repository.current ? undefined : standsOn(repository);
+  return { branch, ...(on ? { on } : {}) };
+}
+
+/**
+ * The branch a new chat asks for: the one chosen for it, else the one last chosen in its folder,
+ * else none, for the folder as it is. One chosen for a worktree is for worktrees alone, and one
+ * the folder itself was to be put on holds while the folder stays where it was, so that a chat
+ * whose reader chose no branch never moves it from where they, or an agent, have put it since.
+ * Without `repository`, which is yet to be read, nobody knows where the folder is.
+ */
+export function askedBranch(
+  repository: Repository | undefined,
+  apart: boolean,
+  chosen?: string,
+  last?: LastBranch,
+): string | undefined {
+  if (chosen || !last) return chosen;
+  if (!repository) return apart ? last.branch : undefined;
+  const holds = apart || (!!last.on && last.on === standsOn(repository));
+  return holds && has(repository, last.branch) ? last.branch : undefined;
+}
 
 /**
  * A message's file mentions as its chat's worktree has them. They were chosen in the folder the

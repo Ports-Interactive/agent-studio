@@ -182,6 +182,10 @@ fn a_saved_draft_reads_back_as_it_was() {
     let whole = Place {
         branch: Some("main".into()),
         worktree: Some(false),
+        last_branch: Some(LastBranch {
+            branch: "2.0".into(),
+            on: Some("develop".into()),
+        }),
         flow: Some(Flow {
             mission: true,
             id: Some(new_id()),
@@ -199,6 +203,38 @@ fn a_saved_draft_reads_back_as_it_was() {
         (&*id, "Look at @src/app.ts", true)
     );
     assert_eq!(Place::of(&new), one.place.unwrap());
+}
+
+/// As 1.x's page saves and reads it (`savedScratchSchema`).
+#[test]
+fn a_draft_keeps_the_branch_it_began_with() {
+    let id = new_id();
+    let key = Key::scratch(&id);
+    let begun = |on: Option<&str>| Place {
+        last_branch: Some(LastBranch {
+            branch: "2.0".into(),
+            on: on.map(|on| on.to_owned().into()),
+        }),
+        ..place()
+    };
+    for (on, last) in [
+        (None, json!({ "branch": "2.0" })),
+        (Some("develop"), json!({ "branch": "2.0", "on": "develop" })),
+    ] {
+        let written = Saved::of(&key, &draft("Ship it", 1), Some(begun(on)));
+        let written = written.unwrap().write();
+        assert_eq!(written["scratch"]["lastBranch"], last);
+        // It is no choice of the chat's own.
+        assert!(written["scratch"].get("branch").is_none());
+        assert_eq!(Saved::read(&written).unwrap().place, Some(begun(on)));
+    }
+    // One that cannot be read takes nothing else of the draft with it.
+    let plain = Saved::of(&key, &draft("Ship it", 1), Some(place())).unwrap();
+    for later in [json!("2.0"), json!({ "branch": "" }), json!({ "later": 1 })] {
+        let mut written = plain.write();
+        written["scratch"]["lastBranch"] = later;
+        assert_eq!(Saved::read(&written), Some(plain.clone()));
+    }
 }
 
 #[test]

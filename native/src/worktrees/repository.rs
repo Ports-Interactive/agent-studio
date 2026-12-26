@@ -4,6 +4,7 @@
 use crate::model::{
     HasModel, Mention,
     read::{each, maybe},
+    settings::LastBranch,
 };
 use futures::future::BoxFuture;
 use gpui_kit::{App, SharedString};
@@ -66,6 +67,45 @@ impl Repository {
         let chosen = chosen.and_then(|name| self.find(name));
         chosen.map(|branch| &branch.name).or(self.current.as_ref())
     }
+
+    /// What the folder is on: its branch, or its commit when it is on none.
+    pub fn stands_on(&self) -> Option<&SharedString> {
+        self.current.as_ref().or(self.commit.as_ref())
+    }
+
+    /// What the next new chats in the folder start from, once `branch` was chosen for one there
+    /// (`asLastBranch`).
+    pub fn as_last(&self, branch: SharedString, apart: bool) -> LastBranch {
+        // A folder that is on the branch already has nothing to be put on.
+        let stays = apart || self.current.as_ref() == Some(&branch);
+        let on = self.stands_on().filter(|_| !stays).cloned();
+        LastBranch { branch, on }
+    }
+}
+
+/// The branch a new chat asks for (`askedBranch`): the one chosen for it, else the one last chosen in
+/// its folder, else none, for the folder as it is. One chosen for a worktree is for worktrees alone,
+/// and one the folder itself was to be put on holds while the folder stays where it was, so that a
+/// chat whose reader chose no branch never moves it from where they, or an agent, have put it since.
+/// Without `repository`, which is yet to be read, nobody knows where the folder is.
+pub fn asked(
+    repository: Option<&Repository>,
+    apart: bool,
+    chosen: Option<&SharedString>,
+    last: Option<&LastBranch>,
+) -> Option<SharedString> {
+    if chosen.is_some() {
+        return chosen.cloned();
+    }
+    let last = last?;
+    let holds = match repository {
+        Some(known) => {
+            let stays = last.on.is_some() && last.on.as_ref() == known.stands_on();
+            (apart || stays) && known.find(&last.branch).is_some()
+        }
+        None => apart,
+    };
+    holds.then(|| last.branch.clone())
 }
 
 /// What becomes of a folder's uncommitted changes before it is put on another branch.
@@ -352,6 +392,99 @@ mod tests {
         assert_eq!(start(Some("main")).as_deref(), Some("main"));
         assert_eq!(start(Some("deleted-since")).as_deref(), Some("feature"));
         assert_eq!(repository(None, None).starting(None), None);
+    }
+
+    /// A folder on the branch `current`, or at its commit.
+    fn on(current: Option<&str>) -> Repository {
+        let names = ["2.0", "main", "develop"];
+        serde_json::from_value(json!({
+            "repository": true, "current": current, "default": "main",
+            "commit": current.is_none().then_some("a1b2c3d"),
+            "branches": names.map(|name| json!({ "name": name })),
+        }))
+        .unwrap()
+    }
+
+    fn last(branch: &str, on: Option<&str>) -> LastBranch {
+        LastBranch {
+            branch: branch.to_owned().into(),
+            on: on.map(|on| on.to_owned().into()),
+        }
+    }
+
+    #[test]
+    fn worktrees_are_made_from_the_branch_last_chosen_wherever_the_folder_is() {
+        let kept = on(Some("develop")).as_last("2.0".into(), true);
+        assert_eq!(kept, last("2.0", None));
+        for folder in [Some("develop"), Some("main"), None] {
+            let asked = asked(Some(&on(folder)), true, None, Some(&kept));
+            assert_eq!(asked.as_deref(), Some("2.0"), "{folder:?}");
+        }
+        assert_eq!(asked(None, true, None, Some(&kept)).as_deref(), Some("2.0"));
+        // One chosen for a chat comes first, and a folder nobody chose one in is taken as it is.
+        let folder = on(Some("develop"));
+        let own = asked(Some(&folder), true, Some(&"main".into()), Some(&kept));
+        assert_eq!(own.as_deref(), Some("main"));
+        assert_eq!(asked(Some(&folder), true, None, None), None);
+        // It stands by its name, the folder's own branch too.
+        let own = folder.as_last("develop".into(), true);
+        let asked = asked(Some(&on(Some("main"))), true, None, Some(&own));
+        assert_eq!(asked.as_deref(), Some("develop"));
+    }
+
+    #[test]
+    fn a_folder_is_moved_for_no_chat_that_chose_no_branch_unless_it_was_to_go_there_itself() {
+        let folder = on(Some("develop"));
+        // Chosen for a worktree, it says nothing of the folder.
+        let apart = folder.as_last("2.0".into(), true);
+        assert_eq!(asked(Some(&folder), false, None, Some(&apart)), None);
+        // Chosen for the folder, it holds while that is where it was.
+        let itself = folder.as_last("2.0".into(), false);
+        assert_eq!(itself, last("2.0", Some("develop")));
+        let of = |folder: Option<&Repository>, apart, kept: &LastBranch| {
+            let asked = asked(folder, apart, None, Some(kept));
+            asked.map(|branch| branch.to_string())
+        };
+        assert_eq!(of(Some(&folder), false, &itself).as_deref(), Some("2.0"));
+        for moved in [Some("main"), Some("2.0"), None] {
+            assert_eq!(of(Some(&on(moved)), false, &itself), None, "{moved:?}");
+        }
+        assert_eq!(of(None, false, &itself), None);
+        assert_eq!(
+            of(Some(&on(Some("main"))), true, &itself).as_deref(),
+            Some("2.0")
+        );
+        // A folder on no branch is at its commit.
+        let loose = on(None).as_last("2.0".into(), false);
+        assert_eq!(loose, last("2.0", Some("a1b2c3d")));
+        assert_eq!(of(Some(&on(None)), false, &loose).as_deref(), Some("2.0"));
+        let later = Repository {
+            commit: Some("b2c3d4e".into()),
+            ..on(None)
+        };
+        assert_eq!(of(Some(&later), false, &loose), None);
+        // On the branch already, there is nothing to put it on.
+        assert_eq!(
+            folder.as_last("develop".into(), false),
+            last("develop", None)
+        );
+    }
+
+    #[test]
+    fn a_branch_the_repository_lost_gives_way_to_the_folder_s_own() {
+        for apart in [true, false] {
+            let folder = on(Some("develop"));
+            let kept = folder.as_last("2.0".into(), apart);
+            let mut without = folder.clone();
+            without.branches.retain(|branch| branch.name != "2.0");
+            let now = asked(Some(&without), apart, None, Some(&kept));
+            assert_eq!(now, None);
+            let starts = without.starting(now.as_deref());
+            assert_eq!(starts.map(|name| &**name), Some("develop"));
+            // It is kept, for the branch may come back.
+            let back = asked(Some(&folder), apart, None, Some(&kept));
+            assert_eq!(back.as_deref(), Some("2.0"));
+        }
     }
 
     #[test]

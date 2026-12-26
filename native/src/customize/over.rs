@@ -35,6 +35,13 @@ pub(super) fn point_out(id: Option<&str>, cx: &mut App) {
     frame(to, cx);
 }
 
+/// Frames the part `id` no longer, unless another one is framed by now.
+pub(super) fn let_go(id: &str, cx: &mut App) {
+    if spot(cx).read(cx).0.is_some_and(|own| own.0 == id) {
+        frame(None, cx);
+    }
+}
+
 fn frame(to: Option<(&'static str, Bounds<Pixels>)>, cx: &mut App) {
     spot(cx).update(cx, |spot, cx| {
         if spot.0 != to {

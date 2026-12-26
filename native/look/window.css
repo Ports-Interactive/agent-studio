@@ -30,6 +30,8 @@
 .as .loads > small { flex: none; color: var(--warning); }
 .as.px .loads { border-radius: var(--soft-md) !important; border-shape: var(--round-md); }
 .as .piece.is-above { margin-bottom: 4px; } .as .piece.is-above .loads { margin-bottom: 0; }
+/* The part that is chosen on the drawing of the window lies among the others there: the sidebar holds three of them. */
+.as .mp[aria-checked='true'] { z-index: auto; }
 /* As narrow as the side panel can be, its tabs give way to what closes it, and scroll. */
 .as .panel > .head > .tabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; }
 .as .print.glyph { background: var(--active); color: var(--text-secondary); }

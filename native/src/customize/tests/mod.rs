@@ -82,6 +82,13 @@ fn a_part_is_chosen_on_the_drawing_and_framed_in_the_window(cx: &mut TestAppCont
         cx.update(|_, cx| cx.model().nav.read(cx).place().clone()),
         Place::Now
     );
+    // Those that lie within the sidebar are pressed there while it is the one that is chosen.
+    for part in ["now", "row", "footer"] {
+        click("map/sidebar", cx);
+        click(&format!("map/{part}"), cx);
+        let edit = cx.update(|_, cx| cx.model().frame.read(cx).edit.clone());
+        assert_eq!(&*edit.unwrap().part, part);
+    }
     // One of a chat leads back to it.
     click("map/composer", cx);
     assert_eq!(
@@ -92,10 +99,16 @@ fn a_part_is_chosen_on_the_drawing_and_framed_in_the_window(cx: &mut TestAppCont
     let title = place("studio", cx).unwrap().origin + point(px(4.), px(4.));
     cx.simulate_mouse_move(title, None, Modifiers::default());
     settle(cx);
-    let map = place("map/composer", cx).unwrap().center();
-    cx.simulate_mouse_move(map, None, Modifiers::default());
-    settle(cx);
-    assert_eq!(cx.update(|_, cx| over::framed(cx)), Some("composer"));
+    let on = |part: &str, cx: &mut VisualTestContext| {
+        let at = place(&format!("map/{part}"), cx).unwrap().center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        settle(cx);
+        cx.update(|_, cx| over::framed(cx))
+    };
+    // One that lies within another is pointed at alone, and so is that one beside it.
+    for part in ["footer", "sidebar", "row", "composer"] {
+        assert_eq!(on(part, cx), Some(part));
+    }
     let (framed, composer) = (place("framed", cx).unwrap(), place("composer", cx).unwrap());
     assert_eq!(framed, composer);
     click("message", cx);

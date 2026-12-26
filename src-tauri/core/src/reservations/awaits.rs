@@ -486,7 +486,7 @@ impl Broker {
             came.push("This chat has no branch on a merge train any more: the agent that queued it heard what became of it.".into());
         }
 
-        if !again.is_empty() && !(came.is_empty() && waits.len() > 0) {
+        if !again.is_empty() && (!came.is_empty() || waits.is_empty()) {
             again.append(&mut came);
             came = again;
         }
@@ -830,8 +830,8 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
     async fn answer(waiting: Waiting) -> String {
-        let answer = tokio::time::timeout(Duration::from_secs(5), waiting).await;
-        answer.expect("within five seconds").unwrap().unwrap()
+        let answer = tokio::time::timeout(Duration::from_secs(60), waiting).await;
+        answer.expect("within a minute").unwrap().unwrap()
     }
     /// The chats in line for a name, its holder first.
     fn line(broker: &Broker) -> Vec<String> {

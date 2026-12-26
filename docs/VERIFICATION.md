@@ -1,5 +1,17 @@
 # Verification — 2026-09-08
 
+## Waits that end with whichever comes first, and builds that start once they fit, on 2.0 — 2026-12-26
+
+The user, after hearing where the hours of their long chats go: "What do you mean by "fix pc_wait"? For the loosen the build limit, can't this be fully dynamic (it decides when it can fit more based on previous runs, always adaptive)? Can you explain the #3 more as well?", then "Yes for all": the first two here, and a merge train in bluevox-next, which is that project's.
+
+- **Waits** (`src-tauri/core/src/reservations/awaits.rs`): `pc_wait` ends with whichever comes first of a build slot, the computer back from a measurement, a turn, a branch on a merge train and its own window; the rest keeps its place, and the answer names it. In the two days before, 40 waits had gone on for a turn 17 hours longer than for what they also needed.
+- **Builds** (`fit.rs`): no number of builds at once. One starts beside others once what builds of its kind usually take is free: what they held on average, twice the root of the squares of how far they stray, some RAM, and no more threads wanted than three times the computer's. Each kind learns from its last ten builds.
+- **Judged on recorded builds** before it was written, 4,028 of two days, run again on 24 simulated computers for each kind of day: with 45 GB of commit left to builds the waits fall from 91 hours to 42, with 50 GB from 34 to 13, with 35 GB from 195 to 110 and with 25 GB from 392 to 244; builds that ran out of memory, in the median, 18 to 15, 6 to 3, 97 to 74 and 349 to 333. Builds run 4 to 13% longer beside each other. The table and what was tried and left out are in RESERVATIONS.md, Which builds start beside others.
+- **Measured on this computer** the same day: over two and a half hours four builds at once held 63% of the sum of their peaks at most in the median and 86% in 98 of 100; over 21 minutes of a full processor 28 builds got 3.7 threads on average of the 5.5 they wanted.
+- **Three independent reads** found 23 things, mended with a test where one could show it. The worst: a chat's turn was lost when a message took over a reply that only waited (older than this change); with 40 GB of commit and 18 of RAM free no other build started beside a build script; a build taught the threads it got rather than those it wanted, so that nothing held them back; and an ask to hand over that a waiting sub-agent read never reached its chat's own agent.
+- **Each of 53 parts undone by itself** is noticed by a test, but for one that nothing noticed at first and has its test since. Six others had none before.
+- Known and left: a Codex build whose question ran out of time holds no memory, as its command may never run; builds that did not ask count as running and hold what they hold, with nothing set aside for more; a build inside WSL has no kind, and what it is granted stays set aside while WSL grows; `pc_status` does not say why a build waits, which its refusal does.
+
 ## What a command prints shows while it runs, on 2.0 — 2026-12-26
 
 The user: "Is it possible to see the live output of the shell? Is there any cost to this?", and then "I'm asking more visually, it wouldn't change anything to agents, I just want to know if I could see what the command is outputting in real time and if that can affect the performance of the command itself (the command run end up slower)". Measured first, then offered for 2.0 (open a running command and see its lines appear as they print), the user: "Yes".

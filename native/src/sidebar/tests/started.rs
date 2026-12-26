@@ -100,10 +100,7 @@ fn the_lights_of_a_chat_and_of_those_under_it_go_together(cx: &mut TestAppContex
     let middles: Vec<_> = marks(cx).iter().map(|(at, _)| at.center().x).collect();
     assert_eq!(middles, [middles[0]; 3]);
     let texts = cx.update(|window, _| window.drawn_texts());
-    let is_time = |text: &str| {
-        text.strip_suffix('m')
-            .is_some_and(|n| n.parse::<u32>().is_ok())
-    };
+    let is_time = |text: &str| text.ends_with("m 05s");
     let times = texts.iter().filter(|(text, _)| is_time(text));
     let ends: Vec<_> = times.map(|(_, at)| at.right()).collect();
     assert_eq!(ends, [ends[0]; 3], "{texts:?}");

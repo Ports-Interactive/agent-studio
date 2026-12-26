@@ -96,7 +96,7 @@ cargo +1.100.1 test -p gpui_renderer_wgpu --lib --features test-support
 `test_clipboard` writes to the clipboard of whoever runs it. What the changes look like is checked
 by `native/pictures`, and what web pages do by `scripts/native-web-smoke.mjs`.
 
-Last run on 2026-12-25, on Windows, over all of the changes: 611 tests of the first line and 69 of the
+Last run on 2026-12-26, on Windows, over all of the changes: 611 tests of the first line and 69 of the
 second pass. The features the checkout lacks are `Win32_Devices_Display` and `Win32_UI_ColorSystem`. The
 Apple crates were checked and linted for macOS, and their shaders run as C++ beside the other
 renderers' pictures, all but the last change to them (a sprite's own pixels), but no Mac has built or

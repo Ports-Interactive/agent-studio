@@ -1,5 +1,19 @@
 # Verification — 2026-09-08
 
+## 2.0.2, the third beta of 2.0 — 2026-12-26
+
+The user: "Make a new beta release". `277dfb1d`, with the design of the entry below, was pushed to `2.0` and to `beta`.
+
+- Found by these checks, and mended:
+  - Tab went to a control in a card that lies out of sight and left the page where it was, as from the version that runs, in About, to the one before it. A box that cuts what is in it shows nothing there, so no box that scrolls was found to hold it. The release's own notes, the first long enough to push the next card out of sight, failed the check of the keyboard. A list that scrolls by itself further down a page had the same.
+  - `native-updates-smoke` knew the old window's names, and one run of two failed at its end: it chose History in 1.x before that had read its chats, which then goes back to its first tab. It chooses it until the chats show.
+- Checks on that commit's code (its last change is the script of one of them), on Windows 11 at 150% on a 240 Hz 4K display, beside other chats' builds:
+  - `native`: 1,683 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; the engine's own suite over the fork, 611 tests and the other renderer's 69.
+  - Real windows on a desktop nobody sees: `native-window-smoke` and `native-reply-smoke` (a real Claude, Haiku) over the release build, as it ships; the same two with `native-composer-smoke`, `native-drafts-smoke`, `native-started-chats-smoke` and every part of `native-web-smoke` but `pace` over the development build. `native-updates-smoke`, with signed QA packages: an installed 1.x updates itself to this window, this window to the next version, an idle close installs the one after, and 1.x over it opens on the same chats.
+  - `src-tauri`: 1,480 tests of the core, the server and 1.x's window, Clippy, `cargo fmt --check`, and the core's 1,410 again as the window has it. The page: `npm run check`, 1,799 unit tests, the build, and 857 of 866 browser tests. The other nine failed beside a build, and passed alone right after.
+- Published at 05:31 UTC, 23 minutes after the push (run 51900908007): `v2.0.2` is a pre-release at that commit with the NSIS and the MSI installer and, the first beta to have it, the server the VPS runs, each signed for 2.0.2 by the app's key. The Beta feed announces it, for Windows alone. The latest release and the Stable feed with its 8 targets are still those of 1.5.11.
+- Not exercised: the MSI of 2.0 over an installed 1.x MSI, and what the entry below lists but for the browser suite and the updates.
+
 ## The window of 2.0 drawn as its design — 2026-12-25
 
 The user, after five rounds on the design: "You can implement it from a worktree based on the 2.0 branch now. Ensure to make it 1:1 with the artifact (of course fixing anything you find in the path, it's a custom build of gpui, so build anything that is missing)".

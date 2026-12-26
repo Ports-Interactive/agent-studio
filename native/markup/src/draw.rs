@@ -930,6 +930,35 @@ pub(crate) fn pulsing_box(
     );
 }
 
+/// Draws a round of `radius` in the middle of a box that pulses by itself. The box stays where it is while the
+/// round in it grows or shrinks, and with that every pixel it is drawn from.
+pub(crate) fn pulsing_round(
+    bounds: Bounds<Pixels>,
+    radius: Pixels,
+    color: Hsla,
+    moves: TimedTransformation,
+    window: &mut Window,
+) {
+    // By eighths of the display's pixels: one on its way takes few masks, which the next one has again.
+    let radius = (radius.as_f32() * window.scale_factor() * 8.).round() / 8. * FINE;
+    let key = SharedString::from(format!("round-{radius}"));
+    let still = TransformationMatrix::unit();
+    let mut draw = |size: Size<gpui_kit::DevicePixels>, room: Size<f32>| {
+        let size = size.map(|side| i32::from(side) as u32);
+        let mut mask = Vec::with_capacity((size.width * size.height) as usize);
+        for y in 0..size.height {
+            for x in 0..size.width {
+                let aside = x as f32 + 0.5 - room.width / 2.;
+                let above = y as f32 + 0.5 - room.height / 2.;
+                let covered = (radius + 0.5 - aside.hypot(above)).clamp(0., 1.);
+                mask.push((covered * 255.).round() as u8);
+            }
+        }
+        mask
+    };
+    let _ = window.paint_mask(bounds, key, still, Some(moves), color, &mut draw);
+}
+
 /// Draws a dot of `radius` in the middle of every `piece` of a grid that covers `area` and has one begin
 /// at `first`: a row of them is one mask, which a grid that is moved keeps.
 pub(crate) fn dots(

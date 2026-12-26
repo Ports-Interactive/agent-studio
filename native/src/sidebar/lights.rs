@@ -2,7 +2,8 @@
 //! works, waits for something, or has ended with something they have not seen. Its shape says as much
 //! as its color. An envelope takes its place while a message from another chat waits in it.
 use super::{
-    actions, lines, marks,
+    actions, lines,
+    marks::{self, Progress},
     state::board,
     watch::{self, watch},
 };
@@ -26,8 +27,8 @@ pub enum State {
     /// Its reply failed, and nobody has seen that.
     Failed,
     Works,
-    /// It waits for something else, with so much of that left, from 0 to 1.
-    Waits(f32),
+    /// It waits for something else, with so much of that left, from 0 to 1, where that is known.
+    Waits(Option<f32>),
     /// It ended with something its user has not seen.
     Done,
 }
@@ -42,6 +43,20 @@ pub struct Light {
     pub brief: SharedString,
     /// Who wrote the message of another chat that waits in it.
     pub mail: Option<SharedString>,
+    /// How far it is with its plan while it works, once it has one.
+    pub plan: Option<Progress>,
+    /// The chat or the workflow it is of.
+    of: Option<SharedString>,
+}
+
+/// The light of what has ended with something its user has not seen.
+pub fn finished() -> El {
+    el("i.light.done").child(icon("check", 9.))
+}
+
+/// The light of what waits for something, and nobody knows for how long.
+pub fn waiting() -> El {
+    el("i.light.still")
 }
 
 impl Light {
@@ -53,6 +68,8 @@ impl Light {
             why,
             brief,
             mail,
+            plan: None,
+            of: None,
         }
     }
 
@@ -99,17 +116,35 @@ impl Light {
             let own = el("span.letter").title(mail.clone());
             return Some(own.child(icon("mail", 14.)));
         }
-        let own = el("i.light").title(self.why.clone());
-        Some(match self.state? {
+        let own = el("i.light");
+        let light = match self.state? {
             State::Asks => own.class("needs").child("?"),
             State::Failed => own.class("needs").class("bad").child("!"),
-            State::Works => own.class("work"),
-            State::Waits(left) => {
+            State::Works => return Some(self.at_work()),
+            State::Waits(Some(left)) => {
                 let left = (left.clamp(0., 1.) * 100.).round();
                 own.class("wait").own("--left", format!("{left}%"))
             }
-            State::Done => own.class("done"),
-        })
+            State::Waits(None) => waiting(),
+            State::Done => finished(),
+        };
+        Some(light.title(self.why.clone()))
+    }
+
+    /// A dot, and the steps of its plan around it once it has one: those done and the one under way. Both are
+    /// there from the start, so that the sheet leads from the one to the other as steps come, are added or done.
+    /// It is known by what it is of: where another chat comes to show, its light is there at once.
+    fn at_work(&self) -> El {
+        let of = self.of.clone().unwrap_or_default();
+        let own = el("i.light.goes").key(SharedString::from(format!("light/{of}")));
+        let own = match self.plan {
+            Some(plan) => own
+                .class("planned")
+                .own("--at", format!("{}%", plan.share() * 100.))
+                .title(format!("{}, {}", self.why, plan.text().to_lowercase())),
+            None => own.title(self.why.clone()),
+        };
+        own.child(el("b.far")).child(el("b.heart"))
     }
 }
 
@@ -165,6 +200,14 @@ fn written(unread: &[reservations::Message], workspace: &Workspace) -> Option<Sh
 
 /// The light of the chat `id`: of a comparison, that of the run that speaks for it.
 pub fn of(id: &SharedString, cx: &mut App) -> Light {
+    let light = of_chat(id, cx);
+    Light {
+        of: Some(id.clone()),
+        ..light
+    }
+}
+
+fn of_chat(id: &SharedString, cx: &mut App) -> Light {
     let board = board(cx);
     let watch = watch(cx);
     let model = cx.model().clone();
@@ -173,6 +216,7 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
         return Light::new(None, "", None);
     };
     let now = cx.now();
+    let shows_plan = cx.own().row.plan;
     let board = board.borrow();
     let runs: Vec<SharedString> = match board.compared.of(id) {
         Some(comparison) => {
@@ -196,7 +240,7 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
     if reply.is_none() && limits::at_limit(&voice, now) {
         let until = limits::limited_until(&voice).unwrap_or(now);
         let why = limits::notes(&voice, now).join(", ");
-        let light = lit(State::Waits(left(until, now, FIVE_HOURS)), why);
+        let light = lit(State::Waits(Some(left(until, now, FIVE_HOURS))), why);
         return light.in_short(limited(&voice, now));
     }
     let names: Vec<&str> = runs.iter().map(AsRef::as_ref).collect();
@@ -212,7 +256,7 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
             .next()
             .unwrap_or_default()
             .to_owned();
-        return lit(State::Waits(0.5), waits.title.to_string()).in_short(brief);
+        return lit(State::Waits(None), waits.title.to_string()).in_short(brief);
     }
     if let Some(reply) = reply {
         if let Some((until, next)) = reply.rests() {
@@ -222,14 +266,18 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
                 Some(next) => format!("Rests: {next}"),
                 None => marks::resting_note(until, now),
             };
-            return lit(State::Waits(left(until, now, until - began)), why);
+            return lit(State::Waits(Some(left(until, now, until - began))), why);
         }
         let why = match marks.first() {
             _ if reply.is_compacting() => "Compacting".to_owned(),
             Some(mark) => mark.title.to_string(),
             None => "Working".to_owned(),
         };
-        return lit(State::Works, why);
+        let plan = Progress::of(&voice).filter(|_| shows_plan);
+        return Light {
+            plan,
+            ..lit(State::Works, why)
+        };
     }
     let monitors = runs.iter().map(|run| work::monitors(run, cx));
     let watches: usize = monitors.map(|own| own.running).sum();
@@ -239,7 +287,7 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
             several => format!("{several} monitors watch"),
         };
         let watched = runs.iter().filter_map(|run| watched(run, cx)).next();
-        let light = lit(State::Waits(0.), why);
+        let light = lit(State::Waits(None), why);
         return match watched.filter(|_| watches == 1) {
             Some(watched) => light.in_short(watched),
             None => light,
@@ -266,7 +314,7 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
             _ => Some(format!("Waits for {} chats", awaited.len())),
         };
         if let Some(why) = why {
-            return lit(State::Waits(0.), why);
+            return lit(State::Waits(None), why);
         }
     }
     if unread {
@@ -294,11 +342,14 @@ pub fn of_flow(id: &str, cx: &App) -> Light {
     let run = own.next_back();
     let (state, why) = match run {
         Some(run) if run.asks => (Some(State::Asks), "Waits for you"),
-        Some(run) if run.status == "paused" => (Some(State::Waits(0.5)), "Paused"),
+        Some(run) if run.status == "paused" => (Some(State::Waits(None)), "Paused"),
         Some(_) => (Some(State::Works), "Running"),
         None => (None, ""),
     };
-    Light::new(state, why, None)
+    Light {
+        of: Some(id.to_owned().into()),
+        ..Light::new(state, why, None)
+    }
 }
 
 /// The chats of Active in the order the list has them, whatever is folded there.

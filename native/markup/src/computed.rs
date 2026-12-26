@@ -263,6 +263,8 @@ pub struct Computed {
     pub brightness: f32,
     pub shape: Option<Outline>,
     pub clip: Option<Outline>,
+    /// Of its background the round in its middle alone shows, whose radius is so much of its side.
+    pub round: Option<f32>,
     /// Its corners are cut out square rather than round.
     pub notched: bool,
     /// Shown in cells.
@@ -439,6 +441,7 @@ pub fn compute(said: &[&Declaration], around: Option<&Computed>, setting: &Setti
         brightness: 1.,
         shape: None,
         clip: None,
+        round: None,
         notched: false,
         cells: None,
         hollow: 0.,
@@ -1124,6 +1127,11 @@ impl Computed {
         };
         self.shape = outline(Shape);
         self.clip = outline(ClipPath);
+        self.round = of(ClipPath).and_then(|text| {
+            let inside = text.trim().strip_prefix("circle(")?.strip_suffix(')')?;
+            let share: f32 = inside.trim().strip_suffix('%')?.parse().ok()?;
+            Some(share / 100.)
+        });
         self.notched = of(CornerShape).is_some_and(|text| text.trim() == "notch");
         if let Some(mask) = of(Mask) {
             let mut cells = Cells::default();
@@ -1271,6 +1279,7 @@ impl Property {
             "scale" => Self::Scale,
             "rotate" => Self::Rotate,
             "box-shadow" => Self::BoxShadow,
+            "clip-path" => Self::ClipPath,
             "inset" => Self::Top,
             "width" => Self::Width,
             "flex" => Self::FlexGrow,

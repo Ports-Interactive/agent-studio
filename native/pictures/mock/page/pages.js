@@ -18,7 +18,7 @@ const Off = () => html`<span class="gap" /><${Switch} name="Shut down when all f
 function Now() {
   const kind = cfg.now.kind;
   const flows = waitingFlows();
-  return html`<${PageHead} name="Now" icon="inbox"><${Off} /></${PageHead}><div class="page now" data-part="now" onContextMenu=${(e) => menuHere('part', e, { part: 'now' })}><${Instruments} /><div class=${cx('board', kind === 'list' && 'as-list')}>${Object.entries(STATE).map(([k, name]) => { const list = lit(k), n = list.length + (k === 'needs' ? flows.length : 0); return html`<section key=${k}><h3><i class=${cx('light', k)} style="--left:60%">${k === 'needs' ? '?' : ''}</i>${name}<small>${n}</small></h3>${list.map((c) => html`<${NowCard} key=${c.id} c=${c} />`)}${k === 'needs' && flows.map((f) => html`<${FlowCard} key=${f.id} f=${f} />`)}${!n && html`<p class="none">Nothing</p>`}</section>`; })}</div>${cfg.now.feed && html`<${Feed} />`}</div>`;
+  return html`<${PageHead} name="Now" icon="inbox"><${Off} /></${PageHead}><div class="page now" data-part="now" onContextMenu=${(e) => menuHere('part', e, { part: 'now' })}><${Instruments} /><div class=${cx('board', kind === 'list' && 'as-list')}>${Object.entries(STATE).map(([k, name]) => { const list = lit(k), n = list.length + (k === 'needs' ? flows.length : 0); return html`<section key=${k}><h3>${k === 'done' ? html`<${Finished} />` : html`<i class=${cx('light', k === 'wait' ? 'still' : k)}>${k === 'needs' ? '?' : ''}</i>`}${name}<small>${n}</small></h3>${list.map((c) => html`<${NowCard} key=${c.id} c=${c} />`)}${k === 'needs' && flows.map((f) => html`<${FlowCard} key=${f.id} f=${f} />`)}${!n && html`<p class="none">Nothing</p>`}</section>`; })}</div>${cfg.now.feed && html`<${Feed} />`}</div>`;
 }
 
 // ---------- Usage ----------

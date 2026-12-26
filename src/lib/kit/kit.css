@@ -697,10 +697,17 @@ k-icon :where(svg) {
   content: '!';
 }
 :where(.kit) .light:where(.done) {
-  width: 8px;
-  height: 8px;
-  margin: 0 3px;
-  background: var(--k-text);
+  background: var(--k-info);
+  color: var(--k-bg);
+}
+/* Lucide's check. */
+:where(.kit) .light:where(.done)::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+    center / contain no-repeat;
 }
 :where(.kit) .light:where(.work) {
   width: 10px;

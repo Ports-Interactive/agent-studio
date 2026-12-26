@@ -143,8 +143,18 @@ const justDropped = () => performance.now() - (S.dropped || -999) < 60;
 
 // ---------- the light of a chat ----------
 const STATE = { needs: 'Needs you', work: 'Working', wait: 'Waiting', done: 'Finished' };
+const Finished = ({ why }) => html`<i class="light done" title=${why}><${Icon} n="check" s=${9} /></i>`;
+/** A dot, and around it the steps of its plan once it has one. */
+const Goes = ({ at, why }) => html`<i class=${cx('light goes', at && 'planned')} style=${at ? `--at:${(at[0] / at[1]) * 100}%` : undefined} title=${why}><b class="far" /><b class="heart" /></i>`;
 /** The one light of a chat. Its shape says as much as its color. A letter takes its place until it is read. */
-const Light = ({ c }) => (c.mailed && c.state !== 'needs' ? html`<span class="letter" title="A message from another chat"><${Icon} n="mail" s=${14} /></span>` : !c.state ? null : html`<i class=${cx('light', c.state, c.bad && 'bad')} style=${c.state === 'wait' ? `--left:${Math.round((c.left ?? 0) * 100)}%` : undefined} title=${c.why}>${c.state === 'needs' ? (c.bad ? '!' : '?') : ''}</i>`);
+const Light = ({ c }) => {
+  if (c.mailed && c.state !== 'needs') return html`<span class="letter" title="A message from another chat"><${Icon} n="mail" s=${14} /></span>`;
+  if (c.state === 'needs') return html`<i class=${cx('light needs', c.bad && 'bad')} title=${c.why}>${c.bad ? '!' : '?'}</i>`;
+  if (c.state === 'work') return html`<${Goes} at=${cfg.row.plan && c.run ? stepAt(c) : null} why=${c.why} />`;
+  if (c.state === 'done') return html`<${Finished} why=${c.why} />`;
+  // Of a limit alone it is known how much of the wait is left.
+  return !c.state ? null : c.limited ? html`<i class="light wait" style=${`--left:${Math.round((c.left ?? 0) * 100)}%`} title=${c.why} />` : html`<i class="light still" title=${c.why} />`;
+};
 
 // ---------- the sidebar ----------
 const Brand = ({ s = 18 }) => html`<svg class="brand" width=${s} height=${s} viewBox="0 0 64 64" aria-hidden="true"><path d="M12 56 L32 25 L52 56" /><circle cx="32" cy="10.5" r="7" /><path class="on" d="M23.5 45 H40.5" /></svg>`;
@@ -157,11 +167,11 @@ let peeking;
 const peekOn = (e, id) => { if (!cfg.do.peek || e.pointerType !== 'mouse' || S.menu || S.picking) return; const el = e.currentTarget; clearTimeout(peeking); peeking = setTimeout(() => { if (el.isConnected && !S.menu && !S.moving) set({ peek: { id, ...boxOf(el) } }); }, S.peek ? 90 : 520); };
 const peekOff = () => { clearTimeout(peeking); peeking = setTimeout(() => S.peek && set({ peek: null }), 60); };
 const Row = ({ c, sub, among }) => {
-  const on = S.page === 'chat' && S.chat === c.id, two = cfg.row.lines === 2 && !sub, r = cfg.row, at = stepAt(c), running = c.run && !c.run.still && c.state === 'work', d = running ? doing(c) : null;
+  const on = S.page === 'chat' && S.chat === c.id, two = cfg.row.lines === 2 && !sub, r = cfg.row, running = c.run && !c.run.still && c.state === 'work', d = running ? doing(c) : null;
   return html`<div class=${cx('row', sub && 'sub', on && 'on', two && 'two', S.moving === c.id && 'moving')} data-part="row" data-chat=${c.id} data-key=${c.id} onPointerEnter=${(e) => peekOn(e, c.id)} onPointerLeave=${peekOff} onContextMenu=${(e) => menuHere('chat', e, { c: c.id })}>
     <button type="button" onPointerDown=${(e) => { clearTimeout(peeking); among && dragAmong(e, '.row:not(.sub)', c.id, () => CHATS, () => {}, 'y'); }} onClick=${(e) => { if (!justDropped()) openChat(c.id, { tab: e.ctrlKey || e.metaKey }); }} onMouseDown=${calmMiddle} onPointerUp=${(e) => e.button === 1 && openChat(c.id, { tab: true })} onDblClick=${keepTab} aria-current=${on ? 'page' : undefined}>
     ${c.runs ? html`<${Icon} n="columns-3" s=${16} />` : r.print && html`<${Print} m=${c.m} a=${r.account ? c.a : undefined} s=${sub ? 15 : 17} />`}<span class="name"><span>${c.title}</span>${two && html`<small>${d ? `${d.verb} ${d.what}` : c.why || projectOf(c.p).name}</small>`}</span>
-    <span class="end">${r.plan && at && c.run && html`<small>${at[0]}/${at[1]}</small>`}${r.time && running && html`<time>${time(c.since)}</time>`}<${Light} c=${c} /></span></button>
+    <span class="end">${r.time && running && html`<time>${time(c.since)}</time>`}<${Light} c=${c} /></span></button>
     ${!c.run && html`<${IB} n="archive" s=${14} t="Move to history" c="act" click=${() => archive(c.id)} />`}</div>`;
 };
 /** Below a chat stands only what is at work: what has ended is kept on its Work tab. */

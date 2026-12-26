@@ -190,11 +190,11 @@ impl Now {
             }
             let runs = runs.iter().filter(|own| own.0 == what);
             tiles.extend(runs.map(|(_, run)| Self::flow(run, cx)));
-            let light = crate::kit::el_of(&format!("i.light.{class}")).own("--left", "60%");
-            let light = if what == Standing::Needs {
-                light.child("?")
-            } else {
-                light
+            let light = match what {
+                Standing::Needs => el("i.light.needs").child("?"),
+                Standing::Works => el("i.light.work"),
+                Standing::Waits => sidebar::waiting(),
+                Standing::Done => sidebar::finished(),
             };
             let head = el("h3")
                 .child(light)

@@ -2,7 +2,7 @@
 //! pixels, which GPUI's own boxes have none of.
 use crate::{
     computed::{Cells, Computed, Layer, Outline, Paint, places, within},
-    draw::{dots, pulsing_box},
+    draw::{dots, pulsing_box, pulsing_round},
     glow::glow,
     motion::pulsing,
     value::{Length, Sum},
@@ -124,6 +124,9 @@ pub fn beneath(computed: &Computed, bounds: Bounds<Pixels>, window: &mut Window)
     if let Some(shape) = computed.shape.as_ref().or(computed.clip.as_ref()) {
         return shaped(computed, shape, bounds, window);
     }
+    if let Some(round) = computed.round {
+        return rounded(computed, round, bounds, window);
+    }
     let corners = radii(computed, bounds);
     if computed.notched && corners != Corners::default() && CELLS.get().is_none() {
         let (seen, corners) = clipped(bounds, corners);
@@ -143,6 +146,21 @@ pub fn beneath(computed: &Computed, bounds: Bounds<Pixels>, window: &mut Window)
         let own = quad(bounds, corners, clear, widths, line, BorderStyle::Solid);
         window.paint_quad(own);
     }
+}
+
+/// Draws the round that shows of the one color of a box, whose radius is so much of its side.
+fn rounded(computed: &Computed, round: f32, bounds: Bounds<Pixels>, window: &mut Window) {
+    let Some(Paint::Plain(color)) = computed.layers.last().map(|layer| &layer.paint) else {
+        return;
+    };
+    let color = lit(*color, computed);
+    let [wide, high] = [bounds.size.width, bounds.size.height].map(|side| side.as_f32());
+    let radius = px(round * wide.hypot(high) / std::f32::consts::SQRT_2);
+    if let Some(moves) = pulsing() {
+        return pulsing_round(bounds, radius, color, moves, window);
+    }
+    let own = Bounds::centered_at(bounds.center(), size(radius * 2., radius * 2.));
+    window.paint_quad(fill(own, color).corner_radii(radius));
 }
 
 /// How wide the line around a box is at each side, and its color, where it has one.
@@ -743,6 +761,59 @@ impl Rows {
         Self(rows.collect())
     }
 
+    /// The squares at its edge, one deep, each in the color of `places` that goes around its middle there. A
+    /// square is as large as the smallest step of the outline.
+    fn around(&self, places: &[(Hsla, f32)]) -> Vec<(Self, Hsla)> {
+        let sides = self.0.iter().map(|row| row.bottom - row.top);
+        let step = sides.fold(f32::INFINITY, f32::min);
+        let (Some(first), Some(last)) = (self.0.first(), self.0.last()) else {
+            return Vec::new();
+        };
+        let left = self
+            .0
+            .iter()
+            .map(|row| row.left)
+            .fold(f32::INFINITY, f32::min);
+        let right = self.0.iter().map(|row| row.right).fold(0., f32::max);
+        let (top, bottom) = (first.top, last.bottom);
+        let count = |long: f32| (long / step).round() as usize;
+        let holds = |x: f32, y: f32| {
+            let mut rows = self.0.iter();
+            rows.any(|row| (row.top..row.bottom).contains(&y) && (row.left..row.right).contains(&x))
+        };
+        let beside = [(-step, 0.), (step, 0.), (0., -step), (0., step)];
+        let is_edge = |x: f32, y: f32| {
+            holds(x, y)
+                && beside
+                    .iter()
+                    .any(|(across, down)| !holds(x + across, y + down))
+        };
+        let mut squares = Vec::new();
+        for down in 0..count(bottom - top) {
+            for across in 0..count(right - left) {
+                let (x, y) = (left + step * across as f32, top + step * down as f32);
+                let (middle, level) = (x + step / 2., y + step / 2.);
+                if !is_edge(middle, level) {
+                    continue;
+                }
+                let (aside, above) = (middle - (left + right) / 2., (top + bottom) / 2. - level);
+                let turn = aside.atan2(above) / std::f32::consts::TAU;
+                let place = places.iter().find(|(_, to)| turn.rem_euclid(1.) < *to);
+                let Some((color, _)) = place.or(places.last()) else {
+                    continue;
+                };
+                let square = Row {
+                    top: y,
+                    bottom: y + step,
+                    left: x,
+                    right: x + step,
+                };
+                squares.push((Self(vec![square]), *color));
+            }
+        }
+        squares
+    }
+
     fn paint(&self, color: impl Into<gpui_kit::Background>, scale: f32, window: &mut Window) {
         let color = color.into();
         for row in &self.0 {
@@ -882,6 +953,14 @@ fn shaped(computed: &Computed, shape: &Outline, bounds: Bounds<Pixels>, window: 
                     rows.paint(lit(*color, computed), scale, window);
                 }
             }
+            Paint::Conic { stops } if computed.hollow > 0. => {
+                for (square, color) in rows.around(&places(stops, 1.)) {
+                    let color = lit(color, computed);
+                    if color.a > 0. {
+                        square.paint(color, scale, window);
+                    }
+                }
+            }
             _ => fill_layer(computed, layer, bounds, Corners::default(), window),
         }
     }
@@ -951,6 +1030,44 @@ mod tests {
             told(&stepped()),
             [[0., 1., 2., 8.], [1., 2., 1., 9.], [2., 8., 0., 10.]]
         );
+    }
+
+    /// A ring of eight pixels across, a quarter of the way around it done.
+    #[test]
+    fn what_goes_around_in_steps_is_squares_at_their_edge() {
+        let of = |share: f32| Sum { px: 0., share };
+        let corners = [
+            (0.25, 0.),
+            (0.75, 0.),
+            (0.75, 0.125),
+            (0.875, 0.125),
+            (0.875, 0.25),
+            (1., 0.25),
+            (1., 0.75),
+            (0.875, 0.75),
+            (0.875, 0.875),
+            (0.75, 0.875),
+            (0.75, 1.),
+            (0.25, 1.),
+            (0.25, 0.875),
+            (0.125, 0.875),
+            (0.125, 0.75),
+            (0., 0.75),
+            (0., 0.25),
+            (0.125, 0.25),
+            (0.125, 0.125),
+            (0.25, 0.125),
+        ];
+        let shape: Outline = corners.iter().map(|(x, y)| (of(*x), of(*y))).collect();
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(16.), px(16.)));
+        let round = Rows::of(&shape, bounds, 1.);
+        let (done, rest) = (gpui_kit::red(), gpui_kit::blue());
+        let squares = round.around(&[(done, 0.25), (rest, 0.25)]);
+        assert_eq!(squares.len(), 20);
+        let lit = squares.iter().filter(|(_, color)| *color == done);
+        let lit: Vec<[f32; 2]> = lit.map(|(own, _)| [own.0[0].left, own.0[0].top]).collect();
+        assert_eq!(lit, [[8., 0.], [10., 0.], [12., 2.], [14., 4.], [14., 6.]]);
+        assert!(round.around(&[]).is_empty());
     }
 
     #[test]

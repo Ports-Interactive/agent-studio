@@ -10,7 +10,7 @@
 .as .switch span:has(> small) { display: grid; } .as .switch.is-off { opacity: 0.45; pointer-events: none; } .as input[type='checkbox'] { flex: none; } .as input[type='checkbox'][disabled] { opacity: 0.45; }
 .as .turn { transition: rotate 0.14s; color: var(--text-faint); } .as .turn.down { rotate: 90deg; }
 .as mark { background: var(--warning-soft); color: inherit; border-radius: 2px; box-shadow: 0 0 0 1px var(--warning-border); } .as mark.at { background: var(--warning); color: var(--bg); }
-.as .light.work { animation: breathe 2.6s ease-in-out infinite; } @keyframes breathe { 50% { opacity: 0.4; } } .as[data-motion='off'] .light.work { animation: none; }
+.as .light.work, .as .light .heart { animation: breathe 2.6s ease-in-out infinite; } @keyframes breathe { 50% { opacity: 0.4; } } .as[data-motion='off'] .light.work, .as[data-motion='off'] .light .heart { animation: none; } .as[data-motion='off'] .light b { transition: none; }
 .as .letter { display: grid; color: var(--accent-text); animation: letter 0.3s ease-out; } @keyframes letter { from { opacity: 0; translate: 0 3px; } }
 .as .error { color: var(--danger); font-size: var(--fs-s); }
 .as .f { display: grid; gap: 6px; } .as .f > span { color: var(--text-secondary); font-weight: 500; }
@@ -41,7 +41,7 @@
 @container side (max-width: 20em) { .as .lists [aria-selected='false'] span { display: none; } .as .lists [aria-selected='false'] .ic { display: block; } }
 .as .rows { position: relative; } .as .side > .scroll { padding: 0 8px 12px; }
 .as .end time { color: var(--text-muted); font-weight: 400; } .as .row.on .end time { color: var(--text-secondary); }
-.as .row.sub .end { gap: 6px; } .as .row.sub .light.work { width: 8px; height: 8px; }
+.as .row.sub .light.work { width: 8px; height: 8px; margin: 0 3px; } .as .row.sub .light:not(.planned) .heart { clip-path: circle(40%); }
 .as .row.draft > button:first-child { color: var(--text-muted); } .as .row.moving { opacity: 0.5; } .as .row.two .act { top: 50%; } .as .act.two-act { right: 28px; }
 .as .row:hover .end:has(+ .x) { opacity: 0; } .as .row > .act { background: var(--bg-sidebar); } .as .row:hover > .act { background: color-mix(in srgb, var(--text) 9%, var(--bg-sidebar)); }
 .as .fold .turn { opacity: 0; margin-left: -4px !important; } .as .group > header:hover .turn, .as .fold[aria-expanded='false'] .turn, .as .fold:focus-visible .turn { opacity: 1; }

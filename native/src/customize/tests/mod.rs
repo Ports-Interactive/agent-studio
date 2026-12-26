@@ -193,16 +193,16 @@ fn what_is_chosen_shows_at_once_and_can_be_taken_back(cx: &mut TestAppContext) {
     click("customize/undo", cx);
     assert_eq!(own(cx).limits, Limits::Bars);
     // The part as it was, in one step.
-    click("choice/composer/tall", cx);
+    click("choice/composer/card", cx);
     click("customize/restore", cx);
     assert_eq!(
         (own(cx).limits, own(cx).composer.word()),
-        (Limits::Line, "card")
+        (Limits::Line, "tall")
     );
     click("customize/undo", cx);
     assert_eq!(
         (own(cx).limits, own(cx).composer.word()),
-        (Limits::Bars, "tall")
+        (Limits::Bars, "card")
     );
     // The design's own shows for as long as the button is held.
     let holds = place("customize/first", cx).unwrap().center();

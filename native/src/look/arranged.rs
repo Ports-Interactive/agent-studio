@@ -290,7 +290,7 @@ impl Default for Arranged {
                 folds: Folds::Steps,
                 strip: true,
             },
-            composer: Composer::Card,
+            composer: Composer::Tall,
             tools: named(&["plus"]),
             engine: Engine::One,
             limits: Limits::Line,

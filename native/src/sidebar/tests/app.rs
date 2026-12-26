@@ -202,12 +202,12 @@ fn a_chat_finishes_once_its_agent_heard_from_the_one_it_started(cx: &mut TestApp
     staged.ends("first-run", "complete");
     settle(cx);
     assert!(alerts(&staged).is_empty(), "{:?}", alerts(&staged));
-    assert_eq!(label("chat:first", cx), "First task");
+    assert_eq!(label("chat:first", cx), "First task, waits for Review");
     // Nor has it as the other ends, which its agent is about to hear.
     staged.ends("review-run", "complete");
     settle(cx);
     assert!(!has("started:review", cx), "it is its starter's news");
-    assert_eq!(label("chat:first", cx), "First task");
+    assert_eq!(label("chat:first", cx), "First task, waits for Review");
     assert!(alerts(&staged).is_empty(), "{:?}", alerts(&staged));
     unheard(json!({}), cx);
     assert_eq!(label("chat:first", cx), "First task, new reply");

@@ -1,11 +1,17 @@
 //! What a chat does, as the one light that its row, its tab and Now show: whether it needs its user,
 //! works, waits for something, or has ended with something they have not seen. Its shape says as much
 //! as its color. An envelope takes its place while a message from another chat waits in it.
-use super::{actions, marks, state::board, watch::watch};
+use super::{
+    actions, marks,
+    state::board,
+    watch::{self, watch},
+};
 use crate::{
     format::{self, Millis},
     kit::{El, el, icon},
-    model::{HasModel, Message, Place, Row, Status, Workspace, background::RunKind, limits},
+    model::{
+        HasModel, Message, Place, Row, Status, Workspace, background::RunKind, limits, started,
+    },
     reservations::{self, MarkKind},
     usage, work, workflows,
 };
@@ -69,6 +75,13 @@ impl Light {
             Some(State::Waits(_)) => "Waiting",
             Some(State::Done) => "Finished",
         }
+    }
+
+    /// What it is for, within a sentence: the names in it stay as they are.
+    pub fn told(&self) -> String {
+        let mut letters = self.why.chars();
+        let first = letters.next().into_iter().flat_map(char::to_lowercase);
+        first.chain(letters).collect()
     }
 
     pub fn waits(&self) -> bool {
@@ -237,6 +250,23 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
     // What its last Monitor reported begins a turn of its agent's own in a moment.
     if runs.iter().any(|run| work::monitors(run, cx).acting) {
         return lit(State::Works, "Acting on its monitor".into());
+    }
+    // Its agent goes on by itself as the chats it started end.
+    if runs
+        .iter()
+        .any(|run| watch.read(cx).monitored().contains(run))
+    {
+        let of_it = |row: &&Row| started::starter(row).is_some_and(|by| runs.contains(by));
+        let awaited = workspace.rows().filter(of_it);
+        let awaited: Vec<&Row> = awaited.filter(|row| watch::reports(row, cx)).collect();
+        let why = match awaited[..] {
+            [] => None,
+            [one] => Some(format!("Waits for {}", one.title)),
+            _ => Some(format!("Waits for {} chats", awaited.len())),
+        };
+        if let Some(why) = why {
+            return lit(State::Waits(0.), why);
+        }
     }
     if unread {
         let failed = voice.last().filter(|last| last.status == Status::Error);

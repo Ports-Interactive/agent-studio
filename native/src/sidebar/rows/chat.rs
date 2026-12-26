@@ -101,7 +101,7 @@ pub(in crate::sidebar) fn chat(
     let mut notes = vec![row.title.to_string()];
     notes.extend(compared.map(|runs| format!("comparison of {runs} runs")));
     notes.extend(plan.map(|plan| plan.text().to_lowercase()));
-    notes.extend((!light.why.is_empty()).then(|| light.why.to_lowercase()));
+    notes.extend((!light.why.is_empty()).then(|| light.told()));
     notes.extend(light.mail.as_ref().map(ToString::to_string));
     let below = folded(id, &voice, of, cx);
     notes.extend(below.map(|count| format!("{count} folded below")));

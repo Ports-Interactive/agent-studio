@@ -513,7 +513,7 @@ fn kept_at_work(cx: &App) -> HashSet<SharedString> {
 /// Whether the chat that started `row` is told of it by itself: of one at work for it, and of one that
 /// ended until its agent has heard so (`ChatCalls.reports`). Nobody goes on over a chat the user
 /// stopped.
-fn reports(row: &Row, cx: &App) -> bool {
+pub(super) fn reports(row: &Row, cx: &App) -> bool {
     match started::standing(row) {
         Standing::Working | Standing::Asking => started::works_for_starter(row, None),
         Standing::Complete | Standing::Error | Standing::Limited => {

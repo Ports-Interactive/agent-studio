@@ -161,6 +161,8 @@ user's words on each round decide where the two differ. For the window:
 - The device keeps the look under `agent-studio.look`, only what differs from the first one, beside the
   user's own looks and themes. The first start takes over what Settings → Appearance kept
   (`agent-studio.theme`, `agent-studio.appearance`), which stay as they are for 1.x.
+- A chat whose reply ended while one its agent started works for it waits, on its row and in Now, and says for whom
+  ("Waits for Review"), as one that a monitor watches does. The page has no such state: there the agent waits itself.
 - A workflow's graph is arranged as the page arranges its samples and goes on from there for what those have not:
   branches with room for all they lead to, lines past several rows, loops in loops, and hundreds of steps
   (`native/src/workflows/graph/lay.rs`).

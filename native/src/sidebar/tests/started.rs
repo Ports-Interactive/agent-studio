@@ -46,8 +46,10 @@ fn a_chat_an_agent_started_lies_under_its_row(cx: &mut TestAppContext) {
         label("started:review", cx),
         "Review of the diff, waits for you"
     );
-    assert_eq!(label("chat:mine", cx), "Fix the login");
-    assert!(label("now", cx).starts_with("Now, 1 needs you"));
+    let waits = "Fix the login, waits for Review of the diff";
+    assert_eq!(label("chat:mine", cx), waits);
+    let now = "Now, 1 needs you, 0 working, 1 waiting, 0 finished";
+    assert_eq!(label("now", cx), now);
 }
 
 #[gpui_kit::test]
@@ -56,7 +58,8 @@ fn what_lies_under_a_chat_folds_away(cx: &mut TestAppContext) {
     ask_menu("chat:mine", cx);
     click("menu/Sub-chats", cx);
     assert_eq!(of_kind("started:", cx), [""; 0]);
-    assert_eq!(label("chat:mine", cx), "Fix the login, 1 folded below");
+    let waits = "Fix the login, waits for Review of the diff";
+    assert_eq!(label("chat:mine", cx), format!("{waits}, 1 folded below"));
     // One with nothing under it offers nothing of the kind.
     ask_menu("chat:other", cx);
     assert!(!has("menu/Sub-chats", cx));
@@ -65,7 +68,7 @@ fn what_lies_under_a_chat_folds_away(cx: &mut TestAppContext) {
     cx.update(|_, cx| go(Place::Chat("review".into()), cx));
     settle(cx);
     assert_eq!(of_kind("started:", cx), ["review"]);
-    assert_eq!(label("chat:mine", cx), "Fix the login");
+    assert_eq!(label("chat:mine", cx), waits);
 }
 
 #[gpui_kit::test]

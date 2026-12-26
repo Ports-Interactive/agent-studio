@@ -87,7 +87,7 @@ fn chat_under(id: &SharedString, kind: &str, held: &FocusHandle, of: &Drawing, c
     };
     let says = match light.why.is_empty() {
         true => row.title.to_string(),
-        false => format!("{}, {}", row.title, light.why.to_lowercase()),
+        false => format!("{}, {}", row.title, light.told()),
     };
     let (opened, within) = (id.clone(), kind == "worker");
     let face = button(held)
@@ -164,7 +164,7 @@ pub(in crate::sidebar) fn waiting_run(
     let opened = run.id.clone();
     let face = button(held)
         .key(SharedString::from(format!("waiting:{}", run.id)))
-        .says(format!("{}, {}", run.title, light.why.to_lowercase()))
+        .says(format!("{}, {}", run.title, light.told()))
         .child(icon(glyph, 15.))
         .child(named(run.title.clone(), None))
         .child(el("span.end").children(time).children(light.draw()))

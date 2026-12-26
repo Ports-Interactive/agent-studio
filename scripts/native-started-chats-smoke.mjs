@@ -1,8 +1,8 @@
 // Opt-in check of the chats agents start (docs/CAPABILITIES.md, Chats agents start) in the 2.0 window
 // with a real agent: in a QA build on a Windows desktop nobody sees (native-app.mjs), a Claude chat
-// starts another and ends its reply. While that one works it lies under the chat's row, and neither
-// counts as pending. As it ends its row leaves, its chat goes on by itself with what it answered and
-// counts alone, and Sub-chats in the chat's toolbar still lists it and opens it.
+// starts another and ends its reply. While that one works it lies under the chat's row, which waits
+// for it, and neither has finished. As it ends its row leaves, its chat goes on by itself with what it
+// answered, and the side panel's Work still lists it and opens it.
 //
 //   node scripts/native-started-chats-smoke.mjs [--built] [--keep]
 //
@@ -98,8 +98,10 @@ try {
     const named = await window.parts('Button', new RegExp(`^${title}(, |$)`));
     return named.find((part) => part.width && part.x < x + all / 5);
   };
-  /** How many chats wait for their reader, as it is read aloud: the badge itself has no name. */
-  const pending = async () => (await window.parts(/./, /pending chats$/))[0]?.name;
+  /** What the chats do, as the line Now tells it, and what a chat's row says of it. */
+  const now = async () => (await window.parts('Button', /^Now, /))[0]?.name;
+  const says = async (chat) =>
+    (await window.parts('Button', new RegExp(`^${chat}(, |$)`))).find((part) => part.width)?.name;
 
   await until('The window', window.shown);
   await window.activate();
@@ -120,9 +122,12 @@ try {
   pass('a real agent started a chat and ended its reply');
 
   await until('Its row', row);
-  assert.equal(await pending(), '0 pending chats', 'the chat it works for has not finished');
+  await until('What its chat waits for', async () =>
+    (await says(saved().starter.title))?.endsWith(`, waits for ${title}`),
+  );
+  assert.equal(await now(), 'Now, 0 need you, 0 working, 1 waiting, 0 finished');
   await picture('works');
-  pass('while it works it lies under the chat’s row, and neither counts as pending');
+  pass('while it works it lies under the chat’s row, which waits for it');
 
   const answer = await ended('started', 0);
   assert.match(said(answer), /Mango/i);
@@ -136,21 +141,15 @@ try {
   pass('its answer woke the chat, which went on with it by itself');
 
   await until('The end of its row', async () => !(await row()));
-  await until('The badge', async () => (await pending()) === '1 pending chats');
+  assert.equal(await now(), 'Now, 0 need you, 0 working, 0 waiting, 0 finished', 'it is read');
   await picture('ended');
-  pass('its row left as it ended, and the chat counts alone');
+  pass('its row left as it ended, and its chat waits no more');
 
-  await window.click('ComboBox', 'Sub-chats');
-  const listed = await window.find('ListItem', new RegExp(`^${title}, Finished`));
-  await picture('listed');
-  await window.press(listed);
+  // It stands among what has finished, on the tab Work beside the chat, with what it answered.
+  await window.click('Button', new RegExp(`^${title}, Mango`));
   await until('Its row while it is on screen', row);
-  await until('The chat it works for, named above it', async () =>
-    (await window.parts(/./, /^Sub-chat of/)).some(({ width }) => width),
-  );
-  assert.equal(await pending(), '1 pending chats');
   await picture('opened');
-  pass('Sub-chats lists it for good and opens it');
+  pass('the side panel lists it for good and opens it');
 } finally {
   close();
   await leaveHome(home);

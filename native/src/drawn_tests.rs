@@ -446,7 +446,7 @@ fn the_pointer_goes_from_part_to_part_and_draws_neither(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn the_pointer_draws_what_it_passes_over(cx: &mut TestAppContext) {
     let (_, cx) = open(cx);
-    let messages = place("messages", cx).unwrap().center();
+    let messages = place("messages", cx).unwrap();
     let row = place("chat:c0", cx).unwrap().center();
     cx.simulate_mouse_move(row, None, Modifiers::default());
     frames(cx);
@@ -459,11 +459,15 @@ fn the_pointer_draws_what_it_passes_over(cx: &mut TestAppContext) {
     // The one it left and the one it came to, while they fade.
     let most = 2 * counts["sidebar/list"];
     assert!(counts["sidebar/line"] <= most, "{counts:?}");
-    cx.simulate_mouse_move(messages, None, Modifiers::default());
+    // Over the words of an answer, which answer it with nothing but another cursor.
+    let texts = cx.update(|window, _| window.drawn_texts()).into_iter();
+    let mut lines = texts.filter(|(text, _)| text.starts_with("It goes on"));
+    let words = lines.find(|(_, at)| messages.contains(&at.center()));
+    let words = words.unwrap().1.center();
+    cx.simulate_mouse_move(words, None, Modifiers::default());
     frames(cx);
     parts();
-    // Over words, which answer it with nothing but another cursor.
-    cx.simulate_mouse_move(messages + point(px(3.), px(3.)), None, Modifiers::default());
+    cx.simulate_mouse_move(words + point(px(3.), px(3.)), None, Modifiers::default());
     frames(cx);
     assert_eq!(parts(), BTreeSet::new());
 }

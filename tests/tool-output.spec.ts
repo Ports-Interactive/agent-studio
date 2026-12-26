@@ -317,10 +317,11 @@ test('a result is loaded once, waits while the host reads it, and missing result
   page,
 }) => {
   await startReply(page);
-  await emit(page, { kind: 'tool', tool: tool({ ...calls[0], status: 'running' }) });
+  const slow = { ...calls[0], status: 'running', elapsedMs: 12_000 };
+  await emit(page, { kind: 'tool', tool: tool(slow) });
   const status = row(page, 'git status --short');
   await status.locator('summary').click();
-  // While the command runs there is nothing to read yet.
+  // While the command runs there is nothing to read yet, where nobody said after a while what it prints.
   await expect(status.getByTestId('tool-result')).toContainText(
     'The output appears when the command finishes.',
   );
@@ -362,4 +363,79 @@ test('a result is loaded once, waits while the host reads it, and missing result
   const pruned = row(page, 'git diff --stat');
   await pruned.locator('summary').click();
   await expect(pruned.getByRole('alert')).toContainText('was not kept on the computer that ran it');
+});
+
+test('a running command shows what it prints as it does, at its end, and its result in its place', async ({
+  page,
+}) => {
+  await startReply(page);
+  const prints = (text: string, over = false) =>
+    page.evaluate(
+      ([text, over]) => ((window as any).liveOutputs = { 'claude:build': { text, over } }),
+      [text, over] as const,
+    );
+  const asks = () => page.evaluate(() => ((window as any).liveOutputCalls ?? []).length);
+  const build = calls.find((call) => call.id === 'claude:build')!;
+  const goesOn = (revision: number, elapsedMs: number) =>
+    emit(page, {
+      kind: 'tool',
+      tool: tool({ ...build, status: 'running', revision, elapsedMs }),
+    });
+  await goesOn(1, 2000);
+  const running = row(page, 'npm run build');
+  await expect(running).toBeVisible();
+  expect(await asks()).toBe(0);
+  // Nobody knows yet where it prints, as in its first seconds, nor after a while. Then it is known, and
+  // that it has printed nothing.
+  await running.locator('summary').click();
+  await expect.poll(asks).toBeGreaterThan(0);
+  const late = running.getByText('The output appears when the command finishes.');
+  await expect(late).toHaveCount(0);
+  await goesOn(2, 12_000);
+  await expect(late).toBeVisible();
+  await prints('');
+  await expect(running.getByTestId('tool-result')).toContainText('Nothing printed yet.');
+  await prints('module 0 built\nmodule 1 bu');
+  const output = running.getByRole('region', { name: 'Output text', exact: true });
+  await expect(output).toHaveText(/module 0 built\s*module 1 bu/);
+  // A long one stays at its end as more comes, until its reader scrolls up.
+  const log = buildLog.slice(0, 40_000);
+  await prints(log);
+  const lines = log.split('\n');
+  await expect(output).toContainText(lines.at(-2)!);
+  const fromEnd = () => output.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect.poll(fromEnd).toBeLessThan(2);
+  const more = buildLog.slice(0, 42_000);
+  await prints(more);
+  await expect(output).toContainText(more.split('\n').at(-2)!);
+  await expect.poll(fromEnd).toBeLessThan(2);
+  await output.evaluate((el) => (el.scrollTop = 100));
+  await prints(buildLog.slice(0, 44_000));
+  await expect(output).toContainText(buildLog.slice(0, 44_000).split('\n').at(-2)!);
+  expect(await output.evaluate((el) => el.scrollTop)).toBe(100);
+  // Closed, nothing more is read of it.
+  await running.locator('summary').click();
+  await prints(buildLog.slice(0, 46_000));
+  await page.waitForTimeout(300);
+  const before = await asks();
+  await prints(buildLog.slice(0, 48_000));
+  await page.waitForTimeout(300);
+  expect(await asks()).toBe(before);
+  await running.locator('summary').click();
+  await output.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(output).toContainText(buildLog.slice(0, 48_000).split('\n').at(-2)!);
+  // Its lines stay until the result was read, which shows from its end on.
+  await page.evaluate(() => ((window as any).holdToolOutput = true));
+  await emit(page, {
+    kind: 'tool',
+    tool: tool({ ...build, revision: 3, status: 'complete', output: summaries[build.id] }),
+  });
+  await expect(running.getByText('Loading output…')).toHaveCount(0);
+  await expect(output).toContainText('module 0 built');
+  await page.evaluate(() => {
+    (window as any).holdToolOutput = false;
+    (window as any).releaseToolOutput();
+  });
+  await expect(running.getByText('Exit code 0')).toBeVisible();
+  await expect.poll(fromEnd).toBeLessThan(2);
 });

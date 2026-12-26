@@ -78,6 +78,24 @@ Every desktop browser test checks each copy of a conversation its page syncs and
 
 Rendering collapsed content up front put about 8,500 elements inside closed disclosures. The element count catches that regression, because current style rules keep even that selection under 50 ms. Tighten a budget when the code gets faster, and keep them loose enough for a full parallel run.
 
+## What a running command prints
+
+Reading along what a command prints does not slow it (asked on 2026-12-26, before it was built: "if that can affect the performance of the command itself (the command run end up slower)"; `src-tauri/core/src/live_output.rs`). Claude Code has a command write straight into a file, and Codex reads it from a pipe and sends it on, whether or not somebody looks, so a reader adds nothing to what the command waits for. Measured on the reserved computer (32 logical cores) with commands that write into a file as Claude Code's do, and one reader that reads what is new ten times a second or rests, in turns, eight pairs of each:
+
+| Command                              | Alone    | Read along | Difference, with 95% of the spread |
+| ------------------------------------ | -------- | ---------- | ---------------------------------- |
+| 400,000 lines, as fast as it can     | 814 ms   | 808 ms     | 0.27% (-2.95 to 1.02%)             |
+| A line every 4 ms, working on a core | 1,333 ms | 1,328 ms   | -0.04% (-0.94 to 0.35%)            |
+| All 32 cores at work, 1,280 lines    | 1,145 ms | 1,119 ms   | -0.72% (-3.09 to 1.97%)            |
+
+The reader took 0.4 to 1.4% of one core, and the file was deleted under it as each command ended, as Claude Code does. The finished window, in a development build, which draws slower than the app as it ships, took 12 and 13% of one core beside a real Claude's command that printed 250 lines a second, and 28% with that command open: 0.15 of a core more, half a percent of that computer. What keeps it so:
+
+- Nothing stands between a command and its CLI, and a file is opened to be read alone, so that the CLI can still delete it.
+- A command is read only while something that shows it is drawn: an open call on the screen, not a folded or scrolled away one, nor any in a window nobody sees, which draws nothing. More is asked for once what came last was drawn.
+- The first look for a command's file goes through every folder Claude Code worked in (322 here, 66 ms on a busy computer), and later ones know where it is. Where none is found the looks come to be a second apart.
+- A reader asks from the line it is at, so that an answer holds what is new and not all there is. The window rests between two answers for 80 ms, or six times as long as the last one took to take in, and 0.7 seconds from another computer.
+- The window adds what came to the text on another thread, and draws the lines in sight alone, however many there are. What was watched and shows no more goes as results do: the latest 48 stay, and 48 MB of them.
+
 ## Profiling
 
 - Reproduce in headless Edge (`channel: 'msedge'`), the engine of the installed WebView2 runtime, with the fixture or the real workspace (`%LOCALAPPDATA%\com.vinicius.agentstudio\workspace.json`) loaded through a desktop mock. Print only timings and counts, never workspace content. Time a page that saves the real workspace over CDP alone: Playwright keeps every request's body, which froze the page for 100 to 260 ms with each 15 MB save and passed for the app's own freezes on 2026-12-07.

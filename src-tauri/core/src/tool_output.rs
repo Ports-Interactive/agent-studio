@@ -21,6 +21,7 @@ use std::{
 };
 
 pub mod files;
+pub mod whole;
 
 const DIRECTORY: &str = "tool-output";
 /// Runs not yet saved in the workspace keep their results this long.
@@ -657,13 +658,18 @@ fn write_call(
     let _ = std::fs::remove_dir_all(directory);
     std::fs::create_dir_all(directory).map_err(|_| "Cannot create the tool output folder")?;
     let mut written = 0;
-    for (name, text) in [
-        ("stdout.txt", &output.stdout),
-        ("stderr.txt", &output.stderr),
-    ] {
-        if !text.is_empty() {
-            written += write_file(&directory.join(name), text.as_bytes())?;
-        }
+    // What its CLI keeps whole in a file of its own is taken from there. Where that is gone, what the
+    // CLI handed over is all there is, and it says that it was shortened.
+    let printed = directory.join("stdout.txt");
+    let whole = output.file.as_ref().map(|file| file.copy(&printed));
+    let lacks = matches!(whole, Some(Err(_)));
+    if let Some(Ok(bytes)) = whole {
+        written += bytes;
+    } else if !output.stdout.is_empty() {
+        written += write_file(&printed, output.stdout.as_bytes())?;
+    }
+    if !output.stderr.is_empty() {
+        written += write_file(&directory.join("stderr.txt"), output.stderr.as_bytes())?;
     }
     let mut images = vec![];
     let mut omitted = 0;
@@ -743,7 +749,7 @@ fn write_call(
         tool_id: output.tool_id.clone(),
         exit_code: output.exit_code,
         start_line: output.start_line,
-        truncated: output.truncated,
+        truncated: output.truncated || lacks,
         images,
         images_omitted: omitted,
         models: kept,
@@ -1588,6 +1594,7 @@ mod tests {
             models: vec![],
             others: vec![],
             sent: false,
+            file: None,
         };
         output.images = [PNG, b"<svg/>".as_slice()]
             .iter()

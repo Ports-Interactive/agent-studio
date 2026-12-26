@@ -4,8 +4,8 @@ use super::{
         super::seen_end::AT_END,
         glide::{Glide, Rise},
     },
-    At, BEGINS, Blank, Column, Follows, Frame, Goes, Group, HAIR, LEAST, Laid, Place, Spot, Step,
-    Touch, UNDER,
+    At, BEGINS, Blank, Column, FAR, Follows, Frame, Goes, Group, HAIR, LEAST, Laid, Place, Spot,
+    Step, Touch, UNDER,
 };
 use std::time::Duration;
 
@@ -480,7 +480,7 @@ impl Column {
         let shows_all = laid.space > 0.;
         let following = match shows_all || longer <= AT_END {
             true => self.following || !shows_all && self.is_at_end(&laid),
-            false => self.is_at_end(&laid),
+            false => self.is_at_end(&laid) || self.following && self.goes_on(touch),
         };
         Ok(Laid {
             following,
@@ -488,6 +488,22 @@ impl Column {
             turn: self.turn,
             ..laid
         })
+    }
+
+    /// Whether what was pressed grows by itself at the chat's end, with no more than a line below it. Its
+    /// reader opened it to see that come, so the chat goes on following its end.
+    fn goes_on(&self, touch: &Touch) -> bool {
+        let Some((at, _)) = touch.anchors[1] else {
+            return false;
+        };
+        let rows = &self.groups[at.message].rows;
+        if rows.get(at.row).is_none_or(|row| !row.piece.goes_on) {
+            return false;
+        }
+        let own = rows[at.row + 1..].iter().map(|row| row.height);
+        let later = self.groups[at.message + 1..].iter();
+        let below: f64 = own.chain(later.map(|group| group.height)).sum();
+        below < FAR
     }
 
     /// The first of the rows its reader's opening something brought that nobody ever measured, and how high all
@@ -535,16 +551,15 @@ impl Column {
         let top = self.top_of(begins) - self.top_of(*first) + y + by;
         let under = (left + self.view - top - high).min(UNDER);
         let shows_whole = BEGINS + high + under <= self.view;
-        let goes_on = self.asks
+        let is_passed = self.asks
             || self.follows == Follows::AtOnce
             || self.is_named(&self.asked_for, begins)
             || top < 0. && !self.is_named(&self.stays, begins);
-        Ok(
-            match self.live && shows_whole || goes_on || left <= top - BEGINS {
-                true => (left, None),
-                false => (top - BEGINS, Some(begins)),
-            },
-        )
+        let goes_on = is_passed || self.live && shows_whole || left <= top - BEGINS;
+        Ok(match goes_on {
+            true => (left, None),
+            false => (top - BEGINS, Some(begins)),
+        })
     }
 
     /// The chat follows its end. Blank space below it is filled first, and what a running reply folds

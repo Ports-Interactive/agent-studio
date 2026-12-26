@@ -26,7 +26,7 @@ use crate::{
         timeline::tool_at,
     },
 };
-use gpui_kit::{App, SharedString};
+use gpui_kit::{App, SharedString, Window};
 use std::rc::Rc;
 
 /// What the reply does now, in a few words.
@@ -263,15 +263,21 @@ const BEFORE: usize = 12;
 
 /// What there is to see of what it does: of its call, else what it thinks where that is said nowhere else,
 /// else the steps of its plan around the one it is at, else what it saw last.
-fn look(does: &Does, lane: &Rc<Lane>, steps: &[Step], cx: &mut App) -> Option<El> {
+fn look(
+    does: &Does,
+    lane: &Rc<Lane>,
+    steps: &[Step],
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<El> {
     let frame = |own: El| el("div.look-in").child(own);
-    let told = |at: usize, cx: &mut App| {
+    let told = |at: usize, window: &mut Window, cx: &mut App| {
         let message = lane.message(cx)?;
         let told = Told::of(lane, message, at, cx)?;
-        glance::glance(lane, &told, cx)
+        glance::glance(lane, &told, window, cx)
     };
     let own = match does.call {
-        Some(at) => told(at, cx),
+        Some(at) => told(at, window, cx),
         None => {
             let folded = cx.own().chat.thoughts != Thoughts::Plain;
             let message = lane.message(cx).filter(|_| folded);
@@ -293,7 +299,7 @@ fn look(does: &Does, lane: &Rc<Lane>, steps: &[Step], cx: &mut App) -> Option<El
             .take(BEFORE)
             .collect()
     };
-    let last = before.into_iter().find_map(|at| told(at, cx))?;
+    let last = before.into_iter().find_map(|at| told(at, window, cx))?;
     Some(frame(last).class("past"))
 }
 
@@ -311,12 +317,12 @@ fn card(of: &Of, lane: &Rc<Lane>, does: Does, line: bool, cx: &mut App) -> Leaf 
         true => || apart(el("section.live.as-line")),
         false => || apart(el("section.live")),
     };
-    leaf(of.key("now"), version, sign, move |own, _, cx| {
+    leaf(of.key("now"), version, sign, move |own, window, cx| {
         let steps = of.read(cx).and_then(plan::steps).unwrap_or_default();
         let look = if line {
             None
         } else {
-            look(&does, &lane, &steps, cx)
+            look(&does, &lane, &steps, window, cx)
         };
         let plan = (!steps.is_empty() || more.is_some()).then(|| {
             let class = |status: StepStatus| match status {

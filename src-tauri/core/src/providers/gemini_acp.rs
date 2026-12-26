@@ -472,9 +472,9 @@ pub async fn run(
                         received = true;
                         bind(request, &session, true)?;
                     }
-                    for event in decoder.decode_acp(&value["params"]["update"]) { emit(channel, &cancel, event); }
-                    let outputs = decoder.take_tool_outputs();
-                    if let Some(channel) = channel { channel.outputs(outputs); }
+                    let events = decoder.decode_acp(&value["params"]["update"]);
+                    if let Some(channel) = channel { channel.takes(&mut decoder); }
+                    for event in events { emit(channel, &cancel, event); }
                 }
             }
         }

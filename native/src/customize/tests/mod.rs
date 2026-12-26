@@ -193,16 +193,16 @@ fn what_is_chosen_shows_at_once_and_can_be_taken_back(cx: &mut TestAppContext) {
     click("customize/undo", cx);
     assert_eq!(own(cx).limits, Limits::Bars);
     // The part as it was, in one step.
-    click("choice/composer/tall", cx);
+    click("choice/composer/card", cx);
     click("customize/restore", cx);
     assert_eq!(
         (own(cx).limits, own(cx).composer.word()),
-        (Limits::Line, "card")
+        (Limits::Line, "tall")
     );
     click("customize/undo", cx);
     assert_eq!(
         (own(cx).limits, own(cx).composer.word()),
-        (Limits::Bars, "tall")
+        (Limits::Bars, "card")
     );
     // The design's own shows for as long as the button is held.
     let holds = place("customize/first", cx).unwrap().center();
@@ -266,7 +266,17 @@ fn the_computers_meters_in_full_stand_above_the_buttons_they_are_among(cx: &mut 
     let all = ["meters", "usage", "gap", "settings"];
     assert_eq!(own(cx).foot, all);
     let of = |name: &str, cx: &mut VisualTestContext| place(name, cx).unwrap();
-    assert_eq!(of("piece/meters", cx).top(), of("piece/usage", cx).top());
+    let small = of("piece/meters", cx);
+    assert_eq!(small.top(), of("piece/usage", cx).top());
+    // Among them it is one of them, and another can go before it.
+    click("choice/meters/row", cx);
+    let row = of("piece/meters", cx);
+    assert_eq!(row.top(), of("piece/usage", cx).top());
+    assert!(row.size.width > small.size.width * 2., "{row:?}, {small:?}");
+    let usage = of("piece/usage", cx).center();
+    drag(usage, point(row.left() + px(4.), row.center().y), cx);
+    assert_eq!(own(cx).foot, ["usage", "meters", "gap", "settings"]);
+    click("customize/undo", cx);
     click("choice/meters/bars", cx);
     let above = |cx: &mut VisualTestContext| {
         let (row, usage) = (of("piece/meters", cx), of("piece/usage", cx));

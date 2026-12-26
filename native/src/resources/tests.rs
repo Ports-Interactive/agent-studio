@@ -234,14 +234,15 @@ fn who_uses_what_is_asked_for_only_while_the_page_shows(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn the_meters_in_full_have_their_room_before_the_chats_are_there(cx: &mut TestAppContext) {
+fn the_meters_have_their_room_before_the_chats_are_there(cx: &mut TestAppContext) {
     let there = cx.update(|cx| {
         let client = Staged::new(Value::Null).client(cx);
         let model = Model::new(client, Default::default(), cx);
         cx.set_global(model);
-        [Meters::Full, Meters::Compact].map(|how| meters(how, cx).is_some())
+        let mut all = Meters::ALL.iter();
+        all.all(|how| meters(*how, cx).is_some())
     });
-    assert_eq!(there, [cfg!(not(target_os = "macos")), false]);
+    assert_eq!(there, cfg!(not(target_os = "macos")));
 }
 
 #[gpui_kit::test]

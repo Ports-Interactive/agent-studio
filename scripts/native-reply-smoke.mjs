@@ -1,8 +1,9 @@
 // Opt-in check of the 2.0 window with a real agent (docs/MIGRATION-2.0.md, part 2): in a QA build on a
 // Windows desktop nobody sees (native-app.mjs), a new chat is written and sent, its reply runs a
 // command and answers, a message queued behind it goes by itself, and the window shows all of it, as
-// the app saved it. A window built again meanwhile shows the reply go on. Then the app starts again on
-// that chat as 2.0.0 left the ones of 1.x it refused, and the next message goes on in its session.
+// the app saved it. A window built again meanwhile shows the reply go on, and its command, opened, what
+// that prints as it prints it. Then the app starts again on that chat as 2.0.0 left the ones of 1.x it
+// refused, and the next message goes on in its session.
 //
 //   node scripts/native-reply-smoke.mjs [--built] [--keep]
 //
@@ -67,8 +68,8 @@ const said = (message) =>
     .map((block) => block.text)
     .join('\n');
 
-const first =
-  'Run the shell command `ping -n 9 127.0.0.1` once, which takes about eight seconds, then answer with exactly the word Marimba.';
+const PINGS = 25;
+const first = `Run the shell command \`ping -n ${PINGS} 127.0.0.1\` once in the foreground, which takes about ${PINGS} seconds, then answer with exactly the word Marimba.`;
 const second = 'Which word did I ask you to answer with? Answer with that word alone, in capitals.';
 const config = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
 const { desktop, start, close } = stage(home, {
@@ -110,6 +111,34 @@ try {
   });
   await window.activate();
   pass('a message waits behind the reply, which a window built again goes on showing');
+
+  // Its command is opened while it runs. Claude Code says after some seconds where one prints.
+  const command = () => saved().messages[1]?.blocks.find(({ tool }) => tool?.commandRun)?.tool;
+  /** How many answers of the ping show in what the open command printed, a box of its own once it is long. */
+  const answers = async () => {
+    const [printed] = await window.parts(/./, /^Output text\b/);
+    const text = `${printed?.name} ${printed?.value}`;
+    return text.match(/127\.0\.0\.1: bytes=32/g)?.length ?? 0;
+  };
+  await until('The command', () => command()?.status === 'running', 60_000);
+  await window.click('Button', new RegExp(`ping -n ${PINGS}`));
+  const seen = [];
+  await until(
+    'More of what it prints',
+    async () => {
+      const count = await answers();
+      if (count > (seen.at(-1) ?? 0)) seen.push(count);
+      return seen.length >= 4;
+    },
+    30_000,
+  );
+  assert.equal(command()?.status, 'running', `it still runs, at ${seen} answers`);
+  assert(seen.at(-1) < PINGS, 'and has more to print');
+  await picture('printing');
+  await until('Its result', () => command()?.status === 'complete', 60_000);
+  await until('All it printed', async () => (await answers()) === PINGS);
+  await picture('printed');
+  pass(`its command shows what it prints as it does (${seen.join(', ')} answers), then its result`);
 
   await until(
     'Both replies',

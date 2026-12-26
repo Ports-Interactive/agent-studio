@@ -27,6 +27,8 @@ struct Chat {
     words: HashSet<String>,
     /// How often each row became another version of itself.
     versions: BTreeMap<String, u64>,
+    /// The rows that grow at their end by themselves.
+    go_on: HashSet<String>,
     /// The rows that were measured by the last frame.
     measured: HashSet<String>,
     made: Vec<String>,
@@ -50,6 +52,7 @@ impl Chat {
             told: BTreeMap::new(),
             words: HashSet::new(),
             versions: BTreeMap::new(),
+            go_on: HashSet::new(),
             measured: HashSet::new(),
             made: Vec::new(),
             late: HashSet::new(),
@@ -155,6 +158,7 @@ impl Chat {
         let piece = |row: &String| {
             let version = self.versions.get(row).copied().unwrap_or_default();
             let piece = Piece::new(row.clone(), version, |_, _| div().into_any_element());
+            let piece = piece.goes_on(self.go_on.contains(row));
             match self.words.contains(row) {
                 true => piece.words(),
                 false => piece,
@@ -579,6 +583,67 @@ fn a_row_that_opens_within_itself_keeps_its_place_as_well() {
         }
         assert_eq!(chat.at("r17"), 0., "for as long as nothing fills it");
     }
+}
+
+/// A command that runs prints on where it is open, at the end of the chat.
+#[test]
+fn what_goes_on_below_as_it_is_opened_is_followed() {
+    let opens = |row: &str| {
+        let mut chat = Chat::new(20);
+        chat.live = true;
+        chat.frame();
+        chat.go_on.insert(row.into());
+        let at = chat.at(row);
+        chat.column.touched(Some(at + 50.));
+        chat.becomes(row, 260.);
+        chat.frame();
+        // It opens in its place.
+        assert_eq!(chat.at(row), at);
+        chat
+    };
+    let mut chat = opens("r19");
+    assert!(chat.follows());
+    // Its end then comes into view, slowly, and so does what it prints further on.
+    let before = chat.at("r19");
+    for _ in 0..4 {
+        chat.frame();
+    }
+    let moved = before - chat.at("r19");
+    assert!(moved > 0. && moved < 160., "by {moved}");
+    chat.rest();
+    assert_eq!(chat.at("r19"), VIEW - 260.);
+    chat.high("r19", 300.);
+    chat.rest();
+    assert_eq!(chat.at("r19"), VIEW - 300.);
+    // Its reader scrolls up, and stays there whatever comes.
+    chat.scroll(-120.);
+    let read = chat.at("r18");
+    chat.high("r19", 380.);
+    chat.rest();
+    assert_eq!(chat.at("r18"), read);
+    assert!(!chat.follows());
+    // One with more of the chat below it stays where it was opened: what is below is not what they look for.
+    let mut chat = opens("r17");
+    assert!(!chat.follows());
+    let read = chat.at("r17");
+    chat.high("r17", 400.);
+    chat.rest();
+    assert_eq!(chat.at("r17"), read);
+}
+
+/// A chat whose reader is further up stays there as they open something that goes on.
+#[test]
+fn what_goes_on_leaves_a_reader_further_up_alone() {
+    let mut chat = Chat::new(20);
+    chat.go_on.insert("r19".into());
+    chat.scroll(-60.);
+    assert!(!chat.follows());
+    let at = chat.at("r19");
+    chat.column.touched(Some(at + 10.));
+    chat.becomes("r19", 260.);
+    chat.rest();
+    assert_eq!(chat.at("r19"), at);
+    assert!(!chat.follows());
 }
 
 /// What a press opens may have to be read first, and stands there as a line until then.

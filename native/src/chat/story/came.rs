@@ -12,8 +12,8 @@ use super::{
 use crate::{
     format,
     kit::{Child, El, Press, el, many, print, sideways, time},
-    look::HasLook,
-    model::{Agent, HasModel, Message, Tool},
+    look::{HasLook, arranged::Pace},
+    model::{ActivityStatus, Agent, HasModel, Message, Tool},
     panels::{self, Beside},
     text::{Said, links},
     ui::{Code, Lines as _, code_lines},
@@ -22,6 +22,7 @@ use crate::{
         lane::Lane,
         outcome::Outcome,
         outputs::{self, Asked, Read, Reads, Shown},
+        printing::{self, Prints},
         subagents,
         visual::{Mark, does, file_language},
     },
@@ -62,6 +63,7 @@ pub fn returned(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<Returned> 
         run,
         tool: tool.id.clone(),
         full,
+        size: summary.bytes,
     };
     let file = does(tool, "read");
     let language = tool.path.as_deref().filter(|_| file);
@@ -82,6 +84,10 @@ pub fn returned(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<Returned> 
         ..asked.clone()
     };
     let shown = shown.or_else(|| outputs::known(&ends, cx).filter(|_| full));
+    // One that still runs in the background has the words of its launch as yet.
+    if shown.is_some() && tool.status != ActivityStatus::Running {
+        printing::has_result(lane, tool, cx);
+    }
     Some(Returned {
         lines: summary.lines as usize,
         asked,
@@ -118,6 +124,7 @@ pub fn score(lane: &Lane, message: &Message, tool: &Tool, cx: &App) -> Option<Sc
         run: message.run_id.clone().unwrap_or_default(),
         tool: tool.id.clone(),
         full,
+        size: tool.output.as_ref().map_or(0, |output| output.bytes),
     };
     let full = lane.is_open(&format!("full:{}", tool.id), cx);
     let shown = outputs::known(&of(full), cx).or_else(|| outputs::known(&of(false), cx))?;
@@ -149,8 +156,19 @@ pub fn came(
     match told.sort {
         Sort::Edit => parts.extend(changes(lane, tool, open, window, cx)),
         Sort::Test | Sort::Build | Sort::Run => {
+            let does = tool.command.as_deref().map(command::kind);
+            // What a command reads or lists is not for the chat's reader, unless it went wrong.
+            let quiet = matches!(does, Some(Mark::Read | Mark::List | Mark::Wait));
             if told.runs() {
                 parts.extend(last_time(lane, told, cx));
+                // Read calmly, what it prints comes whole, once all of it is there.
+                if !open && !quiet && cx.own().acts.pace == Pace::Live {
+                    let prints = printing::watched(lane, tool, true, id("printing"), window, cx);
+                    if let Some(code) = prints.something() {
+                        let lines = Printed::new(vec![code], Some(LINES), &cx.look());
+                        parts.push(printed(id("printed"), lines, window, cx));
+                    }
+                }
                 return parts;
             }
             // What it opens to shows all of it.
@@ -163,17 +181,16 @@ pub fn came(
             if let Some(score) = &told.score {
                 return went(score);
             }
-            let does = tool.command.as_deref().map(command::kind);
-            // What a command reads or lists is not for the chat's reader, unless it went wrong.
-            let quiet = matches!(does, Some(Mark::Read | Mark::List | Mark::Wait));
             if quiet && told.outcome != Outcome::Error {
                 return parts;
             }
             let streams = back.streams();
             let well = told.sort == Sort::Run && told.outcome != Outcome::Error;
-            let lines = match back.shown.is_some() {
-                true => Printed::new(streams, Some(LINES), &cx.look()).went(well),
-                false => {
+            let seen = seen(lane, tool, &back, cx);
+            let lines = match (back.shown.is_some(), seen) {
+                (true, _) => Printed::new(streams, Some(LINES), &cx.look()).went(well),
+                (_, Some(seen)) => Printed::new(vec![seen], Some(LINES), &cx.look()).went(well),
+                _ => {
                     let room = "\n".repeat(back.lines.min(LINES));
                     Printed::new(vec![Rc::new(Code::new(room))], None, &cx.look())
                 }
@@ -203,6 +220,13 @@ pub fn came(
         }
     }
     parts
+}
+
+/// What was seen of a command as it ran, for as long as its result is on its way.
+pub fn seen(lane: &Lane, tool: &Tool, back: &Returned, cx: &App) -> Option<Rc<Code>> {
+    let waits = back.shown.is_none() && back.failed.is_none();
+    let known = waits.then(|| printing::known(lane, tool, cx)).flatten();
+    known.as_ref().and_then(Prints::something)
 }
 
 /// The lines each file was changed in.

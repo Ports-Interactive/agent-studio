@@ -149,6 +149,7 @@ fn the_keyboard_goes_through_the_window_as_it_reads(cx: &mut TestAppContext) {
         "Button New chat in atlas",
         "Button One",
         "Button Move One to history",
+        "Button This computer",
         "Button Usage",
         "Button Settings",
         "Splitter Width of the sidebar",

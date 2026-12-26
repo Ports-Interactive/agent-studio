@@ -9,7 +9,7 @@
 //! it asked, and a window follows it, so it ends here whatever becomes of the device or the relay.
 use super::{checks, events, presence, Devices, Work, SOURCES};
 use crate::{
-    folders, live_usage, mcp, native_instructions, panics, plugins,
+    folders, live_output, live_usage, mcp, native_instructions, panics, plugins,
     protocol::RunEvent,
     providers::{self, RunRequest},
     relay_sync::{
@@ -69,7 +69,7 @@ fn holds(asked: &Asked) -> bool {
         "project" => true,
         "pulls" => matches!(of("request", "op"), Some("list" | "files")),
         "account" => of("input", "action") == Some("workspaceMessages"),
-        method => method.starts_with("toolOutput"),
+        method => method == "liveOutput" || method.starts_with("toolOutput"),
     }
 }
 
@@ -421,6 +421,8 @@ struct Output {
     count: usize,
     #[serde(default)]
     head: Option<u64>,
+    #[serde(default)]
+    after: Option<live_output::Place>,
 }
 
 /// What a request about a chat's settings names.
@@ -648,6 +650,10 @@ async fn answer(app: &App, request: &Arc<Request>, asked: Asked) -> Result<Value
         "toolOutput" => {
             let output: Output = read(args)?;
             written(requests::output(app, output.run_id, output.tool_id).await?)
+        }
+        "liveOutput" => {
+            let o: Output = read(args)?;
+            written(requests::live_output(app, o.run_id, o.tool_id, o.after).await)
         }
         "toolOutputImage" => {
             let o: Output = read(args)?;

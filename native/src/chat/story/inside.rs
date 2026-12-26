@@ -1,7 +1,7 @@
 //! All there is of a step, beneath its line once a press opened it: what it was given, what it printed
 //! whole, the pages and pictures it brought back.
 use super::{
-    came::{Returned, returned},
+    came::{Returned, returned, seen},
     code::{self, Printed},
     items::Sort,
     step::{Told, flips},
@@ -18,7 +18,9 @@ use crate::{
         command::apart,
         lane::Lane,
         outcome::{self, Outcome},
-        outputs, subagents,
+        outputs,
+        printing::{self, Prints},
+        subagents,
         visual::does,
     },
 };
@@ -27,6 +29,9 @@ use std::rc::Rc;
 
 /// How many lines of something show before it scrolls by itself.
 const TALL: usize = 18;
+/// Claude Code says some seconds into a command where that prints. Where nobody said so by now, in
+/// milliseconds, what it prints comes once it ends.
+const LATE: u64 = 10_000;
 
 /// The language of what a call is given as text of its own.
 fn json(text: &SharedString) -> Code {
@@ -58,7 +63,8 @@ struct Holds {
 }
 
 impl Holds {
-    fn of(lane: &Lane, message: &Message, told: &Told, cx: &App) -> Self {
+    /// `prints` tells that what it prints shows, which says all there is of how it gets on.
+    fn of(lane: &Lane, message: &Message, told: &Told, prints: bool, cx: &App) -> Self {
         let tool = &told.tool;
         let mut facts: Vec<(SharedString, SharedString)> = Vec::new();
         let looks = does(tool, "glob") || does(tool, "grep");
@@ -87,7 +93,7 @@ impl Holds {
             facts.push(("By".into(), name));
         }
         let mut notes: Vec<SharedString> = Vec::new();
-        if let Some(progress) = outcome::progress(tool).filter(|_| told.runs()) {
+        if let Some(progress) = outcome::progress(tool).filter(|_| told.runs() && !prints) {
             let at = tool.progress.as_ref().map_or(0, |own| own.at_elapsed_ms);
             notes.push(format!("{progress} at {}", format::elapsed(at as i64)).into());
         }
@@ -155,13 +161,25 @@ fn boxed(
     el("div.printed-box").child(own).child(copy)
 }
 
+/// Whether the command of a step still runs, beside its reply or after it too, so that more of what it
+/// prints can come.
+fn goes_on(told: &Told) -> bool {
+    let beside = matches!(told.outcome, Outcome::Background | Outcome::Left);
+    told.tool.command.is_some() && (told.runs() || beside)
+}
+
 /// All there is of the step `told`.
 pub fn inside(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> Vec<El> {
     let tool = &told.tool;
     let id = |part: &str| lane.key(format_args!("in/{}/{part}", tool.id));
+    let prints = goes_on(told).then(|| {
+        let waits = told.runs();
+        printing::watched(lane, tool, waits, id("printing"), window, cx)
+    });
+    let shows = matches!(prints, Some(Prints::Lines(_)));
     let Some(holds) = lane
         .message(cx)
-        .map(|message| Holds::of(lane, message, told, cx))
+        .map(|message| Holds::of(lane, message, told, shows, cx))
     else {
         return Vec::new();
     };
@@ -197,11 +215,108 @@ pub fn inside(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -
         let (code, set) = (Rc::new(json(&input)), code::given(cx));
         parts.push(boxed(id("input"), code, set, "Input text", window, cx));
     }
-    match back {
-        Some(back) => parts.extend(output(lane, told, &back, window, cx)),
-        None => parts.extend(silent(lane, told, cx).map(note)),
+    match (prints, back) {
+        // As it is printed, from where its reader is in it.
+        (Some(Prints::Lines(code)), _) if code.count() > 0 => {
+            parts.push(lines_of(lane, told, vec![code], true, window, cx));
+        }
+        (Some(Prints::Lines(_)), _) => parts.push(note("Nothing printed yet.")),
+        // Its computer says so in a moment.
+        (Some(Prints::Asked), None) => {}
+        (Some(Prints::Unknown), None) if tool.own_elapsed().unwrap_or(0) < LATE => {}
+        (_, Some(back)) => parts.extend(output(lane, told, &back, window, cx)),
+        (_, None) => parts.extend(never_told(lane, told, window, cx)),
     }
     parts
+}
+
+/// What stands for a result there is none of: what was seen of the command while it ran, as of one whose
+/// reply was stopped, or why there is nothing.
+fn never_told(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> Option<El> {
+    let known = printing::known(lane, &told.tool, cx).filter(|_| !told.runs());
+    match known.as_ref().and_then(Prints::something) {
+        Some(code) => Some(lines_of(lane, told, vec![code], false, window, cx)),
+        None => silent(lane, told, cx).map(note),
+    }
+}
+
+/// Lines one after another as one text.
+fn whole(streams: &[Rc<Code>]) -> SharedString {
+    match streams {
+        [one] => one.text().clone(),
+        streams => {
+            let texts: Vec<&str> = streams.iter().map(|code| code.text().as_ref()).collect();
+            texts.join("\n").into()
+        }
+    }
+}
+
+/// What a command printed, or what a file holds, in a box that scrolls by itself where it is long, until its
+/// reader has it unrolled. One whose lines still `come` stays at its end as they do.
+fn lines_of(
+    lane: &Rc<Lane>,
+    told: &Told,
+    streams: Vec<Rc<Code>>,
+    come: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let tool = &told.tool;
+    let id = |part: &str| lane.key(format_args!("in/{}/{part}", tool.id));
+    let file = does(tool, "read");
+    let expanded: SharedString = format!("expanded:{}", tool.id).into();
+    let unrolled = !come && lane.is_open(&expanded, cx);
+    let count: usize = streams.iter().map(|code| code.count()).sum();
+    let text = whole(&streams);
+    let (lines, high) = match streams.first().filter(|_| file) {
+        Some(code) => {
+            let set = code::read(code, cx);
+            let high = set.leading * TALL as f32;
+            (code_lines(id("output/lines"), code.clone(), set), high)
+        }
+        None => {
+            // How one that runs goes nobody knows yet: a line that tells of an error stands out until then.
+            let well = !come && told.sort == Sort::Run && told.outcome != Outcome::Error;
+            let printed = Printed::new(streams, None, &cx.look()).went(well);
+            let set = printed.set(cx);
+            let high = set.leading * TALL as f32;
+            (code_lines(id("output/lines"), Rc::new(printed), set), high)
+        }
+    };
+    let called = if file {
+        "File content text"
+    } else {
+        "Output text"
+    };
+    let copy = copies(text.clone());
+    let own = match count > TALL && !unrolled {
+        true => {
+            let inside = scroll_box(id("output/box"))
+                .both_ways()
+                .stays_at_end(come)
+                .stop(Role::Region, called, Some(text))
+                .max_h(high)
+                .child(lines);
+            el("div.printed.held").key(id("output/held")).put(inside)
+        }
+        false => {
+            let own = el("div.printed")
+                .role("label")
+                .says(format!("{called}: {text}"));
+            sideways(id("output"), own.put(lines), window, cx)
+        }
+    };
+    let more = (count > TALL && !come).then(|| {
+        let label = match unrolled {
+            true => "Show less".to_owned(),
+            false => format!("Show all {}", many(count, "line", "lines")),
+        };
+        el("button.dl-more")
+            .key(id("expand"))
+            .child(label)
+            .press(flips(lane, &expanded))
+    });
+    el("div.printed-box").child(own).child(copy).children(more)
 }
 
 /// What stands for a result there is nothing of.
@@ -248,73 +363,19 @@ fn output(
         );
     }
     let Some(shown) = &back.shown else {
-        if back.failed.is_none() {
+        if let Some(seen) = seen(lane, tool, back, cx) {
+            parts.push(lines_of(lane, told, vec![seen], false, window, cx));
+        } else if back.failed.is_none() {
             let lines = "\n".repeat(back.lines.min(TALL));
             let blank = Printed::new(vec![Rc::new(Code::new(lines))], None, &cx.look());
             parts.push(super::came::printed(id("blank"), blank, window, cx));
         }
         return parts;
     };
-    let file = does(tool, "read");
-    let expanded: SharedString = format!("expanded:{}", tool.id).into();
-    let unrolled = lane.is_open(&expanded, cx);
-    let count: usize = back.streams().iter().map(|code| code.count()).sum();
+    let streams = back.streams();
+    let count: usize = streams.iter().map(|code| code.count()).sum();
     if count > 0 {
-        let text: SharedString = {
-            let streams = back.streams();
-            let texts: Vec<&str> = streams.iter().map(|code| code.text().as_ref()).collect();
-            texts.join("\n").into()
-        };
-        let (lines, high) = match file {
-            true => {
-                let set = code::read(&shown.stdout, cx);
-                let high = set.leading * TALL as f32;
-                (
-                    code_lines(id("output/lines"), shown.stdout.clone(), set),
-                    high,
-                )
-            }
-            false => {
-                let well = told.sort == Sort::Run && told.outcome != Outcome::Error;
-                let printed = Printed::new(back.streams(), None, &cx.look()).went(well);
-                let set = printed.set(cx);
-                let high = set.leading * TALL as f32;
-                (code_lines(id("output/lines"), Rc::new(printed), set), high)
-            }
-        };
-        let called = if file {
-            "File content text"
-        } else {
-            "Output text"
-        };
-        let copy = copies(text.clone());
-        let own = match count > TALL && !unrolled {
-            true => {
-                let inside = scroll_box(id("output/box"))
-                    .both_ways()
-                    .stop(Role::Region, called, Some(text))
-                    .max_h(high)
-                    .child(lines);
-                el("div.printed.held").put(inside)
-            }
-            false => {
-                let own = el("div.printed")
-                    .role("label")
-                    .says(format!("{called}: {text}"));
-                sideways(id("output"), own.put(lines), window, cx)
-            }
-        };
-        let more = (count > TALL).then(|| {
-            let label = match unrolled {
-                true => "Show less".to_owned(),
-                false => format!("Show all {}", many(count, "line", "lines")),
-            };
-            el("button.dl-more")
-                .key(id("expand"))
-                .child(label)
-                .press(flips(lane, &expanded))
-        });
-        parts.push(el("div.printed-box").child(own).child(copy).children(more));
+        parts.push(lines_of(lane, told, streams, false, window, cx));
     }
     let output = &shown.output;
     if !output.stdout.complete || !output.stderr.complete {
@@ -366,9 +427,11 @@ fn output(
 /// The text of what the open step `told` holds, as `inside` draws it.
 pub fn said(lane: &Rc<Lane>, told: &Told, cx: &mut App) -> Vec<Said> {
     let tool = &told.tool;
+    let prints = printing::known(lane, tool, cx);
+    let prints = prints.as_ref().and_then(Prints::something);
     let Some(holds) = lane
         .message(cx)
-        .map(|message| Holds::of(lane, message, told, cx))
+        .map(|message| Holds::of(lane, message, told, prints.is_some(), cx))
     else {
         return Vec::new();
     };
@@ -388,7 +451,10 @@ pub fn said(lane: &Rc<Lane>, told: &Told, cx: &mut App) -> Vec<Said> {
             .or(tool.input.clone())
             .map(|input| json(&input).said()),
     );
-    if let Some(back) = back.filter(|back| back.shown.is_some()) {
+    let back = back.filter(|back| back.shown.is_some());
+    if let Some(prints) = prints.filter(|_| goes_on(told) || back.is_none()) {
+        said.push(prints.said());
+    } else if let Some(back) = back {
         let streams = back.streams();
         match streams.as_slice() {
             [] => {}

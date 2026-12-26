@@ -422,7 +422,11 @@ pub const PARTS: [Part; 9] = [
             pick(
                 "This computer",
                 "meters",
-                &[(w("compact"), "Compact"), (w("bars"), "Full")],
+                &[
+                    (w("compact"), "Compact"),
+                    (w("row"), "Same row"),
+                    (w("bars"), "Full"),
+                ],
             )
             .when(Arranged::has_meters),
         ],

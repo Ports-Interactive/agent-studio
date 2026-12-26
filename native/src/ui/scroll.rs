@@ -228,6 +228,13 @@ impl Scroller {
         }
     }
 
+    /// Whether it stands at its end, as it was laid out last, and nobody is moving it.
+    fn rests_at_end(&self, handle: &Handle) -> bool {
+        let (past, most) = reach(handle, Axis::Vertical);
+        let moves = self.glides[at(Axis::Vertical)].is_some() || self.held.is_some();
+        !moves && most - past <= px(0.5)
+    }
+
     /// Goes to `past`, at once.
     fn put(&mut self, axis: Axis, past: Pixels, handle: &Handle, cx: &mut Context<Self>) {
         let offset = handle.offset();
@@ -932,6 +939,8 @@ pub struct ScrollBox {
     gutter: bool,
     overflows: Option<bool>,
     drifts: Option<Drifts>,
+    /// It stays at its end as that moves on.
+    ends: bool,
     shows_through: bool,
     children: Vec<AnyElement>,
 }
@@ -951,6 +960,7 @@ pub fn scroll_box(id: impl Into<ElementId>) -> ScrollBox {
         overflows: None,
         drifts: None,
         shows_through: false,
+        ends: false,
         children: Vec::new(),
     }
 }
@@ -979,6 +989,13 @@ impl ScrollBox {
     /// Scrolls by `handle`, which others read and move too.
     pub fn track(mut self, handle: &ScrollHandle) -> Self {
         self.handle = Some(handle.clone());
+        self
+    }
+
+    /// Begins at its end, where `ends`, and stays there as what it holds grows, until its reader scrolls
+    /// up; and again once they are back there.
+    pub fn stays_at_end(mut self, ends: bool) -> Self {
+        self.ends = ends;
         self
     }
 
@@ -1040,6 +1057,9 @@ impl RenderOnce for ScrollBox {
         });
         let tracked = self.handle.unwrap_or(own);
         let handle: Handle = Rc::new(tracked.clone());
+        if self.ends && kept.read(cx).rests_at_end(&handle) {
+            tracked.scroll_to_bottom();
+        }
         let axes = self.axes;
         let known = self.overflows;
         let last = &mut cx.default_global::<Overflowed>().0;

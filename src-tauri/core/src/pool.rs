@@ -255,12 +255,15 @@ impl Process {
         // takes over a turn it began by itself (`Adopter`).
         let (out_tx, out_idle, out_lent, out_adopter) =
             (tx.clone(), idle.clone(), lent.clone(), adopter.clone());
+        let distribution = exe.wsl.as_ref().map(|wsl| wsl.distribution.clone());
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             // The start of a turn the parked CLI began by itself, until its message shows what
             // began it.
             let mut started = Starting::default();
             while let Ok(Some(line)) = lines.next_line().await {
+                // A line that names a file with what a command printed says what that holds.
+                let line = crate::tool_output::whole::noted(line, distribution.as_deref()).await;
                 if let Some(observer) = &observer {
                     observer(&line);
                 }

@@ -1,12 +1,14 @@
 //! What replies kept and showed: the results of their tool calls, kept on this computer by the run
-//! that made them (tool_output.rs), with their images, tables, documents, videos and 3D models; the
-//! artifacts saved to Downloads; and the icons of the sites they link to.
+//! that made them (tool_output.rs), with their images, tables, documents, videos and 3D models, and
+//! what a command prints while it runs (live_output.rs); the artifacts saved to Downloads; and the
+//! icons of the sites they link to.
 use super::{arguments, bytes, entries, json, Answer, Call, Entry};
-use crate::{artifacts, requests, site_icons, tool_output, App};
+use crate::{artifacts, live_output, requests, site_icons, tool_output, App};
 use std::sync::Arc;
 
 pub(super) const CALLS: &[Entry] = entries![
     Reads read_tool_output,
+    Reads read_live_output,
     Reads read_tool_output_image,
     Reads read_tool_output_model,
     Reads read_tool_output_model_file,
@@ -25,6 +27,16 @@ async fn read_tool_output(app: App, call: Call) -> Result<Answer, String> {
     arguments!(call, run_id: String, tool_id: String, full: Option<bool>);
     let _ = full;
     json(requests::output(&app, run_id, tool_id).await)
+}
+
+/// What the command of a call that runs printed since `after`, the place the answer before told. With
+/// one it waits until there is more, the command ended or some time went by; without, it answers at
+/// once.
+async fn read_live_output(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, run_id: String, tool_id: String, after: Option<live_output::Place>);
+    json(Ok::<_, String>(
+        requests::live_output(&app, run_id, tool_id, after).await,
+    ))
 }
 
 /// One image of a finished tool call's result.

@@ -23,6 +23,8 @@ pub struct Row {
 
 pub struct Diff {
     pub rows: Vec<Row>,
+    /// What assistive technology is told of it.
+    says: SharedString,
     longest: Vec<usize>,
     highest: u64,
 }
@@ -132,7 +134,10 @@ impl Diff {
                 });
             }
         }
+        let lines = rows.iter().map(|row| format!("{}{}", row.sign, row.text));
+        let lines = lines.collect::<Vec<_>>().join("\n");
         Self {
+            says: format!("Diff for {path}: {lines}").into(),
             longest: longest(rows.iter().map(|row| row.text.len())),
             highest: rows.iter().filter_map(|row| row.no).max().unwrap_or(0),
             rows,
@@ -236,6 +241,7 @@ pub fn diff(
     });
     let look = cx.look();
     let set = set(diff.highest, cx);
+    let says = diff.says.clone();
     let lines = Colored {
         diff,
         added: [look.diff_add_bg, look.diff_add_text],
@@ -243,8 +249,8 @@ pub fn diff(
     };
     let own = el("div.dl")
         .key(id.clone())
-        .role("region")
-        .says(format!("Diff for {path}"))
+        .role("label")
+        .says(says)
         .put(code_lines("lines", Rc::new(lines), set));
     sideways(id, own, window, cx)
 }

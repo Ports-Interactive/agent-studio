@@ -612,6 +612,13 @@ impl CodeLines {
             let bounds = Bounds::new(corner, size(to - from, set.leading));
             window.paint_quad(fill(bounds, set.selection));
         }
+        // The tests' own text system draws no letter.
+        #[cfg(test)]
+        if let (Some((from, x, _)), Some((_, to, last))) = (parts.first(), parts.last()) {
+            let room = size(*to + last.width() - *x, set.leading);
+            let bounds = Bounds::new(point(start + *x, origin.y), room);
+            window.note_drawn_text(&line.text[*from..], bounds);
+        }
         for (_, x, shaped) in parts {
             let corner = point(start + x, origin.y);
             let _ = shaped.paint(corner, set.leading, TextAlign::Left, None, window, cx);

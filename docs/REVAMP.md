@@ -162,6 +162,9 @@ user's words on each round decide where the two differ. For the window:
 - The device keeps the look under `agent-studio.look`, only what differs from the first one, beside the
   user's own looks and themes. The first start takes over what Settings → Appearance kept
   (`agent-studio.theme`, `agent-studio.appearance`), which stay as they are for 1.x.
+- The message box is Tall from the start, with room for three lines (asked for on 2026-12-26: "Make the tall chat box the
+  default style"), where the design began with Card. The page's copy here begins so too (`look.js`), so that the two are
+  still pictured alike. A look that names no shape of its own follows: all but Terminal, which has Line.
 - A chat whose reply ended while one its agent started works for it waits, on its row and in Now, and says for whom
   ("Waits for Review"), as one that a monitor watches does. The page has no such state: there the agent waits itself.
 - Snoozed, on top of History, holds the chats that are back since the last start of the app beside those that wait for
@@ -231,4 +234,4 @@ All else of it is built (2026-12-25).
 
 The window also has what the page has no place for, since nothing of today's may be lost: Stop while a question is
 open, 5-hour limits beside the weekly ones, costs per hour worked, the prompt a reply was sent with, and the computer's
-meters in full above the buttons of the sidebar's foot.
+meters in full on the row of the sidebar's foot or above it.

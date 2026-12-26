@@ -304,10 +304,16 @@ fn what_others_put_in_the_composer_joins_what_is_there(cx: &mut TestAppContext) 
 fn the_text_grows_with_what_is_written_and_then_scrolls(cx: &mut TestAppContext) {
     let mut stand = open(two(), at(ONE), cx);
     let height = |stand: &mut Stand| place("message", stand.cx).unwrap().size.height;
-    let rest = height(&mut stand);
-    stand.fill("One\nTwo\nThree");
+    // It has room for three lines from the start, and on a card for one.
     let three = height(&mut stand);
+    stand
+        .cx
+        .update(|_, cx| crate::look::set("composer", json!("card"), cx));
+    settle(stand.cx);
+    let rest = height(&mut stand);
     assert!(three > rest * 2.);
+    stand.fill("One\nTwo\nThree");
+    assert_eq!(height(&mut stand), three);
     stand.fill(&"A line\n".repeat(6));
     assert!(height(&mut stand) > three);
     stand.fill(&"A line\n".repeat(80));
@@ -315,13 +321,7 @@ fn the_text_grows_with_what_is_written_and_then_scrolls(cx: &mut TestAppContext)
     assert!(full > three && full <= px(220.), "{full}");
     stand.fill("");
     assert_eq!(height(&mut stand), rest);
-    // A new chat has room for more, and so does every one in the tall shape.
+    // A new chat has room for more in every shape.
     stand.new_chat();
     assert!(height(&mut stand) >= three);
-    stand.chat(ONE);
-    stand
-        .cx
-        .update(|_, cx| crate::look::set("composer", json!("tall"), cx));
-    settle(stand.cx);
-    assert_eq!(height(&mut stand), three);
 }

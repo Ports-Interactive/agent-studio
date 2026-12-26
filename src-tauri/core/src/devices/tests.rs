@@ -418,6 +418,38 @@ async fn a_request_names_an_account_or_a_computer_of_this_one() {
     assert_eq!(released["result"], Value::Null);
 }
 
+/// A phone reads what a command prints here while it runs: all there is of it, and then what comes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_reads_what_a_command_prints_while_it_runs() {
+    use crate::live_output::{Printing, Reply, Sent, Source};
+    let scene = Scene::open().await;
+    let (run, call, sent) = (id(), "codex:thread:call", Sent::default());
+    let reply = Reply::new(&scene.theater.app, &run, None).unwrap();
+    reply.begin(vec![Printing {
+        tool_id: call.into(),
+        source: Source::Sent(sent.clone()),
+    }]);
+    sent.push("one\ntw");
+    let mut args = json!({"runId": run, "toolId": call, "connectionId": ACCOUNT});
+    let first = scene.answer("liveOutput", args.clone()).await;
+    assert_eq!(first["status"], "complete");
+    let told = first["result"].clone();
+    assert_eq!(
+        (&told["lines"], &told["line"]),
+        (&json!("one\n"), &json!("tw"))
+    );
+    args["after"] = json!({"from": told["from"], "seen": told["seen"], "known": told["known"]});
+    let next = id();
+    scene.asks(&next, "liveOutput", args).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let status = scene.relay.job(&next)["status"].clone();
+    assert!(status == "running" || status == "queued", "{status}");
+    sent.push("o\n");
+    let next = scene.ended(&next).await;
+    assert_eq!(next["result"]["lines"], "two\n");
+    assert_eq!(next["result"]["over"], false);
+}
+
 /// A phone looks at what a reply edited here, undoes one of its files, brings that back and undoes all of
 /// them, and the chat says each time what is undone.
 #[tokio::test(flavor = "multi_thread")]

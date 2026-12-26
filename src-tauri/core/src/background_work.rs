@@ -21,10 +21,12 @@ mod stops;
 
 pub use stops::stop;
 
+use crate::live_output;
 use crate::pool::OutputObserver;
-use crate::protocol::activity::{status, ToolActivity, ToolDecoder};
+use crate::protocol::activity::{status, CapturedOutput, ToolActivity, ToolDecoder};
 use crate::protocol::prompt_cache;
 use crate::protocol::workflow::{Snapshot as Workflows, WorkflowDecoder};
+use crate::tool_output::{whole::Whole, Recorder};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -122,6 +124,18 @@ pub enum Event {
     Tool(Box<Outcome>),
     /// The native workflows of a reply that handed over its process, for that saved reply.
     Workflow(Box<WorkflowOutcome>),
+    /// What this computer alone keeps of a command a reply left running, which no window is told.
+    #[serde(skip)]
+    Kept { run_id: String, what: Box<Kept> },
+}
+
+/// What a command a reply left running printed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kept {
+    /// More of it, as Codex sends it.
+    More { tool_id: String, text: String },
+    /// All of it, once it ended.
+    Output(CapturedOutput),
 }
 
 /// A reply that handed its process to the conversation's next reply while its sub-agents or
@@ -131,7 +145,9 @@ struct Handed {
     tools: ToolDecoder,
     workflows: WorkflowDecoder,
     /// Keeps the results of the sub-agents' later calls with that reply's other results.
-    outputs: Option<crate::tool_output::Recorder>,
+    outputs: Option<Recorder>,
+    /// Knows where the commands of those calls print.
+    printing: Option<live_output::Reply>,
 }
 
 impl Handed {
@@ -428,6 +444,13 @@ impl Watch {
             tool,
         }))
     }
+    /// What the command of `tracked` printed, kept before a window hears that it ended.
+    fn keeps(&self, tracked: &Tracked, output: CapturedOutput) -> Event {
+        Event::Kept {
+            run_id: tracked.run_id.clone(),
+            what: Box::new(Kept::Output(output)),
+        }
+    }
     fn send(&self, events: Vec<Event>) {
         for event in events {
             (self.emit)(event);
@@ -674,15 +697,61 @@ impl Watch {
             if let Some(ms) = params["item"]["durationMs"].as_u64() {
                 tracked.tool.elapsed_ms = Some(ms.min(MAX_ELAPSED_MS));
             }
+            if let Some(text) = params["item"]["aggregatedOutput"].as_str() {
+                let code = params["item"]["exitCode"].as_i64();
+                let output = tracked.tool.returned(text.into(), code);
+                events.push(self.keeps(&tracked, output));
+            }
             events.push(self.outcome(tracked, outcome));
             events.push(self.list(&state));
         }
         self.send(events);
     }
+    /// Codex sent more of what a command a reply left running prints.
+    fn codex_sent(&self, line: &str) {
+        let left = |t: &Tracked| t.detached && t.tool.id.starts_with("codex:");
+        if !self
+            .state
+            .lock()
+            .is_ok_and(|state| state.tracked.iter().any(left))
+        {
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        let params = &value["params"];
+        let (Some(thread), Some(item), Some(text)) = (
+            params["threadId"].as_str(),
+            params["itemId"].as_str(),
+            params["delta"].as_str(),
+        ) else {
+            return;
+        };
+        let tool_id = format!("codex:{thread}:{item}");
+        let run_id = self.state.lock().ok().and_then(|state| {
+            let mut tracked = state.tracked.iter();
+            let own = tracked.find(|t| t.detached && t.tool.id == tool_id)?;
+            Some(own.run_id.clone())
+        });
+        if let Some(run_id) = run_id {
+            let more = Kept::More {
+                tool_id,
+                text: text.into(),
+            };
+            self.send(vec![Event::Kept {
+                run_id,
+                what: Box::new(more),
+            }]);
+        }
+    }
     /// Each stdout line of the CLI, including while its process is parked between replies.
     pub fn observe(&self, line: &str) {
         if line.contains("\"item/completed\"") && line.contains("\"commandExecution\"") {
             return self.codex_ended(line);
+        }
+        if line.contains("\"item/commandExecution/outputDelta\"") {
+            return self.codex_sent(line);
         }
         if line.contains(stops::PREFIX) {
             if let Ok(value) = serde_json::from_str::<Value>(line) {
@@ -810,12 +879,16 @@ impl Watch {
                 };
                 match state.tracked.iter().position(|t| t.tool.id == id) {
                     Some(index) if state.tracked[index].detached => {
-                        let tracked = state.tracked.remove(index);
+                        let mut tracked = state.tracked.remove(index);
                         if tracked.tool.is_monitor() {
                             self.monitor_ended(state);
                         }
                         // No reply records a call of a turn the CLI began by itself.
                         if !tracked.unseen {
+                            if let Some(whole) = Whole::of(value) {
+                                let output = tracked.tool.printed(whole);
+                                events.push(self.keeps(&tracked, output));
+                            }
                             events.push(self.outcome(tracked, outcome));
                         }
                         events.push(self.list(state));
@@ -961,13 +1034,15 @@ impl Watch {
         &self,
         run_id: &str,
         (tools, workflows): (ToolDecoder, WorkflowDecoder),
-        outputs: Option<crate::tool_output::Recorder>,
+        outputs: Option<Recorder>,
+        printing: Option<live_output::Reply>,
     ) {
         let handed = Handed {
             run_id: run_id.into(),
             tools,
             workflows,
             outputs,
+            printing,
         };
         if let Ok(mut state) = self.state.lock() {
             if handed.running() {
@@ -998,6 +1073,10 @@ impl Watch {
                 for output in outputs {
                     recorder.record(output);
                 }
+            }
+            let printing = handed.tools.take_printing();
+            if let Some(own) = &handed.printing {
+                own.begin(printing);
             }
             let workflows = handed.workflows.decode(value);
             events.extend(self.reports(&handed.run_id, tools, workflows));
@@ -1076,13 +1155,25 @@ pub fn watch(app: &crate::App, conversation: &str) -> Arc<Watch> {
     let reservations = app
         .try_state::<Arc<crate::reservations::Broker>>()
         .map(|broker| broker.inner().clone());
+    let live = app
+        .try_state::<Arc<live_output::Live>>()
+        .map(|live| live.inner().clone());
+    let chat = conversation.to_owned();
     let watch = Watch::new(
         conversation,
         Box::new(move |event| {
+            if let Event::Kept { run_id, what } = event {
+                return keep(&emitter, live.as_deref(), &chat, &run_id, *what);
+            }
+            if let (Some(live), Event::Tool(outcome)) = (&live, &event) {
+                if outcome.tool.status != "running" {
+                    live.ended(&outcome.run_id, &outcome.tool.id);
+                }
+            }
             let listing = matches!(event, Event::Snapshot(_));
             // What reports after its reply ended goes into that reply's record (reply_record.rs).
             let reported = match &event {
-                Event::Snapshot(_) => None,
+                Event::Snapshot(_) | Event::Kept { .. } => None,
                 Event::Tool(outcome) => serde_json::to_value(&outcome.tool).ok().map(|tool| {
                     let event = serde_json::json!({"kind": "tool", "tool": tool});
                     (&outcome.conversation_id, &outcome.run_id, event)
@@ -1116,6 +1207,29 @@ pub fn watch(app: &crate::App, conversation: &str) -> Arc<Watch> {
         registry.register(&watch);
     }
     watch
+}
+
+/// Keeps what a command printed that `run` of the chat `chat` left running.
+fn keep(app: &crate::App, live: Option<&live_output::Live>, chat: &str, run: &str, what: Kept) {
+    match what {
+        Kept::More { tool_id, text } => {
+            if let Some(live) = live {
+                live.sent(run, &tool_id, &text);
+            }
+        }
+        Kept::Output(mut output) => {
+            // Where Codex left its middle out, who watched it saw all of it.
+            let all = live.and_then(|live| live.completes(run, &output.tool_id, &output.stdout));
+            if let Some(all) = all {
+                output.stdout = all;
+            }
+            if output.holds_something() {
+                if let Some(recorder) = Recorder::new(app, chat, run) {
+                    recorder.record(output);
+                }
+            }
+        }
+    }
 }
 
 /// Feed the CLI's output to the account usage observer and the background watch.
@@ -1201,7 +1315,7 @@ mod tests {
                 .iter()
                 .map(|r| (r.id.as_str(), r.kind, r.label.as_str()))
                 .collect(),
-            Event::Tool(_) | Event::Workflow(_) => panic!("expected a snapshot"),
+            other => panic!("expected a snapshot: {other:?}"),
         }
     }
     /// Launch a background call through the real decoder, as a reply reports it.
@@ -1217,6 +1331,88 @@ mod tests {
     }
     fn line(value: Value) -> String {
         value.to_string()
+    }
+
+    /// What this computer kept of the command of `event`, by its run.
+    fn kept(event: &Event) -> (&str, &Kept) {
+        match event {
+            Event::Kept { run_id, what } => (run_id, what),
+            other => panic!("nothing was kept: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn what_a_command_left_running_prints_is_kept_on_this_computer() {
+        let (watch, events) = watch();
+        let mut decoder = ToolDecoder::default();
+        watch.follow("run-1");
+        decoder.codex_server(&json!({"method":"item/started","params":{"threadId":"thread","turnId":"t","item":{"type":"commandExecution","id":"srv","command":"npm run dev","status":"inProgress"}}}), "thread");
+        watch.tool("run-1", &decoder.left_running("codex:thread:srv").unwrap());
+        let build = launch(
+            &mut decoder,
+            "build",
+            "Bash",
+            json!({"description":"Build","run_in_background":true}),
+            json!({"backgroundTaskId":"b1"}),
+        );
+        watch.tool("run-1", &build);
+        let sends = |item: &str| {
+            line(
+                json!({"method":"item/commandExecution/outputDelta","params":{"threadId":"thread",
+                "turnId":"t","itemId":item,"delta":"ready\n"}}),
+            )
+        };
+        taken(&events);
+        // While their reply runs its own decoder has them.
+        watch.observe(&sends("srv"));
+        assert!(taken(&events).is_empty());
+        watch.detach("run-1");
+        taken(&events);
+        watch.observe(&sends("another"));
+        assert!(taken(&events).is_empty());
+        watch.observe(&sends("srv"));
+        let more = Kept::More {
+            tool_id: "codex:thread:srv".into(),
+            text: "ready\n".into(),
+        };
+        assert_eq!(kept(&taken(&events)[0]), ("run-1", &more));
+        // What they printed is kept before their end is told, which says how much that was.
+        watch.observe(&line(
+            json!({"method":"item/completed","params":{"threadId":"thread",
+            "turnId":"t","item":{"type":"commandExecution","id":"srv","status":"failed",
+            "exitCode":7,"aggregatedOutput":"ready\nbye\n"}}}),
+        ));
+        let ended = taken(&events);
+        let (run, Kept::Output(output)) = kept(&ended[0]) else {
+            panic!("its output is kept: {:?}", ended[0]);
+        };
+        assert_eq!((run, output.stdout.as_str()), ("run-1", "ready\nbye\n"));
+        assert_eq!(
+            outcome_of(&ended[1]),
+            ("run-1", "codex:thread:srv", "error")
+        );
+        let Event::Tool(outcome) = &ended[1] else {
+            unreachable!()
+        };
+        let told = serde_json::to_value(&outcome.tool).unwrap();
+        assert_eq!(told["output"], json!({"lines":2,"bytes":10,"exitCode":7}));
+        // Claude Code names the file it wrote it to, which its line was told of (`whole::noted`).
+        let mut notice = json!({"type":"system","subtype":"task_notification","task_id":"b1",
+            "tool_use_id":"build","status":"completed","output_file":"C:\\tasks\\b1.output"});
+        notice["studio_output"] = json!({"path":"C:\\tasks\\b1.output","bytes":30,"lines":3,
+            "exitCode":0});
+        watch.observe(&line(notice));
+        let ended = taken(&events);
+        let (_, Kept::Output(output)) = kept(&ended[0]) else {
+            panic!("its output is kept: {:?}", ended[0]);
+        };
+        assert_eq!(output.file.as_ref().map(|file| file.bytes), Some(30));
+        let Event::Tool(outcome) = &ended[1] else {
+            panic!("its end is told: {:?}", ended[1]);
+        };
+        let told = serde_json::to_value(&outcome.tool).unwrap();
+        assert_eq!(told["output"], json!({"lines":3,"bytes":30,"exitCode":0}));
+        assert!(!told.to_string().contains("b1.output"), "nor where it lay");
     }
 
     #[test]
@@ -2206,6 +2402,7 @@ mod tests {
             "run-1",
             (background_agent(), WorkflowDecoder::default()),
             None,
+            None,
         );
         // The next reply's own lines and tasks stay with it.
         for own in [
@@ -2243,11 +2440,13 @@ mod tests {
             "run-1",
             (background_agent(), WorkflowDecoder::default()),
             None,
+            None,
         );
         // A reply whose sub-agents had all finished is not kept.
         watch.adopt(
             "run-2",
             (ToolDecoder::default(), WorkflowDecoder::default()),
+            None,
             None,
         );
         watch.ended();

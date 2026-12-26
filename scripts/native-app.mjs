@@ -198,6 +198,12 @@ export function windowOf(desktop, app, title = product) {
       async () => (await parts(role, name)).find(({ width, enabled }) => width && enabled),
       timeout,
     );
+  /** The page of Settings by that name, which the sidebar may have a button of the same name before. */
+  const settings = async (name) => {
+    await click('Button', 'Settings');
+    await find('Button', 'Sync and data');
+    await press((await parts('Button', name)).filter(({ width }) => width).at(-1));
+  };
   const press = async ({ x, y, width, height }) => {
     await desktop.click(Math.round(x + width / 2), Math.round(y + height / 2));
     await sleep(250);
@@ -240,6 +246,7 @@ export function windowOf(desktop, app, title = product) {
     reach,
     press,
     click,
+    settings,
     /** Opens a chat of History, where a start of the app moves them. */
     openChat: async (title) => {
       await click('TabItem', /^History/);

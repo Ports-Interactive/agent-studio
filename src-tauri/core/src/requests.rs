@@ -3,8 +3,8 @@
 //! mentions, titles and folder icons of an account, the results a reply kept, steering, file Undo,
 //! sign-in and letting a chat's CLI go. Each resolves the account's profile and runs under it.
 use crate::{
-    context, folder_icons, folders, live_usage, mentions, models, pool, profiles, providers,
-    runner, sends, sign_in, titles, tool_output, undo, usage, App,
+    context, folder_icons, folders, live_output, live_usage, mentions, models, pool, profiles,
+    providers, runner, sends, sign_in, titles, tool_output, undo, usage, App,
 };
 use serde::Deserialize;
 use std::{collections::BTreeMap, sync::Arc};
@@ -209,6 +209,17 @@ fn kept(app: &App) -> Result<(std::path::PathBuf, Arc<tool_output::Pending>), St
 pub async fn output(app: &App, run: String, tool: String) -> Result<tool_output::View, String> {
     let (root, pending) = kept(app)?;
     tool_output::read(root, pending, run, tool).await
+}
+
+/// What the command of a call prints while it runs, since `after`: see `live_output::Live::read`.
+pub async fn live_output(
+    app: &App,
+    run: String,
+    tool: String,
+    after: Option<live_output::Place>,
+) -> live_output::Part {
+    let live = app.state::<Arc<live_output::Live>>().inner().clone();
+    live.read(&run, &tool, after).await
 }
 
 /// One image of a finished call's result.

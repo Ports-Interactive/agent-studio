@@ -138,6 +138,135 @@ fn outline(events: &[RunEvent]) -> Vec<String> {
     lines
 }
 
+/// What a reader who has the first command of a reply open gets of it, each part with when it came, until
+/// that is over.
+fn watches(
+    live: &std::sync::Arc<crate::live_output::Live>,
+    run: &str,
+    calls: tokio::sync::mpsc::UnboundedReceiver<String>,
+) -> tokio::task::JoinHandle<Vec<(std::time::Instant, crate::live_output::Part)>> {
+    let (live, run, mut calls) = (live.clone(), run.to_owned(), calls);
+    tokio::spawn(async move {
+        let call = calls.recv().await.expect("a command runs");
+        let mut parts = vec![(
+            std::time::Instant::now(),
+            live.read(&run, &call, None).await,
+        )];
+        loop {
+            let last = &parts.last().unwrap().1;
+            if last.over {
+                return parts;
+            }
+            let part = live.read(&run, &call, Some(last.place)).await;
+            parts.push((std::time::Instant::now(), part));
+        }
+    })
+}
+
+/// A command in the foreground and one in the background are read as they print, and the results the
+/// reply keeps have all of both.
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_commands_are_read_while_they_run() {
+    use crate::live_output::{Live, Reply};
+    let long = "for i in $(seq 1 3000); do echo \"line $i of a long output\"; done; for i in 1 2 3 4 5 6 7 8; do echo \"tick $i\"; sleep 1; done";
+    for (how, command) in [
+        ("in the foreground", long),
+        (
+            "with run_in_background true, then wait for it with await_background_tasks",
+            "for i in 1 2 3 4 5 6; do echo \"tick $i\"; sleep 1; done",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = root.path().join("chat-runtime");
+        std::fs::create_dir_all(&runtime).unwrap();
+        let text = format!("This is an Agent Studio integration test in a disposable folder. Run this exact command once with the Bash tool, {how}, and nothing else: {command}\nThen reply with: done");
+        let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"claude","model":"haiku","instructions":""},"messages":[{"role":"user","text":text}]})).unwrap();
+        request.conversation_id = Some(uuid::Uuid::new_v4().to_string());
+        request.native_session =
+            crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+        let exe = crate::providers::resolve("claude").await.unwrap();
+        let mut launch = crate::providers::chat_command(&request, &runtime, &exe)
+            .await
+            .unwrap();
+        let mut process = crate::pool::Process::new(
+            exe,
+            launch.spawn().unwrap(),
+            "real-live-output-test".into(),
+            request.native_session.as_ref().unwrap().id().to_string(),
+        )
+        .unwrap();
+        let live = std::sync::Arc::new(Live::default());
+        let (begins, calls) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let channel = EventSink::new(move |event| {
+            if let RunEvent::Tool { tool } = &event {
+                if tool.runs_command() && tool.command().is_some() && tool.status == "running" {
+                    let _ = begins.send(tool.id.clone());
+                }
+            }
+            let _ = tx.send((std::time::Instant::now(), event));
+            Ok(())
+        })
+        .with_outputs(crate::tool_output::Recorder::detached(&request.run_id))
+        .with_printing(Reply::over(&live, &request.run_id));
+        let watched = watches(&live, &request.run_id, calls);
+        let mut questions = Questions::default()
+            .open(&request.run_id, None, channel.clone())
+            .unwrap();
+        let turn = stream_turn(
+            &mut process,
+            &request,
+            Some(&channel),
+            CancellationToken::new(),
+            Some(&mut questions),
+            false,
+        );
+        let result = tokio::time::timeout(Duration::from_secs(180), turn).await;
+        process.kill().await;
+        assert_eq!(result.expect("timed out").unwrap().0, "complete");
+        let parts = tokio::time::timeout(Duration::from_secs(5), watched)
+            .await
+            .expect("its end is told")
+            .unwrap();
+        drop(channel);
+        let mut last = None;
+        while let Ok((at, event)) = received.try_recv() {
+            if let RunEvent::Tool { tool } = event {
+                if tool.command().is_some() && tool.status == "complete" {
+                    last = Some((at, serde_json::to_value(&tool).unwrap()));
+                }
+            }
+        }
+        let (ended, tool) = last.expect("the command ended");
+        let printed: String = parts.iter().map(|(_, part)| part.lines.as_str()).collect();
+        let ticks = printed
+            .lines()
+            .filter(|line| line.starts_with("tick"))
+            .count();
+        let output = &tool["output"];
+        eprintln!(
+            "{how}: {} parts, {} lines, the first {:.1} s before its end; result {output}",
+            parts.len(),
+            printed.lines().count(),
+            parts
+                .iter()
+                .find(|(_, part)| !part.lines.is_empty())
+                .map_or(0., |(at, _)| ended.duration_since(*at).as_secs_f64()),
+        );
+        assert!(ticks >= 5, "{printed}");
+        let early = parts.iter().filter(|(at, part)| {
+            !part.lines.is_empty() && *at + Duration::from_millis(500) < ended
+        });
+        assert!(early.count() >= 3, "it came as it was printed");
+        // Claude Code hands over the beginning of a long one alone, and what one in the background printed
+        // lies in a file: the result has all of either.
+        let expected = if command == long { 3008 } else { 6 };
+        assert_eq!(output["lines"], expected, "{output}");
+        assert_eq!(output["exitCode"], 0);
+    }
+}
+
 #[tokio::test]
 #[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
 async fn installed_claude_reply_waits_for_declared_tests_but_not_servers() {

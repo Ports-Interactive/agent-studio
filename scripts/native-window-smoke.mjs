@@ -162,8 +162,7 @@ try {
   }
   pass('a call near the end of a chat opens and closes where it is');
 
-  await window.click('Button', 'Settings');
-  await window.click('Button', 'This computer');
+  await window.settings('This computer');
   const keeps = 'Keep running in the tray';
   assert.equal((await window.find('CheckBox', keeps)).toggled, 'On');
   await picture('settings');

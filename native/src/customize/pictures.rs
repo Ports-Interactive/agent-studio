@@ -2,7 +2,7 @@
 //! names: the design's own (native/pictures/mock/page/studio.js), whose colors its sheets give them, and those of
 //! what the window alone has.
 
-pub const PICTURES: [(&str, &str); 92] = [
+pub const PICTURES: [(&str, &str); 93] = [
     (
         "chat.folds/end",
         r#"<rect class="f" x="2" y="2" width="60" height="40" rx="4"/><path class="o" d="M9 10l3 2.6-3 2.6"/><rect class="l" x="16" y="11.5" width="22" height="2" rx="1"/><rect class="t" x="9" y="22" width="46" height="2" rx="1"/><rect class="t" x="9" y="29" width="36.800000000000004" height="2" rx="1"/>"#,
@@ -271,6 +271,10 @@ pub const PICTURES: [(&str, &str); 92] = [
     (
         "meters/compact",
         r#"<rect class="f" x="2" y="2" width="60" height="40" rx="4"/><rect class="l" x="8" y="8" width="40" height="2" rx="1"/><rect class="l" x="8" y="14" width="32" height="2" rx="1"/><rect class="b" x="8" y="25" width="3.4" height="11" rx="1"/><rect class="a" x="8" y="32" width="3.4" height="4" rx="1"/><rect class="b" x="13" y="25" width="3.4" height="11" rx="1"/><rect class="a" x="13" y="28" width="3.4" height="8" rx="1"/><rect class="b" x="18" y="25" width="3.4" height="11" rx="1"/><rect class="a" x="18" y="30.5" width="3.4" height="5.5" rx="1"/><rect class="b" x="30" y="29" width="6" height="6" rx="1.5"/><rect class="b" x="49" y="29" width="6" height="6" rx="1.5"/>"#,
+    ),
+    (
+        "meters/row",
+        r#"<rect class="f" x="2" y="2" width="60" height="40" rx="4"/><rect class="l" x="8" y="8" width="40" height="2" rx="1"/><rect class="l" x="8" y="14" width="32" height="2" rx="1"/><rect class="l" x="7" y="28" width="5" height="2" rx="1"/><rect class="b" x="7" y="32.5" width="9" height="3" rx="1.5"/><rect class="a" x="7" y="32.5" width="4" height="3" rx="1.5"/><rect class="l" x="18.5" y="28" width="5" height="2" rx="1"/><rect class="b" x="18.5" y="32.5" width="9" height="3" rx="1.5"/><rect class="a" x="18.5" y="32.5" width="6" height="3" rx="1.5"/><rect class="l" x="30" y="28" width="5" height="2" rx="1"/><rect class="b" x="30" y="32.5" width="9" height="3" rx="1.5"/><rect class="a" x="30" y="32.5" width="2.5" height="3" rx="1.5"/><rect class="b" x="42.5" y="29.5" width="6" height="6" rx="1.5"/><rect class="b" x="51" y="29.5" width="6" height="6" rx="1.5"/>"#,
     ),
     (
         "motion/calm",

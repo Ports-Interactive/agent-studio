@@ -100,6 +100,8 @@ pub struct Piece {
     points: Option<SharedString>,
     /// It is moved as it was drawn while the chat scrolls (`slides`).
     slides: bool,
+    /// It grows at its end by itself, which is what its reader has it open for (`goes_on`).
+    goes_on: bool,
 }
 
 /// The message the pointer rests on, of the chat the window shows.
@@ -139,6 +141,7 @@ impl Piece {
             says: None,
             points: None,
             slides: false,
+            goes_on: false,
         }
     }
 
@@ -146,6 +149,13 @@ impl Piece {
     /// it goes by where it lies meanwhile, as a page does that begins once it is on screen.
     pub fn slides(mut self) -> Self {
         self.slides = true;
+        self
+    }
+
+    /// Whether it grows at its end by itself while it is open, as a command does that prints: opened at the end
+    /// of a chat that follows that, the chat goes on with it.
+    pub fn goes_on(mut self, goes_on: bool) -> Self {
+        self.goes_on = goes_on;
         self
     }
 

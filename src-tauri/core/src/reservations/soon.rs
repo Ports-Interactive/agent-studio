@@ -1213,7 +1213,7 @@ mod tests {
             assert_eq!(phase(&broker), "draining");
             if taken_over {
                 let watch = watch(&app, "art");
-                watch.adopt("first", (decoder, WorkflowDecoder::default()), None);
+                watch.adopt("first", (decoder, WorkflowDecoder::default()), None, None);
                 broker.run_started("next", "art");
                 broker.run_ended("first");
                 assert_eq!(phase(&broker), "draining", "it runs on");

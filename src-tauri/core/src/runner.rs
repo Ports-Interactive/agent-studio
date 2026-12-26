@@ -291,6 +291,8 @@ pub struct EventSink {
     send: Arc<dyn Fn(RunEvent) -> Result<(), String> + Send + Sync>,
     /// Keeps finished tool results on this computer for a conversation's run.
     outputs: Option<crate::tool_output::Recorder>,
+    /// Knows where the commands that run now print, for whoever watches one.
+    printing: Option<crate::live_output::Reply>,
     /// The conversation whose screens this run's tools save, list and read.
     screens: Option<Arc<crate::screens::tools::Context>>,
     /// Where this run's time goes, which the provider's own lines tell most of.
@@ -301,6 +303,7 @@ impl EventSink {
         Self {
             send: Arc::new(f),
             outputs: None,
+            printing: None,
             screens: None,
             time: None,
         }
@@ -317,6 +320,9 @@ impl EventSink {
         }
     }
     pub fn send(&self, event: RunEvent) -> Result<(), String> {
+        if let (Some(printing), RunEvent::Tool { tool }) = (&self.printing, &event) {
+            printing.tool(tool);
+        }
         (self.send)(event)
     }
     /// The store this run keeps its results in, for output it stages itself.
@@ -331,6 +337,12 @@ impl EventSink {
     #[cfg(test)]
     pub fn with_screens(mut self, screens: crate::screens::tools::Context) -> Self {
         self.screens = Some(Arc::new(screens));
+        self
+    }
+    /// A test's run, whose commands can be watched as a conversation's can.
+    #[cfg(test)]
+    pub fn with_printing(mut self, printing: crate::live_output::Reply) -> Self {
+        self.printing = Some(printing);
         self
     }
     /// A test's run, which keeps the files it shows as a conversation's run does.
@@ -362,12 +374,22 @@ impl EventSink {
         ledger.lock().unwrap().begin(std::time::Instant::now());
         (sink, ledger, events)
     }
-    /// Stores tool results the decoder captured, when this run keeps them.
-    pub fn outputs(&self, outputs: Vec<crate::protocol::activity::CapturedOutput>) {
+    /// What the commands of this run print, for a reply that hands them over.
+    pub fn printing(&self) -> Option<crate::live_output::Reply> {
+        self.printing.clone()
+    }
+    /// Takes what a line of the CLI brought beside its events, before those are told: a window that
+    /// hears of a result or of a command asks for it at once. The results are stored where this run
+    /// keeps them, and the commands that began to print can be watched.
+    pub fn takes(&self, decoder: &mut Decoder) {
+        let (outputs, printing) = (decoder.take_tool_outputs(), decoder.take_printing());
         if let Some(recorder) = &self.outputs {
             for output in outputs {
                 recorder.record(output);
             }
+        }
+        if let Some(own) = &self.printing {
+            own.begin(printing);
         }
     }
 }
@@ -664,6 +686,9 @@ async fn run_reply(
     if let Some(broker) = &reservations {
         broker.run_ended(&undo_request.run_id);
     }
+    if let Some(live) = app.try_state::<Arc<crate::live_output::Live>>() {
+        live.reply_ended(&undo_request.run_id);
+    }
     let run_duration_ms = run_started.elapsed().as_millis().min(9_007_199_254_740_991) as u64;
     let spent = ledger.lock().unwrap_or_else(|e| e.into_inner()).end();
     if let Some(time_spent) = spent {
@@ -794,11 +819,13 @@ pub(crate) async fn execute(
     // restricted runs have no tools to record.
     let channel = channel.map(|mut channel| {
         if let (Some(conversation), true) = (&request.conversation_id, request.tools_enabled()) {
+            let distribution = exe.wsl.as_ref().map(|w| w.distribution.clone());
             channel.outputs =
                 crate::tool_output::Recorder::new(&app, conversation, &request.run_id);
             if let Some(recorder) = &channel.outputs {
-                recorder.distribution(exe.wsl.as_ref().map(|w| w.distribution.clone()));
+                recorder.distribution(distribution.clone());
             }
+            channel.printing = crate::live_output::Reply::new(&app, &request.run_id, distribution);
         }
         channel
     });
@@ -1182,10 +1209,12 @@ async fn execute_adopted(
 ) -> Result<(String, String), String> {
     let pool = app.state::<crate::pool::Pool>();
     if let Some(conversation) = &request.conversation_id {
+        let distribution = process.exe.wsl.as_ref().map(|w| w.distribution.clone());
         channel.outputs = crate::tool_output::Recorder::new(&app, conversation, &request.run_id);
         if let Some(recorder) = &channel.outputs {
-            recorder.distribution(process.exe.wsl.as_ref().map(|w| w.distribution.clone()));
+            recorder.distribution(distribution.clone());
         }
+        channel.printing = crate::live_output::Reply::new(&app, &request.run_id, distribution);
     }
     process.adopted().await;
     let _ = channel.send(RunEvent::FileChanges {
@@ -1826,12 +1855,12 @@ async fn take_turn(
                             awaiting_follow_up = expecting;
                         }
                     }
-                    for event in if routed { vec![] } else { decoder.decode(&request.agent.provider, &line) } {
+                    let events = if routed { vec![] } else { decoder.decode(&request.agent.provider, &line) };
+                    if let Some(channel) = channel { channel.takes(&mut decoder); }
+                    for event in events {
                         if let (Some(watch), RunEvent::Tool { tool }) = (&process.background, &event) { watch.tool(&request.run_id, tool); }
                         if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
                     }
-                    let outputs = decoder.take_tool_outputs();
-                    if let Some(channel) = channel { channel.outputs(outputs); }
                 }
                 None => {
                     process.healthy = false;
@@ -1877,7 +1906,9 @@ async fn take_turn(
                 }
                 process.carried = Some(input_lifetime.carry());
                 if let Some(watch) = &process.background {
-                    watch.adopt(&request.run_id, decoder.hand_over(), channel.and_then(EventSink::recorder));
+                    let printing = channel.and_then(EventSink::printing);
+                    if let Some(printing) = &printing { printing.goes_on(); }
+                    watch.adopt(&request.run_id, decoder.hand_over(), channel.and_then(EventSink::recorder), printing);
                 }
                 process.hand_off = Some(next.reply);
                 break Ok(("complete".into(), decoder.text));

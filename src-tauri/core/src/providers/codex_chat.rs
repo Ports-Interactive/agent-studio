@@ -978,7 +978,9 @@ pub async fn run(
                 if proposed_plan && (turn.is_empty() || value["params"]["turnId"] != turn) { continue; }
                 // Questions the agent does not wait for show as questions, never as its words.
                 if questions.codex_message(&value, &thread) { asked = true; continue; }
-                for mut event in decoder.decode_codex_server(&value, &thread) {
+                let events = decoder.decode_codex_server(&value, &thread);
+                if let Some(channel) = channel { channel.takes(&mut decoder); }
+                for mut event in events {
                     if let crate::protocol::RunEvent::Goal { goal } = &event {
                         process.goal_active = goal.active();
                         last_goal = Some(goal.clone());
@@ -1006,8 +1008,6 @@ pub async fn run(
                     if let (Some(watch), crate::protocol::RunEvent::Tool { tool }) = (&process.background, &event) { watch.tool(&request.run_id, tool); }
                     if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
                 }
-                let outputs = decoder.take_tool_outputs();
-                if let Some(channel) = channel { channel.outputs(outputs); }
                 // An image Codex drew shows in the reply, from the result its row keeps.
                 if let Some(event) = sender.generated(&value, &thread, &staging).await {
                     if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }

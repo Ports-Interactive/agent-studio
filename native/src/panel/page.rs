@@ -12,7 +12,7 @@ use crate::{
         artifact::{ArtifactViewer, Shows},
         page::PageViewer,
     },
-    ui::{Set, code_leading, code_lines, scroll_box},
+    ui::{Set, code_leading, code_lines, scroll_box, spoken},
     viewers,
     web::web_view,
 };
@@ -81,12 +81,13 @@ fn source(viewer: &Entity<ArtifactViewer>, cx: &App) -> El {
         return whole;
     };
     let id = SharedString::from(format!("page/source/{}", viewer.entity_id()));
+    let text = code.text().clone();
     let lines = scroll_box(id)
         .both_ways()
         .track(&read.source)
         .size_full()
         .child(code_lines("lines", code, set));
-    whole.put(lines)
+    whole.put(spoken("text", text).size_full().child(lines))
 }
 
 /// Which version of a page shows, where its chat has several.

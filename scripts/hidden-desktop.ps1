@@ -301,6 +301,9 @@ public static class HiddenDesktop {
       GetWindowRect(window, out box);
       using (var picture = new Bitmap(box.Right - box.Left, box.Bottom - box.Top))
       using (var canvas = Graphics.FromImage(picture)) {
+        // What is of this very color GDI+ takes for a place nothing drew on, and leaves what was there
+        // before: the edges of dimmed letters came out as holes.
+        canvas.Clear(Color.FromArgb(0x0D, 0x0B, 0x0C));
         var target = canvas.GetHdc();
         var drawn = PrintWindow(window, target, 2); // PW_RENDERFULLCONTENT
         canvas.ReleaseHdc(target);

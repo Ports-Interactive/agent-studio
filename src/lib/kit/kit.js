@@ -1184,6 +1184,13 @@ export function studioKit(lines, pixels = {}) {
     for (const { addedNodes } of changes) for (const node of addedNodes) ready(node);
   }).observe(document, { childList: true, subtree: true });
 
+  // What breathes does so together, whenever each of it came.
+  document.addEventListener('animationstart', ({ animationName, target }) => {
+    if (animationName !== 'k-breathe') return;
+    for (const moves of target.getAnimations())
+      if (moves.animationName === animationName) moves.startTime = 0;
+  });
+
   // The reader's look changed: a screen hears of it from its bridge, a visual from what shows it.
   addEventListener('studio-theme', showAll);
   addEventListener('message', ({ source, data }) => {

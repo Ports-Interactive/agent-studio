@@ -6,6 +6,7 @@ use crate::{
     testing::{click, focused, keys},
 };
 use gpui_kit::App;
+use std::time::Duration;
 
 #[gpui_kit::test]
 fn chats_are_listed_by_folder_the_newest_first(cx: &mut TestAppContext) {
@@ -353,6 +354,61 @@ fn a_row_says_what_its_chat_does(cx: &mut TestAppContext) {
     assert_eq!(label("chat:quiet", cx), "Quiet");
     let quiet = read("chat:quiet", cx).unwrap();
     assert_eq!(quiet["description"], "Opus · Personal");
+}
+
+/// The steps of a plan stand around the light of its chat, which goes from what it showed to what it is to
+/// show by itself: as they come, as there are more of them, and as one is done.
+#[gpui_kit::test]
+fn the_light_of_a_chat_goes_along_with_its_plan(cx: &mut TestAppContext) {
+    let chats = vec![
+        running("plan", "Rework the importer", "14:47", json!({})),
+        chat("quiet", "Quiet", "13:00", json!({})),
+    ];
+    let (staged, cx) = open_unread(workspace(chats, json!({})), "quiet", cx);
+    // How many of the next twenty frames, a second in all, drew a line of the list, and how many lines.
+    let moves = |cx: &mut VisualTestContext| {
+        let lines = |_| {
+            crate::ui::drawn();
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+            crate::ui::drawn().remove("sidebar/line").unwrap_or(0)
+        };
+        let lines: Vec<usize> = (0..20).map(lines).collect();
+        assert!(lines.iter().all(|lines| *lines <= 1), "{lines:?}");
+        lines.into_iter().sum::<usize>()
+    };
+    let shows = |cx: &mut VisualTestContext| {
+        let light = cx.update(|_, cx| crate::sidebar::light_of(&"plan".into(), cx));
+        light.plan.map(|plan| (plan.count, plan.total))
+    };
+    moves(cx);
+    assert_eq!((moves(cx), shows(cx)), (0, None), "a dot alone");
+    let mut revision = 0;
+    let mut comes_to = |steps: &[&str], cx: &mut VisualTestContext| {
+        revision += 1;
+        let steps = steps.iter().enumerate();
+        let steps: Vec<Value> = steps
+            .map(|(at, status)| json!({ "id": at.to_string(), "title": "Step", "status": status }))
+            .collect();
+        let plan = json!({ "revision": revision, "steps": steps });
+        staged.says("plan-run", vec![json!({ "kind": "plan", "plan": plan })]);
+        cx.run_until_parked();
+        let moved = moves(cx);
+        assert!((8..=14).contains(&moved), "it takes its time: {moved}");
+        assert_eq!(moves(cx), 0, "and rests");
+        shows(cx)
+    };
+    let [done, now, next] = ["complete", "running", "pending"];
+    assert_eq!(comes_to(&[now, next], cx), Some((1, 2)));
+    assert_eq!(comes_to(&[now, next, next, next], cx), Some((1, 4)));
+    assert_eq!(comes_to(&[done, now, next, next], cx), Some((2, 4)));
+    let texts = cx.update(|window, _| window.drawn_texts());
+    assert!(!texts.iter().any(|(text, _)| text == "2/4"), "{texts:?}");
+    // Whoever wants the dot alone has that.
+    cx.update(|_, cx| look::set("row.plan", false, cx));
+    moves(cx);
+    assert_eq!(shows(cx), None);
 }
 
 #[gpui_kit::test]

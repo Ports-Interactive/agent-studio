@@ -2,7 +2,7 @@
 //! (`transition`), as they come (`animation`), and as long as they are there, which the window does by
 //! itself without drawing them anew.
 use crate::{
-    computed::{Animation, Computed, Curve, Layer, Paint, Transition},
+    computed::{Animation, Computed, Curve, Layer, Paint, Round, Transition},
     css::{Declaration, Property, What},
     page::Page,
     split::words,
@@ -138,6 +138,7 @@ fn differ(before: &Computed, after: &Computed) -> bool {
             || (is(Property::Scale) && before.scale != after.scale)
             || (is(Property::Rotate) && before.turned != after.turned)
             || (is(Property::BoxShadow) && before.shadows != after.shadows)
+            || (is(Property::ClipPath) && before.round != after.round)
             || (is(Property::Width) && before.style.size.width != after.style.size.width)
             || (is(Property::FlexGrow) && before.style.flex_grow != after.style.flex_grow)
             || (is(Property::Top) && before.style.inset != after.style.inset)
@@ -184,6 +185,11 @@ fn along(way: &Way, now: Instant) -> (Rc<Computed>, bool) {
         }
         if is(Property::BoxShadow) && from.shadows != to.shadows {
             computed.shadows = shadows_between(&from.shadows, &to.shadows, share);
+        }
+        if is(Property::ClipPath)
+            && let (Some(from), Some(to)) = (from.round, to.round)
+        {
+            computed.round = Some(Round::between(from, to, share));
         }
         let length = |from: &Option<gpui_kit::Length>, to: &Option<gpui_kit::Length>| {
             length_between(from.as_ref()?, to.as_ref()?, share)
@@ -240,15 +246,21 @@ fn length_between(
     }
 }
 
-fn moved_between(from: (Length, Length), to: (Length, Length), share: f32) -> (Length, Length) {
-    let one = |from: Length, to: Length| match (from, to) {
+fn place_between(from: Length, to: Length, share: f32) -> Length {
+    match (from, to) {
         (Length::Of(from), Length::Of(to)) => Length::Of(Sum {
             px: from.px + (to.px - from.px) * share,
             share: from.share + (to.share - from.share) * share,
         }),
         _ => to,
-    };
-    (one(from.0, to.0), one(from.1, to.1))
+    }
+}
+
+fn moved_between(from: (Length, Length), to: (Length, Length), share: f32) -> (Length, Length) {
+    (
+        place_between(from.0, to.0, share),
+        place_between(from.1, to.1, share),
+    )
 }
 
 /// The one color a background is, clear for none.
@@ -266,7 +278,38 @@ fn plain(layers: &[Layer]) -> Option<Hsla> {
     }
 }
 
+/// Colors that go around a middle, each on its way to where it is to stand. A page has that of a value of
+/// its own (`@property`), a background never.
+fn turned_between(from: &[Layer], to: &[Layer], share: f32) -> Option<Vec<Layer>> {
+    let ([before], [after]) = (from, to) else {
+        return None;
+    };
+    let (Paint::Conic { stops: own }, Paint::Conic { stops: to }) = (&before.paint, &after.paint)
+    else {
+        return None;
+    };
+    let stops = own.iter().zip(to).map(|((from, at), (to, place))| {
+        let place = match (at, place) {
+            (Some(at), Some(place)) => Some(place_between(*at, *place, share)),
+            _ => *place,
+        };
+        (between(*from, *to, share), place)
+    });
+    let paint = Paint::Conic {
+        stops: stops.collect(),
+    };
+    (own.len() == to.len()).then(|| {
+        vec![Layer {
+            paint,
+            ..after.clone()
+        }]
+    })
+}
+
 fn layers_between(from: &[Layer], to: &[Layer], share: f32) -> Vec<Layer> {
+    if let Some(turned) = turned_between(from, to, share) {
+        return turned;
+    }
     let (Some(before), Some(after)) = (plain(from), plain(to)) else {
         return to.to_vec();
     };
@@ -522,6 +565,14 @@ pub(crate) mod tests {
         .box b { display: block; height: 10px }
         .comes { height: 20px; animation: comes 100ms linear }
         .goes { height: 20px; background: #ff0000; animation: goes 2.6s ease-in-out infinite }
+        .round { width: 20px; clip-path: circle(50%); transition: clip-path 100ms linear }
+        .small .round { clip-path: circle(20%) }
+        .turns { height: 20px; background: conic-gradient(#ff0000 var(--at, 0%), #0000ff 0); transition: background 100ms linear }
+        .light { position: relative; width: 14px; height: 14px }
+        .light b { display: block; position: absolute; inset: 0 }
+        .light .ring { border-radius: 99px; background: conic-gradient(#ff0000 var(--at), #0000ff 0); mask: radial-gradient(farthest-side, transparent 75%, #000 78%) }
+        .light .dot { background: #ff0000; clip-path: circle(17.86%) }
+        .light.on .dot { animation: goes 2.6s ease-in-out infinite }
         @keyframes comes { from { opacity: 0; translate: 0 10px } }
         @keyframes goes { 50% { opacity: 0.4 } }
         .room { container-type: inline-size }
@@ -651,6 +702,222 @@ pub(crate) mod tests {
         assert_eq!(at(0), shows(1.));
         assert_eq!(at(1300), shows(0.4));
         assert_eq!(at(2600), shows(1.));
+    }
+
+    /// All that pulses does so together and without a leap, whenever each of it was drawn: a row whose
+    /// time goes on is drawn every second, while the one under it stays as it is.
+    #[gpui_kit::test]
+    fn what_pulses_keeps_step_whenever_it_is_drawn(cx: &mut TestAppContext) {
+        struct Goes;
+        impl Render for Goes {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                el("div.goes")
+            }
+        }
+        let rows = [cx.new(|_| Goes), cx.new(|_| Goes)];
+        let own = rows.clone();
+        let cx = window(
+            move || {
+                let kept = |row: &gpui_kit::Entity<Goes>| row.clone().kept(px(80.), 0);
+                let [first, second] = own.each_ref().map(kept);
+                el("div")
+                    .put(first.into_any_element())
+                    .put(second.into_any_element())
+            },
+            cx,
+        );
+        passes(cx, 0);
+        for moment in 1..=26 {
+            cx.executor().advance_clock(Duration::from_millis(200));
+            if moment % 3 == 0 {
+                rows[0].update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            let (marks, passed) = cx.update(|window, cx| {
+                let passed = cx.background_executor().now() - cx.global::<Page>().began;
+                (window.moving_marks(cx), passed)
+            });
+            let half = passed.as_secs_f32() / 1.3 % 2.;
+            let curve = Curve::Along([0.42, 0., 0.58, 1.]);
+            let due = 1. - 0.6 * sampled(curve, if half < 1. { half } else { 2. - half });
+            let shown: Vec<f32> = marks.iter().map(|(_, shows)| *shows).collect();
+            assert_eq!(shown.len(), 2);
+            let is_due = |shows: &f32| (shows - due).abs() < 1e-3;
+            assert!(
+                shown.iter().all(is_due),
+                "{shown:?} at {passed:?}, not {due}"
+            );
+        }
+    }
+
+    /// The box `own`, of which `tells` hears what shows now.
+    fn told_of(own: El, tells: impl Fn(&Computed) + 'static) -> El {
+        let probe = gpui_kit::canvas(
+            move |_, window, cx| {
+                let target = crate::around().expect("it is in a box").computed().clone();
+                tells(&shown(7, &target, window, cx).computed);
+            },
+            |_, _, _, _| {},
+        );
+        own.put(probe)
+    }
+
+    /// How far the colors that go around `shown` have come, in hundredths of the way around.
+    fn turned(shown: &Computed) -> Vec<f32> {
+        let [layer] = &shown.layers[..] else {
+            panic!("it has one background");
+        };
+        let Paint::Conic { stops } = &layer.paint else {
+            panic!("its colors go around");
+        };
+        let places = crate::computed::places(stops, 1.);
+        places.iter().map(|(_, at)| (at * 100.).round()).collect()
+    }
+
+    /// What went around so far goes on from there, whichever way it is to go.
+    #[gpui_kit::test]
+    fn what_goes_around_comes_to_its_place_in_time(cx: &mut TestAppContext) {
+        let share = Rc::new(Cell::new("20%"));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let (own, told) = (share.clone(), seen.clone());
+        let cx = window(
+            move || {
+                let told = told.clone();
+                let turns = el("div.turns").own("--at", own.get());
+                told_of(turns, move |shown| *told.borrow_mut() = turned(shown))
+            },
+            cx,
+        );
+        passes(cx, 0);
+        assert_eq!(*seen.borrow(), [20., 20.], "it comes as it is");
+        let mut goes = |to: &'static str, after: u64| {
+            share.set(to);
+            passes(cx, 0);
+            passes(cx, after);
+            seen.borrow().clone()
+        };
+        assert_eq!(goes("60%", 50), [40., 40.]);
+        assert_eq!(goes("60%", 60), [60., 60.]);
+        assert_eq!(goes("20%", 50), [40., 40.]);
+        assert_eq!(goes("80%", 25), [50., 50.], "from where it was by then");
+        assert_eq!(goes("80%", 80), [80., 80.]);
+    }
+
+    /// A round that grows and shrinks in its box stays in the middle of it, and pulses on as it does.
+    #[gpui_kit::test]
+    fn a_round_grows_and_shrinks_where_it_is(cx: &mut TestAppContext) {
+        let small = Rc::new(Cell::new(false));
+        let seen = Rc::new(Cell::new(None));
+        let (own, told) = (small.clone(), seen.clone());
+        let cx = window(
+            move || {
+                let told = told.clone();
+                let round = told_of(el("div.goes.round"), move |shown| told.set(shown.round));
+                el("div").class_if(own.get(), "small").child(round)
+            },
+            cx,
+        );
+        passes(cx, 0);
+        let marks = |cx: &mut VisualTestContext| cx.update(|window, cx| window.moving_marks(cx));
+        let before = marks(cx);
+        assert_eq!((seen.get(), before.len()), (Some(Round::of(0.5)), 1));
+        small.set(true);
+        passes(cx, 0);
+        passes(cx, 50);
+        // From all 20 pixels of its box to eight.
+        let half = seen.get().unwrap().across(20.);
+        assert!((half - 14.).abs() < 0.1, "{half}");
+        assert_eq!(marks(cx)[0].0, before[0].0, "its box stays where it was");
+        assert!(marks(cx)[0].1 < before[0].1, "it breathes on");
+        passes(cx, 60);
+        assert_eq!(seen.get(), Some(Round::of(0.2)));
+    }
+
+    /// At rest a round leaves whole pixels free at either side, and nearly the size it has by the sheet; on
+    /// its way from one size to another it leaps to none.
+    #[test]
+    fn a_round_rests_on_whole_pixels() {
+        let across = |share: f32, side: f32| Round::of(share).across(side);
+        // A box of 14 pixels on a display at 150%, which are 21 of its own.
+        assert_eq!(
+            [0.5, 0.3571, 0.2857, 0.1786].map(|share| across(share, 21.)),
+            [21., 15., 11., 7.]
+        );
+        for side in [8_f32, 10., 14., 17.5, 21., 24.5, 28., 35.] {
+            for hundredths in 5..=50 {
+                let share = hundredths as f32 / 100.;
+                let free = (side.ceil() - across(share, side)) / 2.;
+                assert_eq!(free, free.round(), "{share} of {side}");
+                let off = across(share, side) - 2. * share * side;
+                assert!((-1.01..1.01).contains(&off), "{share} of {side}: {off}");
+            }
+        }
+        let on_its_way = |along| Round::between(Round::of(0.5), Round::of(0.1786), along);
+        let sizes = [0., 0.25, 0.5, 1.].map(|along| on_its_way(along).across(21.));
+        assert_eq!(sizes, [21., 17.5, 14., 7.]);
+        // Turned back halfway, it goes on from what showed by then.
+        let back = Round::between(on_its_way(0.5), Round::of(0.5), 0.);
+        assert!((back.across(21.) - 14.).abs() <= 1., "{back:?}");
+    }
+
+    /// A ring and the round in it stand around one middle, on whole pixels of the display, wherever they were
+    /// laid out: every other line of a list begins between two of them. A round that does not pulse is drawn
+    /// as one that does, and a ring that is whole as one in parts.
+    #[gpui_kit::test]
+    fn a_ring_and_the_round_in_it_stand_around_one_middle(cx: &mut TestAppContext) {
+        gpui_kit::use_browser_layout();
+        let laid = Rc::new(Cell::new((0., "40%")));
+        let own = laid.clone();
+        let cx = window(
+            move || {
+                let (at, share) = own.get();
+                let ring = || el("b.ring").own("--at", share);
+                let light = |of: &'static str| el(of).child(ring()).child(el("b.dot"));
+                el("div")
+                    .style(format!("margin-left: {at}px; padding-top: {at}px"))
+                    .child(light("div.light.on"))
+                    .child(light("div.light"))
+            },
+            cx,
+        );
+        cx.update(|window, _| window.set_scale_factor(1.5));
+        for at in [0., 0.25, 0.4, 0.5, 1., 7.3] {
+            for share in ["0%", "40%", "100%"] {
+                laid.set((at, share));
+                passes(cx, 0);
+                cx.update(|window, _| {
+                    let scene = window.rendered_scene();
+                    let dots = &scene.monochrome_sprites;
+                    assert_eq!(dots.len(), 2);
+                    assert_eq!(dots[0].tile, dots[1].tile, "the still one is another");
+                    let parts = scene.paths.len() / 2;
+                    assert_eq!(parts, if share == "40%" { 2 } else { 1 });
+                    for (ring, dot) in scene.paths.chunks(parts).zip(dots) {
+                        let mut curves = Vec::new();
+                        for part in ring {
+                            part.append_to(&mut Vec::new(), &mut curves, &mut Vec::new());
+                        }
+                        let ends = |of: fn(&gpui_kit::Point<f32>) -> f32| {
+                            let all = curves.iter().flat_map(|curve| [curve.p0, curve.p1]);
+                            let all = all.map(|point| of(&point));
+                            let least = all.clone().fold(f32::INFINITY, f32::min);
+                            (least, all.fold(0., f32::max))
+                        };
+                        let middle = dot.bounds.center().map(|at| at.as_f32());
+                        for ((from, to), middle) in [
+                            (ends(|point| point.x), middle.x),
+                            (ends(|point| point.y), middle.y),
+                        ] {
+                            let told = format!("{from} to {to} around {middle}, at {at}");
+                            let is_whole = |side: f32| (side - side.round()).abs() < 0.05;
+                            assert!(is_whole(from) && is_whole(to), "{told}");
+                            assert!(((from + to) / 2. - middle).abs() < 0.05, "{told}");
+                            assert!((to - from - 21.).abs() < 0.1, "{told}");
+                        }
+                    }
+                });
+            }
+        }
     }
 
     /// A kept view that lies elsewhere is drawn anew as it is placed, after everything was laid out.

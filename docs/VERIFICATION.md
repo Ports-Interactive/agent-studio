@@ -1,5 +1,30 @@
 # Verification — 2026-09-08
 
+## One rhythm for what pulses, and the marks of chats the user chose, on 2.0 — 2026-12-26
+
+The user, on 2.0.2: "I don't like the finished/waiting being a white dot, can you find some options/alternatives to it? Same for the working, I'm fine with a green dot, but propose some alternatives. Finally for anything that has a pulsing color, currently the working pulsing green dot feels bugged it just jumps the animation all the animation instead of it being smooth, additionally the chat and subchat doesn't seem aligneed and they can blink independently instead of all being synchronized".
+
+- Cause of the leaps: the fork's `Window::paint_mask`, through which every pulsing mark goes since the revamp, took the moment it was painted for the beginning of the clock its pose is worked out by. So a mark drawn again went on from elsewhere, as every line of the list is each second its time goes on, and one line alone as the pointer comes onto it. Worked out for such a line at 240 Hz: once a second its opacity leapt by up to 0.57 of the 0.6 it moves in, and two lines were up to 0.47 apart. The largest change from one frame to the next is 0.003 now.
+- Change, of the rhythm:
+  - All of it goes by the app's one clock (`animation_epoch`), corrected in the fork's own commit. Lights of a screen or a visual that come at different times breathe together too (`src/lib/kit/kit.js`).
+  - "Not aligned" held in space as well: the light of a chat under another stood a pixel further right than its chat's, and its time four. The design's page had them so. Each has one column now.
+- Change, of the marks: the user was shown 24 of them, moving, in a live list on a page of its own, after they turned down a question with the same in words ("Please give an visual artifact with the options rather than a text list"). They chose: "For finished: a blue disc, for the waiting: the grey dot, for the working: I think you can go with the steps one and remove the steps text, make an animation when going from no steps to steps + when the steps grows and when the steps proceed".
+  - The light is the same on a chat's row, its tab, in Now, in the side panel and on the rail. The ring holds what the count beside the time told: the steps done and the one under way.
+  - The engine learned to let a round grow and shrink within its box (`clip-path: circle()`) and colors around a circle glide (`conic-gradient`). In the look drawn in pixels ring and check are whole pixels.
+- Found by the checks, and mended:
+  - A light led over from the look of the chat before as another came to show in the same tab or side panel, which the film of every frame saw (`shell_tests/swaps.rs`). A light is known by its chat now.
+  - At 150%, the scale of the user's display, every other line of the list begins between two pixels. There the ring lay up to half a pixel off its dot, a sub-chat's dot had soft edges and stood half a pixel beside a sub-agent's, and with nothing moving the dot in the ring was an oval of 7 by 8. A round rests on whole pixels in the very middle of its box now, and a ring lies as boxes do (`Round::across`); sub-agents have the light of sub-chats.
+  - In the card of a sub-chat that finished the check was as green as the card's icons, which a real agent's chat showed and the sample world has nowhere. It has the light's own color now, in menus too.
+- Tests: a mark drawn again beside one that is not, over two of its rounds, in the fork, in the engine and in the whole list, where the pointer has one line drawn alone; the engine's two new movements; a round and a ring that have one middle on whole pixels, wherever they were laid out; a plan that comes, grows and goes on, which draws that one line for 0.6 seconds and then nothing; the ring in pixels; the kit's lights in Edge and WebKit. The first of each fails on the code before.
+- Beside the design (`chat` and `now` of `dump.mjs` and `window.mjs`), which has the new marks as well, in the first, the light and the pixel look; and 27 moments of the light as a plan comes, grows and goes on, drawn by the window itself, in each of which what moves drawn alone is what all of it drawn is.
+- Checks on the merged code, on Windows 11, beside other chats' builds:
+  - `native`: 1,737 tests, 22 opt-in ones ignored, and the engine's 25; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - The fork: GPUI's own suite over it, 612 tests, its wgpu renderer's 69, and `gpui-fork.mjs check`.
+  - The page: `npm run check`, the unit tests of what changed and those that read the source, and `tests/kit.spec.ts` four times in Edge and WebKit. The whole unit suite ran on the merge before: 1,799 tests, of which two ran into their 5 seconds beside the builds and passed with more.
+  - Real windows on a desktop nobody sees: `native-window-smoke`, `native-web-smoke made chat` and `native-started-chats-smoke`, in whose picture a real agent's sub-chat is as bright in the list, on its card and in the side panel.
+- Mine to choose, and not confirmed: a wait whose end is known keeps its slice, an agent's rest as well as a limit; the ring counts the step under way, as the count did, so that it is full while the last one runs; the count shows on hover; Step of the plan in Customize takes the ring away; the lamps in the line of Now are blue for what finished; the kit's `done` is the blue disc too.
+- Not exercised: the real window on the user's display. The phone's Viewer and 1.x keep their marks.
+
 ## Waits that end with whichever comes first, and builds that start once they fit, on 2.0 — 2026-12-26
 
 The user, after hearing where the hours of their long chats go: "What do you mean by "fix pc_wait"? For the loosen the build limit, can't this be fully dynamic (it decides when it can fit more based on previous runs, always adaptive)? Can you explain the #3 more as well?", then "Yes for all": the first two here, and a merge train in bluevox-next, which is that project's.

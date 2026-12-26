@@ -2,7 +2,7 @@
 //! colors as it does anything else. What one comes to is found once for each way it can stand, and
 //! rasterized once for each size, as a mask where it is of one color.
 use crate::{
-    computed::{Computed, Ink},
+    computed::{Computed, Ink, Round},
     css::{Declaration, Sheet},
     motion::{pulsing, tinted},
     names::Name,
@@ -928,6 +928,37 @@ pub(crate) fn pulsing_box(
             mask
         },
     );
+}
+
+/// Draws the round in the middle of a box, which may pulse by itself. The box stays where it is while the round
+/// in it grows or shrinks, and with that every pixel it is drawn from.
+pub(crate) fn round_within(
+    bounds: Bounds<Pixels>,
+    round: Round,
+    color: Hsla,
+    moves: Option<TimedTransformation>,
+    window: &mut Window,
+) {
+    let [wide, high] = [bounds.size.width, bounds.size.height].map(|side| side.as_f32());
+    let side = wide.hypot(high) / std::f32::consts::SQRT_2 * window.scale_factor();
+    // By eighths of the display's pixels: one on its way takes few masks, which the next one has again.
+    let radius = (round.across(side) / 2. * 8.).round() / 8. * FINE;
+    let key = SharedString::from(format!("round-{radius}"));
+    let still = TransformationMatrix::unit();
+    let mut draw = |size: Size<gpui_kit::DevicePixels>, _: Size<f32>| {
+        let size = size.map(|side| i32::from(side) as u32);
+        let [middle, level] = [size.width, size.height].map(|side| side as f32 / 2.);
+        let mut mask = Vec::with_capacity((size.width * size.height) as usize);
+        for y in 0..size.height {
+            for x in 0..size.width {
+                let (aside, above) = (x as f32 + 0.5 - middle, y as f32 + 0.5 - level);
+                let covered = (radius + 0.5 - aside.hypot(above)).clamp(0., 1.);
+                mask.push((covered * 255.).round() as u8);
+            }
+        }
+        mask
+    };
+    let _ = window.paint_mask(bounds, key, still, moves, color, &mut draw);
 }
 
 /// Draws a dot of `radius` in the middle of every `piece` of a grid that covers `area` and has one begin

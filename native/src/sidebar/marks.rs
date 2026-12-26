@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui_kit::SharedString;
 
-/// How far a running reply is with its plan, as its row counts it (2/3).
+/// How far a running reply is with its plan, as the ring around its chat's light shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
     /// The steps done and the one under way.
@@ -38,6 +38,11 @@ impl Progress {
             complete,
             total: steps.len(),
         })
+    }
+
+    /// How much of it the count is, from 0 to 1.
+    pub fn share(self) -> f32 {
+        self.count as f32 / self.total.max(1) as f32
     }
 
     /// What the count tells in full: the step it reached while one is under way, else those done.
@@ -131,6 +136,7 @@ mod tests {
         let of = |message: Value| Progress::of(&row(json!({}), json!([message])));
         let progress = of(plan("running", &["complete", "running", "pending"])).unwrap();
         assert_eq!((progress.count, progress.total), (2, 3));
+        assert_eq!(progress.share(), 2. / 3.);
         assert_eq!(progress.text(), "Plan step 2 of 3");
         let between = of(plan("running", &["complete", "pending", "pending"])).unwrap();
         assert_eq!(between.text(), "1 of 3 plan steps complete");

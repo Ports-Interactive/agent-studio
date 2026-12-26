@@ -30,6 +30,7 @@ import { mcpRequestSchema } from '../src/lib/mcp.ts';
 import { pluginRequestSchema } from '../src/lib/plugins.ts';
 import { mentionRequestSchema } from '../src/lib/mentions.ts';
 import { accountUpdateSchema, accountActionSchema } from '../src/lib/live-usage.ts';
+import { livePlaceSchema } from '../src/lib/live-output.ts';
 import { executionHost } from '../src/lib/fleet.ts';
 import { screenRequestSchema } from '../src/lib/screens.ts';
 import { repositoryRequestSchema } from '../src/lib/chat-worktrees.ts';
@@ -102,6 +103,7 @@ const jobInput = z
       'context',
       'mentions',
       'nativeInstructions',
+      'liveOutput',
       'toolOutput',
       'toolOutputImage',
       'toolOutputModel',
@@ -274,6 +276,15 @@ const jobInput = z
         .safeParse(job.args).success
     )
       ctx.addIssue({ code: 'custom', message: 'Invalid tool output request' });
+    // What a command prints while it runs, from the reader's place on (src/lib/live-output.ts).
+    if (
+      job.method === 'liveOutput' &&
+      !z
+        .object({ runId: uuid, toolId, connectionId: uuid, after: livePlaceSchema.optional() })
+        .strict()
+        .safeParse(job.args).success
+    )
+      ctx.addIssue({ code: 'custom', message: 'Invalid live output request' });
     if (
       job.method === 'toolOutputImage' &&
       !z
@@ -398,6 +409,7 @@ const resultRead = (method: string) =>
   // A sign-in's page and codes leave the relay once the device that opened it has them.
   method === 'signIn' ||
   method === 'signInCode' ||
+  method === 'liveOutput' ||
   method === 'toolOutput' ||
   method === 'toolOutputImage' ||
   method === 'toolOutputModel' ||

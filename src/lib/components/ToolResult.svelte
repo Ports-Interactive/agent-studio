@@ -1,6 +1,6 @@
 <script module lang="ts">
   import { createFetchCache, outputSize, type ToolOutput } from '$lib/tool-output';
-  import { readToolOutput } from '$lib/transport';
+  import { readToolOutput, watchOutput } from '$lib/transport';
   // Shared by every reply in this window, so reopening a call does not ask the host again.
   const outputs = createFetchCache<ToolOutput>(outputSize);
 </script>
@@ -9,10 +9,11 @@
   import { untrack } from 'svelte';
   import { Check, Copy, ImageOff, RotateCcw } from '@lucide/svelte';
   import Spinner from './Spinner.svelte';
-  import type { ToolActivity } from '$lib/activity';
+  import { toolOwnElapsed, type ToolActivity } from '$lib/activity';
   import type { Message } from '$lib/domain';
   import { recall } from '$lib/chat-recall';
   import { highlightCode } from '$lib/markdown';
+  import { hasLines, wholeText, type LiveText } from '$lib/live-output';
   import { formatBytes, imageLabel, outputLines, type ToolOutputImageInfo } from '$lib/tool-output';
   import { FileViewer as Viewer, fileViewer, type ViewedImage } from '$lib/file-viewer.svelte';
   import { fileLanguage, primaryCommand } from '$lib/tool-presentation';
@@ -24,12 +25,15 @@
     runId,
     connectionId,
     replyStatus,
+    goesOn = true,
     scope,
   }: {
     tool: ToolActivity;
     runId?: string;
     connectionId?: string;
     replyStatus: Message['status'];
+    /** The call has begun, or runs on beside a reply that took its own over. */
+    goesOn?: boolean;
     /** Names the call within its chat, which recalls how far the reader opened its result. */
     scope?: string;
   } = $props();
@@ -56,11 +60,12 @@
   let loading = $state(false);
   let attempt = $state(0);
   let full = $state(remembered.get<boolean>('full') ?? false);
-  // Only the call and its run select a result; revisions and relay updates do not reload it.
-  // A shortened command or input comes whole from the same result.
+  // Only the call and its run select a result, and its size, which is another once a command in the
+  // background ended; revisions and relay updates do not reload it. A shortened command or input comes
+  // whole from the same result.
   const key = $derived(
     runId && summary && (!empty || tool.commandTruncated || tool.inputTruncated)
-      ? `${runId}\n${tool.id}\n${full}`
+      ? `${runId}\n${tool.id}\n${full}\n${summary.bytes}`
       : '',
   );
   $effect(() => {
@@ -87,6 +92,54 @@
     return () => {
       live = false;
     };
+  });
+
+  // What a command prints while it runs, beside its reply too, read as long as its reader has it open
+  // on screen.
+  let live = $state.raw<LiveText>();
+  const aside = $derived(tool.background === true && tool.status === 'running');
+  const prints = $derived(!!runId && !!tool.command && goesOn && (running || aside));
+  let root = $state<HTMLElement>();
+  let shows = $state(false);
+  $effect(() => {
+    if (!root || !prints) return;
+    const observer = new IntersectionObserver(
+      (seen) => (shows = seen.at(-1)?.isIntersecting ?? false),
+      { rootMargin: '200px' },
+    );
+    observer.observe(root);
+    return () => {
+      observer.disconnect();
+      shows = false;
+    };
+  });
+  // Its record changes every second while it runs, and none of that begins the reading anew.
+  const watching = $derived(prints && shows ? `${runId}\n${tool.id}\n${aside}` : '');
+  $effect(() => {
+    if (!watching) return;
+    return untrack(() =>
+      watchOutput(
+        { runId: runId!, toolId: tool.id, connectionId },
+        { text: live, waits: !aside, tells: (text) => (live = text) },
+      ),
+    );
+  });
+  // Claude Code says some seconds into a command where it prints.
+  const late = $derived((toolOwnElapsed(tool) ?? 0) >= 10_000);
+  // It shows until its result has its place, or for good where the reply was stopped before one came.
+  const watched = $derived(
+    prints ? !!live?.at?.known : hasLines(live) && !output && !error && (!summary || !!key),
+  );
+  // It stays at its end as more comes, unless its reader scrolled up in it.
+  let box = $state<HTMLElement>();
+  let atEnd = true;
+  $effect.pre(() => {
+    void live;
+    if (box) atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 8;
+  });
+  $effect(() => {
+    void [live, output];
+    if (box && atEnd && live) box.scrollTop = box.scrollHeight;
   });
 
   const command = $derived(output?.command ?? tool.command);
@@ -195,9 +248,9 @@
   >
 {/snippet}
 
-<div class="tool-result" data-testid="tool-result">
+<div class="tool-result" data-testid="tool-result" bind:this={root}>
   <!-- Command, input and output read as one transcript of the call. -->
-  {#if commandParts || input || summary}<div class="result-panel">
+  {#if commandParts || input || summary || watched}<div class="result-panel">
       {#if commandParts}
         <section class="result-section" aria-label="Command">
           <div class="result-bar">
@@ -242,7 +295,31 @@
           </div>
         </section>
       {/if}
-      {#if summary}
+      {#if watched && live}
+        <section class="result-section" aria-label="Output">
+          <div class="result-bar">
+            <span class="result-title">Output</span>
+            <span class="bar-space"></span>
+            {#if hasLines(live)}{@render copyButton('Output', wholeText(live))}{/if}
+          </div>
+          {#if hasLines(live)}
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <div
+              class="result-scroll"
+              bind:this={box}
+              tabindex="0"
+              role="region"
+              aria-label="Output text"
+            >
+              <div class="live-lines">
+                {#each live.pieces as piece, index (index)}<pre
+                    class="result-text">{piece}</pre>{/each}
+                {#if live.line}<pre class="result-text">{live.line}</pre>{/if}
+              </div>
+            </div>
+          {:else}<p class="result-note">Nothing printed yet.</p>{/if}
+        </section>
+      {:else if summary}
         <section class="result-section" aria-label={fileRead ? 'File content' : 'Output'}>
           <div class="result-bar">
             <span class="result-title">{fileRead ? 'File content' : 'Output'}</span>
@@ -288,6 +365,7 @@
               <div
                 class="result-scroll"
                 class:expanded
+                bind:this={box}
                 tabindex="0"
                 role="region"
                 aria-label={fileRead ? 'File content text' : 'Output text'}
@@ -363,7 +441,7 @@
               </p>{/if}
           {/if}
         </section>
-      {:else if tool.command && running && !tool.background}
+      {:else if tool.command && running && !tool.background && (!prints || (live && late))}
         <p class="result-note">The output appears when the command finishes.</p>
       {:else if tool.command && tool.status !== 'running' && !tool.background}
         <p class="result-note">Output was not recorded for this call.</p>
@@ -508,6 +586,13 @@
   }
   .gutter + .result-text {
     padding-left: 4px;
+  }
+  .live-lines {
+    min-width: min-content;
+    padding: 8px 0;
+  }
+  .live-lines .result-text {
+    padding-block: 0;
   }
   .result-text.stderr {
     color: var(--text-secondary);

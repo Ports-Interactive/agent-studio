@@ -16,7 +16,7 @@ The user, after five rounds on the design: "You can implement it from a worktree
   - A chat that waits for one its agent started said nothing of that, on its row or in Now.
 - Real agents, Claude Code 2.1.358 (Haiku), in real windows on a desktop nobody sees: `native-reply-smoke` (a message, a command, a message that waits behind it, the window built again meanwhile, and an old chat that goes on) and `native-started-chats-smoke` (a chat starts another, waits for it and goes on with its answer). Both pass on the final code.
 - Checks on the final code, on Windows 11, beside other chats' builds:
-  - `native`: `cargo fmt --check`, Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`, and 1,681 tests.
+  - `native`: `cargo fmt --check`, Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`, and 1,682 tests.
   - `src-tauri`: `cargo fmt --check`, Clippy with warnings denied on all three crates, and the core's 1,410 tests, also built as the window has it.
   - The engine's own suite over the fork: 611 tests and the other renderer's 69. Three of those failed at first, since the web shaders had not been told of a value shadows got.
   - The page: 1,799 unit tests and no problem in 5,735 checked files.

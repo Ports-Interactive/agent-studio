@@ -95,10 +95,13 @@ pub fn sums(files: &[Changed]) -> [usize; 2] {
 }
 
 /// The lines of files that were changed, as one bar: a part for each, green for what came and red for
-/// what went.
+/// what went, and neither where nobody counted them.
 pub fn bar(files: &[Changed]) -> El {
     let part = |file: &Changed| {
         let (added, removed) = file.counts.unwrap_or_default();
+        if added + removed == 0 {
+            return el("i.plain").title(file.path.clone());
+        }
         let (added, removed) = (added as f32, removed as f32);
         let share = (added / (added + removed).max(1.) * 100.).round();
         let size = (added + removed).sqrt() + 1.4;
@@ -126,6 +129,15 @@ pub fn tile(of: &Of, cx: &mut App) -> Vec<Child> {
         ];
     }
     let [added, removed] = sums(files);
+    if added + removed == 0 {
+        let word = if files.len() == 1 { "file" } else { "files" };
+        return vec![
+            name.into(),
+            el("b").child(files.len().to_string()).into(),
+            bar(files).into(),
+            small(word.into()).into(),
+        ];
+    }
     let sum = el("b.tile-nums")
         .child(el("span.add").child(format!("+{added}")))
         .children((removed > 0).then(|| el("span").child(" ")))

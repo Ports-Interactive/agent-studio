@@ -100,6 +100,26 @@ fn its_instruments_sum_the_chat_up_and_lead_on(cx: &mut TestAppContext) {
     desk.is_read("Changes 3");
 }
 
+/// Older chats name what they changed without its lines: their number says so, where +0 said that nothing came.
+#[test]
+fn changed_files_without_counted_lines_are_told_by_their_number() {
+    let named = |files: &[&str]| {
+        let changed = edits(
+            &files
+                .iter()
+                .map(|file| (*file, "modified", &[][..]))
+                .collect::<Vec<_>>(),
+        );
+        json!([reply("one", json!({ "fileChanges": changed }))])
+    };
+    for (files, told) in [
+        (&["index.html"][..], "Changes 1 file"),
+        (&["index.html", "app.js"], "Changes 2 files"),
+    ] {
+        open(named(files), &mut TestAppContext::single()).is_read(told);
+    }
+}
+
 /// What it started stands in two lists, of which each opens.
 #[gpui_kit::test]
 fn a_sub_agent_opens_from_what_the_chat_started(cx: &mut TestAppContext) {

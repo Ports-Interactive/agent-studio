@@ -7,6 +7,7 @@
     ChevronLeft,
     ChevronRight,
     Copy,
+    FileText,
     Gauge,
     Layers,
     ListChecks,
@@ -33,6 +34,7 @@
     timeShare,
     timeTicks,
     timedCallCount,
+    type CommandGroup,
     type TimeSlice,
     type TimeStep,
     type TimedCall,
@@ -161,6 +163,46 @@
       aria-expanded={!!all[key]}
       onclick={() => (all[key] = !all[key])}>{all[key] ? 'Show fewer' : `Show all ${count}`}</button
     >
+  {/if}
+{/snippet}
+
+<!-- What only looked by what it looked at, or commands by what they did. -->
+{#snippet kinds(key: 'reading' | 'commands', name: string, list: CommandGroup[])}
+  {#if list.length}
+    <section class="card" aria-labelledby={`time-${key}`}>
+      <h3 id={`time-${key}`}>
+        {#if key === 'reading'}<FileText size={14} aria-hidden="true" />{:else}<SquareTerminal
+            size={14}
+            aria-hidden="true"
+          />{/if}{name}
+      </h3>
+      <ul class="rows" aria-labelledby={`time-${key}`}>
+        {#each shown(`${scope}/${key}`, list, 6) as group (group.icon)}
+          <li class="row">
+            <span class="name"
+              ><ToolIcon icon={group.icon} size={13} />{group.name}<span class="muted">
+                · {group.count}
+                {group.count === 1 ? 'call' : 'calls'}</span
+              ></span
+            >
+            <TimeMakeup
+              makeup={[
+                {
+                  family: key === 'reading' ? 'reading' : 'work',
+                  name: group.name,
+                  ms: group.ms,
+                  share: 1,
+                },
+              ]}
+              scale={group.ms / longest(list)}
+            />
+            <span class="time">{formatReplyTime(group.ms)}</span>
+            <span class="share"></span>
+          </li>
+        {/each}
+      </ul>
+      {@render more(`${scope}/${key}`, list.length, 6)}
+    </section>
   {/if}
 {/snippet}
 
@@ -497,30 +539,8 @@
         </section>
       {/if}
 
-      {#if report.commands.length}
-        <section class="card" aria-labelledby="time-commands">
-          <h3 id="time-commands"><SquareTerminal size={14} aria-hidden="true" />Commands</h3>
-          <ul class="rows" aria-labelledby="time-commands">
-            {#each shown(`${scope}/commands`, report.commands, 6) as group (group.icon)}
-              <li class="row">
-                <span class="name"
-                  ><ToolIcon icon={group.icon} size={13} />{group.name}<span class="muted">
-                    · {group.count}
-                    {group.count === 1 ? 'call' : 'calls'}</span
-                  ></span
-                >
-                <TimeMakeup
-                  makeup={[{ family: 'work', name: group.name, ms: group.ms, share: 1 }]}
-                  scale={group.ms / longest(report.commands)}
-                />
-                <span class="time">{formatReplyTime(group.ms)}</span>
-                <span class="share"></span>
-              </li>
-            {/each}
-          </ul>
-          {@render more(`${scope}/commands`, report.commands.length, 6)}
-        </section>
-      {/if}
+      {@render kinds('reading', 'Reading', report.reading)}
+      {@render kinds('commands', 'Commands', report.commands)}
 
       <div class="pair">
         {@render calls('ran', 'Longest calls', report.ran)}
@@ -699,6 +719,9 @@
   }
   .families li[data-family='model'] {
     border-inline-start-color: var(--time-model);
+  }
+  .families li[data-family='reading'] {
+    border-inline-start-color: var(--time-reading);
   }
   .families li[data-family='work'] {
     border-inline-start-color: var(--time-work);
@@ -879,6 +902,10 @@
   [data-family='model'].dot,
   .ribbon > [data-family='model'] {
     background: var(--time-model);
+  }
+  [data-family='reading'].dot,
+  .ribbon > [data-family='reading'] {
+    background: var(--time-reading);
   }
   [data-family='work'].dot,
   .ribbon > [data-family='work'] {

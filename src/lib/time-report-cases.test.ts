@@ -73,6 +73,14 @@ const commands = [
   ],
   ...['$env:NODE_ENV = "test"; npx vitest', 'echo "---" && git status', 'echo hello', 'export A=1'],
   ...['cat <<EOF > a.txt\nhello\nEOF', '\n\n  make all  \n', 'echo `done` ``x``', 'A=1 B=2', '   '],
+  // What only looks, by all it does, and what does more.
+  "cd /repo/src && sed -n '95,330p' lib/story/items.rs | cut -c1-200",
+  'cat src/a.ts src/b/mod.rs C:/work/c/mod.rs; grep -rn "x|y" src docs | head -20',
+  'for f in a.rs b.rs; do echo "== $f"; sed -n 1,50p src/$f; done',
+  'git diff --stat main -- src\ngit log --oneline -5',
+  'cat $FILE',
+  'Get-Content C:\\work\\notes.md | Select-Object -First 20',
+  'cd C:/work/one && npm run build > out.log; tail -5 out.log',
   'node "C:/Users/me/.codex/hooks/claude/hook.cjs" --record 3f\r\nGet-Content notes.txt',
   "& 'node.exe' C:\\me\\hook\\one.js",
   'nodemon src/hooks/index.js && npx playwright test tests/a.spec.ts',
@@ -99,6 +107,11 @@ const other: (Call | string)[] = [
   { name: 'Shell read', operation: 'read', command: 'cat b.txt', commandRun: true },
   { name: 'Monitor', operation: 'monitor', detail: 'CI', command: 'gh run watch\nsecond' },
   { name: 'Monitor', operation: 'monitor' },
+  { name: 'Run command', detail: 'See how it begins', command: 'head -20 a.rs', commandRun: true },
+  { name: 'Run command', operation: 'command', shell: 'cmd', command: 'type a.txt' },
+  { name: 'Run command', command: 'cat C:\\work\\a.md', shell: 'powershell', commandRun: true },
+  { name: 'List files', operation: 'glob', command: 'ls src', commandRun: true, path: 'src' },
+  { name: 'Read file', operation: 'read', command: 'npm t; cat a', commandRun: true, path: 'a' },
   { name: 'Write', operation: 'edit', path: 'C:\\work\\new.ts' },
   { name: 'Edit files', operation: 'edit', ...facts('Files', 'C:\\work\\a.ts\nC:\\work\\b.ts\nc') },
   { name: 'Edit files', operation: 'edit', ...facts('Files', 'C:/elsewhere/a.ts') },
@@ -209,14 +222,19 @@ const kinds = [
   'writing',
 ];
 
-/** Where a reply's time went, as its computer keeps it: kinds in the order of their names. */
+/**
+ * Where a reply's time went, as its computer keeps it: kinds in the order of their names. The first
+ * version has no time of reading, which its report tells by its calls.
+ */
 function someTime(r: Random, durationMs: number, notes: number) {
+  const version = r.pick([1, 2]);
+  const known = version === 1 ? kinds : [...kinds, 'reading', 'reading'];
   const named: string[] = [];
   const runs: number[] = [];
   let left = durationMs;
   for (let n = 2 + r.below(14); n > 0 && left > 0; n--) {
     const ms = n === 1 ? left : Math.min(left, r.below(Math.ceil((2 * left) / n)));
-    const kind = r.pick(kinds);
+    const kind = r.pick(known);
     if (!named.includes(kind)) named.push(kind);
     runs.push(named.indexOf(kind), ms);
     left -= ms;
@@ -232,7 +250,7 @@ function someTime(r: Random, durationMs: number, notes: number) {
   const marks = (count: number) =>
     Array.from({ length: count }, () => r.below(durationMs * 1.1)).sort((a, b) => a - b);
   return {
-    ...{ version: 1, revision: 1, runId: 'r', spent },
+    ...{ version, revision: 1, runId: 'r', spent },
     ...(r.chance(0.9) ? { requests: r.pick([1, r.below(40), 1000 + r.below(9000)]) } : {}),
     ...(r.chance(0.2) ? { retries: 1 + r.below(1200) } : {}),
     ...(r.chance(0.9) ? { timeline: { kinds: named, runs } } : {}),

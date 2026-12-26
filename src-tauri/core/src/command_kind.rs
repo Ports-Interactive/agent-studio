@@ -1,4 +1,4 @@
-//! What a shell command is and does, from its own text alone (`primaryCommand` and `commandKind` in
+//! What a shell command is and does, from its own text alone (`namedCommand` and `commandKind` in
 //! src/lib/tool-presentation.ts): the line that names it and the kind of thing its program does. The
 //! native window shows calls by it (native/src/work), and time reports count commands by it
 //! (time_report.rs).
@@ -30,35 +30,76 @@ pub enum Kind {
     Terminal,
 }
 
-/// The line that best names a command: its first that is not empty, after the lines a CLI hook put
-/// before it to run a script of its own (`primaryCommand`). `more` tells whether others follow.
+/// A line of a command, and whether others follow it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Primary<'a> {
+pub struct Line<'a> {
     pub line: &'a str,
     pub more: bool,
 }
 
-pub fn primary(command: &str) -> Primary<'_> {
-    let lines = || command.split('\n').map(str::trim);
-    let named = lines().position(|line| !line.is_empty() && !is_hook_line(line));
-    let Some(at) = named.or_else(|| lines().position(|line| !line.is_empty())) else {
-        return Primary::default();
-    };
-    Primary {
-        line: lines().nth(at).unwrap_or_default(),
-        more: lines().skip(at + 1).any(|line| !line.is_empty()),
+fn lines(command: &str) -> impl Iterator<Item = &str> {
+    command.split('\n').map(str::trim)
+}
+
+/// The place of the first line that is not empty, after the lines a CLI hook put before the command
+/// to run a script of its own.
+fn first(command: &str) -> Option<usize> {
+    let own = lines(command).position(|line| !line.is_empty() && !is_hook_line(line));
+    own.or_else(|| lines(command).position(|line| !line.is_empty()))
+}
+
+fn at<'a>(command: &str, line: &'a str, place: usize) -> Line<'a> {
+    Line {
+        line,
+        more: lines(command).skip(place + 1).any(|line| !line.is_empty()),
     }
 }
 
-/// `primary` as a row shows it, with … where other lines follow.
+/// Where a command begins (`primaryCommand`).
+pub fn primary(command: &str) -> Line<'_> {
+    let line = first(command).and_then(|place| Some((lines(command).nth(place)?, place)));
+    line.map_or_else(Line::default, |(line, place)| at(command, line, place))
+}
+
+/// The line that best names a command: its first that does more than prepare the next ones, without
+/// what prepares it. The folder an agent goes into before nearly every command, whole, would fill its
+/// row and say nothing of it (`namedCommand`; reported 2026-12-26).
+pub fn doing(command: &str) -> Line<'_> {
+    let from = first(command).unwrap_or(0);
+    let mut does = lines(command).enumerate().skip(from);
+    let does = does.find_map(|(place, line)| {
+        let line = past_setup(line);
+        (!line.is_empty()).then(|| at(command, line, place))
+    });
+    does.unwrap_or_else(|| primary(command))
+}
+
+/// `doing` as a row shows it, with … where other lines follow.
 pub fn named(command: &str) -> String {
-    let Primary { line, more } = primary(command);
+    let Line { line, more } = doing(command);
     format!("{line}{}", if more { " …" } else { "" })
+}
+
+/// A line without the statements it begins with that only prepare the next one.
+fn past_setup(line: &str) -> &str {
+    let mut rest = line;
+    while let Some((statement, after)) = parted(rest) {
+        let goes_on = after.starts_with(';') || after.starts_with("&&");
+        if !goes_on && !after.is_empty() || !is_setup(statement) {
+            break;
+        }
+        rest = after.trim_start_matches([';', '&']).trim_start();
+        // The shell reads on in the next line.
+        if matches!(rest, "\\" | "`") {
+            return "";
+        }
+    }
+    rest
 }
 
 /// Whether a line runs a script under a hooks folder, as those a CLI hook puts before the model's
 /// command do.
-fn is_hook_line(line: &str) -> bool {
+pub(crate) fn is_hook_line(line: &str) -> bool {
     const PROGRAMS: [&str; 10] = [
         "node",
         "python3",
@@ -94,10 +135,10 @@ fn is_hook_line(line: &str) -> bool {
     })
 }
 
-/// The statements of a shell line, parted at `;`, `&&`, `||` and `|` outside quotes.
-fn statements(line: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let (mut start, mut quote) = (0, None);
+/// The first statement of a shell line, which ends at `;`, `&&`, `||` or `|` outside quotes, and the
+/// rest from there on.
+fn parted(line: &str) -> Option<(&str, &str)> {
+    let mut quote = None;
     let mut letters = line.char_indices().peekable();
     while let Some((at, letter)) = letters.next() {
         let doubled = letters.peek().is_some_and(|(_, next)| *next == letter);
@@ -106,19 +147,25 @@ fn statements(line: &str) -> Vec<&str> {
             Some(_) => {}
             None if matches!(letter, '"' | '\'') => quote = Some(letter),
             None if matches!(letter, ';' | '|') || (letter == '&' && doubled) => {
-                parts.push(&line[start..at]);
-                start = at + 1;
-                if doubled {
-                    letters.next();
-                    start += 1;
-                }
+                return Some((line[..at].trim(), &line[at..]));
             }
             None => {}
         }
     }
-    parts.push(&line[start..]);
-    let parts = parts.into_iter().map(str::trim);
-    parts.filter(|part| !part.is_empty()).collect()
+    (!line.is_empty()).then(|| (line.trim(), ""))
+}
+
+/// The statements of a shell line.
+fn statements(line: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut rest = line;
+    while let Some((statement, after)) = parted(rest) {
+        parts.push(statement);
+        let doubled = after.len() > 1 && after.as_bytes()[0] == after.as_bytes()[1];
+        rest = after.get(if doubled { 2 } else { 1 }..).unwrap_or("");
+    }
+    parts.retain(|part| !part.is_empty());
+    parts
 }
 
 /// The words of a statement, each quoted one whole and without its quotes.
@@ -186,6 +233,15 @@ const SETUP: [&str; 12] = [
 ];
 const PRINTING: [&str; 4] = ["echo", "write-host", "write-output", "printf"];
 
+/// Whether a statement only prepares the next one.
+fn is_setup(statement: &str) -> bool {
+    let words = words(statement);
+    let first = words.first().copied().unwrap_or_default();
+    SETUP.contains(&executable(first).as_str())
+        || first.starts_with("$env:")
+        || words.iter().all(|word| is_assignment(word))
+}
+
 /// What a package's script does, by its name.
 fn script_kind(name: &str) -> Kind {
     let name = name.to_lowercase();
@@ -242,15 +298,9 @@ fn tool_kind(tool: &str, rest: &[&str]) -> Kind {
 /// What a shell command does, judged by its first program that does something, past what prepares
 /// it and what runs it for another (`commandKind`).
 pub fn kind(command: &str) -> Kind {
-    let all = statements(primary(command).line);
-    let does = |statement: &&str| {
-        let words = words(statement);
-        let first = words.first().copied().unwrap_or_default();
-        !SETUP.contains(&executable(first).as_str())
-            && !first.starts_with("$env:")
-            && !words.iter().all(|word| is_assignment(word))
-    };
-    let mut doing: Vec<&str> = all.iter().filter(|part| does(part)).copied().collect();
+    let all = statements(doing(command).line);
+    let mut doing: Vec<&str> = all.clone();
+    doing.retain(|part| !is_setup(part));
     if doing.len() > 1 {
         doing.retain(|part| {
             let first = words(part).first().map(|word| executable(word));
@@ -409,7 +459,7 @@ mod tests {
 
     #[test]
     fn a_command_goes_by_its_first_line_after_what_a_hook_put_before_it() {
-        let of = |line, more| Primary { line, more };
+        let of = |line, more| Line { line, more };
         assert_eq!(primary("git status"), of("git status", false));
         let hooked = "node \"C:/Users/me/.codex/hooks/claude-context/context-hook.cjs\" \
                       --record-cwd 3f\nGet-Content notes.txt";
@@ -425,6 +475,34 @@ mod tests {
         assert_eq!(primary(alone), of(alone, false));
         assert!(!is_hook_line("nodemon src/hooks/index.js"));
         assert!(!is_hook_line("node src/webhooks/index.js"));
+    }
+
+    #[test]
+    fn a_command_is_named_by_what_it_does_past_the_folder_it_goes_into() {
+        let cases = [
+            ("cd /e/work/one && npm test", "npm test"),
+            (
+                "cd \"/c/My work; all\" && A=1 npm test | tail -5",
+                "A=1 npm test | tail -5",
+            ),
+            ("set -euo pipefail; export A=1; cargo build", "cargo build"),
+            ("cd /e/work/one\ncargo build\ncargo test", "cargo build …"),
+            ("cd /e/work/one && \\\n  cargo build", "cargo build"),
+            (
+                "$env:A = \"1\"; Set-Location C:\\work; npx vitest",
+                "npx vitest",
+            ),
+            // Going there is all this does, and what this one goes on with is told by its first part.
+            ("cd /e/work/one", "cd /e/work/one"),
+            ("cd /e/work/one || exit 1", "cd /e/work/one || exit 1"),
+            ("A=1 B=2", "A=1 B=2"),
+            ("echo one && cd two && ls", "echo one && cd two && ls"),
+            ("", ""),
+        ];
+        for (command, expected) in cases {
+            assert_eq!(named(command), expected, "{command}");
+        }
+        assert_eq!(kind("cd /e/work/one\ncargo test"), Kind::Test);
     }
 
     #[test]

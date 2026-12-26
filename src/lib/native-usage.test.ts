@@ -227,15 +227,17 @@ const kinds = [
   ...['user', 'background', 'held', 'resting', 'hooks', 'compaction', 'later-kind'],
 ];
 
-/** Where a reply's time went, as its ledger has it. */
+/** Where a reply's time went, as its ledger has it. The first version has none of reading. */
 function someTime(r: Random, durationMs: number, steps: boolean) {
+  const version = r.pick([1, 2]);
+  const known = version === 1 ? kinds : [...kinds, 'reading', 'reading'];
   const named: string[] = [];
   const runs: number[] = [];
   const spent: Record<string, number> = {};
   let left = durationMs;
   for (let n = 3 + r.below(14); n > 0 && left > 0; n--) {
     const ms = n === 1 ? left : Math.min(left, 1 + r.below(Math.ceil((2 * left) / n)));
-    const kind = r.pick(kinds);
+    const kind = r.pick(known);
     if (!named.includes(kind)) named.push(kind);
     runs.push(named.indexOf(kind), ms);
     spent[kind] = (spent[kind] ?? 0) + ms;
@@ -244,7 +246,7 @@ function someTime(r: Random, durationMs: number, steps: boolean) {
   const marks = (count: number) =>
     Array.from({ length: count }, () => r.below(durationMs)).sort((a, b) => a - b);
   return {
-    ...{ version: 1, revision: 1, runId: 'r', spent, requests: r.below(40), retries: r.below(2) },
+    ...{ version, revision: 1, runId: 'r', spent, requests: r.below(40), retries: r.below(2) },
     ...(r.chance(0.9) ? { timeline: { kinds: named, runs } } : {}),
     ...(steps
       ? {
@@ -702,6 +704,7 @@ function spendCase(r: Random) {
 const commands = [
   ...['npm run test', 'cargo build --release', 'git status', 'rg "a|b" src', 'sleep 5'],
   ...['cd app && npx vitest run\nsecond line', 'node scripts/a.mjs', 'echo `done`'],
+  ...["cd /c/work/src && sed -n '95,330p' lib/story/items.rs", 'ls src; cat a.txt | head -5'],
 ];
 
 function timeCase(r: Random) {

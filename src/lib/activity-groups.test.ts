@@ -519,12 +519,79 @@ describe('activity groups', () => {
       tool(id, { name: 'Run command', commandRun: true, operation: 'command', command: text });
     expect(groupIcon([command('a', 'git status'), command('b', 'git diff')])).toBe('git');
     // Different commands share only the general command icon.
-    expect(groupIcon([command('a', 'git status'), command('b', 'npm test')])).toBe('terminal');
+    expect(groupIcon([command('a', 'git push'), command('b', 'npm test')])).toBe('terminal');
     // Later kinds of action do not change the first kind's icon.
     expect(groupIcon([command('a', 'npm test'), shot('b')])).toBe('test');
     expect(groupIcon([shot('a'), shot('b')])).toBe('image');
     expect(groupIcon([tool('r', { path: '/a.ts' }), tool('s', { path: '/b.md' })])).toBe('file');
     expect(groupIcon([])).toBe('tool');
+  });
+
+  it('counts commands that only look as the reads, searches, folders and Git checks they are', () => {
+    const folder = 'E:\\work\\one';
+    const command = (id: string, text: string, extra: Partial<ToolActivity> = {}) =>
+      tool(id, {
+        name: 'Run command',
+        commandRun: true,
+        operation: 'command',
+        command: `cd /e/work/one && ${text}`,
+        shell: 'bash',
+        ...extra,
+      });
+    const calls = [
+      command('a', 'sed -n 1,80p src/a.ts', { detail: 'Read how it begins' }),
+      // The same file again, as the tool that reads names it, and one more.
+      tool('b', { operation: 'read', path: 'E:\\work\\one\\src\\a.ts' }),
+      command('c', 'head -5 src/a.ts src/b.ts'),
+      command('d', 'grep -rn foo src'),
+      command('e', 'ls src src/lib'),
+      command('f', 'ls /e/work/one/src'),
+      command('g', 'git log --oneline -5'),
+      command('h', 'npm test'),
+      // What it reads in the end is of its own making.
+      command('i', 'npm run build > out.log; tail -5 out.log'),
+    ];
+    const label = (tools: ToolActivity[], status: Message['status'] = 'complete') =>
+      activityGroupSummary(tools, status, tools, folder).label;
+    expect(label(calls)).toBe(
+      'Read 2 files, ran 1 file search, listed 2 folders, ran 1 Git check, and ran 2 commands',
+    );
+    expect(label([command('j', 'ls src', { status: 'running' })], 'running')).toBe(
+      'Listing 1 folder',
+    );
+    // What nobody can name still counts, and one that goes on in the background is work.
+    expect(label([command('k', 'for f in $(git ls-files); do cat $f; done')])).toBe('Read 1 file');
+    expect(label([command('l', 'tail -f out.log', { background: true })])).toBe(
+      'Started 1 background task',
+    );
+    expect(groupIcon([calls[0], calls[2]], folder)).toBe('file');
+    expect(groupIcon([calls[0]], folder)).toBe('code');
+  });
+
+  it('says what a command read, searched, listed or asked Git, and any other by what it does', () => {
+    const folder = '/home/me/one';
+    const row = (command: string, status: Parameters<typeof liveAction>[1] = 'running') => {
+      const { verb, target, hint } = liveAction(
+        tool('a', { name: 'Run command', commandRun: true, operation: 'command', command }),
+        status,
+        { folder },
+      );
+      return [verb, target, hint];
+    };
+    expect(row("cd /home/me/one && sed -n '95,330p' native/src/chat/story/items.rs")).toEqual([
+      'Reading',
+      '…/story/items.rs 95–330',
+      'native/src/chat/story/items.rs 95–330',
+    ]);
+    expect(row('grep -rn "fn main" src | head -5', 'complete')).toEqual([
+      'Searched for',
+      '"fn main" in src',
+      '"fn main" in src',
+    ]);
+    expect(row('ls -la', 'error').slice(0, 2)).toEqual(['Listing of', 'one']);
+    expect(row('git diff --stat main').slice(0, 2)).toEqual(['Checking', 'git diff main']);
+    const build = 'cd /home/me/one/native && cargo build 2>&1 | tail -5';
+    expect(row(build)).toEqual(['Running', 'cargo build 2>&1 | tail -5', build]);
   });
 
   it('counts the images Codex drew apart from those it viewed, named by their prompt', () => {

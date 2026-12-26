@@ -513,7 +513,7 @@
 
 <!-- `calls` are the group's own calls and those of its sub-agents; `counted` animates the label. -->
 {#snippet groupRow(key: string, visible: ToolActivity[], calls: ToolActivity[], counted = false)}
-  {@const summary = activityGroupSummary(visible, replyStatus, tools)}
+  {@const summary = activityGroupSummary(visible, replyStatus, tools, folder)}
   {@const active = calls.filter(
     (tool) => tool.status === 'running' && !tool.background && !tool.waiting,
   )}
@@ -525,7 +525,7 @@
   >
     <summary title="Expand for tool details" onclick={disclosures.reveal(key)}>
       {#if summary.running}<Spinner size={16} label="Running" />
-      {:else}<ToolIcon icon={groupIcon(visible)} size={16} />{/if}
+      {:else}<ToolIcon icon={groupIcon(visible, folder)} size={16} />{/if}
       {#if counted}{#key summary.label}<span class="group-label counted"
             >{@render labelParts(summary.parts)}</span
           >{/key}

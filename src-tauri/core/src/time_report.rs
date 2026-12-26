@@ -9,6 +9,7 @@
 //!
 //! The windows leave a reply that still runs out. An agent always asks from within one, often the
 //! only one of its chat, so here it counts as far as it got, by the ledger of its run.
+mod apart;
 mod calls;
 #[cfg(test)]
 mod differential_tests;

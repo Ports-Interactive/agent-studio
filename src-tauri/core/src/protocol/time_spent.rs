@@ -1,10 +1,10 @@
 //! Where a reply's time went (requested 2026-11-24, to learn what to change so that later chats
 //! take less of it). Every moment of a reply goes to the one thing the reply waited on then:
-//! the model, before it answers a request, while it thinks, writes, or writes a call; a command,
-//! another tool, a sub-agent or a hook; the user; background work; a compaction. The computer
-//! running the reply keeps this ledger as the provider's lines arrive, since only it sees them
-//! when they happen, and the reply saves what it reports: the time by kind, the same as a
-//! timeline, and when each step of the reply's plan and each of its notes began, so that a
+//! the model, before it answers a request, while it thinks, writes, or writes a call; a call that
+//! reads, a command, another tool, a sub-agent or a hook; the user; background work; a compaction.
+//! The computer running the reply keeps this ledger as the provider's lines arrive, since only it
+//! sees them when they happen, and the reply saves what it reports: the time by kind, the same as
+//! a timeline, and when each step of the reply's plan and each of its notes began, so that a
 //! report can say what a step took and what it was made of.
 //!
 //! The model's part comes from the provider's own lines (`claude`, `codex`), everything else from
@@ -37,6 +37,9 @@ enum Kind {
     Writing,
     /// The model writes a tool call.
     Calls,
+    /// Files, folders and what Git knows of them, by a command that only looks or by a tool
+    /// (`ToolActivity::only_reads`; asked for on 2026-12-26: "have a time category just for them").
+    Reading,
     Commands,
     Tools,
     Agents,
@@ -72,6 +75,7 @@ impl Kind {
             // What the model spends on a part not yet known reads as writing until it is.
             Kind::Writing | Kind::Unsettled => "writing",
             Kind::Calls => "calls",
+            Kind::Reading => "reading",
             Kind::Commands => "commands",
             Kind::Tools => "tools",
             Kind::Agents => "agents",
@@ -131,6 +135,10 @@ pub struct NoteMark {
     pub at: u64,
     pub id: String,
 }
+
+/// Since the second version reading has its time apart from commands and tools. Of the first one a
+/// report tells it by the calls themselves (`time_report`).
+const VERSION: u8 = 2;
 
 /// A reply's ledger as it is saved: milliseconds by what the reply waited on.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -359,6 +367,7 @@ impl Ledger {
         }
         // Calls of several kinds running side by side share the time.
         let running: Vec<Kind> = [
+            (Wait::Read, Kind::Reading),
             (Wait::Command, Kind::Commands),
             (Wait::Tool, Kind::Tools),
             (Wait::Agents, Kind::Agents),
@@ -665,7 +674,7 @@ impl Ledger {
             *spent.entry(kind.key()).or_default() += *time;
         }
         TimeSpent {
-            version: 1,
+            version: VERSION,
             revision: self.revision,
             run_id: self.run_id.clone(),
             spent: spent
@@ -841,6 +850,38 @@ mod tests {
             ]
         );
         assert_eq!(requests, 2);
+    }
+
+    #[test]
+    fn a_call_that_only_looks_is_reading_whatever_runs_it() {
+        let call = |id: &str, name: &str, input: Value| json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":id,"name":name,"input":input}]}});
+        let mut run = Run::new();
+        run.claude(prompt());
+        let mut took = |ms: u64, name: &str, input: Value| {
+            run.claude(call(name, name, input));
+            run.wait(ms).claude(result(name));
+        };
+        took(100, "Read", json!({"file_path":"/work/a.rs"}));
+        took(200, "Grep", json!({"pattern":"fn main"}));
+        took(
+            1000,
+            "Bash",
+            json!({"command":"cd /work && sed -n 1,80p a.rs | head -20; git status"}),
+        );
+        // Its tests are what this one runs for, and the last one leaves a file behind.
+        took(
+            4000,
+            "PowerShell",
+            json!({"command":"npm test; Get-Content out.log"}),
+        );
+        run.claude(call("log", "Bash", json!({"command":"git log > log.txt"})));
+        run.wait(300).claude(result("log"));
+        run.claude(call("web", "WebSearch", json!({"query":"where time goes"})));
+        run.wait(50).claude(result("web"));
+        assert_eq!(
+            run.spent(),
+            [("commands", 4300), ("reading", 1300), ("tools", 50)]
+        );
     }
 
     #[test]
@@ -1121,7 +1162,7 @@ mod tests {
         let saved = serde_json::to_string(&last).unwrap();
         assert_eq!(
             saved,
-            r#"{"version":1,"revision":2,"runId":"run","spent":{"waiting":61000},"retries":1,"timeline":{"kinds":["waiting"],"runs":[0,61000]}}"#
+            r#"{"version":2,"revision":2,"runId":"run","spent":{"waiting":61000},"retries":1,"timeline":{"kinds":["waiting"],"runs":[0,61000]}}"#
         );
         // Nothing is counted once the reply ended, or before it began.
         assert!(run.ledger.end_at(run.now).is_none());

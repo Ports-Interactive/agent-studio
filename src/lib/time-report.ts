@@ -1,9 +1,11 @@
 import type { ToolActivity } from './activity';
+import type { LookAct } from './command-reads.ts';
 import { detached, liveField } from './detached.ts';
 import type { Message } from './domain';
 import { formatReplyTime } from './replies.ts';
 import {
   commandKind,
+  toolAct,
   toolVisual,
   type CommandKind,
   type ToolIconKey,
@@ -23,6 +25,7 @@ export const timeKinds = [
   'thinking',
   'writing',
   'calls',
+  'reading',
   'commands',
   'tools',
   'agents',
@@ -41,6 +44,7 @@ export const timeKinds = [
 export type TimeKind = (typeof timeKinds)[number];
 
 export const timeKindNames: Record<TimeKind, string> = {
+  reading: 'Reading',
   commands: 'Commands',
   tools: 'Tools',
   agents: 'Sub-agents',
@@ -75,13 +79,14 @@ export const timeKindHints: Partial<Record<TimeKind, string>> = {
 };
 
 /**
- * Kinds that belong together, by who spent the time. A chart shows these four, and a fifth for
+ * Kinds that belong together, by who spent the time. A chart shows these five, and a sixth for
  * what was not recorded.
  */
-export const timeFamilies = ['model', 'work', 'hold', 'overhead', 'unknown'] as const;
+export const timeFamilies = ['model', 'reading', 'work', 'hold', 'overhead', 'unknown'] as const;
 export type TimeFamily = (typeof timeFamilies)[number];
 export const timeFamilyNames: Record<TimeFamily, string> = {
   model: 'Model',
+  reading: 'Reading',
   work: 'Commands and tools',
   hold: 'On hold',
   overhead: 'Overhead',
@@ -92,6 +97,7 @@ export const kindFamily: Record<TimeKind, TimeFamily> = {
   thinking: 'model',
   writing: 'model',
   calls: 'model',
+  reading: 'reading',
   commands: 'work',
   tools: 'work',
   agents: 'work',
@@ -162,12 +168,18 @@ export type TimedAgent = {
   background: boolean;
   calls: number;
   failed: number;
-  /** Its own calls, and the rest, which is its model. */
+  /** What it read, its other calls, and the rest, which is its model. */
   makeup: Makeup;
   reply: number;
 };
 
-export type CommandGroup = { icon: CommandKind; name: string; ms: number; count: number };
+/** Commands of a kind, or calls that looked at something alike. */
+export type CommandGroup = {
+  icon: CommandKind | LookAct;
+  name: string;
+  ms: number;
+  count: number;
+};
 
 export type ReplyTime = { id: string; label: string; ms: number; makeup: Makeup };
 
@@ -193,7 +205,9 @@ export type TimeReport = {
   /** The stretches between the model's notes, in order. */
   notes: TimeStep[];
   agents: TimedAgent[];
-  /** Commands by what they did, longest first. */
+  /** What only looked, by what it looked at, longest first. */
+  reading: CommandGroup[];
+  /** Commands by what they did, longest first, but those that only looked. */
   commands: CommandGroup[];
   /** By the time the calls themselves ran, longest first. */
   ran: TimedCall[];
@@ -290,6 +304,53 @@ function noteLabel(note: string): string {
     .trim();
 }
 
+/** A call that ended: how long it ran by itself, and when it began where that is known. */
+type EndedCall = { reads: boolean; ms: number; start?: number };
+type ChildCall = EndedCall & { failed: boolean };
+/** One of the reply's own agent, `command` where its time counted as that and not as a tool's. */
+type OwnCall = EndedCall & { command: boolean };
+/**
+ * Tells what a reply read apart from its commands and tools where its computer did not yet: the
+ * ledgers of replies from before 2026-12-26, whose version is the first, count a command that only
+ * looks as a command and a read as a tool. How much of the two was reading is told by the times the
+ * reply's own calls took.
+ */
+function tellReading(spent: [TimeKind, number][], slices: TimeSlice[], calls: OwnCall[]) {
+  let reading = 0;
+  for (const kind of ['commands', 'tools'] as const) {
+    const own = calls.filter((call) => call.command === (kind === 'commands'));
+    const all = own.reduce((sum, call) => sum + call.ms, 0);
+    const read = own.reduce((sum, call) => sum + (call.reads ? call.ms : 0), 0);
+    const counted = spent.find(([known]) => known === kind);
+    if (!counted || !read) continue;
+    const ms = Math.round((counted[1] * read) / all);
+    counted[1] -= ms;
+    reading += ms;
+  }
+  if (!reading) return spent;
+  // A stretch goes to reading where that took more of it than the other calls did.
+  const told = slices.map(() => ({ read: 0, other: 0 }));
+  for (const { reads, ms, start } of calls) {
+    if (start === undefined) continue;
+    const end = start + ms;
+    // The first stretch that ends after the call began.
+    let at = 0;
+    for (let to = slices.length; at < to;) {
+      const middle = (at + to) >> 1;
+      if (slices[middle].start + slices[middle].ms <= start) at = middle + 1;
+      else to = middle;
+    }
+    for (; at < slices.length && slices[at].start < end; at++)
+      told[at][reads ? 'read' : 'other'] +=
+        Math.min(end, slices[at].start + slices[at].ms) - Math.max(start, slices[at].start);
+  }
+  slices.forEach((slice, at) => {
+    if ((slice.kind === 'commands' || slice.kind === 'tools') && told[at].read > told[at].other)
+      Object.assign(slice, { kind: 'reading', family: 'reading' });
+  });
+  return [...spent.filter(([, ms]) => ms > 0), ['reading', reading] as [TimeKind, number]];
+}
+
 /** How much the stretches `intervals` cover, each moment counted once where they overlap. */
 function covered(intervals: [number, number][]): number {
   let total = 0;
@@ -300,6 +361,13 @@ function covered(intervals: [number, number][]): number {
     end = to;
   }
   return total;
+}
+
+/** How long some calls took together: those whose start is not known count whole. */
+function tookOf(calls: EndedCall[]): number {
+  const exact = calls.filter((call) => call.start !== undefined);
+  const loose = calls.reduce((sum, call) => sum + (call.start === undefined ? call.ms : 0), 0);
+  return covered(exact.map(({ start, ms }) => [start!, start! + ms])) + loose;
 }
 
 /**
@@ -313,6 +381,18 @@ export function timeReport(messages: readonly Message[], options: { folder?: str
   const ran = new Map<string, TimedCall>();
   const written = new Map<string, TimedCall>();
   const commands = new Map<CommandKind, CommandGroup>();
+  const reading = new Map<LookAct, CommandGroup>();
+  const group = <T extends CommandGroup['icon']>(
+    groups: Map<T, CommandGroup>,
+    icon: T,
+    ms: number,
+  ) => {
+    const same = groups.get(icon);
+    if (same) {
+      same.ms += ms;
+      same.count++;
+    } else groups.set(icon, { icon, name: commandNames[icon], ms, count: 1 });
+  };
   const report: TimeReport = {
     ms: 0,
     replies: 0,
@@ -324,11 +404,116 @@ export function timeReport(messages: readonly Message[], options: { folder?: str
     steps: [],
     notes: [],
     agents: [],
+    reading: [],
     commands: [],
     ran: [],
     written: [],
     list: [],
     measurements: [],
+  };
+  // The calls, sub-agents and the notes' own words that a reply recorded.
+  const callsOf = (message: object, reply: number) => {
+    const labels = new Map<string, string>();
+    const calls: OwnCall[] = [];
+    const children = new Map<string, ChildCall[]>();
+    const agents: (Omit<TimedAgent, 'makeup' | 'calls' | 'failed' | 'reply'> & { id: string })[] =
+      [];
+    each(liveField(message, 'blocks'), (block) => {
+      const progress = liveField(block, 'progress');
+      if (typeof progress === 'object' && progress !== null) {
+        const id = text(liveField(progress, 'id'));
+        if (id) labels.set(id, noteLabel(text(liveField(block, 'text')) ?? ''));
+        return;
+      }
+      const live = liveField(block, 'tool');
+      if (typeof live !== 'object' || live === null) return;
+      // A release says whether its measurement ran beside other heavy work.
+      if (liveField(live, 'name') === 'Release the computer') {
+        const facts = (detached(liveField(live, 'facts')) ?? []) as {
+          label: string;
+          value: string;
+        }[];
+        const verdict = facts.find((fact) => fact.label === 'Measurement')?.value;
+        const beside = facts.find((fact) => fact.label === 'Ran beside')?.value;
+        if (verdict)
+          report.measurements.push({
+            reply,
+            clean: verdict === 'Clean',
+            ...(beside ? { beside } : {}),
+          });
+      }
+      const category = liveField(live, 'category');
+      if (category === 'agent') {
+        // A group's sub-agents, read field by field: their messages can be long.
+        each(liveField(live, 'agents'), (agent) => {
+          const id = text(liveField(agent, 'id'));
+          if (!id || text(liveField(agent, 'parentId'))) return;
+          const ms = number(liveField(agent, 'elapsedMs'));
+          const start = number(liveField(agent, 'startMs'));
+          const task = text(liveField(agent, 'task'));
+          agents.push({
+            id,
+            name: text(liveField(agent, 'name')) ?? 'Sub-agent',
+            ...(task ? { task } : {}),
+            ...(ms != null ? { ms } : {}),
+            ...(start != null ? { start } : {}),
+            status: text(liveField(agent, 'status')) ?? 'unknown',
+            background: liveField(agent, 'background') === true,
+          });
+        });
+        return;
+      }
+      if (category === 'hook' || liveField(live, 'background')) return;
+      const elapsed = number(liveField(live, 'elapsedMs'));
+      if (elapsed == null || liveField(live, 'status') === 'running') return;
+      const tool = detached(live) as ToolActivity;
+      const wrote = Math.min(number(tool.writeMs) ?? 0, elapsed);
+      // What it waited for the calls before it in its message, which ran meanwhile.
+      const waited = Math.min(number(tool.waitMs) ?? 0, elapsed - wrote);
+      const own = elapsed - wrote - waited;
+      const failed = tool.status === 'error' || tool.status === 'blocked';
+      const waits = waitsOnOthers.has(tool.name);
+      const act = toolAct(tool);
+      if (!waits) {
+        const began = number(tool.startMs);
+        const call = {
+          reads: !!act,
+          ms: own,
+          ...(began == null ? {} : { start: began + wrote + waited }),
+        };
+        if (tool.parentId) {
+          const own = children.get(tool.parentId);
+          if (own) own.push({ ...call, failed });
+          else children.set(tool.parentId, [{ ...call, failed }]);
+        } else calls.push({ ...call, command: !!tool.commandRun });
+      }
+      const visual = toolVisual(tool, { folder: options.folder });
+      const key = tool.command ?? `${visual.title}\n${visual.detail ?? ''}`;
+      const gather = (calls: Map<string, TimedCall>, ms: number) => {
+        const same = calls.get(key);
+        if (same) {
+          same.ms += ms;
+          same.count++;
+          same.failed += Number(failed);
+        } else
+          calls.set(key, {
+            icon: visual.icon,
+            title: visual.title,
+            ...(visual.code ? { code: true } : {}),
+            ...(visual.detail ? { detail: visual.detail } : {}),
+            ...(visual.hint ? { hint: visual.hint } : {}),
+            ms,
+            count: 1,
+            failed: Number(failed),
+          });
+      };
+      if (wrote) gather(written, wrote);
+      if (waits) return;
+      gather(ran, own);
+      if (act) group(reading, act, own);
+      else if (tool.command) group(commands, commandKind(tool.command), own);
+    });
+    return { labels, children, agents, calls };
   };
   let single: Pick<TimeReport, 'timeline' | 'stepSpans' | 'agentSpans'> = {};
   // What the user asked last names the reply that answers it.
@@ -349,16 +534,12 @@ export function timeReport(messages: readonly Message[], options: { folder?: str
     const record = liveField(message, 'timeSpent');
     const ledger = record ? (detached(record) as TimeSpent) : undefined;
     let measured = 0;
-    const own = new Map<TimeFamily, number>();
-    const count = (kind: TimeKind, ms: number) => {
-      add(kind, ms);
-      own.set(kindFamily[kind], (own.get(kindFamily[kind]) ?? 0) + ms);
-    };
+    let counted: [TimeKind, number][] = [];
     for (const [key, value] of Object.entries(ledger?.spent ?? {})) {
       const ms = number(value);
       if (!ms) continue;
       measured += ms;
-      count(kindOf(key), ms);
+      counted.push([kindOf(key), ms]);
     }
     report.requests += number(ledger?.requests) ?? 0;
     report.retries += number(ledger?.retries) ?? 0;
@@ -371,15 +552,9 @@ export function timeReport(messages: readonly Message[], options: { folder?: str
     // A ledger cut off with its reply, or none at all, leaves time it does not explain.
     const rest = (duration ?? measured) - measured;
     const unexplained = rest >= worthARow ? rest : 0;
-    if (unexplained) count('unrecorded', unexplained);
+    if (unexplained) counted.push(['unrecorded', unexplained]);
     const total = measured + unexplained;
     report.ms += total;
-    report.list.push({
-      id: text(liveField(message, 'id')) ?? String(reply),
-      label: asked || `Reply ${reply}`,
-      ms: total,
-      makeup: makeupOf(own),
-    });
 
     // The reply's time in order, which says what any stretch of it was made of.
     const slices: TimeSlice[] = [];
@@ -395,6 +570,19 @@ export function timeReport(messages: readonly Message[], options: { folder?: str
     if (slices.length && total - passed >= worthARow)
       slices.push({ kind: 'unrecorded', family: 'unknown', start: passed, ms: total - passed });
     const length = slices.length ? Math.max(passed, total) : total;
+    const { labels, children, agents, calls } = callsOf(message, reply);
+    if (ledger && ledger.version < 2) counted = tellReading(counted, slices, calls);
+    const own = new Map<TimeFamily, number>();
+    for (const [kind, ms] of counted) {
+      add(kind, ms);
+      own.set(kindFamily[kind], (own.get(kindFamily[kind]) ?? 0) + ms);
+    }
+    report.list.push({
+      id: text(liveField(message, 'id')) ?? String(reply),
+      label: asked || `Reply ${reply}`,
+      ms: total,
+      makeup: makeupOf(own),
+    });
     const between = (from: number, to: number) => {
       const made = new Map<TimeFamily, number>();
       for (const slice of slices) {
@@ -455,107 +643,6 @@ export function timeReport(messages: readonly Message[], options: { folder?: str
         rest: true,
       });
 
-    // Calls, sub-agents and the notes' own words, from what the reply recorded.
-    const labels = new Map<string, string>();
-    const children = new Map<string, { run: [number, number] | number; failed: boolean }[]>();
-    const agents: (Omit<TimedAgent, 'makeup' | 'calls' | 'failed' | 'reply'> & { id: string })[] =
-      [];
-    each(liveField(message, 'blocks'), (block) => {
-      const progress = liveField(block, 'progress');
-      if (typeof progress === 'object' && progress !== null) {
-        const id = text(liveField(progress, 'id'));
-        if (id) labels.set(id, noteLabel(text(liveField(block, 'text')) ?? ''));
-        return;
-      }
-      const live = liveField(block, 'tool');
-      if (typeof live !== 'object' || live === null) return;
-      // A release says whether its measurement ran beside other heavy work.
-      if (liveField(live, 'name') === 'Release the computer') {
-        const facts = (detached(liveField(live, 'facts')) ?? []) as {
-          label: string;
-          value: string;
-        }[];
-        const verdict = facts.find((fact) => fact.label === 'Measurement')?.value;
-        const beside = facts.find((fact) => fact.label === 'Ran beside')?.value;
-        if (verdict)
-          report.measurements.push({
-            reply,
-            clean: verdict === 'Clean',
-            ...(beside ? { beside } : {}),
-          });
-      }
-      const category = liveField(live, 'category');
-      if (category === 'agent') {
-        // A group's sub-agents, read field by field: their messages can be long.
-        each(liveField(live, 'agents'), (agent) => {
-          const id = text(liveField(agent, 'id'));
-          if (!id || text(liveField(agent, 'parentId'))) return;
-          const ms = number(liveField(agent, 'elapsedMs'));
-          const start = number(liveField(agent, 'startMs'));
-          const task = text(liveField(agent, 'task'));
-          agents.push({
-            id,
-            name: text(liveField(agent, 'name')) ?? 'Sub-agent',
-            ...(task ? { task } : {}),
-            ...(ms != null ? { ms } : {}),
-            ...(start != null ? { start } : {}),
-            status: text(liveField(agent, 'status')) ?? 'unknown',
-            background: liveField(agent, 'background') === true,
-          });
-        });
-        return;
-      }
-      if (category === 'hook' || liveField(live, 'background')) return;
-      const elapsed = number(liveField(live, 'elapsedMs'));
-      if (elapsed == null || liveField(live, 'status') === 'running') return;
-      const tool = detached(live) as ToolActivity;
-      const wrote = Math.min(number(tool.writeMs) ?? 0, elapsed);
-      // What it waited for the calls before it in its message, which ran meanwhile.
-      const waited = Math.min(number(tool.waitMs) ?? 0, elapsed - wrote);
-      const own = elapsed - wrote - waited;
-      const failed = tool.status === 'error' || tool.status === 'blocked';
-      const waits = waitsOnOthers.has(tool.name);
-      if (tool.parentId && !waits) {
-        const start = number(tool.startMs);
-        const calls = children.get(tool.parentId) ?? [];
-        calls.push({
-          run: start == null ? own : [start + wrote + waited, start + elapsed],
-          failed,
-        });
-        children.set(tool.parentId, calls);
-      }
-      const visual = toolVisual(tool, { folder: options.folder });
-      const key = tool.command ?? `${visual.title}\n${visual.detail ?? ''}`;
-      const group = (calls: Map<string, TimedCall>, ms: number) => {
-        const same = calls.get(key);
-        if (same) {
-          same.ms += ms;
-          same.count++;
-          same.failed += Number(failed);
-        } else
-          calls.set(key, {
-            icon: visual.icon,
-            title: visual.title,
-            ...(visual.code ? { code: true } : {}),
-            ...(visual.detail ? { detail: visual.detail } : {}),
-            ...(visual.hint ? { hint: visual.hint } : {}),
-            ms,
-            count: 1,
-            failed: Number(failed),
-          });
-      };
-      if (!waits) group(ran, own);
-      if (wrote) group(written, wrote);
-      if (tool.command && !waits) {
-        const icon = commandKind(tool.command);
-        const same = commands.get(icon);
-        if (same) {
-          same.ms += own;
-          same.count++;
-        } else commands.set(icon, { icon, name: commandNames[icon], ms: own, count: 1 });
-      }
-    });
-
     const notes = stretches(ledger?.notes);
     if (notes.length && notes[0].from >= worthARow)
       report.notes.push({
@@ -583,11 +670,14 @@ export function timeReport(messages: readonly Message[], options: { folder?: str
     const agentSpans: TimeSpan[] = [];
     for (const { id, ...agent } of agents) {
       const calls = children.get(id) ?? [];
-      const exact = calls.flatMap((call) => (Array.isArray(call.run) ? [call.run] : []));
-      const loose = calls.reduce((sum, call) => sum + (Array.isArray(call.run) ? 0 : call.run), 0);
-      const work = Math.min(covered(exact) + loose, agent.ms ?? Infinity);
-      const made = new Map<TimeFamily, number>([['work', work]]);
-      if (agent.ms != null) made.set('model', agent.ms - work);
+      // What it read beside another call counts as that one's time.
+      const all = Math.min(tookOf(calls), agent.ms ?? Infinity);
+      const work = Math.min(tookOf(calls.filter((call) => !call.reads)), all);
+      const made = new Map<TimeFamily, number>([
+        ['work', work],
+        ['reading', all - work],
+      ]);
+      if (agent.ms != null) made.set('model', agent.ms - all);
       report.agents.push({
         ...agent,
         calls: calls.length,
@@ -605,6 +695,7 @@ export function timeReport(messages: readonly Message[], options: { folder?: str
     [...groups].filter((group) => group.ms >= worthARow).sort((a, b) => b.ms - a.ms);
   report.ran = longest(ran.values());
   report.written = longest(written.values());
+  report.reading = longest(reading.values());
   report.commands = longest(commands.values());
   // Sub-agents by how long they ran, those whose time is unknown last.
   report.agents.sort((a, b) => (b.ms ?? -1) - (a.ms ?? -1));
@@ -689,7 +780,7 @@ const callText = (call: TimedCall) =>
 
 /**
  * The report as Markdown, to paste into a chat or a note: every share, the steps, the sub-agents,
- * the kinds of command, and the calls that took longest, `rows` of each list, a command by the
+ * the kinds of reading and of command, and the calls that took longest, `rows` of each list, a command by the
  * line that names it.
  */
 export function timeReportMarkdown(
@@ -751,11 +842,10 @@ export function timeReportMarkdown(
       (several ? ` (reply ${measurement.reply})` : ''),
     cell((measurement.beside ?? '').replaceAll('\n', '; ')),
   ]);
-  table('Commands by kind', ['Kind', 'Time', 'Calls'], report.commands, (group) => [
-    group.name,
-    time(group),
-    String(group.count),
-  ]);
+  const groups = ['Kind', 'Time', 'Calls'];
+  const groupRow = (group: CommandGroup) => [group.name, time(group), String(group.count)];
+  table('Reading by kind', groups, report.reading, groupRow);
+  table('Commands by kind', groups, report.commands, groupRow);
   const calls = (call: TimedCall) => [
     time(call),
     callCount(call).join(', ') || 'once',

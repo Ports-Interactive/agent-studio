@@ -450,31 +450,31 @@
    "environmentId": "00000000-0000-4000-8000-000000000007",
    "path": "C:\\Projects\\tidepool",
    "icon": "sailboat",
-   "chosenAt": "2026-12-23T14:58:00.000Z"
+   "chosenAt": "2026-11-24T14:58:00.000Z"
   },
   {
    "environmentId": "00000000-0000-4000-8000-000000000007",
    "path": "C:\\Projects\\lantern",
    "icon": "lamp",
-   "chosenAt": "2026-12-23T14:58:00.000Z"
+   "chosenAt": "2026-11-25T14:58:00.000Z"
   },
   {
    "environmentId": "00000000-0000-4000-8000-000000000007",
    "path": "C:\\Projects\\logbook",
    "icon": "book-open",
-   "chosenAt": "2026-12-23T14:58:00.000Z"
+   "chosenAt": "2026-11-26T14:58:00.000Z"
   },
   {
    "environmentId": "00000000-0000-4000-8000-000000000068",
    "path": "/home/me/buoys",
    "icon": "anchor",
-   "chosenAt": "2026-12-23T14:58:00.000Z"
+   "chosenAt": "2026-11-27T14:58:00.000Z"
   },
   {
    "environmentId": "00000000-0000-4000-8000-000000000083",
    "path": "/srv/harbour",
    "icon": "globe",
-   "chosenAt": "2026-12-23T14:58:00.000Z"
+   "chosenAt": "2026-11-28T14:58:00.000Z"
   }
  ],
  "pins": [

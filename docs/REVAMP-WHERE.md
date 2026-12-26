@@ -16,6 +16,7 @@ be lost on the way: a part is done once each of its lines works.
 | Pinned; drafts with a pen | Stay; a draft keeps its place while it is open |
 | Sessions of History, with their folders | Stay; only sessions or only folders if you prefer |
 | Snoozed cards and Limit reset cards | On top of Chats, as Back again |
+| The folder’s icon on such a card and on a pinned chat’s row | At the end of the row, with the folder’s name where the list has room |
 | The alarm on a snoozed chat’s row in History | On top of History, as Snoozed |
 | Running workflows above the chats | Now, and the list of workflows |
 | Model print in the account’s color | Stays; each can be switched off |
@@ -27,7 +28,8 @@ be lost on the way: a part is done once each of its lines works.
 | Menu of a row: fork, snooze, pin, worktree, delete | The same menu as ⋯ in the chat, with Rename, which is new |
 | New: a look at a chat on hover, with its whole name | Beside the list; can be switched off |
 | Width of the sidebar | Dragged at its edge, as now; pulled far in it becomes a rail |
-| Meters of processor, memory and graphics | Stay, and say in words when something waits |
+| Meters of processor, memory and graphics | Stay: small among the buttons, or in full above them (Customize, Foot of the sidebar), and say in words when something waits |
+| Those meters as a button alone | Builds and reservations, a button of the foot that leads to the same page |
 | Reservations gauge | Joined with the meters |
 | Shut down when chats finish | The head of Now, and Ctrl K |
 | Restart to update | Stays above the foot |

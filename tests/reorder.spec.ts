@@ -120,6 +120,8 @@ test('chats and folders move by dragging and keep their places @webkit', async (
   await expect(title(page)).toHaveText('Third chat');
   // A folder moves with its chats, and the drag leaves it open.
   await standaloneChat(page, 'Loose chat');
+  await expect(folders(page)).toHaveText(['studio', 'Standalone']);
+  await drag(page, folder(page, 'Standalone'), folder(page, 'studio'), 'above');
   await expect(folders(page)).toHaveText(['Standalone', 'studio']);
   await drag(page, folder(page, 'studio'), folder(page, 'Standalone'), 'above');
   await expect(folders(page)).toHaveText(['studio', 'Standalone']);
@@ -153,6 +155,48 @@ test('chats and folders move by dragging and keep their places @webkit', async (
   ).toHaveText(['studio', 'Standalone']);
 });
 
+test('folders keep their places whatever their chats do', async ({ page }) => {
+  await start(page);
+  await chats(page, 'Atlas chat');
+  // It is of another project, from the day before.
+  await page.evaluate(() => {
+    const workspace = JSON.parse(localStorage.getItem('test-workspace')!);
+    const [chat] = workspace.conversations;
+    const day = new Date(Date.now() - 86_400_000).toISOString();
+    Object.assign(chat, { archived: true, createdAt: day, updatedAt: day });
+    chat.location.path = chat.location.path.replace('studio', 'atlas');
+    for (const message of chat.messages) message.createdAt = day;
+    localStorage.setItem('test-workspace', JSON.stringify(workspace));
+  });
+  await page.reload();
+  await expect(loaded(page)).toBeEnabled();
+  await chats(page, 'First chat');
+  await standaloneChat(page, 'Loose chat');
+  await expect(folders(page)).toHaveText(['studio', 'Standalone']);
+  const tops = () =>
+    folders(page).evaluateAll((all) => all.map((own) => own.getBoundingClientRect().top));
+  const [studio] = await tops();
+  // Neither the chat used last nor a new one brings its folder up.
+  await row(page, 'First chat').click();
+  await send(page, 'Again');
+  await row(page, 'Loose chat').click();
+  await send(page, 'Again');
+  await expect(folders(page)).toHaveText(['studio', 'Standalone']);
+  await standaloneChat(page, 'Another loose chat');
+  await expect(folders(page)).toHaveText(['studio', 'Standalone']);
+  expect((await tops())[0]).toBe(studio);
+  // A project in use again comes back to its place, which nothing of this wrote down.
+  await page.getByRole('tab', { name: /^History/ }).click();
+  await panel(page, 'history').getByText('Atlas chat', { exact: true }).click();
+  await send(page, 'Back to the atlas');
+  await page.getByRole('tab', { name: /^Active/ }).click();
+  await expect(folders(page)).toHaveText(['atlas', 'studio', 'Standalone']);
+  await row(page, 'First chat').click();
+  await send(page, 'And again');
+  await expect(folders(page)).toHaveText(['atlas', 'studio', 'Standalone']);
+  expect(await places(page, 'folders')).toEqual([]);
+});
+
 test('the keyboard moves chats and folders with Alt and an arrow', async ({ page }) => {
   await start(page);
   await chats(page, 'First chat', 'Second chat', 'Third chat');
@@ -175,8 +219,10 @@ test('the keyboard moves chats and folders with Alt and an arrow', async ({ page
   );
   // A folder heading moves its folder.
   await standaloneChat(page, 'Loose chat');
-  await expect(folders(page)).toHaveText(['Standalone', 'studio']);
+  await expect(folders(page)).toHaveText(['studio', 'Standalone']);
   await folder(page, 'Standalone').focus();
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(folders(page)).toHaveText(['Standalone', 'studio']);
   await page.keyboard.press('Alt+ArrowDown');
   await expect(folders(page)).toHaveText(['studio', 'Standalone']);
   await expect(folder(page, 'Standalone')).toBeFocused();
@@ -271,16 +317,16 @@ test('on a touch screen, menus move chats and folders one place', async ({ page 
   await release();
   await menu.getByRole('menuitem', { name: 'Move down' }).click();
   await expect(menu).toHaveCount(0);
-  await expect(folderRows(page)).toHaveText(['Loose chat', 'First chat', 'Second chat']);
+  await expect(folderRows(page)).toHaveText(['First chat', 'Second chat', 'Loose chat']);
   await page.screenshot({ path: 'artifacts/reorder/phone.png', animations: 'disabled' });
   // A folder's heading, held, opens a menu that moves the folder and leaves it open.
   release = await hold(folder(page, 'Standalone'));
   const folderMenu = page.getByRole('menu', { name: 'Actions for Standalone' });
-  await expect(folderMenu.getByRole('menuitem')).toHaveText(['Move down']);
+  await expect(folderMenu.getByRole('menuitem')).toHaveText(['Move up']);
   await release();
   await expect(folder(page, 'Standalone')).toHaveAttribute('aria-expanded', 'true');
-  await folderMenu.getByRole('menuitem', { name: 'Move down' }).click();
-  await expect(folders(page)).toHaveText(['studio', 'Standalone']);
+  await folderMenu.getByRole('menuitem', { name: 'Move up' }).click();
+  await expect(folders(page)).toHaveText(['Standalone', 'studio']);
   // A chat alone in its folder has nowhere to go.
   release = await hold(row(page, 'Loose chat'));
   await expect(
@@ -303,21 +349,21 @@ test('computers move by their headings', async ({ page }) => {
   await page.getByRole('option', { name: 'Codex', exact: true }).click();
   await send(page, 'Ubuntu chat');
   const computers = panel(page).locator('.computer-group-toggle > span');
-  await expect(computers).toHaveText(['WSL · Ubuntu', 'Desktop']);
+  await expect(computers).toHaveText(['Desktop', 'WSL · Ubuntu']);
   const heading = (name: string) =>
     panel(page)
       .locator('.computer-group-toggle')
       .filter({ has: page.getByText(name, { exact: true }) });
-  await drag(page, heading('Desktop'), heading('WSL · Ubuntu'), 'above');
-  await expect(computers).toHaveText(['Desktop', 'WSL · Ubuntu']);
-  await expect(heading('Desktop')).toHaveAttribute('aria-expanded', 'true');
+  await drag(page, heading('WSL · Ubuntu'), heading('Desktop'), 'above');
+  await expect(computers).toHaveText(['WSL · Ubuntu', 'Desktop']);
+  await expect(heading('WSL · Ubuntu')).toHaveAttribute('aria-expanded', 'true');
   await expect.poll(async () => (await places(page, 'computers')).length).toBe(2);
   // A reply on the other computer leaves the order as placed.
-  await row(page, 'Ubuntu chat').click();
+  await row(page, 'Desktop chat').click();
   await send(page, 'Again');
-  await expect(computers).toHaveText(['Desktop', 'WSL · Ubuntu']);
-  await heading('Desktop').focus();
-  await page.keyboard.press('Alt+ArrowDown');
   await expect(computers).toHaveText(['WSL · Ubuntu', 'Desktop']);
+  await heading('Desktop').focus();
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(computers).toHaveText(['Desktop', 'WSL · Ubuntu']);
   await expect(heading('Desktop')).toBeFocused();
 });

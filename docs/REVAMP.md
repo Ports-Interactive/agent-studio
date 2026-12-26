@@ -150,6 +150,7 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 | `.news > li`, `.d-list > li` have a `::before` of their own (`window.css`) | A browser draws the points of a list by itself                                                         |
 | `.mx-row` has as many columns as there are computers (`--n`, `window.css`) | The page has its three                                                                                 |
 | Each line of a `.w-code` is an element of its own (`window.css`)           | A browser cuts each line of a text with an ellipsis of its own, the window only the text               |
+| `.mp[aria-checked]` has no `z-index` (`window.css`)                        | The page raises the part chosen on its drawing: the sidebar then takes the presses of those within it  |
 
 ## Decisions
 
@@ -161,11 +162,16 @@ user's words on each round decide where the two differ. For the window:
 - The device keeps the look under `agent-studio.look`, only what differs from the first one, beside the
   user's own looks and themes. The first start takes over what Settings → Appearance kept
   (`agent-studio.theme`, `agent-studio.appearance`), which stay as they are for 1.x.
+- The message box is Tall from the start, with room for three lines (asked for on 2026-12-26: "Make the tall chat box the
+  default style"), where the design began with Card. The page's copy here begins so too (`look.js`), so that the two are
+  still pictured alike. A look that names no shape of its own follows: all but Terminal, which has Line.
 - A chat whose reply ended while one its agent started works for it waits, on its row and in Now, and says for whom
   ("Waits for Review"), as one that a monitor watches does. The page has no such state: there the agent waits itself.
 - Snoozed, on top of History, holds the chats that are back since the last start of the app beside those that wait for
   the next one, and pinned ones too. The page has only those that wait, so that after a start nothing in its History says
   which chats were snoozed.
+- A chat that stands out of its folder, under Back again, Snoozed or Pinned, says at the end of its row which that is,
+  with its icon, and with that alone in a narrow list. The page says it nowhere there.
 - A workflow's graph is arranged as the page arranges its samples and goes on from there for what those have not:
   branches with room for all they lead to, lines past several rows, loops in loops, and hundreds of steps
   (`native/src/workflows/graph/lay.rs`).
@@ -227,4 +233,5 @@ All else of it is built (2026-12-25).
 - **The Viewer** is 1.x's web app, which keeps its look.
 
 The window also has what the page has no place for, since nothing of today's may be lost: Stop while a question is
-open, 5-hour limits beside the weekly ones, costs per hour worked, and the prompt a reply was sent with.
+open, 5-hour limits beside the weekly ones, costs per hour worked, the prompt a reply was sent with, and the computer's
+meters in full above the buttons of the sidebar's foot.

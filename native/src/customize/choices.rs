@@ -417,7 +417,15 @@ pub const PARTS: [Part; 9] = [
         id: "footer",
         name: "Foot of the sidebar",
         short: "Foot",
-        options: &[Choice::of("Buttons", "foot", Kind::Pieces(Bar::Foot))],
+        options: &[
+            Choice::of("Buttons", "foot", Kind::Pieces(Bar::Foot)),
+            pick(
+                "This computer",
+                "meters",
+                &[(w("compact"), "Compact"), (w("bars"), "Full")],
+            )
+            .when(Arranged::has_meters),
+        ],
         does: &[],
     },
 ];

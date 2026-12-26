@@ -137,7 +137,7 @@ fn texts(drawn: &[String]) -> Vec<String> {
         };
         let before = |text: &str| text.split_once("px").unwrap().0.parse::<f64>().unwrap();
         // Between the sidebar and the side panel.
-        if (340. ..1310.).contains(&before(from.rsplit_once("x: ").unwrap().1)) {
+        if (340. ..1290.).contains(&before(from.rsplit_once("x: ").unwrap().1)) {
             let (_, size) = rest.split_once("px").unwrap();
             texts.push((before(rest), format!("{from}{size}")));
         }

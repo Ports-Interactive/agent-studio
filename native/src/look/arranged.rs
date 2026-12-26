@@ -65,6 +65,9 @@ choices! {
     Tab { Work = "work", Changes = "changes", Results = "results", Details = "details" }
     Tile { Context = "context", Limits = "limits", Time = "time", Changes = "changes" }
     NowKind { Columns = "columns", List = "list" }
+    /// The computer's meters at the foot of the sidebar: small among its buttons, or in full above them. 1.x's
+    /// settings have the same words for them.
+    Meters { Compact = "compact", Full = "bars" }
     Enter { Send = "send", Line = "line" }
     Working { After = "after", Steer = "steer" }
     Start { Last = "last", Now = "now", New = "new" }
@@ -218,6 +221,7 @@ pub struct Arranged {
     pub tiles: Vec<Tile>,
     pub now: Now,
     pub foot: Vec<String>,
+    pub meters: Meters,
     /// Drawn in pixels from 1 on.
     pub game: u8,
     #[serde(rename = "do")]
@@ -286,7 +290,7 @@ impl Default for Arranged {
                 folds: Folds::Steps,
                 strip: true,
             },
-            composer: Composer::Card,
+            composer: Composer::Tall,
             tools: named(&["plus"]),
             engine: Engine::One,
             limits: Limits::Line,
@@ -306,6 +310,7 @@ impl Default for Arranged {
                 feed: true,
             },
             foot: named(&["meters", "usage", "gap", "settings"]),
+            meters: Meters::Compact,
             game: 0,
             acts: Acts {
                 found: true,
@@ -584,11 +589,16 @@ impl Arranged {
             zoom: self.zoom,
             sidebar_motion: self.row.wire && self.motion != Motion::Off,
             subchats: self.row.subs.word().into(),
-            resource_meters: match self.foot.iter().any(|piece| piece == "meters") {
-                true => usual.resource_meters.clone(),
+            resource_meters: match self.has_meters() {
+                true => self.meters.word().into(),
                 false => "off".into(),
             },
         }
+    }
+
+    /// Whether the foot of the sidebar has the computer's meters.
+    pub fn has_meters(&self) -> bool {
+        self.foot.iter().any(|piece| piece == "meters")
     }
 
     pub fn chat_width(&self) -> f32 {
@@ -698,10 +708,20 @@ pub fn taken_over(preference: Option<&str>, settings: Option<&str>) -> Value {
         "workflows" => say("row.subs", "chats".into()),
         _ => {}
     }
-    if kept.resource_meters == "off" {
-        say("foot", json!(["usage", "gap", "settings"]));
+    match kept.resource_meters.as_str() {
+        "off" => say("foot", json!(["usage", "gap", "settings"])),
+        "bars" => say("meters", "bars".into()),
+        _ => {}
     }
     own
+}
+
+/// `look` as a release kept it that had the small meters alone, with those 1.x's settings on this device name.
+pub fn with_meters(mut look: Value, settings: Option<&str>) -> Value {
+    if Appearance::read(settings).resource_meters == "bars" {
+        put(&mut look, "meters", "bars".into());
+    }
+    look
 }
 
 /// A look one can choose, by what differs in it from the design's own.
@@ -834,8 +854,12 @@ mod tests {
         assert_eq!((own.text, own.zoom), (15., 1.25));
         assert_eq!(own.chat.width, Width::Full);
         assert_eq!((own.corners, own.row.subs), (Corners::Square, Subs::Off));
-        assert!(!own.foot.contains(&"meters".into()));
+        assert!(!own.has_meters());
+        assert_eq!(own.appearance(&[]).resource_meters, "off");
         assert_eq!(taken_over(None, None), json!({}));
+        let own = taken_over(None, Some(r#"{"resourceMeters":"bars"}"#));
+        assert_eq!(own, json!({"meters": "bars"}));
+        assert_eq!(Arranged::of(&own).appearance(&[]).resource_meters, "bars");
     }
 
     #[test]

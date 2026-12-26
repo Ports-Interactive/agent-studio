@@ -1,5 +1,64 @@
 # Verification — 2026-09-08
 
+## The message box of 2.0 is Tall from the start — 2026-12-26
+
+The user: "Make the tall chat box the default style". On their own device Customize → Message box → Shape said Tall already.
+
+- Change: `Arranged::default` (`native/src/look/arranged.rs`) has the box Tall in place of Card, so that every chat has room for three lines before anything is written, 44 px more than the card. The looks that name no shape of their own follow, all but Terminal, which has Line. The design's page here (`look.js`) begins so too, for the two to be pictured alike.
+- Whom it reaches: a device keeps only what differs from the default, so one that never chose a shape shows the new one after its update. So does one whose reader had gone back to Card, since that left nothing kept.
+- Tests: the box has room for three lines from the start and for one on a card, and Restore in Customize comes back to Tall. Two others failed at first over the window's own places, not over a fault of it:
+  - One took the middle of the messages for words of an answer. What lies there now answers the pointer, as a message does that shows its buttons. It goes to the words of an answer itself.
+  - One counted a heading of the side panel, 15 px within it, among the texts of the chat, with which it changed places. It stops where the panel begins.
+- All 1,706 tests of `native` pass, 22 opt-in ones ignored. Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+- Beside the design's page in Edge the box and its text lie on the same lines within 1 px: at nine places of the first look, at a chat in the other seven, and in a window 560 px wide. The one pixel is the window's lines of text, each a whole number of the display's pixels high, as it was in Tall before. Looked at as well: a window 560 px high, the list of commands, queued messages, a question, a plan, a limit, a failed reply, and Customize, which marks Tall and has nothing to restore.
+- In real windows on a desktop nobody sees, over the development build: `native-composer-smoke` and `native-window-smoke`, and of `native-web-smoke` the parts `whole` and `chat`. Its part `files` passed in two runs of six and missed its time limits in the others, as a build from before the change did in three of four, with a dozen other chats at work on the computer.
+  - Three times it was a video pressed before it is there, which has to move within 1.5 s. In one program that opened the chat with either shape in turns, ten times each, it moved after 1.15 s in the median with the card and after 1.10 with Tall, and was over the limit twice and three times. The same two videos are in view in both.
+- Not exercised: `native-reply-smoke`, `native-drafts-smoke`, `native-started-chats-smoke` and `native-updates-smoke`, which are not about the box's shape, and the other parts of `native-web-smoke`. The Viewer and 1.x have no such choice and stay as they are.
+
+## Chats out of their folder say which that is — 2026-12-26
+
+The user, with a picture of Back again: "Can you show somewhere the project they belong too, it's hard for me to know at glance from each project each snoozed chat is about".
+
+- Reading: a snoozed or a pinned chat leaves its folder for the group on top of the list, and its row said nothing of that folder. 1.x has the folder's icon there. The nine chats of the picture were of two projects, `bluevox` and `bluevox-next`, one of them called "Migrate Bluevox Assets to New Style" and of the second.
+- Six ways were drawn with the sheets of the window at the width of the user's sidebar: the name at the end of the row, the icon with it, the icon alone at either side, the name on a second line, and groups by project. The icon with the name tells two like names apart without reading either, keeps the order the chats were snoozed in, and makes no row higher.
+- Change (`native/src/sidebar/rows`, `window.css`): such a row ends with the icon and the name of the folder, as its heading has both (Standalone for a chat without one, the project for one in a worktree). That goes for Back again, Snoozed and Pinned, and for all of History by sessions alone. Under 26 em of width the icon is there alone. While the pointer is on the row the buttons there take its place. A row of two lines says it on the second while the chat does nothing. Assistive technology hears it after the title.
+- Tests: a new one does all of that in the whole window, and those that read such rows expect the name. All 1,706 of `native` pass on the branch merged with the two entries below, 22 opt-in ones ignored. Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; and in the real window `native-window-smoke`, which finds the snoozed chat by its name with the folder's.
+- Looked at over the user's own list at 433 and 284 px (kept on the computer), and over the sample world dark, light, in pixels and with two lines.
+- Choices of mine, not confirmed: pinned chats say it too, which nobody asked for; the width from which the name shows.
+- Not exercised: the keyboard at a button of such a row, which lies over the end of the label, since the engine knows no focus within `:has()`.
+
+## The computer's meters in full in 2.0 — 2026-12-26
+
+The user, on 2.0.2: "is there a way to make the usage bars like horizontal bars?", then, asked whether Full should come back: "Yes, adapting to the new design".
+
+- Reading: 2.0.1 showed the meters as Settings → Appearance → Resources had them, Full on the user's computer. 2.0.2 drew the design's small upright ones whatever that said, and offered no other.
+- Change (`native/src/{resources,look,customize}`, `native/src/sidebar/foot.rs`): Customize → Foot of the sidebar → This computer has Compact and Full. Full is a row above the buttons, drawn as the limits are in bars: a name, a percentage and a bar for each, Agent Studio's part in the accent, and what waits at its end. It is a piece of the foot as before, dragged out or taken away by its cross. Its room is there from the window's first frame, with the names alone until the first reading, so that nothing moves. A look 2.0.2 kept takes 1.x's choice over once, and what is chosen since then stays.
+- Found on the way, both in 2.0.2, and mended:
+  - On the drawing of Customize the part that is chosen lay over the others. The sidebar is chosen as it opens, and a press on Now, Chat in the list or Foot within it did nothing: none of six counted in the real window, all six do now. The design's page has the same fault.
+  - An element that keeps the pointer from what lies beneath it kept it from its own look as well. Search, New chat, the tabs above, the window's own buttons and those of the rail never showed that the pointer was on them.
+- Tests: 6 new ones and three longer. All 1,705 of `native` pass, 22 opt-in ones ignored. Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+- Looked at in the first, light, pixel, terminal, compact and sepia looks, with larger text, in sidebars of 196 to 477 px on either side, hovered, dragged and before the first reading. 19 other places of the window are the same to the pixel before and after the change of the engine.
+- In the real window (on a desktop nobody sees): over a look of 2.0.2 and 1.x's Full the row lies where it stays from the first moment on; Compact, chosen by way of the drawing, is kept and there after another start. `native-window-smoke` passes.
+- Not exercised: readings in a real window, which the app takes only for one on the user's own desktop. 1.x's third style, a button alone, has no like of its own: Builds and reservations leads to the same page.
+
+## Folders keep their places in the sidebar — 2026-12-26
+
+The user, on 2.0.2: "I noticed that the group can shift their position based if the latest finished chat or if I start a new chat, I don't want that, I want their position to be consistent".
+
+- Cause: a folder nobody had moved by hand stood by its latest chat, above those that were moved. So it went atop as a reply ended there or a chat began, and so did the computers of 1.x's page. The user had moved a folder once, on 2026-12-13, and none of those they work in now. Replayed over their chats since then, those of workflows included, folders that were there already jumped 933 times.
+- Change, in the window and in 1.x's page, which the phone shows: folders placed by hand come first, in that order, and after them the others as they were first used, the chats without a project folder last. The first chat of a folder tells when that was, whether it is archived, pinned or searched for or not, and nothing is written for it. The design has it so: its page keeps its projects in one order and puts a new one after the others, before "No folder", which the window had not taken over.
+- Why by first use and not by name: a folder that comes back or is new takes its place among the others either way. In the same replay it pushed others down 230 times by name and 38 times by first use, since the many folders used once stand after those one works in.
+- What goes with it:
+  - A move counts the folders out of sight. It ranked those in sight as if there were no others, which gave them ranks that others had, and one that came back stood anywhere among them.
+  - The lists that name no folder (One list, State and Sessions in Customize, the rail's History) went folder by folder, the latest first. They go by the chat used last now, and so does what the keys step through there.
+  - How the list told which of two folders fell for losing its latest chat is gone from `changes.rs`: none does.
+- Tests: the order and the moves in both languages, with 600 random moves each in lists that show some of the folders; the groups; the whole window, where a reply ends, a chat is used again, a draft is begun and chats are put away and come back, and no heading moves; the page in Edge, with a project that comes back to its place. The random lists of `changes.rs` do what the sidebar does now (200 seeds of 300 lists, 40 steps each). All 1,699 of `native` pass, 22 opt-in ones ignored, with Clippy and warnings denied on every target, with the speed check and for `aarch64-apple-darwin`, and `cargo fmt --check`; so does `native-window-smoke`, on a desktop nobody sees. The page: `npm run check`, the unit tests that reach what changed, and 14 files of browser specs, 188 tests, of which five missed a time beside other chats' builds and passed alone.
+- Over a copy of the user's list, without titles, texts and names: 150 chats used, begun and put away at random moved no folder, and pictures of the window before and after the change, as a chat ends in one folder after another and one begins in a new one, show the same order in each. Without its first chat a folder that has no icon can move: 21 of 60 did, none of them a project they work in.
+- Work: finding out when each folder was first used takes the page 3 to 4 ms for 2,336 chats, and only as one comes, goes or changes its folder. The window took 8.3 ms to look at 3,000 chats after one was used, and 9.0 before (medians of five, beside other chats' builds).
+- Beside the design (`chat` and `history` of `dump.mjs` and `window.mjs`): the folders stand in its order in Chats and in every session of History, which they did not. The sample world says when its projects were first used.
+- Choices of mine, not confirmed: by first use; Standalone last; new folders at the end, where new chats still come first in theirs, and the list does not scroll to one; computers too, in 1.x's page; what the lists without folders go by.
+- Not exercised: a real phone, and a workspace shared with a 1.x that still goes by the latest chat, which lists folders nobody moved in another order.
+
 ## Snoozed chats lead History in 2.0 — 2026-12-26
 
 The user, on 2.0.2: "I can't see which chats were snoozed from the history, can you fix that?"

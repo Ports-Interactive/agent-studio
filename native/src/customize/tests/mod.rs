@@ -82,6 +82,13 @@ fn a_part_is_chosen_on_the_drawing_and_framed_in_the_window(cx: &mut TestAppCont
         cx.update(|_, cx| cx.model().nav.read(cx).place().clone()),
         Place::Now
     );
+    // Those that lie within the sidebar are pressed there while it is the one that is chosen.
+    for part in ["now", "row", "footer"] {
+        click("map/sidebar", cx);
+        click(&format!("map/{part}"), cx);
+        let edit = cx.update(|_, cx| cx.model().frame.read(cx).edit.clone());
+        assert_eq!(&*edit.unwrap().part, part);
+    }
     // One of a chat leads back to it.
     click("map/composer", cx);
     assert_eq!(
@@ -92,10 +99,16 @@ fn a_part_is_chosen_on_the_drawing_and_framed_in_the_window(cx: &mut TestAppCont
     let title = place("studio", cx).unwrap().origin + point(px(4.), px(4.));
     cx.simulate_mouse_move(title, None, Modifiers::default());
     settle(cx);
-    let map = place("map/composer", cx).unwrap().center();
-    cx.simulate_mouse_move(map, None, Modifiers::default());
-    settle(cx);
-    assert_eq!(cx.update(|_, cx| over::framed(cx)), Some("composer"));
+    let on = |part: &str, cx: &mut VisualTestContext| {
+        let at = place(&format!("map/{part}"), cx).unwrap().center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        settle(cx);
+        cx.update(|_, cx| over::framed(cx))
+    };
+    // One that lies within another is pointed at alone, and so is that one beside it.
+    for part in ["footer", "sidebar", "row", "composer"] {
+        assert_eq!(on(part, cx), Some(part));
+    }
     let (framed, composer) = (place("framed", cx).unwrap(), place("composer", cx).unwrap());
     assert_eq!(framed, composer);
     click("message", cx);
@@ -180,16 +193,16 @@ fn what_is_chosen_shows_at_once_and_can_be_taken_back(cx: &mut TestAppContext) {
     click("customize/undo", cx);
     assert_eq!(own(cx).limits, Limits::Bars);
     // The part as it was, in one step.
-    click("choice/composer/tall", cx);
+    click("choice/composer/card", cx);
     click("customize/restore", cx);
     assert_eq!(
         (own(cx).limits, own(cx).composer.word()),
-        (Limits::Line, "card")
+        (Limits::Line, "tall")
     );
     click("customize/undo", cx);
     assert_eq!(
         (own(cx).limits, own(cx).composer.word()),
-        (Limits::Bars, "tall")
+        (Limits::Bars, "card")
     );
     // The design's own shows for as long as the button is held.
     let holds = place("customize/first", cx).unwrap().center();
@@ -235,6 +248,55 @@ fn the_buttons_of_a_bar_are_dragged_in_the_window(cx: &mut TestAppContext) {
     cx.simulate_click(plus, Modifiers::default());
     settle(cx);
     assert!(shows("menu/Templates", cx));
+}
+
+#[gpui_kit::test]
+fn the_computers_meters_in_full_stand_above_the_buttons_they_are_among(cx: &mut TestAppContext) {
+    let (staged, cx) = staged(cx);
+    staged.answers("resource_usage", |_| {
+        Ok(json!({
+            "at": 1, "cores": 8, "cpu": { "total": 20, "studio": 5 },
+            "memory": { "total": 64e9, "used": 32e9, "studio": 4e9 },
+        }))
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    settle(cx);
+    customize("footer", cx);
+    let all = ["meters", "usage", "gap", "settings"];
+    assert_eq!(own(cx).foot, all);
+    let of = |name: &str, cx: &mut VisualTestContext| place(name, cx).unwrap();
+    assert_eq!(of("piece/meters", cx).top(), of("piece/usage", cx).top());
+    click("choice/meters/bars", cx);
+    let above = |cx: &mut VisualTestContext| {
+        let (row, usage) = (of("piece/meters", cx), of("piece/usage", cx));
+        row.bottom() <= usage.top() && row.right() >= of("piece/settings", cx).right()
+    };
+    assert!(above(cx));
+    // The others are dragged among themselves.
+    let (usage, settings) = (of("piece/usage", cx), of("piece/settings", cx));
+    drag(settings.center(), point(usage.left(), usage.center().y), cx);
+    assert_eq!(own(cx).foot, ["meters", "settings", "usage", "gap"]);
+    click("customize/undo", cx);
+    // Let go of over the foot it stays as it was, and elsewhere it goes.
+    let row = of("piece/meters", cx).center();
+    drag(row, of("piece/settings", cx).center(), cx);
+    assert_eq!(own(cx).foot, all);
+    assert!(above(cx));
+    drag(row, row - point(px(0.), px(300.)), cx);
+    assert_eq!(own(cx).foot, all[1..]);
+    assert!(!shows("resources-meters", cx) && !shows("choice/meters/bars", cx));
+    // It comes back by a press, or dragged to anywhere on the foot, and goes by its cross.
+    click("tray/meters", cx);
+    assert!(above(cx));
+    cx.simulate_mouse_move(row, None, Modifiers::default());
+    settle(cx);
+    click("piece/meters/away", cx);
+    assert_eq!(own(cx).foot, all[1..]);
+    let tray = of("tray/meters", cx).center();
+    drag(tray, of("piece/settings", cx).center(), cx);
+    assert_eq!(own(cx).foot, all);
+    assert!(above(cx));
 }
 
 #[gpui_kit::test]

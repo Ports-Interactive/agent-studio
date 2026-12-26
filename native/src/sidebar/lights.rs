@@ -2,13 +2,14 @@
 //! works, waits for something, or has ended with something they have not seen. Its shape says as much
 //! as its color. An envelope takes its place while a message from another chat waits in it.
 use super::{
-    actions, marks,
+    actions, lines, marks,
     state::board,
     watch::{self, watch},
 };
 use crate::{
     format::{self, Millis},
     kit::{El, el, icon},
+    look::{HasLook, arranged::Group},
     model::{
         HasModel, Message, Place, Row, Status, Workspace, background::RunKind, limits, started,
     },
@@ -302,13 +303,18 @@ pub fn of_flow(id: &str, cx: &App) -> Light {
 
 /// The chats of Active in the order the list has them, whatever is folded there.
 pub fn active_chats(cx: &mut App) -> Vec<SharedString> {
+    let by_folder = cx.own().side.group == Group::Project;
     let board = board(cx);
     let board = board.borrow();
     let group = &board.groups.active;
     let pinned = group.pinned.iter().map(|chat| chat.id.clone());
     let folders = board.folders.iter();
     let folders = folders.map(|(at, place)| &group.sections[*at].folders[*place]);
-    let chats = folders.flat_map(|folder| folder.chats.iter().cloned());
+    let mut chats: Vec<_> = folders.flat_map(|folder| folder.chats.clone()).collect();
+    if !by_folder {
+        let workspace = cx.model().workspace.read(cx);
+        lines::latest_first(&mut chats, |id| workspace.row(id));
+    }
     pinned.chain(chats).collect()
 }
 

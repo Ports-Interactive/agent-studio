@@ -1,5 +1,23 @@
 # Verification — 2026-09-08
 
+## Folders keep their places in the sidebar — 2026-12-26
+
+The user, on 2.0.2: "I noticed that the group can shift their position based if the latest finished chat or if I start a new chat, I don't want that, I want their position to be consistent".
+
+- Cause: a folder nobody had moved by hand stood by its latest chat, above those that were moved. So it went atop as a reply ended there or a chat began, and so did the computers of 1.x's page. The user had moved a folder once, on 2026-12-13, and none of those they work in now. Replayed over their chats since then, those of workflows included, folders that were there already jumped 933 times.
+- Change, in the window and in 1.x's page, which the phone shows: folders placed by hand come first, in that order, and after them the others as they were first used, the chats without a project folder last. The first chat of a folder tells when that was, whether it is archived, pinned or searched for or not, and nothing is written for it. The design has it so: its page keeps its projects in one order and puts a new one after the others, before "No folder", which the window had not taken over.
+- Why by first use and not by name: a folder that comes back or is new takes its place among the others either way. In the same replay it pushed others down 230 times by name and 38 times by first use, since the many folders used once stand after those one works in.
+- What goes with it:
+  - A move counts the folders out of sight. It ranked those in sight as if there were no others, which gave them ranks that others had, and one that came back stood anywhere among them.
+  - The lists that name no folder (One list, State and Sessions in Customize, the rail's History) went folder by folder, the latest first. They go by the chat used last now, and so does what the keys step through there.
+  - How the list told which of two folders fell for losing its latest chat is gone from `changes.rs`: none does.
+- Tests: the order and the moves in both languages, with 600 random moves each in lists that show some of the folders; the groups; the whole window, where a reply ends, a chat is used again, a draft is begun and chats are put away and come back, and no heading moves; the page in Edge, with a project that comes back to its place. The random lists of `changes.rs` do what the sidebar does now (200 seeds of 300 lists, 40 steps each). All 1,699 of `native` pass, 22 opt-in ones ignored, with Clippy and warnings denied on every target, with the speed check and for `aarch64-apple-darwin`, and `cargo fmt --check`; so does `native-window-smoke`, on a desktop nobody sees. The page: `npm run check`, the unit tests that reach what changed, and 14 files of browser specs, 188 tests, of which five missed a time beside other chats' builds and passed alone.
+- Over a copy of the user's list, without titles, texts and names: 150 chats used, begun and put away at random moved no folder, and pictures of the window before and after the change, as a chat ends in one folder after another and one begins in a new one, show the same order in each. Without its first chat a folder that has no icon can move: 21 of 60 did, none of them a project they work in.
+- Work: finding out when each folder was first used takes the page 3 to 4 ms for 2,336 chats, and only as one comes, goes or changes its folder. The window took 8.3 ms to look at 3,000 chats after one was used, and 9.0 before (medians of five, beside other chats' builds).
+- Beside the design (`chat` and `history` of `dump.mjs` and `window.mjs`): the folders stand in its order in Chats and in every session of History, which they did not. The sample world says when its projects were first used.
+- Choices of mine, not confirmed: by first use; Standalone last; new folders at the end, where new chats still come first in theirs, and the list does not scroll to one; computers too, in 1.x's page; what the lists without folders go by.
+- Not exercised: a real phone, and a workspace shared with a 1.x that still goes by the latest chat, which lists folders nobody moved in another order.
+
 ## Snoozed chats lead History in 2.0 — 2026-12-26
 
 The user, on 2.0.2: "I can't see which chats were snoozed from the history, can you fix that?"

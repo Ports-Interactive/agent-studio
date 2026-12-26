@@ -411,6 +411,7 @@ impl<V: View> ViewElement<V> {
 }
 
 struct ViewElementState {
+    entity: EntityId,
     /// What it was rendered from beside entities, where that was told.
     of: Option<u64>,
     /// The last frame it was rendered or reused in, by itself or with the view around it, and the
@@ -870,10 +871,20 @@ fn prepaint_view(
                     };
                     let frame = window.frame_number;
                     let told = element_state.a11y_nodes.as_ref();
+                    // Those within it that slid before are out of date until they are drawn anew.
+                    let mut slid = Vec::new();
                     window.change_taken_over(&prepainted.from, |within: &mut ViewElementState| {
                         let around = (&laid_out, &prepainted);
                         within.taken_over(frame, around, (before.as_ref(), told), slide.as_ref());
+                        if within.slid && within.frame == frame {
+                            let key = &within.cache_key;
+                            let in_sight = key.content_mask.bounds.intersects(&key.bounds);
+                            slid.push((within.entity, in_sight));
+                        }
                     });
+                    for (view, in_sight) in slid {
+                        window.note_slid(view, false, in_sight);
+                    }
                     element_state.slide = slide;
                     cx.entities
                         .extend_accessed(element_state.accessed_entities.iter().copied());
@@ -920,6 +931,7 @@ fn prepaint_view(
                 (
                     Some(element),
                     ViewElementState {
+                        entity: entity_id,
                         of,
                         frame: window.frame_number,
                         painted: 0,

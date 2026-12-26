@@ -160,7 +160,11 @@ impl Scene {
     ) -> Option<MovingPart> {
         /// Poses to look at. One between them reaches little further, which the room around takes.
         const POSES: u32 = 12;
-        let window = Bounds::new(Point::default(), viewport);
+        // The pixels there are: a change told of beyond them is refused.
+        let window = Bounds::new(
+            Point::default(),
+            viewport.map(|side| ScaledPixels(side.0.round())),
+        );
         // Where each of them moves, as far as that shows.
         let reach = |animation: &SpriteAnimation, sprite: &MonochromeSprite| {
             let poses = (0..POSES).map(|at| {
@@ -169,7 +173,9 @@ impl Scene {
             });
             let all = poses.reduce(|all, pose| all.union(&pose)).unwrap_or_default();
             let within = window.intersect(&sprite.content_mask.bounds);
-            whole_pixels(all).intersect(&whole_pixels(within))
+            whole_pixels(all)
+                .intersect(&whole_pixels(within))
+                .intersect(&window)
         };
         let reaches: Vec<_> = self
             .animations
@@ -1790,7 +1796,7 @@ impl From<PaintedPath> for Primitive {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{point, size};
+    use crate::{AtlasTextureKind, TileId, Transformation, point, size};
 
     fn square(x: f32) -> Bounds<ScaledPixels> {
         Bounds {
@@ -1816,6 +1822,57 @@ mod tests {
             color: Hsla::default(),
             thickness: ScaledPixels(1.),
             wavy: false.into(),
+        }
+    }
+
+    /// A sprite that grows and shrinks at `at` in a window of 100 pixels a side, as it is laid out.
+    fn pulse(at: Point<ScaledPixels>) -> (MonochromeSprite, SpriteAnimation) {
+        let bounds = Bounds::new(at, size(ScaledPixels(10.), ScaledPixels(10.)));
+        let window = size(ScaledPixels(100.), ScaledPixels(100.));
+        let sprite = MonochromeSprite {
+            order: 0,
+            animation: SpriteAnimationId(0),
+            tile: AtlasTile {
+                texture_id: AtlasTextureId {
+                    index: 0,
+                    kind: AtlasTextureKind::Monochrome,
+                },
+                tile_id: TileId(0),
+                padding: 0,
+                bounds: Bounds::default(),
+            },
+            bounds,
+            content_mask: ContentMask {
+                bounds: Bounds::new(Point::default(), window),
+            },
+            color: Hsla::default(),
+            transformation: TransformationMatrix::unit(),
+        };
+        let moves = TimedTransformation::new(Duration::from_secs(1))
+            .from(Transformation::scale(size(1., 1.)))
+            .to(Transformation::scale(size(3., 3.)));
+        let lies = bounds.map(|side| crate::px(side.0));
+        (sprite, SpriteAnimation::new(moves, lies, 1., Instant::now()))
+    }
+
+    #[test]
+    fn what_moves_at_the_edges_is_told_of_within_the_window() {
+        // As large as a window comes out whose size was a third of a pixel off.
+        let viewport = size(ScaledPixels(100.00001), ScaledPixels(99.99999));
+        let window = Bounds::new(
+            Point::default(),
+            size(ScaledPixels(100.), ScaledPixels(100.)),
+        );
+        for (x, y) in [(0., 0.), (90., 0.), (0., 90.), (90., 90.), (45., 90.)] {
+            let mut scene = Scene::default();
+            let (sprite, animation) = pulse(point(ScaledPixels(x), ScaledPixels(y)));
+            scene.insert_animated_sprite(sprite, animation);
+            scene.finish();
+            let part = scene.moving_part(Duration::ZERO, &[], viewport).unwrap();
+            assert_eq!(part.bounds.len(), 1);
+            let told = part.bounds[0];
+            assert_eq!(told.intersect(&window), told, "{told:?} at {x}, {y}");
+            assert!(told.intersects(&sprite.bounds));
         }
     }
 

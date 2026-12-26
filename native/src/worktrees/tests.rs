@@ -4,11 +4,15 @@ use super::*;
 use crate::{
     kit,
     model::{HasModel, Mention, Model, Place, Start, staged::Staged},
-    testing::{click, focused, keys, place, settle, stage},
+    testing::{click, described, focused, keys, place, settle, stage},
 };
 use gpui_kit::{AnyView, IntoElement as _, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
 
 const STUDIO: &str = r"C:\Projects\studio";
 
@@ -150,6 +154,29 @@ fn answers(staged: &Staged, given: Value) {
     });
 }
 
+/// Has a switch put the folder on its branch, as git does. Answers what the folder is on, for a test to
+/// put it elsewhere as well.
+fn moves(staged: &Staged) -> Arc<Mutex<String>> {
+    let current = Arc::new(Mutex::new("main".to_owned()));
+    let on = current.clone();
+    staged.answers("manage_repository", move |asked| {
+        let (request, mut on) = (&asked["request"], on.lock().unwrap());
+        Ok(match request["op"].as_str() {
+            Some("branches") => {
+                let mut repository = repository();
+                repository["current"] = on.as_str().into();
+                repository
+            }
+            Some("switch") => {
+                *on = request["branch"].as_str().unwrap().to_owned();
+                json!({ "result": "done" })
+            }
+            _ => Value::Null,
+        })
+    });
+    current
+}
+
 type Told = Rc<RefCell<Option<Result<Option<Prepared>, String>>>>;
 
 impl Opened<'_> {
@@ -199,6 +226,45 @@ impl Opened<'_> {
             next.update(cx, |next, cx| next.change_scratch(&id, change, cx));
         });
         settle(self.cx);
+    }
+
+    /// Goes to another new chat.
+    fn another(&mut self) {
+        self.cx.update(|_, cx| {
+            let next = cx.model().next.clone();
+            next.update(cx, |next, cx| next.start(Start::default(), cx));
+        });
+        settle(self.cx);
+    }
+
+    /// Its user comes back to the window, where the folder may have been put elsewhere meanwhile.
+    fn comes_back(&mut self) {
+        self.cx.update(|_, cx| look_again(cx));
+        settle(self.cx);
+    }
+
+    fn chooses(&mut self, branch: &str) {
+        self.click("start/branch");
+        self.click(&format!("menu/{branch}"));
+    }
+
+    /// Where the new chat shown starts, as its button says.
+    fn starts(&mut self) -> String {
+        let mut told = described(self.cx).into_iter();
+        let says = |told: &String| {
+            let mut begins = ["A worktree from ", "On ", "At "].into_iter();
+            begins.any(|begins| told.starts_with(begins))
+        };
+        told.find(says).expect("a new chat says where it starts")
+    }
+
+    /// The branch last chosen for a new chat in the folder, as it is saved.
+    fn last(&mut self) -> Value {
+        self.cx.update(|_, cx| {
+            let settings = cx.model().workspace.read(cx).settings();
+            let folders = &settings.raw()["preferences"]["branchByFolder"];
+            folders[r"pc/win/win/C:\Projects\studio"].clone()
+        })
     }
 
     fn notice(&mut self) -> Option<String> {
@@ -256,17 +322,16 @@ fn a_new_chat_starts_in_a_worktree_made_from_the_branch_chosen(cx: &mut TestAppC
         "agent-studio/fix-the-login-page-please-1a2b3c"
     );
 
-    // The next new chat in that folder starts from its own branch again, in a worktree as last
-    // chosen there.
-    app.cx.update(|_, cx| {
-        let next = cx.model().next.clone();
-        next.update(cx, |next, cx| next.start(Start::default(), cx));
-    });
-    settle(app.cx);
-    assert_eq!(app.scratch().worktree, None);
+    // The next new chat in that folder starts from the branch last chosen there, in a worktree as
+    // well, and chose neither itself.
+    app.another();
+    let next = app.scratch();
+    assert_eq!((next.worktree, next.branch), (None, None));
+    assert_eq!(app.starts(), "A worktree from develop");
     let start = answered(&app.prepares("Again")).unwrap().unwrap();
     assert!(start.worktree.is_some());
-    assert_eq!(app.calls("create")[1].get("branch"), None);
+    assert_eq!(app.calls("create")[1]["branch"], "develop");
+    assert_eq!(app.last(), json!({ "branch": "develop" }));
     // Another folder has choices of its own.
     app.cx.update(|_, cx| {
         let folders = cx.model().workspace.read(cx);
@@ -292,6 +357,8 @@ fn a_folder_is_put_on_another_branch_with_its_changes_stashed_or_not(cx: &mut Te
     assert!(!app.shows("switch-branch"));
     assert_eq!(answered(&told), Ok(None));
     assert_eq!(app.scratch().branch.as_deref(), Some("develop"));
+    // The folder is where it was, and is to go there still.
+    assert_eq!(app.last(), json!({ "branch": "develop", "on": "main" }));
 
     // Discarding is confirmed once more.
     let told = app.prepares("Look around");
@@ -303,12 +370,99 @@ fn a_folder_is_put_on_another_branch_with_its_changes_stashed_or_not(cx: &mut Te
     assert!(!app.shows("switch-branch"));
     let start = answered(&told).unwrap().unwrap();
     assert_eq!((&*start.location.path, start.worktree), (STUDIO, None));
+    assert_eq!(app.last(), json!({ "branch": "develop" }), "it is there");
     let handled: Vec<Value> = app
         .calls("switch")
         .iter()
         .map(|call| call["changes"].clone())
         .collect();
     assert_eq!(handled, [Value::Null, Value::Null, json!("stash")]);
+}
+
+#[gpui_kit::test]
+fn without_a_worktree_a_new_chat_moves_its_folder_only_where_its_reader_wants_it(
+    cx: &mut TestAppContext,
+) {
+    let mut app = open(vec![], cx);
+    let folder = moves(&app.staged);
+    app.click("start/worktree");
+    app.chooses("develop");
+    app.another();
+    assert_eq!(app.starts(), "A worktree from develop");
+    // What was chosen for a worktree says nothing of the folder, which stays as it is.
+    app.click("start/worktree");
+    assert_eq!(app.starts(), "On main");
+    app.click("start/worktree");
+    assert_eq!(app.starts(), "A worktree from develop");
+    app.click("start/worktree");
+    let read = app.calls("branches").len();
+    let start = answered(&app.prepares("In the folder")).unwrap().unwrap();
+    assert_eq!((&*start.location.path, start.worktree), (STUDIO, None));
+    // It asks nothing of the repository, as before.
+    assert_eq!(app.calls("branches").len(), read);
+    assert!(app.calls("switch").is_empty());
+
+    // A branch chosen for the folder itself is the next chat's too, also where the first was left
+    // before anything was written.
+    app.another();
+    assert_eq!(app.starts(), "On main");
+    app.chooses("develop");
+    let itself = json!({ "branch": "develop", "on": "main" });
+    assert_eq!(app.last(), itself);
+    // Whether it is for a worktree goes by what its chat is left as.
+    app.click("start/worktree");
+    assert_eq!(app.last(), json!({ "branch": "develop" }));
+    app.click("start/worktree");
+    assert_eq!(app.last(), itself);
+    app.another();
+    assert_eq!(app.starts(), "On develop");
+    // Not once somebody put the folder elsewhere: there it stays.
+    *folder.lock().unwrap() = "feature/search".into();
+    app.comes_back();
+    assert_eq!(app.starts(), "On feature/search");
+    let start = answered(&app.prepares("Where it is now")).unwrap().unwrap();
+    assert_eq!((&*start.location.path, start.worktree), (STUDIO, None));
+    assert!(app.calls("switch").is_empty());
+
+    // Nor once a chat put the folder on it, which then says so itself, wherever it goes next.
+    app.another();
+    app.chooses("develop");
+    answered(&app.prepares("On develop")).unwrap().unwrap();
+    assert_eq!(app.calls("switch").len(), 1);
+    assert_eq!(app.last(), json!({ "branch": "develop" }));
+    app.another();
+    assert_eq!(app.starts(), "On develop");
+    *folder.lock().unwrap() = "feature/search".into();
+    app.comes_back();
+    assert_eq!(app.starts(), "On feature/search");
+    // It is still the last one chosen, for a worktree.
+    app.click("start/worktree");
+    assert_eq!(app.starts(), "A worktree from develop");
+}
+
+#[gpui_kit::test]
+fn a_draft_goes_on_from_the_branch_it_began_with_whatever_other_chats_choose(
+    cx: &mut TestAppContext,
+) {
+    let mut app = open(vec![], cx);
+    app.click("start/worktree");
+    app.chooses("develop");
+    app.another();
+    app.changes(|scratch| scratch.filled = true);
+    let draft = app.scratch().id;
+    app.another();
+    app.chooses("feature/search");
+    app.cx.update(|_, cx| {
+        let next = cx.model().next.clone();
+        next.update(cx, |next, cx| next.open(&draft, cx));
+    });
+    settle(app.cx);
+    assert_eq!(app.starts(), "A worktree from develop");
+    answered(&app.prepares("Later")).unwrap().unwrap();
+    assert_eq!(app.calls("create")[0]["branch"], "develop");
+    // The next new chat has the one chosen last.
+    app.another();
+    assert_eq!(app.starts(), "A worktree from feature/search");
 }
 
 #[gpui_kit::test]
@@ -509,6 +663,8 @@ fn a_new_chat_can_start_on_a_branch_that_is_made_for_it(cx: &mut TestAppContext)
         (&json!(STUDIO), &json!("sea-wind"))
     );
     assert_eq!(app.scratch().branch.as_deref(), Some("sea-wind"));
+    // The folder is on it already: nothing is left for another chat to put it on.
+    assert_eq!(app.last(), json!({ "branch": "sea-wind" }));
     // Or its maker names it.
     app.click("start/branch");
     app.click("menu/New branch");

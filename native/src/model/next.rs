@@ -7,7 +7,7 @@ use super::{
     accounts::Accounts,
     message::{ChatSettings, Location, Provider},
     nav::{Nav, Place},
-    settings::{AutoCompactDefaults, Connection, Preferences, list_of},
+    settings::{AutoCompactDefaults, Connection, LastBranch, Preferences, list_of, object_of},
     workspace::{Workspace, new_id},
 };
 use crate::{
@@ -15,7 +15,7 @@ use crate::{
     workflows,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 /// The Reasoning slider's last stop, Codex's Persistent mode.
 pub const PERSISTENT: &str = "persistent";
@@ -46,6 +46,9 @@ pub struct Scratch {
     /// The branch it starts from, and whether in a worktree of its own; none until chosen.
     pub branch: Option<SharedString>,
     pub worktree: Option<bool>,
+    /// The branch last chosen in its folder when it began there, which it starts from while none is
+    /// chosen for it: what is chosen for other chats meanwhile is not for this one.
+    pub last_branch: Option<LastBranch>,
     pub flow: Option<Flow>,
     /// What the sidebar calls it, and whether something is written in it (composer).
     pub title: SharedString,
@@ -140,32 +143,23 @@ pub fn settings_for(
     }
 }
 
-/// The object `name` of `of`, made one when it is none.
-fn part<'a>(of: &'a mut Map<String, Value>, name: &str) -> &'a mut Map<String, Value> {
-    let part = of.entry(name).or_insert_with(|| json!({}));
-    if !part.is_object() {
-        *part = json!({});
-    }
-    part.as_object_mut().expect("it was made an object")
-}
-
 /// Remembers what was picked, in the settings as they are saved.
 fn remember(raw: &mut Map<String, Value>, settings: &ChatSettings, picked: Picked) {
-    let preferences = part(raw, "preferences");
+    let preferences = object_of(raw, "preferences");
     let provider = settings.provider.id();
     if picked == Picked::Agent {
         preferences.insert("lastProvider".into(), provider.into());
         if let Some(connection) = &settings.connection_id {
-            part(preferences, "connectionByProvider")
+            object_of(preferences, "connectionByProvider")
                 .insert(provider.into(), connection.to_string().into());
         }
         return;
     }
     if picked == Picked::Model {
-        part(preferences, "modelByProvider")
+        object_of(preferences, "modelByProvider")
             .insert(provider.into(), settings.model.to_string().into());
     }
-    part(part(preferences, "reasoningByProvider"), provider).insert(
+    object_of(object_of(preferences, "reasoningByProvider"), provider).insert(
         settings.model.to_string(),
         settings.reasoning.to_string().into(),
     );
@@ -544,6 +538,8 @@ impl Next {
         });
         // One left behind with nothing in it goes.
         self.scratches.retain(|scratch| scratch.filled);
+        let last_branch = location.as_ref();
+        let last_branch = last_branch.and_then(|location| preferences.last_branch(location));
         let scratch = Scratch {
             id: new_id(),
             computer,
@@ -551,6 +547,7 @@ impl Next {
             settings,
             created_at: format::now(),
             balanced,
+            last_branch,
             flow: start.flow,
             ..Scratch::default()
         };
@@ -784,17 +781,20 @@ impl Next {
             self.unsettled = waits.then(|| (open.clone(), settings.clone()));
         }
         let remembered = serde_json::to_value(&location).unwrap_or_default();
+        let preferences = &self.workspace.read(cx).settings().preferences;
+        let last_branch = preferences.last_branch(&location);
         let change = |scratch: &mut Scratch| {
             scratch.location = Some(location);
             scratch.computer = computer;
             scratch.settings = settings;
             (scratch.branch, scratch.worktree) = (None, None);
+            scratch.last_branch = last_branch;
         };
         self.change_scratch(&open, change, cx);
         self.workspace.update(cx, |workspace, cx| {
             workspace.change_settings(
                 |raw| {
-                    let recent = list_of(part(raw, "preferences"), "recentLocations");
+                    let recent = list_of(object_of(raw, "preferences"), "recentLocations");
                     recent.retain(|known| {
                         let known = serde_json::from_value::<Location>(known.clone());
                         known.is_ok_and(|known| known.key() != key)
@@ -822,6 +822,7 @@ impl Next {
             scratch.location = None;
             scratch.settings.connection_id = None;
             (scratch.branch, scratch.worktree) = (None, None);
+            scratch.last_branch = None;
         };
         self.change_scratch(&open, change, cx);
     }
@@ -935,6 +936,7 @@ mod tests {
     use super::*;
     use crate::model::{HasModel, Model};
     use gpui_kit::TestAppContext;
+    use serde_json::json;
 
     fn stage(cx: &mut TestAppContext) -> Model {
         let status = json!({ "installed": true, "auth": "ready" });
@@ -1039,6 +1041,41 @@ mod tests {
             );
             let here = ["Personal", "Work", "Codex CLI login", "Gemini CLI login"];
             assert_eq!(names("win"), here);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_new_chat_begins_with_the_branch_last_chosen_in_its_folder(cx: &mut TestAppContext) {
+        let model = stage(cx);
+        let folder = |path: &str| Location {
+            computer_id: "pc".into(),
+            environment_id: "win".into(),
+            path: path.to_owned().into(),
+            ..Location::default()
+        };
+        let (atlas, borealis) = (folder("C:\\atlas"), folder("C:\\borealis"));
+        let last = json!({ "branch": "2.0", "on": "main" });
+        model.workspace.update(cx, |workspace, cx| {
+            let keep = |raw: &mut Map<String, Value>| {
+                let folders = object_of(object_of(raw, "preferences"), "branchByFolder");
+                folders.insert(atlas.key(), last.clone());
+            };
+            workspace.change_settings(keep, cx);
+        });
+        let last: Option<LastBranch> = serde_json::from_value(last).unwrap();
+        model.next.update(cx, |next, cx| {
+            let begun = |next: &Next| next.scratch().unwrap().clone();
+            next.start(Start::default(), cx);
+            assert_eq!(begun(next).location.unwrap(), atlas);
+            assert_eq!(begun(next).last_branch, last);
+            // It is no choice of the chat's own, and each folder has its own.
+            assert_eq!(begun(next).branch, None);
+            next.choose_location(borealis, cx);
+            assert_eq!(begun(next).last_branch, None);
+            next.choose_location(atlas.clone(), cx);
+            assert_eq!(begun(next).last_branch, last);
+            next.choose_computer(&"vps".into(), cx);
+            assert_eq!(begun(next).last_branch, None);
         });
     }
 

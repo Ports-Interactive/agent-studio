@@ -6,6 +6,9 @@ use std::time::{Duration, Instant};
 /// How firmly it is pulled to its end, and how many pixels a second it goes at most.
 const SOFT: f64 = 2.4;
 const FAST: f64 = 260.;
+/// How much of the way left it goes in a second at most. A way that was long from the first takes less, but
+/// where it goes to can come nearer than it stops from.
+const BRAKES: f64 = 8.;
 /// More than a view of it at once is not ridden through: only the last piece of the way is.
 const LAST: f64 = 420.;
 /// A frame that took longer moves it no further than this long does.
@@ -48,6 +51,7 @@ impl Glide {
         let most = FAST.max(left.abs() - view * 0.7);
         let pull = SOFT * SOFT * left - 2. * SOFT * self.speed;
         let speed = (self.speed + pull * passed).clamp(-most, most);
+        let speed = speed.min(left.max(0.) * BRAKES);
         Some(Step {
             by: skips + speed * passed,
             speed,
@@ -116,6 +120,30 @@ mod tests {
             glide.took(own, now);
         }
         panic!("it never comes to its end: {left}");
+    }
+
+    /// As a long text does that begins while the chat is on its way to what came before.
+    #[test]
+    fn it_stops_softly_where_its_end_comes_nearer() {
+        let start = Instant::now();
+        for left in [2., 20., 60.] {
+            let mut glide = Glide::default();
+            let (mut way, mut speeds) = (900., Vec::new());
+            for frame in 0..400 {
+                if frame == 200 {
+                    way = left;
+                }
+                let now = start + Duration::from_millis(frame * 8);
+                let Some(own) = glide.step(way, 1000., now) else {
+                    break;
+                };
+                (way, speeds) = (way - own.by, [speeds, vec![own.speed]].concat());
+                glide.took(own, now);
+            }
+            assert!(speeds[199] > 250., "{}", speeds[199]);
+            assert!((-0.01..0.7).contains(&way), "{way} after {left}");
+            assert!(speeds[200..].is_sorted_by(|a, b| a >= b), "{speeds:?}");
+        }
     }
 
     #[test]

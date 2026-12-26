@@ -34,6 +34,9 @@ const LEAP: f64 = 3.;
 const ANSWERS: u8 = 3;
 /// How far below the top of the view a text begins that is longer than that.
 const BEGINS: f64 = 24.;
+/// How high at most what stands below a text is taken for its own: the line that says it is being written, and
+/// the room under that.
+const UNDER: f64 = 60.;
 
 /// How a chat goes on by itself as more of a reply comes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,6 +54,9 @@ pub enum Follows {
 
 /// A row, and where it begins below the top of the view.
 type Spot = (At, f64);
+
+/// A row by its message's name and its own, which it keeps wherever it goes.
+type Name = [SharedString; 2];
 
 /// A row's place: its message's, and its own there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -79,6 +85,8 @@ struct Row {
     /// As it was last laid out, or a guess until it is.
     height: f64,
     known: bool,
+    /// Nobody laid it out ever.
+    guess: bool,
     /// The frame its reader's opening or closing something made it for, or made it another version for: what
     /// it turns out higher or lower by is theirs.
     asked: u64,
@@ -163,8 +171,8 @@ enum Goes {
     End,
     /// By so many pixels, as the reader scrolls.
     By(f64),
-    /// To this far from the beginning, as far as that is known.
-    To(f64),
+    /// To this far from the beginning, as far as that is known, for which its reader goes up or down.
+    To { past: f64, up: bool },
     /// Back to where its reader was.
     Back(Place),
 }
@@ -207,6 +215,8 @@ struct Laid {
     turn: Option<f64>,
     /// It is on its way to its end and stays here for this frame.
     rests: bool,
+    /// The text whose beginning it goes to, or stands at, and no further.
+    begins: Option<At>,
 }
 
 /// How much blank space may show below the column's end.
@@ -247,8 +257,14 @@ pub struct Column {
     /// is theirs as well, once it comes.
     opened_in: HashSet<SharedString>,
     pub(super) glide: Option<Glide>,
-    /// The text whose end its reader asked for, by its message and its first row, however long it is.
-    asked_for: Option<[SharedString; 2]>,
+    /// The last text while its beginning is yet to come or shows, by its first row. It stays that until its
+    /// reader or the chat itself goes on below the beginning, or the end of all shows without that: whatever
+    /// else takes it out of sight, such as what gives way above, is no reason to go on.
+    stays: Option<Name>,
+    /// Its reader asked for the end, and which text is last there is yet to be seen.
+    asks: bool,
+    /// The text whose end they asked for, by its first row, however long it is.
+    asked_for: Option<Name>,
     /// How much is left of a turn by a page.
     turn: Option<f64>,
     /// It comes up into its place, for what stood above it went.
@@ -256,7 +272,7 @@ pub struct Column {
     follows: Follows,
     /// Since when the view stands as it does, by which a page of it stays a while.
     stands: Option<Instant>,
-    /// How high the view was with the frame before.
+    /// How high the view was as it was last laid out.
     was_high: f64,
     drag: Option<Drag>,
     shown: Vec<Spot>,
@@ -292,6 +308,8 @@ impl Default for Column {
             held: false,
             opened_in: HashSet::new(),
             glide: None,
+            stays: None,
+            asks: false,
             asked_for: None,
             turn: None,
             rise: None,
@@ -313,27 +331,31 @@ impl Column {
     /// Goes to `past` from the beginning, as the wheel, a key or the scrollbar asks.
     pub fn scroll_to(&mut self, past: f64) {
         self.waits = None;
+        // Whoever scrolls has its place in 32 bits, a hair above or below where it is. That is no step up.
+        let hair = (past.abs() * f64::from(f32::EPSILON) * 2.).max(HAIR);
         if let Some(drag) = &mut self.drag {
             // Held still it tells of its place too, and goes nowhere.
-            drag.moved |= (past - drag.past).abs() >= 1.;
-            if !drag.moved {
+            let by = past - drag.past;
+            if by.abs() < if drag.moved { hair } else { 1. } {
                 return;
             }
             // The thumb goes along the column as it was when it was taken. At its bottom that is the end,
             // whatever came below meanwhile.
             let most = (drag.content - self.view).max(1.);
-            drag.past = past;
-            self.goes = Some(match past >= most - 0.5 {
-                true => Goes::End,
-                false => Goes::To((past / most).max(0.) * (self.content() - self.view).max(0.)),
-            });
+            (drag.past, drag.moved) = (past, true);
+            let goes = Goes::To {
+                past: (past / most).max(0.) * (self.content() - self.view).max(0.),
+                up: by < 0.,
+            };
+            self.goes = Some(if past >= most - 0.5 { Goes::End } else { goes });
             return;
         }
         let by = past - self.past;
+        let by = if by.abs() <= hair { 0. } else { by };
         // Further than is known of there is no place yet: rows are gone through one after another.
         let is_known = past >= 0. && past <= self.range();
         self.goes = Some(match is_known && by.abs() > self.view * LEAP {
-            true => Goes::To(past),
+            true => Goes::To { past, up: by < 0. },
             false => Goes::By(by),
         });
     }
@@ -384,10 +406,12 @@ impl Column {
         self.touched(Some(y));
     }
 
-    /// The button came up, wherever that was. Answers whether the chat goes on now, and has to be drawn.
+    /// The button came up, wherever that was, on its scrollbar as well. Answers whether the chat goes on now,
+    /// and has to be drawn.
     pub fn let_go(&mut self) -> bool {
-        let held = std::mem::take(&mut self.held);
-        held && self.following && self.range() - self.past > HAIR
+        let was_held = self.is_held();
+        (self.held, self.drag) = (false, None);
+        was_held && self.following && self.range() - self.past > HAIR
     }
 
     /// Whether its reader holds it where it is, with the mouse in it or on its scrollbar.
@@ -397,7 +421,10 @@ impl Column {
 
     /// The first frame shows the beginning, and not the end.
     pub fn begin_at_start(&mut self) {
-        self.goes = Some(Goes::To(0.));
+        self.goes = Some(Goes::To {
+            past: 0.,
+            up: false,
+        });
         self.following = false;
     }
 
@@ -414,28 +441,31 @@ impl Column {
         self.following || self.range() - self.past < AT_END
     }
 
-    /// Goes on to its end from wherever it is, and follows it: what its reader sent comes into view.
+    /// Goes on to its very end from wherever it is, and follows it: its reader asked for that, or sent
+    /// something, which comes into view there.
     pub fn ride_to_end(&mut self) {
         if self.anchor.is_none() {
             return;
         }
-        // Nothing pressed before that has it stay.
-        (self.waits, self.goes, self.touch) = (None, None, None);
+        // Nothing pressed before that has it stay, nor a page that was turning.
+        (self.waits, self.goes, self.touch, self.turn) = (None, None, None, None);
         self.glide = Some(Glide::default());
-        self.following = true;
+        (self.following, self.asks) = (true, true);
         self.opened_in.clear();
     }
 
-    /// Goes to its very end, as its reader asks, and follows it.
-    pub fn go_to_end(&mut self) {
-        self.ride_to_end();
-        self.asked_for = self.last_text().map(|(at, _)| self.named(at));
-    }
-
-    /// The message of a row and the row, by their names.
-    fn named(&self, at: At) -> [SharedString; 2] {
+    /// The row at `at` by its name.
+    fn named(&self, at: At) -> Name {
         let group = &self.groups[at.message];
         [group.id.clone(), group.rows[at.row].piece.key.clone()]
+    }
+
+    /// Whether the row at `at` has this name.
+    fn is_named(&self, name: &Option<Name>, at: At) -> bool {
+        let group = &self.groups[at.message];
+        name.as_ref().is_some_and(|[message, row]| {
+            group.id == *message && group.rows[at.row].piece.key == *row
+        })
     }
 
     /// How it goes on by itself from now on.
@@ -560,7 +590,7 @@ impl Column {
         match (&self.drag, &self.goes) {
             (Some(drag), _) => drag.past,
             (_, Some(Goes::By(by))) => self.past + by,
-            (_, Some(Goes::To(past))) => *past,
+            (_, Some(Goes::To { past, .. })) => *past,
             _ => self.past,
         }
     }

@@ -17,6 +17,7 @@ struct Chat {
     heights: BTreeMap<String, f64>,
     view: f64,
     width: f32,
+    scale: f64,
     live: bool,
     start: Instant,
     ms: u64,
@@ -29,6 +30,8 @@ struct Chat {
     /// The rows that were measured by the last frame.
     measured: HashSet<String>,
     made: Vec<String>,
+    /// The messages that changed out of sight, which nobody looks at again until they show.
+    late: HashSet<String>,
 }
 
 impl Chat {
@@ -40,6 +43,7 @@ impl Chat {
             heights: BTreeMap::new(),
             view: VIEW,
             width: 800.,
+            scale: 1.5,
             live: false,
             start: Instant::now(),
             ms: 0,
@@ -48,6 +52,7 @@ impl Chat {
             versions: BTreeMap::new(),
             measured: HashSet::new(),
             made: Vec::new(),
+            late: HashSet::new(),
         };
         for at in 0..count {
             chat.messages
@@ -160,13 +165,22 @@ impl Chat {
         self.column.made(message, pieces.collect(), made);
     }
 
+    /// Has the messages that show made again whose rows are others by now, as the element does.
+    fn finds_late(&mut self) -> bool {
+        let shown = self.column.on_screen();
+        let late = shown.filter(|at| self.late.remove(&self.messages[*at].0));
+        let late: Vec<usize> = late.collect();
+        late.iter().for_each(|at| self.column.stale(*at));
+        !late.is_empty()
+    }
+
     /// Draws a frame, 8 ms after the last.
     fn frame(&mut self) {
         self.ms += 8;
         self.column.begin(Frame {
             width: self.width,
             height: self.view,
-            scale: 1.5,
+            scale: self.scale,
             now: self.now(),
             live: self.live,
         });
@@ -174,6 +188,7 @@ impl Chat {
         self.made.clear();
         for _ in 0..100_000 {
             match self.column.step() {
+                Step::Done if self.finds_late() => {}
                 Step::Done => return,
                 Step::Make(message) => self.make(message),
                 Step::Measure(at) => {
@@ -185,6 +200,12 @@ impl Chat {
             }
         }
         panic!("the frame never came to its end");
+    }
+
+    fn frames(&mut self, count: usize) {
+        for _ in 0..count {
+            self.frame();
+        }
     }
 
     /// As many frames as it moves for by itself.
@@ -743,9 +764,7 @@ fn on_its_way() -> Chat {
     chat.says("m20", &["r20"]);
     chat.rest();
     chat.comes("m20", &["r20", "call1", "call2"]);
-    for _ in 0..40 {
-        chat.frame();
-    }
+    chat.frames(40);
     assert!(chat.column.is_moving() && chat.left() > 100.);
     chat
 }
@@ -814,6 +833,13 @@ fn a_thumb_that_is_held_still_leaves_the_chat_following() {
     chat.column.end_drag();
     chat.rest();
     assert_eq!(chat.at("call3"), 400.);
+    // As it does where its button came up and the scrollbar did not hear of it.
+    chat.column.start_drag();
+    chat.comes("m20", &["r20", "call1", "call2", "call3", "call4"]);
+    chat.frame();
+    assert!(chat.column.let_go());
+    chat.rest();
+    assert_eq!(chat.at("call4"), 400.);
     // Taken up, it leaves the end.
     chat.column.start_drag();
     chat.column.scroll_to(chat.column.past() - 40.);
@@ -860,6 +886,33 @@ fn the_wheel_turned_down_on_the_way_to_the_end_only_hastens_it() {
     assert_eq!(chat.at("call2"), 400.);
 }
 
+/// Whoever scrolls has its place in 32 bits. Far down a chat that is a hair above where it stands as often as
+/// it is one below.
+#[test]
+fn a_scroll_that_sets_out_from_a_hair_above_is_no_step_up() {
+    let mut chat = Chat::new(700);
+    chat.live = true;
+    chat.column.lay_out_whole(true);
+    chat.comes("m700", &["r700", "call1", "call2", "call3"]);
+    chat.frames(40);
+    let mut above = 0;
+    for _ in 0..40 {
+        chat.frames(3);
+        let past = chat.column.past();
+        let place = f64::from(past as f32);
+        above += usize::from(place < past);
+        chat.column.asks_down(chat.now());
+        chat.column.scroll_to(place);
+        chat.frame();
+        assert!(chat.follows(), "from {place} at {past}");
+    }
+    assert!(above > 5, "{above}");
+    chat.column.turns_up();
+    chat.column.scroll_to(chat.column.past() - 0.2);
+    chat.frame();
+    assert!(!chat.follows(), "as little as anybody goes is one");
+}
+
 /// Where the chat goes a page at a time, one that was turned by hand stays as long as any.
 #[test]
 fn a_page_that_was_turned_by_hand_stays_a_while_too() {
@@ -884,6 +937,49 @@ fn a_page_that_was_turned_by_hand_stays_a_while_too() {
     chat.ms += 11_000;
     chat.rest();
     assert!((chat.at("r19") - turned).abs() < 1.);
+}
+
+/// Once a reply is done there is nothing more to wait for with a page.
+#[test]
+fn a_reply_that_ends_while_a_page_turns_shows_to_its_end() {
+    for sends in [false, true] {
+        let mut chat = Chat::new(20);
+        chat.live = true;
+        chat.column.follow_as(Follows::Page);
+        let rows: Vec<String> = (0..12).map(|at| format!("call{at}")).collect();
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        chat.comes("m20", &rows);
+        chat.rest();
+        chat.ms += 13_000;
+        chat.frames(40);
+        assert!(chat.column.is_moving() && chat.left() > VIEW);
+        match sends {
+            true => chat.column.ride_to_end(),
+            false => chat.live = false,
+        }
+        chat.rest();
+        assert!(chat.left().abs() < 0.01, "{} with {sends}", chat.left());
+        assert!(chat.follows());
+    }
+}
+
+/// The end of a page rests on a whole pixel of the display, up to one lower than its view ends.
+#[test]
+fn a_chat_at_its_end_asks_for_no_frame_on_any_display() {
+    for scale in [1., 1.25, 1.5, 1.75] {
+        for tenth in 0..10 {
+            let mut chat = Chat::new(20);
+            (chat.scale, chat.view) = (scale, VIEW + f64::from(tenth) / 10.);
+            chat.live = true;
+            chat.column.lay_out_whole(true);
+            chat.high("call1", 33.3);
+            chat.comes("m20", &["r20", "call1"]);
+            chat.rest();
+            chat.frame();
+            assert!(chat.follows() && !chat.column.is_moving());
+            assert!(chat.left().abs() < 1., "{}", chat.left());
+        }
+    }
 }
 
 /// Neither what is new, nor what gives way above it, is what was pressed a moment before: what a reply shows
@@ -978,6 +1074,86 @@ fn a_text_longer_than_the_view_shows_from_where_it_begins_and_then_as_its_reader
     assert_eq!(chat.at("more"), BEGINS);
 }
 
+/// Under a text that is written stands a line that says so. The chat goes along with the text until that begins
+/// at the top of the view, and no further, however slowly it comes and whatever comes after it.
+#[test]
+fn a_text_that_outgrows_the_view_is_shown_from_where_it_begins_as_it_is_written() {
+    for under in [30., 60., 80.] {
+        let mut chat = Chat::new(20);
+        chat.live = true;
+        chat.high("now", under);
+        chat.comes("m20", &["r20", "call1", "said", "now"]);
+        let mut seen = f64::MAX;
+        for lines in 1..60 {
+            chat.writes("said", 24. * f64::from(lines));
+            chat.frames(40);
+            assert!(chat.follows());
+            if chat.shows().iter().any(|(row, _)| row == "said") {
+                seen = seen.min(chat.at("said"));
+            }
+        }
+        chat.rest();
+        // As far as the line below it is no higher than it is taken for.
+        let begins = BEGINS - (under - UNDER).max(0.);
+        assert!(seen >= begins - 0.7, "it came to {seen} over {under}");
+        assert_eq!(chat.at("said"), seen);
+        assert!(chat.left() > 800., "it stays there");
+        chat.comes("m20", &["r20", "call1", "said", "call2", "call3", "now"]);
+        chat.rest();
+        assert_eq!(
+            chat.at("said"),
+            seen,
+            "with what comes after it out of sight"
+        );
+    }
+}
+
+/// One it stays at is read from there, whatever becomes of the rows above that.
+#[test]
+fn a_text_that_is_shown_from_where_it_begins_keeps_its_place() {
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    chat.high("thought", 240.);
+    chat.high("now", 60.);
+    chat.comes("m20", &["r20", "thought", "said", "now"]);
+    chat.writes("said", 1200.);
+    chat.rest();
+    assert_eq!(chat.at("said"), BEGINS);
+    // A wider view takes fewer lines for all of it.
+    chat.width = 1000.;
+    chat.high("thought", 180.);
+    chat.high("said", 1000.);
+    chat.rest();
+    assert_eq!(chat.at("said"), BEGINS);
+    chat.turns_out("thought", 100.);
+    chat.rest();
+    assert_eq!(chat.at("said"), BEGINS);
+    chat.comes("m20", &["r20", "folded", "said", "now"]);
+    chat.rest();
+    assert_eq!(chat.at("said"), BEGINS);
+    assert!(chat.follows() && chat.left() > 400.);
+}
+
+/// A message box that grows takes the end along, and what is said there with it: that is followed as it goes on.
+#[test]
+fn a_text_whose_end_shows_in_a_lower_view_is_followed() {
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    chat.high("now", 60.);
+    chat.comes("m20", &["r20", "said", "now"]);
+    chat.writes("said", 400.);
+    chat.rest();
+    assert_eq!(chat.at("said"), 40.);
+    chat.view = 300.;
+    chat.rest();
+    assert_eq!(chat.at("said"), -160.);
+    for high in [500., 900.] {
+        chat.writes("said", high);
+        chat.rest();
+        assert!(chat.left().abs() < 0.01, "{} at {high}", chat.left());
+    }
+}
+
 /// Rows of a kind nobody measured yet are guessed to be as high as others are.
 #[test]
 fn what_closes_to_a_line_makes_the_chat_shorter_whatever_was_guessed_of_that() {
@@ -1024,20 +1200,48 @@ fn what_closes_out_of_sight_leaves_the_chat_on_its_way_whatever_was_guessed_of_t
     assert_eq!(chat.at("call1"), 400.);
 }
 
-/// What is said in a few words is no such text, however much is done after it.
+/// What is said in a few words is no such text, however much is done after it, nor is any that the view shows
+/// whole.
 #[test]
-fn the_steps_after_a_few_words_are_followed() {
-    let mut chat = Chat::new(20);
-    chat.live = true;
-    let steps: Vec<String> = (0..20).map(|at| format!("call{at}")).collect();
-    for count in [2, 5, 9, 20] {
-        let steps = steps[..count].iter().map(String::as_str);
-        let rows: Vec<&str> = ["r20", "said"].into_iter().chain(steps).collect();
-        chat.comes("m20", &rows);
-        chat.words.insert("said".into());
-        chat.rest();
-        assert!(chat.left().abs() < 0.01, "{} after {count}", chat.left());
+fn the_steps_after_a_text_that_shows_whole_are_followed() {
+    for high in [30., 250., 410.] {
+        let mut chat = Chat::new(20);
+        chat.live = true;
+        let steps: Vec<String> = (0..20).map(|at| format!("call{at}")).collect();
+        for count in [1, 2, 5, 9, 20] {
+            let steps = steps[..count].iter().map(String::as_str);
+            let rows: Vec<&str> = ["r20", "said"].into_iter().chain(steps).collect();
+            chat.comes("m20", &rows);
+            chat.writes("said", high);
+            chat.rest();
+            let left = chat.left();
+            assert!(left.abs() < 0.01, "{left} after {count} of {high}");
+        }
     }
+}
+
+/// Every row of a reply is made anew as its reader opens something in it. Those above keep the heights they had.
+#[test]
+fn what_is_opened_in_a_long_reply_has_only_what_shows_laid_out() {
+    let mut chat = Chat::new(3);
+    chat.live = true;
+    let rows: Vec<String> = (0..400).map(|at| format!("call{at}")).collect();
+    let mut rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    chat.column.lay_out_whole(true);
+    chat.comes("m3", &rows);
+    chat.rest();
+    chat.column.lay_out_whole(false);
+    let at = chat.at("call397");
+    chat.column.touched(Some(at + 1.));
+    for row in &rows {
+        *chat.versions.entry(row.to_string()).or_default() += 1;
+    }
+    rows.splice(398..398, ["inside1", "inside2", "inside3"]);
+    chat.opens("m3", &rows);
+    chat.frame();
+    assert_eq!(chat.at("call397"), at);
+    assert!(!chat.follows());
+    assert!(chat.measured.len() < 12, "{} rows", chat.measured.len());
 }
 
 #[test]
@@ -1051,7 +1255,7 @@ fn who_asks_for_the_end_gets_there_through_a_long_text() {
         assert_eq!(chat.left(), 0.);
         chat.scroll(up);
         assert!(chat.column.offers_end());
-        chat.column.go_to_end();
+        chat.column.ride_to_end();
         chat.rest();
         assert!(chat.left().abs() < 0.01, "{} from {up}", chat.left());
         assert!(chat.follows());
@@ -1062,6 +1266,28 @@ fn who_asks_for_the_end_gets_there_through_a_long_text() {
     chat.writes("more", 900.);
     chat.rest();
     assert_eq!(chat.at("more"), BEGINS);
+}
+
+/// Which text is last there may show only on the way: a message out of sight is not looked at again until it
+/// shows, whatever came to it.
+#[test]
+fn who_asks_for_the_end_gets_there_through_a_text_that_came_meanwhile() {
+    let mut chat = Chat::new(40);
+    chat.live = true;
+    chat.comes("m40", &["r40", "few"]);
+    chat.writes("few", 40.);
+    chat.rest();
+    chat.scroll(-3000.);
+    assert!(!chat.follows());
+    let rows = ["r40", "few", "call1", "said", "now"];
+    chat.messages[40].1 = rows.map(String::from).to_vec();
+    chat.words.insert("said".into());
+    chat.high("said", 1200.);
+    chat.late.insert("m40".into());
+    chat.column.ride_to_end();
+    chat.rest();
+    assert!(chat.left().abs() < 0.01, "{}", chat.left());
+    assert!(chat.follows());
 }
 
 #[test]

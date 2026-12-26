@@ -5,7 +5,7 @@ use super::{
         glide::{Glide, Rise},
     },
     At, BEGINS, Blank, Column, Follows, Frame, Goes, Group, HAIR, LEAST, Laid, Place, Spot, Step,
-    Touch,
+    Touch, UNDER,
 };
 use std::time::Duration;
 
@@ -21,12 +21,24 @@ impl Column {
             self.width = frame.width;
             self.forget_heights();
         }
-        // A message box that grows by a line takes the end along, and gives the room back.
-        self.was_high = self.view;
+        // A message box that grows by a line takes the end along, and gives the room back. What that takes
+        // out of sight at the top was read.
         self.view = frame.height;
+        if self.view < self.was_high && !self.holds() {
+            self.stays = None;
+        }
         self.scale = frame.scale;
         self.now = Some(frame.now);
         self.live = frame.live;
+        // A reply that ended has no more pages.
+        if self.is_tied() {
+            self.turn = None;
+        }
+        // The last message came into sight for a reader who asked for the end, and so which text is last there.
+        if self.asks && (self.end.is_some() || self.on_screen().end == self.groups.len()) {
+            self.asks = false;
+            self.asked_for = self.last_text().map(|(at, _)| self.named(at));
+        }
         if let Some(touch) = &self.touch {
             // What was pressed is made again, whoever keeps what opened.
             let mut messages: Vec<usize> = self.shown.iter().map(|(at, _)| at.message).collect();
@@ -68,6 +80,15 @@ impl Column {
             }
             Err(step) => step,
         }
+    }
+
+    /// Whether it stood at the beginning of a text with the last frame, whose end did not show.
+    fn holds(&self) -> bool {
+        let is_at_end = self.end.is_some_and(|end| end - self.was_high < AT_END);
+        !is_at_end
+            && self
+                .anchor
+                .is_some_and(|(at, _)| self.is_named(&self.stays, at))
     }
 
     /// Whether too little stands above what is read for it to stay where it was.
@@ -316,7 +337,7 @@ impl Column {
     fn lay_out(&self) -> Result<Laid, Step> {
         match &self.goes {
             Some(Goes::End) => return self.at_its_end(),
-            Some(Goes::To(past)) => {
+            Some(Goes::To { past, up }) => {
                 if *past >= self.furthest(self.content()) - HAIR {
                     return self.at_its_end();
                 }
@@ -324,11 +345,10 @@ impl Column {
                     return self.at_its_end();
                 };
                 let laid = self.from(at, y, Blank::UpTo(0.))?;
-                let by = past - self.past;
-                return match by >= 0. {
-                    true if self.is_at_end(&laid) => self.at_its_end(),
-                    true => self.went_down(by, laid),
-                    false => Ok(laid),
+                return match up {
+                    true => Ok(laid),
+                    false if self.is_at_end(&laid) => self.at_its_end(),
+                    false => self.went_down(past - self.past, laid),
                 };
             }
             Some(Goes::Back(place)) => {
@@ -412,7 +432,7 @@ impl Column {
     /// the chat goes on by itself from here. Where it had come to rest before that, as at the beginning
     /// of a long text, they read on, and it stays where they are.
     fn went_down(&self, by: f64, laid: Laid) -> Result<Laid, Step> {
-        if !self.following || self.far(&laid, by)? <= by {
+        if !self.following || self.far(&laid, by)?.0 <= by {
             return Ok(laid);
         }
         let rests = self.rides();
@@ -425,14 +445,18 @@ impl Column {
         })
     }
 
-    /// Whether it goes on to its end by itself: not where it goes by the page, or not at all, unless it was
-    /// sent there or a page is turning.
-    fn rides(&self) -> bool {
+    /// Whether it goes to its end by itself as more comes: not by the page, or not at all.
+    fn is_tied(&self) -> bool {
         match self.follows {
             Follows::End | Follows::AtOnce => true,
-            Follows::Page if !self.live => true,
-            Follows::Page | Follows::Off => self.glide.is_some(),
+            Follows::Page => !self.live,
+            Follows::Off => false,
         }
+    }
+
+    /// Whether it goes on by itself now: tied to its end, or sent there, or a page is turning.
+    fn rides(&self) -> bool {
+        self.is_tied() || self.glide.is_some()
     }
 
     /// Something was opened or closed, which made the chat `longer` by so much: what is read stays, or
@@ -466,13 +490,13 @@ impl Column {
         })
     }
 
-    /// The first of the rows its reader's opening something brought that nobody measured yet, and how high
-    /// all of those are taken to be.
+    /// The first of the rows its reader's opening something brought that nobody ever measured, and how high all
+    /// of those are taken to be.
     fn guessed(&self) -> Option<(At, f64)> {
         let mut found = None;
         for message in self.on_screen() {
             for (row, own) in self.groups[message].rows.iter().enumerate() {
-                if own.asked == self.frame && !own.known {
+                if own.asked == self.frame && own.guess {
                     found.get_or_insert((At { message, row }, 0.)).1 += own.height;
                 }
             }
@@ -480,46 +504,56 @@ impl Column {
         found
     }
 
-    /// How far below the view the end of the column lies, laid out as `laid` from its first row.
+    /// How far below where it rests the end of the column lies, laid out as `laid` from its first row.
     fn left(&self, laid: &Laid) -> Result<f64, Step> {
-        let mut end = laid.end;
-        if end.is_none()
-            && let Some((last, top)) = laid.rows.last()
-        {
-            let (mut row, mut bottom) = (*last, top + self.known(*last)?);
-            while let Some(below) = self.below(row)? {
-                row = below;
-                bottom += self.known(row)?;
+        let Some(&(mut row, top)) = laid.rows.last() else {
+            return Ok(0.);
+        };
+        let end = match laid.end {
+            Some(end) => end,
+            None => {
+                let mut bottom = top + self.known(row)?;
+                while let Some(below) = self.below(row)? {
+                    row = below;
+                    bottom += self.known(row)?;
+                }
+                bottom + self.pads[1]
             }
-            end = Some(bottom + self.pads[1]);
-        }
-        Ok(end.unwrap_or(0.) - self.view)
+        };
+        Ok(end - self.rest(row))
     }
 
     /// How far it goes down by itself from where it stood before it went down by `by` to where `laid` shows
-    /// it: to its end, though a text longer than the view shows from where it begins. One whose beginning lay
-    /// above the view already, or whose end its reader asked for, is followed as it goes on.
-    fn far(&self, laid: &Laid, by: f64) -> Result<f64, Step> {
+    /// it: to its end, but no further than to where its last text begins, which it tells then. What is done
+    /// after a text that shows whole from there is followed, though, and so is one whose reader asked for its
+    /// end or went on in it, so that it begins out of sight.
+    fn far(&self, laid: &Laid, by: f64) -> Result<(f64, Option<At>), Step> {
         let left = self.left(laid)? + by;
         let (Some((begins, high)), Some((first, y))) = (self.last_text(), laid.rows.first()) else {
-            return Ok(left);
+            return Ok((left, None));
         };
         let top = self.top_of(begins) - self.top_of(*first) + y + by;
-        let is_long = high > self.view - 60.;
-        let is_past = top < BEGINS - 1. || self.asked_for.as_ref() == Some(&self.named(begins));
-        Ok(match is_long && !is_past {
-            true => left.min(top - BEGINS),
-            false => left,
-        })
+        let under = (left + self.view - top - high).min(UNDER);
+        let shows_whole = BEGINS + high + under <= self.view;
+        let goes_on = self.asks
+            || self.follows == Follows::AtOnce
+            || self.is_named(&self.asked_for, begins)
+            || top < 0. && !self.is_named(&self.stays, begins);
+        Ok(
+            match self.live && shows_whole || goes_on || left <= top - BEGINS {
+                true => (left, None),
+                false => (top - BEGINS, Some(begins)),
+            },
+        )
     }
 
     /// The chat follows its end. Blank space below it is filled first, and what a running reply folds
     /// away leaves some, instead of pulling everything down. What is new then moves it up slowly.
     fn followed(&self, at: At, y: f64) -> Result<Laid, Step> {
-        // The message box took room from it, or gave some back.
+        // The message box took room from it, or gave some back. A text that is read from its beginning stays.
         let grew = self.view - self.was_high;
         let room = match self.end {
-            _ if self.was_high <= 0. => 0.,
+            _ if self.was_high <= 0. || self.holds() => 0.,
             // As much as it covers of the end, or as there is above to come back.
             Some(end) if grew < 0. => -(-grew).min((end - self.view).max(0.)),
             _ => grew.clamp(0., self.past.max(0.)),
@@ -527,7 +561,10 @@ impl Column {
         let y = y + room;
         let before = self.end.unwrap_or(self.view);
         let laid = self.from(at, y, Blank::Any)?;
-        let Some(end) = laid.end.filter(|end| *end <= self.view + HAIR) else {
+        // Its end may rest up to a pixel of the display lower than the view ends.
+        let rests = laid.rows.last().map(|(last, _)| self.rest(*last));
+        let lowest = rests.unwrap_or(0.).max(self.view) + HAIR;
+        let Some(end) = laid.end.filter(|end| *end <= lowest) else {
             return self.moves_on(at, y, laid);
         };
         let shorter = before - end;
@@ -599,8 +636,8 @@ impl Column {
                 ..laid
             });
         }
-        let left = match turn {
-            Some(turn) => self.left(&laid)?.min(turn),
+        let (left, begins) = match turn {
+            Some(turn) => (self.left(&laid)?.min(turn), None),
             None => self.far(&laid, 0.)?,
         };
         let now = self.now.expect("a frame began");
@@ -613,6 +650,7 @@ impl Column {
             }
             return Ok(Laid {
                 following: true,
+                begins,
                 ..laid
             });
         };
@@ -621,6 +659,7 @@ impl Column {
             following: true,
             step,
             turn: turn.map(|turn| turn - own.by),
+            begins,
             ..laid
         })
     }
@@ -686,14 +725,25 @@ impl Column {
         if self.turn.is_some_and(|left| left <= 0.6) {
             (self.glide, self.turn) = (None, None);
         }
+        self.asks &= laid.following;
+        let goes_on = laid.step.is_some() && laid.begins.is_none();
+        let goes_on = goes_on || scrolls || self.is_at_end(&laid);
+        let text = self.last_text().filter(|_| laid.following);
+        self.stays = text.and_then(|(at, _)| {
+            let shows = self.top_of(at) >= self.past;
+            (shows || !goes_on && self.is_named(&self.stays, at)).then(|| self.named(at))
+        });
         if self.rise.is_some_and(|rise| rise.left(now).is_none()) || scrolls {
             self.rise = None;
         }
         if scrolls || self.past != before || self.stands.is_none() {
             self.stands = Some(now);
         }
-        self.anchor = laid.rows.first().copied();
-        self.end = laid.end;
+        // A text it stands at the beginning of keeps its place, whatever becomes of what shows above that.
+        let mut rows = laid.rows.iter();
+        let begins = rows.find(|(at, _)| laid.step.is_none() && laid.begins == Some(*at));
+        self.anchor = begins.or(laid.rows.first()).copied();
+        (self.end, self.was_high) = (laid.end, self.view);
         self.space = laid.space;
         self.following = laid.following;
         self.brings = false;

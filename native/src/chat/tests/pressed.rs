@@ -71,6 +71,16 @@ impl Shown<'_> {
         assert!(left.abs() < 2., "{left} short of its end after {after}");
     }
 
+    /// Where the highest of what shows begins, below the top of the view.
+    fn highest(&mut self) -> f64 {
+        self.column().with(|column| {
+            let shown = column.shown().iter();
+            let high = |at| column.height(at).expect("it was laid out");
+            let highest = shown.max_by(|a, b| high(a.0).total_cmp(&high(b.0)));
+            highest.expect("something shows").1
+        })
+    }
+
     /// Where the last words said on the way stand, which open nothing.
     fn words(&mut self) -> Point<Pixels> {
         let rows = self.rows();
@@ -190,13 +200,15 @@ fn nothing_done_on_the_way_to_the_end_but_scrolling_up_leaves_it(cx: &mut TestAp
     assert!(!shown.follows());
 }
 
-/// What is pressed stays under the pointer until it is let go of, and so does the scrollbar's thumb.
+/// What is pressed stays under the pointer until it is let go of, and so does the scrollbar's thumb. Where the
+/// window does not hear of that, it does with the next move.
 #[gpui_kit::test]
 fn a_chat_that_is_held_goes_on_once_it_is_let_go_of(cx: &mut TestAppContext) {
     let (mut shown, run) = running(cx);
     shown.cx.update(|_, cx| look::set("do.pace", "live", cx));
     let (left, none) = (MouseButton::Left, Modifiers::default());
-    for (at, on_thumb) in [false, true].into_iter().enumerate() {
+    let ways = [(false, true), (true, true), (false, false), (true, false)];
+    for (at, (on_thumb, heard)) in ways.into_iter().enumerate() {
         let steps = (0..4).map(|step| ran(&format!("{at}-{step}")));
         let said = said(&format!("said-{at}"));
         shown.reports(&run, [said].into_iter().chain(steps).collect());
@@ -215,8 +227,16 @@ fn a_chat_that_is_held_goes_on_once_it_is_let_go_of(cx: &mut TestAppContext) {
         shown.reports(&run, vec![ran(&format!("{at}-last"))]);
         passes(600, shown.cx);
         assert_eq!(shown.rows()[0], before[0], "on the thumb: {on_thumb}");
-        shown.cx.simulate_mouse_up(on, left, none);
+        let aside = on - point(px(0.), px(120.));
+        match heard {
+            true => shown.cx.simulate_mouse_up(on, left, none),
+            false => shown.cx.simulate_mouse_move(aside, None, none),
+        }
         shown.comes_to_its_end("it was held");
+        // The thumb goes with the pointer no longer.
+        shown.cx.simulate_mouse_move(on, None, none);
+        shown.cx.simulate_mouse_move(aside, None, none);
+        shown.comes_to_its_end("the pointer went on");
     }
 }
 
@@ -274,6 +294,31 @@ fn what_a_step_shows_by_itself_is_followed_long_after_a_press(cx: &mut TestAppCo
         assert!(grew > 10., "what it found takes more room: {grew}");
         shown.comes_to_its_end("what a search found");
     }
+}
+
+/// An answer that comes no faster than the chat goes along is followed until it is longer than the view, and
+/// from then on shown from where it begins.
+#[gpui_kit::test]
+fn a_long_answer_stays_where_it_begins_as_it_is_written(cx: &mut TestAppContext) {
+    let (mut shown, run) = running(cx);
+    let mut least = f64::MAX;
+    for lines in (4..320).step_by(4) {
+        shown.reports(&run, vec![wrote(lines)]);
+        passes(320, shown.cx);
+        assert!(shown.follows());
+        if lines > 60 {
+            least = least.min(shown.highest());
+        }
+    }
+    shown.rests();
+    assert!(shown.left() > 200., "it goes on below");
+    assert_eq!(shown.highest(), least, "it came no further up");
+    assert!((20. ..25.).contains(&least), "{least}");
+    // Another width has it take other lines, and what is read is there still.
+    shown.cx.simulate_resize(size(px(1500.), px(900.)));
+    shown.rests();
+    let now = shown.highest();
+    assert!(shown.follows() && (now - least).abs() < 1., "{now}");
 }
 
 /// A text longer than the view shows from where it begins, and goes on below. Whoever goes down to its end

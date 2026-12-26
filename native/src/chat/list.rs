@@ -437,7 +437,7 @@ impl MessageList {
     /// Follows its end again, and gives the keyboard to the message box where `by_keys`: the button that
     /// asked goes.
     fn comes_back(&mut self, by_keys: bool, cx: &mut Context<Self>) {
-        self.handle.with(|column| column.go_to_end());
+        self.handle.with(|column| column.ride_to_end());
         if by_keys {
             crate::composer::focus(cx);
         }

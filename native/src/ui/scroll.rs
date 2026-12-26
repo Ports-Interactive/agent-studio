@@ -577,6 +577,10 @@ fn hears(
         if !phase.bubble() {
             return;
         }
+        // Its button came up where nobody heard of it, as while something else showed here.
+        if event.pressed_button.is_none() {
+            lets_go(&state, axis, &scrolled, cx);
+        }
         let at = along(event.position);
         let held = state.read(cx).held;
         if held == Some((axis, Part::Thumb)) {
@@ -600,15 +604,23 @@ fn hears(
     });
     let (state, scrolled) = (kept.clone(), handle.clone());
     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-        if phase.bubble() && state.read(cx).held.is_some_and(|(on, _)| on == axis) {
-            state.update(cx, |this, cx| {
-                if this.held.take() == Some((axis, Part::Thumb)) {
-                    scrolled.end_drag();
-                }
-                this.repeats = None;
-                cx.notify();
-            });
+        if phase.bubble() {
+            lets_go(&state, axis, &scrolled, cx);
         }
+    });
+}
+
+/// The button that held the scrollbar along `axis` came up.
+fn lets_go(state: &Entity<Scroller>, axis: Axis, scrolled: &Handle, cx: &mut App) {
+    if state.read(cx).held.is_none_or(|(on, _)| on != axis) {
+        return;
+    }
+    state.update(cx, |this, cx| {
+        if this.held.take() == Some((axis, Part::Thumb)) {
+            scrolled.end_drag();
+        }
+        this.repeats = None;
+        cx.notify();
     });
 }
 

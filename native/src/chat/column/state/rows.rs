@@ -198,6 +198,7 @@ impl Column {
             rows.push(Row {
                 height: before.map_or(guess, |before| before.height),
                 known,
+                guess: before.is_none_or(|before| before.guess),
                 asked: if asked && !known { frame } else { 0 },
                 frame: 0,
                 piece,
@@ -302,7 +303,7 @@ impl Column {
             *mean += (height - *mean) / f64::from(*count);
         }
         row.height = height;
-        (row.known, row.asked) = (true, 0);
+        (row.known, row.guess, row.asked) = (true, false, 0);
         row.frame = self.frame;
         group.height += grew;
     }

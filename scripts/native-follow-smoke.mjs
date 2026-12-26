@@ -97,8 +97,13 @@ try {
   await until('A long reply', () => reply()?.status === 'complete', 90_000);
   await until('Its beginning', async () => {
     const { all, away } = await looks();
-    const shows = (item) => all.some(({ name, width }) => width && name.trim() === item);
-    return !away && shows('1') && !shows('70');
+    // Below what stands over the chat by a little, whether it is told as one text or line by line.
+    const bar = all.find(({ name }) => name.startsWith('Side panel ('));
+    const first = all.find(
+      ({ role, name, width }) => role === 'Text' && width && /^1\b/.test(name),
+    );
+    const below = first && first.y - bar.y - bar.height;
+    return !away && below > 20 && below < 120;
   });
   await picture('begins');
   pass('an answer longer than the window shows from where it begins');

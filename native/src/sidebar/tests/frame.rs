@@ -181,7 +181,7 @@ fn stands(words: &str, cx: &mut VisualTestContext) -> bool {
 }
 
 #[gpui_kit::test]
-fn the_computers_meters_in_full_have_a_row_of_their_own(cx: &mut TestAppContext) {
+fn the_computers_meters_stand_among_the_buttons_or_above_them(cx: &mut TestAppContext) {
     let reading = json!({
         "at": 1, "cores": 32, "cpu": { "total": 23.4, "studio": 9.1 },
         "memory": { "total": 64e9, "used": 26e9, "studio": 4e9 },
@@ -190,36 +190,56 @@ fn the_computers_meters_in_full_have_a_row_of_their_own(cx: &mut TestAppContext)
     let mut of_three = of_three();
     of_three["answers"]["resource_usage"] = json!({ "$waits": true });
     let (staged, cx) = open(of_three, "first", cx);
-    assert!(!has("resources-meters", cx));
-    cx.update(|_, cx| look::set("meters", "bars", cx));
-    settle(cx);
+    let set = |path: &str, to: Value, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| look::set(path, to, cx));
+        settle(cx);
+    };
+    let lie = |how: &str, cx: &mut VisualTestContext| {
+        set("meters", how.into(), cx);
+        ["resources-meters", "costs", "settings"].map(|name| place(name, cx).unwrap())
+    };
     // Their room is there before the first of them was read, and nothing moves as they are.
-    let row = place("resources-meters", cx).unwrap();
+    let unread = ["compact", "row", "bars"].map(|how| lie(how, cx));
     assert!(stands("CPU", cx) && !stands("23%", cx));
-    let (side, buttons) = (place("sidebar", cx).unwrap(), place("costs", cx).unwrap());
-    assert!(row.bottom() <= buttons.top(), "{row:?} over {buttons:?}");
-    assert!(row.size.width > side.size.width - px(20.), "{row:?}");
     // An app whose window nobody saw as it asked answers nothing.
     for answer in [Value::Null, reading] {
         staged.release("resource_usage", Ok(answer));
-        settle(cx);
-        assert_eq!(place("resources-meters", cx), Some(row));
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(2));
         settle(cx);
+        assert_eq!(["compact", "row", "bars"].map(|how| lie(how, cx)), unread);
     }
     for words in ["CPU", "23%", "RAM", "41%", "GPU", "12%"] {
         assert!(stands(words, cx), "{words}");
     }
-    // As narrow as the sidebar can be they stand beside one another still, and with what waits.
+    let side = place("sidebar", cx).unwrap();
+    let [small, row, full] = unread;
+    for [meters, usage, settings] in [small, row] {
+        assert_eq!(
+            (meters.top(), meters.bottom()),
+            (usage.top(), usage.bottom())
+        );
+        assert_eq!(settings.top(), usage.top());
+    }
+    // Those in a row take all the room the buttons leave, and those above them have the whole width.
+    assert!(row[0].right() > side.right() - px(80.) && row[0].size.width > small[0].size.width);
+    assert!(full[0].bottom() <= full[1].top());
+    assert!(full[0].size.width > side.size.width - px(20.));
+    // As narrow as the sidebar can be, with what waits and with many buttons, they keep to their rows.
     let slot = json!({ "conversationId": "second", "label": "Build", "since": 0, "why": "slots" });
     tell("studio-pc", json!({ "slots": [slot] }), cx);
-    settle(cx);
+    set("side.width", 196.into(), cx);
     assert!(stands("1 waits", cx));
-    cx.update(|_, cx| look::set("side.width", 196, cx));
-    settle(cx);
-    let narrow = place("resources-meters", cx).unwrap();
-    assert!(narrow.size.height < row.size.height * 2., "{narrow:?}");
+    let [meters, ..] = lie("bars", cx);
+    assert!(meters.size.height < full[0].size.height * 2., "{meters:?}");
+    set(
+        "foot",
+        json!(["meters", "gauge", "usage", "gap", "settings"]),
+        cx,
+    );
+    let [meters, usage, settings] = lie("row", cx);
+    assert_eq!((meters.top(), settings.top()), (usage.top(), usage.top()));
+    assert!(settings.right() <= place("sidebar", cx).unwrap().right());
     // They lead to all that is known of the computer.
     click("resources-meters", cx);
     assert_eq!(place_of(cx), Place::Usage);
@@ -235,7 +255,7 @@ fn a_computer_that_cannot_be_read_has_no_meters(cx: &mut TestAppContext) {
     of_three["installation"]["platform"] = "macos".into();
     of_three["answers"]["resource_usage"] = Value::Null;
     let (_, cx) = open(of_three, "first", cx);
-    for how in ["bars", "compact"] {
+    for how in ["bars", "row", "compact"] {
         cx.update(|_, cx| look::set("meters", how, cx));
         settle(cx);
         assert!(!has("resources-meters", cx), "{how}");

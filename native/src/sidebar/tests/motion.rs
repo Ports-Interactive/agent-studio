@@ -68,8 +68,8 @@ fn a_message_travels_to_its_reader_whose_envelope_waits_until_it_is_read(cx: &mu
 fn a_message_goes_to_the_heading_its_reader_is_folded_away_under(cx: &mut TestAppContext) {
     let elsewhere = json!({ "location": at_folder(TOOLS) });
     let chats = vec![
-        chat("first", "First chat", "14:00", json!({})),
-        chat("second", "Second chat", "13:00", elsewhere),
+        chat("second", "Second chat", "14:00", elsewhere),
+        chat("first", "First chat", "13:00", json!({})),
     ];
     let (_, cx) = open(workspace(chats, json!({})), "first", cx);
     let tools = format!("folder:active/pc/{}", of_kind("folder:active/pc/", cx)[1]);

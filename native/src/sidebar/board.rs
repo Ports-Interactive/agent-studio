@@ -5,7 +5,7 @@ use super::{
     faces::Compared,
     groups::{self, By, Draft, Entry, Folder, Group, Groups},
     lines, mail,
-    order::{Order, arrange},
+    order::Order,
     sessions,
     snoozes::{self, Standing},
     state::{Scope, folder_key, section_key},
@@ -33,7 +33,19 @@ use std::{
 struct Seen {
     head: Arc<Head>,
     newest: Option<Arc<Message>>,
+    began: Option<Millis>,
     used: Option<Millis>,
+}
+
+impl Seen {
+    fn of(row: &Row) -> Self {
+        Self {
+            head: row.head().clone(),
+            newest: row.newest().cloned(),
+            began: format::parse(&row.created_at),
+            used: sessions::last_used(row),
+        }
+    }
 }
 
 /// What the groups are made with beside the chats: they are worked out again once it differs.
@@ -136,6 +148,7 @@ impl Board {
                     Some(location) => Some(settings.fleet.inside_distribution(location.clone())),
                     None => settings.fleet.standalone_at(&draft.computer),
                 },
+                created: draft.created_at,
             })
             .collect();
         let inputs = Inputs {
@@ -172,12 +185,7 @@ impl Board {
             let known = self.seen.get_mut(&row.id);
             let Some(seen) = known else {
                 changed = true;
-                let seen = Seen {
-                    head: row.head().clone(),
-                    newest: row.newest().cloned(),
-                    used: sessions::last_used(row),
-                };
-                self.seen.insert(row.id.clone(), seen);
+                self.seen.insert(row.id.clone(), Seen::of(row));
                 continue;
             };
             let newest = match (&seen.newest, row.newest()) {
@@ -188,9 +196,9 @@ impl Board {
             if Arc::ptr_eq(&seen.head, row.head()) && newest {
                 continue;
             }
-            let used = sessions::last_used(row);
-            let (before, after) = (&seen.head, row.head());
-            changed |= seen.used != used
+            let is = Seen::of(row);
+            let (before, after) = (&seen.head, &is.head);
+            changed |= seen.used != is.used
                 || before.title != after.title
                 || before.archived != after.archived
                 || before.updated_at != after.updated_at
@@ -200,11 +208,7 @@ impl Board {
                 || before.started_by != after.started_by
                 || before.settings.connection_id != after.settings.connection_id
                 || before.settings.provider != after.settings.provider;
-            *seen = Seen {
-                head: row.head().clone(),
-                newest: row.newest().cloned(),
-                used,
-            };
+            *seen = is;
         }
         if count != self.seen.len() {
             changed = true;
@@ -227,7 +231,14 @@ impl Board {
         self.starters = Starters::new(heads.clone());
         self.hidden = self.starters.with_theirs(self.by.hidden.clone());
         self.icons = FolderIcons::new(&settings.folder_icons);
-        self.order = Order::new(&settings.sidebar_order);
+        let began = workspace
+            .rows()
+            .filter(|row| !self.hidden.contains(&row.id))
+            .filter_map(|row| Some((self.location(row, cx), self.seen.get(&row.id)?.began?)));
+        self.order = Order {
+            came: groups::came(began, &self.by.drafts, &self.icons),
+            ..Order::new(&settings.sidebar_order)
+        };
         let views = fleet.computer_views();
         let mut listed: Vec<&Row> = workspace
             .rows()
@@ -308,7 +319,7 @@ impl Board {
             let own = section.folders.iter().enumerate();
             folders.extend(own.map(|(place, folder)| (folder.id.clone(), (at, place))));
         }
-        arrange(&mut folders, &self.order.folders, |own| &own.0);
+        self.order.settle(&mut folders, |own| &own.0);
         self.folders = folders.into_iter().map(|own| own.1).collect();
         self.past = lines::whole(&self.groups.history, &self.order);
     }

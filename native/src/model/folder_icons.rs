@@ -1,6 +1,7 @@
 //! The icon of each project folder (src/lib/folder-icons.ts), which a small model chooses as the
 //! folder's first chat starts. The workspace keeps one per folder, so every device shows it.
 use super::{message::Location, settings::FolderIcon};
+use crate::format::{self, Millis};
 use gpui_kit::SharedString;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -60,21 +61,40 @@ pub fn put(raw: &mut Map<String, Value>, icon: Value) {
 
 /// The icons by folder, so that a list of many folders looks each one up at once.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct FolderIcons(HashMap<String, SharedString>);
+pub struct FolderIcons(HashMap<String, Chosen>);
+
+#[derive(Clone, Debug, PartialEq)]
+struct Chosen {
+    icon: SharedString,
+    at: Option<Millis>,
+}
 
 impl FolderIcons {
     pub fn new(icons: &[FolderIcon]) -> Self {
+        let chosen = |icon: &FolderIcon| Chosen {
+            icon: icon.icon.clone(),
+            at: format::parse(&icon.chosen_at),
+        };
         let icons = icons.iter();
-        let icons = icons.map(|icon| (key(&icon.environment_id, &icon.path), icon.icon.clone()));
+        let icons = icons.map(|icon| (key(&icon.environment_id, &icon.path), chosen(icon)));
         Self(icons.collect())
     }
 
-    /// The icon chosen for a folder: Standalone chats have no folder and so none.
-    pub fn of(&self, location: &Location) -> Option<&SharedString> {
+    fn get(&self, location: &Location) -> Option<&Chosen> {
         let chosen = location
             .has_folder()
             .then(|| key(&location.environment_id, &location.path));
         self.0.get(&chosen?)
+    }
+
+    /// The icon chosen for a folder: Standalone chats have no folder and so none.
+    pub fn of(&self, location: &Location) -> Option<&SharedString> {
+        Some(&self.get(location)?.icon)
+    }
+
+    /// When it was chosen, which is as the folder's first chat began.
+    pub fn chosen_at(&self, location: &Location) -> Option<Millis> {
+        self.get(location)?.at
     }
 }
 

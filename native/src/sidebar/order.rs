@@ -1,8 +1,10 @@
-//! The order the user gave the sidebar by moving its chats, folders and computers
-//! (src/lib/sidebar-order.ts). Each list keeps a rank per item. An item without one was never
-//! placed and comes first, in the order it has without any, so a new chat or folder shows at the
-//! top until it is placed. Ranks are fractions written in base 62, so a move writes only the moved
-//! item and the items of its list that had none, and two devices merge their moves item by item.
+//! The order of the sidebar's chats and folders (src/lib/sidebar-order.ts). Each list keeps a rank per
+//! item its user moved. A chat without one was never placed and comes first, the one used last atop, so
+//! a new chat shows at the top until it is placed. A folder keeps its place whatever its chats do
+//! (requested 2026-12-26: "I want their position to be consistent"): one without a rank stands after
+//! those with one, by when it was first used, so that a new folder comes last and moves no other. Ranks
+//! are fractions written in base 62, so a move writes only the moved item and the items of its list that
+//! had none, and two devices merge their moves item by item.
 use crate::{
     format::{self, Millis},
     model::settings::{SidebarOrder, list_of},
@@ -12,8 +14,7 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
 /// The lists the sidebar orders: a folder's chats (the same order in Active and in every History
-/// session), the pinned chats and the folders. That of the computers, which 1.x gives too, only says
-/// where the folders without a place of their own begin.
+/// session), the pinned chats and the folders, whichever computer they are on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Space {
     Chats,
@@ -37,13 +38,25 @@ const DIGITS: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop
 /// A list's ranks, by item.
 pub type Ranks = HashMap<SharedString, SharedString>;
 
+/// Where a folder stands among those never placed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Came {
+    /// The chats without a project folder follow the projects.
+    pub standalone: bool,
+    /// It holds no more than unsent drafts: it comes after those in use, as it will once one is sent.
+    pub unsent: bool,
+    /// When its first chat began.
+    pub at: Millis,
+}
+
 /// Each list's ranks, so that a sidebar of many chats looks each one up at once.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Order {
     pub chats: Ranks,
     pub pinned: Ranks,
     pub folders: Ranks,
-    pub computers: Ranks,
+    /// Where each folder stands without a rank, by its id.
+    pub came: HashMap<SharedString, Came>,
 }
 
 impl Order {
@@ -58,13 +71,26 @@ impl Order {
             chats: index(&order.chats),
             pinned: index(&order.pinned),
             folders: index(&order.folders),
-            computers: index(&order.computers),
+            came: HashMap::new(),
         }
+    }
+
+    /// Puts folders as every list has them: those their user placed first, in the order given, and after
+    /// them the others as they came.
+    pub fn settle<T>(&self, folders: &mut [T], id: impl Fn(&T) -> &SharedString) {
+        folders.sort_by(|a, b| self.place(id(a)).cmp(&self.place(id(b))));
+    }
+
+    fn place<'a>(&'a self, folder: &'a SharedString) -> impl Ord + 'a {
+        let rank = self.folders.get(folder);
+        let came = self.came.get(folder).filter(|_| rank.is_none());
+        // Two of one rank stand by their ids, so that every device shows the same.
+        (rank.is_none(), rank, came.is_none(), came, folder)
     }
 }
 
-/// Puts `items` as the sidebar lists them: those without a rank first, in the order given, then
-/// the ranked ones by rank, items of equal rank by id, so that every device shows the same.
+/// Puts chats as the sidebar lists them: those without a rank first, in the order given, then the
+/// ranked ones by rank, items of equal rank by id, so that every device shows the same.
 pub fn arrange<T>(items: &mut [T], ranks: &Ranks, id: impl Fn(&T) -> &SharedString) {
     if ranks.is_empty() {
         return;
@@ -199,6 +225,41 @@ fn moved(
     Some(placed)
 }
 
+/// The same move among all folders that were placed, of which a list shows some: `ids` with those out
+/// of sight, and the position there, beside the one `id` was moved past last. So a folder nobody sees
+/// changes places with none.
+fn among_all(
+    ranks: &Ranks,
+    ids: &[SharedString],
+    id: &str,
+    to: usize,
+) -> Option<(Vec<SharedString>, usize)> {
+    let from = ids.iter().position(|item| item == id)?;
+    let others: Vec<&SharedString> = ids.iter().filter(|item| *item != id).collect();
+    let to = to.min(others.len());
+    if to == from {
+        return None;
+    }
+    let mut placed: Vec<(&SharedString, &SharedString)> =
+        ranks.iter().map(|(item, rank)| (rank, item)).collect();
+    placed.sort_unstable();
+    // Those never placed stand after all that were.
+    let new = ids.iter().filter(|item| !ranks.contains_key(*item));
+    let all: Vec<SharedString> = placed
+        .into_iter()
+        .map(|(_, item)| item)
+        .chain(new)
+        .cloned()
+        .collect();
+    let down = usize::from(to > from);
+    let beside = others[to - down];
+    let at = all
+        .iter()
+        .filter(|item| *item != id)
+        .position(|item| item == beside)?;
+    Some((all, at + down))
+}
+
 /// The list `space` of the order as it is saved.
 fn saved(raw: &mut Map<String, Value>, space: Space) -> &mut Vec<Value> {
     let order = raw.entry("sidebarOrder").or_insert_with(|| json!({}));
@@ -224,7 +285,13 @@ pub fn put(
         Some((text("id")?, text("rank")?))
     });
     let ranks: Ranks = known.collect();
-    let Some(placed) = moved(&ranks, ids, id, to) else {
+    let placed = match space {
+        Space::Folders => {
+            among_all(&ranks, ids, id, to).and_then(|(all, to)| moved(&ranks, &all, id, to))
+        }
+        _ => moved(&ranks, ids, id, to),
+    };
+    let Some(placed) = placed else {
         return false;
     };
     let list = saved(raw, space);
@@ -315,7 +382,154 @@ mod tests {
     }
 
     #[test]
-    fn items_without_a_rank_come_first() {
+    fn folders_stand_as_they_were_placed_and_then_as_they_came() {
+        let came = |at: Millis| Came {
+            standalone: false,
+            unsent: false,
+            at,
+        };
+        let draft = Came {
+            unsent: true,
+            ..came(2)
+        };
+        let alone = Came {
+            standalone: true,
+            ..came(0)
+        };
+        let all = [
+            ("old", came(1)),
+            ("new", came(9)),
+            ("draft", draft),
+            ("standalone", alone),
+            ("placed", came(5)),
+            ("first", came(7)),
+            ("twin", came(1)),
+        ];
+        let ranks = |ranks: &[(&str, &str)]| -> Ranks {
+            let own = |(id, rank): &(&str, &str)| (ids(&[id]).remove(0), ids(&[rank]).remove(0));
+            ranks.iter().map(own).collect()
+        };
+        let mut order = Order {
+            folders: ranks(&[("placed", "V"), ("first", "G")]),
+            came: all
+                .into_iter()
+                .map(|(id, came)| (id.into(), came))
+                .collect(),
+            ..Order::default()
+        };
+        let list = ids(&[
+            "unknown",
+            "old",
+            "new",
+            "draft",
+            "standalone",
+            "placed",
+            "first",
+            "twin",
+        ]);
+        let settled = |order: &Order, mut list: Vec<SharedString>| {
+            order.settle(&mut list, |id| id);
+            list
+        };
+        let expected = ids(&[
+            "first",
+            "placed",
+            "old",
+            "twin",
+            "new",
+            "draft",
+            "standalone",
+            "unknown",
+        ]);
+        assert_eq!(settled(&order, list.clone()), expected);
+        let turned = list.iter().rev().cloned().collect();
+        assert_eq!(settled(&order, turned), expected);
+        // Those of one rank stand by their ids, whenever they came.
+        order.folders.extend(ranks(&[("old", "V"), ("new", "V")]));
+        let tied = settled(&order, list);
+        assert_eq!(tied[..4], ids(&["first", "new", "old", "placed"]));
+    }
+
+    #[test]
+    fn a_folder_that_is_moved_changes_the_place_of_no_other() {
+        let mut seed: u64 = 11;
+        let mut next = move |below: usize| {
+            seed = (seed * 1_103_515_245 + 12_345) % (1 << 31);
+            (seed as f64 / (1u64 << 31) as f64 * below as f64) as usize
+        };
+        let mut raw = Map::new();
+        let mut came: HashMap<SharedString, Came> = HashMap::new();
+        let order_of = |raw: &Map<String, Value>, came: &HashMap<SharedString, Came>| {
+            let order = raw.get("sidebarOrder").cloned().unwrap_or_default();
+            let order: SidebarOrder = serde_json::from_value(order).unwrap_or_default();
+            Order {
+                came: came.clone(),
+                ..Order::new(&order)
+            }
+        };
+        let list = |raw: &Map<String, Value>, came: &HashMap<SharedString, Came>| {
+            let mut all: Vec<SharedString> = came.keys().cloned().collect();
+            order_of(raw, came).settle(&mut all, |id| id);
+            all
+        };
+        for step in 0..600usize {
+            // From time to time another folder is used for the first time, or two devices placed two alike.
+            if step % 20 == 0 {
+                let own = Came {
+                    standalone: step % 60 == 0,
+                    unsent: false,
+                    at: step as Millis,
+                };
+                came.insert(format!("folder-{step}").into(), own);
+            }
+            let ranks = raw
+                .get_mut("sidebarOrder")
+                .and_then(|order| order["folders"].as_array_mut());
+            if let Some([one, other, ..]) = ranks.filter(|_| step % 97 == 50).map(Vec::as_mut_slice)
+            {
+                other["rank"] = one["rank"].clone();
+            }
+            let (before, placed) = (list(&raw, &came), order_of(&raw, &came).folders);
+            // A tab shows those that hold chats there now.
+            let shown: Vec<_> = before.iter().filter(|_| next(10) < 4).cloned().collect();
+            if shown.is_empty() {
+                continue;
+            }
+            let (from, to) = (next(shown.len()), next(shown.len()));
+            let id = shown[from].clone();
+            let moved = put(&mut raw, Space::Folders, &shown, &id, to, 0);
+            assert_eq!(moved, from != to, "step {step}");
+            let mut expected = shown.clone();
+            let item = expected.remove(from);
+            expected.insert(to, item);
+            let after = list(&raw, &came);
+            let of = |list: &[SharedString], which: &dyn Fn(&SharedString) -> bool| {
+                let own = list.iter().filter(|id| which(id));
+                own.cloned().collect::<Vec<_>>()
+            };
+            let in_sight = |own: &SharedString| shown.contains(own);
+            assert_eq!(of(&after, &in_sight), expected, "step {step}");
+            // Those placed before stay as they were, and so do the new ones out of sight, behind them.
+            let others = |own: &SharedString| *own != id && placed.contains_key(own);
+            let new = |own: &SharedString| !placed.contains_key(own) && !shown.contains(own);
+            for which in [&others as &dyn Fn(&SharedString) -> bool, &new] {
+                assert_eq!(of(&after, which), of(&before, which), "step {step}");
+            }
+            if moved {
+                let ranks = order_of(&raw, &came).folders;
+                assert!(shown.iter().all(|own| ranks.contains_key(own)));
+                let apart: std::collections::HashSet<_> = ranks.values().collect();
+                assert_eq!(apart.len(), ranks.len(), "step {step}");
+            }
+        }
+        let ranks = raw["sidebarOrder"]["folders"].as_array().unwrap().iter();
+        let lengths = ranks.map(|rank| rank["rank"].as_str().unwrap().len());
+        let lengths: Vec<usize> = lengths.collect();
+        assert!(lengths.len() > 20 && lengths.iter().all(|length| *length < 40));
+    }
+
+    #[test]
+    fn chats_without_a_rank_come_first() {
         let ranks: Ranks = [("c", "V"), ("a", "G"), ("d", "V")]
             .map(|(id, rank)| (id.into(), rank.into()))
             .into();

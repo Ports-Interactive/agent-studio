@@ -43,6 +43,29 @@ fn chats_are_listed_by_folder_the_newest_first(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_list_that_names_no_folder_goes_by_the_chat_used_last(cx: &mut TestAppContext) {
+    let elsewhere = json!({ "location": at_folder(TOOLS) });
+    let chats = vec![
+        chat("one", "One", "14:00", json!({})),
+        chat("two", "Two", "13:00", elsewhere),
+        chat("three", "Three", "12:00", json!({})),
+    ];
+    let (_, cx) = open(workspace(chats, json!({})), "one", cx);
+    let stepped = |cx: &mut VisualTestContext| {
+        let all = cx.update(|_, cx| super::super::active_chats(cx));
+        all.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(rows(cx), ["one", "three", "two"]);
+    assert_eq!(stepped(cx), ["one", "three", "two"]);
+    for group in ["none", "state"] {
+        cx.update(|_, cx| look::set("side.group", group, cx));
+        settle(cx);
+        assert_eq!(rows(cx), ["one", "two", "three"], "{group}");
+        assert_eq!(stepped(cx), ["one", "two", "three"], "{group}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_new_chat_the_window_begins_by_itself_leaves_the_list(cx: &mut TestAppContext) {
     let (_, cx) = open(of_three(), "", cx);
     let begin = |quiet: bool, cx: &mut VisualTestContext| {
@@ -67,8 +90,8 @@ fn history_is_searched_by_name_folder_and_agent(cx: &mut TestAppContext) {
     let away = |path: &str| json!({ "archived": true, "location": at_folder(path) });
     let chats = vec![
         chat("deploy", "Deploy notes", "14:00", json!({})),
-        chat("list", "Deploy checklist", "12:00", away(STUDIO)),
-        chat("water", "Water the plants", "11:00", away(TOOLS)),
+        chat("water", "Water the plants", "12:00", away(TOOLS)),
+        chat("list", "Deploy checklist", "11:00", away(STUDIO)),
     ];
     let (_, cx) = open(workspace(chats, json!({})), "deploy", cx);
     seek("deploy", cx);
@@ -125,9 +148,9 @@ fn a_folder_of_history_begins_a_chat_and_moves(cx: &mut TestAppContext) {
     let elsewhere = json!({ "archived": true,
         "location": { "computerId": "lap", "environmentId": "mac", "path": "/home/me/tide" } });
     let chats = vec![
-        chat("one", "One", "14:00", away(STUDIO)),
+        chat("three", "Three", "14:00", elsewhere),
         chat("two", "Two", "13:00", away(TOOLS)),
-        chat("three", "Three", "12:00", elsewhere),
+        chat("one", "One", "12:00", away(STUDIO)),
     ];
     let mut workspace = workspace(chats, json!({}));
     let fleet = &mut workspace["fleet"];

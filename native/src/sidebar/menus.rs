@@ -2,6 +2,7 @@
 //! and a right click anywhere on it open. And that of a draft.
 use super::{
     actions, deletion,
+    lines::latest_first,
     list::List,
     state::{board, lists, under_key},
 };
@@ -300,9 +301,12 @@ pub(super) fn past(press: &crate::kit::Press, window: &mut Window, cx: &mut App)
                 ("Snoozed".into(), history.snoozed.clone()),
                 ("Pinned".into(), pinned.collect()),
             ];
+            let workspace = cx.model().workspace.read(cx);
             let sessions = history.sections.iter().take(SESSIONS).map(|section| {
                 let chats = section.folders.iter().flat_map(|folder| &folder.chats);
-                (section.name.clone(), chats.cloned().collect())
+                let mut chats: Vec<_> = chats.cloned().collect();
+                latest_first(&mut chats, |id| workspace.row(id));
+                (section.name.clone(), chats)
             });
             let groups = atop.into_iter().chain(sessions);
             let groups = groups.filter(|(_, chats)| !chats.is_empty());

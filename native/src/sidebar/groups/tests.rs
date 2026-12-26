@@ -75,13 +75,20 @@ fn given() -> Given {
 }
 
 impl Given {
+    /// Groups them, each chat begun after the one before it, by which their folders stand.
     fn group(&self, chats: &[Entry], drafts: &[Draft]) -> Groups {
+        let began = chats.iter().zip(0..);
+        let began = began.map(|(chat, at)| (chat.location.clone(), at));
+        let order = Order {
+            came: came(began, drafts, &FolderIcons::default()),
+            ..self.order.clone()
+        };
         let by = By {
             fleet: &self.fleet,
             sessions: &self.sessions,
             snoozed: &self.snoozed,
             pins: &self.pins,
-            order: &self.order,
+            order: &order,
             now: self.now,
         };
         group(chats, drafts, &by)
@@ -111,6 +118,60 @@ fn listing(name: &str, folders: &[&[&str]]) -> (String, Vec<Vec<String>>) {
 }
 
 #[test]
+fn folders_stand_as_they_were_first_used() {
+    let folder = |name: &str| at("pc", "wsl", &format!("/home/test/{name}"));
+    let icon = json!({ "environmentId": "wsl", "path": "/home/test/late", "icon": "rocket",
+        "chosenAt": "1970-01-01T00:00:00.050Z" });
+    let icons = FolderIcons::new(&[serde_json::from_value(icon).unwrap()]);
+    let stand = |chats: &[(&Location, Millis)], drafts: &[(&Location, Millis)]| {
+        let began = chats
+            .iter()
+            .map(|(at, began)| (Some((*at).clone()), *began));
+        let draft = |(at, created): &(&Location, Millis)| Draft {
+            location: Some((*at).clone()),
+            created: *created,
+            ..Draft::default()
+        };
+        let drafts: Vec<Draft> = drafts.iter().map(draft).collect();
+        let order = Order {
+            came: came(began, &drafts, &icons),
+            ..Order::default()
+        };
+        let mut ids: Vec<SharedString> = order.came.keys().cloned().collect();
+        order.settle(&mut ids, |id| id);
+        let name = |id: SharedString| match folder_name(id.rsplit_once("wsl/").unwrap().1) {
+            "" => "Standalone".to_owned(),
+            name => name.to_owned(),
+        };
+        ids.into_iter().map(name).collect::<Vec<_>>()
+    };
+    let [early, late, new, alone] = ["early", "late", "new", ""].map(|name| match name {
+        "" => at("pc", "wsl", ""),
+        name => folder(name),
+    });
+    // Whichever chat was used or begun last, and however many there are: the first one tells.
+    let used = [
+        (&alone, 5),
+        (&late, 60),
+        (&early, 10),
+        (&late, 900),
+        (&early, 800),
+    ];
+    assert_eq!(stand(&used, &[]), ["early", "late", "Standalone"]);
+    let again = [&used[..], &[(&early, 1000), (&late, 1001), (&alone, 1002)]].concat();
+    assert_eq!(stand(&again, &[]), ["early", "late", "Standalone"]);
+    // A new one comes last of the projects, also with no more than a draft, and stays there as
+    // that is sent. Drafts elsewhere change nothing.
+    let last = ["early", "late", "new", "Standalone"];
+    assert_eq!(stand(&[&used[..], &[(&new, 950)]].concat(), &[]), last);
+    assert_eq!(stand(&used, &[(&new, 1), (&late, 2), (&alone, 3)]), last);
+    // Its icon says when a folder was first used once that chat is deleted.
+    let without = [(&late, 900), (&new, 100), (&early, 10)];
+    assert_eq!(stand(&without, &[]), ["early", "late", "new"]);
+    assert_eq!(stand(&[(&new, 100)], &[(&late, 900)]), ["late", "new"]);
+}
+
+#[test]
 fn drafts_come_first_in_their_folder_and_folders_of_their_own_last() {
     let chats = [
         chat("chat", project()),
@@ -123,6 +184,7 @@ fn drafts_come_first_in_their_folder_and_folders_of_their_own_last() {
     let draft = |id: &str, location: Option<Location>| Draft {
         id: id.to_owned().into(),
         location,
+        ..Draft::default()
     };
     let drafts = [
         draft("same folder", Some(project())),
@@ -373,6 +435,7 @@ fn what_was_moved_stays_where_it_was_put() {
     let drafts = [Draft {
         id: "draft".into(),
         location: Some(folder("drafts")),
+        ..Draft::default()
     }];
     let mut given = given();
     given.pins = vec![
@@ -403,16 +466,15 @@ fn what_was_moved_stays_where_it_was_put() {
         chats: ranks(&["c", "a", "b", "history b", "history a"]),
         pinned: ranks(&["pinned one", "pinned two"]),
         folders: ranks(&[&folder("other").key(), &project().key()]),
-        computers: ranks(&["pc", "wsl"]),
+        ..Order::default()
     };
     let after = given.group(&chats, &drafts);
     let pinned: Vec<_> = after.active.pinned.iter().map(|chat| &*chat.id).collect();
     assert_eq!(pinned, ["pinned one", "pinned two"]);
-    // A folder that holds only a draft follows the folders placed before it.
+    // A folder never placed follows those that were.
     assert_eq!(
         names(&after.active.sections),
         [
-            listing("Desktop", &[&["Standalone", "standalone"]]),
             listing(
                 "WSL · Ubuntu",
                 &[
@@ -421,6 +483,7 @@ fn what_was_moved_stays_where_it_was_put() {
                     &["drafts"]
                 ]
             ),
+            listing("Desktop", &[&["Standalone", "standalone"]]),
         ]
     );
     assert_eq!(
@@ -447,7 +510,7 @@ fn what_was_moved_stays_where_it_was_put() {
     chats.insert(0, chat("new", project()));
     let placed = given.group(&chats, &drafts);
     assert_eq!(
-        names(&placed.active.sections)[1],
+        names(&placed.active.sections)[0],
         listing(
             "WSL · Ubuntu",
             &[

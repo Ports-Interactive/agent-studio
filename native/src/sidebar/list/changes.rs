@@ -50,8 +50,6 @@ pub struct Changed {
     over: Vec<Option<usize>>,
     /// The line that went elsewhere and took each along, itself or what it lies under.
     with: Vec<Option<usize>>,
-    /// The headings that are above others now for those having lost their latest chat alone.
-    quiet: Vec<bool>,
     /// Those that are gone from their places for what their reader did.
     taken: Vec<bool>,
     /// Those they folded or unfolded.
@@ -83,47 +81,6 @@ fn over(lines: &[Placed]) -> Vec<Option<usize>> {
     over.collect()
 }
 
-/// The headings that are above others now for those having lost their latest chat, the first under them:
-/// a folder and a computer stand by that, so without it they fall, and nothing else has them do so.
-fn quiet(
-    was: &[Option<usize>],
-    is: &[Option<usize>],
-    now: &[Option<usize>],
-    before: &[Placed],
-) -> Vec<bool> {
-    let mut latest: Vec<Option<usize>> = vec![None; was.len()];
-    let mut is_heading = vec![false; was.len()];
-    for at in (0..was.len()).rev() {
-        let line = &before[at].line;
-        is_heading[at] = line.is_heading();
-        if let Some(over) = was[at].filter(|_| !line.is_under()) {
-            latest[over] = if is_heading[at] { latest[at] } else { Some(at) }.or(latest[over]);
-        }
-    }
-    let has_latest = |heading: usize| {
-        let Some(own) = latest[heading].map(|latest| now[latest]) else {
-            return true;
-        };
-        let mut over = own;
-        while over.is_some() && over != now[heading] {
-            over = over.and_then(|over| is[over]);
-        }
-        over.is_some()
-    };
-    // The furthest down of those that were above, and have their latest still.
-    let mut furthest: HashMap<Option<usize>, usize> = HashMap::new();
-    let quiet = (0..was.len()).map(|at| {
-        let line = now[at].filter(|_| is_heading[at])?;
-        let furthest = furthest.entry(was[at]).or_default();
-        let (is_above, has_latest) = (line < *furthest, has_latest(at));
-        if has_latest {
-            *furthest = line.max(*furthest);
-        }
-        Some(has_latest && !is_above)
-    });
-    quiet.map(|quiet| quiet.unwrap_or_default()).collect()
-}
-
 impl Changed {
     /// `now` tells where each of the lines there were `before` is among those `after`, `is_acted_on` and
     /// `is_folded` what their reader did to them.
@@ -136,7 +93,7 @@ impl Changed {
     ) -> Self {
         let (was, is) = (over(before), over(after));
         // Which of those under the same as before are in their order still. Each counts as one there,
-        // however much lies under it: a folder goes above another as its chat does above another chat.
+        // however much lies under it: a folder goes above another as a chat does above another chat.
         let mut among: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
         for (at, line) in now.iter().enumerate() {
             let under = was[at].map_or(Some(None), |over| now[over].map(Some));
@@ -158,7 +115,6 @@ impl Changed {
                 false => Some(at),
             });
         }
-        let quiet = quiet(&was, &is, &now, before);
         let folded: Vec<bool> = (0..now.len()).map(is_folded).collect();
         let done = (0..now.len()).filter(|at| !stays[*at] && is_acted_on(*at));
         let done: Vec<usize> = done.collect();
@@ -181,7 +137,6 @@ impl Changed {
             done,
             over: was,
             with,
-            quiet,
             taken,
             folded,
         }
@@ -224,9 +179,9 @@ impl Changed {
         let begins = had.begins && had.past <= HAIR;
         // What stays for sure: the line its reader is at, or the one they folded, or what comes under
         // the pointer as the row it was on is put away. One that went elsewhere only stays where most of
-        // what shows went with it, or others only fell below its folder: it takes no others along.
+        // what shows went with it: it takes no others along.
         let (seen, sure) = if by_itself {
-            let goes = |with: usize| goes_along && (most == Some(with) || self.quiet[with]);
+            let goes = |with: usize| goes_along && most == Some(with);
             let at = self.reader(had, &seen, |line| self.with[line].is_none_or(goes));
             (seen, at)
         } else {
@@ -281,8 +236,7 @@ impl Changed {
     fn stands(&self, line: usize, had: &Had) -> bool {
         let is_under = had.flow.lines[line].line.is_under();
         let row = self.over[line].filter(|_| is_under).unwrap_or(line);
-        let went = |with: usize| (with == line || with == row) && !self.quiet[with];
-        !self.with[line].is_some_and(went)
+        !self.with[line].is_some_and(|with| with == line || with == row)
     }
 
     /// The line its reader is at, or the nearest to there where that left, of those that `stand`. None
@@ -894,43 +848,42 @@ mod tests {
 
     #[test]
     fn what_is_put_away_holds_only_what_comes_under_the_pointer() {
-        // The one chat of its folder, whose computer goes below the other for it.
-        let work = ["w1", "w2", "w3", "w4", "w5"];
-        let from = [&["@p", "S", "x", "T", "@l", "W"][..], &work].concat();
-        let list = List::laid(&from, 0., spaced);
-        let to = [&["@l", "W"][..], &work, &["@p", "T"]].concat();
-        let put = |down: f32| {
-            let does = Does {
-                at: Some("x".into()),
-                over: Some(list.y("x") + down),
-                ..Does::acts("x")
-            };
-            list.goes(&to, does)
-        };
-        // Beneath the folder that is next, and above the computer after that.
-        let none = put(1.);
-        assert_eq!([none.lies.past, none.y("@l")], [0., 4.]);
-        assert!(!none.lies.has_room);
-        // Nor where there is more to look at after the folder that is next.
-        let more = rows(12);
-        let more = names(&more);
-        let from = [&["@p", "S", "x", "T", "U"][..], &more, &["@l", "W", "w1"]].concat();
-        let long = List::laid(&from, 0., spaced);
-        let does = Does {
+        // The one chat of its folder, as another device has a folder further down stand first.
+        let on = |list: &List, down: f32| Does {
             at: Some("x".into()),
-            over: Some(long.y("x") + 0.5),
+            over: Some(list.y("x") + down),
             ..Does::acts("x")
         };
-        let first = [&["@l", "W", "w1", "@p", "T", "U"][..], &more].concat();
-        let none = long.goes(&first, does);
-        assert_eq!([none.lies.past, none.y("@l")], [0., 4.]);
-        // On that computer's heading, below which its chats are.
-        let next = put(15.);
-        let own = next.y("@l")..next.y("@l") + 28.;
-        assert!(own.contains(&(list.y("x") + 15.)), "{own:?}");
+        let work = ["w1", "w2", "w3", "w4", "w5"];
+        let from = [&["S", "x", "T", "W"][..], &work].concat();
+        let list = List::laid(&from, 0., spaced);
+        let to = [&["W"][..], &work, &["T"]].concat();
+        // Beneath the folder that is next, which comes to where its own was.
+        let none = list.goes(&to, on(&list, 1.));
+        assert_eq!([none.lies.past, none.y("W")], [0., 4.]);
+        assert!(!none.lies.has_room);
+        // Nor where there is more to look at after that.
+        let more = rows(12);
+        let more = names(&more);
+        let from = [&["S", "x", "T", "U"][..], &more, &["W", "w1"]].concat();
+        let long = List::laid(&from, 0., spaced);
+        let first = [&["W", "w1", "T", "U"][..], &more].concat();
+        let none = long.goes(&first, on(&long, 0.5));
+        assert_eq!([none.lies.past, none.y("W")], [0., 4.]);
         // Another device put it away: what is next to it stays while that leaves a list to look at.
         let left = list.goes(&to, Does::at("x"));
         assert!(left.flow().blank(&left.lies, VIEW) <= VIEW.height / 2.);
+        // The first chat of a folder, which goes below another without it, or below two: the next of
+        // its own comes there.
+        let from = [&["S", "x", "s", "T", "t", "U", "u"][..], &more].concat();
+        let list = List::laid(&from, 0., spaced);
+        for to in [
+            ["T", "t", "S", "s", "U", "u"],
+            ["T", "t", "U", "u", "S", "s"],
+        ] {
+            let put = list.goes(&[&to[..], &more].concat(), on(&list, 13.));
+            assert_eq!(put.y("s"), list.y("x"), "{to:?}");
+        }
     }
 
     #[test]
@@ -979,16 +932,16 @@ mod tests {
                 assert!((was - is).abs() < 0.01, "{name} went from {was} to {is}");
             }
         };
-        // A chat of the folder that fills it is used, for which all of that goes above another: what is
-        // under the pointer stays, and so does the rest, but for what the chat passed above that.
+        // The folder that fills it goes above another, as one of its chats is used: what is under the
+        // pointer stays, and so does the rest, but for what the chat passed above that.
         let from = [&["A", "a", "b", "B"][..], &many, &["C", "c"]].concat();
         let mut to = [&["B", "c15"][..], &many, &["A", "a", "b", "C", "c"]].concat();
         to.remove(to.iter().rposition(|name| *name == "c15").unwrap());
         let list = scrolled(&from, "B", 0.);
         let used = list.goes(&to, Does::at("c3"));
         is_still(&used, &list, &["c1", "c2", "c3", "c4", "c8"]);
-        // Another device puts the latest away of the folder above the one the pointer is on, which that
-        // falls below, or of the one it is on, which falls below two.
+        // The folder the pointer is on goes above the one before it: that takes the room it left, and
+        // nothing else moves. So it is with one that goes below two, its first chat being deleted.
         let first = many[..10].to_vec();
         let from = [
             &["Z"][..],
@@ -1000,11 +953,15 @@ mod tests {
         let to = [
             &["Z"][..],
             &first,
-            &["T", "u", "v", "S", "t", "W", "w", "x"],
+            &["T", "u", "v", "S", "s", "t", "W", "w", "x"],
         ]
         .concat();
         for at in ["T", "u"] {
-            is_still(&list.goes(&to, Does::at(at)), &list, &["T", "u", "v"]);
+            is_still(
+                &list.goes(&to, Does::at(at)),
+                &list,
+                &["c9", "c10", "W", "w"],
+            );
         }
         let to = [
             &["Z"][..],
@@ -1014,7 +971,7 @@ mod tests {
         .concat();
         let left = list.goes(&to, Does::at("t"));
         is_still(&left, &list, &["c9", "c10", "T", "u", "v", "W"]);
-        // Where that is all there is above, the list does not go along with it into blank room.
+        // Nor does the list go along with one that goes atop it all, into blank room.
         let from = [
             &["S"][..],
             &many[..12],
@@ -1024,7 +981,7 @@ mod tests {
         let list = scrolled(&from, "T", 250.);
         let to = [
             &["T", "t", "S"][..],
-            &many[1..12],
+            &many[..12],
             &["W", "w", "x", "y", "z"],
         ]
         .concat();
@@ -1062,21 +1019,17 @@ mod tests {
     }
 
     #[test]
-    fn a_heading_its_reader_is_at_stays_as_folders_change_places() {
+    fn a_folder_that_goes_above_another_is_all_that_moves_for_it() {
         let names = ["A", "a", "b", "B", "c", "d", "C", "e"];
         let list = List::laid(&names, 0., spaced);
-        let to = ["B", "c", "d", "A", "b", "C", "e"];
-        // The other lost its latest chat, and fell below it.
-        let left = list.goes(&to, Does::at("B"));
-        for still in ["B", "c", "d"] {
-            assert_eq!(left.y(still), list.y(still), "{still}");
+        let to = ["B", "c", "d", "A", "a", "b", "C", "e"];
+        for does in [Does::at("B"), Does::at("d"), Does::default()] {
+            let moved = list.goes(&to, does);
+            assert_eq!(
+                [moved.y("B"), moved.y("C"), moved.y("e")],
+                [4., list.y("C"), list.y("e")]
+            );
         }
-        // One of its own chats was used: it went above the other, which is all that moves for it.
-        let used = list.goes(&["B", "d", "c", "A", "a", "b", "C", "e"], Does::at("B"));
-        assert_eq!(
-            [used.y("B"), used.y("C"), used.y("e")],
-            [4., list.y("C"), list.y("e")]
-        );
     }
 
     #[test]
@@ -1229,8 +1182,8 @@ mod tests {
         rows: Vec<Row>,
     }
 
-    /// The folders of a sidebar in their order, that of each computer's latest being theirs, the
-    /// computers folded away, and the snoozed rows atop them all, which fold away too.
+    /// The folders of a sidebar in their order, each computer standing by its first, the computers
+    /// folded away, and the snoozed rows atop them all, which fold away too.
     #[derive(Clone, Debug, Default)]
     struct Many {
         folders: Vec<Folder>,
@@ -1245,9 +1198,9 @@ mod tests {
         fn new(rows: usize, chance: &mut Chance) -> Self {
             let mut many = Self::default();
             for _ in 0..rows {
-                many.comes(chance);
+                let folder = many.comes(chance);
                 if chance.below(4) == 0 {
-                    let row = &mut many.folders[0].rows[0];
+                    let row = &mut many.folders[folder].rows[0];
                     let under = (1..=1 + chance.below(3)).map(|at| format!("{}.0{at}", row.0));
                     row.1.extend(under);
                 }
@@ -1255,22 +1208,27 @@ mod tests {
             many
         }
 
-        /// A row of a new folder, or atop one there is, which goes atop the others.
-        fn comes(&mut self, chance: &mut Chance) {
+        /// A row comes atop those of a folder, which it answers: one that stays where it is, a new one
+        /// after the others, or one that is back in its place among them.
+        fn comes(&mut self, chance: &mut Chance) -> usize {
             let row = (self.name("c"), Vec::new());
             let is_new =
                 self.folders.is_empty() || (self.folders.len() < 7 && chance.below(3) == 0);
-            let mut folder = match is_new {
-                true => Folder {
+            let at = match is_new && chance.below(2) == 0 {
+                true => self.folders.len(),
+                false => chance.below(self.folders.len()),
+            };
+            if is_new {
+                let folder = Folder {
                     name: self.name("F"),
                     computer: chance.below(3),
                     is_folded: false,
                     rows: Vec::new(),
-                },
-                false => self.folders.remove(chance.below(self.folders.len())),
-            };
-            folder.rows.insert(0, row);
-            self.folders.insert(0, folder);
+                };
+                self.folders.insert(at, folder);
+            }
+            self.folders[at].rows.insert(0, row);
+            at
         }
 
         fn name(&mut self, kind: &str) -> String {
@@ -1332,13 +1290,17 @@ mod tests {
             let named = self.folders[at.0].rows[at.1].0.clone();
             match kind {
                 // It is used again, or is first of its folder for what its user did.
-                2..5 => {
-                    let mut folder = self.folders.remove(at.0);
-                    let row = folder.rows.remove(at.1);
-                    folder.rows.insert(0, row);
-                    let to = if kind == 2 { at.0 } else { 0 };
-                    self.folders.insert(to, folder);
+                2 | 3 => {
+                    let rows = &mut self.folders[at.0].rows;
+                    let row = rows.remove(at.1);
+                    rows.insert(0, row);
                     does.acts.extend((kind == 2).then_some(named));
+                }
+                // Another device has its folder stand elsewhere.
+                4 => {
+                    let folder = self.folders.remove(at.0);
+                    let to = chance.below(self.folders.len() + 1);
+                    self.folders.insert(to, folder);
                 }
                 // One works for it, or is done.
                 5 | 6 => {
@@ -1352,12 +1314,12 @@ mod tests {
                         does.acts.extend((chance.below(4) == 0).then_some(gone));
                     }
                 }
-                // It leaves, for which its folder may go below the next.
+                // It leaves, for which its folder may go below the next: it was the first one there.
                 9 | 10 => {
                     let folders = self.folders.len();
                     self.take(at);
                     let is_there = self.folders.len() == folders;
-                    if is_there && at.0 + 1 < folders && chance.below(3) == 0 {
+                    if is_there && at.0 + 1 < folders && chance.below(6) == 0 {
                         self.folders.swap(at.0, at.0 + 1);
                     }
                     does.acts.extend((kind == 9).then_some(named));

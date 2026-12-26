@@ -469,11 +469,13 @@ pub(super) mod tests {
         scale: 1.,
     };
 
-    /// A line and how high it is: the computer `@a`, the folder `A`, the row `a`, or `a.1` under it.
+    /// A line and how high it is: the computer `@a`, the snoozed ones `!`, the folder `A`, the row `a`,
+    /// or `a.1` under it.
     fn line(name: &str) -> (Line, f32) {
         let id = name.to_owned().into();
         match name.as_bytes()[0] {
             b'@' => (Line::Section(0), 28.),
+            b'!' => (Line::Snoozed, 30.),
             first if first.is_ascii_uppercase() => (Line::Folder(0, 0), 30.),
             _ if name.contains('.') => (Line::Started(id), 26.),
             _ => (Line::Draft(id), 30.),

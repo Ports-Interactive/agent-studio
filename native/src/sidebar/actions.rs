@@ -225,6 +225,12 @@ pub fn bring_back(id: &SharedString, cx: &mut App) {
             );
         }
     });
+    // One in use again waits for nothing.
+    for chat in &back {
+        if snoozed(chat, cx).is_some() {
+            end_snooze(chat, cx);
+        }
+    }
     crate::kit::tell("Back in Chats.", cx);
 }
 

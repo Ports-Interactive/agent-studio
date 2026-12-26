@@ -292,6 +292,47 @@ fn history_stands_by_day_and_folder() {
 }
 
 #[test]
+fn snoozed_chats_stand_atop_history_however_that_is_arranged() {
+    let (mut board, mut lists) = past(vec![
+        section("today", &[("one", &["a"])]),
+        section("yesterday", &[("one", &["b"])]),
+    ]);
+    board.groups.history.snoozed = ids(&["x", "y"]);
+    board.groups.history.pinned = vec![Pinned {
+        id: "p".into(),
+        location: None,
+        folder: "one".into(),
+    }];
+    let mut own = Arranged::default();
+    let shown = |lists: &Lists, own: &Arranged| {
+        let (lines, _) = arranged(&board, lists, own, &|_| None);
+        (said(&lines, &board, Scope::History), tops(&lines))
+    };
+    let (lines, at) = shown(&lists, &own);
+    let atop = ["seek", "snoozed", "chat:x", "chat:y", "pins", "chat:p"];
+    assert_eq!(lines[..6], atop);
+    assert_eq!(lines[6], "section:history/today");
+    // Right beneath the field, ten above what follows it, and seven between two days.
+    let beneath = [213., 250., 280., 318.];
+    let expected = [&[0., 40., 70., 101., 142., 172.][..], &beneath].concat();
+    assert_eq!(at[..10], expected);
+    for past in [Past::Sessions, Past::Folders] {
+        own.side.past = past;
+        assert_eq!(shown(&lists, &own).0[..6], atop, "{past:?}");
+    }
+    // When each was snoozed is their order, which nobody gives them by hand.
+    let (lines, _) = arranged(&board, &lists, &own, &|_| None);
+    assert!(items_of(&lines, 2, &board, Scope::History).is_none());
+    let (space, items, at) = items_of(&lines, 5, &board, Scope::History).unwrap();
+    assert_eq!((space, items.len(), at), (Space::Pinned, 1, 0));
+    // Folded away, they leave their heading.
+    lists.fold_silently("snoozed");
+    let (lines, at) = shown(&lists, &own);
+    assert_eq!(lines[..3], ["seek", "snoozed", "pins"]);
+    assert_eq!(at[..3], [0., 40., 80.]);
+}
+
+#[test]
 fn chats_that_are_back_and_pinned_ones_come_above_the_folders() {
     let mut board = board(vec![section("pc", &[("one", &["a"])])]);
     board.due = vec!["x".into(), "y".into()];

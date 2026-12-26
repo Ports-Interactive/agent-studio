@@ -15,7 +15,7 @@ use crate::{
     format::{self, Millis},
     look,
     model::{
-        HasModel, Location, Message, Row,
+        HasModel, Location, Message, Row, Workspace,
         folder_icons::FolderIcons,
         limits,
         settings::{AppSession, Comparison, Fleet, FolderIcon, Head, Pin, SidebarOrder},
@@ -42,6 +42,7 @@ struct Inputs {
     fleet: Fleet,
     here: Option<SharedString>,
     sessions: Vec<AppSession>,
+    snoozed: Vec<SharedString>,
     pins: Vec<Pin>,
     order: SidebarOrder,
     comparisons: Vec<Comparison>,
@@ -85,6 +86,21 @@ pub struct Board {
     pub grouped: usize,
 }
 
+/// The chats of History that are snoozed and where each stands, the one snoozed last first.
+fn snoozed(workspace: &Workspace) -> Vec<(SharedString, Standing)> {
+    let settings = workspace.settings();
+    let started = sessions::latest(&settings.app_sessions);
+    let all = settings.snoozes.iter().filter_map(|snooze| {
+        let row = workspace.row(&snooze.conversation_id)?;
+        let last = row.last().map(|last| last.id.as_ref());
+        let standing = snoozes::standing(snooze, last, started).filter(|_| row.archived)?;
+        Some((snoozes::most_recent(snooze), (row.id.clone(), standing)))
+    });
+    let mut all: Vec<_> = all.collect();
+    all.sort_by_key(|(at, _)| *at);
+    all.into_iter().map(|(_, own)| own).collect()
+}
+
 /// Whether `search`, in lowercase, is in one of these or runs from one into the next.
 fn holds(search: &str, parts: &[&str]) -> bool {
     parts.join(" ").to_lowercase().contains(search)
@@ -111,6 +127,7 @@ impl Board {
             .collect();
         drafts.sort_by_key(|draft| std::cmp::Reverse(draft.created_at));
         let query = search.to_lowercase();
+        let snoozed = snoozed(workspace);
         let drafts: Vec<Draft> = drafts
             .into_iter()
             .map(|draft| Draft {
@@ -125,6 +142,7 @@ impl Board {
             fleet: settings.fleet.clone(),
             here: workspace.installation().map(|here| here.id.clone()),
             sessions: settings.app_sessions.clone(),
+            snoozed: snoozed.iter().map(|(id, _)| id.clone()).collect(),
             pins: settings.pins.clone(),
             order: settings.sidebar_order.clone(),
             comparisons: settings.comparisons.clone(),
@@ -140,7 +158,7 @@ impl Board {
             self.group(&query, now, cx);
         }
         self.runs(cx);
-        self.cards(now, cx);
+        self.cards(&snoozed, now, cx);
         self.mail = mail::by_reader(&reservations::messages(cx));
     }
 
@@ -240,17 +258,16 @@ impl Board {
             .collect();
         listed.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         self.matched = listed.iter().map(|row| row.id.clone()).collect();
-        let pinned: HashSet<&str> = settings
-            .pins
-            .iter()
-            .map(|pin| pin.conversation_id.as_ref())
-            .collect();
+        // Those that lead a tab have a row of their own there, whoever started them.
+        let pinned = settings.pins.iter().map(|pin| &pin.conversation_id);
+        let leads = pinned.chain(&self.by.snoozed).map(|id| id.as_ref());
+        let leads: HashSet<&str> = leads.collect();
         self.under = if self.by.nests {
             started::under(
                 heads,
                 &self.starters,
                 |id| self.matched.contains(id),
-                |id| pinned.contains(id) || self.hidden.contains(id),
+                |id| leads.contains(id) || self.hidden.contains(id),
                 |id| self.compared.row(id),
             )
         } else {
@@ -279,6 +296,7 @@ impl Board {
         let by = By {
             fleet,
             sessions: &settings.app_sessions,
+            snoozed: &self.by.snoozed,
             pins: &settings.pins,
             order: &self.order,
             now,
@@ -305,15 +323,11 @@ impl Board {
     }
 
     /// The chats that wait atop Active for the user to open, snooze again or go on with.
-    fn cards(&mut self, now: Millis, cx: &App) {
+    fn cards(&mut self, snoozed: &[(SharedString, Standing)], now: Millis, cx: &App) {
         let workspace = cx.model().workspace.read(cx);
-        let settings = workspace.settings();
-        let started = sessions::latest(&settings.app_sessions);
-        let standing = |row: &Row| {
-            let mut snoozes = settings.snoozes.iter();
-            let snooze = snoozes.find(|snooze| snooze.conversation_id == row.id)?;
-            let last = row.last().map(|last| last.id.as_ref());
-            Some((snooze, snoozes::standing(snooze, last, started)?))
+        let waits = |id: &SharedString| {
+            let mut waits = snoozed.iter().filter(|own| own.1 == Standing::Snoozed);
+            waits.any(|own| own.0 == *id)
         };
         let mut reset: Vec<(Millis, &Row)> = workspace
             .rows()
@@ -321,24 +335,14 @@ impl Board {
             .filter_map(|row| Some((limits::held_until(row)?, row)))
             .filter(|(_, row)| !self.hidden.contains(&row.id))
             .filter(|(at, _)| *at <= now)
-            .filter(|(_, row)| standing(row).is_none_or(|(_, now)| now != Standing::Snoozed))
+            .filter(|(_, row)| !waits(&row.id))
             .collect();
         reset.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        let mut due: Vec<_> = settings
-            .snoozes
-            .iter()
-            .filter_map(|snooze| {
-                let row = workspace.row(&snooze.conversation_id)?;
-                let last = row.last().map(|last| last.id.as_ref());
-                let due = snoozes::standing(snooze, last, started) == Some(Standing::Due);
-                // One whose limit reset waits with those instead.
-                let resets = reset.iter().any(|(_, reset)| reset.id == row.id);
-                (due && !resets).then_some((snoozes::most_recent(snooze), row))
-            })
-            .collect();
-        due.sort_by_key(|(at, _)| *at);
-        self.due = due.iter().map(|(_, row)| row.id.clone()).collect();
         self.reset = reset.iter().map(|(_, row)| row.id.clone()).collect();
+        let due = snoozed.iter().filter(|own| own.1 == Standing::Due);
+        // One whose limit reset waits with those instead.
+        let due = due.filter(|own| !self.reset.contains(&own.0));
+        self.due = due.map(|own| own.0.clone()).collect();
     }
 
     /// The runs in progress and where their chats lie, and the workflows of the other mode.
@@ -437,6 +441,8 @@ pub struct PlaceOf {
     pub of: SharedString,
     /// The chat under whose row it lies.
     pub host: Option<SharedString>,
+    /// It stands under Snoozed instead of those.
+    pub snoozed: bool,
 }
 
 impl Board {
@@ -472,6 +478,7 @@ impl Board {
             section,
             of,
             host: host.cloned(),
+            snoozed: self.by.snoozed.contains(&row.id),
         })
     }
 }

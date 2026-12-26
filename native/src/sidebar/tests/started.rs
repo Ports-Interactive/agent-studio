@@ -136,6 +136,24 @@ fn a_chat_takes_those_it_started_along(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn one_snoozed_by_itself_leaves_its_chat_for_history(cx: &mut TestAppContext) {
+    let mut chats = with_sub_chats();
+    chats[1]["messages"][1]["status"] = "complete".into();
+    let (staged, cx) = open(workspace(chats, json!({})), "review", cx);
+    assert_eq!(of_kind("started:", cx), ["review"]);
+    ask_menu("started:review", cx);
+    click("menu/Snooze", cx);
+    assert_eq!(staged.chat("mine").unwrap()["archived"], json!(null));
+    assert_eq!((rows(cx).len(), of_kind("started:", cx).len()), (2, 0));
+    click("list/history", cx);
+    assert_eq!(lines(cx), ["snoozed", "chat:review"]);
+    // Snoozed no more, it lies under its chat again, where it shows once it works.
+    ask_menu("chat:review", cx);
+    click("menu/Do not snooze", cx);
+    assert_eq!(lines(cx), ["empty"]);
+}
+
+#[gpui_kit::test]
 fn a_search_finds_a_started_chat_by_its_own_name(cx: &mut TestAppContext) {
     let mut chats = with_sub_chats();
     for chat in &mut chats {

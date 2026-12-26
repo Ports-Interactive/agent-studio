@@ -34,6 +34,8 @@ pub enum Line {
     Seek,
     /// The chats that are back: snoozed until now, or let go of by a usage limit.
     Backs(Rc<[(SharedString, bool)]>),
+    /// The heading of the snoozed chats, which lead History.
+    Snoozed,
     /// The heading of the pinned chats.
     Pins,
     /// A session or day of History, by its place in the tab.
@@ -106,6 +108,7 @@ impl Line {
         match self {
             Self::Seek => "seek".into(),
             Self::Backs(_) => "backs".into(),
+            Self::Snoozed => "snoozed".into(),
             Self::Pins => "pins".into(),
             Self::Whole(at) => format!("folder:{}", board.past[*at].id).into(),
             Self::Doing(what) => format!("doing:{what:?}").into(),
@@ -133,6 +136,15 @@ impl Line {
             Self::NewWorkflow => "new-workflow".into(),
             Self::Empty(_) => "empty".into(),
         }
+    }
+
+    /// A line that names those beneath it, as far as the next of its kind.
+    pub fn is_heading(&self) -> bool {
+        let atop = matches!(
+            self,
+            Self::Snoozed | Self::Pins | Self::Doing(_) | Self::All
+        );
+        atop || matches!(self, Self::Section(_) | Self::Folder(..) | Self::Whole(_))
     }
 
     /// A line under a chat's or a workflow's own row, which moves and folds with it.
@@ -225,7 +237,7 @@ impl Sizes {
                 heading + self.row * chats.len() as f32 + rows.sum::<f32>() + BACKS[0]
             }
             Line::Section(_) => DAY + heading,
-            Line::Pins | Line::Folder(..) | Line::Whole(_) | Line::Doing(_) | Line::All => heading,
+            line if line.is_heading() => heading,
             Line::Chat { .. } => self.chat,
             Line::Draft(_) => self.row,
             Line::Workflow(_) => self.row + SECOND,
@@ -402,10 +414,21 @@ impl Laid<'_> {
         laying.put(Line::NewWorkflow);
     }
 
-    /// The room before another group.
+    /// The room before another group. The field that finds has its own beneath it.
     fn next_group(&self, laying: &mut Laying) {
-        if !laying.placed.is_empty() {
+        let last = laying.placed.last();
+        if last.is_some_and(|last| last.line != Line::Seek) {
             laying.margin(GROUPS * self.sizes.air);
+        }
+    }
+
+    fn snoozed(&self, group: &Group, laying: &mut Laying) {
+        if group.snoozed.is_empty() {
+            return;
+        }
+        laying.put(Line::Snoozed);
+        if !self.lists.is_folded("snoozed") {
+            self.rows(&[], &group.snoozed, laying);
         }
     }
 
@@ -501,20 +524,12 @@ impl Laid<'_> {
     fn history(&self, group: &Group, laying: &mut Laying) {
         laying.put(Line::Seek);
         let begins = laying.placed.len();
-        if !group.pinned.is_empty() {
-            laying.put(Line::Pins);
-            if !self.lists.is_folded("pinned") {
-                for (at, chat) in group.pinned.iter().enumerate() {
-                    self.chat(&chat.id, Some(at), laying);
-                }
-            }
-        }
+        self.snoozed(group, laying);
+        self.pinned(group, laying);
         let past = self.own.side.past;
         if past == Past::Folders {
             for (at, folder) in self.board.past.iter().enumerate() {
-                if laying.placed.len() > begins {
-                    laying.margin(GROUPS * self.sizes.air);
-                }
+                self.next_group(laying);
                 laying.put(Line::Whole(at));
                 if !self.lists.is_folded(&folder_key("past", &folder.id)) {
                     self.rows(&[], &folder.chats, laying);
@@ -522,8 +537,9 @@ impl Laid<'_> {
             }
         } else {
             for (at, section) in group.sections.iter().enumerate() {
-                if laying.placed.len() > begins {
-                    laying.margin(DAYS);
+                match at {
+                    0 => self.next_group(laying),
+                    _ => laying.margin(DAYS),
                 }
                 laying.put(Line::Section(at));
                 let key = section_key(Scope::History, &section.id);
@@ -599,17 +615,13 @@ pub fn items_of(
     type Is = fn(&Line) -> bool;
     let is_section: Is = |line| matches!(line, Line::Section(_));
     let is_folder: Is = |line| matches!(line, Line::Folder(..) | Line::Whole(_));
-    let is_heading: Is = |line| {
-        let whole = matches!(line, Line::Section(_) | Line::Folder(..) | Line::Whole(_));
-        whole || matches!(line, Line::Doing(_) | Line::All)
-    };
     let is_chat: Is = |line| matches!(line, Line::Chat { .. });
     let (space, begins, ends): (Space, Is, Is) = match line {
         Line::Folder(..) | Line::Whole(_) => (Space::Folders, is_folder, is_section),
         Line::Chat {
             pinned: Some(_), ..
-        } => (Space::Pinned, is_chat, is_heading),
-        Line::Chat { pinned: None, .. } => (Space::Chats, is_chat, is_heading),
+        } => (Space::Pinned, is_chat, Line::is_heading),
+        Line::Chat { pinned: None, .. } => (Space::Chats, is_chat, Line::is_heading),
         _ => return None,
     };
     let from = match space {

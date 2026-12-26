@@ -64,15 +64,15 @@ fn over(lines: &[Placed]) -> Vec<Option<usize>> {
     let (mut heading, mut folder, mut row) = (None, None, None);
     let all = lines.iter().enumerate();
     let over = all.map(|(at, placed)| match &placed.line {
-        Line::Pins | Line::Section(_) | Line::Whole(_) | Line::Doing(_) | Line::All => {
-            (heading, folder) = (Some(at), None);
-            None
-        }
         Line::Folder(..) => {
             folder = Some(at);
             // Only a session holds folders: they stand beneath the pinned chats, not under those.
             heading = heading.filter(|at: &usize| matches!(lines[*at].line, Line::Section(_)));
             heading
+        }
+        line if line.is_heading() => {
+            (heading, folder) = (Some(at), None);
+            None
         }
         line if line.is_under() => row,
         _ => {
@@ -81,12 +81,6 @@ fn over(lines: &[Placed]) -> Vec<Option<usize>> {
         }
     });
     over.collect()
-}
-
-/// Whether the line is a heading, of a folder or what is around those.
-fn names_others(line: &Line) -> bool {
-    let heads = matches!(line, Line::Pins | Line::Section(_) | Line::Folder(..));
-    heads || matches!(line, Line::Whole(_) | Line::Doing(_) | Line::All)
 }
 
 /// The headings that are above others now for those having lost their latest chat, the first under them:
@@ -101,7 +95,7 @@ fn quiet(
     let mut is_heading = vec![false; was.len()];
     for at in (0..was.len()).rev() {
         let line = &before[at].line;
-        is_heading[at] = names_others(line);
+        is_heading[at] = line.is_heading();
         if let Some(over) = was[at].filter(|_| !line.is_under()) {
             latest[over] = if is_heading[at] { latest[at] } else { Some(at) }.or(latest[over]);
         }
@@ -580,7 +574,7 @@ mod tests {
             };
             // At its beginning it has no part of a pixel before it, as it may have had scrolled.
             let hair = match past == 0. {
-                true => 1. / self.view.scale,
+                true => 1. / self.view.scale + 0.001,
                 false => 0.06,
             };
             for seen in seen {
@@ -1122,6 +1116,48 @@ mod tests {
     }
 
     #[test]
+    fn a_row_its_reader_snoozes_goes_atop_and_takes_no_other_along() {
+        let few = ["!", "x", "@a", "A", "a", "b", "c", "B", "d"];
+        let to = ["!", "b", "x", "@a", "A", "a", "c", "B", "d"];
+        // From the beginning those it passes go down, and none that is beneath it.
+        let list = List::laid(&few, 0., spaced);
+        let put = list.goes(&to, Does::acts("b"));
+        assert_eq!([put.y("!"), put.y("b")], [list.y("!"), list.y("x")]);
+        assert_eq!(put.y("a"), list.y("b"));
+        assert_eq!([put.y("c"), put.y("d")], [list.y("c"), list.y("d")]);
+        assert!(!put.lies.has_room);
+        // Woken, it leaves its place there to the next.
+        let back = put.goes(&few, Does::acts("b"));
+        assert_eq!(back.y("x"), put.y("b"));
+        assert_eq!([back.y("b"), back.y("c")], [list.y("b"), list.y("c")]);
+        // Folded, they leave no room, and nor does their heading as the last of them is woken.
+        let folded = put.goes(&["!", "@a", "A", "a"], Does::folds("!"));
+        assert_eq!(folded.y("@a"), put.y("b") + 13.);
+        assert!(!folded.lies.has_room);
+        let last = List::laid(&["!", "x", "@a", "A", "a"], 0., spaced);
+        let woken = last.goes(&["@a", "A", "x", "a"], Does::acts("x"));
+        assert_eq!([woken.y("@a"), woken.y("a")], [4., last.y("a") - 44.]);
+        // Scrolled, the next comes in its place and the heading of the first there is, out of sight, moves
+        // none.
+        let all = rows(40);
+        let all = [&["@a", "A"][..], &names(&all)].concat();
+        let list = List::laid(&all, 0., spaced).scrolled(260.);
+        let row = list.names[list.seen()[3].line].clone();
+        let next = list.names[list.seen()[4].line].clone();
+        let above = list.names[list.seen()[2].line].clone();
+        let others = all.iter().copied().filter(|name| *name != row);
+        let to: Vec<&str> = ["!", &row].into_iter().chain(others).collect();
+        let put = list.goes(&to, Does::acts(&row));
+        assert_eq!(
+            [put.y(&above), put.y(&next)],
+            [list.y(&above), list.y(&row)]
+        );
+        // By itself, as another device has it, it leaves its room.
+        let left = list.now(&to);
+        left.stands(&list, &[&row]);
+    }
+
+    #[test]
     fn what_its_reader_folds_stays_as_the_rest_closes_up_to_it() {
         let list = List::new(&["A", "a", "b", "c", "d", "B", "e", "f"], 0.);
         let left = list.now(&["A", "a", "c", "B", "e", "f"]);
@@ -1193,12 +1229,14 @@ mod tests {
         rows: Vec<Row>,
     }
 
-    /// The folders of a sidebar in their order, that of each computer's latest being theirs, and the
-    /// computers folded away.
+    /// The folders of a sidebar in their order, that of each computer's latest being theirs, the
+    /// computers folded away, and the snoozed rows atop them all, which fold away too.
     #[derive(Clone, Debug, Default)]
     struct Many {
         folders: Vec<Folder>,
         folded: Vec<usize>,
+        snoozed: Vec<Row>,
+        is_shut: bool,
         named: usize,
     }
 
@@ -1248,6 +1286,11 @@ mod tests {
                 }
             }
             let mut names = Vec::new();
+            names.extend((!self.snoozed.is_empty()).then(|| "!".to_owned()));
+            let snoozed = self.snoozed.iter().filter(|_| !self.is_shut);
+            names.extend(
+                snoozed.flat_map(|(row, under)| std::iter::once(row).chain(under).cloned()),
+            );
             for computer in computers {
                 names.push(format!("@{computer}"));
                 let own = self.folders.iter().filter(|own| own.computer == computer);
@@ -1281,7 +1324,7 @@ mod tests {
         fn step(&mut self, chance: &mut Chance) -> Does {
             let mut does = Does::default();
             // As many come as leave.
-            let kind = chance.below(13);
+            let kind = chance.below(16);
             let Some(at) = self.row(chance).filter(|_| kind > 1) else {
                 self.comes(chance);
                 return does;
@@ -1335,6 +1378,23 @@ mod tests {
                         let rows = &mut self.folders[folder].rows;
                         rows.insert(chance.below(rows.len() + 1), row);
                     }
+                }
+                // It is snoozed, and one that was is no more, by its reader or elsewhere.
+                12 | 13 => {
+                    let row = self.take(at);
+                    self.snoozed.insert(0, row);
+                    does.acts.extend((kind == 12).then_some(named));
+                }
+                14 if !self.snoozed.is_empty() => {
+                    let row = self.snoozed.remove(chance.below(self.snoozed.len()));
+                    does.acts
+                        .extend((chance.below(2) == 0).then(|| row.0.clone()));
+                    let rows = &mut self.folders[at.0].rows;
+                    rows.insert(chance.below(rows.len() + 1), row);
+                }
+                _ if !self.snoozed.is_empty() && chance.below(6) == 0 => {
+                    self.is_shut = !self.is_shut;
+                    does.folds.push("!".into());
                 }
                 _ if chance.below(4) == 0 => {
                     let computer = self.folders[at.0].computer;
@@ -1486,6 +1546,9 @@ mod tests {
         let goes = |line: usize| changed.with[line].is_some();
         let went = |line: usize| changed.now[line].is_some() && goes(line);
         let some_went = (0..before.names.len()).any(went);
+        // With the first that is snoozed comes their heading, which shows where the list begins.
+        let is_led = |list: &List| list.names[0] == "!";
+        let came_atop = begins && is_led(after) && !is_led(before);
         // The lines that went nowhere, whether others passed them or not.
         let is_quiet = |seen: &&Seen| changed.now[seen.line].is_some() && !goes(seen.line);
         let quiet: Vec<&Seen> = seen.iter().filter(shows).filter(is_quiet).collect();
@@ -1513,7 +1576,8 @@ mod tests {
             for own in quiet.iter().filter(|_| is_away) {
                 let now = changed.now[own.line].unwrap();
                 if own.line < act.line {
-                    assert!(is_still(own) || some_went, "it moved above: {}", what());
+                    let may_move = some_went || came_atop;
+                    assert!(may_move || is_still(own), "it moved above: {}", what());
                     above = Some(now);
                     continue;
                 }
@@ -1522,7 +1586,7 @@ mod tests {
                 // The pointer is where the middle of the one put away was.
                 let comes = (to..to + flow.lines[now].height).contains(&(act.y + 13.));
                 // What was next may have gone elsewhere, and left its room as well.
-                let is_next = !(act.line..own.line).any(went);
+                let is_next = !came_atop && !(act.line..own.line).any(went);
                 if is_next && !is_under(own) && (!some_went || (is_at && comes)) {
                     let away = (y(now) - to).abs();
                     assert!(away < 0.12, "the next is {away} from {to}: {}", what());

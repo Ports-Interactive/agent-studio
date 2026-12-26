@@ -362,12 +362,19 @@ impl Lists {
         let place = board.borrow().place_of(chat, cx);
         let Some(place) = place else { return };
         self.scope = place.scope;
+        if let Some(host) = &place.host {
+            self.folded.remove(&under_key(host));
+        }
+        if place.snoozed {
+            // Wherever it was used last, it stands there.
+            self.folded.remove("snoozed");
+            return cx.notify();
+        }
         // Where it is as folders are listed, as sessions are, and as everything is by state or in one list.
         let whole = folder_key("past", &place.of);
-        let under = place.host.map(|host| under_key(&host)).unwrap_or_default();
         let others = ["pinned", "all"];
         self.folded.retain(|key| {
-            let own = [&place.section, &place.folder, &whole, &under].contains(&key);
+            let own = [&place.section, &place.folder, &whole].contains(&key);
             !own && !others.contains(&key.as_ref()) && !key.starts_with("doing/")
         });
         if place.scope == Scope::History {

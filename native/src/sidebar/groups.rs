@@ -2,8 +2,8 @@
 //! by computer and folder, and those of History by app session and folder, or by day where they were
 //! last used before sessions were recorded. Unsent drafts are listed in Active only: first in their
 //! folder, and in folders of their own after the folders that hold chats. Pinned chats lead the tab
-//! they are in instead of their folder, and what the reader moved keeps the place they gave it
-//! (order.rs), after what was never moved.
+//! they are in instead of their folder, the snoozed ones of History lead all others there, and what the
+//! reader moved keeps the place they gave it (order.rs), after what was never moved.
 use super::{
     order::{Order, Ranks, arrange},
     sessions::{self, Start},
@@ -84,6 +84,8 @@ pub struct Section {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Group {
     pub count: usize,
+    /// Those that are snoozed, pinned or not, the one snoozed last first: History's alone.
+    pub snoozed: Vec<SharedString>,
     pub pinned: Vec<Pinned>,
     pub sections: Vec<Section>,
 }
@@ -98,6 +100,8 @@ pub struct Groups {
 pub struct By<'a> {
     pub fleet: &'a Fleet,
     pub sessions: &'a [AppSession],
+    /// The chats of History that are snoozed, the one snoozed last first.
+    pub snoozed: &'a [SharedString],
     pub pins: &'a [Pin],
     pub order: &'a Order,
     pub now: Millis,
@@ -227,8 +231,15 @@ pub fn group(chats: &[Entry], drafts: &[Draft], by: &By) -> Groups {
         .iter()
         .map(|pin| (pin.conversation_id.as_ref(), format::parse(&pin.at)))
         .collect();
+    // Those that are snoozed stand by themselves, whatever they would stand under else.
+    let away: HashSet<&SharedString> = by.snoozed.iter().collect();
+    let is_snoozed = |chat: &&Entry| chat.archived && away.contains(&chat.id);
+    let (snoozed, others): (Vec<&Entry>, Vec<&Entry>) = chats.iter().partition(is_snoozed);
+    let listed: HashSet<&SharedString> = snoozed.into_iter().map(|chat| &chat.id).collect();
+    let snoozed = by.snoozed.iter().filter(|chat| listed.contains(chat));
+    let snoozed: Vec<SharedString> = snoozed.cloned().collect();
     let pinned = |archived: bool| {
-        let chats = chats.iter().filter(|chat| chat.archived == archived);
+        let chats = others.iter().filter(|chat| chat.archived == archived);
         let mut pinned: Vec<Pinned> = chats
             .filter(|chat| pins.contains_key(chat.id.as_ref()))
             .map(|chat| Pinned {
@@ -241,7 +252,8 @@ pub fn group(chats: &[Entry], drafts: &[Draft], by: &By) -> Groups {
         arranged(pinned, &by.order.pinned, |chat| &chat.id)
     };
     let own = |archived: bool| {
-        let chats = chats.iter().filter(move |chat| chat.archived == archived);
+        let chats = others.iter().copied();
+        let chats = chats.filter(move |chat| chat.archived == archived);
         chats.filter(|chat| !pins.contains_key(chat.id.as_ref()))
     };
     let count = |archived: bool| {
@@ -299,6 +311,7 @@ pub fn group(chats: &[Entry], drafts: &[Draft], by: &By) -> Groups {
     });
     let active = Group {
         count: count(false),
+        snoozed: Vec::new(),
         pinned: pinned(false),
         sections: active.collect(),
     };
@@ -315,6 +328,7 @@ pub fn group(chats: &[Entry], drafts: &[Draft], by: &By) -> Groups {
     });
     let history = Group {
         count: count(true),
+        snoozed,
         pinned: pinned(true),
         sections: history.collect(),
     };

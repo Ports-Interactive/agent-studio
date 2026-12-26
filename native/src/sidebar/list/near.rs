@@ -103,6 +103,12 @@ fn draw(
             };
             rows::backs(chats, place, &of, cx)
         }
+        Line::Snoozed => {
+            let count = shown.board.borrow().group_of(scope).snoozed.len();
+            let heading = Heading::new("Snoozed", is_folded("snoozed", cx)).icon("alarm-clock");
+            let heading = heading.note(count.to_string());
+            headings::group(heading.draw(&key, &held, headings::folds("snoozed".into())))
+        }
         Line::Pins => {
             let heading = Heading::new("Pinned", is_folded("pinned", cx)).icon("pin");
             headings::group(heading.draw(&key, &held, headings::folds("pinned".into())))

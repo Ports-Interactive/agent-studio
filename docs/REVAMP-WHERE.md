@@ -16,6 +16,7 @@ be lost on the way: a part is done once each of its lines works.
 | Pinned; drafts with a pen | Stay; a draft keeps its place while it is open |
 | Sessions of History, with their folders | Stay; only sessions or only folders if you prefer |
 | Snoozed cards and Limit reset cards | On top of Chats, as Back again |
+| The alarm on a snoozed chat’s row in History | On top of History, as Snoozed |
 | Running workflows above the chats | Now, and the list of workflows |
 | Model print in the account’s color | Stays; each can be switched off |
 | Fifteen marks at the end of a row | Four lights, with the reason in words |

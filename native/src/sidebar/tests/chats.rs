@@ -160,17 +160,172 @@ fn a_chat_snoozed_from_its_menu_waits_in_history(cx: &mut TestAppContext) {
     assert_eq!(saved(&staged, "snoozes"), [""; 0]);
     ask_menu("chat:second", cx);
     click("menu/Snooze", cx);
-    // Nothing is back in this session; its row in History says what it is.
+    // Nothing is back in this session; in History it stands atop the others, and says what it is.
     assert_eq!(of_kind("card:", cx), [""; 0]);
     click("list/history", cx);
+    assert_eq!(lines(cx), ["snoozed", "chat:second"]);
     assert_eq!(label("chat:second", cx), "Second chat, snoozed");
     // Another entry of the same menu ends it, and the keyboard stays on the row.
     tab_to("chat:second", cx);
     keys("shift-f10", cx);
     choose("Do not snooze", cx);
     assert_eq!(saved(&staged, "snoozes"), [""; 0]);
+    assert!(!has("snoozed", cx));
     assert_eq!(label("chat:second", cx), "Second chat");
     assert_eq!(focused(cx).as_deref(), Some("chat:second"));
+}
+
+/// History of three days with chats snoozed until the next start of the app, others since before the
+/// last one, of which one is pinned, and one used again after that.
+fn with_snoozed(cx: &mut TestAppContext) -> (Staged, &mut VisualTestContext) {
+    let away = || json!({ "archived": true });
+    let chats = vec![
+        chat("active", "Keep working", "14:30", json!({})),
+        chat("notes", "Release notes", "12:50", away()),
+        chat("voice", "Voice of the guide", "12:40", away()),
+        chat("rain", "Sound of the rain", "12:30", away()),
+        chat("roadmap", "Roadmap", "12:20", away()),
+        chat("words", "Word list", "12:10", away()),
+        chat("used", "Used again", "12:00", away()),
+        chat("maps", "Maps", "2026-12-21T12:00", away()),
+        chat("idea", "Old idea", "2026-12-01T12:00", away()),
+        chat("plan", "Old plan", "2026-12-01T11:00", away()),
+    ];
+    let snooze = |id: &str, last: &str, at: &str| {
+        json!({ "conversationId": id, "lastMessageId": format!("{id}-{last}"),
+            "at": format!("2026-12-22T{at}:00.000Z") })
+    };
+    let pin = |id: &str| json!({ "conversationId": id, "at": NOW });
+    let more = json!({
+        "snoozes": [
+            snooze("idea", "said", "13:01"),
+            snooze("rain", "said", "13:03"),
+            snooze("roadmap", "said", "13:02"),
+            snooze("used", "before", "13:04"),
+            snooze("voice", "said", "14:40"),
+        ],
+        "pins": [pin("roadmap"), pin("words")],
+        "appSessions": [{ "id": "now", "environmentId": "win",
+            "startedAt": "2026-12-22T14:00:00.000Z" }],
+    });
+    let (staged, cx) = open(workspace(chats, more), "active", cx);
+    click("list/history", cx);
+    (staged, cx)
+}
+
+#[gpui_kit::test]
+fn history_begins_with_the_chats_that_are_snoozed(cx: &mut TestAppContext) {
+    let (staged, cx) = with_snoozed(cx);
+    // Those that are back stand there too, a pinned one as any other, by when each was snoozed.
+    let first = ["snoozed", "chat:voice", "chat:rain", "chat:roadmap"];
+    assert_eq!(lines(cx)[..4], first);
+    let next = ["chat:idea", "pins", "chat:words"];
+    assert_eq!(lines(cx)[4..7], next);
+    assert_eq!(label("snoozed", cx), "Snoozed 4");
+    assert_eq!(testing::silent(cx), [""; 0], "all of it is read aloud");
+    // The others are where they were used last, that of a day long past out of sight.
+    assert_eq!(rows(cx)[5..], ["notes", "used", "maps"]);
+    assert_eq!(label("chat:used", cx), "Used again");
+    // One goes back there as its snooze ends.
+    ask_menu("chat:rain", cx);
+    click("menu/Do not snooze", cx);
+    assert_eq!(label("snoozed", cx), "Snoozed 3");
+    assert_eq!(rows(cx)[4..], ["notes", "rain", "used", "maps"]);
+    // And one brought back to the chats in use waits for no start of the app any more.
+    point_at("chat:voice", cx);
+    click("chat:voice/back", cx);
+    point_at("chat:roadmap", cx);
+    click("chat:roadmap/back", cx);
+    assert_eq!(saved(&staged, "snoozes"), ["idea"]);
+    assert_eq!(lines(cx)[..3], ["snoozed", "chat:idea", "pins"]);
+    click("list/chats", cx);
+    assert_eq!(of_kind("card:", cx), ["idea"]);
+    assert_eq!(rows(cx), ["roadmap", "voice", "active"]);
+    assert_eq!(label("chat:voice", cx), "Voice of the guide");
+}
+
+#[gpui_kit::test]
+fn a_search_of_history_looks_among_the_snoozed_ones_too(cx: &mut TestAppContext) {
+    let (_, cx) = with_snoozed(cx);
+    seek("of the", cx);
+    assert_eq!(lines(cx), ["snoozed", "chat:voice", "chat:rain"]);
+    assert_eq!(label("snoozed", cx), "Snoozed 2");
+    testing::choose_all(cx);
+    cx.simulate_input("old");
+    settle(cx);
+    assert_eq!(lines(cx)[..2], ["snoozed", "chat:idea"]);
+    assert_eq!(rows(cx), ["idea", "plan"]);
+    testing::choose_all(cx);
+    cx.simulate_input("release");
+    settle(cx);
+    assert!(!has("snoozed", cx), "it finds none of them");
+    assert_eq!(rows(cx), ["notes"]);
+}
+
+#[gpui_kit::test]
+fn the_snoozed_ones_fold_away_until_one_of_them_opens(cx: &mut TestAppContext) {
+    let (_, cx) = with_snoozed(cx);
+    let height = |cx: &mut VisualTestContext| {
+        let [heading, next] = ["snoozed", "pins"].map(|name| place(name, cx).unwrap());
+        next.top() - heading.top()
+    };
+    assert_eq!(height(cx), px(30. + 4. * 31. + 10.));
+    click("snoozed", cx);
+    assert_eq!(read("snoozed", cx).unwrap()["expanded"], false);
+    assert_eq!(rows(cx), ["words", "notes", "used", "maps"]);
+    assert_eq!(height(cx), px(30. + 10.), "what follows is right beneath");
+    // Another chat leaves them so.
+    click("chat:notes", cx);
+    assert_eq!(rows(cx).len(), 4);
+    // One of them shows where it stands, and the day it was used last stays as it was.
+    cx.update(|_, cx| go(Place::Chat("idea".into()), cx));
+    settle(cx);
+    assert_eq!(rows(cx)[..4], ["voice", "rain", "roadmap", "idea"]);
+    assert_eq!(read("chat:idea", cx).unwrap()["selected"], true);
+    assert!(!has("chat:plan", cx));
+}
+
+#[gpui_kit::test]
+fn the_keyboard_stays_with_a_chat_whose_snooze_ends(cx: &mut TestAppContext) {
+    let (_, cx) = with_snoozed(cx);
+    tab_to("chat:rain", cx);
+    keys("shift-f10", cx);
+    choose("Do not snooze", cx);
+    assert_eq!(focused(cx).as_deref(), Some("chat:rain"));
+    assert_eq!(rows(cx)[..3], ["voice", "roadmap", "idea"]);
+    // One whose day is folded away leaves it to the next.
+    click("list/history", cx);
+    tab_to("chat:idea", cx);
+    keys("shift-f10", cx);
+    choose("Do not snooze", cx);
+    assert!(!has("chat:idea", cx));
+    assert_eq!(focused(cx).as_deref(), Some("chat:words"));
+}
+
+#[gpui_kit::test]
+fn the_rail_has_what_leads_history_before_its_last_days(cx: &mut TestAppContext) {
+    let (_, cx) = with_snoozed(cx);
+    cx.update(|_, cx| look::set("side.kind", "rail", cx));
+    settle(cx);
+    click("rail/history", cx);
+    let mut entries = testing::places("menu/", cx);
+    entries.sort_by(|a, b| a.1.top().partial_cmp(&b.1.top()).unwrap());
+    let entries: Vec<&str> = entries.iter().map(|(name, _)| &name[5..]).collect();
+    let snoozed = [
+        "Voice of the guide",
+        "Sound of the rain",
+        "Roadmap",
+        "Old idea",
+    ];
+    assert_eq!(entries[..4], snoozed);
+    let others = [
+        "Word list",
+        "Release notes",
+        "Used again",
+        "Maps",
+        "Old plan",
+    ];
+    assert_eq!(entries[4..], others);
 }
 
 /// Three chats snoozed before the app started last, the last of them first.

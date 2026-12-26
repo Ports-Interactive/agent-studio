@@ -19,6 +19,7 @@ export const PLACES = {
   chat: '',
   ended: 'startOver(); for (let i = 0; i < 2600 && chatOf("tide").run; i++) beatOf(0.1); S.alerts = []; S.toast = null; showTab("work")',
   history: 'set({list:"history"})',
+  snoozed: 'archive("names");for(const id of ["forecast","radio","neap"])snooze(id);S.toast=null;set({list:"history"})',
   screens: 'set({list:"screens"});go("screen",{screen:SCREEN_LIST[0].id})',
   flows: 'set({list:"flows"});go("flow",{flow:"ship"})',
   settings: 'go("settings")',

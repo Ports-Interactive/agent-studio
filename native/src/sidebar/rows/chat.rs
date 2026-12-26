@@ -27,11 +27,14 @@ fn does(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<SharedString> {
-    if let Some(does) = lights::says(id, light, window, cx) {
+    // That a quiet one is snoozed is no news: the heading it stands under says so.
+    if light.state.is_some()
+        && let Some(does) = lights::says(id, light, window, cx)
+    {
         return Some(does);
     }
     let row = cx.model().workspace.read(cx).row(id)?;
-    let location = row.location.as_ref().filter(|own| own.has_folder());
+    let location = row.project().filter(|own| own.has_folder());
     Some(location.map_or("No folder".into(), |own| {
         crate::model::folder_name(&own.path).into()
     }))

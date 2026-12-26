@@ -163,6 +163,9 @@ user's words on each round decide where the two differ. For the window:
   (`agent-studio.theme`, `agent-studio.appearance`), which stay as they are for 1.x.
 - A chat whose reply ended while one its agent started works for it waits, on its row and in Now, and says for whom
   ("Waits for Review"), as one that a monitor watches does. The page has no such state: there the agent waits itself.
+- Snoozed, on top of History, holds the chats that are back since the last start of the app beside those that wait for
+  the next one, and pinned ones too. The page has only those that wait, so that after a start nothing in its History says
+  which chats were snoozed.
 - A workflow's graph is arranged as the page arranges its samples and goes on from there for what those have not:
   branches with room for all they lead to, lines past several rows, loops in loops, and hundreds of steps
   (`native/src/workflows/graph/lay.rs`).

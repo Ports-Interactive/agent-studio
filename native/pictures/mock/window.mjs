@@ -108,6 +108,12 @@ const signedOut = (name) => {
   return { accounts: { ...world.accounts, statuses: { ...statuses, [connectionId]: { ...statuses[connectionId], auth: 'login' } } } };
 };
 MORE.out = signedOut('forecast');
+/** Chats put away, three of them snoozed since the app started last, the first of those last. */
+const snoozed = ['forecast', 'radio', 'neap'].map(chat), putAway = [...snoozed, chat('names')];
+MORE.snoozed = {
+  conversations: world.conversations.map((one) => (putAway.includes(one.id) ? { ...one, archived: true } : one)),
+  snoozes: snoozed.map((id, at) => ({ conversationId: id, lastMessageId: world.conversations.find((one) => one.id === id).messages.at(-1).id, at: `2026-12-24T21:0${9 - at}:00.000Z` })),
+};
 /** A file of a chat of kinds, opened large from its card. */
 const large = (name, of, tool, at = 0) => [world.names.kinds[of], ['click', `${name}/${kind(of).messages[1].runId}/${tool}/${kind(of).messages[1].laterSentFiles.find((own) => own.toolId === tool).files.length === 1 && name !== 'model-bar' ? 2 : 1}/${at}${{ 'model-bar': '/expand', sound: '/expand' }[name] ?? ''}`]];
 /** Where the window opens for a place of the page, and what is done there. */
@@ -122,6 +128,7 @@ const PLACES = {
   ...Object.fromEntries(Object.keys(others).map((name) => [name, [name]])),
   chat: [chat('tide')],
   history: [chat('tide'), ['click', 'list/history']],
+  snoozed: [chat('tide'), ['click', 'list/history']],
   flowlist: [chat('tide'), ['click', 'list/flows']],
   flows: [flow('ship'), ['away']],
   step: [flow('ship'), ['click', 'card/n2'], ['away']],

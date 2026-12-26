@@ -2,7 +2,7 @@
 // identity runs on a Windows desktop of its own and in a home of its own (native-app.mjs). It opens
 // on seeded chats, unfolds a day at the end of their list, shows one, opens and closes a call near the
 // end of another, hides in the tray as its window closes, comes back for a second launch, builds its
-// window again, and ends once told not to stay in the tray.
+// window again, and ends once told not to stay in the tray. The chat it snoozed is back at its next start.
 //
 //   node scripts/native-window-smoke.mjs [--keep]   Builds first; --keep leaves the home and pictures.
 import assert from 'node:assert/strict';
@@ -117,6 +117,21 @@ try {
   await window.press(row);
   await picture('chat');
 
+  // Snoozed where it is, in History, the chat stands atop the others there.
+  await window.click('Button', 'More');
+  await window.click('MenuItem', 'Snooze');
+  const stands = async (at) => {
+    const heading = await at.find('Button', 'Snoozed 1');
+    const snoozed = await at.find('Button', `${first.title}, snoozed`);
+    const [others] = await at.parts('Button', /^(Fix the flaky|Plan the release|Why the badge)/);
+    assert.equal(others.name, snoozed.name, 'another chat stands above it');
+    const below = snoozed.y - heading.y;
+    assert(below > 0 && below < 2 * heading.height, `it stands ${below} below its heading`);
+  };
+  await stands(window);
+  await picture('snoozed');
+  pass('a chat snoozed in History stands atop it');
+
   // What a call opens and closes near the chat's end leaves its row where it is, also once what it
   // returned was read.
   await window.click('Button', /^Read the menu/);
@@ -200,6 +215,14 @@ try {
   await window.click('Button', 'Close window');
   await until('The end of the app', () => !running(app));
   pass('without the tray, closing the window ends the app');
+
+  // The next start brings the snoozed chat back, and History has it atop the others still.
+  const next = windowOf(desktop, await start());
+  await next.find('Button', `${first.title}, snoozed until now`);
+  await next.click('TabItem', /^History/);
+  await stands(next);
+  await next.picture(join(qa, 'pictures', 'snoozed-before.png'));
+  pass('a snoozed chat is back at the next start, and stands atop History as before');
 } finally {
   close();
   await leaveHome(home);

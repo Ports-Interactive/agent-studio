@@ -225,7 +225,8 @@ fn kept<R>(cx: &mut VisualTestContext, read: impl FnOnce(&Lists) -> R) -> R {
 
 /// The lines of the list from its top, by the names pictures know them by, and each chat that is back.
 fn lines(cx: &mut VisualTestContext) -> Vec<String> {
-    const LINES: [&str; 14] = [
+    const LINES: [&str; 15] = [
+        "snoozed",
         "pins",
         "all",
         "doing:",

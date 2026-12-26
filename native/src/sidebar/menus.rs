@@ -14,7 +14,7 @@ use crate::{
         self, HasLook,
         arranged::{self, Subs},
     },
-    model::{HasModel, Place, Row},
+    model::{HasModel, Place, Row, folder_name},
     workflows, worktrees,
 };
 use gpui_kit::{App, Entity, Pixels, Point, SharedString, Window};
@@ -148,7 +148,7 @@ pub fn of_chat(
         match snoozed {
             true => item("Do not snooze")
                 .icon("alarm-clock")
-                .press(does(actions::end_snooze)),
+                .press(leaves(actions::end_snooze)),
             false => item("Snooze")
                 .icon("alarm-clock")
                 .off(running)
@@ -274,34 +274,43 @@ pub fn of_chat(
     all
 }
 
-/// The last sessions of History, from the rail.
+/// A chat of History in the rail's menu, with the folder it works in.
+fn past_chat(id: &SharedString, cx: &App) -> Option<Child> {
+    let row = cx.model().workspace.read(cx).row(id)?;
+    let folder = row.project().filter(|own| own.has_folder());
+    let folder = folder.map(|own| folder_name(&own.path).to_owned().into());
+    let used = super::rows::used(row, row, cx);
+    let opened = id.clone();
+    let entry = item(row.title.clone())
+        .note(folder.unwrap_or(SharedString::from("Standalone")))
+        .before(crate::kit::print(&used.mark, 16., used.account));
+    Some(entry.press(move |_, cx| actions::open(&opened, cx)).into())
+}
+
+/// What leads History and its last sessions, from the rail.
 pub(super) fn past(press: &crate::kit::Press, window: &mut Window, cx: &mut App) {
     const SESSIONS: usize = 3;
     crate::kit::menu("raillist", press).label("History").open(
         move |_, cx| {
             let board = super::state::lists(cx).update(cx, |lists, cx| lists.board(cx));
-            let sections: Vec<_> = {
-                let board = board.borrow();
-                let all = board.groups.history.sections.iter().take(SESSIONS);
-                all.cloned().collect()
-            };
-            let mut all: Vec<Child> = Vec::new();
-            for section in sections {
-                all.push(el("h5").child(section.name.clone()).into());
-                for folder in &section.folders {
-                    for id in &folder.chats {
-                        let Some(row) = cx.model().workspace.read(cx).row(id).cloned() else {
-                            continue;
-                        };
-                        let used = super::rows::used(&row, &row, cx);
-                        let opened = id.clone();
-                        let entry = item(row.title.clone())
-                            .note(folder.name.clone())
-                            .before(crate::kit::print(&used.mark, 16., used.account));
-                        all.push(entry.press(move |_, cx| actions::open(&opened, cx)).into());
-                    }
-                }
-            }
+            let board = board.borrow();
+            let history = &board.groups.history;
+            let pinned = history.pinned.iter().map(|chat| chat.id.clone());
+            let atop: [(SharedString, Vec<_>); 2] = [
+                ("Snoozed".into(), history.snoozed.clone()),
+                ("Pinned".into(), pinned.collect()),
+            ];
+            let sessions = history.sections.iter().take(SESSIONS).map(|section| {
+                let chats = section.folders.iter().flat_map(|folder| &folder.chats);
+                (section.name.clone(), chats.cloned().collect())
+            });
+            let groups = atop.into_iter().chain(sessions);
+            let groups = groups.filter(|(_, chats)| !chats.is_empty());
+            let all = groups.flat_map(|(name, chats)| {
+                let heading: Child = el("h5").child(name).into();
+                let chats = chats.iter().filter_map(|id| past_chat(id, cx));
+                [heading].into_iter().chain(chats).collect::<Vec<_>>()
+            });
             vec![el("div.menu-list.wide").children(all).into()]
         },
         window,

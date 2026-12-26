@@ -57,6 +57,7 @@ fn pin(id: &str, at: &str) -> Pin {
 struct Given {
     fleet: Fleet,
     sessions: Vec<AppSession>,
+    snoozed: Vec<SharedString>,
     pins: Vec<Pin>,
     order: Order,
     now: Millis,
@@ -66,6 +67,7 @@ fn given() -> Given {
     Given {
         fleet: fleet(),
         sessions: Vec::new(),
+        snoozed: Vec::new(),
         pins: Vec::new(),
         order: Order::default(),
         now: format::parse("2026-09-25T15:00:00Z").unwrap(),
@@ -77,6 +79,7 @@ impl Given {
         let by = By {
             fleet: &self.fleet,
             sessions: &self.sessions,
+            snoozed: &self.snoozed,
             pins: &self.pins,
             order: &self.order,
             now: self.now,
@@ -312,6 +315,44 @@ fn pinned_chats_lead_their_tab() {
     assert_eq!(next("second").as_deref(), Some("first"));
     assert_eq!(next("pinned other"), None);
     assert_eq!(next("pinned history"), None);
+}
+
+#[test]
+fn snoozed_chats_lead_history_as_they_were_snoozed() {
+    let chats = [
+        chat("in use", project()),
+        away(chat("first", project())),
+        away(chat("pinned", project())),
+        away(chat("last", at("pc", "win", ""))),
+        away(chat("other", project())),
+        away(chat("pinned too", project())),
+    ];
+    let mut given = given();
+    given.pins = vec![
+        pin("pinned", "2026-11-01T09:00:00.000Z"),
+        pin("pinned too", "2026-11-01T10:00:00.000Z"),
+    ];
+    // One whose chat is in use again, or has not arrived here yet, is none of them.
+    let snoozed = ["last", "in use", "pinned", "elsewhere", "first"];
+    given.snoozed = snoozed.map(SharedString::from).to_vec();
+    let Groups { active, history } = given.group(&chats, &[]);
+    assert_eq!(history.snoozed, ["last", "pinned", "first"]);
+    // Each stands there alone.
+    let pinned: Vec<_> = history.pinned.iter().map(|chat| &*chat.id).collect();
+    assert_eq!(pinned, ["pinned too"]);
+    let of_history = names(&history.sections);
+    assert_eq!(of_history.len(), 1);
+    assert_eq!(of_history[0].1, [["project", "other"]]);
+    assert_eq!((active.count, history.count), (1, 5));
+    assert!(active.snoozed.is_empty());
+    assert_eq!(
+        names(&active.sections),
+        [listing("WSL · Ubuntu", &[&["project", "in use"]])]
+    );
+    // What a search leaves of them stands as they do.
+    let history = given.group(&chats[1..3], &[]).history;
+    assert_eq!(history.snoozed, ["pinned", "first"]);
+    assert!(history.pinned.is_empty() && history.sections.is_empty());
 }
 
 #[test]

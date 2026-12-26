@@ -10,10 +10,10 @@ use crate::{
     kit::{El, Tone, el, icon, meter, print},
     model::{Agent, Message, StepStatus, Tool, names},
     text::links,
-    ui::{Lines as _, ModelMark},
-    work::{lane::Lane, plan::Step},
+    ui::{Code, Lines as _, ModelMark},
+    work::{lane::Lane, plan::Step, printing},
 };
-use gpui_kit::App;
+use gpui_kit::{App, Window};
 use std::rc::Rc;
 
 /// How many lines fit in it, how many rows of anything taller, and how many tests.
@@ -22,7 +22,7 @@ const ROWS: usize = 4;
 const TESTS: usize = 64;
 
 /// What there is to see of a call, or nothing yet.
-pub fn glance(lane: &Rc<Lane>, told: &Told, cx: &mut App) -> Option<El> {
+pub fn glance(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> Option<El> {
     let tool = &told.tool;
     match told.sort {
         Sort::Edit => written(lane, tool, cx),
@@ -32,8 +32,8 @@ pub fn glance(lane: &Rc<Lane>, told: &Told, cx: &mut App) -> Option<El> {
         Sort::Agents => helpers(lane, tool, cx),
         Sort::Test | Sort::Build | Sort::Run => match &told.score {
             Some(score) => Some(squares(score.passed, score.failed)),
-            None if told.runs() => Some(going(lane, told, cx)),
-            None => printed(lane, tool, cx),
+            None if told.runs() => Some(going(lane, told, window, cx)),
+            None => printed(&returned(lane, tool, cx)?.streams()),
         },
         Sort::Other => None,
     }
@@ -126,9 +126,7 @@ fn pages(tool: &Tool) -> Option<El> {
 }
 
 /// The end of what a command printed.
-fn printed(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<El> {
-    let back = returned(lane, tool, cx)?;
-    let streams = back.streams();
+fn printed(streams: &[Rc<Code>]) -> Option<El> {
     let mut lines: Vec<String> = Vec::new();
     for code in streams.iter().rev() {
         let left = LINES - lines.len();
@@ -148,13 +146,21 @@ fn printed(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<El> {
     (!rows.is_empty()).then(|| el("pre.look-out").children(rows))
 }
 
-/// A command that runs: how far it has come against the last time, where it ran before.
-fn going(lane: &Rc<Lane>, told: &Told, cx: &mut App) -> El {
-    match against(lane, told, cx) {
-        Some((share, last)) => el("div.look-build")
+/// A command that runs: the end of what it has printed, or how far it has come against the last time,
+/// where it ran before. That tells more of a build and of tests.
+fn going(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> El {
+    let against = against(lane, told, cx);
+    let lines = (told.sort == Sort::Run || against.is_none()).then(|| {
+        let id = lane.key(format_args!("glance/{}", told.tool.id));
+        printing::watched(lane, &told.tool, true, id, window, cx).something()
+    });
+    let lines = lines.flatten().and_then(|code| printed(&[code]));
+    match (lines, against) {
+        (Some(lines), _) => lines,
+        (None, Some((share, last))) => el("div.look-build")
             .child(meter(share, None, Tone::Plain))
             .child(el("small").child(format!("{last} last time"))),
-        None => el("pre.look-out").child(el("span").child("…")),
+        (None, None) => el("pre.look-out").child(el("span").child("…")),
     }
 }
 

@@ -16,7 +16,11 @@ use crate::{
     model::{Block, Compaction, Message, Tool},
     text::{Artifacts, Said, markdown},
     ui::made_of,
-    work::{self, compaction, lane::Lane, outcome::Outcome},
+    work::{
+        self, compaction,
+        lane::Lane,
+        outcome::{self, Outcome},
+    },
 };
 use gpui_kit::{App, SharedString, Window};
 use std::rc::Rc;
@@ -51,7 +55,22 @@ pub fn entry(lane: &Rc<Lane>, item: &Item, shows: Shows, cx: &App) -> Leaf {
     )
     .told_whole()
     .words(matches!(item.what, What::Said(_)))
+    .goes_on(prints_on(lane, &item.what, cx))
     .says(move |cx| said(&of, &held, cx))
+}
+
+/// Whether `what` is an open command the agent waits for, which shows what that prints.
+fn prints_on(lane: &Lane, what: &What, cx: &App) -> bool {
+    let (What::Step(calls), Some(message)) = (what, lane.message(cx)) else {
+        return false;
+    };
+    let call = |at: Option<&usize>| lane.call(message, *at?);
+    let (Some(first), Some(last)) = (call(calls.first()), call(calls.last())) else {
+        return false;
+    };
+    let runs = lane.outcome(message, &last, cx) == Outcome::Running
+        && !outcome::waits(&last, lane.standing(message, cx));
+    last.command.is_some() && runs && lane.is_open(&opened(&first), cx)
 }
 
 /// Something of another part of the window as an entry, such as a question or a page it made.

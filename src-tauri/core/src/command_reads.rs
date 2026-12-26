@@ -18,7 +18,9 @@ mod summary;
 #[cfg(test)]
 mod tests;
 
-pub use summary::{look_keys, path_key, path_within, short_path, summary, Said, Summary};
+pub use summary::{
+    lines_text, look_keys, path_key, path_within, short_path, summary, Said, Summary,
+};
 
 use crate::command_kind::is_hook_line;
 use std::sync::LazyLock;
@@ -49,7 +51,7 @@ pub struct Look {
     pub text: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reads {
     pub looks: Vec<Look>,
     /// What the command prints are those lines of its one file and nothing else.
@@ -78,7 +80,7 @@ pub fn reads(command: &str, shell: Option<&str>) -> Option<Reads> {
     let mut reader = reader::Reader::new(power);
     reader.goes_through(own).ok()?;
     let alone = reader.looks.len() == 1 && !reader.mixed;
-    let looks = merged(reader.told());
+    let looks = together(reader.told());
     let look = looks.first()?;
     let plain = alone && look.act == Act::Read && look.path.is_some() && look.lines.len() < 2;
     Some(Reads { plain, looks })
@@ -131,7 +133,7 @@ fn joined(lines: &[Lines]) -> Vec<Lines> {
 }
 
 /// Each file once with all the lines that were read of it, and each search and folder once.
-fn merged(looks: Vec<Look>) -> Vec<Look> {
+pub fn together(looks: Vec<Look>) -> Vec<Look> {
     let mut all: Vec<Look> = Vec::new();
     for look in looks {
         let same = |known: &&mut Look| {

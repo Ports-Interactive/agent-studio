@@ -20,11 +20,12 @@ use crate::{
     work::{
         command,
         lane::Lane,
+        looks,
         outcome::Outcome,
         outputs::{self, Asked, Read, Reads, Shown},
         printing::{self, Prints},
         subagents,
-        visual::{Mark, does, file_language},
+        visual::{Mark, file_language},
     },
 };
 use gpui_kit::{App, SharedString, Window};
@@ -65,12 +66,12 @@ pub fn returned(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<Returned> 
         full,
         size: summary.bytes,
     };
-    let file = does(tool, "read");
-    let language = tool.path.as_deref().filter(|_| file);
+    let file = looks::file(tool);
     let reads = Reads {
         connection: lane.connection(cx),
-        language: language.and_then(file_language),
-        file,
+        language: file.and_then(|(path, _)| file_language(path)),
+        file: file.is_some(),
+        from: file.and_then(|(_, first)| first),
     };
     let read = outputs::read(&asked, reads, &lane.of, cx);
     let (shown, failed) = match read {
@@ -157,8 +158,8 @@ pub fn came(
         Sort::Edit => parts.extend(changes(lane, tool, open, window, cx)),
         Sort::Test | Sort::Build | Sort::Run => {
             let does = tool.command.as_deref().map(command::kind);
-            // What a command reads or lists is not for the chat's reader, unless it went wrong.
-            let quiet = matches!(does, Some(Mark::Read | Mark::List | Mark::Wait));
+            // That it waited is all there is to tell, unless it went wrong.
+            let quiet = matches!(does, Some(Mark::Wait));
             if told.runs() {
                 parts.extend(last_time(lane, told, cx));
                 // Read calmly, what it prints comes whole, once all of it is there.
@@ -200,14 +201,16 @@ pub fn came(
             }
         }
         Sort::Find => {
-            let back = returned(lane, tool, cx).filter(|back| back.failed.is_none());
-            if let Some(back) = back.filter(|_| told.outcome == Outcome::Complete) {
+            let found = told.outcome == Outcome::Complete && looks::finds(tool);
+            let back = found.then(|| returned(lane, tool, cx)).flatten();
+            if let Some(back) = back.filter(|back| back.failed.is_none()) {
                 parts.extend(places(lane, tool, &back, open));
             }
         }
         Sort::Web => parts.extend(pages(tool, open)),
         Sort::Agents => parts.extend(crew(lane, tool, cx)),
-        Sort::Read | Sort::Other => {}
+        // What it read is for the agent, and its line names it.
+        Sort::Read | Sort::List | Sort::Git | Sort::Other => {}
     }
     let shows_why = matches!(told.outcome, Outcome::Error | Outcome::Blocked) && !open;
     if shows_why
@@ -344,19 +347,28 @@ fn places(lane: &Rc<Lane>, tool: &Tool, back: &Returned, open: bool) -> Option<E
         line: None,
         text: " ".into(),
     };
-    let found = match &back.shown {
+    let mut found = match &back.shown {
         Some(_) => found::places(&back.text()),
         None => (0..back.lines.min(PLACES)).map(|_| blank()).collect(),
     };
-    if found.is_empty() {
+    // Of a command only what its lines tell by their numbers is a place.
+    let look = tool.looks().and_then(|reads| reads.looks.first());
+    let told = back.shown.is_none() || found.iter().all(|place| place.line.is_some());
+    if found.is_empty() || look.is_some() && !told {
         return None;
+    }
+    // One that searched a file alone leaves its name out.
+    if let Some(path) = look.and_then(|look| look.path.as_deref()) {
+        let nameless = found.iter_mut().filter(|place| place.file.is_empty());
+        nameless.for_each(|place| place.file = path.to_owned());
     }
     let count = if open || found.len() == PLACES + 1 {
         found.len()
     } else {
         found.len().min(PLACES)
     };
-    let word = tool.query.clone().unwrap_or_default();
+    let text = look.and_then(|look| look.text.as_deref());
+    let word = text.or(tool.query.as_deref()).unwrap_or_default();
     let rows = found[..count].iter().enumerate().map(|(at, place)| {
         let same = at > 0 && found[at - 1].file == place.file;
         let name = match same {
@@ -365,7 +377,7 @@ fn places(lane: &Rc<Lane>, tool: &Tool, back: &Returned, open: bool) -> Option<E
         };
         // Of a file alone its folder tells more than its name.
         let text: Vec<Child> = match place.line {
-            Some(_) => code::wanted(place.text.trim_start(), &word),
+            Some(_) => code::wanted(place.text.trim_start(), word),
             None => {
                 let folders = place.file.len() - name.len();
                 vec![place.file[..folders].to_owned().into()]

@@ -11,7 +11,7 @@ use crate::{
     model::{Agent, Message, StepStatus, Tool, names},
     text::links,
     ui::{Code, Lines as _, ModelMark},
-    work::{lane::Lane, plan::Step, printing},
+    work::{lane::Lane, looks, plan::Step, printing},
 };
 use gpui_kit::{App, Window};
 use std::rc::Rc;
@@ -26,7 +26,7 @@ pub fn glance(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -
     let tool = &told.tool;
     match told.sort {
         Sort::Edit => written(lane, tool, cx),
-        Sort::Read => read(lane, tool, cx),
+        Sort::Read | Sort::List | Sort::Git => read(lane, tool, cx),
         Sort::Find => found(lane, tool, cx),
         Sort::Web => pages(tool),
         Sort::Agents => helpers(lane, tool, cx),
@@ -81,13 +81,14 @@ fn numbered(rows: impl Iterator<Item = (Option<u64>, String)>) -> Option<El> {
     (!rows.is_empty()).then(|| el("pre.look-code").children(rows))
 }
 
-/// The beginning of what it read.
+/// The beginning of what it read, with the numbers of the lines where they are those of one file.
 fn read(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<El> {
     let back = returned(lane, tool, cx)?;
     let code = back.streams().into_iter().next()?;
+    let file = looks::file(tool).is_some();
     let lines = (0..code.count().min(ROWS)).map(|at| {
-        let number = code.first.unwrap_or(1) + at as u64;
-        (Some(number), code.line(at).text.to_owned())
+        let number = file.then(|| code.first.unwrap_or(1) + at as u64);
+        (number, code.line(at).text.to_owned())
     });
     numbered(lines)
 }

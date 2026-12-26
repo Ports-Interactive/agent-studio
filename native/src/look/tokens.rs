@@ -180,6 +180,7 @@ tokens! {
     quota_excess: color = "--quota-excess",
     quota_share_stripe: color = "--quota-share-stripe",
     time_model: color = "--time-model",
+    time_reading: color = "--time-reading",
     time_work: color = "--time-work",
     time_hold: color = "--time-hold",
     time_overhead: color = "--time-overhead",

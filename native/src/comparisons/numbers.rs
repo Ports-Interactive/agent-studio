@@ -113,6 +113,7 @@ pub(super) fn counted_of(messages: &[Message]) -> Vec<Message> {
             model_name: reply.model_name.clone(),
             duration_ms: reply.duration_ms,
             time_spent: reply.time_spent.clone(),
+            time_told: reply.time_told.clone(),
             file_changes: reply.file_changes.clone(),
             ..Message::default()
         }

@@ -4,9 +4,10 @@ mod tests;
 
 use super::{
     outcome::is_background,
-    visual::{does, is_command, is_edit, is_named, publishes_artifact},
+    visual::{does, is_command, is_edit, is_named, publishes_artifact, ran},
 };
 use crate::model::{Category, Tool};
+use agent_studio_core::command_reads::Act;
 
 /// A kind of action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -16,6 +17,10 @@ pub enum Kind {
     Read,
     Edit,
     Files,
+    /// A folder that was listed.
+    Folder,
+    /// What a command asked Git without changing anything: its log, its status, a diff.
+    Git,
     Command,
     Search,
     Browse,
@@ -62,6 +67,14 @@ impl Kind {
         match tool.operation.as_deref().unwrap_or_default() {
             "viewImage" => Self::Image,
             "generateImage" => Self::Generated,
+            // A command goes by all it does, whatever its CLI calls it.
+            operation if ran(tool, operation) => match tool.act() {
+                Some(Act::Read) => Self::Read,
+                Some(Act::Search) => Self::Files,
+                Some(Act::List) => Self::Folder,
+                Some(Act::Git) => Self::Git,
+                None => Self::Command,
+            },
             _ if does(tool, "read") || is_named(tool, &READS) => Self::Read,
             _ if is_edit(tool) => Self::Edit,
             "glob" | "grep" => Self::Files,

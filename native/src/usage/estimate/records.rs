@@ -62,6 +62,8 @@ pub struct Record {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Times {
     pub model: f64,
+    /// As its computer told it: of a reply from before 2026-12-26 it is within `work`.
+    pub reading: f64,
     pub work: f64,
     pub hold: f64,
     pub rest: f64,
@@ -76,6 +78,7 @@ impl Times {
             let (kind, seconds) = (Kind::of(name), *ms as f64 / 1000.);
             match kind.family() {
                 Family::Model => times.model += seconds,
+                Family::Reading => times.reading += seconds,
                 Family::Work => times.work += seconds,
                 Family::Hold => times.hold += seconds,
                 Family::Overhead | Family::Unknown => times.rest += seconds,
@@ -96,11 +99,12 @@ impl Times {
     }
 
     pub fn all(&self) -> f64 {
-        self.model + self.work + self.hold + self.rest
+        self.model + self.reading + self.work + self.hold + self.rest
     }
 
     pub fn add(&mut self, other: &Self) {
         self.model += other.model;
+        self.reading += other.reading;
         self.work += other.work;
         self.hold += other.hold;
         self.rest += other.rest;
@@ -218,11 +222,12 @@ impl Reading {
 
 /// What a reply records as waiting for someone or something else, using no model. Sub-agents it left
 /// in the background use theirs while it waits for them, but few replies do.
-const WAITING: [&str; 7] = [
+const WAITING: [&str; 8] = [
     "user",
     "held",
     "slot",
     "turn",
+    "reading",
     "commands",
     "background",
     "resting",

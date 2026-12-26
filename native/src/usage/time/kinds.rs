@@ -6,6 +6,7 @@ pub enum Kind {
     Thinking,
     Writing,
     Calls,
+    Reading,
     Commands,
     Tools,
     Agents,
@@ -30,6 +31,7 @@ impl Kind {
             "thinking" => Self::Thinking,
             "writing" => Self::Writing,
             "calls" => Self::Calls,
+            "reading" => Self::Reading,
             "commands" => Self::Commands,
             "tools" => Self::Tools,
             "agents" => Self::Agents,
@@ -49,6 +51,7 @@ impl Kind {
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::Reading => "Reading",
             Self::Commands => "Commands",
             Self::Tools => "Tools",
             Self::Agents => "Sub-agents",
@@ -89,6 +92,7 @@ impl Kind {
     pub fn family(self) -> Family {
         match self {
             Self::Waiting | Self::Thinking | Self::Writing | Self::Calls => Family::Model,
+            Self::Reading => Family::Reading,
             Self::Commands | Self::Tools | Self::Agents | Self::Hooks => Family::Work,
             Self::User
             | Self::Background
@@ -106,6 +110,7 @@ impl Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Family {
     Model,
+    Reading,
     Work,
     Hold,
     Overhead,
@@ -113,8 +118,9 @@ pub enum Family {
 }
 
 impl Family {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Model,
+        Self::Reading,
         Self::Work,
         Self::Hold,
         Self::Overhead,
@@ -124,6 +130,7 @@ impl Family {
     pub fn name(self) -> &'static str {
         match self {
             Self::Model => "Model",
+            Self::Reading => "Reading",
             Self::Work => "Commands and tools",
             Self::Hold => "On hold",
             Self::Overhead => "Overhead",
@@ -133,7 +140,7 @@ impl Family {
 }
 
 /// Milliseconds by family.
-pub(super) type Spent = [f64; 5];
+pub(super) type Spent = [f64; 6];
 
 /// A family's part of a stretch of time.
 #[derive(Clone, Copy, Debug, PartialEq)]

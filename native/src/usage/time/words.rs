@@ -2,7 +2,7 @@
 //! timeline names, and all of it as Markdown.
 use super::{
     kinds::Makeup,
-    report::{Call, Measurement, Report, Step},
+    report::{Call, Group, Measurement, Report, Step},
 };
 use crate::{
     format,
@@ -124,8 +124,8 @@ impl Written {
 }
 
 /// The report as Markdown, to paste into a chat or a note (`timeReportMarkdown`): every share, the
-/// steps, the sub-agents, the kinds of command, and the calls that took longest, `rows` of each
-/// list, a command by the line that names it.
+/// steps, the sub-agents, the kinds of reading and of command, and the calls that took longest,
+/// `rows` of each list, a command by the line that names it.
 pub fn markdown(report: &Report, title: &str, scope: &str, rows: usize) -> String {
     let several = report.replies > 1;
     let over = match several {
@@ -208,9 +208,9 @@ pub fn markdown(report: &Report, title: &str, scope: &str, rows: usize) -> Strin
         [format!("{verdict}{of}"), cell(&beside)]
     });
     let columns = ["Kind", "Time", "Calls"];
-    written.table("Commands by kind", columns, &report.commands, |group| {
-        [group.name().into(), time(group.ms), group.count.to_string()]
-    });
+    let group = |group: &Group| [group.name().into(), time(group.ms), group.count.to_string()];
+    written.table("Reading by kind", columns, &report.reading, group);
+    written.table("Commands by kind", columns, &report.commands, group);
     let call = |call: &Call| {
         let count = Some(times(call)).filter(|times| !times.is_empty());
         let count = count.unwrap_or_else(|| "once".into());

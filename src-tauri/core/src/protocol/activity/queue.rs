@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(begun.status, "running");
         let waited = begun.wait_ms.expect("how long it waited");
         assert!(waited >= 40, "{waited}");
-        assert_eq!(begun.wait(), Some(Wait::Tool));
+        assert_eq!(begun.wait(), Some(Wait::Read));
         assert!(serde_json::to_value(begun)
             .unwrap()
             .get("waiting")

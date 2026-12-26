@@ -70,7 +70,7 @@ pub struct Agent {
     pub background: bool,
     pub calls: usize,
     pub failed: usize,
-    /// Its own calls, and the rest, which is its model.
+    /// What it read, its other calls, and the rest, which is its model.
     pub makeup: Makeup,
     pub reply: usize,
 }
@@ -90,15 +90,15 @@ impl Agent {
     }
 }
 
-/// Commands of a kind.
+/// Commands of a kind, or calls that looked at something alike.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Commands {
+pub struct Group {
     pub mark: Mark,
     pub ms: f64,
     pub count: usize,
 }
 
-impl Commands {
+impl Group {
     pub fn name(&self) -> &'static str {
         match self.mark {
             Mark::Test => "Tests",
@@ -170,8 +170,10 @@ pub struct Report {
     /// The stretches between the model's notes, in order.
     pub notes: Vec<Step>,
     pub agents: Vec<Agent>,
-    /// Commands by what they did, longest first.
-    pub commands: Vec<Commands>,
+    /// What only looked, by what it looked at, longest first.
+    pub reading: Vec<Group>,
+    /// Commands by what they did, longest first, but those that only looked.
+    pub commands: Vec<Group>,
     /// By the time the calls themselves ran, longest first.
     pub ran: Vec<Call>,
     /// By the time the model took to write them, longest first.

@@ -7,8 +7,9 @@ mod tests;
 pub use files::file_language;
 use files::{is_code, is_image};
 
-use super::{changes::relative_path, command};
+use super::command;
 use crate::model::{Category, Tool};
+use agent_studio_core::command_reads::{Act, Look, Reads, short_path, summary};
 use gpui_kit::SharedString;
 
 /// What a call's icon says it does.
@@ -189,11 +190,18 @@ pub fn is_edit(tool: &Tool) -> bool {
     does(tool, "edit") || is_named(tool, &NAMES)
 }
 
-/// How the call's row shows it (`toolVisual`), its paths within `folder`. `new_file` says that the
+/// Whether a call of this operation ran a command that is known, which says what it is.
+pub fn ran(tool: &Tool, operation: &str) -> bool {
+    let command = tool.command.as_deref().is_some_and(|own| !own.is_empty());
+    command && operation != "monitor" && tool.category != Category::Skill
+}
+
+/// How the call's row shows it (`toolVisual`), its paths by their last part, within `folder` where they
+/// lie there. `new_file` says that the
 /// file it edited was not there before.
 pub fn visual(tool: &Tool, folder: Option<&str>, new_file: bool) -> Visual {
     let path = tool.path.as_deref().filter(|path| !path.is_empty());
-    let within = path.map(|path| relative_path(path, folder));
+    let within = path.map(|path| short_path(path, folder));
     let full = path.map(str::to_owned);
     let named = |mark| Visual::new(mark, tool.name.clone());
     if tool.category == Category::Hook {
@@ -214,15 +222,12 @@ pub fn visual(tool: &Tool, folder: Option<&str>, new_file: bool) -> Visual {
         let detail = within.map(SharedString::from).or(tool.detail.clone());
         return named(Mark::Skill).detail(detail).hint(full);
     }
-    // A shell read Codex reported without a path still shows by its command.
-    let by_command = tool.command.is_some() && path.is_none();
-    if (does(tool, "read") || is_named(tool, &["Read", "Read file"])) && !by_command {
-        let mark = match path.unwrap_or_default() {
-            path if is_image(path) => Mark::Image,
-            path if is_code(path) => Mark::Code,
-            _ => Mark::File,
-        };
-        return named(mark).detail(within).hint(full);
+    // A command goes by all it does, whatever its CLI calls it.
+    if ran(tool, tool.operation.as_deref().unwrap_or_default()) {
+        return of_command(tool, folder);
+    }
+    if does(tool, "read") || is_named(tool, &["Read", "Read file"]) {
+        return named(of_file(path)).detail(within).hint(full);
     }
     if does(tool, "monitor") {
         let title = tool.detail.clone().unwrap_or_else(|| tool.name.clone());
@@ -231,7 +236,7 @@ pub fn visual(tool: &Tool, folder: Option<&str>, new_file: bool) -> Visual {
             .hint(tool.command.clone());
     }
     if is_command(tool) {
-        return of_command(tool);
+        return of_command(tool, folder);
     }
     if is_edit(tool) {
         return of_edit(tool, within, new_file, folder);
@@ -278,13 +283,50 @@ pub fn visual(tool: &Tool, folder: Option<&str>, new_file: bool) -> Visual {
     named(Mark::Tool).detail(query.or(within).or(tool.detail.clone()))
 }
 
-/// A command under what it was described as, or itself as code.
-fn of_command(tool: &Tool) -> Visual {
+/// The icon of a file that was read.
+fn of_file(path: Option<&str>) -> Mark {
+    match path.unwrap_or_default() {
+        path if is_image(path) => Mark::Image,
+        path if is_code(path) => Mark::Code,
+        _ => Mark::File,
+    }
+}
+
+/// The icon of a command that only looks: of one file its own, as a read's is.
+fn of_looks(reads: &Reads) -> Mark {
+    let files = reads.looks.iter().filter(|look| look.act == Act::Read);
+    let files: Vec<Option<&str>> = files.map(|Look { path, .. }| path.as_deref()).collect();
+    match (reads.act(), files.as_slice()) {
+        (Act::Search, _) => Mark::Grep,
+        (Act::List, _) => Mark::List,
+        (Act::Git, _) => Mark::Git,
+        (Act::Read, [first, rest @ ..]) if rest.iter().all(|own| own == first) => of_file(*first),
+        (Act::Read, _) => Mark::File,
+    }
+}
+
+/// A command under what it was described as, or itself as code. One that only looks says what it looked
+/// at.
+fn of_command(tool: &Tool, folder: Option<&str>) -> Visual {
     let described = tool.detail.clone().filter(|detail| !detail.is_empty());
     let Some(command) = &tool.command else {
         let title = described.unwrap_or_else(|| tool.name.clone());
         return Visual::new(Mark::Terminal, title);
     };
+    if let Some((reads, looked)) = tool
+        .looks()
+        .and_then(|reads| Some((reads, summary(reads, folder)?)))
+    {
+        let title = match reads.act() {
+            Act::Read => "Read",
+            Act::Search => "Search",
+            Act::List => "List",
+            Act::Git => "Check Git",
+        };
+        return Visual::new(of_looks(reads), described.unwrap_or(title.into()))
+            .detail(Some(looked.text()))
+            .hint(Some(looked.whole));
+    }
     let (mark, text) = (command::kind(command), command::named(command));
     let visual = match described {
         Some(described) => Visual::new(mark, described).detail(Some(text)),
@@ -307,7 +349,7 @@ fn of_edit(tool: &Tool, within: Option<String>, new_file: bool, folder: Option<&
     let files = fact(tool, "Files");
     let of_files = files.map(|files| {
         let mut lines = files.split('\n');
-        let first = relative_path(lines.next().unwrap_or_default(), folder);
+        let first = short_path(lines.next().unwrap_or_default(), folder);
         match lines.count() {
             0 => first,
             more => format!("{first} and {more} more"),

@@ -513,7 +513,10 @@ fn change(message: &mut Message, places: &mut Places, event: Event) -> Applied {
         Event::TimeSpent(spent) if assistant && own(&spent.run_id) => {
             match latest(&mut message.time_spent, spent, |spent| spent.revision) {
                 Nothing => Nothing,
-                _ => Clock,
+                _ => {
+                    message.time_told = None;
+                    Clock
+                }
             }
         }
         Event::Reasoning(reasoning) if assistant && !reasoning.text.is_empty() => {

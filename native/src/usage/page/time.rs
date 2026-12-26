@@ -1,5 +1,5 @@
-//! Where the time of all chats went over a period: the model, commands, waiting and the rest, how much
-//! of it waited for the user and for the computer, and the chats that took longest.
+//! Where the time of all chats went over a period: the model, reading, commands, waiting and the rest, how
+//! much of it waited for the user and for the computer, and the chats that took longest.
 use super::{periods, shows, while_shown, wide_in};
 use crate::{
     format::Millis,
@@ -104,6 +104,7 @@ impl TimeView {
         };
         let parts = [
             ("t1", "Model", all.model),
+            ("t5", "Reading", all.reading),
             ("t2", "Commands", all.work),
             ("t3", "Waiting", all.hold),
             ("t4", "The rest", all.rest),

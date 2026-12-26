@@ -165,7 +165,8 @@ fn name(path: &str, among: &[&str], folder: Option<&str>) -> String {
     }
 }
 
-fn lines_text(lines: &[Lines]) -> String {
+/// Some lines of a file as a row names them: `1–30, 60–100`, `from 100`, `last 20 lines`.
+pub fn lines_text(lines: &[Lines]) -> String {
     let lines = lines.iter().map(|(first, last)| match (*first, *last) {
         (-1, _) => "last line".to_owned(),
         (first, _) if first < 0 => format!("last {} lines", -first),

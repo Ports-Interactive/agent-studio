@@ -3,7 +3,7 @@
 use super::{
     came, inside,
     items::{Item, Sort, What, summed, words},
-    step::{self, Told, flips, opened, sign},
+    step::{self, Told, flips, looked, opened, sign},
     tree::{Around, Leaf, around, leaf},
 };
 use crate::{
@@ -19,9 +19,11 @@ use crate::{
     work::{
         self, compaction,
         lane::Lane,
+        looks,
         outcome::{self, Outcome},
     },
 };
+use agent_studio_core::command_reads::{Act, summary};
 use gpui_kit::{App, SharedString, Window};
 use std::rc::Rc;
 
@@ -128,7 +130,7 @@ fn draw(
             let own = found.map(|(compaction, runs)| compacted(&compaction, runs));
             section.child(el("span")).child(el("div").children(own))
         }
-        What::Looks(calls) if calls.len() > 1 => looks(lane, calls, section, window, cx),
+        What::Looks(calls) if calls.len() > 1 => files(lane, calls, section, window, cx),
         What::Looks(calls) | What::Step(calls) => steps(lane, calls, section, window, cx),
         What::Group(calls) => group(lane, calls, section, window, cx),
         // What it shows has entries of its own (`stretch::entries`).
@@ -222,7 +224,7 @@ pub fn compacted(own: &Compaction, runs: bool) -> El {
 }
 
 /// Files read one after another.
-fn looks(
+fn files(
     lane: &Rc<Lane>,
     calls: &Rc<[usize]>,
     section: El,
@@ -244,13 +246,16 @@ fn looks(
     let runs = told.iter().any(Told::runs);
     let name = SharedString::from(format!("looks:{}", first.tool.id));
     let open = lane.is_open(&name, cx);
-    let names: Vec<String> = told.iter().map(|own| own.name().to_string()).collect();
+    let folder = lane.folder(cx);
+    let reads = || told.iter().filter_map(|own| own.reads.as_ref());
+    let files = looks::count(reads(), Act::Read, folder.as_deref());
+    let names = summary(&looks::all(reads(), folder.as_deref()), folder.as_deref());
     let took: u64 = told.iter().filter_map(|own| own.tool.own_elapsed()).sum();
     let took = took as f64 / 1000.;
     let verb = if runs { "Reading" } else { "Read" };
     let what = el("span.st-what")
-        .child(el("span").child(format!("{verb} {}", many(told.len(), "file", "files"))))
-        .children((!open).then(|| el("code").child(names.join(", "))));
+        .child(el("span").child(format!("{verb} {}", many(files, "file", "files"))))
+        .children(names.filter(|_| !open).map(|names| looked(&names)));
     let head = el("button.st-head")
         .key(lane.key(&name))
         .expanded(open)
@@ -400,7 +405,9 @@ fn group(
             .iter()
             .filter_map(|at| Step::of(lane, message, *at, cx));
         let failed = |tool: &Tool| Some(came::score(lane, message, tool, cx)?.failed);
-        (steps.collect::<Vec<_>>(), summed(message, calls, failed))
+        let folder = lane.folder(cx);
+        let sum = summed(message, calls, folder.as_deref(), failed);
+        (steps.collect::<Vec<_>>(), sum)
     }) else {
         return section;
     };

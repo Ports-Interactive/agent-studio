@@ -1,5 +1,21 @@
 # Verification — 2026-09-08
 
+## A rewind leaves what is open beside the chat in 2.0 — 2026-12-26
+
+The user, on 2.0.2: "On rewind it seems like it's closing the opened artifact, can you investigate that, if that's the case, fix it?"
+
+- Cause: it was meant to, since Rewind was first written, which nobody had asked for. The window let go of every page and file the chat had opened, with where each was read, and emptied the side panel; 1.x's page, which a phone has too, closed the chat's artifact. Both did so as a rewind was taken back as well, and whichever reply had made what was open. The design's page never did.
+- Change (`native/src/panels`, `native/src/history`; `+page.svelte` and `side-panels.ts`): a rewind changes the messages, and what stands beside them stays as its reader has it. What the closing had hidden, and is mended with it:
+  - The chat's newest card of an artifact is an earlier one after a rewind, which counted as news: a claude.ai page would have loaded again, and a page of a reply's own gone back a version. What a chat has had before is no news now.
+  - The window reads the chat again then, and had the reply it ends with report what it once made: the panel would have gone to that. Each report counts once now, whichever reply is the last, and also where it did not ask to be opened.
+  - What a rewind took back gives way to the next page a reply opens, though its reader had opened it, which otherwise keeps its place.
+  - A file whose reply was taken back shows without Open large and Save, which find it by that reply.
+- Tests: 9 new ones of the window go through a rewind, its undoing and the next message with a claude.ai artifact, a page with versions, one looked back at, one that follows what is written to it, a file and a sub-agent. On the code before, the five that were written by then found nothing beside the chat once it was rewound. With each of seven parts of the change taken out alone, the test meant for it fails. Two browser tests in place of the one that held the closing, and a unit test.
+- All 1,745 of `native` pass on the merged branch, 22 opt-in ones ignored. Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`. The page: `npm run check`, the unit tests that reach what changed, and 74 browser tests of artifacts, rewinds, side panels, sub-agents, started chats and reading places in Edge and WebKit.
+- In a real window (on a desktop nobody sees): `native-web-smoke whole` rewinds a chat to before the reply that made the page beside it, and takes that back. The page is there all along, and the same to the pixel after either. `pages` and `made` pass.
+- Choice of mine, not confirmed: what the rewind takes back stays open as well, until it is closed or the next reply opens another.
+- Not exercised: a real claude.ai artifact, for which a browser that only notes what it is asked stood in.
+
 ## A reply that ended shows no cards of the chats it started — 2026-12-26
 
 The user, with a picture of two such cards, both Finished, under a reply of 2.0: "Can you stop showing the spawned subchats cards at the bottom of the agent reply (on the finished)?"

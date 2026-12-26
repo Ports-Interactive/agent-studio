@@ -373,6 +373,31 @@ test('several due chats keep keyboard focus in the list as each is handled', asy
   await expect(snoozed(page).getByRole('group')).toHaveText([/Second snoozed/]);
 });
 
+test('chats that are back stand by project, as the folders do', async ({ page }) => {
+  await start(page);
+  await chats(page, 'Studio one', 'Atlas one', 'Studio two', 'Atlas two');
+  await page.evaluate(() => {
+    const workspace = JSON.parse(localStorage.getItem('test-workspace')!);
+    for (const chat of workspace.conversations)
+      if (chat.title.startsWith('Atlas'))
+        chat.location.path = chat.location.path.replace('studio', 'atlas');
+    localStorage.setItem('test-workspace', JSON.stringify(workspace));
+  });
+  await page.reload();
+  await expect(loaded(page)).toBeEnabled();
+  // By turns, the last of atlas last, where each is by now.
+  await tab(page, 'History').click();
+  for (const [at, name] of ['Studio one', 'Atlas one', 'Studio two', 'Atlas two'].entries()) {
+    await row(page, 'history', name).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Snooze' }).click();
+    await expect.poll(async () => (await snoozes(page)).length).toBe(at + 1);
+  }
+  await startApp(page);
+  // The folder used first is first, and in each the chat snoozed last.
+  const names = snoozed(page).getByRole('group');
+  await expect(names).toHaveText([/Studio two/, /Studio one/, /Atlas two/, /Atlas one/]);
+});
+
 test('the snoozed list fits the phone drawer with touch-sized choices @webkit', async ({
   page,
 }) => {

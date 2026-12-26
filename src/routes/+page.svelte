@@ -450,6 +450,7 @@
     knownLocations,
     projectLocation,
     conversationLocation,
+    byProject,
     firstUses,
     groupConversations,
     historySectionId,
@@ -3166,8 +3167,14 @@
     const matched = new Set(recent.map((c) => c.id));
     return chats.filter((c) => matched.has(c.id));
   };
-  const listedSnoozes = $derived(searched(dueChats));
-  const listedResets = $derived(searched(resetChats));
+  // Those of a project stand together, the projects as their folders do (requested 2026-12-26:
+  // "group/sort the snoozed by their project").
+  const ofProjects = (chats: Conversation[]) =>
+    chats.length > 1
+      ? byProject(chats, workspace.fleet, installation, sidebarPlaces, sidebarUses)
+      : chats;
+  const listedSnoozes = $derived(ofProjects(searched(dueChats)));
+  const listedResets = $derived(ofProjects(searched(resetChats)));
   const heldChat = (id: string) => workspace.conversations.find((c) => c.id === id);
   // Whether a chat is the one on screen, also as the lead chat of the comparison on screen: its
   // row, and a card atop Active, show it as the open chat.

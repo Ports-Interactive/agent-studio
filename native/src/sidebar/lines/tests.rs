@@ -350,7 +350,7 @@ fn snoozed_chats_stand_atop_history_however_that_is_arranged() {
         section("today", &[("one", &["a"])]),
         section("yesterday", &[("one", &["b"])]),
     ]);
-    board.groups.history.snoozed = ids(&["x", "y"]);
+    board.groups.history.snoozed = vec![ids(&["x", "y"])];
     board.groups.history.pinned = vec![Pinned {
         id: "p".into(),
         location: None,
@@ -396,7 +396,7 @@ fn what_each_line_is_folded_by_hides_what_is_beneath_it() {
     active.groups.active.pinned = pinned.clone();
     active.under.rows.insert("a".into(), ids(&["s"]));
     let (mut history, _) = past(vec![section("today", &[("one", &["c"])])]);
-    history.groups.history.snoozed = ids(&["x"]);
+    history.groups.history.snoozed = vec![ids(&["x"])];
     history.groups.history.pinned = pinned;
     let rows = [at_rest("a"), at_work("s")];
     // The lines and their keys, with what `folded` hides folded away.
@@ -438,8 +438,8 @@ fn what_each_line_is_folded_by_hides_what_is_beneath_it() {
 #[test]
 fn chats_that_are_back_and_pinned_ones_come_above_the_folders() {
     let mut board = board(vec![section("pc", &[("one", &["a"])])]);
-    board.due = vec!["x".into(), "y".into()];
-    board.reset = vec!["z".into()];
+    let back = |id: &str, reset: bool| (SharedString::from(id.to_owned()), reset);
+    board.backs = Rc::new([vec![back("x", false), back("y", false), back("z", true)]]);
     board.groups.active.pinned = vec![Pinned {
         id: "p".into(),
         location: None,
@@ -451,6 +451,34 @@ fn chats_that_are_back_and_pinned_ones_come_above_the_folders() {
     let after = lines[0].height + 10.;
     let at = [0., after, after + 30., after + 71., after + 101.];
     assert_eq!(tops(&lines), at, "{lines:?}");
+    // Those of another project stand eleven apart from them, in the same box.
+    let before = lines[0].height;
+    board.backs = Rc::new([
+        vec![back("x", false), back("y", false)],
+        vec![back("z", true)],
+        vec![back("w", false)],
+    ]);
+    let (lines, _) = laid(&board, &Lists::default(), &[]);
+    assert_eq!(lines[0].height, before + 31. + 2. * 11.);
+}
+
+#[test]
+fn snoozed_chats_of_two_projects_stand_apart() {
+    let (mut board, mut lists) = past(vec![section("today", &[("one", &["a"])])]);
+    board.groups.history.snoozed = vec![ids(&["x", "y"]), ids(&["z"])];
+    let shown = |lists: &Lists| {
+        let (lines, _) = arranged(&board, lists, &Arranged::default(), &|_| None);
+        (said(&lines, &board, Scope::History), tops(&lines))
+    };
+    let (lines, at) = shown(&lists);
+    let atop = ["seek", "snoozed", "chat:x", "chat:y", "chat:z"];
+    assert_eq!(lines[..5], atop);
+    // Eleven between the two, and no more than before beneath the heading and after the last.
+    assert_eq!(at[..6], [0., 40., 70., 101., 143., 184.]);
+    lists.fold_silently("snoozed");
+    let (lines, at) = shown(&lists);
+    assert_eq!(lines[..3], ["seek", "snoozed", "section:history/today"]);
+    assert_eq!(at[2], 80.);
 }
 
 fn ids(ids: &[&str]) -> Vec<SharedString> {

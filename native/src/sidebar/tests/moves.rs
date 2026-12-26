@@ -133,6 +133,21 @@ fn folders_move_with_their_chats(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_snoozed_chats_of_a_folder_go_where_it_does(cx: &mut TestAppContext) {
+    let (_, cx) = super::chats::of_projects(cx);
+    let studio = folder(STUDIO, cx);
+    click("list/chats", cx);
+    tab_to(&studio, cx);
+    keys("alt-down", cx);
+    assert_eq!(rows(cx), ["tools3", "studio3"]);
+    let by_project = ["tools2", "tools1", "studio2", "studio1", "own2", "own1"];
+    assert_eq!(of_kind("card:", cx), by_project);
+    assert_eq!(focused(cx).as_deref(), Some(studio.as_str()));
+    click("list/history", cx);
+    assert_eq!(rows(cx)[..6], by_project);
+}
+
+#[gpui_kit::test]
 fn the_keyboard_moves_a_chat_which_keeps_it(cx: &mut TestAppContext) {
     let (_, cx) = three(cx);
     click("list/chats", cx);

@@ -95,16 +95,19 @@ fn draw(
                 false => el("div.empty").key("empty"),
             }
         }
-        Line::Backs(chats) => {
+        Line::Backs(projects) => {
             let list = list.clone();
             let place = move |id: &SharedString, cx: &mut App| {
                 let key = card_focus(&format!("card:{id}"));
                 list.update(cx, |list, cx| list.handle(&key, cx))
             };
-            rows::backs(chats, place, &of, cx)
+            rows::backs(projects, place, &of, cx)
         }
         Line::Snoozed => {
-            let count = shown.board.borrow().group_of(scope).snoozed.len();
+            let count = {
+                let board = shown.board.borrow();
+                board.group_of(scope).snoozed.iter().flatten().count()
+            };
             let heading = Heading::new("Snoozed", is_folded("snoozed", cx)).icon("alarm-clock");
             let heading = heading.note(count.to_string());
             headings::group(heading.draw(&key, &held, headings::folds("snoozed".into())))

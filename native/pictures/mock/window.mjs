@@ -112,8 +112,9 @@ const signedOut = (name) => {
   return { accounts: { ...world.accounts, statuses: { ...statuses, [connectionId]: { ...statuses[connectionId], auth: 'login' } } } };
 };
 MORE.out = signedOut('forecast');
-/** Chats put away, three of them snoozed since the app started last, the first of those last. */
-const snoozed = ['forecast', 'radio', 'neap'].map(chat), putAway = [...snoozed, chat('names')];
+/** Chats put away, five of them of two projects and of none, snoozed since the app started last, the first of those
+    last. */
+const snoozed = ['forecast', 'radio', 'neap', 'photo', 'left'].map(chat), putAway = [...snoozed, chat('names')];
 MORE.snoozed = {
   conversations: world.conversations.map((one) => (putAway.includes(one.id) ? { ...one, archived: true } : one)),
   snoozes: snoozed.map((id, at) => ({ conversationId: id, lastMessageId: world.conversations.find((one) => one.id === id).messages.at(-1).id, at: `2026-12-24T21:0${9 - at}:00.000Z` })),

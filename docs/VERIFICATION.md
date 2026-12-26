@@ -1,5 +1,18 @@
 # Verification — 2026-09-08
 
+## Snoozed chats stand by project — 2026-12-26
+
+The user: "Can you also group/sort the snoozed by their project? (give some options for me to pick before proceeding)".
+
+- Asked first: four ways, drawn as the window draws its rows, at the width of the user's sidebar and with their nine snoozed chats, five of `bluevox` and four of `bluevox-next`. A heading for each project; sorted, each row naming its own; sorted, named once; and first in their own folder. They picked the third.
+- Change (`native/src/sidebar`, `window.css`): Back again and History's Snoozed list the chats of a project together, the projects in the order the folders have in every list, in each the chat snoozed last first, and in Back again those a usage limit let go of after them. The first of a project alone ends with the icon and the name, so that the other titles get the whole row, and a line parts it from the project before. As that chat goes, the next one names the project, where it was. Assistive technology hears the project of each. Pinned chats stay in the order their user gave them.
+- The page that 1.x and the Viewer share sorts its Snoozed and its Limit reset cards the same way (`byProject` in `src/lib/locations.ts`). Each keeps the icon of its folder.
+- Found by its pictures: a line one pixel high came out one or two pixels of a display at 150% thick, by where it fell, so that two in one box differed. It is drawn as the one between two days is by now, which is as strong everywhere.
+- Tests: how the projects stand and what begins each, the room between two, the snoozed chats of a folder that is moved by hand, and in the whole window both lists with their labels, their names as they are read aloud and the next chat's place as the first goes. The lists that change by chance have projects among their snoozed rows now; their long run, 60,000 lists of 40 changes each, never ran in a debug build, as its seeds went past 64 bits, and does. All 1,726 tests of `native` pass on the merged code, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; and `native-window-smoke` in the real window.
+- The page: `npm run check`, the unit tests of what changed and those that read the source, `snooze.spec.ts` in Edge with a new test of two projects, its test of the phone's list in WebKit as well, and in Edge the tests of the Limit reset cards and of the folders' order. The first run, beside a dozen other chats' work, missed time limits while the page server warmed up, and passed with more time.
+- Looked at over the user's own list, both tabs, at 433 px (kept on the computer), and over the sample world in the first look, the light one, in pixels, as a terminal, and in the compact one with two lines to a row.
+- Choices of mine, not confirmed: the chats a usage limit let go of go along with the others; with two lines to a row every row names its folder on its second line, as all rows do in that look; the cards of the page a phone has.
+
 ## What a command prints shows while it runs, on 2.0 — 2026-12-26
 
 The user: "Is it possible to see the live output of the shell? Is there any cost to this?", and then "I'm asking more visually, it wouldn't change anything to agents, I just want to know if I could see what the command is outputting in real time and if that can affect the performance of the command itself (the command run end up slower)". Measured first, then offered for 2.0 (open a running command and see its lines appear as they print), the user: "Yes".

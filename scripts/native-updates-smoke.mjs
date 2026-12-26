@@ -161,7 +161,7 @@ async function main() {
     });
   /** The chats, all of which a start of the app moves to History. */
   const lists = async (window, chats) => {
-    await window.click('TabItem', `History ${chats.length}`);
+    await window.click('TabItem', /^History/);
     await window.find('Button', new RegExp(`^${chats[0].title}`));
   };
   const ready = (window) => window.find('Button', 'Restart to update', 90_000);
@@ -207,7 +207,8 @@ async function main() {
     await ready(updated);
     await updated.picture(join(qa, 'ready.png'));
     await updated.click('Button', 'Settings');
-    await updated.press(await updated.reach('CheckBox', /^Keep running in the system tray/));
+    await updated.click('Button', 'This computer');
+    await updated.press(await updated.reach('CheckBox', 'Keep running in the tray'));
     await until('The choice kept', () => {
       const file = join(data, 'tray.json');
       return existsSync(file) && readFileSync(file, 'utf8').includes('false');
@@ -229,10 +230,11 @@ async function main() {
         return page;
       page.close();
     });
-    await again.click('#conversation-tab-history');
-    await until('The chats in 1.x again', () =>
-      again.evaluate((title) => document.body.innerText.includes(title), chats[0].title),
-    );
+    await until('The chats in 1.x again', async () => {
+      // Its page has the tab before it read the chats, and then goes back to the first one.
+      await again.click('#conversation-tab-history');
+      return again.evaluate((title) => document.body.innerText.includes(title), chats[0].title);
+    });
     again.close();
     pass('1.x installed over 2.0 opened on the same chats');
   } catch (error) {

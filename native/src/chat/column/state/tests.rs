@@ -935,6 +935,29 @@ fn the_thumb_at_its_bottom_has_the_chat_at_its_end_however_long_it_is_held_there
     assert!(chat.follows() && !chat.column.is_moving());
 }
 
+/// Which way that goes is for the thumb to say, and not for where its place comes to lie as more comes below, or
+/// something gives way above.
+#[test]
+fn a_thumb_that_is_pulled_up_leaves_the_end_though_more_came_below() {
+    let rows: Vec<String> = (0..12).map(|at| format!("call{at}")).collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    for (count, by, follows) in [(12, -20., false), (12, 20., true), (2, 20., true)] {
+        let mut chat = Chat::new(10);
+        chat.live = true;
+        chat.column.lay_out_whole(true);
+        chat.comes("m10", &rows[..6]);
+        chat.frames(40);
+        assert!(chat.column.is_moving());
+        chat.column.start_drag();
+        chat.comes("m10", &rows[..count]);
+        chat.frame();
+        let before = chat.column.past();
+        chat.column.scroll_to(before + by);
+        chat.frame();
+        assert_eq!(chat.follows(), follows, "{by} with {count} rows");
+    }
+}
+
 #[test]
 fn the_wheel_turned_down_on_the_way_to_the_end_only_hastens_it() {
     let mut chat = on_its_way();
@@ -1143,7 +1166,7 @@ fn a_text_longer_than_the_view_shows_from_where_it_begins_and_then_as_its_reader
 /// at the top of the view, and no further, however slowly it comes and whatever comes after it.
 #[test]
 fn a_text_that_outgrows_the_view_is_shown_from_where_it_begins_as_it_is_written() {
-    for under in [30., 60., 80.] {
+    for (under, wait) in [(30., 40), (60., 40), (60., 200), (80., 40)] {
         let mut chat = Chat::new(20);
         chat.live = true;
         chat.high("now", under);
@@ -1151,7 +1174,7 @@ fn a_text_that_outgrows_the_view_is_shown_from_where_it_begins_as_it_is_written(
         let mut seen = f64::MAX;
         for lines in 1..60 {
             chat.writes("said", 24. * f64::from(lines));
-            chat.frames(40);
+            chat.frames(wait);
             assert!(chat.follows());
             if chat.shows().iter().any(|(row, _)| row == "said") {
                 seen = seen.min(chat.at("said"));
@@ -1171,6 +1194,24 @@ fn a_text_that_outgrows_the_view_is_shown_from_where_it_begins_as_it_is_written(
             "with what comes after it out of sight"
         );
     }
+}
+
+/// What gives way above it as it outgrows the view takes its beginning out of sight. Nobody read on for that.
+#[test]
+fn a_text_whose_beginning_was_moved_out_of_sight_is_not_passed() {
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    chat.high("call1", 200.);
+    chat.high("now", 60.);
+    chat.comes("m20", &["r20", "call1", "said", "now"]);
+    chat.writes("said", 410.);
+    chat.rest();
+    assert_eq!(chat.at("said"), 30.);
+    chat.turns_out("call1", 150.);
+    chat.writes("said", 1200.);
+    chat.rest();
+    assert!(chat.at("said") > -30., "{}", chat.at("said"));
+    assert!(chat.follows() && chat.left() > 600.);
 }
 
 /// One it stays at is read from there, whatever becomes of the rows above that.
@@ -1199,24 +1240,107 @@ fn a_text_that_is_shown_from_where_it_begins_keeps_its_place() {
     assert!(chat.follows() && chat.left() > 400.);
 }
 
-/// A message box that grows takes the end along, and what is said there with it: that is followed as it goes on.
+/// A message box that grows takes the end along, and what is said there with it: that is followed as it goes on,
+/// also where more of it comes at the same moment. A text that is read from its beginning stays with that.
 #[test]
 fn a_text_whose_end_shows_in_a_lower_view_is_followed() {
+    for at_once in [false, true] {
+        let mut chat = Chat::new(20);
+        chat.live = true;
+        chat.high("now", 60.);
+        chat.comes("m20", &["r20", "said", "now"]);
+        chat.writes("said", 400.);
+        chat.rest();
+        assert_eq!(chat.at("said"), 40.);
+        chat.view = 300.;
+        if !at_once {
+            chat.rest();
+            assert_eq!(chat.at("said"), -160.);
+        }
+        for high in [500., 900.] {
+            chat.writes("said", high);
+            chat.rest();
+            assert!(chat.left().abs() < 0.01, "{} at {high}", chat.left());
+        }
+    }
+}
+
+#[test]
+fn a_message_box_that_grows_leaves_a_text_that_is_read_from_its_beginning() {
     let mut chat = Chat::new(20);
     chat.live = true;
     chat.high("now", 60.);
     chat.comes("m20", &["r20", "said", "now"]);
-    chat.writes("said", 400.);
-    chat.rest();
-    assert_eq!(chat.at("said"), 40.);
-    chat.view = 300.;
-    chat.rest();
-    assert_eq!(chat.at("said"), -160.);
-    for high in [500., 900.] {
+    // Whether its end lies just below the view or far.
+    for high in [430., 900.] {
         chat.writes("said", high);
         chat.rest();
-        assert!(chat.left().abs() < 0.01, "{} at {high}", chat.left());
+        for view in [440., 300., 420., VIEW] {
+            chat.view = view;
+            chat.frame();
+            assert_eq!(chat.at("said"), BEGINS, "{high} in {view}");
+            chat.rest();
+            assert_eq!(chat.at("said"), BEGINS, "{high} in {view}");
+            assert!(chat.follows());
+        }
     }
+    // One that shows whole in a higher view is gone along with.
+    chat.view = 1000.;
+    chat.rest();
+    assert!(chat.left().abs() < 0.01 && chat.at("said") > BEGINS);
+}
+
+/// Nor does one that shrinks bring such a text back, where its first line was moved out of sight.
+#[test]
+fn a_message_box_that_shrinks_leaves_a_text_whose_first_line_is_gone() {
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    chat.view = 300.;
+    chat.high("call1", 200.);
+    chat.comes("m20", &["r20", "call1", "said", "more"]);
+    chat.writes("said", 24.);
+    chat.writes("more", 900.);
+    chat.rest();
+    assert_eq!(chat.at("said"), BEGINS);
+    chat.column.touched(Some(1.));
+    chat.told("m20").opened += 1;
+    chat.becomes("call1", 140.);
+    chat.rest();
+    assert_eq!(chat.at("more"), -12.);
+    chat.view = VIEW;
+    chat.frame();
+    assert_eq!(chat.at("more"), -12.);
+    chat.rest();
+    assert_eq!(chat.at("more"), -12.);
+    assert!(chat.follows());
+}
+
+/// What the chat went past by itself, for more was done after it, is no text it stays with once that ended.
+#[test]
+fn a_reply_that_ends_has_its_chat_go_on_past_what_was_said_before() {
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    let steps: Vec<String> = (0..9).map(|at| format!("call{at}")).collect();
+    let steps = steps.iter().map(String::as_str);
+    let rows: Vec<&str> = ["r20", "said"].into_iter().chain(steps).collect();
+    chat.comes("m20", &rows[..5]);
+    chat.writes("said", 100.);
+    chat.rest();
+    assert!(chat.at("said") > 0.);
+    chat.comes("m20", &rows);
+    // On its way, with the first words of it out of sight by now.
+    let is_past = |(row, y): &(String, f64)| row == "said" && *y < -20.;
+    for _ in 0..2000 {
+        if chat.shows().iter().any(is_past) {
+            break;
+        }
+        chat.frame();
+    }
+    assert!(chat.at("said") < -20. && chat.column.is_moving());
+    chat.live = false;
+    chat.comes("m20", &[&rows[..], &["card1", "card2"]].concat());
+    chat.rest();
+    assert!(chat.left().abs() < 0.01, "{}", chat.left());
 }
 
 /// Rows of a kind nobody measured yet are guessed to be as high as others are.

@@ -339,15 +339,13 @@ impl Column {
             if by.abs() < if drag.moved { hair } else { 1. } {
                 return;
             }
-            // The thumb goes along the column as it was when it was taken. At its bottom that is the end,
-            // whatever came below meanwhile.
+            // The thumb goes along the column as it was when it was taken, whatever came below meanwhile.
             let most = (drag.content - self.view).max(1.);
             (drag.past, drag.moved) = (past, true);
-            let goes = Goes::To {
+            self.goes = Some(Goes::To {
                 past: (past / most).max(0.) * (self.content() - self.view).max(0.),
                 up: by < 0.,
-            };
-            self.goes = Some(if past >= most - 0.5 { Goes::End } else { goes });
+            });
             return;
         }
         let by = past - self.past;

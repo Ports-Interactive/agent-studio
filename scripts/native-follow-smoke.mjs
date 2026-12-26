@@ -1,6 +1,7 @@
-// Opt-in check of the 2.0 window with a real agent: a chat follows its end while its reply works step
-// after step, and whoever clicks in it meanwhile, on its words and beside them, leaves it doing so (reported 2026-12-26: "everytime I click anywhere on the chat it stop
-// automatically scrolling even though I'm still "full scrolled" at the bottom"). Turned up, the wheel
+// Opt-in check of the 2.0 window with a real agent: an answer longer than the window shows from where it
+// begins, and a chat follows its end while its reply works step after step, also for whoever clicks in it
+// meanwhile, on its words and beside them (reported 2026-12-26: "everytime I click anywhere on the chat it
+// stop automatically scrolling even though I'm still "full scrolled" at the bottom"). Turned up, the wheel
 // has it stay, and the way back leads to its end. In a QA build on a Windows desktop nobody sees
 // (native-app.mjs).
 //
@@ -82,10 +83,6 @@ try {
     await window.click('Button', 'Send');
     await until('The reply', () => reply()?.role === 'assistant' && reply().id !== last, 60_000);
   };
-  await sends(fills);
-  await until('A long reply', () => reply()?.status === 'complete', 90_000);
-  await sends(works);
-
   const WAY = 'To the end';
   /** The lines the agent said so far that show, from the first. */
   const said = (all) =>
@@ -95,6 +92,18 @@ try {
     const all = await window.parts(/./);
     return { all, away: all.some(({ role, name }) => role === 'Button' && name === WAY) };
   };
+
+  await sends(fills);
+  await until('A long reply', () => reply()?.status === 'complete', 90_000);
+  await until('Its beginning', async () => {
+    const { all, away } = await looks();
+    const shows = (item) => all.some(({ name, width }) => width && name.trim() === item);
+    return !away && shows('1') && !shows('70');
+  });
+  await picture('begins');
+  pass('an answer longer than the window shows from where it begins');
+
+  await sends(works);
   const clicks = { words: 0, margin: 0 };
   let lines = 0;
   while (reply()?.status === 'running') {

@@ -21,18 +21,18 @@ impl Column {
             self.width = frame.width;
             self.forget_heights();
         }
-        // A message box that grows by a line takes the end along, and gives the room back. What that takes
-        // out of sight at the top was read.
         self.view = frame.height;
-        if self.view < self.was_high && !self.holds() {
-            self.stays = None;
-        }
         self.scale = frame.scale;
         self.now = Some(frame.now);
         self.live = frame.live;
         // A reply that ended has no more pages.
         if self.is_tied() {
             self.turn = None;
+        }
+        // A message box that grows by a line takes the end along, and gives the room back. What that takes
+        // out of sight at the top was read.
+        if self.view < self.was_high && !self.holds() {
+            self.stays = None;
         }
         // The last message came into sight for a reader who asked for the end, and so which text is last there.
         if self.asks && (self.end.is_some() || self.on_screen().end == self.groups.len()) {
@@ -82,13 +82,10 @@ impl Column {
         }
     }
 
-    /// Whether it stood at the beginning of a text with the last frame, whose end did not show.
+    /// Whether it rests at the beginning of a text, and so short of its end.
     fn holds(&self) -> bool {
         let is_at_end = self.end.is_some_and(|end| end - self.was_high < AT_END);
-        !is_at_end
-            && self
-                .anchor
-                .is_some_and(|(at, _)| self.is_named(&self.stays, at))
+        self.stays.is_some() && !is_at_end && self.is_tied() && self.glide.is_none()
     }
 
     /// Whether too little stands above what is read for it to stay where it was.
@@ -576,10 +573,7 @@ impl Column {
         let y = y + room;
         let before = self.end.unwrap_or(self.view);
         let laid = self.from(at, y, Blank::Any)?;
-        // Its end may rest up to a pixel of the display lower than the view ends.
-        let rests = laid.rows.last().map(|(last, _)| self.rest(*last));
-        let lowest = rests.unwrap_or(0.).max(self.view) + HAIR;
-        let Some(end) = laid.end.filter(|end| *end <= lowest) else {
+        let Some(end) = laid.end.filter(|end| *end <= self.view + HAIR) else {
             return self.moves_on(at, y, laid);
         };
         let shorter = before - end;

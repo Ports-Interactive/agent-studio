@@ -698,9 +698,11 @@ impl Session {
             false => self.dice.between(-300., 300.),
         };
         self.note(format!("took the thumb by {by:.0}"));
-        let most = (self.column.length() - self.view).max(0.);
-        for _ in 0..1 + self.dice.below(3) {
-            self.column.scroll_to((past + by).clamp(0., most.max(past)));
+        let most = (self.column.length() - self.view).max(past).max(0.);
+        let count = 1 + self.dice.below(3);
+        for at in 1..=count {
+            let past = past + by * at as f64 / count as f64;
+            self.column.scroll_to(past.clamp(0., most));
             if by != 0. {
                 (self.moved, self.stays) = (true, None);
             }

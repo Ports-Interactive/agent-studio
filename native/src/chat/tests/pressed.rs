@@ -2,7 +2,7 @@
 //! or opening something that takes the end out of sight, has it stay where they are.
 use super::*;
 use crate::look;
-use gpui_kit::{MouseDownEvent, MouseUpEvent, Point, base::ScrollbarHandle as _};
+use gpui_kit::{MouseDownEvent, MouseUpEvent, Point, base::ScrollbarHandle as _, size};
 
 /// Frames as a display shows them for so long, each of which draws what changed and nothing more.
 fn passes(ms: u64, cx: &mut VisualTestContext) {
@@ -223,10 +223,15 @@ fn a_chat_that_is_held_goes_on_once_it_is_let_go_of(cx: &mut TestAppContext) {
         shown.cx.simulate_mouse_move(on, None, none);
         shown.cx.simulate_mouse_down(on, left, none);
         passes(24, shown.cx);
-        let before = shown.rows();
+        let (row, y) = shown.rows()[0].clone();
         shown.reports(&run, vec![ran(&format!("{at}-last"))]);
         passes(600, shown.cx);
-        assert_eq!(shown.rows()[0], before[0], "on the thumb: {on_thumb}");
+        let now = shown.rows()[0].clone();
+        let stays = now.0 == row && (now.1 - y).abs() < 0.01;
+        assert!(
+            stays,
+            "{row} at {y} and then {now:?}, on the thumb: {on_thumb}"
+        );
         let aside = on - point(px(0.), px(120.));
         match heard {
             true => shown.cx.simulate_mouse_up(on, left, none),

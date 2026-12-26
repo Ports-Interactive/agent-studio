@@ -1,5 +1,26 @@
 # Verification — 2026-09-08
 
+## The pictures an agent looked at show, on 2.0 — 2026-12-26
+
+The user, on 2.0.2: "I noticed the app isn't showing what the agent saw (images) anymore instead it just shows "read xyz.png" and when expanded it doesn't show the image either".
+
+- Cause: nothing was lost. The store of results held all 14,411 pictures agents looked at in three days of the user's chats. A picture opened in the list of several files read one after another stood under that list's own rule for buttons (`.looked button`), which lays them out as a line of text: its frame had no width. In Edge with the window's sheets it is 0 by 0, and in a test of the window a strip 21 px high with nothing in it, where a call by itself had 160 by 100. Of the user's 6,104 entries with pictures 3,415 hold several, and each of those opened to nothing. Every sample of a result in the tests and in the design's world had `"images": []`.
+- Change (`native/src/chat/story/saw.rs`, `native/src/viewers/result.rs`, `native/look/window.css`; [CAPABILITIES.md](CAPABILITIES.md#commands-inputs-and-results)):
+  - Pictures show beneath the line that says an agent looked at them, without opening it, as the lines of an edit and what a search found do: small and side by side, each called by its file where there are several. A press has one as large as the window, and the arrows step through those beside it.
+  - What the line opens to has each whole and in its own shape, up to 420 px high, where it was cut to 16:10 at a quarter of the column.
+  - Eight show until all are asked for. 95 of 100 entries have six or fewer, and the longest had 54.
+  - The screenshots of connected tools show the same way, and the summed-up card of what the agent does now has the picture it looks at.
+  - Several pictures read "Viewed 4 images", as one reads "Viewed" and as 1.x had it, where it said "Read 4 files".
+- A picture has its room from the first frame, since the record of a call tells how many there are, and is read alone: a chat that opens reads no result for it. One that cannot be read keeps its room, says why and is read again by a press, and Retry in the opened call reads both again.
+- Two pictures of one name side by side, as from before a change and after it, are told apart by the folder that differs (`before/page.png`): 393 of 6,675 entries with several hold such.
+- Looked at in the real window over four of the user's real chats, on a desktop nobody sees (kept on the computer): 124, 99 and 98 looks of Claude and 18 of Codex, up to 32 in a row, read from a copy of the store. All of them showed, and none was still being read as the view came to rest. Over the sample world at four new places (`saw`, `sawone`, `sawlist` and `sawlook` of `native/pictures/mock/window.mjs`), in the first look, the light one, in pixels and as a terminal, and with the pointer on one.
+- Checks on the code as pushed, on Windows 11, beside other chats' builds:
+  - `native`: 1,798 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`. Eleven are new, and the one of several pictures fails on the code before. They hold a picture to its size alone and in the list, to its room before it comes, and what is told where it cannot be read.
+  - `native-window-smoke` in a real window has a new step: a picture out of the store of results is 222 pixels wide beneath its line and 894 once that is opened.
+  - The unit tests that read the native sources, the rules and the documentation.
+- Not exercised: a picture kept by another computer, which comes through the relay the way those a reply shows do. The page a phone has is as it was: a call shows its pictures there once it is opened.
+- Choices of mine, not confirmed: that pictures show without being opened, eight at most; the small ones cut to 16:10, as those a reply shows; the words "Viewed 4 images"; the folder before the name where two are called the same.
+
 ## A chat of 2.0 follows its end whatever is pressed in it — 2026-12-26
 
 The user, on 2.0.2: "I noticed that everytime I click anywhere on the chat it stop automatically scrolling even though I'm still "full scrolled" at the bottom".

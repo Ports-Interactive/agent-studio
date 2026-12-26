@@ -191,6 +191,7 @@ fn a_call_s_images_are_stepped_through_alone(cx: &mut TestAppContext) {
     let (_, _, cx) = show(everything(), cx);
     let images: Vec<ResultImage> = (0..3)
         .map(|index| ResultImage {
+            id: format!("shot-{index}").into(),
             run: "run".into(),
             tool: "shot".into(),
             name: format!("Shot {index}").into(),
@@ -200,14 +201,9 @@ fn a_call_s_images_are_stepped_through_alone(cx: &mut TestAppContext) {
             ..ResultImage::default()
         })
         .collect();
-    let (_, cx) = stage(cx, move |_, _| {
-        let shown = images.iter().map(|image| {
-            result_image(
-                SharedString::from(format!("shot-{}", image.index)),
-                image.clone(),
-            )
-        });
-        div().children(shown).into_any_element()
+    let (_, cx) = stage(cx, move |_, cx| {
+        let shown = whole_images(images.clone(), cx);
+        crate::kit::page(cx).put(shown).into_any_element()
     });
     crate::testing::click("shot-1/open", cx);
     assert_eq!(shown(cx), ("Shot 1".into(), Some(1), 3));
@@ -221,7 +217,7 @@ fn an_image_nobody_told_the_size_of_is_read_as_it_opens(cx: &mut TestAppContext)
         tool: "shot".into(),
         ..ResultImage::default()
     };
-    cx.update(|_, cx| result::open(&image, cx));
+    cx.update(|_, cx| viewer::open_these(vec![image.pictured()], 0, cx));
     settle(cx);
     assert_eq!(staged.asked("read_tool_output_image").len(), 1);
     // Its controls come with it.

@@ -19,6 +19,11 @@ use std::rc::Rc;
 
 /// Images whose sides are both shorter than this show whole, their pixels as squares.
 const SMALL: u32 = 64;
+/// How high an image is at most where it stands whole among other things to read.
+const HIGH: f32 = 420.;
+/// How much higher than wide, and wider than high, it is there at most. One of more shows its middle, of
+/// which something can be seen.
+const LONG: [f32; 2] = [4., 12.];
 
 /// An image something shows: where it is kept, and what is known of it before it is read.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +81,15 @@ impl Pictured {
         }
     }
 
+    /// What it is called, with how large it is once that is known.
+    fn told(&self, called: &str) -> String {
+        let detail = self.label();
+        match detail.is_empty() {
+            true => called.to_owned(),
+            false => format!("{called}, {detail}"),
+        }
+    }
+
     fn is_small(&self) -> bool {
         self.size
             .is_some_and(|(width, height)| width < SMALL && height < SMALL)
@@ -125,6 +139,89 @@ pub fn thumb(
     open: Act,
     cx: &mut App,
 ) -> El {
+    framed(id, image, name, |_| None, open, cx)
+}
+
+/// As `thumb`, for one of those an agent looked at. Where it is not there its place says so with an icon,
+/// why to whoever points at it, and a press reads it again.
+pub fn glimpse(
+    id: ElementId,
+    image: &Pictured,
+    name: Option<SharedString>,
+    open: Act,
+    cx: &mut App,
+) -> El {
+    let kept = picture::kept(&image.source, cx);
+    let state = kept.read(cx);
+    let error = state.error().filter(|_| state.picture().is_none());
+    let Some(error) = error.cloned() else {
+        return thumb(id, image, name, open, cx);
+    };
+    let nothing = el("span.none").child(icon("image-off", 16.));
+    el("button")
+        .key(part(&id, "retry"))
+        .title(error.clone())
+        .says(format!("{}, {error}", image.name))
+        .child(el("span.drawn").child(nothing))
+        .children(name.map(|name| el("small").child(name)))
+        .press(move |_, _, cx| kept.update(cx, |kept, cx| kept.retry(cx)))
+}
+
+/// An image whole and in its own shape (`.pics-whole`), no larger than it is, which a press opens large.
+pub fn whole(id: ElementId, image: &Pictured, open: Act, cx: &mut App) -> El {
+    let shape = |image: &Pictured| Some(shaped(image.size));
+    framed(id, image, None, shape, open, cx)
+}
+
+/// An image as high as what it stands in, in its own shape, which only shows.
+pub fn picture_alone(id: ElementId, image: &Pictured, cx: &mut App) -> El {
+    let kept = picture::kept(&image.source, cx);
+    let image = image.known(kept.read(cx));
+    el("span.drawn")
+        .key(id.clone())
+        .role("img")
+        .says(image.told(&image.name))
+        .style(format!("aspect-ratio:{}", shape(image.size)))
+        .put(filling(&id, &image, &kept))
+}
+
+/// The size an image stands in until somebody told of its own.
+const UNTOLD: (u32, u32) = (640, 400);
+
+/// How much wider than high an image of `size` stands by itself.
+fn shape(size: Option<(u32, u32)>) -> f32 {
+    let (width, height) = size.unwrap_or(UNTOLD);
+    let [tall, wide] = LONG;
+    (width.max(1) as f32 / height.max(1) as f32).clamp(1. / tall, wide)
+}
+
+/// How large an image of `size` stands whole, as the style of its element: one of a few pixels enlarged, and
+/// every other no larger than it is.
+fn shaped(size: Option<(u32, u32)>) -> String {
+    let (width, height) = size.unwrap_or(UNTOLD);
+    let (width, height) = (width.max(1) as f32, height.max(1) as f32);
+    let longer = width.max(height);
+    let scale = match longer < SMALL as f32 {
+        true => SMALL as f32 / longer,
+        false => 1.,
+    };
+    let shape = shape(size);
+    // Of one cut to its middle as much shows as fits its shorter side.
+    let high = (height * scale).min(width * scale / shape).min(HIGH);
+    let across = (high * shape).max(1.);
+    format!("width:{across}px;aspect-ratio:{shape}")
+}
+
+/// The image in its frame, or why it is not there. `shape` tells how large that is where what it stands in
+/// does not, once by what is known of the image.
+fn framed(
+    id: ElementId,
+    image: &Pictured,
+    name: Option<SharedString>,
+    shape: impl Fn(&Pictured) -> Option<String>,
+    open: Act,
+    cx: &mut App,
+) -> El {
     let kept = picture::kept(&image.source, cx);
     let state = kept.read(cx);
     let image = image.known(state);
@@ -133,19 +230,24 @@ pub fn thumb(
     let called = name.clone().unwrap_or(image.name.clone());
     let drawn = el("span.drawn").put(filling(&id, &image, &kept));
     let label = name.map(|name| el("small").child(name));
+    let shape = shape(&image);
+    let sized = |own: El| match shape {
+        Some(style) => own.style(style),
+        None => own,
+    };
     if let Some(error) = error {
         let again = kept.clone();
         let failed = fails(error, part(&id, "retry"), move |_, cx| {
             again.update(cx, |kept, cx| kept.retry(cx));
         });
-        let gone = el("div.gone").key(part(&id, "gone"));
+        let gone = sized(el("div.gone").key(part(&id, "gone")));
         return gone.child(drawn.child(failed)).children(label);
     }
-    let detail = image.label();
-    let button = el("button")
+    let told = image.told(&called);
+    let button = sized(el("button"))
         .key(part(&id, "open"))
-        .title(format!("{called}, {detail}"))
-        .says(format!("Open {called}, {detail}"))
+        .says(format!("Open {told}"))
+        .title(told)
         .child(drawn.children((!read).then(|| waits("Loading"))))
         .children(label)
         .press(move |_, window, cx| open(window, cx));
@@ -204,4 +306,23 @@ pub fn attached(
         .role("group")
         .says("Message images")
         .children(images)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_whole_is_never_too_large_nor_too_small_to_be_seen() {
+        let of = |width: u32, height: u32| shaped(Some((width, height)));
+        // As large as it is, or as high as it may be.
+        assert_eq!(of(300, 200), "width:300px;aspect-ratio:1.5");
+        assert_eq!(of(1920, 1200), "width:672px;aspect-ratio:1.6");
+        // An icon shows its pixels.
+        assert_eq!(of(16, 16), "width:64px;aspect-ratio:1");
+        // Of a long page or a strip the middle shows, in a shape one can make out.
+        assert_eq!(of(400, 20_000), "width:105px;aspect-ratio:0.25");
+        assert_eq!(of(2400, 20), "width:240px;aspect-ratio:12");
+        assert_eq!(shaped(None), "width:640px;aspect-ratio:1.6");
+    }
 }

@@ -310,7 +310,7 @@ pub(super) mod tests {
         })
     }
 
-    fn facts(active: &Active) -> Vec<(&str, String)> {
+    fn facts(active: &Active) -> Vec<(&'static str, String)> {
         let facts = active.facts.iter();
         let said = facts.map(|(label, says)| {
             let said = match says {

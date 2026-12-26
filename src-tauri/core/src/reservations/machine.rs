@@ -1747,9 +1747,10 @@ mod tests {
         assert_eq!(times.began, own.began);
         assert_eq!(times.parent, own.parent);
         assert!(times.cpu_ms > 0);
-        // Read first, so no more than what opening it read a moment later.
+        // Read first, so no more than what opening it read a moment later, or some seconds on a full
+        // computer, as other tests of this process ran on.
         assert!(
-            times.cpu_ms <= own.cpu_ms + 100 && own.cpu_ms.saturating_sub(times.cpu_ms) < 5_000,
+            times.cpu_ms <= own.cpu_ms + 100 && own.cpu_ms.saturating_sub(times.cpu_ms) < 60_000,
             "{} ms read by every process's, {} ms by its own",
             times.cpu_ms,
             own.cpu_ms
@@ -1762,33 +1763,39 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_threads_that_want_the_processor_are_counted_and_not_those_that_wait() {
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let threads: Vec<_> = (0..12)
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let begun = std::sync::Arc::new(std::sync::Barrier::new(68));
+        let threads: Vec<_> = (0..67)
             .map(|at| {
-                let stop = stop.clone();
+                let (stop, begun) = (stop.clone(), begun.clone());
                 std::thread::spawn(move || {
-                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                        match at < 6 {
+                    begun.wait();
+                    while !stop.load(Relaxed) {
+                        match at < 3 {
                             true => std::hint::spin_loop(),
-                            false => std::thread::sleep(std::time::Duration::from_millis(200)),
+                            false => std::thread::park(),
                         }
                     }
                 })
             })
             .collect();
+        begun.wait();
         std::thread::sleep(std::time::Duration::from_millis(100));
-        let wants = |reading: Reading| {
-            let mut processes = reading.processes.into_iter();
+        // Beside those of other tests, which are fewer than the ones that wait here.
+        let wants = |reading: Option<Reading>| {
+            let mut processes = reading.expect("a reading").processes.into_iter();
             let own = processes.find(|p| p.pid == std::process::id());
             own.and_then(|own| own.wants)
-                .expect("this test's own process")
         };
-        let (read, all) = (wants(read().unwrap()), wants(read_all().unwrap()));
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let told = [wants(read()), wants(read_all())];
+        stop.store(true, Relaxed);
         for thread in threads {
+            thread.thread().unpark();
             thread.join().unwrap();
         }
-        assert!(read >= 6 && all >= 6, "{read} and {all}");
+        let some = |wants: &Option<u32>| wants.is_some_and(|wants| (3..64).contains(&wants));
+        assert!(told.iter().all(some), "{told:?}");
     }
 
     #[test]

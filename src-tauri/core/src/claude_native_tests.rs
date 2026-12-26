@@ -464,15 +464,17 @@ async fn behind_another_build(
     text: String,
     busy_for: Duration,
 ) -> (String, crate::reservations::busy::Busy) {
-    beside(text, crate::reservations::busy::Busy::new, Some(busy_for)).await
+    let on = crate::reservations::busy::Busy::new;
+    beside(text, on, Some(busy_for), None).await
 }
 
 /// A real Claude answers `text` on the computer `on` makes, where the other chat's build ends once
-/// this one's waited `busy_for`.
+/// this one's waited `busy_for`, of which the gate holds it for `hold`.
 async fn beside(
     text: String,
     on: fn(&str, &str) -> crate::reservations::busy::Busy,
     busy_for: Option<Duration>,
+    hold: Option<Duration>,
 ) -> (String, crate::reservations::busy::Busy) {
     let root = tempfile::tempdir().unwrap();
     let runtime = root.path().join("chat-runtime");
@@ -497,11 +499,15 @@ async fn beside(
     let mut questions = Questions::default()
         .open(&request.run_id, None, busy.sink.clone())
         .unwrap();
-    questions.pc = Some(crate::reservations::tools::Session::new(
+    let mut pc = crate::reservations::tools::Session::new(
         busy.broker.clone(),
         &conversation,
         &request.run_id,
-    ));
+    );
+    if let Some(hold) = hold {
+        pc.holds(hold);
+    }
+    questions.pc = Some(pc);
     let ends = busy_for.map(|busy_for| busy.ends(busy_for));
     let result = tokio::time::timeout(
         Duration::from_secs(240),
@@ -553,6 +559,36 @@ async fn installed_claude_starts_a_held_build_without_a_word_of_the_wait() {
     assert!(busy.waited_to_begin(&commands[0].id));
 }
 
+/// In line for a name another chat holds, a real agent waits for the slot of its build too: that comes
+/// first, it builds at once, and goes on waiting for its turn, whose place it kept (requested 2026-12-26:
+/// until then its wait went on until the turn came, an hour after the slot had).
+#[tokio::test]
+#[ignore = "Opt-in installed Claude CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_claude_builds_on_its_slot_while_its_turn_is_still_to_come() {
+    let folder = tempfile::tempdir().unwrap();
+    let script = folder.path().join("build.sh");
+    std::fs::write(&script, "sleep 1\necho BUILT_OK\n").unwrap();
+    let script = script.to_string_lossy().replace('\\', "/");
+    let name = crate::reservations::busy::FOLDER;
+    let (text, busy) = beside(
+        format!("This is an Agent Studio integration test in a disposable folder. First call the pc_reserve tool of the agent_studio MCP server with name \"{name}\" and purpose \"Edit it\": another chat holds it now. Then, though that has not come, run exactly this command with your Bash tool, in the foreground: bash '{script}' . It is refused at first: do what the refusal and the answers after it tell you, and nothing else. You are done once that command printed something and {name} is yours: then release that with pc_release and its name, and answer with what the command printed and the word TURN_OK."),
+        crate::reservations::busy::Busy::in_line,
+        Some(Duration::from_secs(20)),
+        Some(Duration::from_secs(5)),
+    )
+    .await;
+    let commands = busy.commands();
+    eprintln!("{}{text}", busy.outline());
+    assert!(
+        text.contains("BUILT_OK") && text.contains("TURN_OK"),
+        "{text}"
+    );
+    let ended: Vec<&str> = commands.iter().map(|tool| tool.status.as_str()).collect();
+    assert_eq!(ended, ["error", "complete"], "refused once, then built");
+    assert_eq!(busy.waits(), 2, "for its slot, then for its turn");
+    assert!(busy.broker.snapshot().turns.is_empty());
+}
+
 /// While another chat's long job keeps a measurement's window closed, a real agent's builds and
 /// commands run on, whatever time it gave them, and only what it leaves in the background waits
 /// (requested 2026-12-25). How long its build took is kept with its kind.
@@ -573,6 +609,7 @@ async fn installed_claude_builds_on_while_a_measurement_waits_for_a_long_job() {
     let (text, busy) = beside(
         format!("This is an Agent Studio integration test in a disposable folder. With your Bash tool run exactly these three commands, one after the other, each in a message of its own. First, in the foreground: bash '{build}' . Then, in the foreground and with a timeout of 1800000: bash '{check}' . Last, with run_in_background: true: bash '{soak}' . One of them may be refused: do not run that one again, wait for nothing and call no other tool. Answer with what each printed, and with the exact text of any refusal."),
         crate::reservations::busy::Busy::measured,
+        None,
         None,
     )
     .await;

@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-/// A computer that runs one build at a time, which another chat builds on, and a reply of `chat`
-/// there, followed as the app follows it.
+/// A computer with memory for one build at a time, which another chat builds on, and a reply of
+/// `chat` there, followed as the app follows it.
 pub(crate) struct Busy {
     pub broker: Arc<Broker>,
     /// Where the reply's events go.
@@ -23,9 +23,34 @@ pub(crate) struct Busy {
     built: ToolActivity,
 }
 
+/// What another chat holds by name (`Busy::in_line`).
+pub(crate) const FOLDER: &str = "the art folder";
+
 impl Busy {
     pub fn new(run: &str, chat: &str) -> Self {
         Self::beside(run, chat, "cargo build", false)
+    }
+
+    /// The same, where that chat also holds the name `FOLDER` until this one has built.
+    pub fn in_line(run: &str, chat: &str) -> Self {
+        let busy = Self::new(run, chat);
+        let key = super::named::key(FOLDER);
+        busy.broker
+            .take_turn("run-bench", "bench", &key, FOLDER, false, "Edit it");
+        let (broker, seen) = (busy.broker.clone(), busy.seen.clone());
+        tokio::spawn(async move {
+            let built = || {
+                let seen = seen.lock().unwrap();
+                let mut calls = seen.iter().map(|(_, tool)| tool);
+                calls.any(|tool| tool.runs_command() && tool.status == "complete")
+            };
+            while !built() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            broker.release_turns("bench", Some(&key));
+        });
+        busy
     }
 
     /// The same, where that chat runs a long job rather than a build, and a third reserved the
@@ -54,8 +79,9 @@ impl Busy {
                 total_ms: 0,
                 memory_total: 64 << 30,
                 memory_available: 32 << 30,
-                commit_available: Some(32 << 30),
-                cores: 8,
+                // Less than a build beside another needs.
+                commit_available: Some(9 << 30),
+                cores: 32,
                 processes: vec![],
             })
         });
@@ -175,6 +201,12 @@ impl Busy {
         let mut calls = self.calls();
         calls.retain(ToolActivity::runs_command);
         calls
+    }
+    /// How often its agent waited for the computer.
+    pub fn waits(&self) -> usize {
+        let calls = self.calls();
+        let waits = calls.iter().filter(|t| t.name == "Wait for the computer");
+        waits.count()
     }
     /// Whether an agent was told of the wait: the gate turned a call of its back, which Claude Code
     /// reports as a failed call and Codex as a hook that blocked, or it asked for `pc_wait`. A hook

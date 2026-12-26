@@ -902,8 +902,10 @@ struct Message {
     /// The reservation whose window waits for nothing but background work, which it tells of
     /// (`behind`) for as long as that is so.
     about: Option<String>,
+    /// The chat's sub-agents that read it as they waited (`reaches`), and left it to the chat's own.
+    read_by: Vec<String>,
     /// It says what became of a branch of its chat on a merge train, which outlives the reply it came
-    /// for, and its chat's own agent heard of it already, though it is for another (`awaits`).
+    /// for, and its chat's own agent heard of it already, though it is for another.
     branch: bool,
     own_heard: bool,
     /// When it came.
@@ -920,6 +922,7 @@ impl Message {
             hand_over: false,
             sent: None,
             about: None,
+            read_by: vec![],
             branch: false,
             own_heard: false,
             came: Instant::now(),
@@ -927,12 +930,15 @@ impl Message {
     }
     /// Whether `asker` reads it: what came for that agent. One that `waits` in `pc_wait` for a chat
     /// whose own agent may only read once it is done reads what other chats write to that chat too,
-    /// but not what Agent Studio tells the chat's own agent. That one reads what became of a branch
-    /// whose agent left it unread for a while (`UNHEARD`).
+    /// once and leaving it there, but not what Agent Studio tells the chat's own agent. That one reads
+    /// what became of a branch whose agent left it unread for a while (`UNHEARD`).
     fn reaches(&self, asker: Asker, waits: bool) -> bool {
         self.to == asker.chat
             && match (self.agent.as_deref(), asker.agent) {
-                (None, Some(_)) => waits && (self.from.is_some() || self.about.is_some()),
+                (None, Some(agent)) => {
+                    let of_chats = self.from.is_some() || self.about.is_some();
+                    waits && of_chats && !self.read_by.iter().any(|read| read == agent)
+                }
                 (Some(_), None) => self.branch && !self.own_heard && self.came.elapsed() >= UNHEARD,
                 (its, asks) => its == asks,
             }
@@ -1093,8 +1099,10 @@ struct Reservation {
     had_opened: bool,
     opened: Option<Instant>,
     opened_at: Option<u64>,
-    /// The opening of its window its chat heard of (`grant_news`).
+    /// The opening of its window the agent that reserved heard of (`grant_news`), and its chat's own
+    /// agent, where that is another.
     told: Option<Instant>,
+    own_heard: Option<Instant>,
     /// What kept the window closed, and for how long.
     blockers: Vec<Span>,
     /// Other chats' work that ran while the window was open.
@@ -1465,7 +1473,8 @@ impl Broker {
                 chat == asker.chat && agent.as_deref() == asker.agent
             };
             state.turned_away.remove(&asker.who());
-            state.messages.retain(|m| m.branch || !its(&m.to, &m.agent));
+            let stays = |m: &Message| m.branch && !m.own_heard;
+            state.messages.retain(|m| stays(m) || !its(&m.to, &m.agent));
             let messages = state.messages.iter_mut().map(|m| (&m.to, &mut m.agent));
             let queue = state.queue.iter_mut();
             let queue = queue.map(|r| (&r.conversation, &mut r.agent));
@@ -2040,16 +2049,20 @@ impl Broker {
             }
         }
         // What became of its branches on a merge train waits for its next reply, whose own agent
-        // hears of those still on their way too.
+        // hears of those still on their way too, and of the turns its sub-agents asked for.
         let messages = std::mem::take(&mut state.messages);
         let (unread, rest): (Vec<Message>, Vec<Message>) = messages
             .into_iter()
-            .partition(|m| m.to == conversation && !m.branch);
+            .partition(|m| m.to == conversation && (!m.branch || m.own_heard));
         state.messages = rest;
         let branches = state.messages.iter_mut().filter(|m| m.to == conversation);
         let branches = branches.map(|m| &mut m.agent);
+        let turns = state.turns.iter_mut();
+        let turns = turns.filter(|t| t.conversation == conversation);
+        let turns = turns.map(|t| &mut t.agent);
         let cars = cars_mut(&mut state.lines).filter(|car| car.conversation == conversation);
-        for agent in branches.chain(cars.map(|car| &mut car.agent)) {
+        let cars = cars.map(|car| &mut car.agent);
+        for agent in branches.chain(turns).chain(cars) {
             *agent = None;
         }
         // What other sessions sent its own its CLI may still take, in a turn it begins by itself.
@@ -2060,7 +2073,10 @@ impl Broker {
         }
         ended |= unread.iter().any(|m| m.sent.is_some());
         for message in unread {
-            let Some(from) = message.from else { continue };
+            let read = !message.read_by.is_empty();
+            let Some(from) = message.from.filter(|_| !read) else {
+                continue;
+            };
             if state.runs.values().any(|r| r.conversation == from) {
                 let text = format!(
                     "Your message to {} was not read: its reply ended first. pc_status lists what it left running, which pc_stop stops.",
@@ -2192,38 +2208,54 @@ impl Broker {
             .iter()
             .any(|(chat, agent)| chat == conversation && agent.as_deref() == asker.agent);
         let own = asker.agent.is_none();
-        let asked = |chat: &str, agent: &Option<String>, came: Option<Instant>| {
-            let unheard = || came.is_some_and(|at| at.elapsed() >= UNHEARD);
-            chat == conversation
-                && match agent.as_deref() == asker.agent {
-                    true => !listens,
-                    false => own && unheard(),
-                }
+        // Whether what came is this agent's own to hear, or another's; None where it is not to hear it.
+        let whose = |chat: &str, agent: &Option<String>, came: Instant| {
+            let its = agent.as_deref() == asker.agent;
+            let hears = match its {
+                true => !listens,
+                false => own && came.elapsed() >= UNHEARD,
+            };
+            (chat == conversation && hears).then_some(its)
         };
         let mut news = vec![];
-        if let Some(mine) = state.queue.first_mut().filter(|r| {
-            asked(&r.conversation, &r.agent, r.opened) && r.opened.is_some() && r.told != r.opened
-        }) {
-            mine.told = mine.opened;
-            news.push(format!(
-                "The window of your reservation ({}) is open: no other chat runs busy work now, and their new commands and MCP tool calls wait until you call pc_release. Run every measured run of the series now, then release at once.{}",
-                mine.purpose,
-                self.beside_text(mine)
-            ));
+        if let Some(mine) = state.queue.first_mut() {
+            let heard = mine.told == mine.opened || (own && mine.own_heard == mine.opened);
+            let opened = mine.opened.filter(|_| !heard);
+            match opened.and_then(|at| whose(&mine.conversation, &mine.agent, at)) {
+                Some(true) => {
+                    mine.told = mine.opened;
+                    news.push(format!(
+                        "The window of your reservation ({}) is open: no other chat runs busy work now, and their new commands and MCP tool calls wait until you call pc_release. Run every measured run of the series now, then release at once.{}",
+                        mine.purpose,
+                        self.beside_text(mine)
+                    ));
+                }
+                Some(false) => {
+                    mine.own_heard = mine.opened;
+                    news.push(self.another_s_window(mine, ""));
+                }
+                None => {}
+            }
         }
-        for turn in state
-            .turns
-            .iter_mut()
-            .filter(|t| asked(&t.conversation, &t.agent, t.granted))
-            .filter(|t| t.granted.is_some() && !t.told && !(own && t.own_heard))
-        {
-            turn.told = true;
-            news.push(format!(
-                "Your turn came: this chat holds {} now ({}). Release it with pc_release ({}) as soon as you are done.",
-                turn.name,
-                turn.purpose,
-                release_hint(turn)
-            ));
+        for turn in state.turns.iter_mut() {
+            let heard = turn.told || (own && turn.own_heard);
+            let granted = turn.granted.filter(|_| !heard);
+            match granted.and_then(|at| whose(&turn.conversation, &turn.agent, at)) {
+                Some(true) => {
+                    turn.told = true;
+                    news.push(format!(
+                        "Your turn came: this chat holds {} now ({}). Release it with pc_release ({}) as soon as you are done.",
+                        turn.name,
+                        turn.purpose,
+                        release_hint(turn)
+                    ));
+                }
+                Some(false) => {
+                    turn.own_heard = true;
+                    news.push(another_s_turn(turn, ""));
+                }
+                None => {}
+            }
         }
         for wait in state
             .slots
@@ -2266,19 +2298,22 @@ impl Broker {
             if !state.messages.iter().any(mine) {
                 return None;
             }
-            let (mine, rest): (Vec<Message>, Vec<Message>) = std::mem::take(&mut state.messages)
-                .into_iter()
-                .partition(mine);
-            state.messages = rest;
             let now = Instant::now();
-            if mine.iter().any(|m| m.about.is_some()) {
-                if let Some(first) = state.queue.first_mut() {
-                    first.stuck.read(conversation, now);
-                }
-            }
             let mut texts = vec![];
             let mut shown = vec![];
-            for message in &mine {
+            let (mut branch, mut sent) = (false, false);
+            for mut message in std::mem::take(&mut state.messages) {
+                if !mine(&message) {
+                    state.messages.push(message);
+                    continue;
+                }
+                branch |= message.branch;
+                sent |= message.sent.is_some();
+                if message.about.is_some() {
+                    if let Some(first) = state.queue.first_mut() {
+                        first.stuck.read(conversation, now);
+                    }
+                }
                 state.next += 1;
                 let from = message
                     .from
@@ -2314,16 +2349,24 @@ impl Broker {
                     ),
                     None => format!("Agent Studio: {}", message.text),
                 });
-                // What came for a sub-agent's own work is no message of the reply's.
-                if message.agent.is_some() && asker.agent.is_some() {
-                    continue;
+                // What came for a sub-agent's own work is no message of the reply's, and what one of its
+                // sub-agents read shows there already.
+                let its_own = message.agent.is_some() && asker.agent.is_some();
+                if !its_own && message.read_by.is_empty() {
+                    shown.push((
+                        format!("studio-message:{conversation}:{}", state.next),
+                        from,
+                        message.text.clone(),
+                        message.hand_over,
+                    ));
                 }
-                shown.push((
-                    format!("studio-message:{conversation}:{}", state.next),
-                    from,
-                    message.text.clone(),
-                    message.hand_over,
-                ));
+                // One that is another agent's of its chat stays for that one.
+                match (&message.agent, asker.agent) {
+                    (None, Some(agent)) => message.read_by.push(agent.into()),
+                    (Some(_), None) => message.own_heard = true,
+                    _ => continue,
+                }
+                state.messages.push(message);
             }
             let sink = state
                 .readers
@@ -2331,11 +2374,7 @@ impl Broker {
                 .find(|r| r.conversation == conversation)
                 .and_then(|r| r.sink.clone());
             // A chat's message read leaves the reader's row in the sidebar.
-            let snapshot = mine
-                .iter()
-                .any(|m| m.sent.is_some())
-                .then(|| self.view(&state));
-            let branch = mine.iter().any(|m| m.branch);
+            let snapshot = sent.then(|| self.view(&state));
             (texts.join("\n\n"), branch, sink, shown, snapshot)
         };
         if let Some(sink) = sink {
@@ -2868,6 +2907,7 @@ impl Broker {
                     opened: None,
                     opened_at: None,
                     told: None,
+                    own_heard: None,
                     blockers: vec![],
                     others: vec![],
                     refused: 0,
@@ -3676,7 +3716,7 @@ impl Broker {
                 if steps {
                     reason.push_str(LANDING_STEPS);
                 }
-                self.turned_away(start.asker, load, weight);
+                self.turned_away(start.asker, load, weight, renders);
                 return Some(Refusal {
                     reason,
                     place: None,
@@ -3689,12 +3729,12 @@ impl Broker {
             match answer {
                 Ok(refused) => {
                     match &refused {
-                        Some(_) => self.turned_away(start.asker, load, weight),
-                        None if !light => self.went_ahead(start.asker, load, weight),
+                        Some(_) => self.turned_away(start.asker, load, weight, renders),
+                        None if !light => self.went_ahead(start.asker, load, weight, renders),
                         // Git's landing step, which was turned back before its chat held the turn.
                         None if steps => {
                             let load = self.load(&own, None, start.awaited);
-                            self.went_ahead(start.asker, load, None);
+                            self.went_ahead(start.asker, load, None, false);
                         }
                         None => {}
                     }
@@ -4553,8 +4593,8 @@ impl Broker {
         let asker = asker.into();
         let refused = self.hold(asker, load, !light, what, call, wait, asked, begins);
         match &refused {
-            Some(_) => self.turned_away(asker, load, None),
-            None if !light => self.went_ahead(asker, load, None),
+            Some(_) => self.turned_away(asker, load, None, true),
+            None if !light => self.went_ahead(asker, load, None, true),
             None => {}
         }
         refused
@@ -4801,6 +4841,15 @@ impl Broker {
             .collect()
     }
 
+    /// What an agent hears of a window that another of its chat reserved, open `after` a while.
+    fn another_s_window(&self, reservation: &Reservation, after: &str) -> String {
+        format!(
+            "The window that another agent of this chat reserved ({}) is open{after}: other chats' new commands and MCP tool calls wait until it is released. Release it with pc_release unless that agent measures now.{}",
+            reservation.purpose,
+            self.beside_text(reservation)
+        )
+    }
+
     fn opened_text(&self, reservation: &Reservation, waited: Duration) -> String {
         let mut text = format!(
             "The window is open: no other chat runs busy work now, and their new commands and MCP tool calls wait until you call pc_release. Run every measured run of the series now, then release at once, before reading logs or writing up: other chats wait until you do. You waited {}.",
@@ -4854,7 +4903,7 @@ impl Broker {
                 .messages
                 .iter()
                 .filter_map(|m| {
-                    let sent = m.sent?;
+                    let sent = m.sent.filter(|_| m.read_by.is_empty())?;
                     Some(MailView {
                         id: sent.id,
                         from: m.from.clone()?,
@@ -5256,7 +5305,7 @@ impl Broker {
             let unread = state
                 .messages
                 .iter()
-                .filter(|m| m.from.as_deref() == Some(conversation))
+                .filter(|m| m.from.as_deref() == Some(conversation) && m.read_by.is_empty())
                 .map(|m| &m.to)
                 .chain(
                     state
@@ -6796,6 +6845,16 @@ fn waiting_work(scope: Scope, older: bool) -> &'static str {
             "other chats' games, editors, browser tests and MCP tool calls of programs here wait"
         }
     }
+}
+
+/// What an agent hears of a turn that another of its chat asked for and that came `after` a while.
+fn another_s_turn(turn: &Turn, after: &str) -> String {
+    format!(
+        "This chat's turn came{after}, which another agent of it asked for: it holds {} now ({}). Release it with pc_release ({}) unless that agent still needs it.",
+        turn.name,
+        turn.purpose,
+        release_hint(turn)
+    )
 }
 
 /// How an agent names its turn to release it.

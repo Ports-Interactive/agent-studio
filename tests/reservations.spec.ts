@@ -890,7 +890,7 @@ test('once a wait ends, the row and the running reply show what runs until it en
   await card.getByRole('button', { name: 'Reservations', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Reservations' });
   const running = dialog.getByRole('region', { name: /Builds and runs/ });
-  await expect(running).toContainText('4 builds at once');
+  await expect(running).toContainText('Running · 2');
   await expect(running.locator('.entry .work[data-kind="build"]')).toHaveCount(2);
   await expect(running.locator('.entry').first()).toHaveText(
     /^\s*Merge train of github\.com\/simpx-tech\/bluevox\s*28 GB\s*\d+s\s*$/,

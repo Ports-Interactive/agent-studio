@@ -441,6 +441,7 @@ fn held_time_goes_to_what_kept_the_window_closed() {
         opened: Some(at(6)),
         opened_at: None,
         told: None,
+        own_heard: None,
         blockers: vec![span("build", 0, 4), span("cook", 2, 6)],
         others: vec![],
         refused: 0,
@@ -2446,7 +2447,14 @@ async fn what_an_agent_asked_for_is_told_to_it_and_to_its_chat_s_own_once_it_end
     let while_ago = Instant::now().checked_sub(UNHEARD).unwrap();
     broker.lock().queue[0].opened = Some(while_ago);
     let told = broker.deliver("art").expect("its chat's own agent");
+    assert!(
+        told.contains("The window that another agent of this chat reserved (Benchmark) is open:"),
+        "{told}"
+    );
+    // One that was only busy hears it all the same.
+    let told = broker.deliver(bench).expect("the one that asked");
     assert!(told.contains("The window of your reservation"), "{told}");
+    assert!(broker.deliver("art").is_none());
     broker.release("art").unwrap();
     // One that ends before its turn comes leaves it to its chat's own agent.
     broker.run_started("run-ui", "ui");

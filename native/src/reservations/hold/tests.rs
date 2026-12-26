@@ -121,7 +121,7 @@ fn a_build_or_a_run_waits_for_room_others_hold() {
     let mut now = read(json!({
         "slots": [
             { "conversationId": "builder", "label": "Rebuild `Build.ps1`", "since": 7,
-                "why": "slots" },
+                "why": "processor" },
             { "conversationId": "gamer", "label": "`Run-Game.ps1`", "weight": "run", "since": 8,
                 "why": "room", "need": 8 * GB },
         ],
@@ -136,7 +136,7 @@ fn a_build_or_a_run_waits_for_room_others_hold() {
                     "label": "Rebuild the candidate `Build.ps1 -Candidate`" },
                 { "label": "A build of yours: cl.exe with 20 compilers" },
             ],
-            "slots": 1, "available": 5 * GB,
+            "available": 5 * GB,
         },
     }));
     let build = hold(&now, "builder", &title).unwrap();
@@ -145,7 +145,7 @@ fn a_build_or_a_run_waits_for_room_others_hold() {
     assert_eq!(build.detail, "First in line · Rebuild Build.ps1");
     assert_eq!(
         build.reason.as_deref(),
-        Some("One build runs at a time here")
+        Some("The builds running keep the processor busy")
     );
     assert_eq!(build.work_heading, Some("Builds running"));
     assert_eq!(build.work[1].chat, None);
@@ -187,21 +187,25 @@ fn a_build_or_a_run_waits_for_room_others_hold() {
     );
     let mut reason = |at: usize, why: Why| {
         now.slots[at].why = Some(why);
-        slot_reason(&now.slots[at], &now.slots, now.builds.as_ref()).unwrap()
+        slot_reason(&now.slots[at], &now.slots).unwrap()
     };
     assert_eq!(reason(0, Why::Line), "1 build waits ahead of it");
     // The builds of a chat's sub-agents each have a place of their own.
     let places = read(json!({ "slots": [
-        { "id": "slot-1", "conversationId": "builder", "label": "a", "since": 1, "why": "slots" },
+        { "id": "slot-1", "conversationId": "builder", "label": "a", "since": 1, "why": "memory" },
         { "id": "slot-2", "conversationId": "builder", "label": "b", "since": 2, "why": "line" },
         { "id": "slot-3", "conversationId": "builder", "label": "c", "since": 3, "why": "line" },
     ] }));
-    let ahead = |at: usize| slot_reason(&places.slots[at], &places.slots, None).unwrap();
+    let ahead = |at: usize| slot_reason(&places.slots[at], &places.slots).unwrap();
     assert_eq!(ahead(1), "1 build waits ahead of it");
     assert_eq!(ahead(2), "2 builds wait ahead of it");
     assert_eq!(
         reason(0, Why::Ramp),
         "The last build started is still taking its memory"
+    );
+    assert_eq!(
+        reason(0, Why::Memory),
+        "It may need more memory beside the builds running"
     );
     // A slot kept for it is ready, not a wait.
     now.slots[0].granted = true;

@@ -175,7 +175,7 @@ test('the reservations window shows the computer now and each past measurement w
         label: 'Run the physics tests `npm test -- physics`',
       },
     ],
-    // A build runs on its grant beside one outside Agent Studio, and leaves no slot.
+    // A build runs on its grant beside one outside Agent Studio, and leaves too little memory for a third.
     works: [
       {
         conversationId: bench,
@@ -190,7 +190,6 @@ test('the reservations window shows the computer now and each past measurement w
         { conversationId: bench, label: 'Build the editor `Tools/Build.ps1 -Editor`' },
         { label: 'A build of yours: cl.exe with 6 compilers' },
       ],
-      slots: 1,
       available: 6 * gb,
     },
     // A repository's landing turn with a chat in line for it, and a build waiting for a slot.
@@ -218,7 +217,8 @@ test('the reservations window shows the computer now and each past measurement w
         conversationId: art,
         label: '`Tools/Build.ps1`',
         since: Date.now() - 10_000,
-        why: 'slots',
+        why: 'memory',
+        need: 9 * gb,
       },
     ],
   };
@@ -291,11 +291,11 @@ test('the reservations window shows the computer now and each past measurement w
   await expect(computer.locator('.entry.waits-here')).toHaveCount(1);
   // Builds: which run, on how much memory, and why the one waiting waits.
   const work = dialog.getByLabel('Builds and runs');
-  await expect(work.locator('h3')).toHaveText(/Builds and runs\s*· 1 build at once · 6\.0 GB free/);
+  await expect(work.locator('h3')).toHaveText(/Builds and runs\s*· 6\.0 GB free/);
   await expect(work.locator('.entry')).toHaveText([
     /Chunk benchmark\s*Build the editor Tools\/Build\.ps1 -Editor\s*12 GB\s*2m/,
     /^\s*A build of yours: cl\.exe with 6 compilers\s*$/,
-    /Level art\s*Tools\/Build\.ps1\s*One build runs at a time here\s*\d+s/,
+    /Level art\s*Tools\/Build\.ps1\s*It may need 9\.0 GB of free memory beside the builds running\s*\d+s/,
   ]);
   // A landing turn: who holds it and who is next.
   const turn = dialog.getByLabel('Landing of github.com/simpx-tech/bluevox');
@@ -597,17 +597,18 @@ test('rows and the running reply show who reserves and who waits, and the gauge 
         label: '`Tools/Build.ps1`',
         weight: 'build',
         since: Date.now() - 65_000,
-        why: 'slots',
+        why: 'processor',
       },
     ],
     builds: {
       running: [{ label: 'A build of yours: cl.exe with 6 compilers' }],
-      slots: 1,
     },
   });
   await expect(card.locator('.pc-hold-head strong')).toHaveText('Waiting for a build slot');
   await expect(card.locator('.pc-hold-time')).toHaveText(/^1m/);
-  await expect(card.locator('.pc-status')).toHaveText('One build runs at a time here');
+  await expect(card.locator('.pc-status')).toHaveText(
+    'The builds running keep the processor busy',
+  );
   await expect(card.locator('.pc-label')).toHaveText('Builds running');
   await expect(card.locator('.pc-work li')).toHaveText(
     /A build of yours: cl\.exe with 6 compilers/,
@@ -708,7 +709,7 @@ test('once a wait ends, the row and the running reply show what runs until it en
   const send = (snapshot: object) =>
     page.evaluate(
       (snapshot) => (window as any).emitTauriEvent('studio-pc', snapshot),
-      { reservations: [], buildSlots: 4, ...snapshot },
+      { reservations: [], ...snapshot },
     );
   const gb = 2 ** 30;
   const row = page.locator('.conversation-item', { hasText: 'Square pin' });
@@ -733,13 +734,13 @@ test('once a wait ends, the row and the running reply show what runs until it en
   await call(waiting);
   const label = 'Build the candidate `cd "C:\\My games\\pin" && Tools/Build.ps1 -Candidate`';
   const slot = { conversationId: me.id, label, weight: 'build', since: Date.now() - 21_000 };
-  await send({ slots: [{ ...slot, why: 'slots' }] });
+  await send({ slots: [{ ...slot, why: 'processor' }] });
   await expect.poll(marks).toEqual(['waiting']);
   await expect(wait.locator('.pc-hold-head strong')).toHaveText('Waiting for a build slot');
   await expect(card).toHaveCount(0);
 
   // It starts: the hammer takes the hourglass's place at once, and the card says what it runs, the
-  // memory and the slots it takes, how long it waited and who waits for room now.
+  // memory it takes, how long it waited and who waits for room now.
   await call({ ...waiting, status: 'complete', revision: 2 });
   const building = {
     id: 'claude:build',
@@ -776,7 +777,7 @@ test('once a wait ends, the row and the running reply show what runs until it en
   );
   await expect(card.locator('li .pc-active-what')).toHaveAttribute('title', /cd "C:\\My games/);
   await expect(facts()).toHaveText(
-    /Memory\s*9\.0 GB set aside\s*Build slots\s*1 of 4 in use\s*Waited\s*21s\s*Waiting for room\s*Fed rivers/,
+    /Memory\s*9\.0 GB set aside\s*Waited\s*21s\s*Waiting for room\s*Fed rivers/,
   );
   // It ends the reply's live work, whose reader it finds at the end.
   expect(
@@ -799,12 +800,12 @@ test('once a wait ends, the row and the running reply show what runs until it en
     works: [build, { ...build, label: '`cargo clippy`', bytes: undefined, waitedMs: undefined, since: Date.now() - 60_000 }],
   });
   await expect(card.locator('li')).toHaveText([/9\.0 GB\s*\ds$/, /^\s*cargo clippy\s*1m \ds$/]);
-  await expect(facts()).toHaveText(/^\s*Build slots\s*2 of 4 in use\s*$/);
+  await expect(facts()).toHaveText(/^\s*Builds running\s*2\s*$/);
 
   // While it builds, another build of its own waits: what runs is the one icon of its row
   // (requested 2026-12-16: "why it shows a hourglass together with other icons?"), whose hover and
   // reply still say both.
-  await send({ works: [build], slots: [{ ...slot, why: 'slots' }] });
+  await send({ works: [build], slots: [{ ...slot, why: 'processor' }] });
   await expect(wait.locator('.pc-hold-head strong')).toHaveText('Waiting for a build slot');
   await expect(heads).toHaveText(['Building']);
   expect(await marks()).toEqual(['build']);
@@ -889,7 +890,7 @@ test('once a wait ends, the row and the running reply show what runs until it en
   await card.getByRole('button', { name: 'Reservations', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Reservations' });
   const running = dialog.getByRole('region', { name: /Builds and runs/ });
-  await expect(running).toContainText('4 builds at once');
+  await expect(running).toContainText('Running · 2');
   await expect(running.locator('.entry .work[data-kind="build"]')).toHaveCount(2);
   await expect(running.locator('.entry').first()).toHaveText(
     /^\s*Merge train of github\.com\/simpx-tech\/bluevox\s*28 GB\s*\d+s\s*$/,

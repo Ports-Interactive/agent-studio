@@ -846,7 +846,7 @@ mod tests {
         let tool = "mcp__unreal-mcp__execute_python";
         assert!(decide(&broker, sub_agent, tool, "", None, None).is_some());
         let state = broker.lock();
-        let turned_away = &state.queue[0].turned_away;
+        let turned_away = &state.turned_away;
         assert!(turned_away.contains_key(&("api".into(), Some("child".into()))));
         assert!(!turned_away.contains_key(&("api".into(), None)));
     }
@@ -990,7 +990,7 @@ mod tests {
             Box::new(Vec::new),
             None,
         );
-        broker.read_with(super::super::tests::eight_cores);
+        broker.read_with(super::super::tests::room_for_one);
         let name = format!(
             r"\\.\pipe\agent-studio-pc-test-{}",
             uuid::Uuid::new_v4().simple()
@@ -1132,6 +1132,8 @@ mod tests {
             ask_now("ui", "cargo build").await.unwrap(),
             Reply::default()
         );
+        // It ended.
+        broker.lock().grants.clear();
         broker.reserve("run-bench", "bench", "Benchmark", None);
         let reason = ask_now("ui", "cargo build").await.unwrap().deny.unwrap();
         assert!(reason.contains("Call pc_wait"), "{reason}");

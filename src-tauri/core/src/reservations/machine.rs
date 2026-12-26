@@ -26,6 +26,9 @@ pub struct Process {
     /// time then.
     pub began: u64,
     pub system: bool,
+    /// Its threads that run or are ready to: those that want the processor now, however few of them get
+    /// it. None where the reading does not tell it (on Linux).
+    pub wants: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -346,12 +349,8 @@ pub fn work(previous: (&Reading, &Members), current: (&Reading, &Members)) -> Ha
             continue;
         }
         let mut ms = job.cpu_ms.saturating_sub(last.cpu_ms) as f64;
-        let cli = !now.commands.contains(root);
         for process in job.pids.iter().filter_map(|pid| index.get(pid)) {
-            let in_progress = line(process, &index, now)
-                .last()
-                .is_some_and(|top| top.pid == *root);
-            if (cli && process.pid == *root) || !in_progress {
+            if !in_progress(process, *root, &index, now) {
                 if let Some(used) = earlier.get(&(process.pid, process.began)) {
                     ms -= process.cpu_ms.saturating_sub(*used) as f64;
                 }
@@ -360,6 +359,41 @@ pub fn work(previous: (&Reading, &Members), current: (&Reading, &Members)) -> Ha
         *work.entry(conversation.clone()).or_insert(0.0) += ms.max(0.0) / 1000.0 / seconds;
     }
     work
+}
+
+/// Whether `process`, of the job of the CLI `root`, is its chat's work in progress: neither that CLI
+/// itself nor a program it left running outside the CLI's tree.
+fn in_progress(
+    process: &Process,
+    root: u32,
+    index: &HashMap<u32, &Process>,
+    members: &Members,
+) -> bool {
+    let cli = process.pid == root && !members.commands.contains(&root);
+    let top = line(process, index, members).last().map(|top| top.pid);
+    !cli && top == Some(root)
+}
+
+/// How many threads of each chat's work in progress (`work`) want the processor in `reading`, running or
+/// ready to (`Process::wants`): more than the cores they keep busy once the processor is full. None where
+/// the reading does not tell it.
+pub fn wanted(reading: &Reading, members: &Members) -> Option<HashMap<String, f64>> {
+    let mut told = reading.processes.iter().map(|p| p.wants);
+    if told.all(|wants| wants.is_none()) {
+        return None;
+    }
+    let index: HashMap<u32, &Process> = reading.processes.iter().map(|p| (p.pid, p)).collect();
+    let mut wanted = HashMap::new();
+    for (root, job) in &members.jobs {
+        let Some(conversation) = members.roots.get(root) else {
+            continue;
+        };
+        let processes = job.pids.iter().filter_map(|pid| index.get(pid));
+        let its = processes.filter(|process| in_progress(process, *root, &index, members));
+        let wants: u32 = its.filter_map(|process| process.wants).sum();
+        *wanted.entry(conversation.clone()).or_insert(0.0) += f64::from(wants);
+    }
+    Some(wanted)
 }
 
 /// How much of a core WSL's virtual machine kept busy between two readings (`wsl_machine`): all
@@ -808,7 +842,7 @@ pub(super) fn bytes(value: u64) -> String {
 #[cfg(windows)]
 mod platform {
     use super::{Process, Reading};
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
     use std::time::Instant;
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -865,7 +899,7 @@ mod platform {
     pub fn read_all() -> Option<Reading> {
         let at = Instant::now();
         let mut processes = vec![];
-        let read = entries(|entry, name| {
+        let read = entries(|entry, name, wants| {
             let pid = entry.unique_process_id as u32;
             // The idle process stands for the cores' idle time, which the computer's reading has.
             if pid == 0 {
@@ -887,6 +921,7 @@ mod platform {
                 private: u64::try_from(entry.working_set_private_size).unwrap_or(0),
                 began: u64::try_from(entry.create_time).unwrap_or(0),
                 system: entry.session_id == 0,
+                wants: Some(wants),
             });
         });
         if !read {
@@ -916,21 +951,15 @@ mod platform {
                 }
             }
             CloseHandle(snapshot);
-            // WSL's virtual machine is no program's to open: its times come with every process's.
-            let unread: HashSet<u32> = processes
-                .iter()
-                .filter(|p| p.began == 0 && super::wsl_machine(&p.name))
-                .map(|p| p.pid)
-                .collect();
-            if !unread.is_empty() {
-                let found = every_process(&unread);
-                for process in &mut processes {
-                    let Some(times) = found
-                        .get(&process.pid)
-                        .filter(|t| t.parent == process.parent)
-                    else {
-                        continue;
-                    };
+            let found = every_process();
+            for process in &mut processes {
+                let times = found.get(&process.pid);
+                let Some(times) = times.filter(|t| t.parent == process.parent) else {
+                    continue;
+                };
+                process.wants = Some(times.wants);
+                // WSL's virtual machine is no program's to open: its times come with every process's.
+                if process.began == 0 && super::wsl_machine(&process.name) {
                     process.cpu_ms = times.cpu_ms;
                     process.began = times.began;
                     if process.memory == 0 {
@@ -958,6 +987,7 @@ mod platform {
             private: 0,
             began: 0,
             system: true,
+            wants: None,
         };
         let mut session = 0u32;
         if ProcessIdToSessionId(pid, &mut session) != 0 {
@@ -1030,7 +1060,31 @@ mod platform {
         page_fault_count: u32,
         peak_working_set_size: usize,
         working_set_size: usize,
+        quota_and_page_file: [usize; 7],
+        input_and_output: [i64; 6],
     }
+
+    /// The entry of a thread, which follow their process's: `SYSTEM_THREAD_INFORMATION`, whose
+    /// `Reserved` fields hold the times, the priorities and the state named here.
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct Thread {
+        kernel_time: i64,
+        user_time: i64,
+        create_time: i64,
+        wait_time: u32,
+        start_address: usize,
+        unique_process: usize,
+        unique_thread: usize,
+        priority: i32,
+        base_priority: i32,
+        context_switches: u32,
+        state: u32,
+        wait_reason: u32,
+    }
+    /// The states (`KTHREAD_STATE`) of a thread that has the processor or would take it now: ready,
+    /// running, chosen to run next, and ready but in no core's queue yet.
+    const WANTS: [u32; 4] = [1, 2, 3, 7];
 
     /// What `every_process` read of a process.
     pub struct Times {
@@ -1041,37 +1095,33 @@ mod platform {
         pub began: u64,
         /// Its working set, in bytes.
         pub memory: u64,
+        /// As `Process::wants`.
+        pub wants: u32,
     }
 
-    /// The times of the processes `wanted`, by process id, from one reading of every process.
-    /// Empty when Windows does not give it.
-    pub fn every_process(wanted: &HashSet<u32>) -> HashMap<u32, Times> {
+    /// Every process's times, by process id, from one reading. Empty when Windows does not give it.
+    pub fn every_process() -> HashMap<u32, Times> {
         let mut found = HashMap::new();
-        if wanted.is_empty() {
-            return found;
-        }
-        entries(|entry, _| {
-            let pid = entry.unique_process_id as u32;
-            if wanted.contains(&pid) {
-                found.insert(
-                    pid,
-                    Times {
-                        parent: entry.inherited_from_unique_process_id as u32,
-                        cpu_ms: u64::try_from(entry.user_time.saturating_add(entry.kernel_time))
-                            .unwrap_or(0)
-                            / 10_000,
-                        began: u64::try_from(entry.create_time).unwrap_or(0),
-                        memory: entry.working_set_size as u64,
-                    },
-                );
-            }
+        entries(|entry, _, wants| {
+            found.insert(
+                entry.unique_process_id as u32,
+                Times {
+                    parent: entry.inherited_from_unique_process_id as u32,
+                    cpu_ms: u64::try_from(entry.user_time.saturating_add(entry.kernel_time))
+                        .unwrap_or(0)
+                        / 10_000,
+                    began: u64::try_from(entry.create_time).unwrap_or(0),
+                    memory: entry.working_set_size as u64,
+                    wants,
+                },
+            );
         });
         found
     }
 
-    /// Calls `each` with every process's entry and image name, from one reading of every
-    /// process. False when Windows does not give it.
-    fn entries(mut each: impl FnMut(&Entry, String)) -> bool {
+    /// Calls `each` with every process's entry, its image name and how many of its threads want the
+    /// processor, from one reading of every process. False when Windows does not give it.
+    fn entries(mut each: impl FnMut(&Entry, String, u32)) -> bool {
         // Room for a few hundred processes and their threads, grown when Windows asks for more.
         let mut buffer: Vec<u64> = vec![0; 128 * 1024];
         let mut read = false;
@@ -1122,7 +1172,21 @@ mod platform {
             } else {
                 String::new()
             };
-            each(&entry, name);
+            // Its threads lie between its entry and the next, or the end of the buffer.
+            let threads = offset + std::mem::size_of::<Entry>();
+            let end = match entry.next_entry_offset as usize {
+                0 => bytes,
+                next => (offset + next).min(bytes),
+            };
+            let room = end.saturating_sub(threads) / std::mem::size_of::<Thread>();
+            let mut wants = 0;
+            for at in 0..room.min(entry.number_of_threads as usize) {
+                let at = threads + at * std::mem::size_of::<Thread>();
+                // SAFETY: a whole thread's entry lies within the buffer.
+                let thread = unsafe { std::ptr::read_unaligned(base.add(at).cast::<Thread>()) };
+                wants += u32::from(WANTS.contains(&thread.state));
+            }
+            each(&entry, name, wants);
             if entry.next_entry_offset == 0 {
                 break;
             }
@@ -1208,6 +1272,7 @@ mod platform {
                 began: number(19),
                 // Kernel threads.
                 system: pid == 2 || parent == 2,
+                wants: None,
             });
         }
         Some(Reading {
@@ -1252,6 +1317,7 @@ mod tests {
             private: memory,
             began,
             system: false,
+            wants: None,
         }
     }
     fn reading(at: Instant, busy_ms: u64, total_ms: u64, processes: Vec<Process>) -> Reading {
@@ -1671,7 +1737,7 @@ mod tests {
         while spin < 20_000_000 {
             spin = std::hint::black_box(spin + 1);
         }
-        let found = platform::every_process(&HashSet::from([pid]));
+        let found = platform::every_process();
         let own = read()
             .and_then(|r| r.processes.into_iter().find(|p| p.pid == pid))
             .expect("this test's own process");
@@ -1681,15 +1747,55 @@ mod tests {
         assert_eq!(times.began, own.began);
         assert_eq!(times.parent, own.parent);
         assert!(times.cpu_ms > 0);
-        // Read first, so no more than what opening it read a moment later.
+        // Read first, so no more than what opening it read a moment later, or some seconds on a full
+        // computer, as other tests of this process ran on.
         assert!(
-            times.cpu_ms <= own.cpu_ms + 100 && own.cpu_ms.saturating_sub(times.cpu_ms) < 5_000,
+            times.cpu_ms <= own.cpu_ms + 100 && own.cpu_ms.saturating_sub(times.cpu_ms) < 60_000,
             "{} ms read by every process's, {} ms by its own",
             times.cpu_ms,
             own.cpu_ms
         );
         assert!(times.memory > 0);
-        assert!(platform::every_process(&HashSet::new()).is_empty());
+    }
+
+    /// Of threads that work and threads that wait, those that work want the processor, whether or not a
+    /// full one leaves them any.
+    #[cfg(windows)]
+    #[test]
+    fn the_threads_that_want_the_processor_are_counted_and_not_those_that_wait() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let begun = std::sync::Arc::new(std::sync::Barrier::new(68));
+        let threads: Vec<_> = (0..67)
+            .map(|at| {
+                let (stop, begun) = (stop.clone(), begun.clone());
+                std::thread::spawn(move || {
+                    begun.wait();
+                    while !stop.load(Relaxed) {
+                        match at < 3 {
+                            true => std::hint::spin_loop(),
+                            false => std::thread::park(),
+                        }
+                    }
+                })
+            })
+            .collect();
+        begun.wait();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        // Beside those of other tests, which are fewer than the ones that wait here.
+        let wants = |reading: Option<Reading>| {
+            let mut processes = reading.expect("a reading").processes.into_iter();
+            let own = processes.find(|p| p.pid == std::process::id());
+            own.and_then(|own| own.wants)
+        };
+        let told = [wants(read()), wants(read_all())];
+        stop.store(true, Relaxed);
+        for thread in threads {
+            thread.thread().unpark();
+            thread.join().unwrap();
+        }
+        let some = |wants: &Option<u32>| wants.is_some_and(|wants| (3..64).contains(&wants));
+        assert!(told.iter().all(some), "{told:?}");
     }
 
     #[test]

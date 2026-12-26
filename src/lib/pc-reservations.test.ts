@@ -475,7 +475,7 @@ describe('where each chat stands, for its row in the sidebar and its running rep
           conversationId: 'builder',
           label: 'Rebuild `Build.ps1`',
           since: 7,
-          why: 'slots',
+          why: 'processor',
         },
         {
           conversationId: 'gamer',
@@ -501,14 +501,13 @@ describe('where each chat stands, for its row in the sidebar and its running rep
           { conversationId: 'stamina', label: 'Rebuild the candidate `Build.ps1 -Candidate`' },
           { label: 'A build of yours: cl.exe with 20 compilers' },
         ],
-        slots: 1,
         available: 5 * GB,
       },
     });
     expect(pcHold(waiting, 'builder', titles)).toMatchObject({
       kind: 'slot',
       heading: 'Waiting for a build slot',
-      reason: 'One build runs at a time here',
+      reason: 'The builds running keep the processor busy',
       workHeading: 'Builds running',
       work: [
         { conversationId: 'stamina', label: 'Rebuild the candidate `Build.ps1 -Candidate`' },
@@ -535,13 +534,16 @@ describe('where each chat stands, for its row in the sidebar and its running rep
       ],
     });
     const [build, game] = waiting.slots;
-    expect(pcSlotReason({ ...build, why: 'line' }, waiting.slots, waiting.builds)).toBe(
-      '1 build waits ahead of it',
+    const reason = (slot: Partial<typeof build>) =>
+      pcSlotReason({ ...build, ...slot }, waiting.slots);
+    expect(reason({ why: 'line' })).toBe('1 build waits ahead of it');
+    expect(reason({ why: 'ramp' })).toBe('The last build started is still taking its memory');
+    expect(reason({ why: 'memory', need: 9 * GB })).toBe(
+      'It may need 9.0 GB of free memory beside the builds running',
     );
-    expect(pcSlotReason({ ...build, why: 'ramp' }, waiting.slots, waiting.builds)).toBe(
-      'The last build started is still taking its memory',
-    );
-    expect(pcSlotReason({ ...game, granted: true }, waiting.slots, waiting.builds)).toBeUndefined();
+    expect(reason({ why: 'slots' })).toBe("As many builds run as this computer's cores allow");
+    expect(reason({ why: 'something new' })).toBeUndefined();
+    expect(pcSlotReason({ ...game, granted: true }, waiting.slots)).toBeUndefined();
     // A slot kept for it is ready, not a wait.
     expect(
       pcHold({ ...waiting, slots: [{ ...build, granted: true }] }, 'builder', titles),
@@ -569,7 +571,6 @@ describe('where each chat stands, for its row in the sidebar and its running rep
     expect(old.waiting).toEqual([]);
     expect(old.grants).toEqual([]);
     expect(old.works).toEqual([]);
-    expect(old.buildSlots).toBeUndefined();
     expect(old.trains).toEqual([]);
     expect(old.slots[0].weight).toBe('build');
     expect(old.reservations[0].scope).toBe('computer');
@@ -593,7 +594,6 @@ describe('what a chat has under way once its wait ended', () => {
   });
   const running = pcSnapshotSchema.parse({
     reservations: [],
-    buildSlots: 4,
     works: [
       {
         conversationId: 'builder',
@@ -628,14 +628,14 @@ describe('what a chat has under way once its wait ended', () => {
       },
     ],
     slots: [
-      { conversationId: 'next', label: 'b', since: 1, why: 'slots' },
+      { conversationId: 'next', label: 'b', since: 1, why: 'processor' },
       { conversationId: 'short', label: 'r', weight: 'run', since: 1, why: 'room' },
       { conversationId: 'ready', label: 'k', since: 1, granted: true },
     ],
     turns: [turn('t1', 'builder', 50), turn('t2', 'next')],
   });
 
-  it('says what a build runs, the memory and the slots it takes, how long it waited and who waits', () => {
+  it('says what a build runs, the memory it takes, the builds beside it, how long it waited and who waits', () => {
     const [build, held, ...rest] = pcActive(running, 'builder');
     expect(rest).toEqual([]);
     expect(build).toMatchObject({ kind: 'build', heading: 'Building', since: 100 });
@@ -644,7 +644,7 @@ describe('what a chat has under way once its wait ended', () => {
     ]);
     expect(build.facts).toEqual([
       { label: 'Memory', value: '9.0 GB set aside' },
-      { label: 'Build slots', value: '2 of 4 in use' },
+      { label: 'Builds running', value: '2' },
       { label: 'Waited', value: '21s' },
       // A slot kept for a chat is no wait any more.
       { label: 'Waiting for room', chats: ['next', 'short'] },
@@ -673,7 +673,7 @@ describe('what a chat has under way once its wait ended', () => {
     expect(builds).toMatchObject({ kind: 'build', heading: 'Building', since: 150 });
     expect(builds.tasks).toHaveLength(2);
     // Each of several says its own memory beside it, rather than one of them for all.
-    expect(builds.facts.map((fact) => fact.label)).toEqual(['Build slots', 'Waiting for room']);
+    expect(builds.facts.map((fact) => fact.label)).toEqual(['Builds running', 'Waiting for room']);
     expect(tests).toMatchObject({ kind: 'tests', heading: 'Running tests', since: 300 });
     // Only what waits for memory waits on a run, which takes no slot.
     expect(tests.facts).toEqual([
@@ -701,21 +701,22 @@ describe('what a chat has under way once its wait ended', () => {
     expect(pcActive(running, 'idle')).toEqual([]);
   });
 
-  it('counts builds outside Agent Studio among the slots in use, never more than there are', () => {
+  it('counts builds outside Agent Studio among those running, and says nothing of one alone', () => {
     const outside = { label: 'A build of yours: cl.exe with 6 compilers' };
-    const slots = (running_: object[]) =>
+    const beside = (running_: object[], works = running.works) =>
       pcActive(
         {
           ...running,
-          builds: pcSnapshotSchema.parse({
-            reservations: [],
-            builds: { running: running_, slots: 4 },
-          }).builds,
+          works,
+          builds: pcSnapshotSchema.parse({ reservations: [], builds: { running: running_ } })
+            .builds,
         },
         'builder',
-      )[0].facts.find((fact) => fact.label === 'Build slots')?.value;
-    expect(slots([{ conversationId: 'builder', label: 'x' }, outside])).toBe('3 of 4 in use');
-    expect(slots([outside, outside, outside])).toBe('4 of 4 in use');
+      )[0].facts.find((fact) => fact.label === 'Builds running')?.value;
+    expect(beside([{ conversationId: 'builder', label: 'x' }, outside])).toBe('3');
+    expect(beside([outside, outside, outside])).toBe('5');
+    const alone = running.works.filter((work) => work.conversationId === 'builder');
+    expect(beside([{ conversationId: 'builder', label: 'x' }], alone)).toBeUndefined();
   });
 
   it('takes what a chat runs while it measures as its measurement', () => {

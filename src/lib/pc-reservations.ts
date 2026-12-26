@@ -120,13 +120,12 @@ export const pcWaitSchema = z.object({
 export type PcWait = z.infer<typeof pcWaitSchema>;
 /**
  * While builds or runs wait for room: the builds running now (a chat's, or one outside Agent
- * Studio that `label` names), how many run at once here and the memory new work may start on.
+ * Studio that `label` names) and the memory new work may start on.
  */
 export const pcBuildsSchema = z.object({
   running: z
     .array(z.object({ conversationId: z.string().optional(), label: z.string() }))
     .catch([]),
-  slots: z.number(),
   available: z.number().optional(),
 });
 export type PcBuilds = z.infer<typeof pcBuildsSchema>;
@@ -179,8 +178,6 @@ export const pcSnapshotSchema = z.object({
   grants: z.array(pcGrantSchema).catch([]),
   /** The builds and runs under way, earliest first. */
   works: z.array(pcTaskSchema).catch([]),
-  /** How many builds run at once here. */
-  buildSlots: z.number().optional().catch(undefined),
   trains: z.array(pcTrainSchema).catch([]),
   builds: pcBuildsSchema.optional().catch(undefined),
   /** Messages chats sent each other that their readers have not read yet, oldest first. */
@@ -318,7 +315,7 @@ export function pcWaitCard(
 
 /** What `pcHold` reads of a snapshot; what a page from before a field existed lacks is empty. */
 export type PcHoldSnapshot = Pick<PcSnapshot, 'reservations' | 'turns' | 'slots' | 'waiting'> &
-  Partial<Pick<PcSnapshot, 'trains' | 'waits' | 'grants' | 'builds' | 'works' | 'buildSlots'>>;
+  Partial<Pick<PcSnapshot, 'trains' | 'waits' | 'grants' | 'builds' | 'works'>>;
 
 /** Work that holds a wait up: another chat's command or tool call, a build, a chat handing over. */
 export type PcWork = {
@@ -386,11 +383,7 @@ const turnFact = (turn: PcTurn) =>
  * Why a build or run of `slots` waits for room, from the reason the gate last gave it; none for a
  * slot kept for it, or one a computer from before the reason existed gave.
  */
-export function pcSlotReason(
-  slot: PcSlot,
-  slots: readonly PcSlot[],
-  builds: PcBuilds | undefined,
-): string | undefined {
+export function pcSlotReason(slot: PcSlot, slots: readonly PcSlot[]): string | undefined {
   if (slot.granted) return undefined;
   const need = slot.need != null ? formatBytes(slot.need) : undefined;
   const index = slots.indexOf(slot);
@@ -400,14 +393,12 @@ export function pcSlotReason(
   switch (slot.why) {
     case 'line':
       return `${plural(buildsAhead || 1, 'build waits', 'builds wait')} ahead of it`;
-    case 'slots':
-      return !builds
-        ? 'Every build slot is taken'
-        : builds.slots === 1
-          ? 'One build runs at a time here'
-          : `All ${builds.slots} build slots are taken`;
     case 'memory':
-      return `A build beside others needs ${need ?? 'more'} of free memory`;
+      return `It may need ${need ? `${need} of free` : 'more'} memory beside the builds running`;
+    case 'processor':
+      return 'The builds running keep the processor busy';
+    case 'slots':
+      return "As many builds run as this computer's cores allow";
     case 'ramp':
       return 'The last build started is still taking its memory';
     case 'compilers':
@@ -568,7 +559,7 @@ export function pcHold(
       ready: slot.granted || undefined,
       reason: slot.granted
         ? 'Kept for it for two minutes'
-        : pcSlotReason(slot, snapshot.slots, builds),
+        : pcSlotReason(slot, snapshot.slots),
       work,
       workHeading: work.length ? (memory ? 'Memory held by' : 'Builds running') : undefined,
       facts: facts(
@@ -725,9 +716,8 @@ export function pcActive(snapshot: PcHoldSnapshot, conversationId: string): PcAc
       const run = tasks.filter((task) => pcTaskKind(task) === kind);
       if (!run.length) continue;
       const only = run.length === 1 ? run[0] : undefined;
-      // A build takes one of the slots; a build of a few files and a run take memory alone.
+      // The builds beside it count, which a build of a few files and a run start beside.
       const slotted = run.some((task) => task.weight === 'build');
-      const slots = snapshot.buildSlots;
       const building =
         works.filter((task) => task.weight === 'build').length +
         (snapshot.builds?.running.filter((build) => !build.conversationId).length ?? 0);
@@ -743,11 +733,7 @@ export function pcActive(snapshot: PcHoldSnapshot, conversationId: string): PcAc
         tasks: run,
         facts: facts(
           only?.bytes != null && { label: 'Memory', value: `${formatBytes(only.bytes)} set aside` },
-          slotted &&
-            !!slots && {
-              label: 'Build slots',
-              value: `${Math.min(building, slots)} of ${slots} in use`,
-            },
+          slotted && building > 1 && { label: 'Builds running', value: `${building}` },
           only?.waitedMs != null && { label: 'Waited', value: toolElapsed(only.waitedMs) },
           { label: 'Waiting for room', chats: others(waiting.map((slot) => slot.conversationId)) },
         ),

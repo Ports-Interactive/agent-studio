@@ -5,9 +5,11 @@ import {
   orderIndex,
   ranksBetween,
   sameSidebarOrder,
+  settled,
   sidebarOrderSchema,
   withMove,
   withoutRanks,
+  type Came,
   type OrderSpace,
   type Rank,
   type SidebarOrder,
@@ -71,7 +73,7 @@ describe('sidebar order', () => {
     expect(last.length).toBeLessThan(15);
   });
 
-  it('lists items without a rank first, as given, then the ranked by rank', () => {
+  it('lists chats without a rank first, as given, then the ranked by rank', () => {
     const ranks = new Map([
       ['c', 'V'],
       ['a', 'G'],
@@ -118,20 +120,83 @@ describe('sidebar order', () => {
     expect(shown(folders, 'folders', ['f', 'g'])).toEqual(['g', 'f']);
   });
 
-  it('ranks items without a rank wherever the list shows them', () => {
-    // Folders holding only unsent drafts stay after the others while they have no rank.
-    const order = withMove(undefined, 'folders', ['a', 'b', 'c'], 'c', 0, at('2026-11-09T10:00Z'));
-    const index = orderIndex(order).folders;
-    expect(['c', 'a', 'b'].map((id) => index.get(id)!)).toEqual(
-      [...['c', 'a', 'b'].map((id) => index.get(id)!)].sort(),
-    );
-    const next = withMove(order, 'folders', ['c', 'a', 'b', 'draft'], 'a', 0);
-    const ranks = orderIndex(next).folders;
-    const listed = ['a', 'c', 'b', 'draft'];
-    expect(listed.map((id) => ranks.get(id)!)).toEqual(
-      [...listed.map((id) => ranks.get(id)!)].sort(),
-    );
-    expect(new Set(listed.map((id) => ranks.get(id))).size).toBe(4);
+  it('lists the folders placed by hand first, then the others as they were first used', () => {
+    const used = (time: number, more: Partial<Came> = {}): Came => ({
+      standalone: false,
+      unsent: false,
+      at: time,
+      ...more,
+    });
+    const came = new Map([
+      ['old', used(1)],
+      ['new', used(9)],
+      ['draft', used(2, { unsent: true })],
+      ['standalone', used(0, { standalone: true })],
+      ['placed', used(5)],
+      ['first', used(7)],
+      ['twin', used(1)],
+    ]);
+    const ranks = new Map([
+      ['placed', 'V'],
+      ['first', 'G'],
+    ]);
+    const list = ['unknown', ...came.keys()];
+    const order = ['first', 'placed', 'old', 'twin', 'new', 'draft', 'standalone', 'unknown'];
+    expect(settled(list, ranks, came, (id) => id)).toEqual(order);
+    expect(settled([...list].reverse(), ranks, came, (id) => id)).toEqual(order);
+    // Those of one rank stand by their ids, whenever they came.
+    const tied = new Map([...ranks, ['old', 'V'], ['new', 'V']]);
+    expect(settled(list, tied, came, (id) => id).slice(0, 4)).toEqual([
+      'first',
+      'new',
+      'old',
+      'placed',
+    ]);
+  });
+
+  it('moves a folder past those its list shows and changes the place of no other', () => {
+    const next = random(11);
+    const pick = (below: number) => Math.floor(next() * below);
+    let order: SidebarOrder | undefined;
+    const came = new Map<string, Came>();
+    const list = (ids: Iterable<string>) =>
+      settled([...ids], orderIndex(order).folders, came, (id) => id);
+    for (let step = 0; step < 600; step++) {
+      // From time to time another folder is used for the first time, or two devices placed two alike.
+      if (step % 20 === 0) {
+        const time = { standalone: step % 60 === 0, unsent: false, at: step };
+        came.set(`folder-${step}`, time);
+      }
+      if (step % 97 === 50 && (order?.folders?.length ?? 0) > 1) {
+        const [one, other, ...rest] = order!.folders!;
+        order = { folders: [one, { ...other, rank: one.rank }, ...rest] };
+      }
+      const before = list(came.keys());
+      const placed = new Set(order?.folders?.map((r) => r.id));
+      // A tab shows those that hold chats there now.
+      const shown = before.filter(() => next() < 0.4);
+      if (!shown.length) continue;
+      const id = shown[pick(shown.length)];
+      const to = pick(shown.length);
+      const others = shown.filter((other) => other !== id);
+      const moves = shown.indexOf(id) !== to;
+      order = withMove(order, 'folders', shown, id, to);
+      expect(list(shown)).toEqual([...others.slice(0, to), id, ...others.slice(to)]);
+      const after = list(came.keys());
+      // Those placed before stay as they were, and so do the new ones out of sight, behind them.
+      const stay = (known: boolean) => (other: string) =>
+        other !== id && placed.has(other) === known && (known || !shown.includes(other));
+      expect(after.filter(stay(true))).toEqual(before.filter(stay(true)));
+      expect(after.filter(stay(false))).toEqual(before.filter(stay(false)));
+      if (moves) {
+        const ranks = orderIndex(order).folders;
+        expect(shown.every((other) => ranks.has(other))).toBe(true);
+        expect(new Set(ranks.values()).size).toBe(ranks.size);
+      }
+      expect(sidebarOrderSchema.safeParse(order ?? {}).success).toBe(true);
+    }
+    expect(order!.folders!.length).toBeGreaterThan(20);
+    expect(Math.max(...order!.folders!.map((r) => r.rank.length))).toBeLessThan(40);
   });
 
   it('ranks a list again whole when its ranks are out of order', () => {

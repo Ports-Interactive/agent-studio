@@ -1,10 +1,13 @@
 import { z } from 'zod';
 
 // The order the reader gave the sidebar by moving its chats, folders and computers. Each list
-// keeps a rank per item. An item without one was never placed and comes first, in the order it
-// has without any (the most recently used first), so a new chat or folder shows at the top until
-// it is placed. Ranks are fractions written in base 62, so a move writes only the moved item and
-// the items of its list that had no rank yet, and two devices merge their moves item by item.
+// keeps a rank per item. A chat without one was never placed and comes first, the most recently
+// used atop, so a new chat shows at the top until it is placed. Folders and computers keep their
+// places whatever their chats do (requested 2026-12-26: "I want their position to be consistent"):
+// one without a rank stands after those with one, by when it was first used, so a new folder comes
+// last and moves no other. Ranks are fractions written in base 62, so a move writes only the moved
+// item and the items of its list that had no rank yet, and two devices merge their moves item by
+// item.
 
 /**
  * The lists the sidebar orders: a folder's chats (the same order in Active and in every History
@@ -50,7 +53,7 @@ export const orderIndex = (order?: SidebarOrder): OrderIndex =>
 
 const byRank = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 /**
- * `items` as the sidebar lists them: those without a rank first, in the order given, then the
+ * Chats as the sidebar lists them: those without a rank first, in the order given, then the
  * ranked ones by rank, items of equal rank by id so every device shows the same.
  */
 export function arranged<T>(
@@ -69,6 +72,44 @@ export function arranged<T>(
   }
   ranked.sort((a, b) => byRank(a.rank, b.rank) || byRank(a.key, b.key));
   return [...unranked, ...ranked.map((entry) => entry.item)];
+}
+
+/** When a folder or a computer was first used, by which one never placed stands. */
+export type Came = {
+  // The chats without a project folder follow the projects.
+  standalone: boolean;
+  // It holds no more than unsent drafts: it comes after those in use, as it will once one is sent.
+  unsent: boolean;
+  // When its first chat began.
+  at: number;
+};
+export const byCame = (a: Came, b: Came) =>
+  Number(a.standalone) - Number(b.standalone) || Number(a.unsent) - Number(b.unsent) || a.at - b.at;
+/**
+ * Folders, or computers, as every list of the sidebar has them: those the reader placed first, by
+ * rank, and after them the others as they came, equal ones by id so every device shows the same.
+ */
+export function settled<T>(
+  items: readonly T[],
+  ranks: ReadonlyMap<string, string>,
+  came: ReadonlyMap<string, Came>,
+  id: (item: T) => string,
+): T[] {
+  const placed = items.map((item) => {
+    const key = id(item);
+    return { item, key, rank: ranks.get(key), came: came.get(key) };
+  });
+  placed.sort((a, b) => {
+    if (a.rank !== undefined || b.rank !== undefined)
+      return a.rank === undefined
+        ? 1
+        : b.rank === undefined
+          ? -1
+          : byRank(a.rank, b.rank) || byRank(a.key, b.key);
+    if (a.came && b.came) return byCame(a.came, b.came) || byRank(a.key, b.key);
+    return a.came ? -1 : b.came ? 1 : byRank(a.key, b.key);
+  });
+  return placed.map(({ item }) => item);
 }
 
 // A rank between `low` and `high` (low < high), an empty `low` standing for zero and an absent
@@ -107,12 +148,33 @@ export function ranksBetween(
   ];
 }
 
+/**
+ * A move among all the folders, or computers, that were placed, of which a list shows some:
+ * `ids` with those out of sight, and the position there, beside the one `id` was moved past last.
+ * So one nobody sees changes places with none.
+ */
+function amongAll(ranks: readonly Rank[], ids: readonly string[], id: string, to: number) {
+  const from = ids.indexOf(id);
+  const others = ids.filter((other) => other !== id);
+  const target = Math.max(0, Math.min(others.length, Math.trunc(to)));
+  if (from < 0 || target === from) return { ids, to: target };
+  const known = new Set(ranks.map((r) => r.id));
+  const all = [
+    ...[...ranks].sort((a, b) => byRank(a.rank, b.rank) || byRank(a.id, b.id)).map((r) => r.id),
+    // Those never placed stand after all that were.
+    ...ids.filter((item) => !known.has(item)),
+  ];
+  const down = target > from ? 1 : 0;
+  const beside = all.filter((item) => item !== id).indexOf(others[target - down]);
+  return { ids: all, to: beside + down };
+}
+
 /** The order every device stores ranks in, by item, so equal lists compare equal as text. */
 const stored = (ranks: Rank[]) => ranks.sort((a, b) => byRank(a.id, b.id));
 
 /**
- * The order after the reader moved `id` to position `to` of a list the sidebar shows as `ids`,
- * `to` counting the positions of the list without it. The moved item takes a rank between its new
+ * The order after the reader moved `id` to `position` of a list the sidebar shows as `shownIds`,
+ * counting the positions of the list without it. The moved item takes a rank between its new
  * neighbours and every other item of the list without a rank takes one around them, so the list
  * keeps the order it now shows wherever its items are listed. A list whose ranks are out of order,
  * as moves of one list on two devices at once can leave it, is ranked again whole.
@@ -120,11 +182,15 @@ const stored = (ranks: Rank[]) => ranks.sort((a, b) => byRank(a.id, b.id));
 export function withMove(
   order: SidebarOrder | undefined,
   space: OrderSpace,
-  ids: readonly string[],
+  shownIds: readonly string[],
   id: string,
-  to: number,
+  position: number,
   now = new Date(),
 ): SidebarOrder | undefined {
+  const { ids, to } =
+    space === 'folders' || space === 'computers'
+      ? amongAll(order?.[space] ?? [], shownIds, id, position)
+      : { ids: shownIds, to: position };
   const from = ids.indexOf(id);
   const others = ids.filter((other) => other !== id);
   const target = Math.max(0, Math.min(others.length, Math.trunc(to)));

@@ -40,6 +40,7 @@ be lost on the way: a part is done once each of its lines works.
 | Today | In the revamp |
 |---|---|
 | Sub-chats, the list in the toolbar | The side panel, Work: At work and Finished, with a field to find one |
+| Cards of started chats under a reply | While it runs. Once it ended its Work history names them, and the side panel, Work, lists them |
 | Computer and Folder pickers | Chosen as the chat starts, then a line of text |
 | Agent and account picker with its bars | The one button by Send |
 | Move to history | Stays in the head |

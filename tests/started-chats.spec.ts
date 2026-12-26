@@ -85,6 +85,8 @@ const notices = (page: Page) =>
 /** Waits until the sidebar counts this many chats waiting for you. */
 const pending = (page: Page, count: number) =>
   expect(page.getByRole('status', { name: `${count} pending chats`, exact: true })).toHaveCount(1);
+/** The cards of the chats a reply on screen started. */
+const cards = (page: Page) => page.getByRole('list', { name: 'Started chats' }).getByRole('button');
 const subChats = (page: Page) => page.getByRole('combobox', { name: 'Sub-chats', exact: true });
 /** Opens one of the open chat's Sub-chats. */
 async function openSub(page: Page, name: string | RegExp) {
@@ -134,8 +136,8 @@ test('a chat an agent starts lies under its row, opens from its reply, and bring
   await expect(page.getByRole('tab', { name: /^Active/ })).toContainText('1');
   await expect(sub.locator('.chat-uses')).toHaveCount(1);
   await expect(sub.locator('.conversation-running')).toHaveText(/^\d+s$/);
-  // The reply that started it shows it as a card, which opens it.
-  const card = page.getByRole('list', { name: 'Started chats' }).getByRole('button');
+  // While the reply that started it runs it shows it as a card, which opens it.
+  const card = cards(page);
   await expect(card).toHaveAccessibleName('Review of the diff, working');
   const wait = await emitCall(page, mine, 'chat_wait', {});
   await card.click();
@@ -168,6 +170,9 @@ test('a chat an agent starts lies under its row, opens from its reply, and bring
   // The chat goes on with what it heard, and its own end is told once; nothing more wakes it.
   await reply(page, mine.runId, 'Fixed, with both bugs.');
   await pending(page, 1);
+  // A reply that ended shows no card of it (requested 2026-12-26): Sub-chats list it.
+  await expect(page.getByTestId('message').last()).toHaveAttribute('data-status', 'complete');
+  await expect(card).toHaveCount(0);
   await page.waitForTimeout(500);
   expect((await requests(page)).length).toBe(2);
   expect((await notices(page)).map((n) => n.conversationId)).not.toContain(review.conversationId);
@@ -223,8 +228,11 @@ test('a chat you rewound is left to you while the chat it started ends', async (
   const mine = await request(page, 1);
   await call(page, mine, 'chat_start', { title: 'Review', message: 'Review the login.' });
   const review = await request(page, 2);
+  await expect(cards(page)).toHaveCount(1);
   await reply(page, mine.runId, 'It is on its way.');
   await expect(page.getByTestId('message').last()).toHaveAttribute('data-status', 'complete');
+  // Its card goes with the end of the reply that started it, though it works on.
+  await expect(cards(page)).toHaveCount(0);
   await page.getByRole('button', { name: 'Rewind here' }).last().click();
   await expect(page.getByRole('button', { name: 'Undo rewind', exact: true })).toBeEnabled();
   // It would go on from its first reply, under the message you are changing.

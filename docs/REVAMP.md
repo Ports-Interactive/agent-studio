@@ -165,6 +165,10 @@ user's words on each round decide where the two differ. For the window:
 - The message box is Tall from the start, with room for three lines (asked for on 2026-12-26: "Make the tall chat box the
   default style"), where the design began with Card. The page's copy here begins so too (`look.js`), so that the two are
   still pictured alike. A look that names no shape of its own follows: all but Terminal, which has Line.
+- A reply that ended shows no cards of the chats it started (asked for on 2026-12-26: "Can you stop showing the spawned
+  subchats cards at the bottom of the agent reply (on the finished)?"), where the design had them below the answer with
+  what the reply made. Its Work history says that it started them, and the side panel's Work lists them. The page's copy
+  here has none below the answer either (`chat.js`).
 - A chat whose reply ended while one its agent started works for it waits, on its row and in Now, and says for whom
   ("Waits for Review"), as one that a monitor watches does. The page has no such state: there the agent waits itself.
 - Snoozed, on top of History, holds the chats that are back since the last start of the app beside those that wait for

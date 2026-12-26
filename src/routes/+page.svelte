@@ -3878,8 +3878,8 @@
       )
     );
   }
-  // The chats the open chat's agent started, by the run of the reply that did, which shows them, and
-  // the chat whose agent started the open one.
+  // The chats the open chat's agent started, by the run of the reply that did, which shows them while
+  // it runs, and the chat whose agent started the open one.
   const startedCards = $derived.by(() => {
     const cards = new Map<string, StartedCard[]>();
     const started = active
@@ -12712,7 +12712,9 @@
                           active &&
                           openPage(active.id, card, (m.settings ?? active.settings).connectionId)
                       : undefined}
-                    startedChats={m.runId ? startedCards.get(m.runId) : undefined}
+                    startedChats={m.status === 'running' && m.runId
+                      ? startedCards.get(m.runId)
+                      : undefined}
                     implementPlan={!readOnlyChat &&
                     !activeRunning &&
                     implementablePlan(active, m) &&

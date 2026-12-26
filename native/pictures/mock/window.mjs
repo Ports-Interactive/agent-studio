@@ -179,6 +179,7 @@ const PLACES = {
   pick: [chat('tide'), ['customize', ''], ['click', 'customize/pick'], ['hover', 'message']],
   arrange: [chat('tide'), ['customize', 'composer'], ['click', 'tray/attach'], ['click', 'tray/templates'], ['away']],
   heads: [chat('tide'), ['customize', 'header']],
+  foot: [chat('tide'), ['customize', 'footer']],
   own: [chat('tide'), ['customize', ''], ['click', 'tab/Colors'], ['click', 'theme/nord'], ['click', 'accent/Orange'], ['away'], ['wheel', 'customize/body', 40]],
   color: [chat('tide'), ['customize', ''], ['click', 'tab/Colors'], ['click', 'color/accent']],
   keys: [chat('tide'), ['customize', 'do'], ['wheel', 'customize/body', 60]],

@@ -1,7 +1,9 @@
 //! What a user sees and does of what uses this computer, over an app a test plays: the checks of 1.x's
 //! tests/resources.spec.ts that are the window's own, on the page Usage has for this computer.
+use super::meters;
 use crate::{
     frame,
+    look::arranged::Meters,
     model::{HasModel, Model, Place, staged::Staged},
     testing::{click, reads, settle, silent, stage_page},
     usage,
@@ -229,6 +231,17 @@ fn who_uses_what_is_asked_for_only_while_the_page_shows(cx: &mut TestAppContext)
     click("tab/Computer", opened.cx);
     opened.passes(3);
     assert!(opened.asked().len() > asked);
+}
+
+#[gpui_kit::test]
+fn the_meters_in_full_have_their_room_before_the_chats_are_there(cx: &mut TestAppContext) {
+    let there = cx.update(|cx| {
+        let client = Staged::new(Value::Null).client(cx);
+        let model = Model::new(client, Default::default(), cx);
+        cx.set_global(model);
+        [Meters::Full, Meters::Compact].map(|how| meters(how, cx).is_some())
+    });
+    assert_eq!(there, [cfg!(not(target_os = "macos")), false]);
 }
 
 #[gpui_kit::test]

@@ -85,6 +85,26 @@ pub fn meters(usage: &Usage) -> Vec<Meter> {
     [Some(cpu), Some(ram), gpu].into_iter().flatten().collect()
 }
 
+/// The meters before the first reading, by their names alone: those that are read of a computer on
+/// `platform`, which are no GPU of Linux and nothing of macOS.
+pub fn unread(platform: &str) -> Vec<Meter> {
+    let read = match platform {
+        "windows" => 3,
+        "macos" => 0,
+        _ => 2,
+    };
+    let names = [("cpu", "CPU"), ("memory", "RAM"), ("gpu", "GPU")].into_iter();
+    let meter = |(id, name)| Meter {
+        id,
+        name,
+        value: String::new(),
+        total: 0.,
+        studio: 0.,
+        says: name.to_owned(),
+    };
+    names.take(read).map(meter).collect()
+}
+
 /// Who an owner is: `title` names a chat, or a workflow's or a screen's command.
 pub fn owner_name(owner: &Owner, title: &dyn Fn(&str) -> SharedString) -> SharedString {
     match owner {
@@ -232,6 +252,14 @@ mod tests {
             "Memory 26.0 GB of 64.0 GB · Agent Studio 4.2 GB"
         );
         assert_eq!(shown[2].says, "GPU 12% · Agent Studio 3.0%");
+        // Before the first reading each of them has its name.
+        let unread = |platform: &str| unread(platform).iter().map(|m| m.id).collect::<Vec<_>>();
+        assert_eq!(
+            unread("windows"),
+            shown.iter().map(|m| m.id).collect::<Vec<_>>()
+        );
+        assert_eq!(unread("linux"), ["cpu", "memory"]);
+        assert!(unread("macos").is_empty());
         // No GPU read, no meter of it; Agent Studio's part is never more than the whole.
         let more = json!({ "gpu": null, "cpu": { "total": 10, "studio": 12 } });
         let without = meters(&reading(more));

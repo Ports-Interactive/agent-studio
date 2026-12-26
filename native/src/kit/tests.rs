@@ -3,11 +3,11 @@ use super::*;
 use crate::{
     look::{self, arranged::Arranged},
     model::{HasModel, Model, staged::Staged},
-    testing::{click, focused, keys, place, reads, settle, stage},
+    testing::{click, drawn, focused, keys, place, reads, settle, stage},
 };
 use gpui_kit::{
-    AppContext as _, IntoElement as _, Modifiers, MouseButton, TestAppContext, VisualTestContext,
-    base::input::InputState, point, px,
+    AppContext as _, InteractiveElement as _, IntoElement as _, Modifiers, MouseButton,
+    TestAppContext, VisualTestContext, base::input::InputState, point, px,
 };
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
@@ -455,6 +455,32 @@ fn a_field_is_typed_in_and_a_long_list_found_in(cx: &mut TestAppContext) {
 
 /// As in a browser: a press is of what lies topmost and of what that stands in, and what it only lies over
 /// hears nothing of it.
+#[gpui_kit::test]
+fn what_keeps_the_pointer_from_what_lies_beneath_it_looks_pointed_at_itself(
+    cx: &mut TestAppContext,
+) {
+    let own = |key: &'static str| el("button.ib").key(key);
+    let (_, cx) = window(
+        move |_, _, _| {
+            let stops = own("stops").occlude();
+            let lets_scroll = own("lets scroll").block_mouse_except_scroll();
+            [own("lets"), stops, lets_scroll].map(Child::from).into()
+        },
+        cx,
+    );
+    let points = |at, cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        settle(cx);
+        drawn(cx)
+    };
+    let away = points(point(px(800.), px(600.)), cx);
+    for name in ["lets", "stops", "lets scroll"] {
+        let at = place(name, cx).unwrap().center();
+        assert_ne!(points(at, cx), away, "{name}");
+        assert_eq!(points(point(px(800.), px(600.)), cx), away, "{name}");
+    }
+}
+
 #[gpui_kit::test]
 fn a_press_is_of_what_lies_topmost(cx: &mut TestAppContext) {
     let (told, cx) = window(

@@ -267,10 +267,12 @@ pub(super) fn draw(
             .says(own.name)
             .style(place)
             .child(el("span").child(own.short))
-            .on_hover(move |on, _, cx| {
-                if *on {
-                    over::point_out(Some(id), cx);
-                }
+            // The pointer on one of those within the sidebar is on that one alone.
+            .block_mouse_except_scroll()
+            .on_hover(move |on, _, cx| match on {
+                true => over::point_out(Some(id), cx),
+                false if !picking => over::let_go(id, cx),
+                false => {}
             })
             .press(move |_, _, cx| choose(id, cx));
         match places.get(id) {
@@ -284,11 +286,6 @@ pub(super) fn draw(
         .role("radiogroup")
         .says("Parts of the window")
         .on_key_down(steps)
-        .on_hover(move |on, _, cx| {
-            if !on && !picking {
-                over::point_out(None, cx);
-            }
-        })
         .child(svg(&drawn))
         .children(buttons)
 }

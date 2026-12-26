@@ -58,15 +58,15 @@
 /* As many computers as there are, where the page has its three. */
 .as .mx-row { grid-template-columns: minmax(0, 1fr) repeat(var(--n, 3), minmax(44px, 92px)); }
 .as .mx.warn { color: var(--warning); } .as .mx.warn .ic { opacity: 1; } .as .mx.off { opacity: 0.5; }
-/* Screens: the page of one fills what is under its head, a group in another stands in from it, what is named stands
-   in its row, and what is dragged lies over the rest and shows where it would land. */
-.as .fills { flex: 1; min-height: 0; border-radius: 0 0 var(--r3) var(--r3); } .as[data-frame='full'] .fills { border-radius: 0; }
-.as .told { display: flex; align-items: center; gap: 8px; flex: none; padding: 9px 16px; box-shadow: 0 1px 0 var(--line); color: var(--text-secondary); font-size: var(--fs-s); } .as .told.bad { color: var(--danger); }
 /* A chat that stands out of its folder says at the end of its row which that is, but while the pointer has the buttons
    there show. In a narrow list the icon is there alone. */
 .as .project { display: flex; align-items: center; gap: 6px; } .as .project > span { max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .as .row:hover:has(.act) .project { opacity: 0; }
 @container side (max-width: 26em) { .as .project > span { display: none; } }
+/* Screens: the page of one fills what is under its head, a group in another stands in from it, what is named stands
+   in its row, and what is dragged lies over the rest and shows where it would land. */
+.as .fills { flex: 1; min-height: 0; border-radius: 0 0 var(--r3) var(--r3); } .as[data-frame='full'] .fills { border-radius: 0; }
+.as .told { display: flex; align-items: center; gap: 8px; flex: none; padding: 9px 16px; box-shadow: 0 1px 0 var(--line); color: var(--text-secondary); font-size: var(--fs-s); } .as .told.bad { color: var(--danger); }
 .as .group.nested { margin: 0 0 0 16px; } .as .group.takes, .as .takes-all { border-radius: var(--r2); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-border); }
 .as :is(.group, .row, .row:hover).lifted { border-radius: var(--r2); background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-lg); } .as .row.lifted > button:first-child { color: var(--text); }
 .as .group-name { display: grid; grid-template-columns: minmax(0, 1fr); padding: 1px 0; } .as .group-name .field { height: calc(var(--row) - 2px); padding: 0 8px; } .as .group-name .error { padding: 4px 9px; }

@@ -173,6 +173,76 @@ fn the_buttons_at_its_foot_open_pages_and_go_back(cx: &mut TestAppContext) {
     }
 }
 
+/// Whether `words` stand in the window as it is drawn.
+fn stands(words: &str, cx: &mut VisualTestContext) -> bool {
+    let words = format!("{words:?}");
+    let drawn = testing::drawn(cx);
+    drawn.iter().any(|line| line.starts_with(&words))
+}
+
+#[gpui_kit::test]
+fn the_computers_meters_in_full_have_a_row_of_their_own(cx: &mut TestAppContext) {
+    let reading = json!({
+        "at": 1, "cores": 32, "cpu": { "total": 23.4, "studio": 9.1 },
+        "memory": { "total": 64e9, "used": 26e9, "studio": 4e9 },
+        "gpu": { "total": 12, "studio": 3 },
+    });
+    let mut of_three = of_three();
+    of_three["answers"]["resource_usage"] = json!({ "$waits": true });
+    let (staged, cx) = open(of_three, "first", cx);
+    assert!(!has("resources-meters", cx));
+    cx.update(|_, cx| look::set("meters", "bars", cx));
+    settle(cx);
+    // Their room is there before the first of them was read, and nothing moves as they are.
+    let row = place("resources-meters", cx).unwrap();
+    assert!(stands("CPU", cx) && !stands("23%", cx));
+    let (side, buttons) = (place("sidebar", cx).unwrap(), place("costs", cx).unwrap());
+    assert!(row.bottom() <= buttons.top(), "{row:?} over {buttons:?}");
+    assert!(row.size.width > side.size.width - px(20.), "{row:?}");
+    // An app whose window nobody saw as it asked answers nothing.
+    for answer in [Value::Null, reading] {
+        staged.release("resource_usage", Ok(answer));
+        settle(cx);
+        assert_eq!(place("resources-meters", cx), Some(row));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        settle(cx);
+    }
+    for words in ["CPU", "23%", "RAM", "41%", "GPU", "12%"] {
+        assert!(stands(words, cx), "{words}");
+    }
+    // As narrow as the sidebar can be they stand beside one another still, and with what waits.
+    let slot = json!({ "conversationId": "second", "label": "Build", "since": 0, "why": "slots" });
+    tell("studio-pc", json!({ "slots": [slot] }), cx);
+    settle(cx);
+    assert!(stands("1 waits", cx));
+    cx.update(|_, cx| look::set("side.width", 196, cx));
+    settle(cx);
+    let narrow = place("resources-meters", cx).unwrap();
+    assert!(narrow.size.height < row.size.height * 2., "{narrow:?}");
+    // They lead to all that is known of the computer.
+    click("resources-meters", cx);
+    assert_eq!(place_of(cx), Place::Usage);
+    assert_eq!(
+        cx.update(|_, cx| cx.model().frame.read(cx).usage.clone()),
+        "computer"
+    );
+}
+
+#[gpui_kit::test]
+fn a_computer_that_cannot_be_read_has_no_meters(cx: &mut TestAppContext) {
+    let mut of_three = of_three();
+    of_three["installation"]["platform"] = "macos".into();
+    of_three["answers"]["resource_usage"] = Value::Null;
+    let (_, cx) = open(of_three, "first", cx);
+    for how in ["bars", "compact"] {
+        cx.update(|_, cx| look::set("meters", how, cx));
+        settle(cx);
+        assert!(!has("resources-meters", cx), "{how}");
+        assert!(has("costs", cx));
+    }
+}
+
 #[gpui_kit::test]
 fn the_line_of_now_counts_what_each_chat_does(cx: &mut TestAppContext) {
     let question = json!({ "questions": [{ "id": "q", "revision": 1, "status": "pending",

@@ -13,16 +13,23 @@ use crate::{
 };
 use gpui_kit::{App, Context, SharedString, Window};
 
-/// The bar at the foot.
+/// The bar at the foot, under the computer's meters where they show in full.
 pub fn foot(window: &mut Window, cx: &mut App) -> El {
     let own = cx.own();
-    let pieces = own
-        .foot
-        .iter()
+    let above = customize::above(
+        Bar::Foot,
+        "meters",
+        |cx| resources::meters(own.meters, cx),
+        cx,
+    );
+    let pieces = own.foot.iter();
+    let pieces = pieces.filter(|piece| !customize::is_above(piece, &own));
+    let pieces = pieces
         .map(|piece| (piece.clone(), draw(piece, window, cx)))
         .collect();
     let bar = customize::bar(Bar::Foot, pieces, cx);
-    customize::part(el("footer.foot").key("tools"), "footer", 0, true).child(bar)
+    let foot = customize::part(el("footer.foot").key("tools"), "footer", 0, true);
+    foot.children(above).child(bar)
 }
 
 /// The button of the page `of`, which leads back to the chat while its page shows.
@@ -42,7 +49,7 @@ fn draw(piece: &str, window: &mut Window, cx: &mut App) -> Option<El> {
     let _ = window;
     Some(match piece {
         "gap" => el("span.gap"),
-        "meters" => resources::small_meters(cx)?,
+        "meters" => resources::meters(cx.own().meters, cx)?,
         "gauge" => ib("gauge", "Builds and reservations")
             .key("gauge")
             .press(|_, _, cx| frame::go_usage("computer", cx)),

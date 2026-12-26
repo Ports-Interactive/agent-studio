@@ -11,29 +11,39 @@ pub use page::{Programs, figures};
 
 use crate::{
     kit::{El, el},
+    look::arranged::Meters,
     model::{HasModel, Resources},
     reservations,
 };
 use gpui_kit::{App, SharedString};
+use words::Meter;
 
 /// The computer's three meters as the sidebar's foot has them: how busy its processor, its memory and
 /// its graphics are, and how many builds wait. Nothing where the computer cannot be read, or one that
 /// hosts for others.
-pub fn small_meters(cx: &mut App) -> Option<El> {
+pub fn meters(how: Meters, cx: &mut App) -> Option<El> {
     let model = cx.model().clone();
     let workspace = model.workspace.read(cx);
     let here = workspace.installation().filter(|_| workspace.is_ready());
-    if here.is_none_or(|here| here.server == Some(true)) {
+    if here.is_some_and(|here| here.server == Some(true)) {
         return None;
     }
-    let usage = Resources::read(&model.resources, cx)?;
-    let meters = words::meters(&usage);
+    let platform = here.map(|here| here.platform.clone());
+    let usage = platform.as_ref();
+    let usage = usage.and_then(|_| Resources::read(&model.resources, cx));
+    let meters = match usage {
+        Some(usage) => words::meters(&usage),
+        // A row of their own has its room from the window's first frame, and nothing moves as they are read.
+        None if how == Meters::Full => {
+            words::unread(platform.as_deref().unwrap_or(std::env::consts::OS))
+        }
+        None => Vec::new(),
+    };
+    if meters.is_empty() {
+        return None;
+    }
     let says: Vec<&str> = meters.iter().map(|meter| meter.says.as_str()).collect();
     let title = SharedString::from(format!("This computer: {}", says.join("; ")));
-    let bars = meters.iter().map(|meter| {
-        let high = (meter.total * 100.).round();
-        el("i").child(el("b").style(format!("height:{high}%")))
-    });
     let waits = reservations::waiting(cx);
     let waits = (waits > 0).then(|| {
         let words = if waits == 1 {
@@ -43,10 +53,33 @@ pub fn small_meters(cx: &mut App) -> Option<El> {
         };
         el("small").child(words)
     });
-    let meters = el("button.meters")
+    let whole = match how {
+        Meters::Compact => el("button.meters").children(meters.iter().map(small)),
+        Meters::Full => el("button.loads").children(meters.iter().map(full)),
+    };
+    let whole = whole
         .key("resources-meters")
         .title(title)
-        .says("This computer");
-    let meters = meters.children(bars).children(waits);
-    Some(meters.press(|_, _, cx| crate::frame::go_usage("computer", cx)))
+        .says("This computer")
+        .children(waits);
+    Some(whole.press(|_, _, cx| crate::frame::go_usage("computer", cx)))
+}
+
+/// A bar that fills upwards, among the buttons.
+fn small(own: &Meter) -> El {
+    let high = (own.total * 100.).round();
+    el("i").child(el("b").style(format!("height:{high}%")))
+}
+
+/// A bar with its name and how much is used, of which Agent Studio's part stands out.
+fn full(own: &Meter) -> El {
+    let part = |of, share: f32| el(of).style(format!("width:{:.1}%", share * 100.));
+    let bar = el("span.meter").attr("data-tone", "plain");
+    el("span")
+        .child(el("small").child(own.name))
+        .child(el("b").child(own.value.clone()))
+        .child(
+            bar.child(part("i", own.total))
+                .child(part("i.own", own.studio)),
+        )
 }

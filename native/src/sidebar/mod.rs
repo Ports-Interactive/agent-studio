@@ -296,6 +296,7 @@ impl Render for Sidebar {
             inner,
             (
                 own.foot.clone(),
+                own.meters,
                 cx.model().nav.read(cx).place() == &crate::model::Place::Usage,
             ),
             |window, cx| foot::foot(window, cx).into_any_element(),

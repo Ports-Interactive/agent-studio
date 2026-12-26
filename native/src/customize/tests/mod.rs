@@ -238,6 +238,55 @@ fn the_buttons_of_a_bar_are_dragged_in_the_window(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_computers_meters_in_full_stand_above_the_buttons_they_are_among(cx: &mut TestAppContext) {
+    let (staged, cx) = staged(cx);
+    staged.answers("resource_usage", |_| {
+        Ok(json!({
+            "at": 1, "cores": 8, "cpu": { "total": 20, "studio": 5 },
+            "memory": { "total": 64e9, "used": 32e9, "studio": 4e9 },
+        }))
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    settle(cx);
+    customize("footer", cx);
+    let all = ["meters", "usage", "gap", "settings"];
+    assert_eq!(own(cx).foot, all);
+    let of = |name: &str, cx: &mut VisualTestContext| place(name, cx).unwrap();
+    assert_eq!(of("piece/meters", cx).top(), of("piece/usage", cx).top());
+    click("choice/meters/bars", cx);
+    let above = |cx: &mut VisualTestContext| {
+        let (row, usage) = (of("piece/meters", cx), of("piece/usage", cx));
+        row.bottom() <= usage.top() && row.right() >= of("piece/settings", cx).right()
+    };
+    assert!(above(cx));
+    // The others are dragged among themselves.
+    let (usage, settings) = (of("piece/usage", cx), of("piece/settings", cx));
+    drag(settings.center(), point(usage.left(), usage.center().y), cx);
+    assert_eq!(own(cx).foot, ["meters", "settings", "usage", "gap"]);
+    click("customize/undo", cx);
+    // Let go of over the foot it stays as it was, and elsewhere it goes.
+    let row = of("piece/meters", cx).center();
+    drag(row, of("piece/settings", cx).center(), cx);
+    assert_eq!(own(cx).foot, all);
+    assert!(above(cx));
+    drag(row, row - point(px(0.), px(300.)), cx);
+    assert_eq!(own(cx).foot, all[1..]);
+    assert!(!shows("resources-meters", cx) && !shows("choice/meters/bars", cx));
+    // It comes back by a press, or dragged to anywhere on the foot, and goes by its cross.
+    click("tray/meters", cx);
+    assert!(above(cx));
+    cx.simulate_mouse_move(row, None, Modifiers::default());
+    settle(cx);
+    click("piece/meters/away", cx);
+    assert_eq!(own(cx).foot, all[1..]);
+    let tray = of("tray/meters", cx).center();
+    drag(tray, of("piece/settings", cx).center(), cx);
+    assert_eq!(own(cx).foot, all);
+    assert!(above(cx));
+}
+
+#[gpui_kit::test]
 fn lists_are_put_in_order_and_taken_away(cx: &mut TestAppContext) {
     let cx = window(cx);
     customize("sidebar", cx);

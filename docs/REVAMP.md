@@ -227,4 +227,5 @@ All else of it is built (2026-12-25).
 - **The Viewer** is 1.x's web app, which keeps its look.
 
 The window also has what the page has no place for, since nothing of today's may be lost: Stop while a question is
-open, 5-hour limits beside the weekly ones, costs per hour worked, and the prompt a reply was sent with.
+open, 5-hour limits beside the weekly ones, costs per hour worked, the prompt a reply was sent with, and the computer's
+meters in full above the buttons of the sidebar's foot.

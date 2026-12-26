@@ -49,6 +49,7 @@ mod awaits;
 mod behind;
 pub mod builds;
 pub mod codex_gate;
+mod fit;
 mod hold;
 pub mod jobs;
 mod light;
@@ -65,6 +66,7 @@ pub mod train;
 use awaits::TurnedAway;
 pub use behind::Halt;
 use behind::{Halted, Stuck};
+use fit::{Room, Short, Use, Usual};
 use soon::{LastRead, Load, Timed};
 
 use crate::protocol::activity::ToolActivity;
@@ -227,12 +229,10 @@ pub struct Snapshot {
     /// The builds and runs under way, earliest first, which the rows of their chats in the sidebar
     /// mark and their running replies' cards say (requested 2026-12-16).
     pub works: Vec<WorkView>,
-    /// How many builds run at once here (`builds::slots`).
-    pub build_slots: usize,
     /// Repositories' merge trains: the cars waiting and the train running (`train`).
     pub trains: Vec<TrainView>,
-    /// While builds or runs wait for room: the builds running now, how many run at once here and
-    /// the memory new work may start on, which say what they wait for.
+    /// While builds or runs wait for room: the builds running now and the memory new work may start on,
+    /// which say what they wait for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub builds: Option<BuildsView>,
     /// Messages chats sent each other (`chat_message`) that their readers have not read yet,
@@ -267,9 +267,7 @@ pub struct WaitView {
 pub struct BuildsView {
     /// Chats' builds running now, then builds of others their compilers show.
     pub running: Vec<RunningView>,
-    /// How many builds run at once here (`builds::slots`).
-    pub slots: usize,
-    /// Free memory less what the work granted and not started yet will take, when known.
+    /// Free memory less what the work under way may still take, when known (`Room::shown`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub available: Option<u64>,
 }
@@ -376,10 +374,10 @@ pub struct SlotView {
     /// A slot is free for it, until its build starts.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub granted: bool,
-    /// Why it waits, as it was last refused: `line` (builds before it), `slots` (as many builds
-    /// run as run at once here), `memory` (too little free beside them), `ramp` (the last build
-    /// is still taking its memory), `compilers` (room for two compilers) or `room` (what a run or
-    /// a build of a few files needs free).
+    /// Why it waits, as the last look found: `line` (builds before it), `memory` (too little free
+    /// beside those that run), `processor` (they usually keep it busy), `ramp` (the last build is still
+    /// taking its memory), `compilers` (room for two compilers), `room` (what a run or a build of a few
+    /// files needs free) or `slots` (memory cannot be read, and as many run as the cores allow).
     pub why: &'static str,
     /// The free memory it needs to start, where it waits for memory.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -544,6 +542,10 @@ struct State {
     /// (`build_kind`) took at its most, its last `builds::PEAKS_KEPT` times, kept beside the
     /// history (`PEAKS`).
     peaks: HashMap<String, Vec<u64>>,
+    /// What each kind of build held on average while it ran, and the thousandths of a processor thread
+    /// it kept busy, as often (`fit::MEANS`, `fit::BUSY`).
+    means: HashMap<String, Vec<u64>>,
+    threads: HashMap<String, Vec<u64>>,
     /// How long each kind of build and run took the last times, in milliseconds (`soon::kind`), kept
     /// beside the history (`soon::TIMES`).
     times: HashMap<String, Vec<u64>>,
@@ -757,15 +759,15 @@ struct SlotWait {
     /// When a slot was kept for it, with the memory it is granted when it starts.
     granted: Option<Instant>,
     bytes: u64,
-    /// What a run of its kind needs free (`builds::run_need`), or a build of a measured kind
-    /// (`builds::build_need`), and its kind.
+    /// What must be free for it: what a run of its kind needs (`builds::run_need`), what a build of a
+    /// measured kind may take (`Usual::need`), `builds::BESIDE_FREE` or `builds::LIGHT_FREE`.
     need: u64,
+    /// Its kind, and what builds of that kind usually take once any was measured (`Broker::usual`): such
+    /// a build is granted that and waits neither for the last build to grow nor for room for two
+    /// compilers.
     signature: Option<String>,
-    /// A build of a measured kind, which needs `need` free, is granted that and waits neither for
-    /// the last build to grow nor for room for two compilers (`builds::admits_sized`).
-    sized: bool,
-    /// Why it waited when it was last refused, for the history: `line`, `slots`, `memory`, `ramp`,
-    /// `compilers` (a build waiting for room for two) or `room` (a run's or a build of a few files').
+    usual: Option<Usual>,
+    /// Why it waited at the last look, for the window and the history (`SlotView::why`).
     why: &'static str,
     /// Its chat heard that a slot, or room, was kept for it (`grant_news`).
     told: bool,
@@ -778,6 +780,10 @@ impl SlotWait {
     /// runs, which take no slot, in another.
     fn is_for(&self, asker: Asker, weight: builds::Weight) -> bool {
         self.of(asker) && self.weight == weight
+    }
+    /// What its work is taken to use once it starts on the slot kept for it.
+    fn takes(&self) -> Usual {
+        Usual::granted(self.weight, self.bytes, self.usual)
     }
     /// How long it waited: until a slot was kept for it, or until `now`.
     fn waited(&self, now: Instant) -> Duration {
@@ -798,6 +804,10 @@ struct Grant {
     alone: bool,
     weight: builds::Weight,
     bytes: u64,
+    /// What its work usually uses, which new work leaves free beside it (`Room`), and what this one was
+    /// read to use.
+    usual: Usual,
+    used: Use,
     at: Instant,
     at_ms: u64,
     /// How long its work waited for its slot, or for room, before it started.
@@ -833,6 +843,7 @@ fn left_running(state: &State) -> HashSet<String> {
 struct Granting {
     weight: builds::Weight,
     bytes: u64,
+    usual: Usual,
     waited: Duration,
     signature: Option<String>,
     pace: Option<String>,
@@ -1146,9 +1157,12 @@ impl Broker {
                 .unwrap_or_default()
         };
         let (peaks, times) = (kinds(PEAKS), kinds(soon::TIMES));
+        let (means, threads) = (kinds(fit::MEANS), kinds(fit::BUSY));
         let broker = Arc::new_cyclic(|me| Self {
             state: Mutex::new(State {
                 peaks,
+                means,
+                threads,
                 times,
                 ..State::default()
             }),
@@ -1793,18 +1807,9 @@ impl Broker {
         changed |= self.board(state, now);
         if !state.slots.is_empty() {
             let running = running_builds(state, reading.zip(owners), None);
-            let available = available(state, reading, owners);
-            let cores = reading.map_or_else(cores, |r| r.cores);
-            changed |= Self::grant_slots(state, running.len(), available, cores, now);
-            // What the slots kept will take is not free for the work still waiting.
-            let kept: u64 = state
-                .slots
-                .iter()
-                .filter(|w| w.granted.is_some())
-                .map(|w| w.bytes)
-                .sum();
-            let left = available.map(|a| a.saturating_sub(kept));
-            changed |= note_builds(state, &running, cores, left);
+            let mut room = Self::finds(state, reading, owners, running.len());
+            changed |= Self::grant_slots(state, &mut room, now);
+            changed |= note_builds(state, &running, room.shown());
         } else if state.building.take().is_some() {
             changed = true;
         }
@@ -2935,6 +2940,8 @@ impl Broker {
                     .filter(|(before, _)| reading.at.saturating_duration_since(before.at) <= STALE)
                 {
                     let found = machine::work((&before, &then), (reading, members));
+                    let time = reading.at.saturating_duration_since(before.at);
+                    Self::note_threads(&mut state, &found, time);
                     heard_work(&mut state, false, replying, &found, before.at, reading.at);
                     if let Some(cores) = machine::wsl_cores(&before, reading) {
                         heard_machine(&mut state, cores, before.at, reading.at);
@@ -3678,27 +3685,6 @@ impl Broker {
         }
     }
 
-    /// What a build of `kind` needs free and is granted (`builds::build_need`), once builds of its
-    /// kind were measured, or else, in a repository where none was, builds by the same command in
-    /// others (`builds::build_need_elsewhere`).
-    fn sized(state: &State, kind: Option<&str>) -> Option<u64> {
-        let kind = kind?;
-        let own = state.peaks.get(kind);
-        if let Some(need) = own.and_then(|peaks| builds::build_need(peaks)) {
-            return Some(need);
-        }
-        let (command, _) = kind.split_once(" in ")?;
-        let same = |kind: &str| kind.split_once(" in ").is_some_and(|(c, _)| c == command);
-        let elsewhere: Vec<u64> = state
-            .peaks
-            .iter()
-            .filter(|(kind, _)| same(kind))
-            .flat_map(|(_, peaks)| peaks)
-            .copied()
-            .collect();
-        builds::build_need_elsewhere(&elsewhere)
-    }
-
     /// What a run of kind `signature` needs free to start (`builds::run_need`), from what runs of
     /// its kind took at their most.
     fn need(state: &State, signature: Option<&str>) -> u64 {
@@ -3711,11 +3697,9 @@ impl Broker {
 
     /// Whether the build or run `start` names, whose agent wrote it as `command`, waits
     /// (`builds`): the reason to give, or None. A slot kept for its agent is its work's; otherwise
-    /// builds take their turns first come first served, and one starts while the builds running
-    /// leave room for it, on the memory the grants of the work started before it leave. A build of
-    /// a few files or a run needs room of its own only, and a build of a measured kind what
-    /// builds of its kind took (`builds::build_need`). What starts is granted its memory, held
-    /// until it ends.
+    /// builds take their turns first come first served, and one starts once what builds of its kind
+    /// usually take is free beside what the work under way may still take (`fit`). A build of a few files
+    /// or a run needs room of its own only. What starts is granted its memory, held until it ends.
     fn slot(
         &self,
         start: &Start,
@@ -3752,13 +3736,14 @@ impl Broker {
             {
                 let kept = state.slots.remove(index);
                 let now = Instant::now();
-                if kept.weight == builds::Weight::Build && !kept.sized {
+                if kept.weight == builds::Weight::Build && kept.usual.is_none() {
                     state.last_build = Some(now);
                 }
                 slot_wait_ended(&mut state, &kept, "started");
                 let granting = Granting {
                     weight: kept.weight,
                     bytes: kept.bytes,
+                    usual: kept.takes(),
                     waited: kept.waited(now),
                     signature: kept.signature,
                     pace: work.pace.clone(),
@@ -3782,12 +3767,11 @@ impl Broker {
             self.end_grants(&mut state, |g| g.of(asker) && g.ended && !g.is_of(&left));
             let build = weight == builds::Weight::Build;
             let running = running_builds(&state, reading.as_ref().zip(owners.as_ref()), call);
+            let mut room = Self::finds(&state, reading.as_ref(), owners.as_ref(), running.len());
             let kept: Vec<&SlotWait> = state.slots.iter().filter(|w| w.granted.is_some()).collect();
-            let granted = kept
-                .iter()
-                .filter(|w| w.weight == builds::Weight::Build)
-                .count();
-            let kept_bytes: u64 = kept.iter().map(|w| w.bytes).sum();
+            for kept in &kept {
+                room.takes(&kept.takes(), kept.weight == builds::Weight::Build);
+            }
             // A build waits behind the builds in line, but those a measurement holds until it ends,
             // as one of its own chat's beside its open window; other work only for room.
             let first = state.queue.first();
@@ -3804,44 +3788,43 @@ impl Broker {
             } else {
                 0
             };
-            let cores = reading.as_ref().map_or_else(cores, |r| r.cores);
             let free = reading.as_ref().map(machine::Reading::free);
-            let available = available(&state, reading.as_ref(), owners.as_ref())
-                .map(|a| a.saturating_sub(kept_bytes));
-            let holding = !state.grants.is_empty() || !kept.is_empty();
+            let available = room.free(0);
             // Other agents' work holding memory that may soon free, which a build short of room
             // for two compilers waits a while for.
             let others_hold =
                 state.grants.iter().any(|g| !g.of(asker)) || kept.iter().any(|w| !w.of(asker));
             let since = state.last_build.map(|at| now.saturating_duration_since(at));
-            let taken = running.len() + granted;
-            // A run's kind, or a build's in its repository, whose peaks tell what it takes.
+            // A run's kind, or a build's in its repository, whose last ones tell what it takes.
             let signature = match weight {
                 builds::Weight::Run => builds::signature(command),
                 builds::Weight::Build => work.kind.clone(),
                 builds::Weight::Light => None,
             };
-            let sized = if build {
-                Self::sized(&state, signature.as_deref())
-            } else {
-                None
+            let usual = Self::usual(&state, signature.as_deref()).filter(|_| build);
+            let need = match (weight, &usual) {
+                (_, Some(usual)) => usual.need(),
+                (builds::Weight::Build, None) => builds::BESIDE_FREE,
+                (builds::Weight::Light, None) => builds::LIGHT_FREE,
+                (builds::Weight::Run, None) => Self::need(&state, signature.as_deref()),
             };
-            let need = sized.unwrap_or_else(|| Self::need(&state, signature.as_deref()));
-            let bytes = sized.unwrap_or_else(|| builds::grant(weight, available, need));
+            let bytes = usual.map_or_else(
+                || builds::grant(weight, available, need),
+                |usual| usual.bytes,
+            );
             let mine = state.slots.iter().position(|w| w.is_for(asker, weight));
             let waited = mine.map_or(Duration::ZERO, |at| {
                 now.saturating_duration_since(state.slots[at].since)
             });
+            let short = usual.and_then(|usual| room.short_of(&usual));
             let admitted = ahead == 0
-                && match sized {
-                    Some(need) => builds::admits_sized(taken, available, cores, need),
-                    None => {
-                        builds::admits_weight(weight, taken, holding, available, cores, since, need)
-                    }
+                && match &usual {
+                    Some(_) => short.is_none(),
+                    None => room.admits(weight, since, need),
                 };
             let few = admitted
                 && build
-                && sized.is_none()
+                && usual.is_none()
                 && builds::waits_for_more(bytes, others_hold, waited);
             if admitted && !few {
                 let held = mine.and_then(|at| {
@@ -3849,13 +3832,14 @@ impl Broker {
                     slot_wait_ended(&mut state, &wait, "started");
                     wait.held
                 });
-                // A build of a measured kind is granted what it will take: none waits for it to grow.
-                if build && sized.is_none() {
+                // What a build of a measured kind takes is known: none waits for it to grow.
+                if build && usual.is_none() {
                     state.last_build = Some(now);
                 }
                 let granting = Granting {
                     weight,
                     bytes,
+                    usual: Usual::granted(weight, bytes, usual),
                     waited,
                     signature,
                     pace: work.pace.clone(),
@@ -3885,18 +3869,19 @@ impl Broker {
                     same.then(|| wait.label.clone())
                 })
                 .unwrap_or_else(|| command_label(command));
-            // What the work started before it holds and has not taken yet, which is not free.
+            // What the work started before it may still take, which is not free.
             let held = free
                 .zip(available)
                 .map_or(0, |(free, available)| free.saturating_sub(available));
             let beside = if held > 0 {
                 format!(
-                    " beside the {} held for the work started before it",
+                    " beside the {} set aside for the work under way",
                     machine::bytes(held)
                 )
             } else {
                 String::new()
             };
+            let free_now = machine::bytes(room.shown().unwrap_or_default());
             let (code, why) = if ahead > 0 {
                 (
                     "line",
@@ -3921,31 +3906,48 @@ impl Broker {
                         duration(builds::FEW_WAIT)
                     ),
                 )
-            } else if build && taken >= builds::slots(cores) {
+            } else if build
+                && (short == Some(Short::Slots)
+                    || (available.is_none()
+                        && usual.is_none()
+                        && room.builds >= builds::slots(room.cores)))
+            {
                 (
                     "slots",
                     format!(
-                        "this computer runs {} at once (one for each eight cores)",
-                        plural(builds::slots(cores), "build", "builds")
+                        "this computer, whose memory cannot be read, runs {} at once (one for each eight cores)",
+                        plural(builds::slots(room.cores), "build", "builds")
+                    ),
+                )
+            } else if let (Some(Short::Processor { threads }), Some(usual)) = (short, &usual) {
+                let whole = |thousandths: u64| (thousandths as f64 / 1000.0).round().max(1.0);
+                (
+                    "processor",
+                    format!(
+                        "the builds under way usually keep {} of this computer's {} processor threads busy, and one like it {}",
+                        whole(threads),
+                        room.cores,
+                        whole(usual.threads)
+                    ),
+                )
+            } else if let (Some(usual), Some(kind)) = (&usual, &signature) {
+                (
+                    "memory",
+                    format!(
+                        "builds of its kind (`{kind}`) usually hold {} and may need {} of free memory, and {free_now} is free{beside}",
+                        machine::bytes(usual.bytes),
+                        machine::bytes(need)
                     ),
                 )
             } else if build
-                && available.is_some_and(|free| free < sized.unwrap_or(builds::BESIDE_FREE))
+                && (room.out_of_ram() || available.is_some_and(|free| free < builds::BESIDE_FREE))
             {
                 (
                     "memory",
-                    match (sized, &signature) {
-                        (Some(need), Some(kind)) => format!(
-                            "a build needs {} of free memory (commit), from what builds of its kind (`{kind}`) took lately, and {} is free{beside}",
-                            machine::bytes(need),
-                            machine::bytes(available.unwrap_or_default())
-                        ),
-                        _ => format!(
-                            "a build beside them needs {} of free memory (commit) and {} is free{beside}",
-                            machine::bytes(builds::BESIDE_FREE),
-                            machine::bytes(available.unwrap_or_default())
-                        ),
-                    },
+                    format!(
+                        "a build beside them needs {} of free memory (commit) and {free_now} is free{beside}",
+                        machine::bytes(builds::BESIDE_FREE)
+                    ),
                 )
             } else if build {
                 (
@@ -3961,11 +3963,7 @@ impl Broker {
                     format!(
                         "a {} needs {} of free memory (commit){} and {} is free{beside}",
                         weight.what(),
-                        machine::bytes(if weight == builds::Weight::Run {
-                            need
-                        } else {
-                            builds::LIGHT_FREE
-                        }),
+                        machine::bytes(need),
                         match (&signature, weight) {
                             (Some(kind), builds::Weight::Run)
                                 if state.peaks.contains_key(kind.as_str()) =>
@@ -3989,7 +3987,7 @@ impl Broker {
                     waiting.renders = renders;
                     waiting.load = work.load;
                     waiting.need = need;
-                    waiting.sized = sized.is_some();
+                    waiting.usual = usual;
                     waiting.signature = signature.clone();
                     waiting.label = label;
                     // The call it held before, asked again, was reported then.
@@ -4017,14 +4015,14 @@ impl Broker {
                         bytes: 0,
                         need,
                         signature: signature.clone(),
-                        sized: sized.is_some(),
+                        usual,
                         why: code,
                         told: false,
                     });
                     id
                 }
             };
-            note_builds(&mut state, &running, cores, available);
+            note_builds(&mut state, &running, room.shown());
             let list = running
                 .iter()
                 .map(|build| match &build.conversation {
@@ -4034,9 +4032,9 @@ impl Broker {
                 .collect::<Vec<_>>();
             let builds_now = format!(
                 "{} on this computer now{}",
-                match taken {
+                match room.builds {
                     0 => "no build runs".to_string(),
-                    _ => plural(taken, "build runs", "builds run"),
+                    builds => plural(builds, "build runs", "builds run"),
                 },
                 if list.is_empty() {
                     String::new()
@@ -4109,6 +4107,7 @@ impl Broker {
         let Granting {
             weight,
             bytes,
+            usual,
             waited,
             signature,
             pace,
@@ -4134,6 +4133,8 @@ impl Broker {
             alone,
             weight,
             bytes,
+            usual,
+            used: Use::default(),
             at: now,
             at_ms: epoch_ms(),
             waited,
@@ -4215,7 +4216,9 @@ impl Broker {
             if let (Some(used), Some(_)) = (&used, &grant.signature) {
                 let now_used = used.get(&grant.conversation).copied().unwrap_or(0);
                 let base = *grant.base.get_or_insert(now_used);
-                grant.peak = grant.peak.max(now_used.saturating_sub(base));
+                let taken = now_used.saturating_sub(base);
+                grant.peak = grant.peak.max(taken);
+                grant.used.reads(taken, now);
             }
         }
         let calls: HashSet<&str> = state
@@ -4292,11 +4295,20 @@ impl Broker {
         {
             return;
         }
-        let peaks = state.peaks.entry(kind).or_default();
-        peaks.push(grant.peak);
-        let over = peaks.len().saturating_sub(builds::PEAKS_KEPT);
-        peaks.drain(..over);
-        self.save_kinds(PEAKS, &state.peaks);
+        let build = grant.weight == builds::Weight::Build;
+        let (mean, threads) = (grant.used.mean(), grant.used.threads());
+        let (mean, threads) = (mean.filter(|_| build), threads.filter(|_| build));
+        let keep = |file: &str, kinds: &mut HashMap<String, Vec<u64>>, one: Option<u64>| {
+            let Some(one) = one else { return };
+            let last = kinds.entry(kind.clone()).or_default();
+            last.push(one);
+            let over = last.len().saturating_sub(builds::PEAKS_KEPT);
+            last.drain(..over);
+            self.save_kinds(file, kinds);
+        };
+        keep(PEAKS, &mut state.peaks, Some(grant.peak));
+        keep(fit::MEANS, &mut state.means, mean);
+        keep(fit::BUSY, &mut state.threads, threads);
     }
 
     /// Saves what is known of each kind of work as `file`, beside the history.
@@ -4345,14 +4357,14 @@ impl Broker {
                 return Ok(());
             }
             let now = Instant::now();
-            let available = available(state, reading.as_ref(), owners.as_ref());
+            let available = Self::finds(state, reading.as_ref(), owners.as_ref(), 0).free(0);
             let wait = &mut state.slots[at];
-            wait.bytes = match wait.sized {
-                true => wait.need,
-                false => builds::grant(wait.weight, available, wait.need),
-            };
+            wait.bytes = wait.usual.map_or_else(
+                || builds::grant(wait.weight, available, wait.need),
+                |usual| usual.bytes,
+            );
             wait.granted = Some(now);
-            if wait.weight == builds::Weight::Build && !wait.sized {
+            if wait.weight == builds::Weight::Build && wait.usual.is_none() {
                 state.last_build = Some(now);
             }
             self.view(state)
@@ -4362,18 +4374,10 @@ impl Broker {
         Ok(())
     }
 
-    /// Keeps a slot for the first builds in line that fit beside what runs now, one at a time
-    /// beside other builds unless the build's kind was measured (`builds::admits_sized`), and room
-    /// for the runs and builds of a few files waiting that fit, on the memory `available` once
-    /// what the slots kept will take is set aside. A slot its work did not take in time goes to
-    /// the next. Returns whether anything changed.
-    fn grant_slots(
-        state: &mut State,
-        running: usize,
-        mut available: Option<u64>,
-        cores: u32,
-        now: Instant,
-    ) -> bool {
+    /// Keeps a slot for the first builds in line that fit beside what runs now, and room for the runs
+    /// and builds of a few files waiting that fit, in the `room` the slots kept leave, which it takes
+    /// from. A slot its work did not take in time goes to the next. Returns whether anything changed.
+    fn grant_slots(state: &mut State, room: &mut Room, now: Instant) -> bool {
         let waiting = state.slots.len();
         end_slot_waits(
             state,
@@ -4398,17 +4402,9 @@ impl Broker {
             wait.bytes = 0;
             wait.told = false;
         }
-        let mut taken = running
-            + state
-                .slots
-                .iter()
-                .filter(|w| w.granted.is_some() && w.weight == builds::Weight::Build)
-                .count();
         for kept in state.slots.iter().filter(|w| w.granted.is_some()) {
-            available = available.map(|a| a.saturating_sub(kept.bytes));
+            room.takes(&kept.takes(), kept.weight == builds::Weight::Build);
         }
-        let mut holding =
-            !state.grants.is_empty() || state.slots.iter().any(|w| w.granted.is_some());
         // Builds take their turns; a run or a build of a few files behind one that waits starts
         // when there is room for it.
         let mut builds_wait = false;
@@ -4421,29 +4417,47 @@ impl Broker {
             if held[index] || state.slots[index].granted.is_some() {
                 continue;
             }
-            let weight = state.slots[index].weight;
+            let SlotWait {
+                weight,
+                need,
+                usual,
+                ..
+            } = state.slots[index];
             let build = weight == builds::Weight::Build;
+            let mut waits = |why: &'static str| {
+                changed |= state.slots[index].why != why;
+                state.slots[index].why = why;
+            };
             if build && builds_wait {
+                waits("line");
                 continue;
             }
             let since = state.last_build.map(|at| now.saturating_duration_since(at));
-            let need = state.slots[index].need;
-            // A build of a measured kind needs what its kind took, and is granted that.
-            let sized = build && state.slots[index].sized;
-            let admitted = if sized {
-                builds::admits_sized(taken, available, cores, need)
-            } else {
-                builds::admits_weight(weight, taken, holding, available, cores, since, need)
+            let short = usual.and_then(|usual| room.short_of(&usual));
+            let admitted = match usual {
+                Some(_) => short.is_none(),
+                None => room.admits(weight, since, need),
             };
             if !admitted {
                 builds_wait |= build;
+                if build {
+                    let ramps = usual.is_none()
+                        && !room.out_of_ram()
+                        && room.free(0).is_some_and(|free| free >= builds::BESIDE_FREE);
+                    waits(match short {
+                        Some(Short::Processor { .. }) => "processor",
+                        Some(Short::Slots) => "slots",
+                        None if ramps => "ramp",
+                        None if room.commit.is_none() => "slots",
+                        _ => "memory",
+                    });
+                }
                 continue;
             }
-            let bytes = if sized {
-                need
-            } else {
-                builds::grant(weight, available, need)
-            };
+            let bytes = usual.map_or_else(
+                || builds::grant(weight, room.free(0), need),
+                |usual| usual.bytes,
+            );
             // Short of room for two compilers while other work holds memory, a build waits a
             // while for it, and the builds behind it with it.
             let asking = &state.slots[index];
@@ -4457,22 +4471,18 @@ impl Broker {
                     .iter()
                     .any(|w| w.granted.is_some() && !w.of(asker));
             let waited = now.saturating_duration_since(state.slots[index].since);
-            if build && !sized && builds::waits_for_more(bytes, others_hold, waited) {
+            if build && usual.is_none() && builds::waits_for_more(bytes, others_hold, waited) {
                 state.slots[index].why = "compilers";
                 builds_wait = true;
                 continue;
             }
             state.slots[index].granted = Some(now);
             state.slots[index].bytes = bytes;
-            if build {
-                // A build granted what its kind takes leaves none to wait for it to grow.
-                if !sized {
-                    state.last_build = Some(now);
-                }
-                taken += 1;
+            // What a build of a measured kind takes is known: none waits for it to grow.
+            if build && usual.is_none() {
+                state.last_build = Some(now);
             }
-            available = available.map(|a| a.saturating_sub(bytes));
-            holding = true;
+            room.takes(&state.slots[index].takes(), build);
             changed = true;
         }
         changed
@@ -4873,15 +4883,8 @@ impl Broker {
                     since: w.since_at,
                     granted: w.granted.is_some(),
                     why: w.why,
-                    need: match w.weight {
-                        builds::Weight::Run => Some(w.need),
-                        builds::Weight::Light => Some(builds::LIGHT_FREE),
-                        builds::Weight::Build => (w.why == "memory").then_some(if w.sized {
-                            w.need
-                        } else {
-                            builds::BESIDE_FREE
-                        }),
-                    },
+                    need: (w.weight != builds::Weight::Build || w.why == "memory")
+                        .then_some(w.need),
                 })
                 .collect(),
             reservations: state
@@ -4946,7 +4949,6 @@ impl Broker {
                 grants
             },
             works: works(state),
-            build_slots: builds::slots(cores()),
             trains: {
                 let mut trains: Vec<TrainView> = state
                     .lines
@@ -5246,8 +5248,7 @@ impl Broker {
             let builds = running_builds(&state, None, None);
             if !builds.is_empty() || !state.slots.is_empty() {
                 text.push_str(&format!(
-                    "\nBuilds of chats now ({} at once here, one for each eight cores, while memory lasts):",
-                    plural(builds::slots(cores()), "build runs", "builds run")
+                    "\nBuilds of chats now (one starts beside others once what builds of its kind usually take is free):"
                 ));
                 for build in &builds {
                     text.push_str(&format!(
@@ -6086,10 +6087,10 @@ impl Broker {
                     since_at: epoch_ms(),
                     granted: None,
                     bytes: 0,
-                    need: builds::RUN_FREE,
+                    need: builds::BESIDE_FREE,
                     signature: None,
-                    sized: false,
-                    why: "slots",
+                    usual: None,
+                    why: "memory",
                     told: false,
                 });
                 changed = true;
@@ -6125,6 +6126,7 @@ impl Broker {
             let granting = Granting {
                 weight: kept.weight,
                 bytes: kept.bytes,
+                usual: kept.takes(),
                 waited: kept.waited(now),
                 signature: None,
                 pace: None,
@@ -6989,10 +6991,10 @@ fn works(state: &State) -> Vec<WorkView> {
     works
 }
 
-/// Notes the builds running now, how many run at once here and the memory new work may start on
-/// (`available`), which the window shows while builds or runs wait for room. Returns whether that
-/// changed enough to show again: memory moves all the time, so only by half a gigabyte.
-fn note_builds(state: &mut State, running: &[Running], cores: u32, available: Option<u64>) -> bool {
+/// Notes the builds running now and the memory new work may start on (`available`), which the window
+/// shows while builds or runs wait for room. Returns whether that changed enough to show again: memory
+/// moves all the time, so only by half a gigabyte.
+fn note_builds(state: &mut State, running: &[Running], available: Option<u64>) -> bool {
     let view = BuildsView {
         running: running
             .iter()
@@ -7001,13 +7003,13 @@ fn note_builds(state: &mut State, running: &[Running], cores: u32, available: Op
                 label: build.label.clone(),
             })
             .collect(),
-        slots: builds::slots(cores),
         available,
     };
     let step = |view: &BuildsView| view.available.map(|bytes| bytes / (512 << 20));
-    let changed = state.building.as_ref().is_none_or(|was| {
-        was.running != view.running || was.slots != view.slots || step(was) != step(&view)
-    });
+    let changed = state
+        .building
+        .as_ref()
+        .is_none_or(|was| was.running != view.running || step(was) != step(&view));
     state.building = Some(view);
     changed
 }
@@ -7650,19 +7652,19 @@ fn file_safe(conversation: &str) -> String {
         .collect()
 }
 
-/// The memory work may still take now: free memory (commit, on Windows) less what the grants of
-/// chats' work started before have not taken yet, each grant less what its chat's processes use
-/// now beyond what they used as its work began (its `base`, such as the chat's CLI). None when
-/// the computer cannot be read.
+/// The memory work may still take now, commit on Windows and RAM: what is free less what the work
+/// started before usually still takes, each grant's (`Grant::usual`) less what its chat's processes use
+/// now beyond what they used as that began (its `base`, such as the chat's CLI). None when the
+/// computer cannot be read.
 fn available(
     state: &State,
     reading: Option<&machine::Reading>,
     owners: Option<&machine::Owners>,
-) -> Option<u64> {
+) -> Option<(u64, u64)> {
     let reading = reading?;
-    let free = reading.free();
+    let (free, ram) = (reading.free(), reading.memory_available);
     if state.grants.is_empty() {
-        return Some(free);
+        return Some((free, ram));
     }
     let used = owners
         .map(|owners| {
@@ -7676,7 +7678,7 @@ fn available(
     let mut chats: HashMap<&str, (u64, u64)> = HashMap::new();
     for grant in &state.grants {
         let (bytes, base) = chats.entry(&grant.conversation).or_insert((0, u64::MAX));
-        *bytes += grant.bytes;
+        *bytes += grant.usual.bytes;
         *base = (*base).min(grant.base.unwrap_or(0));
     }
     let untaken: u64 = chats
@@ -7686,7 +7688,7 @@ fn available(
             bytes.saturating_sub(taken)
         })
         .sum();
-    Some(free.saturating_sub(untaken))
+    Some((free.saturating_sub(untaken), ram.saturating_sub(untaken)))
 }
 
 /// The memory the processes of each chat `wanted` picks out use in `reading`.
@@ -7719,7 +7721,7 @@ fn slot_wait_ended(state: &mut State, wait: &SlotWait, by: &str) {
         "label": wait.label,
         "signature": wait.signature,
         "why": wait.why,
-        "needBytes": (wait.weight == builds::Weight::Run || wait.sized).then_some(wait.need),
+        "needBytes": (wait.weight == builds::Weight::Run || wait.usual.is_some()).then_some(wait.need),
         "askedAt": wait.since_at,
         "grantedAt": wait.granted.map(|at| epoch_ms().saturating_sub(ms(now.saturating_duration_since(at)))),
         "endedAt": epoch_ms(),

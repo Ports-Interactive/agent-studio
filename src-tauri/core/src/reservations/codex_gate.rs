@@ -990,7 +990,7 @@ mod tests {
             Box::new(Vec::new),
             None,
         );
-        broker.read_with(super::super::tests::eight_cores);
+        broker.read_with(super::super::tests::room_for_one);
         let name = format!(
             r"\\.\pipe\agent-studio-pc-test-{}",
             uuid::Uuid::new_v4().simple()
@@ -1132,6 +1132,8 @@ mod tests {
             ask_now("ui", "cargo build").await.unwrap(),
             Reply::default()
         );
+        // It ended.
+        broker.lock().grants.clear();
         broker.reserve("run-bench", "bench", "Benchmark", None);
         let reason = ask_now("ui", "cargo build").await.unwrap().deny.unwrap();
         assert!(reason.contains("Call pc_wait"), "{reason}");

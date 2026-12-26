@@ -493,7 +493,7 @@ pub(super) fn forget_unreported(state: &mut State, now: Instant) {
 #[cfg(test)]
 mod tests {
     use super::super::behind::tests::{left, listed, look, reads};
-    use super::super::tests::{command, eight_cores, quiet};
+    use super::super::tests::{command, quiet, room_for_one};
     use super::*;
     use crate::background_work::watch;
     use crate::protocol::{activity::ToolDecoder, workflow::WorkflowDecoder};
@@ -1262,7 +1262,7 @@ mod tests {
     async fn a_sub_agent_s_build_held_through_a_takeover_counts_as_it_begins() {
         let (begins, _, _) = sub_agent_lines("cargo test");
         let broker = broker(None);
-        broker.read_with(eight_cores);
+        broker.read_with(room_for_one);
         let built = runs(&broker, "x", "build", "cargo build --release");
         let mut decoder = ToolDecoder::default();
         broker.run_started("first", "art");
@@ -1286,7 +1286,11 @@ mod tests {
         broker.run_started("next", "art");
         broker.run_ended("first");
         broker.tool("run-x", &built);
-        Broker::grant_slots(&mut broker.lock(), 0, None, 8, Instant::now());
+        Broker::grant_slots(
+            &mut broker.lock(),
+            &mut Room::new(0, None, None, 8),
+            Instant::now(),
+        );
         assert!(asks().is_none());
         assert_eq!(running_builds(&broker.lock(), None, None).len(), 1);
     }
@@ -1370,7 +1374,7 @@ mod tests {
     #[tokio::test]
     async fn a_short_build_takes_its_slot_beside_a_long_job_and_none_once_that_ended() {
         let broker = broker(None);
-        broker.read_with(eight_cores);
+        broker.read_with(room_for_one);
         let built = runs(&broker, "x", "build", "cargo build --release");
         let fuzzed = held_by_a_long_job(&broker);
         let check = || asks(&broker, "art", "cargo check", "check", true);
@@ -1378,7 +1382,7 @@ mod tests {
         let place = refusal.place.expect("it waits for the one slot alone");
         assert!(refusal
             .reason
-            .contains("this computer runs 1 build at once"));
+            .contains("a build beside them needs 10.0 GB of free memory"));
         // Its agent's pc_wait, or the gate holding it, hears of that slot, not of the measurement.
         let cancel = CancellationToken::new();
         let waits = broker.wait("art", &cancel, &quiet);
@@ -1395,7 +1399,11 @@ mod tests {
         assert!(broker.snapshot().slots[0].granted);
         // The long job ends before it began: the slot goes back, and it waits for the measurement.
         broker.tool("run-ui", &fuzzed);
-        Broker::grant_slots(&mut broker.lock(), 0, None, 8, Instant::now());
+        Broker::grant_slots(
+            &mut broker.lock(),
+            &mut Room::new(0, None, None, 8),
+            Instant::now(),
+        );
         assert!(!broker.snapshot().slots[0].granted);
         assert!(check().unwrap().place.is_none());
     }
@@ -1404,7 +1412,7 @@ mod tests {
     #[tokio::test]
     async fn the_gate_lets_go_of_a_build_in_line_as_the_long_job_ends() {
         let broker = broker(None);
-        broker.read_with(eight_cores);
+        broker.read_with(room_for_one);
         // Two builds run where one may, so that the end of one brings no slot.
         let _other = runs(&broker, "y", "other", "cargo build");
         let built = runs(&broker, "x", "build", "cargo build --release");
@@ -1431,7 +1439,7 @@ mod tests {
     #[tokio::test]
     async fn the_chat_that_measures_builds_before_those_its_window_waits_for() {
         let broker = broker(None);
-        broker.read_with(eight_cores);
+        broker.read_with(room_for_one);
         let _built = runs(&broker, "x", "build", "cargo build --release");
         let _fuzzed = held_by_a_long_job(&broker);
         for (chat, id) in [("art", "1"), ("y", "2")] {
@@ -1440,7 +1448,11 @@ mod tests {
         }
         let refusal = asks(&broker, "bench", "cargo test", "3", true).unwrap();
         assert!(!refusal.reason.contains("before it"), "{}", refusal.reason);
-        Broker::grant_slots(&mut broker.lock(), 0, None, 8, Instant::now());
+        Broker::grant_slots(
+            &mut broker.lock(),
+            &mut Room::new(0, None, None, 8),
+            Instant::now(),
+        );
         let slots = broker.snapshot().slots;
         let granted: Vec<_> = slots.iter().filter(|slot| slot.granted).collect();
         assert_eq!(granted.len(), 1);
@@ -1451,7 +1463,7 @@ mod tests {
     #[tokio::test]
     async fn a_place_in_line_goes_by_the_build_asked_for_last() {
         let broker = broker(None);
-        broker.read_with(eight_cores);
+        broker.read_with(room_for_one);
         let _built = runs(&broker, "x", "build", "cargo build --release");
         broker.run_started("run-art", "art");
         let load = |id: &str, awaited: bool| {

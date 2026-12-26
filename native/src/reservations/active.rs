@@ -171,17 +171,16 @@ fn facts_of(now: &Snapshot, chat: &str, works: &[Work]) -> Vec<(&'static str, Sa
         [only] => Some(only),
         _ => None,
     };
-    // A build takes one of the slots; a build of a few files and a run take memory alone.
+    // The builds beside it count, which a build of a few files and a run start beside.
     let takes_slot = |work: &Work| work.weight == Weight::Build;
     let slotted = works.iter().any(takes_slot);
-    let slots = now.build_slots.filter(|slots| *slots > 0 && slotted);
     let outside = now.builds.iter().flat_map(|builds| &builds.running);
     let outside = outside.filter(|build| build.conversation_id.is_none());
     let building = now.works.iter().filter(|work| takes_slot(work)).count() + outside.count();
     let mut facts = Facts::default();
     facts.says("Memory", set_aside(only.and_then(|work| work.bytes)));
-    let used = slots.map(|slots| format!("{} of {slots} in use", building.min(slots)));
-    facts.says("Build slots", used);
+    let beside = (slotted && building > 1).then(|| building.to_string());
+    facts.says("Builds running", beside);
     let waited = only.and_then(|work| work.waited_ms).map(format::elapsed);
     facts.says("Waited", waited);
     let for_memory =
@@ -286,7 +285,6 @@ pub(super) mod tests {
                 "askedAt": 1, "grantedAt": granted })
         };
         json!({
-            "buildSlots": 4,
             "works": [
                 { "conversationId": "builder", "weight": "build", "since": 100, "bytes": 9 * GB,
                     "waitedMs": 21_400,
@@ -303,7 +301,7 @@ pub(super) mod tests {
                     "label": "`Run-Editor.ps1`" },
             ],
             "slots": [
-                { "conversationId": "next", "label": "b", "since": 1, "why": "slots" },
+                { "conversationId": "next", "label": "b", "since": 1, "why": "processor" },
                 { "conversationId": "short", "label": "r", "weight": "run", "since": 1,
                     "why": "room" },
                 { "conversationId": "ready", "label": "k", "since": 1, "granted": true },
@@ -340,7 +338,7 @@ pub(super) mod tests {
             facts(build),
             [
                 ("Memory", "9.0 GB set aside".into()),
-                ("Build slots", "2 of 4 in use".into()),
+                ("Builds running", "2".into()),
                 ("Waited", "21s".into()),
                 ("Waiting for room", "next + short".into())
             ]
@@ -367,7 +365,7 @@ pub(super) mod tests {
         assert_eq!((builds.since, builds.works.len()), (Some(150), 2));
         // Each of several says its own memory beside it, rather than one of them for all.
         let names: Vec<_> = builds.facts.iter().map(|(name, _)| *name).collect();
-        assert_eq!(names, ["Build slots", "Waiting for room"]);
+        assert_eq!(names, ["Builds running", "Waiting for room"]);
         assert_eq!(tests.heading, "Running tests");
         // Only what waits for memory waits on a run, which takes no slot.
         assert_eq!(
@@ -386,17 +384,28 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn builds_outside_agent_studio_take_slots_too() {
-        let used = |running: Value| {
+    fn builds_outside_agent_studio_count_beside_one_and_one_alone_says_nothing_of_it() {
+        let beside = |running: Value| {
             let mut state = side_by_side();
-            state["builds"] = json!({ "running": running, "slots": 4 });
+            state["builds"] = json!({ "running": running });
             let build = active(&read(state), "builder").remove(0);
-            facts(&build)[1].1.clone()
+            facts(&build)[1].clone()
         };
         let outside = json!({ "label": "A build of yours: cl.exe with 6 compilers" });
         let own = json!({ "conversationId": "builder", "label": "x" });
-        assert_eq!(used(json!([own, outside])), "3 of 4 in use");
-        assert_eq!(used(json!([outside, outside, outside])), "4 of 4 in use");
+        assert_eq!(
+            beside(json!([own, outside])),
+            ("Builds running", "3".into())
+        );
+        assert_eq!(
+            beside(json!([outside, outside, outside])),
+            ("Builds running", "5".into())
+        );
+        let mut now = read(side_by_side());
+        now.works.retain(|work| work.conversation_id == "builder");
+        let build = active(&now, "builder").remove(0);
+        let names: Vec<_> = build.facts.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["Memory", "Waited", "Waiting for room"]);
     }
 
     #[test]

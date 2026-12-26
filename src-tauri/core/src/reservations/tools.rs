@@ -1376,6 +1376,8 @@ mod tests {
         let allowed = other.answers(&hook("cargo build")).unwrap();
         assert_eq!(allowed["response"]["request_id"], "hook-7");
         assert_eq!(allowed["response"]["response"], json!({}));
+        // It ended.
+        broker.lock().grants.clear();
         broker.reserve(
             "run-bench",
             "bench",
@@ -1414,7 +1416,7 @@ mod tests {
     }
     /// A build of the chat "ui" that takes this computer's only slot, and the same once it ended.
     fn busy_slot(broker: &Arc<Broker>) -> (ToolActivity, ToolActivity) {
-        broker.read_with(super::super::tests::eight_cores);
+        broker.read_with(super::super::tests::room_for_one);
         broker.run_started("run-ui", "ui");
         let mut decoder = ToolDecoder::default();
         let mut line = |value: Value| decoder.decode("claude", &value).pop().unwrap();

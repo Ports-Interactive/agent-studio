@@ -3223,7 +3223,6 @@
   let pcBuilds = $state<PcBuilds>();
   // The builds and runs under way, and how many builds run at once here.
   let pcWorks = $state<PcTask[]>([]);
-  let pcBuildSlots = $state<number>();
   // Those that show: one that ends as it starts never does. The same list while none is that young,
   // so that the rows reading it stay as they are from one second to the next.
   const pcTasks = $derived(
@@ -3264,7 +3263,6 @@
     grants: pcGrants,
     builds: pcBuilds,
     works: pcTasks,
-    buildSlots: pcBuildSlots,
   });
   // What the open chat waits for on this computer, a card in its running reply, and what it has
   // under way here once a wait ended, a card of its own.
@@ -5056,7 +5054,6 @@
       pcGrants = snapshot.grants;
       pcBuilds = snapshot.builds;
       pcWorks = snapshot.works;
-      pcBuildSlots = snapshot.buildSlots;
       pcMessages = snapshot.messages;
     });
     const stopUsageRefresh = watchUsageRefresh(refreshUsageConnection);
@@ -13455,7 +13452,6 @@
     waiting={pcWaiting}
     waits={pcWaits}
     works={pcTasks}
-    buildSlots={pcBuildSlots}
     builds={pcBuilds}
     title={pcChatTitle}
     opens={(id) => workspace.conversations.some((c) => c.id === id)}

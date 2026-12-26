@@ -7,33 +7,26 @@
 //!
 //! A build is recognized from the command a chat asks to run (`is_build`), and builds this app
 //! does not gate, such as a Claude app session's or one started by hand, from the compilers that
-//! run on the computer (`compiling`). Sizes come from bluevox's measurements that day: a compiler
-//! of its module commits 2.5 to 3.5 GB, one build alone ran 8 compilers with 17 GB free, and two
-//! heavy builds together took free commit from 17 GB to 2.3. So a build always starts alone; one
-//! beside others starts while fewer builds run than the cores allow (one per eight) and at least
-//! 10 GB stays free, and only once the last build that started had half a minute to grow.
+//! run on the computer (`compiling`). Which builds start beside others is learned from what builds of
+//! their kind took before (`fit`). A project's own build script goes by the memory it is granted
+//! instead, sized by bluevox's measurements that day: a compiler of its module commits 2.5 to 3.5 GB,
+//! one build alone ran 8 compilers with 17 GB free, and two heavy builds together took free commit from
+//! 17 GB to 2.3. Such a build starts beside others with 10 GB free, once the last that started had half
+//! a minute to grow. A build always starts alone.
 use super::light;
 use super::machine::{Owner, Owners, Reading};
 use std::collections::HashMap;
 use std::time::Duration;
 
-/// Free memory (commit, on Windows) a build beside another needs to start.
+/// Free memory (commit, on Windows) a build of a kind never measured needs to start beside another.
 pub const BESIDE_FREE: u64 = 10 << 30;
 /// How long a build that started is given to take its memory before another may start beside it.
 pub const RAMP: Duration = Duration::from_secs(30);
 
-/// How many builds may run at once: one per eight cores, and always one.
+/// How many builds run at once where the computer's memory cannot be read: one for each eight cores, and
+/// always one.
 pub fn slots(cores: u32) -> usize {
     (cores as usize / 8).max(1)
-}
-
-/// Whether another build may start now, with `running` builds running, `free` memory left (when
-/// it can be read) and the last build started `since` ago.
-pub fn admits(running: usize, free: Option<u64>, cores: u32, since: Option<Duration>) -> bool {
-    running == 0
-        || (running < slots(cores)
-            && free.is_none_or(|free| free >= BESIDE_FREE)
-            && since.is_none_or(|since| since >= RAMP))
 }
 
 /// What a command asks of the computer while it runs, so that the broker makes room for it and
@@ -120,61 +113,21 @@ pub fn run_need(peaks: &[u64]) -> u64 {
     }
 }
 
-/// The least a build of a measured kind is asked to have free, however little it took before.
-pub const BUILD_LEAST: u64 = 2 << 30;
-
-/// From how many peaks on a kind's highest is left out of what its builds need (`build_need`).
+/// From how many on the highest is left out of what work of a kind usually takes (`usual_most`).
 pub const OUTLIER_FROM: usize = 5;
-/// How many peaks the same command must have in other repositories to size a build that has none in
-/// its own (`build_need_elsewhere`).
+/// How many builds by the same command, or program, must have been measured in other repositories to
+/// tell of one that was never measured in its own (`Broker::usual`).
 pub const ELSEWHERE_FROM: usize = 5;
 
-/// What a build whose kind took `peaks` of memory at its most the last times needs free to start
-/// beside others, and is granted (requested 2026-12-06, after an incremental `cargo build` in one
-/// repository was granted the 26 GB an Unreal build of another could have used, and held it back):
-/// the most it took, a quarter more and half a gigabyte, between `BUILD_LEAST` and `GRANT_MOST`.
-/// Of `OUTLIER_FROM` peaks or more the highest is left out (requested 2026-12-24): one full build
-/// sized the next ten, a `cargo check` that took 4 GB asking for 18, and 87% of the builds refused
-/// for memory would have fit in what was free. Judged on 947 builds, that asks 6.4 GB on average
-/// where the highest asked 8.8, for 3.1 taken, and is too little for 9% of them rather than 6%, by
-/// 1.6 GB in the median either way. None before any is known.
-pub fn build_need(peaks: &[u64]) -> Option<u64> {
-    usual_most(peaks).map(with_spare)
-}
-
-/// The most that work of a kind usually takes, by what its last ones took: the highest, or the second
-/// highest of `OUTLIER_FROM` or more. None before any is known.
+/// The longest that work of a kind usually takes, by what its last ones took: the highest, or the
+/// second highest of `OUTLIER_FROM` or more, since one full build among them tells nothing of the next.
+/// None before any is known.
 pub fn usual_most(last: &[u64]) -> Option<u64> {
     let mut highest = last.to_vec();
     highest.sort_unstable_by(|a, b| b.cmp(a));
     highest
         .get(usize::from(last.len() >= OUTLIER_FROM))
         .copied()
-}
-
-/// What a build needs whose kind was never measured in its repository, such as a new clone's, from
-/// the `peaks` of the same command in others: what nine in ten of them took, with the same spare.
-/// It was granted up to `GRANT_MOST` until 2026-12-24, which held every other build back. None
-/// before `ELSEWHERE_FROM` are known: such a build is admitted and granted as every build was.
-pub fn build_need_elsewhere(peaks: &[u64]) -> Option<u64> {
-    let mut lowest = peaks.to_vec();
-    lowest.sort_unstable();
-    let at = (lowest.len() * 9 / 10).min(lowest.len().saturating_sub(1));
-    let most = lowest.get(at).filter(|_| lowest.len() >= ELSEWHERE_FROM);
-    most.map(|most| with_spare(*most))
-}
-
-/// A build that takes `most` needs a quarter more and half a gigabyte.
-fn with_spare(most: u64) -> u64 {
-    (most + most / 4 + (512 << 20)).clamp(BUILD_LEAST, GRANT_MOST)
-}
-
-/// Whether a build of a measured kind that `need`s that much free may start now, with `running`
-/// builds running: alone always, beside others with a slot and `need` available. It never waits
-/// for the last build to grow, whose grant already holds what it will take, nor for room for two
-/// compilers: its programs run what they run whatever it is granted.
-pub fn admits_sized(running: usize, available: Option<u64>, cores: u32, need: u64) -> bool {
-    running == 0 || (running < slots(cores) && available.is_none_or(|free| free >= need))
 }
 
 /// The memory work of `weight` is granted while it runs, from what is `available` as it starts:
@@ -192,29 +145,6 @@ pub fn grant(weight: Weight, available: Option<u64>, need: u64) -> u64 {
         Weight::Build => left(GRANT_MOST),
         Weight::Light => left(LIGHT_GRANT),
         Weight::Run => need,
-    }
-}
-
-/// Whether work of `weight` may start now, with `running` builds running and the last build
-/// started `since` ago: `granted` tells whether any work holds a grant now, and `available` is
-/// free memory less what those grants have not taken yet. A build is admitted as before (alone
-/// always, beside others with a slot, `BESIDE_FREE` and `RAMP`), now on the memory grants leave;
-/// a build of a few files or a run needs room of its own, `LIGHT_FREE` or what the run needs
-/// (`need`, `run_need`), unless no grant holds memory, and never takes a slot or waits for the
-/// last build to grow.
-pub fn admits_weight(
-    weight: Weight,
-    running: usize,
-    granted: bool,
-    available: Option<u64>,
-    cores: u32,
-    since: Option<Duration>,
-    need: u64,
-) -> bool {
-    match weight {
-        Weight::Build => admits(running, available, cores, since),
-        Weight::Light => !granted || available.is_none_or(|free| free >= LIGHT_FREE),
-        Weight::Run => !granted || available.is_none_or(|free| free >= need),
     }
 }
 
@@ -1275,10 +1205,7 @@ mod tests {
     }
 
     #[test]
-    fn work_is_granted_memory_it_holds_and_what_starts_beside_it_needs_room() {
-        let admits = |weight, running, granted, available, since, need| {
-            admits_weight(weight, running, granted, available, 32, since, need)
-        };
+    fn work_is_granted_memory_it_holds() {
         // A build: what is left after a few gigabytes, between one compiler and eight.
         assert_eq!(grant(Weight::Build, Some(20 << 30), RUN_FREE), 17 << 30);
         assert_eq!(grant(Weight::Build, Some(2 << 30), RUN_FREE), COMPILER);
@@ -1288,54 +1215,6 @@ mod tests {
         assert_eq!(grant(Weight::Light, Some(40 << 30), RUN_FREE), LIGHT_GRANT);
         assert_eq!(grant(Weight::Run, Some(40 << 30), RUN_FREE), RUN_FREE);
         assert_eq!(grant(Weight::Run, Some(40 << 30), 3 << 30), 3 << 30);
-        // A run or a build of a few files needs room of its own beside granted work...
-        assert!(!admits(Weight::Run, 1, true, Some(6 << 30), None, RUN_FREE));
-        assert!(admits(Weight::Run, 1, true, Some(9 << 30), None, RUN_FREE));
-        // ...as much as its kind took lately (requested 2026-11-27).
-        assert!(admits(Weight::Run, 1, true, Some(4 << 30), None, 3 << 30));
-        assert!(!admits(
-            Weight::Light,
-            1,
-            true,
-            Some(3 << 30),
-            None,
-            RUN_FREE
-        ));
-        assert!(admits(
-            Weight::Light,
-            4,
-            true,
-            Some(5 << 30),
-            None,
-            RUN_FREE
-        ));
-        // ...but none when nothing granted holds memory, and never a slot or the ramp.
-        assert!(admits(Weight::Run, 0, false, Some(1 << 30), None, RUN_FREE));
-        assert!(admits(
-            Weight::Light,
-            4,
-            true,
-            Some(5 << 30),
-            Some(Duration::ZERO),
-            RUN_FREE
-        ));
-        // A build as before.
-        assert!(admits(
-            Weight::Build,
-            0,
-            true,
-            Some(1 << 30),
-            None,
-            RUN_FREE
-        ));
-        assert!(!admits(
-            Weight::Build,
-            1,
-            true,
-            Some(6 << 30),
-            None,
-            RUN_FREE
-        ));
     }
 
     #[test]
@@ -1445,23 +1324,6 @@ mod tests {
     }
 
     #[test]
-    fn a_build_starts_alone_and_beside_others_only_with_room() {
-        // Alone, whatever the memory.
-        assert!(admits(0, Some(1 << 30), 32, Some(Duration::ZERO)));
-        // Beside another: a slot, 10 GB free, and half a minute since the last began.
-        assert!(admits(1, Some(12 << 30), 32, Some(Duration::from_secs(40))));
-        assert!(!admits(1, Some(6 << 30), 32, Some(Duration::from_secs(40))));
-        assert!(!admits(1, Some(12 << 30), 32, Some(Duration::from_secs(5))));
-        // One slot for each eight cores.
-        assert_eq!(slots(32), 4);
-        assert_eq!(slots(6), 1);
-        assert!(!admits(4, Some(40 << 30), 32, None));
-        assert!(!admits(1, Some(40 << 30), 6, None));
-        // Memory that cannot be read does not hold a build.
-        assert!(admits(1, None, 32, None));
-    }
-
-    #[test]
     fn builds_of_compiler_drivers_have_a_kind_and_scripts_and_unreal_tools_none() {
         for (command, expected) in [
             ("cargo build", "cargo build"),
@@ -1524,43 +1386,6 @@ mod tests {
         ] {
             assert_eq!(build_signature(command), None, "{command}");
         }
-    }
-
-    #[test]
-    fn a_build_of_a_measured_kind_needs_what_it_took_and_waits_for_no_ramp() {
-        // Unknown until measured; then the most it took and some spare, from 2 GB to 28 GB.
-        assert_eq!(build_need(&[]), None);
-        assert_eq!(
-            build_need(&[2 << 30, 4 << 30]),
-            Some((4 << 30) + (1 << 30) + (512 << 20))
-        );
-        assert_eq!(build_need(&[300 << 20]), Some(BUILD_LEAST));
-        assert_eq!(build_need(&[60 << 30]), Some(GRANT_MOST));
-        // One full build among many small ones no longer sizes the next ten.
-        let mut checks = vec![4 << 30, 2 << 30, 14 << 30, 3 << 30];
-        assert_eq!(
-            build_need(&checks),
-            Some((14 << 30) + (7 << 29) + (1 << 29))
-        );
-        checks.push(4 << 30);
-        assert_eq!(build_need(&checks), Some((5 << 30) + (512 << 20)));
-        // A kind new in its repository goes by the same command in others, once they tell enough.
-        assert_eq!(build_need_elsewhere(&[]), None);
-        assert_eq!(build_need_elsewhere(&[4 << 30; 4]), None);
-        let mut elsewhere = vec![2 << 30; 9];
-        elsewhere.extend([4 << 30, 20 << 30]);
-        assert_eq!(
-            build_need_elsewhere(&elsewhere),
-            Some((5 << 30) + (512 << 20))
-        );
-        // Alone always; beside others with a slot and what it needs, however recently the last
-        // build began.
-        assert!(admits_sized(0, Some(1 << 30), 32, 4 << 30));
-        assert!(admits_sized(1, Some(5 << 30), 32, 4 << 30));
-        assert!(!admits_sized(1, Some(3 << 30), 32, 4 << 30));
-        assert!(!admits_sized(4, Some(40 << 30), 32, 4 << 30));
-        assert!(!admits_sized(1, Some(40 << 30), 6, 4 << 30));
-        assert!(admits_sized(1, None, 32, 4 << 30));
     }
 
     fn process(pid: u32, parent: u32, name: &str) -> Process {

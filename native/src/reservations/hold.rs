@@ -6,7 +6,7 @@ use super::words::{named, plain, plural};
 use crate::{
     format::{self, Millis},
     model::reservations::{
-        Builds, Car, Phase, Reservation, Scope, Slot, Snapshot, Train, Turn, Weight, Why,
+        Car, Phase, Reservation, Scope, Slot, Snapshot, Train, Turn, Weight, Why,
     },
 };
 use gpui_kit::SharedString;
@@ -339,7 +339,7 @@ fn for_room(now: &Snapshot, at: usize) -> Hold {
         hold.facts.push(wide("Runs", slot.label.clone()));
         return hold;
     }
-    hold.reason = slot_reason(slot, &now.slots, now.builds.as_ref()).map(Into::into);
+    hold.reason = slot_reason(slot, &now.slots).map(Into::into);
     hold.work = if memory {
         now.grants
             .iter()
@@ -457,12 +457,12 @@ fn for_train(train: &Train, car: &Car) -> Hold {
 
 /// Why a build or a run of `slots` waits for room, from the reason the gate last gave it. One a slot
 /// is kept for does not.
-pub fn slot_reason(slot: &Slot, slots: &[Slot], builds: Option<&Builds>) -> Option<String> {
+pub fn slot_reason(slot: &Slot, slots: &[Slot]) -> Option<String> {
     if slot.granted {
         return None;
     }
-    let need = slot.need.map(format::bytes);
-    let need = need.as_deref().unwrap_or("more");
+    let free = slot.need.map(|need| format!("{} of free", format::bytes(need)));
+    let free = free.as_deref().unwrap_or("more");
     Some(match slot.why? {
         Why::Line => {
             let place = |of: &Slot| (of.id.clone(), of.conversation_id.clone());
@@ -474,18 +474,17 @@ pub fn slot_reason(slot: &Slot, slots: &[Slot], builds: Option<&Builds>) -> Opti
                 plural(count, "build waits", "builds wait")
             )
         }
-        Why::Slots => match builds.map(|builds| builds.slots) {
-            None => "Every build slot is taken".into(),
-            Some(1) => "One build runs at a time here".into(),
-            Some(slots) => format!("All {slots} build slots are taken"),
-        },
-        Why::Memory => format!("A build beside others needs {need} of free memory"),
+        Why::Memory => {
+            format!("It may need {free} memory beside the builds running")
+        }
+        Why::Processor => "The builds running keep the processor busy".into(),
+        Why::Slots => "As many builds run as this computer’s cores allow".into(),
         Why::Ramp => "The last build started is still taking its memory".into(),
         Why::Compilers => {
             "It waits a few minutes for memory for two compilers, then starts with what there is"
                 .into()
         }
-        Why::Room => format!("It needs {need} of free memory to start"),
+        Why::Room => format!("It needs {free} memory to start"),
     })
 }
 

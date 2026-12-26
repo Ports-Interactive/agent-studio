@@ -522,7 +522,7 @@ fn listed(all: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{
-        asks, broker_with, command, eight_cores, heard, little_memory, sub, Told,
+        asks, broker_with, command, free_room, heard, little_memory, room_for_one, sub, Told,
     };
     use super::*;
     use tokio::task::JoinHandle;
@@ -537,7 +537,7 @@ mod tests {
     /// "ui" builds on a computer with room for one build, and holds the landing "art" is in line for.
     fn in_line() -> (Arc<Broker>, ToolActivity) {
         let broker = broker_with(vec![], None);
-        broker.read_with(eight_cores);
+        broker.read_with(room_for_one);
         let (build, built) = command("build", "cargo build --release");
         for (run, chat) in [("run-ui", "ui"), ("run-art", "art")] {
             broker.run_started(run, chat);
@@ -636,7 +636,7 @@ mod tests {
         a_moment().await;
         {
             let mut state = broker.lock();
-            Broker::grant_slots(&mut state, 0, Some(40 << 30), 8, Instant::now());
+            Broker::grant_slots(&mut state, &mut free_room(40 << 30), Instant::now());
         }
         broker.release_turns("ui", Some("main")).unwrap();
         let both = answer(waiting).await;
@@ -704,7 +704,7 @@ mod tests {
         assert!(asks(&broker, "art".into(), "npm test", "claude:2").is_none());
         for at in [Instant::now(), Instant::now() + GRANT] {
             let mut state = broker.lock();
-            Broker::grant_slots(&mut state, 0, Some(40 << 30), 8, at);
+            Broker::grant_slots(&mut state, &mut free_room(40 << 30), at);
         }
         assert!(broker.snapshot().slots.is_empty());
         assert_eq!(

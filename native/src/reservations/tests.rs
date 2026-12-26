@@ -276,11 +276,11 @@ fn busy() -> Value {
                     "label": "Build the editor `Tools/Build.ps1 -Editor`" },
                 { "label": "A build of yours: cl.exe with 6 compilers" },
             ],
-            "slots": 1, "available": 6 * GB,
+            "available": 6 * GB,
         },
         "turns": [held, turn("turn-2", "art", NOW - 30_000)],
         "slots": [{ "conversationId": "art", "label": "`Tools/Build.ps1`", "since": NOW - 10_000,
-            "why": "slots" }],
+            "why": "memory", "need": 9 * GB }],
     })
 }
 
@@ -457,19 +457,17 @@ fn a_running_reply_tells_what_it_waits_for_and_then_what_it_runs(cx: &mut TestAp
     let label = "Build the candidate `Tools/Build.ps1 -Candidate`";
     opened.tells(json!({
         "slots": [{ "conversationId": "art", "label": label, "since": NOW - 65_000,
-            "why": "slots" }],
-        "builds": { "running": [{ "label": "A build of yours: cl.exe with 6 compilers" }],
-            "slots": 1 },
+            "why": "processor" }],
+        "builds": { "running": [{ "label": "A build of yours: cl.exe with 6 compilers" }] },
     }));
     opened.reads(&[
         "Label Waiting for a build slot",
         "Label Build the candidate Tools/Build.ps1 -Candidate",
         "Label A build of yours: cl.exe with 6 compilers",
-        "Label One build runs at a time here",
+        "Label The builds running keep the processor busy",
         "Label 1m 05s",
     ]);
     opened.tells(json!({
-        "buildSlots": 4,
         "works": [{ "conversationId": "art", "weight": "build", "label": label, "since": NOW,
             "bytes": 9 * GB, "waitedMs": 21_400 }],
         "slots": [{ "conversationId": "physics", "label": "`Tools/Build.ps1`", "since": NOW,

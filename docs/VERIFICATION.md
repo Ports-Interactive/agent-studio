@@ -1,5 +1,20 @@
 # Verification — 2026-09-08
 
+## The message box of 2.0 is Tall from the start — 2026-12-26
+
+The user: "Make the tall chat box the default style". On their own device Customize → Message box → Shape said Tall already.
+
+- Change: `Arranged::default` (`native/src/look/arranged.rs`) has the box Tall in place of Card, so that every chat has room for three lines before anything is written, 44 px more than the card. The looks that name no shape of their own follow, all but Terminal, which has Line. The design's page here (`look.js`) begins so too, for the two to be pictured alike.
+- Whom it reaches: a device keeps only what differs from the default, so one that never chose a shape shows the new one after its update. So does one whose reader had gone back to Card, since that left nothing kept.
+- Tests: the box has room for three lines from the start and for one on a card, and Restore in Customize comes back to Tall. Two others failed at first over the window's own places, not over a fault of it:
+  - One took the middle of the messages for words of an answer. What lies there now answers the pointer, as a message does that shows its buttons. It goes to the words of an answer itself.
+  - One counted a heading of the side panel, 15 px within it, among the texts of the chat, with which it changed places. It stops where the panel begins.
+- All 1,706 tests of `native` pass, 22 opt-in ones ignored. Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+- Beside the design's page in Edge the box and its text lie on the same lines within 1 px: at nine places of the first look, at a chat in the other seven, and in a window 560 px wide. The one pixel is the window's lines of text, each a whole number of the display's pixels high, as it was in Tall before. Looked at as well: a window 560 px high, the list of commands, queued messages, a question, a plan, a limit, a failed reply, and Customize, which marks Tall and has nothing to restore.
+- In real windows on a desktop nobody sees, over the development build: `native-composer-smoke` and `native-window-smoke`, and of `native-web-smoke` the parts `whole` and `chat`. Its part `files` passed in two runs of six and missed its time limits in the others, as a build from before the change did in three of four, with a dozen other chats at work on the computer.
+  - Three times it was a video pressed before it is there, which has to move within 1.5 s. In one program that opened the chat with either shape in turns, ten times each, it moved after 1.15 s in the median with the card and after 1.10 with Tall, and was over the limit twice and three times. The same two videos are in view in both.
+- Not exercised: `native-reply-smoke`, `native-drafts-smoke`, `native-started-chats-smoke` and `native-updates-smoke`, which are not about the box's shape, and the other parts of `native-web-smoke`. The Viewer and 1.x have no such choice and stay as they are.
+
 ## Chats out of their folder say which that is — 2026-12-26
 
 The user, with a picture of Back again: "Can you show somewhere the project they belong too, it's hard for me to know at glance from each project each snoozed chat is about".

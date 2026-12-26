@@ -430,6 +430,26 @@ export function firstUses(
     begins(scratchLocation(fleet, scratch), true, scratch.createdAt ?? 0);
   return { folders, computers };
 }
+/**
+ * Chats that stand out of their folders, those of one folder together: the folders as every list of
+ * the sidebar has them, and the chats of each in the order given.
+ */
+export function byProject(
+  conversations: readonly Conversation[],
+  fleet: Fleet,
+  installation: Installation | undefined,
+  order: OrderIndex,
+  uses: FirstUses,
+): Conversation[] {
+  const folders = new Map<string, Conversation[]>();
+  for (const c of conversations) {
+    const id = folderGroupId(conversationLocation(c, fleet, installation));
+    const folder = folders.get(id);
+    if (folder) folder.push(c);
+    else folders.set(id, [c]);
+  }
+  return settled([...folders], order.folders, uses.folders, ([id]) => id).flatMap(([, own]) => own);
+}
 // Active conversations by computer and folder, and History ones by app session and folder.
 // Folders and computers keep their places whatever their chats do (src/lib/sidebar-order.ts).
 // Scratch chats, new conversations not sent yet, are listed in Active only, first in their

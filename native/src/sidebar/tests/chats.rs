@@ -323,6 +323,104 @@ fn a_chat_out_of_its_folder_says_which_that_is(cx: &mut TestAppContext) {
     assert_eq!(project_of("chat:garden", cx), Some(false));
 }
 
+/// Two chats of studio, two of tools and two of no folder, snoozed by turns before the app started last, and
+/// one in use in each of the folders.
+pub(super) fn of_projects(cx: &mut TestAppContext) -> (Staged, &mut VisualTestContext) {
+    let of = |id: &str, used: &str, path: &str, away: bool| {
+        let more = json!({ "location": at_folder(path), "archived": away });
+        chat(id, &format!("Chat {id}"), used, more)
+    };
+    let chats = vec![
+        of("own1", "10:00", "", true),
+        of("studio1", "10:01", STUDIO, true),
+        of("tools1", "10:02", TOOLS, true),
+        of("own2", "10:03", "", true),
+        of("studio2", "10:04", STUDIO, true),
+        of("tools2", "10:05", TOOLS, true),
+        of("studio3", "14:20", STUDIO, false),
+        of("tools3", "14:30", TOOLS, false),
+    ];
+    let snoozed = ["studio1", "own1", "tools1", "tools2", "own2", "studio2"];
+    let snoozes = snoozed.iter().enumerate().map(|(at, id)| {
+        json!({ "conversationId": id, "lastMessageId": format!("{id}-said"),
+            "at": format!("2026-12-22T13:0{at}:00.000Z") })
+    });
+    let more = json!({
+        "snoozes": snoozes.collect::<Vec<_>>(),
+        "appSessions": [{ "id": "now", "environmentId": "win",
+            "startedAt": "2026-12-22T14:00:00.000Z" }],
+    });
+    let (staged, cx) = open(workspace(chats, more), "tools3", cx);
+    cx.update(|_, cx| look::set("side.width", 430, cx));
+    settle(cx);
+    (staged, cx)
+}
+
+#[gpui_kit::test]
+fn snoozed_chats_stand_by_project_which_the_first_of_each_names(cx: &mut TestAppContext) {
+    let (_, cx) = of_projects(cx);
+    // The folders as they came, the chats of none after them, and in each the one snoozed last first.
+    let by_project = ["studio2", "studio1", "tools2", "tools1", "own2", "own1"];
+    for (list, kind) in [("list/chats", "card:"), ("list/history", "chat:")] {
+        click(list, cx);
+        assert_eq!(of_kind(kind, cx)[..6], by_project, "{list}");
+        let rows = by_project.map(|id| place(&format!("{kind}{id}"), cx).unwrap());
+        for at in 1..6 {
+            // Room for the line that parts two projects.
+            let apart = if at % 2 == 0 { 42. } else { 31. };
+            assert_eq!(
+                rows[at].top() - rows[at - 1].top(),
+                px(apart),
+                "{list} {at}"
+            );
+        }
+        for (at, id) in by_project.iter().enumerate() {
+            let named = (at % 2 == 0).then_some(true);
+            assert_eq!(project_of(&format!("{kind}{id}"), cx), named, "{list} {id}");
+        }
+        assert_eq!(testing::silent(cx), [""; 0], "{list}");
+    }
+    // Each says its own to who hears the list.
+    assert_eq!(label("chat:tools1", cx), "Chat tools1, tools, snoozed");
+    assert_eq!(label("chat:own1", cx), "Chat own1, Standalone, snoozed");
+    click("list/chats", cx);
+    let told = "Chat studio1, studio, snoozed until now";
+    assert_eq!(label("card:studio1/open", cx), told);
+}
+
+#[gpui_kit::test]
+fn the_next_of_a_project_names_it_as_its_first_goes(cx: &mut TestAppContext) {
+    let (_, cx) = of_projects(cx);
+    click("list/chats", cx);
+    let top = |name: &str, cx: &mut VisualTestContext| place(name, cx).unwrap().top();
+    let was = top("card:tools2", cx);
+    point_at("card:tools2", cx);
+    click("card:tools2/again", cx);
+    let left = ["studio2", "studio1", "tools1", "own2", "own1"];
+    assert_eq!(of_kind("card:", cx), left);
+    assert_eq!(top("card:tools1", cx), was, "it is where that was");
+    assert_eq!(project_of("card:tools1", cx), Some(true));
+    // It is the one snoozed last by now, wherever that stood.
+    click("list/history", cx);
+    assert_eq!(rows(cx)[2..4], ["tools2", "tools1"]);
+    let was = top("chat:own2", cx);
+    ask_menu("chat:own2", cx);
+    click("menu/Do not snooze", cx);
+    assert_eq!(top("chat:own1", cx), was);
+    assert_eq!(project_of("chat:own1", cx), Some(true));
+    // With the last of a project its line goes as well, and once the list is come to again no room of it is left.
+    ask_menu("chat:own1", cx);
+    click("menu/Do not snooze", cx);
+    click("list/chats", cx);
+    click("list/history", cx);
+    let all = lines(cx);
+    let last = all.iter().position(|line| line == "chat:tools1").unwrap();
+    assert!(all[last + 1].starts_with("section:"), "{all:?}");
+    let [last, next] = [&all[last], &all[last + 1]].map(|name| place(name, cx).unwrap());
+    // What is between two groups, and what a day has above its heading.
+    assert_eq!(next.top() - last.bottom(), px(10. + 5.));
+}
+
 #[gpui_kit::test]
 fn a_search_of_history_looks_among_the_snoozed_ones_too(cx: &mut TestAppContext) {
     let (_, cx) = with_snoozed(cx);

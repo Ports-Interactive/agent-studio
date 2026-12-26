@@ -26,6 +26,7 @@ use crate::{
 use gpui_kit::{App, SharedString};
 use std::{
     collections::{HashMap, HashSet},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -84,9 +85,9 @@ pub struct Board {
     pub icons: FolderIcons,
     pub order: Order,
     pub hidden: HashSet<SharedString>,
-    /// The snoozed chats whose time came, and those a usage limit let go of, atop Active.
-    pub due: Vec<SharedString>,
-    pub reset: Vec<SharedString>,
+    /// The chats that are back, atop Active, by project: in each the snoozed ones whose time came, and after
+    /// them those a usage limit let go of, which are marked.
+    pub backs: Rc<[Vec<(SharedString, bool)>]>,
     pub places: Places,
     /// The runs atop Active, the newest first.
     pub runs: Vec<SharedString>,
@@ -349,11 +350,17 @@ impl Board {
             .filter(|(_, row)| !waits(&row.id))
             .collect();
         reset.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        self.reset = reset.iter().map(|(_, row)| row.id.clone()).collect();
         let due = snoozed.iter().filter(|own| own.1 == Standing::Due);
+        let due = due.filter_map(|own| workspace.row(&own.0));
         // One whose limit reset waits with those instead.
-        let due = due.filter(|own| !self.reset.contains(&own.0));
-        self.due = due.map(|own| own.0.clone()).collect();
+        let due = due.filter(|due| !reset.iter().any(|(_, row)| row.id == due.id));
+        let due = due.map(|row| (row, false));
+        let backs = due.chain(reset.iter().map(|(_, row)| (*row, true)));
+        let backs = backs.map(|(row, reset)| {
+            let folder = groups::folder_id(self.location(row, cx).as_ref());
+            (folder, (row.id.clone(), reset))
+        });
+        self.backs = groups::by_project(backs, &self.order).into();
     }
 
     /// The runs in progress and where their chats lie, and the workflows of the other mode.

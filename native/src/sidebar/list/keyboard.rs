@@ -42,7 +42,10 @@ impl Shown {
     fn cards(&self) -> Option<(usize, Vec<SharedString>)> {
         let mut lines = self.lines.iter().enumerate();
         lines.find_map(|(at, placed)| match &placed.line {
-            Line::Backs(chats) => Some((at, chats.iter().map(|own| own.0.clone()).collect())),
+            Line::Backs(projects) => {
+                let chats = projects.iter().flatten();
+                Some((at, chats.map(|own| own.0.clone()).collect()))
+            }
             _ => None,
         })
     }

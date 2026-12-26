@@ -42,18 +42,23 @@ export const atEnd = (scroll: HTMLElement) =>
   scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < AT_END;
 
 const DOWN_KEYS = new Set(['ArrowDown', 'PageDown', 'End', ' ']);
+const UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home']);
 
-// Whether a key scrolls the conversation down: one pressed in it or with focus nowhere. In a field
-// it moves the caret, and Space presses the control it is on.
-function scrollsDown(event: KeyboardEvent, scroll: HTMLElement) {
-  const target = event.target;
-  if (!DOWN_KEYS.has(event.key) || event.shiftKey || !(target instanceof Element)) return false;
-  if (target === scroll || target === target.ownerDocument.body) return true;
-  return (
-    event.key !== ' ' &&
-    scroll.contains(target) &&
-    !target.closest('input, textarea, select, [contenteditable]')
-  );
+/**
+ * Which way a key scrolls the conversation, if it does: one pressed in it or with focus nowhere. In
+ * a field it moves the caret, and Space presses the control it is on.
+ */
+export function scrollsBy(event: KeyboardEvent, scroll: HTMLElement): 'up' | 'down' | undefined {
+  const { target, key, shiftKey } = event;
+  const up = UP_KEYS.has(key) || (key === ' ' && shiftKey);
+  if (!(up || (DOWN_KEYS.has(key) && !shiftKey)) || !(target instanceof Element)) return undefined;
+  const scrolls =
+    target === scroll ||
+    target === target.ownerDocument.body ||
+    (key !== ' ' &&
+      scroll.contains(target) &&
+      !target.closest('input, textarea, select, [contenteditable]'));
+  return scrolls ? (up ? 'up' : 'down') : undefined;
 }
 
 // Whether the wheel over `target`, or a key pressed there, first scrolls something in the
@@ -88,7 +93,7 @@ export function watchReader(scroll: HTMLElement, end: SeenEnd, down: () => void)
     else goDown(event);
   };
   const key = (event: KeyboardEvent) => {
-    if (scrollsDown(event, scroll)) goDown(event);
+    if (scrollsBy(event, scroll) === 'down') goDown(event);
   };
   const press = (event: PointerEvent) => {
     if (event.target === scroll && event.offsetX >= scroll.clientWidth) asked(event);

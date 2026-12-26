@@ -1,5 +1,15 @@
 # Verification — 2026-09-08
 
+## A press leaves a chat with its end, on the way to a message just sent — 2026-12-26
+
+The user reported, of the 2.0 window: "I noticed that everytime I click anywhere on the chat it stop automatically scrolling even though I'm still "full scrolled" at the bottom". There it had four causes, which the branch `2.0` records. One of them is 1.x's as well, though only for the 0.7 seconds in which a chat glides to a message its user sent.
+
+- Cause: any press or key in the conversation ended that glide where it was, and with it the following: the chat stood short of its end, and its reply went on below the view. The wheel turned down did the same, unless it came all the way.
+- Change (`+page.svelte`, `seen-end.ts`): a press holds the glide still while the button is down, so that it meets what it was meant for, and lets it go on after. A key that scrolls nothing does nothing to it, and the wheel or a key turned down hastens it. The wheel or a key turned up, the scrollbar, a touch that scrolls, find in page and something opened on the way end it as before. What was opened is told by how much longer the conversation became since the click (`virtual-space.ts`), so closing something on the way goes on too.
+- Tests: `chat-follow.spec.ts` presses, taps on a phone, turns the wheel down and presses a key within a frame of the glide, and opens a reply's usage, each in Edge and WebKit. On the code before, the press and the key left the chat short of its end in both.
+- Checks: `npm run check`; the unit tests of what changed with the two that read the whole source; and 133 browser tests in Edge and WebKit that scroll a chat, expand something in it or follow it, the Viewer's on its production build among them. One of the Viewer's in WebKit did not show its sign-in page within 5 seconds in 3 of 5 runs, on a computer that 17 chats worked on, and passed otherwise.
+- Not exercised: a real iPhone, for which WebKit with touch stood in.
+
 ## A page server that a build left working for nobody — 2026-12-25
 
 The user asked why one chat had held all the others up: "the chat "Unexepcted Images Appearing Before Chat Ends" stuck all other chats due to a background work (from what I understood), can you investigate that as well?" Its agent had left two page servers running, and two measurements waited for them, 22 and 18 minutes, with nine and eleven chats behind. Of the causes, this one is in the page's own set-up. The others are in what a hand-over and a wait tell and do, and are mended on 2.0 alone, as the user chose.

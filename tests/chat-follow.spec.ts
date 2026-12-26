@@ -421,6 +421,143 @@ for (const by of ['wheel', 'elsewhere', 'content'] as const)
     await expect(page.getByRole('button', { name: 'Jump to latest', exact: true })).toBeVisible();
   });
 
+// What a reader does on the way to a message they sent that goes nowhere else: until 2026-12-26 each left
+// the chat where it was, short of its end and no longer following it.
+const passers = {
+  press: 'a press in the conversation',
+  tap: 'a tap on a phone',
+  wheel: 'the wheel turned down',
+  key: 'a key that scrolls nothing',
+};
+for (const by of ['press', 'tap', 'wheel', 'key'] as const)
+  test(`${passers[by]} leaves a glide going to the end @webkit`, async ({
+    browser,
+    page: desktop,
+  }) => {
+    const phone =
+      by === 'tap'
+        ? await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true })
+        : undefined;
+    const page = phone ? await phone.newPage() : desktop;
+    const { composer, second, scroll } = await finishedChat(page);
+    const state = () =>
+      scroll.evaluate((el) => ({
+        top: el.scrollTop,
+        left: el.scrollHeight - el.clientHeight - el.scrollTop,
+      }));
+    const box = (await scroll.boundingBox())!;
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    // A real pointer that rests there tells WebKit's page that no button is down as the chat moves.
+    if (by === 'wheel') await page.mouse.move(at.x, at.y);
+    await composer.fill(paragraphs('Question', 60));
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    const start = (await state()).top;
+    // Enter starts a new line on a phone.
+    if (phone) await page.getByRole('button', { name: 'Send message', exact: true }).tap();
+    else await composer.press('Enter');
+    const gliding = (start: number) => {
+      const el = document.querySelector('.chat-scroll')!;
+      const left = el.scrollHeight - el.clientHeight - el.scrollTop;
+      return el.scrollTop > start + 10 && left > 40;
+    };
+    if (by === 'press') {
+      // The press is dispatched within a frame of the glide: a real one takes longer than it lasts.
+      const held = await page.evaluate(
+        ({ start, at }) =>
+          new Promise<number[]>((resolve) => {
+            const el = document.querySelector('.chat-scroll')!;
+            const tops: number[] = [];
+            const target = document.elementFromPoint(at.x, at.y)!;
+            const says = (type: string, buttons: number) =>
+              target.dispatchEvent(
+                new PointerEvent(type, {
+                  bubbles: true,
+                  buttons,
+                  clientX: at.x,
+                  clientY: at.y,
+                  pointerType: 'mouse',
+                }),
+              );
+            const frame = () => {
+              const left = el.scrollHeight - el.clientHeight - el.scrollTop;
+              if (!tops.length && !(el.scrollTop > start + 10 && left > 40))
+                return requestAnimationFrame(frame);
+              if (!tops.length) says('pointerdown', 1);
+              tops.push(el.scrollTop);
+              if (tops.length < 30) return requestAnimationFrame(frame);
+              says('pointerup', 0);
+              resolve(tops);
+            };
+            requestAnimationFrame(frame);
+          }),
+        { start, at },
+      );
+      // It stays where it is under the press, however long that takes.
+      expect(Math.max(...held) - held[1]).toBeLessThan(1);
+    } else {
+      await page.waitForFunction(gliding, start, { polling: 'raf' });
+      if (by === 'tap') await page.touchscreen.tap(at.x, at.y);
+      else if (by === 'wheel') await page.mouse.wheel(0, 20);
+      else
+        await scroll.evaluate((el) =>
+          el.firstElementChild!.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true }),
+          ),
+        );
+    }
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    await expect(page.getByRole('button', { name: 'Jump to latest', exact: true })).toBeHidden();
+    // Its reply is followed.
+    const run = await second();
+    await emit(page, run.runId, { kind: 'text', text: paragraphs('Reply', 40) });
+    await expect(page.getByText('Reply paragraph 40.', { exact: true })).toBeInViewport();
+    await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+    await phone?.close();
+  });
+
+test('what a reader opens on the way to a sent message stays where it is @webkit', async ({
+  page,
+}) => {
+  const { composer, scroll } = await finishedChat(page);
+  await expect(page.locator('.usage-toggle')).toHaveCount(1);
+  await composer.fill(paragraphs('Question', 60));
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  const start = await scroll.evaluate((el) => el.scrollTop);
+  await composer.press('Enter');
+  const moved = await page.evaluate(
+    (start) =>
+      new Promise<number>((resolve) => {
+        const el = document.querySelector('.chat-scroll')!;
+        // The first reply's, whose end was in view.
+        const control = el.querySelector<HTMLElement>('.usage-toggle')!;
+        const frame = () => {
+          const left = el.scrollHeight - el.clientHeight - el.scrollTop;
+          if (!(el.scrollTop > start + 10 && left > 40)) return requestAnimationFrame(frame);
+          // What stands at the top of the view, wherever the panel opens, and by its layout: a message
+          // just sent still moves into its place.
+          const edge = el.getBoundingClientRect().top + 40;
+          const all = [...el.querySelectorAll('p')];
+          const read = all.find((own) => own.getBoundingClientRect().top > edge)!;
+          const top = () => {
+            let own: HTMLElement | null = read;
+            let y = -el.scrollTop;
+            for (; own && own !== el; own = own.offsetParent as HTMLElement | null)
+              y += own.offsetTop;
+            return y;
+          };
+          const before = top();
+          control.click();
+          setTimeout(() => resolve(top() - before), 900);
+        };
+        requestAnimationFrame(frame);
+      }),
+    start,
+  );
+  expect(Math.abs(moved)).toBeLessThan(2);
+  expect(await fromEnd(page)).toBeGreaterThan(40);
+  await expect(page.locator('.usage-toggle').first()).toHaveAttribute('aria-expanded', 'true');
+});
+
 test('a position the content moves under a glide keeps the chat following @webkit', async ({
   page,
 }) => {

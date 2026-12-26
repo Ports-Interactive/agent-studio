@@ -1051,7 +1051,7 @@ impl Place {
 
 /// What the kit of screens and visuals draws with (src/lib/kit), of the values the window's own sheets
 /// go by. Its letters come with the settings, whose fonts a page gets as data.
-const KIT: [&str; 47] = [
+const KIT: [&str; 48] = [
     "--bg",
     "--surface-1",
     "--surface-2",
@@ -1081,6 +1081,7 @@ const KIT: [&str; 47] = [
     "--warning",
     "--danger",
     "--danger-solid",
+    "--info",
     "--pace-good",
     "--pace-steady",
     "--pace-watch",

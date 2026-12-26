@@ -618,6 +618,31 @@ mod tests {
         assert!(asks(&broker, "art".into(), "cargo build", "codex:2").is_none());
     }
 
+    /// A merge train merges its branches first, which may take minutes: until its compilers run, a build
+    /// starts beside it as if alone.
+    #[tokio::test]
+    async fn a_merge_train_counts_as_a_build_once_it_compiles() {
+        let broker = broker_with(vec![], None);
+        let mut state = broker.lock();
+        let granting = Granting {
+            weight: builds::Weight::Build,
+            bytes: 28 * GB,
+            usual: Usual::granted(builds::Weight::Build, 28 * GB, None),
+            waited: Duration::ZERO,
+            signature: None,
+            pace: None,
+            base: None,
+        };
+        let train = format!("{}github.com/me/game", train::PREFIX);
+        broker.hold_grant(&mut state, train.as_str().into(), granting, Instant::now());
+        let builds = |state: &State| Broker::finds(state, None, None, 0).builds;
+        assert_eq!(builds(&state), 0);
+        state.grants[0].compiled = true;
+        assert_eq!(builds(&state), 1);
+        state.grants[0].ended = true;
+        assert_eq!(builds(&state), 0);
+    }
+
     /// The window says of each build in line what it waits for now, not what it did as it asked.
     #[tokio::test]
     async fn each_build_in_line_says_what_it_waits_for_as_that_changes() {

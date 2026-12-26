@@ -61,6 +61,7 @@ new GPUI stays a rebase.
 | A covered window draws nothing | The vsync thread looks whether other windows cover it, which Windows tells nobody, and asks it for no frame until it is uncovered | Windows |
 | `aria_live` | Assistive technology tells what changed in an element wherever the user is, as the count of chats that wait | All |
 | Alerts are live | What comes in a `Role::Alert` is read out by itself, as ARIA has it: to AccessKit a role alone says nothing of that. A status is only where it asks for it (`aria_live`), since one that scrolls into view again is no news | All |
+| `Window::paint_mask` | What the window's stylesheets draw in one color is a mask the app rasterizes, drawn again for nothing but another size. One that pulses goes through its poses by the app's one clock, whenever it was drawn, in step with all others; `Window::moving_marks` has tests hold that | All |
 | `Window::drawn_texts` | Tests hold what a frame drew, by words and places and of kept views too, beside what it told assistive technology and what it would be drawn as now; `NativeView::is_painted` says whether a frame has a view | All |
 | What draws itself moved is found there | `Element::a11y_bounds`, for one that was laid out elsewhere than it shows: a screen reader pressed beside it, and drew its frame there | All |
 | What cannot be used says so | `aria_disabled` on an element, and `Window::with_a11y_disabled` around those that have no such state of their own, as Kit's text fields: assistive technology took them for usable | All |
@@ -96,7 +97,7 @@ cargo +1.100.1 test -p gpui_renderer_wgpu --lib --features test-support
 `test_clipboard` writes to the clipboard of whoever runs it. What the changes look like is checked
 by `native/pictures`, and what web pages do by `scripts/native-web-smoke.mjs`.
 
-Last run on 2026-12-26, on Windows, over all of the changes: 611 tests of the first line and 69 of the
+Last run on 2026-12-26, on Windows, over all of the changes: 612 tests of the first line and 69 of the
 second pass. The features the checkout lacks are `Win32_Devices_Display` and `Win32_UI_ColorSystem`. The
 Apple crates were checked and linted for macOS, and their shaders run as C++ beside the other
 renderers' pictures, all but the last change to them (a sprite's own pixels), but no Mac has built or

@@ -21,8 +21,9 @@ be lost on the way: a part is done once each of its lines works.
 | Running workflows above the chats | Now, and the list of workflows |
 | Model print in the account’s color | Stays; each can be switched off |
 | Fifteen marks at the end of a row | Four lights, with the reason in words |
-| Plan count and running time | Stay |
-| Green dot for finished, stopped and failed replies | White for finished, red for failed |
+| Plan count | A ring around the light that fills with the steps done and the one under way; the count on hover |
+| Running time | Stays |
+| Green dot for finished, stopped and failed replies | A blue disc with a check for finished, a red one for failed |
 | Sub-agents, started chats and runs under a row | Those at work stay there; what has finished is on the Work tab |
 | The wire of a message between chats | Stays, and the letter lies there until it is read |
 | Menu of a row: fork, snooze, pin, worktree, delete | The same menu as ⋯ in the chat, with Rename, which is new |

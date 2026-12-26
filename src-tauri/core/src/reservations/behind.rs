@@ -450,6 +450,11 @@ impl Broker {
             }
             ask.closing = true;
             ask.read.get_or_insert_with(Instant::now);
+            // Another agent of its chat that has not read the ask has none to answer any more.
+            let holder = over.holder.as_str();
+            state.messages.retain(|m| {
+                !(m.hand_over && m.to == asker.chat && m.from.as_deref() == Some(holder))
+            });
             over
         };
         let (halted, watching) = self.halt(asker, over.scope).await;
@@ -470,7 +475,7 @@ impl Broker {
             }
         });
         // Its `pc_wait`, which it is told to call, ends with the measurement.
-        self.turned_away(asker, Load::Heavy, None);
+        self.turned_away(asker, Load::Heavy, None, true);
         let what = match ended.is_empty() {
             true => "This chat left nothing running.".into(),
             false => format!("What this chat left running: {}.", ended.join("; ")),
@@ -540,7 +545,7 @@ impl Broker {
             }
         });
         if !asked {
-            self.turned_away(asker, Load::Heavy, None);
+            self.turned_away(asker, Load::Heavy, None, true);
         }
         let what = match ended.is_empty() {
             true => "this chat runs nothing in the background that it waits for".into(),

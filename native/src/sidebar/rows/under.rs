@@ -64,7 +64,7 @@ pub(in crate::sidebar) fn agent(
         .aria_selected(current)
         .child(mark)
         .child(named(agent.name.clone(), None))
-        .child(el("span.end").children(time).child(el("i.light.work")))
+        .child(el("span.end").children(time).child(lights::working()))
         .press(move |_, _, cx| {
             actions::open(&of_chat, cx);
             panels::open(&of_chat, beside.clone(), cx);

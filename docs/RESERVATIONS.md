@@ -493,6 +493,11 @@ and with it its chat's place in a line of over an hour.
   build that soon ends. A chat that hands over waits for that measurement's end too, as it is told to.
 - **A window that is open comes first**: an agent hears of the turns and branches it still waits for once
   it measured and released. A reservation that ends under a wait ends it as an error, which names the rest.
+  Until its window opens, an agent whose earlier refusal is over hears that what measures nothing may run.
+- **A slot it heard of** ends no second wait for something else: an agent that wants that build no more was
+  told of it by every wait for the two minutes the slot is kept.
+- **A measurement of GPU work alone** ends the waits for what it lets run, builds and headless tests, and of
+  agents that were refused nothing. Of what was turned back it is remembered whether it draws on the GPU.
 - **Its time report** counts the wait by what stopped its work: held by a measurement, waiting for a slot
   or room, then waiting for its window, and for its turn when that is all it waits for. A measurement
   that holds the computer beside such a wait held nothing of it, and its report leaves it out.
@@ -507,10 +512,13 @@ and with it its chat's place in a line of over an hour.
   nothing else (`Broker::release_unnamed`): a chat that held its landing turn and waited in line to
   measure lost that place with the release that was to end its turn.
 - **What became of a branch** on a merge train is a message (`Message::branch`) for the agent that queued
-  it, or its chat's own once that one or the reply ended. A sub-agent that waits takes what other chats
-  write to its chat, whose own agent it holds up, and none of what Agent Studio tells that agent.
+  it, or its chat's own once that one or the reply ended. A sub-agent that waits reads what other chats
+  write to its chat, whose own agent it may hold up, and none of what Agent Studio tells that agent. It
+  reads that once and leaves it there (`Message::read_by`): the chat's own agent may be at work, and an ask
+  to hand over that only a sub-agent read kept the others waiting.
 - **What an agent leaves unheard** for a minute (`UNHEARD`), a turn, a window or what became of a branch,
-  its chat's own agent hears, also while it waits: a Codex sub-agent ends without a word.
+  its chat's own agent hears as another's, also while it waits: a Codex sub-agent ends without a word. One
+  that was only busy hears it all the same.
 
 ## Build slots and memory grants
 

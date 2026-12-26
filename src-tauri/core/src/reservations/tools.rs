@@ -516,6 +516,12 @@ impl Session {
         }
     }
 
+    /// Has the gate hold a call for as long as `hold`, not `HOLD`.
+    #[cfg(test)]
+    pub fn holds(&mut self, hold: Duration) {
+        self.hold = hold;
+    }
+
     /// Whether the reply's Codex app-server offers Agent Studio's waits outside code mode.
     pub fn direct_waits(&self, direct: bool) {
         self.direct_waits

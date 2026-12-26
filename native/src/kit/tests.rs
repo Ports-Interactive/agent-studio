@@ -533,3 +533,23 @@ fn text_is_marked_and_written_as_an_answer_writes_it() {
         ("850".into(), "12.5K".into(), "1.2M".into())
     );
 }
+
+/// The sign in a light has the light's own color wherever it stands, though cards, menus and steps color the
+/// icons in them: in the card of a chat that finished the check was as green as the card's icons.
+#[gpui_kit::test]
+fn the_sign_in_a_light_is_the_same_wherever_it_stands(cx: &mut TestAppContext) {
+    let (_, cx) = window(
+        |_, _, _| {
+            let within = ["div.row", "button.card", "button.item", "div.step"];
+            let light = |of: &'static str| el(of).child(crate::sidebar::finished()).into();
+            within.map(light).into()
+        },
+        cx,
+    );
+    let signs: Vec<_> = cx.update(|window, _| {
+        let signs = window.rendered_scene().monochrome_sprites.iter();
+        signs.map(|sign| sign.color).collect()
+    });
+    assert_eq!(signs.len(), 4);
+    assert!(signs.iter().all(|color| *color == signs[0]), "{signs:?}");
+}

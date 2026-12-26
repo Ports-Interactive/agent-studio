@@ -164,11 +164,6 @@ fn sign(name: &str) -> El {
     icon(name, 16.)
 }
 
-/// The light of what waits.
-fn waits() -> El {
-    el("i.light.wait").own("--left", "50%")
-}
-
 /// A named reservation as a line has it.
 pub(super) fn turn_name(name: &str, landing: bool) -> String {
     match name.strip_prefix("the landing of ").filter(|_| landing) {
@@ -265,7 +260,9 @@ fn computer(now: &Snapshot, cx: &mut App) -> Vec<El> {
             Some(label) => (label, format!("{whose}, waits for the measurement")),
             None => (whose, "waits for the measurement".to_owned()),
         };
-        let line = Line::new(waits(), &says, under).of(&chat).since(since, cx);
+        let line = Line::new(sidebar::waiting(), &says, under)
+            .of(&chat)
+            .since(since, cx);
         lines.push(line.draw(format!("pc/wait/{at}"), cx));
     }
     lines
@@ -320,7 +317,7 @@ fn builds(now: &Snapshot, cx: &mut App) -> Vec<El> {
         };
         let why = why.unwrap_or_else(|| "waits for a build slot".into());
         let mut line = Line::new(
-            waits(),
+            sidebar::waiting(),
             &slot.label,
             format!("{whose}, {}", begins_small(&why)),
         )
@@ -349,7 +346,7 @@ fn turns(turns: &[Turn], cx: &mut App) -> Vec<El> {
         let under = format!("{whose}, {}{}", turn.purpose, note.unwrap_or_default());
         let line = match turn.granted_at {
             Some(_) => Line::new(sign("git-merge"), &name, under).stands("Holds it"),
-            None => Line::new(waits(), &name, under),
+            None => Line::new(sidebar::waiting(), &name, under),
         };
         let line = line
             .of(&turn.conversation_id)
@@ -373,7 +370,7 @@ fn train(train: &Train, cx: &mut App) -> Vec<El> {
         };
         let line = match car.riding {
             true => Line::new(sign("git-merge"), &says, under).stands("Lands"),
-            false => Line::new(waits(), &says, under),
+            false => Line::new(sidebar::waiting(), &says, under),
         };
         let since = if car.riding {
             train.started_at

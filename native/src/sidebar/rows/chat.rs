@@ -130,7 +130,6 @@ pub(in crate::sidebar) fn chat(
         None => own.row.print.then(|| print_of(&used, 17., own.row.account)),
     };
     let under = does.or(folder.filter(|_| says_where));
-    let steps = plan.filter(|_| own.row.plan && reply.is_some());
     let time = match own.row.time && running {
         true => reply.and_then(|reply| runs(began(reply), cx)),
         false => None,
@@ -138,7 +137,6 @@ pub(in crate::sidebar) fn chat(
     let end = el("span.end")
         .children(project.filter(|_| names && !says_where))
         .children(below.map(|count| el("small").child(format!("+{count}"))))
-        .children(steps.map(|plan| el("small").child(format!("{}/{}", plan.count, plan.total))))
         .children(time)
         .children(light.draw());
     let (list, opened) = (of.list.clone(), id.clone());

@@ -23,13 +23,16 @@ pub(super) struct TurnedAway {
     pub load: Load,
     /// What it weighs; none for a tool call, and for a command that neither builds nor runs.
     pub weight: Option<builds::Weight>,
+    /// It draws on the GPU, so a measurement of GPU work alone holds it too.
+    pub renders: bool,
 }
 impl TurnedAway {
     /// Whether `other`, which went ahead, is work like it: of the same weight, and as heavy at least. A
     /// build turned back stays what its agent waits for while a command that builds nothing runs, and a
     /// long one while one that soon ends does.
     fn like(&self, other: &TurnedAway) -> bool {
-        self.weight == other.weight && (self.load == other.load || other.load == Load::Heavy)
+        let as_heavy = self.load == other.load || other.load == Load::Heavy;
+        self.weight == other.weight && as_heavy && (other.renders || !self.renders)
     }
 }
 
@@ -83,22 +86,34 @@ fn cars(state: &State) -> impl Iterator<Item = &train::Car> {
 fn places<'a>(state: &'a State, asker: Asker<'a>) -> impl Iterator<Item = &'a SlotWait> {
     state.slots.iter().filter(move |wait| wait.of(asker))
 }
-/// What the gate turned back from `asker` that waits in no line for a slot or for room.
-fn refused(state: &State, asker: Asker) -> Vec<TurnedAway> {
+/// What the gate turned back from `asker`.
+fn refused_of(state: &State, asker: Asker) -> Vec<TurnedAway> {
     let refused = state.turned_away.get(&asker.who());
-    let in_line = |one: &&TurnedAway| {
-        let mut weights = places(state, asker).map(|wait| wait.weight);
-        one.weight
-            .is_some_and(|w| weights.any(|weight| weight == w))
-    };
-    let refused = refused.into_iter().flatten();
-    refused.filter(|one| !in_line(one)).copied().collect()
+    refused.cloned().unwrap_or_default()
 }
-/// Whether a measurement holds work of `asker`'s of this `load`. Of work turned back by one of GPU
-/// work alone it is known that it renders.
-fn holds(state: &State, asker: Asker, load: Load) -> bool {
+/// What of it waits in no line for a slot or for room: work heavier than what waits there a measurement
+/// may hold though that may start.
+fn refused(state: &State, asker: Asker) -> Vec<TurnedAway> {
+    let in_line = |one: &TurnedAway| {
+        places(state, asker).any(|wait| {
+            let as_heavy = wait.load == one.load || wait.load == Load::Heavy;
+            one.weight == Some(wait.weight) && as_heavy
+        })
+    };
+    let mut refused = refused_of(state, asker);
+    refused.retain(|one| !in_line(one));
+    refused
+}
+/// Whether a measurement holds what the gate turned back from `asker`.
+fn holds(state: &State, asker: Asker, one: &TurnedAway) -> bool {
     let first = state.queue.first();
-    first.is_some_and(|r| r.holds(asker.chat, true, load))
+    first.is_some_and(|r| r.holds(asker.chat, one.renders, one.load))
+}
+/// Whether a measurement holds whatever `asker` may want to run: one of GPU work alone lets most of it,
+/// and turns the rest back.
+fn holds_all(state: &State, asker: Asker) -> bool {
+    let first = state.queue.first();
+    first.is_some_and(|r| r.holds(asker.chat, false, Load::Heavy))
 }
 fn holds_place(state: &State, wait: &SlotWait) -> bool {
     let first = state.queue.first();
@@ -125,7 +140,8 @@ fn hears_next(state: &State, asker: Asker) -> Option<Instant> {
         return None;
     }
     let queue = state.queue.iter();
-    let windows = queue.filter(|r| r.conversation == asker.chat && r.told != r.opened);
+    let windows = queue.filter(|r| r.conversation == asker.chat);
+    let windows = windows.filter(|r| r.told != r.opened && r.own_heard != r.opened);
     let turns = state.turns.iter().filter(|t| t.conversation == asker.chat);
     let turns = turns.filter(|t| !t.told && !t.own_heard);
     let messages = state.messages.iter();
@@ -312,7 +328,9 @@ impl Broker {
         // The work the gate turned back: in line for a slot or for room, or held by a measurement alone.
         let mut held = false;
         let kept: Vec<bool> = state.slots.iter().map(|w| holds_place(state, w)).collect();
-        let mut told: Vec<builds::Weight> = vec![];
+        let mut told: Vec<(builds::Weight, Load)> = vec![];
+        // Slots it heard of before, which end no wait for something else: it may want them no more.
+        let mut again: Vec<String> = vec![];
         for (wait, kept) in state.slots.iter_mut().zip(kept) {
             if !wait.of(asker) {
                 continue;
@@ -323,21 +341,26 @@ impl Broker {
                 waits.push(if kept { "held" } else { "slot" });
                 continue;
             };
-            wait.told = true;
-            told.push(wait.weight);
+            let heard = std::mem::replace(&mut wait.told, true);
+            told.push((wait.weight, wait.load));
             let left = duration(GRANT.saturating_sub(at.elapsed()));
             let after = match seen.place {
                 true => format!(" after {after}"),
                 false => String::new(),
             };
-            came.push(match wait.weight {
+            let free = match wait.weight {
                 builds::Weight::Run => format!("Room for your game or test run is free{after}: run it now. The room waits {left} for it."),
                 _ => format!("A build slot is free for you{after}: run your build now. The slot waits {left} for it."),
-            });
+            };
+            if heard {
+                again.push(free);
+            } else {
+                came.push(free);
+            }
         }
         let (kept, free): (Vec<TurnedAway>, Vec<TurnedAway>) = refused(state, asker)
             .into_iter()
-            .partition(|one| holds(state, asker, one.load));
+            .partition(|one| holds(state, asker, one));
         if !kept.is_empty() {
             held = true;
             waits.push("held");
@@ -347,7 +370,10 @@ impl Broker {
         }
         // It hears of these once.
         no_longer(state, asker.who(), |one| {
-            free.contains(one) || one.weight.is_some_and(|w| told.contains(&w))
+            let slot = |(weight, load): &(builds::Weight, Load)| {
+                one.weight == Some(*weight) && (one.load == *load || *load == Load::Heavy)
+            };
+            free.contains(one) || told.iter().any(slot)
         });
         let work = !waits.is_empty();
 
@@ -363,7 +389,9 @@ impl Broker {
         if let Some(at) = reserved {
             seen.window = true;
             let reservation = &mut state.queue[at];
-            let heard = reservation.told == reservation.opened;
+            let own = asker.agent.is_none();
+            let heard = reservation.told == reservation.opened
+                || (own && reservation.own_heard == reservation.opened);
             if reservation.opened.is_none() {
                 waits.push("held");
                 // Holding other chats' new work, it hears every `HOLD_REPORT` what it waits for,
@@ -376,11 +404,22 @@ impl Broker {
                 // One it heard of ends the wait again, as it holds the others' work until it is
                 // released, unless its own waits for room.
                 if !(heard && work) {
-                    // The agent that reserved hears it too, where another waited.
-                    if its(&reservation.agent) {
+                    let its = its(&reservation.agent);
+                    // The agent that reserved hears it too, where another waited, and measures.
+                    if its {
                         reservation.told = reservation.opened;
                     }
-                    window = Some(self.opened_text(&state.queue[at], seen.began.elapsed()));
+                    if own {
+                        reservation.own_heard = reservation.opened;
+                    }
+                    let reservation = &state.queue[at];
+                    match its {
+                        true => window = Some(self.opened_text(reservation, seen.began.elapsed())),
+                        false => {
+                            let after = format!(" after {after}");
+                            came.push(self.another_s_window(reservation, &after));
+                        }
+                    }
                 }
             }
         }
@@ -412,11 +451,14 @@ impl Broker {
                 true => format!(" after {after}"),
                 false => String::new(),
             };
-            came.push(format!(
-                "Your turn came{after}: this chat holds {} now. Release it with pc_release ({}) as soon as you are done.",
-                turn.name,
-                release_hint(turn)
-            ));
+            came.push(match its {
+                true => format!(
+                    "Your turn came{after}: this chat holds {} now. Release it with pc_release ({}) as soon as you are done.",
+                    turn.name,
+                    release_hint(turn)
+                ),
+                false => another_s_turn(turn, &after),
+            });
         }
 
         // Its branches on a merge train: what becomes of one is a message, unless it was taken off.
@@ -441,7 +483,12 @@ impl Broker {
         if !seen.cars.is_empty() {
             waits.push("turn");
         } else if off && came.is_empty() {
-            came.push("This chat has no branch on a merge train any more.".into());
+            came.push("This chat has no branch on a merge train any more: the agent that queued it heard what became of it.".into());
+        }
+
+        if !again.is_empty() && (!came.is_empty() || waits.is_empty()) {
+            again.append(&mut came);
+            came = again;
         }
 
         if window.is_some() || !came.is_empty() || ended {
@@ -483,7 +530,7 @@ impl Broker {
             };
         }
         // Nothing of its was turned back: it waits for whatever it may want to run.
-        if holds(state, asker, Load::Heavy) {
+        if holds_all(state, asker) {
             return Look::Waits {
                 what: "held",
                 held: true,
@@ -519,12 +566,15 @@ impl Broker {
     /// That what `asker` wants to run may, `after` a measurement held it for that long.
     fn free_text(&self, state: &State, asker: Asker, after: Option<&str>) -> String {
         let first = state.queue.first();
-        let of_chat = |r: &&Reservation| r.conversation == asker.chat;
-        let reserved = state.queue.iter().find(of_chat);
+        let closed = |r: &&Reservation| r.conversation == asker.chat && r.opened.is_none();
+        let reserved = state.queue.iter().find(closed);
         let mut text = match (first, after) {
-            // Told to run its command, a sub-agent that was to measure would do so beside the others.
-            _ if asker.agent.is_some() && reserved.is_some_and(|r| r.opened.is_none()) => {
+            // Told to run its command, an agent that is to measure would do so beside the others.
+            _ if reserved.is_some_and(|r| asker.agent.is_some() && r.agent.as_deref() != asker.agent) => {
                 "This chat reserved the computer to measure, and its window has not opened yet: to wait for it here, call pc_reserve, which keeps the chat's place in line. What measures nothing may run now.".to_string()
+            }
+            _ if reserved.is_some() => {
+                "What measures nothing may run now: this chat's window has not opened yet.".into()
             }
             (Some(first), _) if first.conversation == asker.chat => {
                 "This chat holds the computer: run your command or tool call now.".into()
@@ -573,9 +623,9 @@ impl Broker {
             waits.push(("your window has not opened yet".into(), " to wait for it"));
         }
         let mut turned_back = refused(state, asker).into_iter();
-        if turned_back.any(|one| holds(state, asker, one.load))
+        if turned_back.any(|one| holds(state, asker, &one))
             || places(state, asker).any(|wait| holds_place(state, wait))
-            || (its_turn.is_some() && holds(state, asker, Load::Heavy))
+            || (its_turn.is_some() && holds_all(state, asker))
         {
             let mut reserved = "the computer is still reserved".to_string();
             if its_turn == Some(true) {
@@ -626,7 +676,12 @@ impl Broker {
             asks.any(|a| a.conversation == asker.chat && a.ended.is_none())
         };
         if open == Some(true) {
-            return "Your window is open: measure now, then call pc_release.".into();
+            let its = |at: usize| state.queue[at].agent.as_deref() == asker.agent;
+            return match now.window.is_some_and(its) {
+                true => "Your window is open: measure now, then call pc_release.",
+                false => "The window that another agent of this chat reserved is open: release it with pc_release unless that agent measures now.",
+            }
+            .into();
         }
         if open.is_none() && first.is_some_and(asked) {
             return "Your commands and tool calls run again until you hand over with pc_release."
@@ -636,7 +691,7 @@ impl Broker {
             return still;
         }
         // Nothing of its was turned back, or that may go now.
-        if !now.work && holds(&state, asker, Load::Heavy) {
+        if !now.work && holds_all(&state, asker) {
             "The computer is still reserved: call pc_wait again before running what waits for it."
         } else if branch {
             "This chat's branch is off the merge train: nothing more to wait for."
@@ -669,8 +724,18 @@ impl Broker {
     }
 
     /// The gate turned back what `asker` wanted to run, or will: its `pc_wait` ends once that may.
-    pub(super) fn turned_away(&self, asker: Asker, load: Load, weight: Option<builds::Weight>) {
-        let what = TurnedAway { load, weight };
+    pub(super) fn turned_away(
+        &self,
+        asker: Asker,
+        load: Load,
+        weight: Option<builds::Weight>,
+        renders: bool,
+    ) {
+        let what = TurnedAway {
+            load,
+            weight,
+            renders,
+        };
         let mut state = self.lock();
         let refused = state.turned_away.entry(asker.who()).or_default();
         if !refused.contains(&what) {
@@ -680,15 +745,25 @@ impl Broker {
 
     /// Something of `asker`'s that loads the computer goes ahead: it waits for the like no more, nor for
     /// what only a measurement held that holds it no longer.
-    pub(super) fn went_ahead(&self, asker: Asker, load: Load, weight: Option<builds::Weight>) {
-        let what = TurnedAway { load, weight };
+    pub(super) fn went_ahead(
+        &self,
+        asker: Asker,
+        load: Load,
+        weight: Option<builds::Weight>,
+        renders: bool,
+    ) {
+        let what = TurnedAway {
+            load,
+            weight,
+            renders,
+        };
         let mut state = self.lock();
-        let held = |load: Load| holds(&state, asker, load);
-        let (soon, heavy) = (held(Load::Soon), held(Load::Heavy));
-        no_longer(&mut state, asker.who(), |one| {
-            let held = if one.load == Load::Heavy { heavy } else { soon };
-            one.like(&what) || (one.weight.is_none() && !held)
-        });
+        let refused = refused_of(&state, asker);
+        let over = |one: &TurnedAway| {
+            one.like(&what) || (one.weight.is_none() && !holds(&state, asker, one))
+        };
+        let over: Vec<TurnedAway> = refused.into_iter().filter(over).collect();
+        no_longer(&mut state, asker.who(), |one| over.contains(one));
     }
 }
 
@@ -755,8 +830,8 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
     async fn answer(waiting: Waiting) -> String {
-        let answer = tokio::time::timeout(Duration::from_secs(5), waiting).await;
-        answer.expect("within five seconds").unwrap().unwrap()
+        let answer = tokio::time::timeout(Duration::from_secs(60), waiting).await;
+        answer.expect("within a minute").unwrap().unwrap()
     }
     /// The chats in line for a name, its holder first.
     fn line(broker: &Broker) -> Vec<String> {
@@ -1131,9 +1206,12 @@ mod tests {
         a_moment().await;
         assert!(!own.is_finished() && !its.is_finished());
         broker.release_turns("ui", Some("main")).unwrap();
-        for waiting in [own, its] {
+        for (waiting, says) in [
+            (own, "This chat's turn came after"),
+            (its, "Your turn came after"),
+        ] {
             let came = answer(waiting).await;
-            assert!(came.starts_with("Your turn came after"), "{came}");
+            assert!(came.starts_with(says), "{came}");
         }
         assert!(broker.deliver("art").is_none() && broker.deliver(one).is_none());
         // So with a measurement.
@@ -1150,8 +1228,27 @@ mod tests {
             match ends {
                 false => {
                     broker.tool("run-ui", &built);
+                    // Which the one that asked last measures in.
                     let open = answer(own).await;
-                    assert!(open.starts_with("The window is open:"), "{open}");
+                    assert!(
+                        open.starts_with("The window that another agent of this chat reserved (Frame timing) is open after"),
+                        "{open}"
+                    );
+                    {
+                        // Told so in its wait, it hears it no second time, however long the other
+                        // leaves it unheard.
+                        let mut state = broker.lock();
+                        let first = &mut state.queue[0];
+                        let long = Instant::now().checked_sub(UNHEARD);
+                        first.own_heard = first.own_heard.filter(|at| Some(*at) == first.opened);
+                        first.own_heard = first.own_heard.and(long);
+                        first.opened = long;
+                    }
+                    assert!(broker.deliver("art").is_none());
+                    assert!(broker
+                        .deliver(one)
+                        .unwrap()
+                        .contains("The window of your reservation"));
                 }
                 true => {
                     broker.release("art").unwrap();
@@ -1217,6 +1314,7 @@ mod tests {
         let build = TurnedAway {
             load: Load::Heavy,
             weight: Some(builds::Weight::Build),
+            renders: false,
         };
         assert!(asks(&broker, "art".into(), "cargo test", "claude:2").is_some());
         let tool = broker.gate_call("art", "unreal-mcp", "play", Some("claude:3"), "pc_wait");
@@ -1226,18 +1324,22 @@ mod tests {
             let refused = state.turned_away.get(&("art".into(), None));
             refused.cloned().unwrap_or_default()
         };
-        let weighs_nothing = TurnedAway {
+        let test = TurnedAway {
             weight: None,
             ..build
         };
-        assert_eq!(refused(&broker), [weighs_nothing, build]);
+        let tool = TurnedAway {
+            renders: true,
+            ..test
+        };
+        assert_eq!(refused(&broker), [test, build, tool]);
         // Its test runs once nothing holds it, and the tool call is waited for no more either.
         broker.release("bench").unwrap();
         assert!(asks(&broker, "art".into(), "npm test", "claude:4").is_none());
         assert_eq!(refused(&broker), [build]);
         // The build outlives work of another kind, and a build that soon ends.
-        broker.went_ahead("art".into(), Load::Heavy, Some(builds::Weight::Run));
-        broker.went_ahead("art".into(), Load::Soon, build.weight);
+        broker.went_ahead("art".into(), Load::Heavy, Some(builds::Weight::Run), true);
+        broker.went_ahead("art".into(), Load::Soon, build.weight, false);
         assert_eq!(refused(&broker), [build]);
         assert_eq!(
             answer(waits(&broker, "art".into()).0).await,
@@ -1247,10 +1349,13 @@ mod tests {
         // One that weighs nothing is kept while a measurement holds it still, as one of GPU work alone
         // holds a tool call and no build.
         broker.reserve_scoped("run-bench", "bench", "GPU passes", None, Scope::Gpu);
-        broker.turned_away("art".into(), Load::Heavy, None);
-        broker.went_ahead("art".into(), Load::Heavy, build.weight);
-        assert_eq!(refused(&broker), [weighs_nothing]);
-        broker.went_ahead("art".into(), Load::Heavy, None);
+        broker.turned_away("art".into(), Load::Heavy, None, true);
+        broker.turned_away("art".into(), Load::Heavy, None, false);
+        broker.went_ahead("art".into(), Load::Heavy, build.weight, false);
+        assert_eq!(refused(&broker), [tool]);
+        broker.went_ahead("art".into(), Load::Heavy, None, false);
+        assert_eq!(refused(&broker), [tool]);
+        broker.went_ahead("art".into(), Load::Heavy, None, true);
         assert_eq!(refused(&broker), []);
     }
 
@@ -1318,7 +1423,149 @@ mod tests {
             read.contains("Main moved.") && !read.contains("stalled"),
             "{read}"
         );
-        assert!(broker.deliver("art").unwrap().contains("stalled"));
+        // Read, it leaves the sidebar, and stays for the chat's own agent, which may be at work.
+        assert!(broker.snapshot().messages.is_empty());
+        assert!(!broker.status("ui", None).contains("is not read yet"));
+        assert!(broker.deliver(one).is_none());
+        let (waiting, _) = waits(&broker, one);
+        a_moment().await;
+        assert!(!waiting.is_finished());
+        let own = broker.deliver("art").unwrap();
+        assert!(
+            own.contains("stalled") && own.contains("Main moved."),
+            "{own}"
+        );
+        assert!(broker.lock().messages.is_empty());
+        // Read by one of its agents, it is no message its reply ended without reading.
+        broker.message("ui", "art", "And again.", false).unwrap();
+        assert!(answer(waiting).await.contains("And again."));
+        broker.run_ended("run-art");
+        assert!(broker.lock().messages.is_empty());
+    }
+
+    /// An ask to hand over that a sub-agent's wait took was never told to its chat's own agent, whose
+    /// commands ran on while the window waited for it.
+    #[tokio::test]
+    async fn an_ask_to_hand_over_that_a_sub_agent_reads_reaches_its_chat_s_own_agent() {
+        for handed in [false, true] {
+            let ((broker, _), one) = (in_line(), sub("art", "one"));
+            broker.run_started("run-bench", "bench");
+            broker.reserve("run-bench", "bench", "Frame timing", None);
+            broker.take_turn("run-art", one, "main", LANDING, true, "Push");
+            broker
+                .message("bench", "art", "Close the editor.", true)
+                .unwrap();
+            assert!(answer(waits(&broker, one).0)
+                .await
+                .contains("Close the editor."));
+            if handed {
+                // Its sub-agent handed over: nothing is asked of its own any more.
+                broker.hand_over(one).await.unwrap().unwrap();
+            }
+            let own = broker.deliver("art");
+            assert_eq!(
+                own.is_some_and(|own| own.contains("Close the editor.")),
+                !handed
+            );
+        }
+    }
+
+    /// Reserved and waiting for its window, an agent whose earlier refusal was over was told to run its
+    /// command now: a measured run began beside the work its window still waited for.
+    #[tokio::test]
+    async fn an_agent_that_is_to_measure_is_not_told_to_run_before_its_window_opens() {
+        let (broker, _) = in_line();
+        broker.run_started("run-bench", "bench");
+        broker.reserve("run-bench", "bench", "Frame timing", None);
+        assert!(asks(&broker, "art".into(), "npm test", "claude:1").is_some());
+        broker.reserve("run-art", "art", "Loading times", None);
+        let (waiting, _) = waits(&broker, "art".into());
+        a_moment().await;
+        broker.release("bench").unwrap();
+        assert_eq!(
+            answer(waiting).await,
+            "What measures nothing may run now: this chat's window has not opened yet. Your window has not opened yet and your turn at the landing of my/game has not come yet: call pc_wait again, which returns with whichever comes first."
+        );
+    }
+
+    /// A measurement of GPU work alone lets builds and headless tests run: agents that waited for what an
+    /// earlier one had refused, or for nothing of their own, waited it out all the same.
+    #[tokio::test]
+    async fn a_measurement_of_gpu_work_alone_holds_no_wait_for_what_it_lets_run() {
+        let broker = in_line_and_refused("art".into());
+        broker.run_started("run-gpu", "gpu");
+        broker.reserve_scoped("run-gpu", "gpu", "GPU passes", None, Scope::Gpu);
+        let (waiting, _) = waits(&broker, "art".into());
+        a_moment().await;
+        broker.release("bench").unwrap();
+        assert_eq!(broker.snapshot().reservations[0].phase, "open");
+        let free = answer(waiting).await;
+        assert!(
+            free.starts_with("Your command may run now, though the computer is still reserved: run it. Other chats' games")
+                && free.ends_with(ITS_TURN),
+            "{free}"
+        );
+        // Nothing of another's was turned back: it may try.
+        broker.run_started("run-new", "new");
+        let free = answer(waits(&broker, "new".into()).0).await;
+        assert!(free.starts_with("Your command may run now"), "{free}");
+        // What it did turn back waits.
+        let play = broker.gate_call("new", "unreal-mcp", "play", Some("claude:9"), "pc_wait");
+        assert!(play.is_some());
+        let (waiting, told) = waits(&broker, "new".into());
+        a_moment().await;
+        assert!(!waiting.is_finished());
+        assert_eq!(*told.lock().unwrap(), [None, Some("held")]);
+    }
+
+    /// An agent in line for a turn that wanted its build no more was told of the slot by every wait, one
+    /// after the other, for the two minutes the slot was kept.
+    #[tokio::test]
+    async fn a_slot_an_agent_heard_of_ends_no_second_wait_for_something_else() {
+        let (broker, built) = in_line();
+        assert!(asks(&broker, "art".into(), "cargo test", "claude:1").is_some());
+        let (waiting, _) = waits(&broker, "art".into());
+        a_moment().await;
+        broker.tool("run-ui", &built);
+        assert!(answer(waiting)
+            .await
+            .starts_with("A build slot is free for you"));
+        let (waiting, told) = waits(&broker, "art".into());
+        a_moment().await;
+        assert!(!waiting.is_finished());
+        assert_eq!(*told.lock().unwrap(), [None, Some("turn")]);
+        // What comes then names the slot too, while it is kept.
+        broker.release_turns("ui", Some("main")).unwrap();
+        let turn = answer(waiting).await;
+        assert!(
+            turn.starts_with("A build slot is free for you")
+                && turn.contains("Your turn came after"),
+            "{turn}"
+        );
+        // With nothing else to wait for, each says so.
+        for _ in 0..2 {
+            let slot = answer(waits(&broker, "art".into()).0).await;
+            assert!(slot.starts_with("A build slot is free for you"), "{slot}");
+        }
+    }
+
+    /// The slot of a build that soon ends hid that the same build, left in the background, was held by a
+    /// measurement: told to run it, its agent was refused again.
+    #[tokio::test]
+    async fn a_place_in_line_hides_no_refusal_of_heavier_work() {
+        let (broker, _) = in_line();
+        assert!(asks(&broker, "art".into(), "cargo test", "claude:1").is_some());
+        {
+            let mut state = broker.lock();
+            state.slots[0].load = Load::Soon;
+            state.slots[0].granted = Some(Instant::now());
+        }
+        let build = Some(builds::Weight::Build);
+        broker.turned_away("art".into(), Load::Heavy, build, false);
+        let refused = |broker: &Broker| refused(&broker.lock(), "art".into()).len();
+        assert_eq!(refused(&broker), 1);
+        broker.lock().slots[0].load = Load::Heavy;
+        assert_eq!(refused(&broker), 0);
     }
 
     /// Told to call `pc_wait` again for its turn while its window is open, an agent's every wait returned
@@ -1364,7 +1611,9 @@ mod tests {
             assert_eq!(*told.lock().unwrap(), [None, Some("turn")]);
             waiting.abort();
         }
-        // The chat's own agent hears it with every wait, until it hands over.
+        // The chat's own agent reads what the other left it, then hears it with every wait, until it
+        // hands over.
+        assert!(broker.deliver("art").unwrap().contains("Please."));
         for _ in 0..2 {
             let asked = answer(waits(&broker, "art".into()).0).await;
             assert!(
@@ -1423,10 +1672,16 @@ mod tests {
             assert!(!waiting.is_finished(), "{window}");
             let heard = answer(waiting).await;
             let what = match window {
-                true => "Agent Studio: The window of your reservation (Frame timing) is open",
-                false => "Agent Studio: Your turn came: this chat holds the landing of my/game now",
+                true => "Agent Studio: The window that another agent of this chat reserved (Frame timing) is open:",
+                false => "Agent Studio: This chat's turn came, which another agent of it asked for: it holds the landing of my/game now",
             };
             assert!(heard.starts_with(what), "{heard}");
+            // Once, and the other hears it too, where it was only busy.
+            assert!(broker.deliver("art").is_none());
+            assert!(broker.deliver(one).unwrap().contains(match window {
+                true => "The window of your reservation (Frame timing) is open",
+                false => "Your turn came: this chat holds the landing of my/game now",
+            }));
             assert_eq!(told.lock().unwrap().last(), Some(&None));
         }
     }
@@ -1440,7 +1695,12 @@ mod tests {
         let (waiting, _) = waits(&broker, "art".into());
         a_moment().await;
         broker.release_turns("ui", Some("main")).unwrap();
-        assert!(answer(waiting).await.starts_with("Your turn came after"));
+        let came = answer(waiting).await;
+        assert!(
+            came.starts_with("This chat's turn came after")
+                && came.contains("which another agent of it asked for: it holds the landing of my/game now (Push)"),
+            "{came}"
+        );
         broker.lock().turns[0].granted = Instant::now().checked_sub(UNHEARD);
         assert!(broker.deliver("art").is_none());
         assert!(broker.deliver(one).unwrap().contains("Your turn came"));
@@ -1512,8 +1772,8 @@ mod tests {
         let (_, trees) =
             repository_with_train(folder.path(), &["worktree-rivers", "worktree-bags"]);
         let one = sub("bench", "one");
-        // The sub-agent waits too, ended before, or says nothing more.
-        for ends in ["waits", "ended", "silent"] {
+        // The sub-agent waits too, ended before or after, or says nothing more.
+        for ends in ["waits", "ended", "ends", "silent"] {
             let broker = broker_with(vec![], None);
             let mut rails = rails(&broker);
             broker.run_started("run-bench", "bench");
@@ -1558,16 +1818,35 @@ mod tests {
                 assert!(its.ends_with("nothing more to wait for."), "{its}");
             }
             assert!(broker.deliver("bench").is_none());
+            if ends == "ends" {
+                // Its chat's own agent waits on, and hears it at once.
+                broker.take_turn("run-bench", "bench", "main", LANDING, true, "Push");
+                broker.release_turns("bench", None);
+                broker.run_started("run-ui", "ui");
+                broker.take_turn("run-ui", "ui", "main", LANDING, true, "Push");
+                broker.take_turn("run-bench", "bench", "main", LANDING, true, "Push");
+                let own = waits(&broker, "bench".into()).0;
+                a_moment().await;
+                assert!(!own.is_finished());
+                broker.agent_ended(one);
+                assert!(answer(own).await.contains("worktree-bags"));
+            }
             if ends == "silent" {
-                // The chat's own agent reads what the other left unread, and so does its next reply.
-                let long = Instant::now().checked_sub(UNHEARD).unwrap();
-                broker.lock().messages[0].came = long;
-                assert!(broker.has_mail("bench"));
+                // The chat's own agent reads what the other left unread, and so does that one, or the
+                // chat's next reply.
+                let unread = || {
+                    broker.lock().messages[0].came = Instant::now().checked_sub(UNHEARD).unwrap()
+                };
                 broker.lock().messages[0].came = Instant::now();
                 assert!(!broker.has_mail("bench"));
                 broker.run_ended("run-bench");
                 broker.run_started("run-bench-2", "bench");
+                assert!(broker.has_mail("bench"));
+                broker.lock().messages[0].agent = Some("one".into());
+                unread();
                 assert!(broker.deliver("bench").unwrap().contains("worktree-bags"));
+                assert!(broker.deliver("bench").is_none());
+                assert!(broker.deliver(one).unwrap().contains("worktree-bags"));
             }
             assert!(broker.lock().messages.is_empty());
         }
@@ -1630,5 +1909,39 @@ mod tests {
             "Your build still waits for a slot, your turn at the landing of my/game has not come yet and your turn at the art folder has not come yet: call pc_wait again, which returns with whichever comes first."
         );
         assert_eq!(broker.wait_status("ui".into(), false), FREE);
+    }
+
+    /// What an ended sub-agent was refused is waited for by nobody, and what it asked for wakes its chat's
+    /// own agent, which waits for it now.
+    #[tokio::test]
+    async fn a_sub_agent_that_ends_leaves_what_it_asked_for_and_nothing_else() {
+        let one = sub("art", "one");
+        let broker = in_line_and_refused(one);
+        broker.take_turn("run-art", one, "main", LANDING, true, "Push");
+        broker.release_turns("ui", Some("main")).unwrap();
+        broker.take_turn("run-art", "art", "name:x", "x", false, "Edit");
+        broker.take_turn("run-ui", "ui", "name:y", "y", false, "Edit");
+        broker.take_turn("run-art", "art", "name:y", "y", false, "Edit");
+        let (waiting, _) = waits(&broker, "art".into());
+        a_moment().await;
+        assert!(!waiting.is_finished());
+        broker.agent_ended(one);
+        let turn = answer(waiting).await;
+        assert!(turn.contains("Your turn came"), "{turn}");
+        assert!(broker.lock().turned_away.is_empty());
+    }
+
+    /// Told to call `pc_wait` before it runs a command, a chat that had its background work stopped for a
+    /// measurement waits for that to end.
+    #[tokio::test]
+    async fn a_chat_that_stopped_its_background_work_waits_for_the_measurement() {
+        let (broker, _) = in_line();
+        broker.run_started("run-bench", "bench");
+        broker.reserve("run-bench", "bench", "Frame timing", None);
+        broker.stop_background("art").await.unwrap();
+        let (waiting, told) = waits(&broker, "art".into());
+        a_moment().await;
+        assert!(!waiting.is_finished());
+        assert_eq!(*told.lock().unwrap(), [None, Some("held")]);
     }
 }

@@ -1,6 +1,6 @@
 {
   "name": "agent-studio",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "A local workspace for your AI agents, powered by your existing CLI subscriptions.",
   "type": "module",
   "scripts": {

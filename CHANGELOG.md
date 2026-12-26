@@ -5,6 +5,58 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 2.0.2 - 2026-12-26
+
+The third beta of 2.0, for Windows alone, with a new design. What 2.0.1 does is still there, in fewer
+places. Chats, accounts and settings stay as they are, and Settings → Appearance moved to Customize.
+
+### Added
+
+- Customize changes nearly everything, on a drawing of the window or with a picker: looks, colors,
+  letters, shapes, what each part shows, what the window does by itself, and its keys. Open it from
+  Settings, with Ctrl K or a right click, and undo any of it. Among eight looks are Pixels, Terminal
+  and As in 2.0
+- Now, on top of the sidebar, shows every chat and workflow at work, what waits and why, and what
+  needs you, which you can answer right there
+- One search, Ctrl K, finds chats, settings, looks and commands
+- Tabs keep several chats open. Customize can take them away
+- The pull requests of a chat stand beside it, with their checks, files and comments, and can be
+  merged there
+- One step of a workflow can be tried alone, and a run plays on the workflow's own graph
+- An open chat moves to a worktree from the branch in its head
+- One background command, Monitor or sub-agent is stopped alone while its reply goes on, and a build
+  that waits its turn can run at once
+- Undo edits lets you choose the files, and brings back what was undone
+- Settings → Alerts can hold back the alerts of your phones
+- Agents read the Time report themselves
+
+### Changed
+
+- A reply's history reads as a story: what the agent thought, searched and changed, with the results
+  and lines below each step. It folds once the reply is done
+- The sidebar has one row for Chats, History, Screens and Workflows, and each chat one light: needs
+  you, works, waits or finished
+- One panel beside the chat holds its Work, Changes, Results and Details, artifacts among them, and
+  has one width. Sub-chats and sub-agents are listed under Work
+- Agent, account, model, reasoning and Fast mode are chosen with the one button by Send
+- An answer to a question goes only once you press Send
+- The chat moves up slowly as a reply grows, tied to its end
+- The number on the app's icon counts the chats that need you, and no longer those that finished
+- Workflows arrange themselves, up to hundreds of steps, and a step is set up beside the graph
+- Screens and visuals are drawn in the app's own look
+- What an agent shows on the way stays where it was sent
+- Chats wait less for one another: short builds and tests run on while another chat measures, and a
+  server its agent forgot holds nobody up
+
+### Fixed
+
+- The message box no longer jumps as the app starts, and a message sent in the first seconds goes as
+  soon as its agent is found
+- Comments and reasoning no longer stay blank after a claude.ai artifact beside the chat was closed
+- The list of workflows shows at once, which took a minute with thousands of chats
+- A chat goes on with the answers of the chats its agent started, which it could miss, and these no
+  longer alert you or count by themselves
+
 ## 2.0.1 - 2026-12-24
 
 The second beta of 2.0, for Windows alone.

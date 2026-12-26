@@ -27,6 +27,7 @@ pub mod lending;
 pub mod light;
 pub mod light_chats;
 pub mod linking;
+pub mod live_output;
 pub mod live_usage;
 pub mod mcp;
 pub mod memory;
@@ -120,6 +121,7 @@ pub fn manage_states(app: &App) {
     app.manage(std::sync::Arc::new(resources::Tracker::default()));
     app.manage(std::sync::Arc::new(tool_output::Pending::default()));
     app.manage(std::sync::Arc::new(tool_output::files::Tables::default()));
+    app.manage(std::sync::Arc::new(live_output::Live::default()));
     app.manage(imports::Catalog::default());
     app.manage(std::sync::Arc::new(screens::Screens::default()));
     app.manage(sign_in::SignIns::default());

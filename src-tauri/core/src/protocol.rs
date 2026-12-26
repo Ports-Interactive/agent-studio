@@ -667,6 +667,10 @@ impl Decoder {
     pub fn take_tool_outputs(&mut self) -> Vec<activity::CapturedOutput> {
         self.tools.take_outputs()
     }
+    /// Commands whose output can be read while they run, told of since the last call.
+    pub fn take_printing(&mut self) -> Vec<crate::live_output::Printing> {
+        self.tools.take_printing()
+    }
     /// The reply began at `origin`: its calls and sub-agents record when each began from there.
     pub fn time_from(&mut self, origin: std::time::Instant) {
         self.tools.time_from(origin);

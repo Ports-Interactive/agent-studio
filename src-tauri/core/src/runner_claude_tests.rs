@@ -444,6 +444,23 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             }
             continue
         }
+        $prints = Join-Path (Split-Path $PSCommandPath) 'prints'
+        if (Test-Path -LiteralPath $prints) {
+            # A command writes into its task's file as it prints, which the CLI names and then removes.
+            $file = (Get-Content -LiteralPath $prints -Raw).Trim()
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"run","content":[{"type":"tool_use","id":"cmd","name":"Bash","input":{"command":"npm test"}}]}}')
+            [IO.File]::AppendAllText($file, "PRIVATE one`n")
+            [Console]::WriteLine('{"type":"system","subtype":"task_started","session_id":"' + $env:STUDIO_TEST_SESSION + '","task_id":"b1","tool_use_id":"cmd","task_type":"local_bash","is_backgrounded":false}')
+            foreach ($line in @('two', 'three')) {
+                Start-Sleep -Milliseconds 500
+                [IO.File]::AppendAllText($file, "PRIVATE $line`n")
+            }
+            Start-Sleep -Milliseconds 500
+            [Console]::WriteLine('{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"cmd","content":"PRIVATE"}]},"tool_use_result":{"stdout":"PRIVATE one\nPRIVATE two\nPRIVATE three","stderr":"","interrupted":false}}')
+            [IO.File]::Delete($file)
+            [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Done"}')
+            continue
+        }
         if (Test-Path -LiteralPath (Join-Path (Split-Path $PSCommandPath) 'tool-progress')) {
             [Console]::WriteLine('{"type":"assistant","message":{"content":[{"type":"tool_use","id":"cmd","name":"Bash","input":{}}]}}')
             [Console]::WriteLine('{"type":"tool_progress","tool_use_id":"cmd","parent_tool_use_id":null,"tool_name":"Bash","elapsed_time_seconds":12.5,"message":"PRIVATE_OUTPUT"}')
@@ -503,6 +520,78 @@ async fn claude_tool_progress_native_loop_ticks_without_output_or_late_revival()
     assert!(tools.last().unwrap()["elapsedMs"].as_u64().unwrap() < 90000);
     assert_eq!(tools.last().unwrap()["status"], "complete");
     assert_eq!(tools.last().unwrap()["progress"]["kind"], "heartbeat");
+}
+
+/// Whoever has a command open reads what it prints while it runs, from the file Claude Code keeps it
+/// in, and its reply tells nothing of that.
+#[tokio::test]
+async fn a_command_is_read_while_it_runs_and_no_more_once_it_ended() {
+    use crate::live_output::{Live, Reply};
+    let root = tempfile::tempdir().unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let request = request(
+        root.path(),
+        &conversation,
+        serde_json::json!([{"role":"user","text":"Prints"}]),
+    );
+    let session = request.native_session.as_ref().unwrap().id().to_string();
+    // Where Claude Code keeps such files, in a folder of the test's own there.
+    let temporary = std::env::temp_dir().join("claude");
+    std::fs::create_dir_all(&temporary).unwrap();
+    let works_in = tempfile::Builder::new()
+        .prefix("studio-test-")
+        .tempdir_in(&temporary)
+        .unwrap();
+    let tasks = works_in.path().join(&session).join("tasks");
+    std::fs::create_dir_all(&tasks).unwrap();
+    let file = tasks.join("b1.output");
+    std::fs::write(root.path().join("prints"), file.display().to_string()).unwrap();
+    let mut process = fixture(root.path(), &session, false, false);
+    let live = std::sync::Arc::new(Live::default());
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |event| events.send(event).map_err(|e| e.to_string()))
+        .with_printing(Reply::over(&live, &request.run_id));
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    // Opened before it is known where it prints.
+    let reads = {
+        let (live, run) = (live.clone(), request.run_id.clone());
+        tokio::spawn(async move {
+            let mut parts = vec![live.read(&run, "claude:cmd", None).await];
+            while !parts.last().unwrap().over {
+                let place = parts.last().unwrap().place;
+                parts.push(live.read(&run, "claude:cmd", Some(place)).await);
+            }
+            parts
+        })
+    };
+    let turn = stream_turn(
+        &mut process,
+        &request,
+        Some(&channel),
+        CancellationToken::new(),
+        Some(&mut questions),
+        false,
+    );
+    let result = tokio::time::timeout(Duration::from_secs(60), turn).await;
+    assert_eq!(result.unwrap().unwrap().0, "complete");
+    let parts = tokio::time::timeout(Duration::from_secs(10), reads)
+        .await
+        .expect("its end is told")
+        .unwrap();
+    process.kill().await;
+    drop(channel);
+    assert!(!parts[0].place.known, "nobody knows yet");
+    let printed: String = parts.iter().map(|part| part.lines.as_str()).collect();
+    assert_eq!(printed, "PRIVATE one\nPRIVATE two\nPRIVATE three\n");
+    let came = parts.iter().filter(|part| !part.lines.is_empty()).count();
+    assert!(came >= 3, "each line as it was printed: {parts:?}");
+    let mut told = vec![];
+    while let Ok(event) = received.try_recv() {
+        told.push(event);
+    }
+    assert!(!serde_json::to_string(&told).unwrap().contains("PRIVATE"));
 }
 
 #[tokio::test]

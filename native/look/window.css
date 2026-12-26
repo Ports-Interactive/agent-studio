@@ -78,8 +78,9 @@
 .as .row:hover:has(.act) .project { opacity: 0; }
 @container side (max-width: 26em) { .as .project > span { display: none; } }
 /* The snoozed chats of a project stand together, and the first of them alone names it: a line parts it from the project
-   before, as thick wherever it falls as the one between two days. In History the list leaves the room for it (lines.rs). */
-.as .backs .parted { margin-top: 11px; } .as .parted::before { content: ''; position: absolute; inset: -7px 8px auto; height: 1px; box-shadow: 0 1px 0 var(--line); }
+   before. In History the list leaves the room for it (lines.rs). It is the shadow of a box above it, as the one between
+   two days is, since that is as strong wherever it falls on a display at 150%, where a box one pixel high is not. */
+.as .backs .parted { margin-top: 11px; } .as .parted::before { content: ''; position: absolute; inset: -11px 8px auto; height: 5px; box-shadow: 0 1px 0 var(--line); }
 /* Screens: the page of one fills what is under its head, a group in another stands in from it, what is named stands
    in its row, and what is dragged lies over the rest and shows where it would land. */
 .as .fills { flex: 1; min-height: 0; border-radius: 0 0 var(--r3) var(--r3); } .as[data-frame='full'] .fills { border-radius: 0; }

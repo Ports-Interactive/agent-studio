@@ -837,7 +837,7 @@ mod tests {
         };
         let mcp = broker.gate_call(sub_agent, "unreal-mcp", "execute_python", None, "pc_wait");
         assert!(mcp.is_some());
-        let status = |chat: &str| broker.wait_status(chat.into());
+        let status = |chat: &str| broker.wait_status(chat.into(), false);
         let reserved =
             "The computer is still reserved: call pc_wait again before running what waits for it.";
         assert_eq!([status("x"), status("y")], [reserved, reserved]);

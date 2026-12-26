@@ -1016,6 +1016,7 @@ fn steady(bytes: u64) -> Usual {
         bytes,
         spread: 0,
         threads: 0,
+        measured: true,
     }
 }
 /// Thirty-two cores with little memory left.
@@ -1168,6 +1169,7 @@ async fn a_measurement_beside_other_heavy_work_says_so_and_whose() {
                 private: 1 << 30,
                 began: 20,
                 system: false,
+                wants: None,
             }];
             let r = reading(
                 start + Duration::from_secs(second),
@@ -1931,6 +1933,7 @@ async fn the_work_of_each_agent_holds_its_own_memory_and_only_a_lone_one_teaches
             private: 5 << 30,
             began: 20,
             system: false,
+            wants: None,
         };
         let cargo = machine::Process {
             pid: 10,
@@ -2586,6 +2589,102 @@ async fn a_build_new_in_its_repository_is_sized_by_the_same_command_elsewhere() 
     assert!(grant.bytes > 20 << 30 && (grant.bytes as f64) < left * (1u64 << 30) as f64);
 }
 
+/// Forty gigabytes of commit free, and eighteen of RAM.
+fn less_ram() -> Option<machine::Reading> {
+    let mut reading = reading(Instant::now(), 0, 32, 40 << 30, vec![]);
+    reading.memory_available = 18 << 30;
+    Some(reading)
+}
+
+/// What a build script was granted counted against RAM as it did against commit: on a computer with 40 GB
+/// of commit free and 18 of RAM, no other build started beside one until it ended (found 2026-12-26, in
+/// a review of the rule that lets builds start as they fit).
+#[tokio::test]
+async fn builds_start_beside_a_script_while_it_leaves_them_memory() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(folder.path().join(".git")).unwrap();
+    let broker = broker_with(vec![], None);
+    broker.read_with(less_ram);
+    let kind = build_kind("cargo check", &[folder.path()]).unwrap();
+    broker.lock().peaks.insert(kind, vec![2 << 30; 8]);
+    for (run, chat) in [("run-ui", "ui"), ("run-art", "art"), ("run-bench", "bench")] {
+        broker.run_started(run, chat);
+    }
+    let script = r".\Tools\Build.ps1 -Target Bluevox";
+    assert!(broker.gate("ui", script, None, "pc_wait").is_none());
+    let grant = held_by(&broker.lock(), "ui").bytes;
+    assert_eq!(grant, builds::GRANT_MOST);
+    let folders = [folder.path()];
+    assert!(broker
+        .gate_in("art", "cargo check", &folders, None, "pc_wait")
+        .is_none());
+    // One that sizes itself by its grant still waits for commit of its own.
+    let reason = broker.gate("bench", script, None, "pc_wait").unwrap();
+    assert!(
+        reason.contains("needs 10.0 GB of free memory (commit)"),
+        "{reason}"
+    );
+}
+
+/// An agent told that a slot was free for its `cargo check` runs `cargo test` on it, which taught the
+/// check what the tests take, and started on what the check does.
+#[tokio::test]
+async fn a_slot_is_sized_for_the_build_its_agent_runs_on_it() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(folder.path().join(".git")).unwrap();
+    let folders = [folder.path()];
+    let broker = broker_with(vec![], None);
+    broker.read_with(room_for_one);
+    let kind = |command: &str| build_kind(command, &folders).unwrap();
+    for (command, peak) in [("cargo check", 6u64 << 30), ("cargo test", 2 << 30)] {
+        let peaks = vec![peak; 8];
+        broker.lock().peaks.insert(kind(command), peaks);
+    }
+    broker.run_started("run-ui", "ui");
+    let (build, built) = command("build", r".\Tools\Build.ps1 -Target Bluevox");
+    broker.tool("run-ui", &build);
+    broker.run_started("run-art", "art");
+    let asks = |command: &str| broker.gate_in("art", command, &folders, None, "pc_wait");
+    assert!(asks("cargo check").is_some());
+    broker.tool("run-ui", &built);
+    let reading = room_for_one();
+    broker.grant(&mut broker.lock(), reading.as_ref(), None, Instant::now());
+    assert!(broker.snapshot().slots[0].granted);
+    assert!(asks("cargo test").is_none());
+    let state = broker.lock();
+    let tests = Broker::usual(&state, Some(&kind("cargo test"))).unwrap();
+    let grant = held_by(&state, "art");
+    assert_eq!((grant.usual, grant.bytes), (tests, tests.bytes));
+    assert_eq!(grant.signature, Some(kind("cargo test")));
+    assert!(state.slots.is_empty());
+}
+
+/// Codex reports a command a moment after its hook let it start: the second of two builds one agent
+/// began together took the first one's memory for free.
+#[tokio::test]
+async fn builds_an_agent_begins_together_each_hold_their_memory() {
+    let broker = broker_with(vec![], None);
+    broker.read_with(roomy);
+    broker.run_started("run-ui", "ui");
+    for call in ["codex:root:1", "codex:root:2"] {
+        broker.lock().last_build = None;
+        assert!(asks(&broker, "ui".into(), "cargo build", call).is_none());
+    }
+    let held = |broker: &Broker| -> Vec<Option<String>> {
+        let state = broker.lock();
+        state.grants.iter().map(|g| g.asked.clone()).collect()
+    };
+    let both = [Some("codex:root:1".into()), Some("codex:root:2".into())];
+    assert_eq!(held(&broker), both);
+    assert!(broker.lock().grants[1..].iter().all(|g| !g.alone));
+    // What it runs next, once both have ended, holds memory alone.
+    for grant in &mut broker.lock().grants {
+        grant.ended = true;
+    }
+    assert!(asks(&broker, "ui".into(), "cargo build", "codex:root:3").is_none());
+    assert_eq!(held(&broker), [Some("codex:root:3".into())]);
+}
+
 #[tokio::test]
 async fn a_build_waits_for_a_slot_and_takes_the_one_its_turn_brings() {
     let broker = broker_with(vec![], None);
@@ -3128,7 +3227,7 @@ async fn work_holds_the_memory_it_was_granted_and_a_run_beside_it_needs_room() {
     );
     assert!(
         reason.contains(
-            "a game or test run needs 8.0 GB of free memory (commit) and 3.0 GB is free beside the 17.0 GB set aside for the work under way"
+            "a game or test run needs 8.0 GB of free memory (commit) and 3.0 GB is free beside the 17.0 GB the work under way may still take"
         ),
         "{reason}"
     );
@@ -3524,6 +3623,7 @@ async fn a_build_left_running_holds_its_memory_while_it_compiles_and_no_longer()
         private: 1 << 30,
         began: 20,
         system: false,
+        wants: None,
     };
     let began = Instant::now();
     let later = began + builds::RAMP;
@@ -3705,7 +3805,7 @@ async fn a_chat_in_line_for_its_turn_waits_for_its_turn_while_another_measures()
         .unwrap();
     assert!(
         came.starts_with("Your turn came after")
-            && came.ends_with("The computer is still reserved: call pc_wait again before running what waits for it."),
+            && came.ends_with("The computer is still reserved (Git's landing steps run all the same): call pc_wait again before running what waits for it."),
         "{came}"
     );
     assert!(broker
@@ -4028,7 +4128,7 @@ async fn a_build_of_a_measured_kind_asks_what_its_kind_took_and_starts_beside_ot
         .unwrap();
     assert!(
         reason.contains(
-            "builds of its kind (`cargo test in github.com/simpx-tech/bluevox`) usually hold 2.2 GB and may need 10.4 GB of free memory, and 1.3 GB is free"
+            "builds like it (`cargo test in github.com/simpx-tech/bluevox`) usually hold 2.2 GB and may need 10.4 GB of free memory, and 1.3 GB is free"
         ),
         "{reason}"
     );
@@ -4083,12 +4183,12 @@ async fn a_build_of_a_measured_kind_asks_what_its_kind_took_and_starts_beside_ot
     );
     seen.peak = 5 << 30;
     seen.compiled = true;
-    // Read to hold 5 GB for 10 seconds and 1 GB for 30, with six threads busy.
+    // Read to hold 5 GB for 10 seconds and 1 GB for 30, and to want six threads.
     let now = Instant::now();
     seen.used.reads(0, now);
     seen.used.reads(5 << 30, now + Duration::from_secs(10));
     seen.used.reads(1 << 30, now + Duration::from_secs(40));
-    seen.used.works(6.0, Duration::from_secs(40));
+    seen.used.wants(6.0, Duration::from_secs(40));
     hold_for(&mut state, "art", seen);
     broker.end_grants(&mut state, |g| g.conversation == "art");
     assert_eq!(state.peaks[kind], [1 << 29, 1 << 30, 5 << 30]);
@@ -4122,6 +4222,7 @@ async fn a_grant_counts_as_taken_only_what_its_chat_uses_beyond_what_it_used_as_
             private: memory,
             began: 10,
             system: false,
+            wants: None,
         };
         reading(Instant::now(), 0, 32, 10 << 30, vec![cli])
     };
@@ -4188,7 +4289,7 @@ async fn a_measurement_of_gpu_work_alone_holds_only_what_renders() {
 
 /// The repository github.com/simpx-tech/bluevox with a merge train: its main checkout, and a
 /// worktree for each of `branches`, each branch on a commit of its own (`a…`, `b…`).
-fn repository_with_train(root: &Path, branches: &[&str]) -> (PathBuf, Vec<PathBuf>) {
+pub(super) fn repository_with_train(root: &Path, branches: &[&str]) -> (PathBuf, Vec<PathBuf>) {
     let main = root.join("main");
     let git = main.join(".git");
     std::fs::create_dir_all(git.join("refs").join("heads")).unwrap();
@@ -4231,11 +4332,11 @@ fn repository_with_train(root: &Path, branches: &[&str]) -> (PathBuf, Vec<PathBu
 }
 
 /// A runner that hands each train it is given to the test, then reports what the test says.
-struct Rails {
+pub(super) struct Rails {
     rides: tokio::sync::mpsc::UnboundedReceiver<train::Ride>,
-    outcomes: tokio::sync::mpsc::UnboundedSender<Result<train::Outcome, String>>,
+    pub outcomes: tokio::sync::mpsc::UnboundedSender<Result<train::Outcome, String>>,
 }
-fn rails(broker: &Broker) -> Rails {
+pub(super) fn rails(broker: &Broker) -> Rails {
     let (ride_tx, rides) = tokio::sync::mpsc::unbounded_channel();
     let (outcomes, outcome_rx) = tokio::sync::mpsc::unbounded_channel();
     let outcome_rx = Arc::new(tokio::sync::Mutex::new(outcome_rx));
@@ -4254,7 +4355,7 @@ fn rails(broker: &Broker) -> Rails {
     Rails { rides, outcomes }
 }
 impl Rails {
-    async fn next(&mut self) -> train::Ride {
+    pub async fn next(&mut self) -> train::Ride {
         tokio::time::timeout(Duration::from_secs(10), self.rides.recv())
             .await
             .expect("a train left")

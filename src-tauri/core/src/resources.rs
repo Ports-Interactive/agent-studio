@@ -850,6 +850,7 @@ mod tests {
             private,
             began: u64::from(pid),
             system: false,
+            wants: None,
         }
     }
     fn taken(

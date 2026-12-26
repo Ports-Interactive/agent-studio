@@ -461,7 +461,9 @@ pub fn slot_reason(slot: &Slot, slots: &[Slot]) -> Option<String> {
     if slot.granted {
         return None;
     }
-    let free = slot.need.map(|need| format!("{} of free", format::bytes(need)));
+    let free = slot
+        .need
+        .map(|need| format!("{} of free", format::bytes(need)));
     let free = free.as_deref().unwrap_or("more");
     Some(match slot.why? {
         Why::Line => {

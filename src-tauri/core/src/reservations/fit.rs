@@ -8,8 +8,8 @@
 //! build that waited itself, while on another day half of the builds, which did not ask, ran the
 //! computer out of memory fifteen times.
 //!
-//! What builds take together is not the sum of their peaks: four at once came to 62% of it in the
-//! median and to 82% in 98 of 100 readings, since each peaks at a moment of its own. So a kind is known
+//! What builds take together is not the sum of their peaks: four at once came to 63% of it in the
+//! median and to 86% in 98 of 100 readings, since each peaks at a moment of its own. So a kind is known
 //! by what its last builds held on average while they ran, which adds up, and by how far one goes above
 //! that, which partly evens out: the squares add up, and `CARE` times the root stays free. A long test
 //! run after a short build so holds little, and a kind whose builds differ much keeps more free.
@@ -27,23 +27,25 @@ use super::*;
 const CARE: f64 = 2.0;
 /// What stays free besides, for the rest of the computer.
 const KEEP: u64 = 512 << 20;
-/// Of 1000 threads the computer has, how many builds may usually want together. A bound at its own number
-/// doubled the waits of builds of many threads, and with none they took 60% longer and held memory as long.
-const THREADS_WANTED: u64 = 1500;
+/// For each 1000 threads the computer has, how many builds may usually want together: no more than one
+/// build for each eight cores with a compiler on each could. A bound at its own number tripled the waits,
+/// since a build rarely gets all it wants, and with none a computer of much memory and few cores would
+/// start them all.
+const THREADS_WANTED: u64 = 3000;
 /// What a build holds on average, as a share of its peak, where none of its kind was measured so.
 const MEAN_OF_PEAK: f64 = 0.55;
 /// How far the peaks of a kind differ, as a share of them: the median of 73 kinds. It counts as much as
 /// `SEEN` builds, so that a kind measured once or twice is not taken for a steady one.
 const PEAKS_DIFFER: f64 = 0.6;
 const SEEN: f64 = 3.0;
-/// The threads a build keeps busy, in thousandths, where none of its kind was measured so.
-const THREADS: u64 = 3000;
+/// The threads a build wants, in thousandths, where none of its kind was measured so.
+const THREADS: u64 = 6000;
 
 /// The files beside the history that keep what each kind of build (`build_kind`) held on average while
-/// it ran, and how many thousandths of a processor thread it kept busy, its last `builds::PEAKS_KEPT`
-/// times, as `PEAKS` keeps what it took at its most.
+/// it ran, and how many thousandths of a processor thread it wanted, its last `builds::PEAKS_KEPT` times,
+/// as `PEAKS` keeps what it took at its most.
 pub(super) const MEANS: &str = "means.json";
-pub(super) const BUSY: &str = "threads.json";
+pub(super) const WANTED: &str = "threads.json";
 
 /// What builds of a kind usually take of the computer.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -52,12 +54,16 @@ pub(super) struct Usual {
     pub bytes: u64,
     /// How far above that one may go: to its peak, and as far as the peaks of its kind differ.
     pub spread: u64,
-    /// Thousandths of a processor thread one keeps busy.
+    /// The threads one wants on average, in thousandths: those that run or are ready to, however few of
+    /// them get the processor.
     pub threads: u64,
+    /// Builds of its kind were measured. What a script, a game or a test run is granted is what it may
+    /// take in all, which no RAM is set aside for before it takes it.
+    pub measured: bool,
 }
 impl Usual {
-    /// By the last builds of a kind: what each took at its most, held on average and kept busy. None
-    /// before any was measured.
+    /// By the last builds of a kind: what each took at its most and held on average, and the threads it
+    /// wanted. None before any was measured.
     pub fn of(peaks: &[u64], means: &[u64], threads: &[u64]) -> Option<Self> {
         let peak = average(peaks)?;
         let held = average(means).unwrap_or(peak * MEAN_OF_PEAK).min(peak);
@@ -70,6 +76,7 @@ impl Usual {
             bytes: held as u64,
             spread: ((peak - held).powi(2) + next).sqrt() as u64,
             threads: average(threads).map_or(THREADS, |threads| threads as u64),
+            measured: true,
         })
     }
 
@@ -85,6 +92,7 @@ impl Usual {
             bytes,
             spread: 0,
             threads,
+            measured: false,
         })
     }
 
@@ -104,8 +112,8 @@ fn average(all: &[u64]) -> Option<f64> {
 pub(super) enum Short {
     /// What its kind takes is not free beside what the work under way may still take.
     Memory,
-    /// The builds under way usually keep `threads` thousandths of the processor's threads busy, which
-    /// leaves too few for it.
+    /// The builds under way usually want `threads` thousandths of a processor thread, too many with those
+    /// it wants.
     Processor { threads: u64 },
     /// The computer's memory cannot be read, and as many builds run as it has eight cores.
     Slots,
@@ -118,12 +126,13 @@ pub(super) struct Room {
     pub builds: usize,
     /// Whether work under way holds memory.
     pub holding: bool,
-    /// The memory free now, less what the work under way usually still takes: commit on Windows, which
-    /// a program dies without, and RAM, without which everything slows. None where it cannot be read.
+    /// The memory free now, less what the work under way still takes: commit on Windows, which a program
+    /// dies without, and RAM, without which everything slows, for what usually takes it (`available`).
+    /// None where it cannot be read.
     pub commit: Option<u64>,
     pub ram: Option<u64>,
     pub cores: u32,
-    /// The squares of its spreads, and the thousandths of threads it usually keeps busy.
+    /// The squares of its spreads, and the thousandths of threads it usually wants.
     strays: f64,
     threads: u64,
 }
@@ -151,9 +160,9 @@ impl Room {
     pub fn takes(&mut self, usual: &Usual, build: bool) {
         self.beside(usual);
         self.builds += usize::from(build);
-        for free in [&mut self.commit, &mut self.ram] {
-            *free = free.map(|free| free.saturating_sub(usual.bytes));
-        }
+        self.commit = self.commit.map(|free| free.saturating_sub(usual.bytes));
+        let of_ram = if usual.measured { usual.bytes } else { 0 };
+        self.ram = self.ram.map(|free| free.saturating_sub(of_ram));
     }
 
     /// The memory work that may stray `spread` finds free beside the work under way, whatever that may
@@ -190,6 +199,20 @@ impl Room {
         let threads = self.threads;
         let over = threads + usual.threads > u64::from(self.cores) * THREADS_WANTED;
         over.then_some(Short::Processor { threads })
+    }
+
+    /// What a build waits for that `short_of` keeps back, or `admits` where no measured kind tells of it:
+    /// for the window (`SlotView::why`).
+    pub fn why(&self, short: Option<Short>) -> &'static str {
+        let few = |free: u64| free < builds::BESIDE_FREE;
+        match short {
+            Some(Short::Processor { .. }) => "processor",
+            Some(Short::Slots) => "slots",
+            Some(Short::Memory) => "memory",
+            None if self.commit.is_none() && self.builds >= builds::slots(self.cores) => "slots",
+            None if self.out_of_ram() || self.free(0).is_some_and(few) => "memory",
+            None => "ramp",
+        }
     }
 
     /// Whether work of `weight` that no measured kind tells of may start now, the last such build
@@ -266,8 +289,11 @@ impl Broker {
         let cores = reading.map_or_else(cores, |r| r.cores);
         let (commit, ram) = free.unzip();
         // One the gate let start runs from then on, though its CLI may not have reported it yet: a second
-        // would else start as if alone, whatever is free.
-        let begun = |grant: &&Grant| grant.weight == builds::Weight::Build && !grant.ended;
+        // would else start as if alone, whatever is free. A train has much to do before it builds.
+        let begun = |grant: &&Grant| {
+            let runs = !grant.ended && (!grant.train || grant.compiled);
+            runs && grant.weight == builds::Weight::Build
+        };
         let begun = state.grants.iter().filter(begun).count();
         let mut room = Room::new(running.max(begun), commit, ram, cores);
         for grant in &state.grants {
@@ -276,12 +302,14 @@ impl Broker {
         room
     }
 
-    /// Notes how many threads each chat's work kept busy (`work`) over the last `time`, for the builds
-    /// that ran alone in their chats.
-    pub(super) fn note_threads(state: &mut State, work: &HashMap<String, f64>, time: Duration) {
+    /// Notes how many threads each chat's work wanted over the last `time` (`machine::wanted`), for the
+    /// builds that ran alone in their chats. Those it got instead would teach that builds need the less
+    /// the fuller the processor is, and so let ever more start: 28 of a full one (2026-12-26) got 3.7 on
+    /// average of the 5.5 they wanted, and one got 4 of 21.
+    pub(super) fn note_threads(state: &mut State, wanted: &HashMap<String, f64>, time: Duration) {
         for grant in state.grants.iter_mut().filter(|grant| grant.alone) {
-            if let Some(threads) = work.get(&grant.conversation) {
-                grant.used.works(*threads, time);
+            if let Some(threads) = wanted.get(&grant.conversation) {
+                grant.used.wants(*threads, time);
             }
         }
     }
@@ -296,7 +324,7 @@ pub(super) struct Use {
     seconds: f64,
     read: Option<Instant>,
     /// Threads times seconds.
-    busy: f64,
+    wanted: f64,
     watched: f64,
 }
 impl Use {
@@ -309,16 +337,16 @@ impl Use {
         }
         self.read = Some(now);
     }
-    /// It kept `threads` busy for `time`.
-    pub fn works(&mut self, threads: f64, time: Duration) {
-        self.busy += threads * time.as_secs_f64();
+    /// It wanted `threads` for `time`.
+    pub fn wants(&mut self, threads: f64, time: Duration) {
+        self.wanted += threads * time.as_secs_f64();
         self.watched += time.as_secs_f64();
     }
     pub fn mean(&self) -> Option<u64> {
         (self.seconds > 0.0).then(|| (self.held / self.seconds) as u64)
     }
     pub fn threads(&self) -> Option<u64> {
-        (self.watched > 0.0).then(|| (self.busy / self.watched * 1000.0) as u64)
+        (self.watched > 0.0).then(|| (self.wanted / self.watched * 1000.0) as u64)
     }
 }
 
@@ -336,6 +364,7 @@ mod tests {
             bytes: bytes_of(bytes),
             spread: bytes_of(spread),
             threads: threads * 1000,
+            measured: true,
         }
     }
     /// How many builds of `usual` start one after another in `room`.
@@ -375,8 +404,8 @@ mod tests {
     fn as_many_builds_start_as_fit_in_what_is_free() {
         // As many small ones as there are threads or memory for, two of a kind that takes much, and one
         // with little free.
-        assert_eq!(starts(free_room(45 * GB), &kind(1.5, 1.5, 3)), 16);
-        assert_eq!(starts(free_room(45 * GB), &kind(1.5, 1.5, 1)), 20);
+        assert_eq!(starts(free_room(45 * GB), &kind(1.5, 1.5, 8)), 12);
+        assert_eq!(starts(free_room(45 * GB), &kind(1.5, 1.5, 3)), 20);
         assert_eq!(starts(free_room(45 * GB), &kind(3.0, 3.0, 3)), 8);
         assert_eq!(starts(free_room(45 * GB), &kind(10.0, 6.0, 3)), 2);
         assert_eq!(starts(free_room(5 * GB), &kind(3.0, 3.0, 3)), 1);
@@ -400,14 +429,48 @@ mod tests {
         assert_eq!(beside(60, 4).short_of(&usual), None);
         assert_eq!(beside(60, 3).short_of(&usual), Some(Short::Memory));
         assert_eq!(beside(60, 3).shown(), Some(0));
-        // Two that keep most of the processor busy take their turns, and a small one starts beside.
-        let whole = kind(3.0, 3.0, 28);
+        // Two that want twice the processor each take their turns, and a small one starts beside.
+        let whole = kind(3.0, 3.0, 64);
         let mut room = free_room(60 * GB);
         room.takes(&whole, true);
-        let busy = Some(Short::Processor { threads: 28_000 });
+        let busy = Some(Short::Processor { threads: 64_000 });
         assert_eq!(room.short_of(&whole), busy);
-        assert_eq!(room.short_of(&kind(3.0, 3.0, 20)), None);
-        assert_eq!(room.short_of(&kind(3.0, 3.0, 21)), busy);
+        assert_eq!(room.short_of(&kind(3.0, 3.0, 32)), None);
+        assert_eq!(room.short_of(&kind(3.0, 3.0, 33)), busy);
+    }
+
+    /// What a build script may take in all, granted by the commit there is, left no RAM for any other
+    /// build until it ended, though most take less than half of it.
+    #[test]
+    fn what_a_script_or_a_run_may_take_leaves_ram_only_as_it_takes_it() {
+        for weight in [builds::Weight::Build, builds::Weight::Run] {
+            let mut room = Room::new(0, Some(40 * GB), Some(18 * GB), 32);
+            room.takes(&Usual::granted(weight, 28 * GB, None), true);
+            assert_eq!((room.commit, room.ram), (Some(12 * GB), Some(18 * GB)));
+            assert_eq!(room.short_of(&kind(2.0, 2.0, 3)), None);
+        }
+    }
+
+    #[test]
+    fn a_build_says_why_it_waits_as_the_gate_does() {
+        let any = kind(3.0, 3.0, 3);
+        let why = |room: Room, usual: Option<&Usual>| {
+            let short = usual.and_then(|usual| room.short_of(usual));
+            room.why(short)
+        };
+        let room = |commit: u64, ram: u64| Room::new(2, Some(commit * GB), Some(ram * GB), 32);
+        assert_eq!(why(room(5, 40), Some(&any)), "memory");
+        assert_eq!(why(room(40, 0), Some(&any)), "memory");
+        assert_eq!(why(room(60, 60), Some(&kind(3.0, 3.0, 200))), "processor");
+        // One of no measured kind waits for memory, or for the last to take its own.
+        assert_eq!(why(room(5, 40), None), "memory");
+        assert_eq!(why(room(40, 0), None), "memory");
+        assert_eq!(why(room(40, 40), None), "ramp");
+        // Where memory cannot be read, for one of those that may run to end only once they do.
+        let unread = |builds: usize| Room::new(builds, None, None, 32);
+        assert_eq!(why(unread(4), Some(&any)), "slots");
+        assert_eq!(why(unread(4), None), "slots");
+        assert_eq!(why(unread(2), None), "ramp");
     }
 
     #[test]
@@ -435,19 +498,21 @@ mod tests {
             let mut room = Room::new(1, Some(draw(60 * GB)), Some(draw(60 * GB)), 1000);
             for _ in 0..draw(6) {
                 room.beside(&Usual {
-                    bytes: 0,
                     spread: draw(9 * GB),
-                    threads: 0,
+                    ..Usual::default()
                 });
             }
             let asks = Usual {
                 bytes: draw(9 * GB),
                 spread: draw(9 * GB),
-                threads: 0,
+                ..Usual::default()
             };
             if room.short_of(&asks) == Some(Short::Memory) {
                 refused += 1;
                 assert!(room.shown().unwrap() < asks.need(), "{room:?} {asks:?}");
+                // Its agent reads how much commit is free, or that no RAM is.
+                let free = room.free(0).unwrap();
+                assert!(room.out_of_ram() || free < asks.need(), "{room:?} {asks:?}");
             }
         }
         assert!(refused > 5000, "{refused}");
@@ -522,8 +587,8 @@ mod tests {
         used.reads(6 * GB, at(60));
         used.reads(GB / 4, at(600));
         assert_eq!(used.mean(), Some((6 * GB + 9 * GB / 4) / 10));
-        used.works(12.0, Duration::from_secs(60));
-        used.works(2.0, Duration::from_secs(540));
+        used.wants(12.0, Duration::from_secs(60));
+        used.wants(2.0, Duration::from_secs(540));
         assert_eq!(used.threads(), Some(3000));
         // Beside such a one much more starts than beside one that holds its peak.
         let tests = Usual::of(&[6 * GB; 10], &[used.mean().unwrap(); 10], &[]).unwrap();

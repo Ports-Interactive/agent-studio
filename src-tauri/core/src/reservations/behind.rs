@@ -374,13 +374,9 @@ impl Broker {
         }
         let (id, holder) = (first.id.clone(), first.conversation.clone());
         let message = |to: &str, agent: Option<String>, text: String| Message {
-            from: None,
-            to: to.into(),
             agent,
-            text,
-            hand_over: false,
-            sent: None,
             about: Some(id.clone()),
+            ..Message::notice(to, text)
         };
         let mut said = vec![];
         let mut unanswered = vec![];
@@ -473,6 +469,8 @@ impl Broker {
                 ask.halted = halted;
             }
         });
+        // Its `pc_wait`, which it is told to call, ends with the measurement.
+        self.turned_away(asker, Load::Heavy, None);
         let what = match ended.is_empty() {
             true => "This chat left nothing running.".into(),
             false => format!("What this chat left running: {}.", ended.join("; ")),
@@ -541,6 +539,9 @@ impl Broker {
                 stop.closed = closed;
             }
         });
+        if !asked {
+            self.turned_away(asker, Load::Heavy, None);
+        }
         let what = match ended.is_empty() {
             true => "this chat runs nothing in the background that it waits for".into(),
             false => ended.join("; "),

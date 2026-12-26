@@ -1163,10 +1163,11 @@ async fn act(
             // A landing turn, and the chat's branch waiting for a merge train.
             Some((key, name, true)) => {
                 let turns = broker.release_turns(context.asker(conversation), Some(&key));
-                let cars = broker.withdraw(conversation);
+                let cars = broker.withdraw(context.asker(conversation));
                 match (turns, cars) {
                     (None, None) => Err(format!(
-                        "This chat holds no turn at {name}, waits for none, and has no branch waiting for a merge train."
+                        "This chat holds no turn at {name}, waits for none, and has no branch{} waiting for a merge train.",
+                        if context.agent.is_some() { " of yours" } else { "" }
                     )),
                     (turns, cars) => Ok([turns, cars].into_iter().flatten().collect::<Vec<_>>().join("\n")),
                 }
@@ -1189,12 +1190,7 @@ async fn act(
                 let asker = context.asker(conversation);
                 match over.await.ok().flatten() {
                     Some(result) => result,
-                    None => match broker.release(asker) {
-                        Some(report) => Ok(report.text),
-                        None => broker
-                            .release_turns(asker, None)
-                            .ok_or_else(|| broker.nothing_released(asker)),
-                    },
+                    None => broker.release_unnamed(asker),
                 }
             }
         },

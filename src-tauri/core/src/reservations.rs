@@ -485,9 +485,9 @@ struct State {
     /// Calls the gate refused, which Claude Code reports as started before it asks the gate:
     /// they never ran, so they count for nothing until they end.
     refused: HashSet<String>,
-    /// What the gate turned back from each agent last (`Asker::who`), which its `pc_wait` ends for:
-    /// it outlives the measurement that refused it, and the slot kept for it that nobody took.
-    turned_away: HashMap<(String, Option<String>), TurnedAway>,
+    /// What the gate turned back from each agent (`Asker::who`), which its `pc_wait` ends for: it
+    /// outlives the measurement that refused it, and the slot kept for it that nobody took.
+    turned_away: HashMap<(String, Option<String>), Vec<TurnedAway>>,
     /// Messages their chats have not read yet, oldest first.
     messages: Vec<Message>,
     /// Messages chats' Claude sessions sent each other with Claude Code's own SendMessage
@@ -543,7 +543,7 @@ struct State {
     /// history (`PEAKS`).
     peaks: HashMap<String, Vec<u64>>,
     /// What each kind of build held on average while it ran, and the thousandths of a processor thread
-    /// it kept busy, as often (`fit::MEANS`, `fit::BUSY`).
+    /// it wanted, as often (`fit::MEANS`, `fit::WANTED`).
     means: HashMap<String, Vec<u64>>,
     threads: HashMap<String, Vec<u64>>,
     /// How long each kind of build and run took the last times, in milliseconds (`soon::kind`), kept
@@ -553,8 +553,6 @@ struct State {
     lines: HashMap<String, train::Line>,
     /// What the last trains landed, newest last, for chats to hear what moved a main branch.
     landings: Vec<train::Landing>,
-    /// What became of each chat's last car, for its `pc_wait`.
-    outcomes: HashMap<String, String>,
     /// Records for the history that the next `flush` writes: waits for a slot that ended.
     pending: Vec<Value>,
     /// While builds or runs wait for room: what the last look found builds running, for the
@@ -634,8 +632,10 @@ struct Turn {
     /// heard it may have stalled.
     quiet_since: Option<Instant>,
     warned: bool,
-    /// Its chat heard that it came (`grant_news`).
+    /// The agent that asked for it heard that it came (`grant_news`), or its chat's own agent did,
+    /// whose wait may hear it first (`awaits`).
     told: bool,
+    own_heard: bool,
 }
 /// Whether `conversation` holds a landing turn now, so that Git's landing steps it runs are light
 /// (`light::is_landing_light`): a held turn holds up every chat waiting to land.
@@ -902,6 +902,41 @@ struct Message {
     /// The reservation whose window waits for nothing but background work, which it tells of
     /// (`behind`) for as long as that is so.
     about: Option<String>,
+    /// It says what became of a branch of its chat on a merge train, which outlives the reply it came
+    /// for, and its chat's own agent heard of it already, though it is for another (`awaits`).
+    branch: bool,
+    own_heard: bool,
+    /// When it came.
+    came: Instant,
+}
+impl Message {
+    /// What Agent Studio tells the own agent of the chat `to`.
+    fn notice(to: &str, text: String) -> Self {
+        Self {
+            from: None,
+            to: to.into(),
+            agent: None,
+            text,
+            hand_over: false,
+            sent: None,
+            about: None,
+            branch: false,
+            own_heard: false,
+            came: Instant::now(),
+        }
+    }
+    /// Whether `asker` reads it: what came for that agent. One that `waits` in `pc_wait` for a chat
+    /// whose own agent may only read once it is done reads what other chats write to that chat too,
+    /// but not what Agent Studio tells the chat's own agent. That one reads what became of a branch
+    /// whose agent left it unread for a while (`UNHEARD`).
+    fn reaches(&self, asker: Asker, waits: bool) -> bool {
+        self.to == asker.chat
+            && match (self.agent.as_deref(), asker.agent) {
+                (None, Some(_)) => waits && (self.from.is_some() || self.about.is_some()),
+                (Some(_), None) => self.branch && !self.own_heard && self.came.elapsed() >= UNHEARD,
+                (its, asks) => its == asks,
+            }
+    }
 }
 #[derive(Clone, Copy)]
 struct Sent {
@@ -960,6 +995,8 @@ struct Ask {
     conversation: String,
     asked: Instant,
     read: Option<Instant>,
+    /// The chat's sub-agents that heard of it as they waited (`awaits`).
+    heard: Vec<String>,
     /// When and how it ended.
     ended: Option<(Instant, &'static str)>,
     /// What it left running is being closed.
@@ -1157,7 +1194,7 @@ impl Broker {
                 .unwrap_or_default()
         };
         let (peaks, times) = (kinds(PEAKS), kinds(soon::TIMES));
-        let (means, threads) = (kinds(fit::MEANS), kinds(fit::BUSY));
+        let (means, threads) = (kinds(fit::MEANS), kinds(fit::WANTED));
         let broker = Arc::new_cyclic(|me| Self {
             state: Mutex::new(State {
                 peaks,
@@ -1415,32 +1452,44 @@ impl Broker {
     }
 
     /// The sub-agent `asker` ended: a build it waited a slot for will not start, and nobody reads
-    /// what came for it.
+    /// what came for it. What it reserved, and the branches it queued, are its chat's own agent's to
+    /// hear of now.
     pub fn agent_ended(&self, asker: Asker) {
         if asker.agent.is_none() {
             return;
         }
-        let snapshot = {
+        let (snapshot, left) = {
             let mut state = self.lock();
-            let theirs = |m: &Message| m.to == asker.chat && m.agent.as_deref() == asker.agent;
-            state.messages.retain(|m| !theirs(m));
-            // What it reserved is its chat's own agent's to hear of now.
-            for reservation in state.queue.iter_mut() {
-                let its = reservation.conversation == asker.chat;
-                reservation
-                    .agent
-                    .take_if(|a| its && Some(a.as_str()) == asker.agent);
-            }
-            for turn in state.turns.iter_mut() {
-                let its = turn.conversation == asker.chat;
-                turn.agent
-                    .take_if(|a| its && Some(a.as_str()) == asker.agent);
+            let state = &mut *state;
+            let its = |chat: &str, agent: &Option<String>| {
+                chat == asker.chat && agent.as_deref() == asker.agent
+            };
+            state.turned_away.remove(&asker.who());
+            state.messages.retain(|m| m.branch || !its(&m.to, &m.agent));
+            let messages = state.messages.iter_mut().map(|m| (&m.to, &mut m.agent));
+            let queue = state.queue.iter_mut();
+            let queue = queue.map(|r| (&r.conversation, &mut r.agent));
+            let turns = state.turns.iter_mut();
+            let turns = turns.map(|t| (&t.conversation, &mut t.agent));
+            let cars = cars_mut(&mut state.lines);
+            let cars = cars.map(|car| (&car.conversation, &mut car.agent));
+            let mut left = false;
+            for (chat, agent) in messages.chain(queue).chain(turns).chain(cars) {
+                if its(chat, agent) {
+                    *agent = None;
+                    left = true;
+                }
             }
             let waiting = state.slots.len();
-            end_slot_waits(&mut state, |w| w.of(asker), "agent");
-            (state.slots.len() != waiting).then(|| self.view(&state))
+            end_slot_waits(state, |w| w.of(asker), "agent");
+            let snapshot = (state.slots.len() != waiting).then(|| self.view(state));
+            (snapshot, left)
         };
         self.flush();
+        if left {
+            // Its chat's own agent may wait, and hears of it now.
+            self.version.send_modify(|version| *version += 1);
+        }
         if let Some(snapshot) = snapshot {
             self.publish(snapshot);
             self.regrant();
@@ -1562,7 +1611,6 @@ impl Broker {
                 line.waiting.retain(|car| car.conversation != conversation);
                 cars += before - line.waiting.len();
             }
-            state.outcomes.remove(conversation);
             // Its CLI goes, and with it what other chats' sessions sent it unread.
             state.peers.remove(conversation);
             let natives = state.natives.len();
@@ -1837,16 +1885,27 @@ impl Broker {
                 .iter()
                 .position(|r| r.run_id == run_id)
                 .map(|index| self.end(&mut state, index, now, "reply"));
-            // The names it held or waited for wait a few minutes for its chat's next reply to take
-            // them on (`TURN_KEEP`), and go after that (`watch_turns`).
+            // The names it held or waited for are those of the reply that took its chat over, as a
+            // message to one that only waits does before that one ends, or wait a few minutes for the
+            // chat's next (`TURN_KEEP`), and go after that (`watch_turns`).
+            let next = ended.as_ref().and_then(|chat| {
+                let mut runs = state.runs.iter();
+                let next = runs.find(|(_, run)| run.conversation == *chat);
+                next.map(|(id, _)| id.clone())
+            });
             let mut kept = false;
             for turn in state
                 .turns
                 .iter_mut()
                 .filter(|t| t.run_id == run_id && t.orphaned.is_none())
             {
-                turn.orphaned = Some(now);
-                kept = true;
+                match &next {
+                    Some(next) => turn.run_id = next.clone(),
+                    None => {
+                        turn.orphaned = Some(now);
+                        kept = true;
+                    }
+                }
             }
             // Unless another reply of its chat took over, what the chat was asked ends with it.
             let asks_ended = match ended {
@@ -1980,12 +2039,19 @@ impl Broker {
                 ended = true;
             }
         }
-        // What became of its branch on a merge train waits for its next reply.
+        // What became of its branches on a merge train waits for its next reply, whose own agent
+        // hears of those still on their way too.
         let messages = std::mem::take(&mut state.messages);
         let (unread, rest): (Vec<Message>, Vec<Message>) = messages
             .into_iter()
-            .partition(|m| m.to == conversation && state.outcomes.get(&m.to) != Some(&m.text));
+            .partition(|m| m.to == conversation && !m.branch);
         state.messages = rest;
+        let branches = state.messages.iter_mut().filter(|m| m.to == conversation);
+        let branches = branches.map(|m| &mut m.agent);
+        let cars = cars_mut(&mut state.lines).filter(|car| car.conversation == conversation);
+        for agent in branches.chain(cars.map(|car| &mut car.agent)) {
+            *agent = None;
+        }
         // What other sessions sent its own its CLI may still take, in a turn it begins by itself.
         for native in state.natives.iter_mut() {
             if native.to == conversation && native.read.is_none() {
@@ -1996,18 +2062,11 @@ impl Broker {
         for message in unread {
             let Some(from) = message.from else { continue };
             if state.runs.values().any(|r| r.conversation == from) {
-                state.messages.push(Message {
-                    from: None,
-                    to: from,
-                    agent: None,
-                    text: format!(
-                        "Your message to {} was not read: its reply ended first. pc_status lists what it left running, which pc_stop stops.",
-                        self.named(conversation)
-                    ),
-                    hand_over: false,
-                    sent: None,
-                    about: None,
-                });
+                let text = format!(
+                    "Your message to {} was not read: its reply ended first. pc_status lists what it left running, which pc_stop stops.",
+                    self.named(conversation)
+                );
+                state.messages.push(Message::notice(&from, text));
             }
         }
         ended
@@ -2055,6 +2114,7 @@ impl Broker {
                         conversation: to.clone(),
                         asked: now,
                         read: None,
+                        heard: vec![],
                         ended: None,
                         closing: false,
                         closed: vec![],
@@ -2075,12 +2135,9 @@ impl Broker {
             };
             state.messages.push(Message {
                 from: Some(from.into()),
-                to: to.clone(),
-                agent: None,
-                text: text.trim().into(),
                 hand_over,
                 sent: Some(sent),
-                about: None,
+                ..Message::notice(&to, text.trim().into())
             });
             self.settled(&mut state, now);
             self.view(&state)
@@ -2113,10 +2170,8 @@ impl Broker {
     fn has_mail(&self, conversation: &str) -> bool {
         let mut state = self.lock();
         self.grant_news(&mut state, conversation.into());
-        state
-            .messages
-            .iter()
-            .any(|m| m.to == conversation && m.agent.is_none())
+        let mut messages = state.messages.iter();
+        messages.any(|m| m.reaches(conversation.into(), false))
     }
 
     /// What came for `asker` that no `pc_wait` runs to hear: its chat's window opened or turn came,
@@ -2131,15 +2186,19 @@ impl Broker {
         let conversation = asker.chat;
         // A wait of this agent's own tells it. What comes for its chat, a window or a turn, is for the
         // agent that asked for it to hear, whatever others of its chat wait for meanwhile; and for its
-        // chat's own once that one left it unheard for a while (`UNHEARD`).
+        // chat's own, though it waits, once that one left it unheard for a while (`UNHEARD`).
         let listens = state
             .listening
             .iter()
             .any(|(chat, agent)| chat == conversation && agent.as_deref() == asker.agent);
+        let own = asker.agent.is_none();
         let asked = |chat: &str, agent: &Option<String>, came: Option<Instant>| {
             let unheard = || came.is_some_and(|at| at.elapsed() >= UNHEARD);
-            let for_it = agent.as_deref() == asker.agent;
-            !listens && chat == conversation && (for_it || (asker.agent.is_none() && unheard()))
+            chat == conversation
+                && match agent.as_deref() == asker.agent {
+                    true => !listens,
+                    false => own && unheard(),
+                }
         };
         let mut news = vec![];
         if let Some(mine) = state.queue.first_mut().filter(|r| {
@@ -2156,7 +2215,7 @@ impl Broker {
             .turns
             .iter_mut()
             .filter(|t| asked(&t.conversation, &t.agent, t.granted))
-            .filter(|t| t.granted.is_some() && !t.told)
+            .filter(|t| t.granted.is_some() && !t.told && !(own && t.own_heard))
         {
             turn.told = true;
             news.push(format!(
@@ -2183,39 +2242,27 @@ impl Broker {
                 ),
             });
         }
-        for text in news {
-            state.messages.push(Message {
-                from: None,
-                to: conversation.into(),
-                agent: asker.agent.map(String::from),
-                text,
-                hand_over: false,
-                sent: None,
-                about: None,
-            });
-        }
+        state.messages.extend(news.into_iter().map(|text| Message {
+            agent: asker.agent.map(String::from),
+            ..Message::notice(conversation, text)
+        }));
     }
 
     /// Takes the messages waiting for `asker`, as text for that agent, and shows a chat's own in its
     /// reply's Work history. None when none waits.
     pub fn deliver<'a>(&self, asker: impl Into<Asker<'a>>) -> Option<String> {
-        self.take_messages(asker.into(), false)
+        let taken = self.take_messages(asker.into(), false);
+        taken.map(|(text, _)| text)
     }
 
-    /// `deliver`, also of what other chats wrote to the chat of a sub-agent that `waits` in
-    /// `pc_wait`: the chat's own agent may only read it once that sub-agent is done. What became of
-    /// the chat's branch on a merge train waits for its own agent.
-    fn take_messages(&self, asker: Asker, waits: bool) -> Option<String> {
+    /// `deliver`, for one that `waits` in `pc_wait` too (`Message::reaches`), and whether any said what
+    /// became of a branch on a merge train.
+    fn take_messages(&self, asker: Asker, waits: bool) -> Option<(String, bool)> {
         let conversation = asker.chat;
-        let (text, sink, shown, snapshot) = {
+        let (text, branch, sink, shown, snapshot) = {
             let mut state = self.lock();
             self.grant_news(&mut state, asker);
-            let landed = state.outcomes.get(conversation).cloned();
-            let its_chat_s =
-                |m: &Message| waits && m.agent.is_none() && Some(&m.text) != landed.as_ref();
-            let mine = |m: &Message| {
-                m.to == conversation && (m.agent.as_deref() == asker.agent || its_chat_s(m))
-            };
+            let mine = |m: &Message| m.reaches(asker, waits);
             if !state.messages.iter().any(mine) {
                 return None;
             }
@@ -2252,6 +2299,7 @@ impl Broker {
                             .find(|a| a.conversation == conversation && a.ended.is_none())
                         {
                             ask.read.get_or_insert(now);
+                            ask.heard.extend(asker.agent.map(String::from));
                         }
                         format!(
                             "{}, another agent working on this computer (not the user), holds it for a performance measurement ({}) and asks you to hand over what you hold: {}\nUntil you hand over, your commands and MCP tool calls still run while that measurement waits for you. Finish what you need from what you already run, without starting new heavy work. Then hand over with pc_release (Claude: mcp__agent_studio__pc_release): Agent Studio stops the commands you run in the background, closes the programs you left running, and your commands and MCP tool calls wait until the measurement ends. If that takes long, say so with chat_message.",
@@ -2267,7 +2315,7 @@ impl Broker {
                     None => format!("Agent Studio: {}", message.text),
                 });
                 // What came for a sub-agent's own work is no message of the reply's.
-                if message.agent.is_some() {
+                if message.agent.is_some() && asker.agent.is_some() {
                     continue;
                 }
                 shown.push((
@@ -2287,7 +2335,8 @@ impl Broker {
                 .iter()
                 .any(|m| m.sent.is_some())
                 .then(|| self.view(&state));
-            (texts.join("\n\n"), sink, shown, snapshot)
+            let branch = mine.iter().any(|m| m.branch);
+            (texts.join("\n\n"), branch, sink, shown, snapshot)
         };
         if let Some(sink) = sink {
             for (id, from, text, hand_over) in shown {
@@ -2299,7 +2348,7 @@ impl Broker {
             Some(snapshot) => self.publish(snapshot),
             None => self.version.send_modify(|version| *version += 1),
         }
-        Some(text)
+        Some((text, branch))
     }
 
     /// `conversation`'s CLI runs the Claude session `peer` names, which takes other sessions'
@@ -2941,7 +2990,8 @@ impl Broker {
                 {
                     let found = machine::work((&before, &then), (reading, members));
                     let time = reading.at.saturating_duration_since(before.at);
-                    Self::note_threads(&mut state, &found, time);
+                    let wanted = machine::wanted(reading, members);
+                    Self::note_threads(&mut state, wanted.as_ref().unwrap_or(&found), time);
                     heard_work(&mut state, false, replying, &found, before.at, reading.at);
                     if let Some(cores) = machine::wsl_cores(&before, reading) {
                         heard_machine(&mut state, cores, before.at, reading.at);
@@ -3046,13 +3096,38 @@ impl Broker {
     /// in line for it.
     pub fn release<'a>(&self, asker: impl Into<Asker<'a>>) -> Option<Report> {
         let asker = asker.into();
+        self.release_where(asker, |_, r| {
+            asker.agent.is_none() || r.agent.as_deref() == asker.agent || r.opened.is_some()
+        })
+    }
+
+    /// What `asker` gives back that names nothing (`pc_release`): what it holds, and only then its
+    /// place in line for the computer, which has no name to give it up by. The computer goes before the
+    /// names, unless a sub-agent holds a name it asked for itself and the window is another agent's of
+    /// its chat, which it may measure in.
+    pub fn release_unnamed(&self, asker: Asker) -> Result<String, String> {
+        let its = |r: &Reservation| asker.agent.is_none() || r.agent.as_deref() == asker.agent;
+        let released = |which: &dyn Fn(usize, &Reservation) -> bool| {
+            self.release_where(asker, which).map(|report| report.text)
+        };
+        released(&|at, r| at == 0 && its(r))
+            .or_else(|| self.release_turns(asker, None))
+            .or_else(|| released(&|_, r| its(r) || r.opened.is_some()))
+            .ok_or_else(|| self.nothing_released(asker))
+    }
+
+    /// Ends the reservation of `asker`'s chat, where `which` picks it by its place in line.
+    fn release_where(
+        &self,
+        asker: Asker,
+        which: impl Fn(usize, &Reservation) -> bool,
+    ) -> Option<Report> {
         let conversation = asker.chat;
         let (report, snapshot) = {
             let mut state = self.lock();
-            let index = state.queue.iter().position(|r| {
-                let its = asker.agent.is_none() || r.agent.as_deref() == asker.agent;
-                r.conversation == conversation && (its || r.opened.is_some())
-            })?;
+            let mut line = state.queue.iter().enumerate();
+            let its = line.position(|(at, r)| r.conversation == conversation && which(at, r));
+            let index = its?;
             let run_id = state.queue[index].run_id.clone();
             let report = self.end(&mut state, index, Instant::now(), "release");
             state
@@ -3113,6 +3188,7 @@ impl Broker {
                         quiet_since: None,
                         warned: false,
                         told: false,
+                        own_heard: false,
                     });
                 }
             }
@@ -3214,28 +3290,39 @@ impl Broker {
 
     /// What the agent of `asker` hears that named nothing to release and holds nothing to give back:
     /// what its chat keeps, which only its name gives up.
-    pub fn nothing_released(&self, asker: Asker) -> String {
+    fn nothing_released(&self, asker: Asker) -> String {
         let state = self.lock();
         let its = |t: &&Turn| t.conversation == asker.chat;
-        let kept: Vec<String> = state
-            .turns
-            .iter()
-            .filter(its)
-            .map(|turn| {
-                let stands = match turn.granted {
-                    Some(_) => "holds",
-                    None => "is in line for",
-                };
-                format!("{stands} {} ({})", turn.name, release_hint(turn))
-            })
-            .collect();
-        if kept.is_empty() {
-            return "This chat holds no reservation.".into();
+        let turns = state.turns.iter().filter(its).map(|turn| {
+            let stands = match turn.granted {
+                Some(_) => "holds",
+                None => "is in line for",
+            };
+            format!("{stands} {} ({})", turn.name, release_hint(turn))
+        });
+        let turns: Vec<String> = turns.collect();
+        let mut kept = vec![];
+        if !turns.is_empty() {
+            kept.push(format!(
+                "this chat {}. Name it to give it up.",
+                turns.join(" and ")
+            ));
         }
-        format!(
-            "Released nothing: this chat {}. Name it to give it up.",
-            kept.join(" and ")
-        )
+        let of_chat = |r: &&Reservation| r.conversation == asker.chat;
+        if let Some(reserved) = state.queue.iter().find(of_chat) {
+            kept.push(format!(
+                "another agent of this chat reserved the computer ({}), and gives that up itself.",
+                reserved.purpose
+            ));
+        }
+        match &kept[..] {
+            [] => "This chat holds no reservation.".into(),
+            [one] => format!("Released nothing: {one}"),
+            [one, rest @ ..] => {
+                let rest: Vec<String> = rest.iter().map(|one| capitalized(one)).collect();
+                format!("Released nothing: {one} {}", rest.join(" "))
+            }
+        }
     }
 
     /// Watches the turns (requested 2026-11-26). One its reply left goes once `TURN_KEEP` passed
@@ -3353,16 +3440,8 @@ impl Broker {
                     },
                     duration(STALL_RELEASE)
                 );
-                let to = turn.conversation.clone();
-                state.messages.push(Message {
-                    from: None,
-                    to,
-                    agent: None,
-                    text,
-                    hand_over: false,
-                    sent: None,
-                    about: None,
-                });
+                let told = Message::notice(&turn.conversation, text);
+                state.messages.push(told);
             }
         }
         if !stalled.is_empty() {
@@ -3370,19 +3449,12 @@ impl Broker {
             let ids: HashSet<String> = stalled.iter().map(|s| s.0.clone()).collect();
             reports.extend(self.end_turns(state, |t| ids.contains(&t.id), now, "stalled"));
             for (_, holder, name, label, quiet, others) in stalled {
-                state.messages.push(Message {
-                    from: None,
-                    to: holder,
-                    agent: None,
-                    text: format!(
-                        "{name} went to the next chat in line: this chat held it while the work it ran ({label}) used no CPU for {}, and {} for it. End that work if it hung, and ask for the turn again with pc_reserve when you need it.",
-                        duration(quiet),
-                        plural(others, "chat waited", "chats waited")
-                    ),
-                    hand_over: false,
-                    sent: None,
-                    about: None,
-                });
+                let text = format!(
+                    "{name} went to the next chat in line: this chat held it while the work it ran ({label}) used no CPU for {}, and {} for it. End that work if it hung, and ask for the turn again with pc_reserve when you need it.",
+                    duration(quiet),
+                    plural(others, "chat waited", "chats waited")
+                );
+                state.messages.push(Message::notice(&holder, text));
             }
         }
         (reports, changed)
@@ -3505,18 +3577,13 @@ impl Broker {
             .iter()
             .filter(|a| a.ended.is_none() && a.read.is_some() && !a.closing)
         {
-            state.messages.push(Message {
-                from: None,
-                to: ask.conversation.clone(),
-                agent: None,
-                text: format!(
-                    "{} no longer needs you to hand over: its measurement ended.",
-                    capitalized(&self.named(holder))
-                ),
-                hand_over: false,
-                sent: None,
-                about: None,
-            });
+            let text = format!(
+                "{} no longer needs you to hand over: its measurement ended.",
+                capitalized(&self.named(holder))
+            );
+            state
+                .messages
+                .push(Message::notice(&ask.conversation, text));
         }
         // Waits that ended before every reservation still in line began report nothing more.
         let oldest = state.queue.iter().map(|r| r.asked).min();
@@ -3623,7 +3690,12 @@ impl Broker {
                 Ok(refused) => {
                     match &refused {
                         Some(_) => self.turned_away(start.asker, load, weight),
-                        None if !light => self.went_ahead(start.asker, weight),
+                        None if !light => self.went_ahead(start.asker, load, weight),
+                        // Git's landing step, which was turned back before its chat held the turn.
+                        None if steps => {
+                            let load = self.load(&own, None, start.awaited);
+                            self.went_ahead(start.asker, load, None);
+                        }
                         None => {}
                     }
                     return refused;
@@ -3670,7 +3742,7 @@ impl Broker {
                 let wait = state.slots.remove(at);
                 slot_wait_ended(&mut state, &wait, "stopped");
                 let who = (wait.conversation.clone(), wait.agent.clone());
-                state.turned_away.remove(&who);
+                awaits::no_longer(&mut state, who, |one| one.weight == Some(wait.weight));
                 if let Some(held) = wait.held.filter(|_| runs) {
                     state.refused.remove(&held.id);
                     report_begun(&mut state, &wait.conversation, &held.id, held.reported);
@@ -3724,43 +3796,16 @@ impl Broker {
             let first = state.queue.first();
             first.is_some_and(|r| r.holds(asker.chat, renders, work.load))
         };
-        {
+        let (refusal, snapshot) = {
             let mut state = self.lock();
             if held_now(&state) {
                 return Err(HeldNow);
             }
-            if let Some(index) = state
-                .slots
-                .iter()
-                .position(|w| w.is_for(asker, weight) && w.granted.is_some())
-            {
-                let kept = state.slots.remove(index);
-                let now = Instant::now();
-                if kept.weight == builds::Weight::Build && kept.usual.is_none() {
-                    state.last_build = Some(now);
-                }
-                slot_wait_ended(&mut state, &kept, "started");
-                let granting = Granting {
-                    weight: kept.weight,
-                    bytes: kept.bytes,
-                    usual: kept.takes(),
-                    waited: kept.waited(now),
-                    signature: kept.signature,
-                    pace: work.pace.clone(),
-                    base,
-                };
-                self.begins(&mut state, start, command, kept.held, granting, now);
-                let snapshot = self.view(&state);
-                drop(state);
-                self.flush();
-                self.publish(snapshot);
-                self.look();
-                return Ok(None);
-            }
-        }
-        let (refusal, snapshot) = {
-            let mut state = self.lock();
             let now = Instant::now();
+            let mine = state.slots.iter().position(|w| w.is_for(asker, weight));
+            // A slot kept for its agent is its work's, sized for what it runs now: it may be another
+            // build than the one it waited with, whose kind would learn what this one takes.
+            let keeps = mine.is_some_and(|at| state.slots[at].granted.is_some());
             // What this agent's last work held is free for its next, however lately that began. A
             // build it left in the background may compile on.
             let left = left_running(&state);
@@ -3768,7 +3813,8 @@ impl Broker {
             let build = weight == builds::Weight::Build;
             let running = running_builds(&state, reading.as_ref().zip(owners.as_ref()), call);
             let mut room = Self::finds(&state, reading.as_ref(), owners.as_ref(), running.len());
-            let kept: Vec<&SlotWait> = state.slots.iter().filter(|w| w.granted.is_some()).collect();
+            let others = |w: &&SlotWait| w.granted.is_some() && !w.is_for(asker, weight);
+            let kept: Vec<&SlotWait> = state.slots.iter().filter(others).collect();
             for kept in &kept {
                 room.takes(&kept.takes(), kept.weight == builds::Weight::Build);
             }
@@ -3812,17 +3858,15 @@ impl Broker {
                 || builds::grant(weight, available, need),
                 |usual| usual.bytes,
             );
-            let mine = state.slots.iter().position(|w| w.is_for(asker, weight));
-            let waited = mine.map_or(Duration::ZERO, |at| {
-                now.saturating_duration_since(state.slots[at].since)
-            });
+            let waited = mine.map_or(Duration::ZERO, |at| state.slots[at].waited(now));
             let short = usual.and_then(|usual| room.short_of(&usual));
-            let admitted = ahead == 0
-                && match &usual {
-                    Some(_) => short.is_none(),
-                    None => room.admits(weight, since, need),
-                };
+            let fits = match &usual {
+                Some(_) => short.is_none(),
+                None => room.admits(weight, since, need),
+            };
+            let admitted = keeps || (ahead == 0 && fits);
             let few = admitted
+                && !keeps
                 && build
                 && usual.is_none()
                 && builds::waits_for_more(bytes, others_hold, waited);
@@ -3875,13 +3919,14 @@ impl Broker {
                 .map_or(0, |(free, available)| free.saturating_sub(available));
             let beside = if held > 0 {
                 format!(
-                    " beside the {} set aside for the work under way",
+                    " beside the {} the work under way may still take",
                     machine::bytes(held)
                 )
             } else {
                 String::new()
             };
-            let free_now = machine::bytes(room.shown().unwrap_or_default());
+            let free_now = machine::bytes(available.unwrap_or_default());
+            let waits_for = room.why(short);
             let (code, why) = if ahead > 0 {
                 (
                     "line",
@@ -3900,20 +3945,14 @@ impl Broker {
                 (
                     "compilers",
                     format!(
-                        "it would start with memory for {} ({} free{beside}), so it waits up to {} since it first asked for room for two, then starts with what there is",
+                        "it would start with memory for {} ({free_now} free{beside}), so it waits up to {} since it first asked for room for two, then starts with what there is",
                         plural(compilers, "compiler", "compilers"),
-                        machine::bytes(available.unwrap_or_default()),
                         duration(builds::FEW_WAIT)
                     ),
                 )
-            } else if build
-                && (short == Some(Short::Slots)
-                    || (available.is_none()
-                        && usual.is_none()
-                        && room.builds >= builds::slots(room.cores)))
-            {
+            } else if build && waits_for == "slots" {
                 (
-                    "slots",
+                    waits_for,
                     format!(
                         "this computer, whose memory cannot be read, runs {} at once (one for each eight cores)",
                         plural(builds::slots(room.cores), "build", "builds")
@@ -3922,28 +3961,34 @@ impl Broker {
             } else if let (Some(Short::Processor { threads }), Some(usual)) = (short, &usual) {
                 let whole = |thousandths: u64| (thousandths as f64 / 1000.0).round().max(1.0);
                 (
-                    "processor",
+                    waits_for,
                     format!(
-                        "the builds under way usually keep {} of this computer's {} processor threads busy, and one like it {}",
+                        "the builds under way usually want {} processor threads, of which this computer has {}, and one like it {}",
                         whole(threads),
                         room.cores,
                         whole(usual.threads)
                     ),
                 )
+            } else if build && room.out_of_ram() {
+                (
+                    waits_for,
+                    format!(
+                        "the work under way leaves {} of RAM",
+                        machine::bytes(room.ram.unwrap_or_default())
+                    ),
+                )
             } else if let (Some(usual), Some(kind)) = (&usual, &signature) {
                 (
-                    "memory",
+                    waits_for,
                     format!(
-                        "builds of its kind (`{kind}`) usually hold {} and may need {} of free memory, and {free_now} is free{beside}",
+                        "builds like it (`{kind}`) usually hold {} and may need {} of free memory, and {free_now} is free{beside}",
                         machine::bytes(usual.bytes),
                         machine::bytes(need)
                     ),
                 )
-            } else if build
-                && (room.out_of_ram() || available.is_some_and(|free| free < builds::BESIDE_FREE))
-            {
+            } else if build && waits_for == "memory" {
                 (
-                    "memory",
+                    waits_for,
                     format!(
                         "a build beside them needs {} of free memory (commit) and {free_now} is free{beside}",
                         machine::bytes(builds::BESIDE_FREE)
@@ -3951,7 +3996,7 @@ impl Broker {
                 )
             } else if build {
                 (
-                    "ramp",
+                    waits_for,
                     format!(
                         "the last build started {} ago and is still taking its memory",
                         duration(since.unwrap_or_default())
@@ -3961,7 +4006,7 @@ impl Broker {
                 (
                     "room",
                     format!(
-                        "a {} needs {} of free memory (commit){} and {} is free{beside}",
+                        "a {} needs {} of free memory (commit){} and {free_now} is free{beside}",
                         weight.what(),
                         machine::bytes(need),
                         match (&signature, weight) {
@@ -3971,8 +4016,7 @@ impl Broker {
                                     ", from what runs of its kind (`{kind}`) took at their most"
                                 ),
                             _ => String::new(),
-                        },
-                        machine::bytes(available.unwrap_or_default())
+                        }
                     ),
                 )
             };
@@ -4100,7 +4144,13 @@ impl Broker {
             .cloned()
             .collect();
         self.end_grants(state, |g| {
-            g.of(asker) && !g.call.as_ref().is_some_and(|call| on.contains(call))
+            let over = match (&g.call, &g.asked) {
+                (Some(call), _) => !on.contains(call),
+                // Its CLI reports it a moment after the gate let it start, as Codex does: two of one
+                // agent's may start together.
+                (None, asked) => g.ended || asked.is_none(),
+            };
+            g.of(asker) && over
         });
         state.next += 1;
         let id = state.next;
@@ -4308,7 +4358,7 @@ impl Broker {
         };
         keep(PEAKS, &mut state.peaks, Some(grant.peak));
         keep(fit::MEANS, &mut state.means, mean);
-        keep(fit::BUSY, &mut state.threads, threads);
+        keep(fit::WANTED, &mut state.threads, threads);
     }
 
     /// Saves what is known of each kind of work as `file`, beside the history.
@@ -4357,7 +4407,11 @@ impl Broker {
                 return Ok(());
             }
             let now = Instant::now();
-            let available = Self::finds(state, reading.as_ref(), owners.as_ref(), 0).free(0);
+            let mut room = Self::finds(state, reading.as_ref(), owners.as_ref(), 0);
+            for kept in state.slots.iter().filter(|w| w.granted.is_some()) {
+                room.takes(&kept.takes(), kept.weight == builds::Weight::Build);
+            }
+            let available = room.free(0);
             let wait = &mut state.slots[at];
             wait.bytes = wait.usual.map_or_else(
                 || builds::grant(wait.weight, available, wait.need),
@@ -4441,16 +4495,7 @@ impl Broker {
             if !admitted {
                 builds_wait |= build;
                 if build {
-                    let ramps = usual.is_none()
-                        && !room.out_of_ram()
-                        && room.free(0).is_some_and(|free| free >= builds::BESIDE_FREE);
-                    waits(match short {
-                        Some(Short::Processor { .. }) => "processor",
-                        Some(Short::Slots) => "slots",
-                        None if ramps => "ramp",
-                        None if room.commit.is_none() => "slots",
-                        _ => "memory",
-                    });
+                    waits(room.why(short));
                 }
                 continue;
             }
@@ -4509,7 +4554,7 @@ impl Broker {
         let refused = self.hold(asker, load, !light, what, call, wait, asked, begins);
         match &refused {
             Some(_) => self.turned_away(asker, load, None),
-            None if !light => self.went_ahead(asker, None),
+            None if !light => self.went_ahead(asker, load, None),
             None => {}
         }
         refused
@@ -5247,9 +5292,9 @@ impl Broker {
             text.push_str(&self.trains_text(&state, conversation));
             let builds = running_builds(&state, None, None);
             if !builds.is_empty() || !state.slots.is_empty() {
-                text.push_str(&format!(
-                    "\nBuilds of chats now (one starts beside others once what builds of its kind usually take is free):"
-                ));
+                text.push_str(
+                    "\nBuilds of chats now (one starts beside others once what builds of its kind usually take is free):",
+                );
                 for build in &builds {
                     text.push_str(&format!(
                         "\n- {}: {}",
@@ -5967,17 +6012,20 @@ impl Broker {
         Ok(text)
     }
 
-    /// Takes `conversation`'s branches waiting for a merge train out of line: the text for its
-    /// agent, or None when none waited. One on its way stays.
-    pub fn withdraw(&self, conversation: &str) -> Option<String> {
+    /// Takes the branches of `asker`'s chat that wait for a merge train out of line, for a sub-agent
+    /// those it queued itself: the text for its agent, or None when none waited. One on its way stays.
+    pub fn withdraw<'a>(&self, asker: impl Into<Asker<'a>>) -> Option<String> {
+        let asker = asker.into();
+        let its = |car: &train::Car| {
+            let own = asker.agent.is_none() || car.agent.as_deref() == asker.agent;
+            own && car.conversation == asker.chat
+        };
         let (text, snapshot) = {
             let mut state = self.lock();
             let mut taken = vec![];
             for line in state.lines.values_mut() {
                 let (gone, kept): (Vec<train::Car>, Vec<train::Car>) =
-                    std::mem::take(&mut line.waiting)
-                        .into_iter()
-                        .partition(|car| car.conversation == conversation);
+                    std::mem::take(&mut line.waiting).into_iter().partition(its);
                 line.waiting = kept;
                 taken.extend(gone.into_iter().map(|car| (car, line.repository.clone())));
             }
@@ -6053,6 +6101,7 @@ impl Broker {
                         quiet_since: None,
                         warned: false,
                         told: false,
+                        own_heard: false,
                     });
                     grant_turns(&mut state.turns, now);
                     if let Some(line) = state.lines.get_mut(&id) {
@@ -6304,22 +6353,18 @@ impl Broker {
                 back.append(&mut line.waiting);
                 line.waiting = back;
             }
-            let tell = |state: &mut State, to: &str, text: String| {
-                state.outcomes.insert(to.into(), text.clone());
+            // The agent that queued it hears, or its chat's own where that one ended.
+            let tell = |state: &mut State, car: &train::Car, text: String| {
                 state.messages.push(Message {
-                    from: None,
-                    to: to.into(),
-                    agent: None,
-                    text,
-                    hand_over: false,
-                    sent: None,
-                    about: None,
+                    agent: car.agent.clone(),
+                    branch: true,
+                    ..Message::notice(&car.conversation, text)
                 });
             };
             for car in &landed {
                 tell(
                     &mut state,
-                    &car.conversation,
+                    car,
                     format!(
                         "your branch {} ({}) landed on {branch} of {repository}{}, on a merge train of {} that ran {}{}.",
                         car.branch,
@@ -6339,7 +6384,7 @@ impl Broker {
             for (car, reason, log, failed) in &ejected {
                 tell(
                     &mut state,
-                    &car.conversation,
+                    car,
                     format!(
                         "your branch {} ({}) left the merge train of {repository} without landing: {}{}. {}",
                         car.branch,
@@ -6359,7 +6404,7 @@ impl Broker {
             for car in &requeued {
                 tell(
                     &mut state,
-                    &car.conversation,
+                    car,
                     format!(
                         "your branch {} ({}) waits for the next merge train of {repository}: {}. It goes first.",
                         car.branch,
@@ -6375,29 +6420,22 @@ impl Broker {
             // Chats landing by hand hear that the main branch moved under them.
             if !landed.is_empty() {
                 let landing_key = format!("landing:{}", named::key(&repository));
-                let waiting: Vec<String> = state
-                    .turns
-                    .iter()
-                    .filter(|t| t.key == landing_key && t.conversation != line_id)
-                    .map(|t| t.conversation.clone())
+                let text = format!(
+                    "{branch} of {repository} moved{}: a merge train landed {}. Fetch it and merge it into your branch before you push.",
+                    sha.as_deref()
+                        .map(|sha| format!(" to {}", train::short(sha)))
+                        .unwrap_or_default(),
+                    plural(landed.len(), "branch", "branches")
+                );
+                let by_hand = |t: &&Turn| t.key == landing_key && t.conversation != line_id;
+                let turns = state.turns.iter().filter(by_hand);
+                let told: Vec<Message> = turns
+                    .map(|t| Message {
+                        agent: t.agent.clone(),
+                        ..Message::notice(&t.conversation, text.clone())
+                    })
                     .collect();
-                for chat in waiting {
-                    state.messages.push(Message {
-                        from: None,
-                        to: chat,
-                        agent: None,
-                        text: format!(
-                            "{branch} of {repository} moved{}: a merge train landed {}. Fetch it and merge it into your branch before you push.",
-                            sha.as_deref()
-                                .map(|sha| format!(" to {}", train::short(sha)))
-                                .unwrap_or_default(),
-                            plural(landed.len(), "branch", "branches")
-                        ),
-                        hand_over: false,
-                        sent: None,
-                        about: None,
-                    });
-                }
+                state.messages.extend(told);
                 state.landings.push(train::Landing {
                     repository: repository.clone(),
                     sha: sha.clone(),
@@ -6737,16 +6775,12 @@ fn wake_holders(state: &mut State, now: Instant) -> bool {
         }
     }
     told.retain(|(id, ..)| woken.insert((*id).clone()));
-    messages.extend(told.iter().map(|(_, to, text)| Message {
-        from: None,
-        to: (*to).clone(),
-        agent: None,
-        text: text.clone(),
-        hand_over: false,
-        sent: None,
-        about: None,
-    }));
-    !told.is_empty()
+    let woken = !told.is_empty();
+    messages.extend(
+        told.into_iter()
+            .map(|(_, to, text)| Message::notice(to, text)),
+    );
+    woken
 }
 
 /// What of other chats' work a measurement of `scope` holds until it ends, for agents: once `older` work
@@ -7024,26 +7058,12 @@ fn command_label(command: &str) -> String {
         .unwrap_or_else(|| "a build".into())
 }
 
-/// Where `asker` waits for a slot or for room: its place that has one, or else its first.
-fn place_of(state: &State, asker: Asker) -> Option<usize> {
-    let mut own = (0..state.slots.len()).filter(|at| state.slots[*at].of(asker));
-    let kept = own.clone().find(|at| state.slots[*at].granted.is_some());
-    kept.or_else(|| own.next())
-}
-
-/// Whether a measurement holds what `asker` waits for: its build or run in line, else what it was
-/// refused last, which one of GPU work alone holds where it renders, or whatever it may want to run.
-fn holds_wait(state: &State, asker: Asker) -> bool {
-    let Some(first) = state.queue.first() else {
-        return false;
-    };
-    match place_of(state, asker) {
-        Some(at) => first.holds_place(&state.slots[at]),
-        None => {
-            let refused = state.turned_away.get(&asker.who()).map(|last| last.load);
-            first.holds(asker.chat, true, refused.unwrap_or(Load::Heavy))
-        }
-    }
+/// The branches on merge trains, waiting or on their way.
+fn cars_mut(lines: &mut HashMap<String, train::Line>) -> impl Iterator<Item = &mut train::Car> {
+    lines.values_mut().flat_map(|line| {
+        let riding = line.running.iter_mut().flat_map(|train| &mut train.cars);
+        line.waiting.iter_mut().chain(riding)
+    })
 }
 
 /// The call `id` of `chat`, which the gate held as `reported`, begins now, in the reply that reported
@@ -7653,9 +7673,10 @@ fn file_safe(conversation: &str) -> String {
 }
 
 /// The memory work may still take now, commit on Windows and RAM: what is free less what the work
-/// started before usually still takes, each grant's (`Grant::usual`) less what its chat's processes use
-/// now beyond what they used as that began (its `base`, such as the chat's CLI). None when the
-/// computer cannot be read.
+/// started before still takes, each grant's (`Grant::usual`) less what its chat's processes use now
+/// beyond what they used as that began (its `base`, such as the chat's CLI). Of RAM that is what builds
+/// of a measured kind usually take: what a script may take in all, granted by the commit there is, left
+/// none of it for any other build until it ended. None when the computer cannot be read.
 fn available(
     state: &State,
     reading: Option<&machine::Reading>,
@@ -7673,22 +7694,26 @@ fn available(
             })
         })
         .unwrap_or_default();
-    // What each chat's work was granted together, and what its processes used before the first of it
-    // began: which of its agents took what, nothing tells.
-    let mut chats: HashMap<&str, (u64, u64)> = HashMap::new();
+    // What each chat's work was granted together, what of it that work usually takes, and what its
+    // processes used before the first of it began: which of its agents took what, nothing tells.
+    let mut chats: HashMap<&str, (u64, u64, u64)> = HashMap::new();
     for grant in &state.grants {
-        let (bytes, base) = chats.entry(&grant.conversation).or_insert((0, u64::MAX));
-        *bytes += grant.usual.bytes;
-        *base = (*base).min(grant.base.unwrap_or(0));
+        let its = chats.entry(&grant.conversation).or_insert((0, 0, u64::MAX));
+        its.0 += grant.usual.bytes;
+        its.1 += if grant.usual.measured {
+            grant.usual.bytes
+        } else {
+            0
+        };
+        its.2 = its.2.min(grant.base.unwrap_or(0));
     }
-    let untaken: u64 = chats
-        .into_iter()
-        .map(|(chat, (bytes, base))| {
-            let taken = used.get(chat).copied().unwrap_or(0).saturating_sub(base);
-            bytes.saturating_sub(taken)
-        })
-        .sum();
-    Some((free.saturating_sub(untaken), ram.saturating_sub(untaken)))
+    let (mut untaken, mut of_ram) = (0, 0);
+    for (chat, (bytes, usually, base)) in chats {
+        let taken = used.get(chat).copied().unwrap_or(0).saturating_sub(base);
+        untaken += bytes.saturating_sub(taken);
+        of_ram += usually.saturating_sub(taken);
+    }
+    Some((free.saturating_sub(untaken), ram.saturating_sub(of_ram)))
 }
 
 /// The memory the processes of each chat `wanted` picks out use in `reading`.

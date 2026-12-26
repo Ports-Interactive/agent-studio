@@ -1398,6 +1398,7 @@ mod tests {
             private: 0,
             began: u64::from(pid),
             system: false,
+            wants: None,
         }
     }
 

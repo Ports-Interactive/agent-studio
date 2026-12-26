@@ -478,16 +478,21 @@ Seven were sub-agents', which had asked for no turn: told that their chat held i
 and with it its chat's place in a line of over an hour.
 
 - **An agent waits for what it asked for or was refused itself**: its own reservation, turns and
-  branches (`Reservation::agent`, `Turn::agent`, `Car::agent`) and the last work the gate turned back
-  from it. A sub-agent never waits for its chat's turn. One told to land for its chat asks for the turn
-  with `pc_reserve`, which keeps the chat's place and makes that agent the one that waits, as its
-  `pc_wait` says when it has nothing of its own to wait for. A chat's own agent with nothing of its own
-  waits for what its sub-agents asked for, since one may have ended and left it that.
-- **What was turned back is remembered** (`State::turned_away`) until something of the same weight goes
-  ahead, a wait says that it may, or the reply ends. So an agent that calls `pc_wait` a while after its
-  refusal hears at once that its command may run, though the measurement ended meanwhile or its slot went
-  to the next, rather than waiting for a turn that takes an hour more. A build turned back stays what it
-  waits for while a command that builds nothing runs.
+  branches (`Reservation::agent`, `Turn::agent`, `Car::agent`) and the work the gate turned back
+  from it. A sub-agent never waits for its chat's turn or window. One told to land or to measure for its
+  chat asks for that with `pc_reserve`, which keeps the chat's place and makes that agent the one that
+  waits, as its `pc_wait` says when it has nothing of its own to wait for. A chat's own agent with nothing
+  of its own waits for what its sub-agents asked for, since one may have ended and left it that. What a
+  wait began to wait for it goes on waiting for, though another agent of the chat asks for the same
+  meanwhile (`Seen`), and both hear that it came.
+- **What was turned back is remembered**, each kind of work once (`State::turned_away`), until the like of
+  it goes ahead (of the same weight, and as heavy at least), a wait says that it may, or the reply ends. So
+  an agent that calls `pc_wait` a while after its refusal hears at once that its command may run, though the
+  measurement ended meanwhile or its slot went to the next, rather than waiting for a turn that takes an
+  hour more. A build turned back stays what it waits for while a command that builds nothing runs, or a
+  build that soon ends. A chat that hands over waits for that measurement's end too, as it is told to.
+- **A window that is open comes first**: an agent hears of the turns and branches it still waits for once
+  it measured and released. A reservation that ends under a wait ends it as an error, which names the rest.
 - **Its time report** counts the wait by what stopped its work: held by a measurement, waiting for a slot
   or room, then waiting for its window, and for its turn when that is all it waits for. A measurement
   that holds the computer beside such a wait held nothing of it, and its report leaves it out.
@@ -497,9 +502,15 @@ and with it its chat's place in a line of over an hour.
   holds, and for a sub-agent only what it asked for itself, or its chat's open window. A place in line
   goes by its name alone (`landing: true` or `name`). Of the four places given up since they are counted,
   the three that were meant had been named, and the fourth was the sub-agent's above. With nothing to
-  give back the answer names what the chat keeps (`Broker::nothing_released`).
-- **What became of a branch** on a merge train reaches the chat's own agent, never a sub-agent that
-  happens to wait, which takes other chats' messages meanwhile.
+  give back the answer names what the chat keeps (`Broker::nothing_released`). A reservation of the
+  computer that waits behind another chat's has no name, so a release gives it up only where the chat holds
+  nothing else (`Broker::release_unnamed`): a chat that held its landing turn and waited in line to
+  measure lost that place with the release that was to end its turn.
+- **What became of a branch** on a merge train is a message (`Message::branch`) for the agent that queued
+  it, or its chat's own once that one or the reply ended. A sub-agent that waits takes what other chats
+  write to its chat, whose own agent it holds up, and none of what Agent Studio tells that agent.
+- **What an agent leaves unheard** for a minute (`UNHEARD`), a turn, a window or what became of a branch,
+  its chat's own agent hears, also while it waits: a Codex sub-agent ends without a word.
 
 ## Build slots and memory grants
 
@@ -622,22 +633,25 @@ On the day before, half of the builds had started without asking (their commands
 folder, as a landing turn names it, so that every checkout and worktree of a repository shares its kinds,
 or the folder outside one, where the CLI reports the command runs (the hook's `cwd`, a sub-agent's
 worktree included, else the chat's folder). The broker keeps of the last ten builds of each kind what it
-took at its most (`peaks.json`), held on average while it ran (`means.json`) and kept busy of the
-processor's threads (`threads.json`), beside the history. They are read with every look at the computer
-while the build's grant holds, beyond what its chat's processes used as it began, and count once it ran ten
-seconds, its chat's compilers were seen (one that compiled nothing, or one inside WSL, would teach its kind
-to ask too little) and nothing else of its chat held memory beside it (`keep_peak`).
+took at its most (`peaks.json`), held on average while it ran (`means.json`) and how many of the
+processor's threads it wanted (`threads.json`), beside the history. They are read with every look at the
+computer while the build's grant holds, beyond what its chat's processes used as it began, and count once it
+ran ten seconds, its chat's compilers were seen (one that compiled nothing, or one inside WSL, would teach
+its kind to ask too little) and nothing else of its chat held memory beside it (`keep_peak`). An agent told
+that a slot is free for one build may run another on it: that one is sized and taught by its own kind.
 
-Builds do not peak together. Over an hour of this computer's readings (2026-12-26), four at once held 65%
-of the sum of their peaks at most in the median, and 82% in 98 of 100, and each one more took 2 GB of what
-was free. So averages are what adds up, and the way from there to a peak partly
-evens out (`Usual`):
+Builds do not peak together. Over two and a half hours of this computer's readings (2026-12-26), four at
+once held 63% of the sum of their peaks at most in the median, and 86% in 98 of 100. So averages are what
+adds up, and the way from there to a peak partly evens out (`Usual`):
 
 - `bytes`, what one holds on average: the mean of those ten, or 55% of its mean peak where only peaks are
   known;
 - `spread`, how far one may go above that: to its mean peak, and as far as the peaks of its kind differ,
   the squares of both added. A kind measured once or twice is taken to differ as kinds usually do (60%);
-- `threads`, those it keeps busy: three where none was measured.
+- `threads`, those it wants: running or ready to run (`machine::wanted`), and six where none was
+  measured. What a build gets instead shrinks as the processor fills, which would let ever more start: over
+  21 minutes of a full processor 28 builds got 3.7 on average of the 5.5 they wanted, one of them 4 of 21.
+  Linux tells no such threads here, and a build there teaches the processor time it got.
 
 A build new in its repository goes by the same commands in others once five of their builds were measured,
 else by its program's builds (`Broker::usual`), so that a first `cargo doc` in a new clone is a `cargo`
@@ -648,15 +662,19 @@ build and no Unreal one.
 - the commit free, less what the work under way still takes to its averages, to hold its own average and
   twice the common spread (`CARE`; the root of all spreads squared and added, its own among them), with half
   a gigabyte left;
-- some RAM left once the others hold their averages. Short of RAM the computer slows down rather than fail,
-  and idle programs give theirs up, so that it asks no more than that;
-- no more threads than half as many again as the computer has, counting what the builds under way usually
-  keep busy and its own.
+- some RAM left once the other builds hold their averages. Short of RAM the computer slows down rather than
+  fail, and idle programs give theirs up, so that it asks no more than that. What a build script, a game or a
+  test run is granted is what it may take in all, sized by the commit there is, and leaves RAM only as it
+  takes it: counted whole, one script with 40 GB of commit and 18 of RAM free let no other build start until
+  it ended;
+- no more threads than three times as many as the computer has, counting what the builds under way usually
+  want and its own.
 
-What it waits for its agent, `pc_status` and the window say: `memory` or `processor`, and `line` for the
+What it waits for its agent and the window say (`Room::why`): `memory` or `processor`, and `line` for the
 builds behind it, brought up to date with every look. Where the computer's memory cannot be read, one build
 runs for each eight cores as before (`slots`). A build the gate let start counts from then on, before its CLI
-reports it.
+reports it, and a merge train once it compiles. One that did not ask, as the user's own do not, counts as
+running, and what it holds as memory that is not free, but nothing is set aside for what it may still take.
 
 **A kind never measured** anywhere, and a build whose script or tools go by its grant, as bluevox's
 `Tools/Build.ps1` does, or by the memory free, as Unreal's own tools do, starts beside others with 10 GB
@@ -667,16 +685,19 @@ two heavy builds together took free commit from 17 GB to 2.3.
 
 **How it was judged.** Two days of the chats' builds, 4,028 of them, ran again on simulated computers under
 2.0.2's rule and this one: each agent asked for its next build as long after the last as it had, builds
-grew and shrank as recorded ones did, all that wanted the processor shared it, other programs came and went
-with their memory, and an agent whose build ran out of memory asked for it again. Each figure is the average
-of 24 such computers, and those of builds that ran out of memory vary by a tenth to a half.
+grew and shrank as recorded ones did and wanted half as many threads again as those had got, all that wanted
+the processor shared it, other programs came and went with their memory, and an agent whose build ran out of
+memory asked for it again. The waits are the average of 24 such computers, and the builds that ran out of
+memory, whose number varies much from one to the next, the median.
 
 | Commit left to builds, in the middle | Waits in 2.0.2 | Now | Out of memory in 2.0.2 | Now |
 | --- | --- | --- | --- | --- |
-| 50 GB | 24 h | 9 h | 9 | 10 |
-| 45 GB, others wanting 28 of 32 threads | 60 h | 29 h | 17 | 20 |
-| 35 GB, others wanting 28 of 32 threads | 143 h | 76 h | 241 | 377 |
-| 25 GB | 336 h | 201 h | 826 | 952 |
+| 50 GB | 34 h | 13 h | 6 | 3 |
+| 45 GB, others wanting 28 of 32 threads | 91 h | 42 h | 18 | 15 |
+| 35 GB, others wanting 28 of 32 threads | 195 h | 110 h | 97 | 74 |
+| 25 GB | 392 h | 244 h | 349 | 333 |
+
+Builds ran 4 to 13% longer beside each other, two or three at once on average and up to eleven.
 
 What did not help was left out:
 
@@ -686,9 +707,11 @@ What did not help was left out:
   no less time lost in all;
 - **peaks in place of averages**: half as much waiting again;
 - **waiting for idle threads**: up to eight times the waits, as the processor is often full whatever builds
-  do (this computer's was through an hour of readings). With builds that keep many threads busy, though, no
-  bound at all let them take 60% longer and up to three times as many run out of memory, and a bound at the
-  computer's own thread count doubled their waits;
+  do (this computer's was through two hours of readings);
+- **a lower bound on the threads wanted**: were builds to want four times as many as recorded, one at half
+  as many again as the computer has saved nothing, and at its own number builds waited longer than before.
+  Without any they lose no more time here, where memory runs out first, but a computer of much memory and few
+  cores would start all of them at once;
 - **letting a later build pass** one that waits for memory, or **having a build wait though no other runs**:
   no difference.
 
@@ -775,7 +798,9 @@ A turn **outlives the reply that took it** by five minutes (`TURN_KEEP`, request
 message the user sent ended a reply waiting on its build, and its chat lost the landing turn and its
 place, going back to the end of the line): the chat's next reply takes it on as it starts
 (`run_started`), held or still in line, and it ends only once that time passed with no reply of its
-chat (`watch_turns`, `endedBy: "reply"`). Closing the chat (Move to History, deleting it) ends it at
+chat (`watch_turns`, `endedBy: "reply"`). A reply that takes its chat over from one that only waits
+begins before that one ends, which hands it the turn (`run_ended`); until 2026-12-26 the turn ended five
+minutes later, though the chat worked on. Closing the chat (Move to History, deleting it) ends it at
 once (`chat_closed`, from `release_conversation` with `closed`).
 
 A turn whose holder's work **stalls** goes to the next in line (requested 2026-11-26, after a build

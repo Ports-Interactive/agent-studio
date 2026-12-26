@@ -822,6 +822,28 @@ fn a_thumb_that_is_held_still_leaves_the_chat_following() {
     assert!(!chat.follows());
 }
 
+/// The end rests on a whole pixel of the display, and so up to one lower than the thumb's bottom is.
+#[test]
+fn the_thumb_at_its_bottom_has_the_chat_at_its_end_however_long_it_is_held_there() {
+    let mut chat = Chat::new(20);
+    chat.column.lay_out_whole(true);
+    chat.turns_out("r3", 100.4);
+    chat.rest();
+    chat.column.start_drag();
+    let most = chat.column.length() - VIEW;
+    chat.column.scroll_to(most - 40.);
+    chat.frame();
+    assert!(!chat.follows());
+    // It tells of its place each time the pointer moves, wherever beside it that is.
+    for _ in 0..3 {
+        chat.column.scroll_to(most);
+        chat.frame();
+        assert!(chat.follows());
+    }
+    chat.column.end_drag();
+    assert!(chat.follows() && !chat.column.is_moving());
+}
+
 #[test]
 fn the_wheel_turned_down_on_the_way_to_the_end_only_hastens_it() {
     let mut chat = on_its_way();
@@ -977,6 +999,29 @@ fn what_closes_to_a_line_makes_the_chat_shorter_whatever_was_guessed_of_that() {
     assert!(chat.follows() && chat.column.is_moving());
     chat.rest();
     assert_eq!(chat.at("call2"), 400.);
+}
+
+/// Those out of sight are no other: nothing but this would measure them before the chat is laid out.
+#[test]
+fn what_closes_out_of_sight_leaves_the_chat_on_its_way_whatever_was_guessed_of_that() {
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    for (row, height) in [("a", 60.), ("b", 60.), ("line", 25.), ("more", 25.)] {
+        chat.high(row, height);
+    }
+    chat.says("m20", &["r20"]);
+    chat.rest();
+    chat.comes("m20", &["r20", "a", "b", "call1"]);
+    chat.frame();
+    let at = chat.at("r20");
+    assert!(at > 390., "what comes after it is out of sight");
+    chat.column.touched(Some(at + 1.));
+    chat.opens("m20", &["r20", "line", "more", "call1"]);
+    chat.frame();
+    assert_eq!(chat.at("r20"), at);
+    assert!(chat.follows() && chat.column.is_moving());
+    chat.rest();
+    assert_eq!(chat.at("call1"), 400.);
 }
 
 /// What is said in a few words is no such text, however much is done after it.

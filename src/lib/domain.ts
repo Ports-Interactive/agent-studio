@@ -61,7 +61,7 @@ import { snoozesSchema } from './snoozes.ts';
 import { pinsSchema } from './pins.ts';
 import { sidebarOrderSchema } from './sidebar-order.ts';
 import { comparisonsSchema } from './comparisons.ts';
-import { chatWorktreeSchema } from './chat-worktrees.ts';
+import { chatWorktreeSchema, lastBranchSchema } from './chat-worktrees.ts';
 import { sendersSchema, startedBySchema } from './started-by.ts';
 import {
   workflowSchema,
@@ -189,6 +189,9 @@ export const preferencesSchema = z.object({
   // The folders whose new chats start in a worktree of their own, as last chosen there, by
   // `locationKey` (docs/WORKTREES.md). On this device only.
   worktreeFolders: z.array(z.string()).optional(),
+  // The branch last chosen for a new chat in each folder, by `locationKey`, which the next ones
+  // there start from (docs/WORKTREES.md). On this device only.
+  branchByFolder: z.record(z.string(), lastBranchSchema).optional(),
 });
 export type Preferences = z.infer<typeof preferencesSchema>;
 // One part of a message: reasoning, text, or a call, comment or note of the work.

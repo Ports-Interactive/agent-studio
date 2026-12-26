@@ -4,8 +4,8 @@ use super::{
         super::seen_end::AT_END,
         glide::{Glide, Rise},
     },
-    At, BEGINS, Blank, Column, Follows, Frame, Goes, Group, HAIR, LEAST, Laid, Place, Spot, Step,
-    Touch,
+    At, BEGINS, Blank, Column, FAR, Follows, Frame, Goes, Group, HAIR, LEAST, Laid, Place, Spot,
+    Step, Touch,
 };
 use std::time::Duration;
 
@@ -407,9 +407,25 @@ impl Column {
         let laid = self.from(at, y, Blank::Any)?;
         let following = match laid.space > 0. {
             true => self.following,
-            false => self.is_at_end(&laid),
+            false => self.is_at_end(&laid) || self.following && self.goes_on(touch),
         };
         Ok(Laid { following, ..laid })
+    }
+
+    /// Whether what was pressed grows by itself at the chat's end, with no more than a line below it. Its
+    /// reader opened it to see that come, so the chat goes on following its end.
+    fn goes_on(&self, touch: &Touch) -> bool {
+        let Some((at, _)) = touch.anchors[1] else {
+            return false;
+        };
+        let rows = &self.groups[at.message].rows;
+        if rows.get(at.row).is_none_or(|row| !row.piece.goes_on) {
+            return false;
+        }
+        let own = rows[at.row + 1..].iter().map(|row| row.height);
+        let later = self.groups[at.message + 1..].iter();
+        let below: f64 = own.chain(later.map(|group| group.height)).sum();
+        below < FAR
     }
 
     /// How far below the view the end of the column lies, laid out as `laid` from its first row.

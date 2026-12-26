@@ -1432,6 +1432,30 @@ export async function mockDesktop(page: Page, mode = 'success') {
                   ],
             };
           }
+          if (command === 'read_live_output') {
+            // What a command prints while it runs: `liveOutputs` by its call, as text so far with
+            // `over` once it ended. An ask waits, as the app's does, until there is more.
+            const state = window as any;
+            (state.liveOutputCalls ??= []).push(args);
+            const { from = 0, seen = 0, known = false } = args.after ?? {};
+            for (;;) {
+              const printed = state.liveOutputs?.[args.toolId];
+              const text: string = printed?.text ?? '';
+              const over = printed?.over === true;
+              if (!args.after || over || text.length !== seen || !!printed !== known) {
+                const ended = Math.max(text.lastIndexOf('\n') + 1, from);
+                return {
+                  lines: text.slice(from, ended),
+                  line: text.slice(ended),
+                  from: ended,
+                  seen: text.length,
+                  known: !!printed,
+                  over,
+                };
+              }
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+          }
           if (
             command === 'read_tool_output' ||
             command === 'read_tool_output_image' ||

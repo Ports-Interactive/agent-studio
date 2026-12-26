@@ -253,7 +253,9 @@ fn what_changed_is_of_one_reply_or_of_the_chat(cx: &mut TestAppContext) {
     assert!(!desk.is_shown("file/src/tide.ts"));
     // The first of them shows its lines, the others once they are asked for.
     desk.is_seen("+2");
-    desk.click("file/readme.md");
+    desk.is_seen("readme.md:  x\n+y");
+    desk.click("file/src/wind.ts");
+    desk.is_seen("wind.ts: ");
     desk.is_told("two files with their lines");
     desk.click("tab/Whole chat");
     assert!(desk.is_shown("file/src/tide.ts"));

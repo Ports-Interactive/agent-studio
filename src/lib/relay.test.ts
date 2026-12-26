@@ -1494,6 +1494,51 @@ describe('real HTTP relay', () => {
     expect((await f.call('GET', `jobs/${views.id}`)).body.result).toEqual(drawn);
     expect((await f.call('GET', `jobs/${views.id}`)).status).toBe(404);
   });
+  it('routes what a running command prints from its reader’s place on, and keeps none of it', async () => {
+    const f = await fixture();
+    await f.call(
+      'POST',
+      'heartbeat',
+      { environmentId: f.target, connections: [], running: [] },
+      f.target,
+    );
+    const args = {
+      runId: crypto.randomUUID(),
+      toolId: 'claude:toolu_01',
+      connectionId: crypto.randomUUID(),
+    };
+    const after = { from: 4, seen: 6, known: true };
+    const job = (args: Record<string, unknown>) => ({
+      id: crypto.randomUUID(),
+      source: f.source,
+      target: f.target,
+      method: 'liveOutput',
+      args,
+    });
+    for (const invalid of [
+      { ...args, path: '/tmp/claude/tasks/b1.output' },
+      { ...args, runId: '../run' },
+      { ...args, toolId: '' },
+      { ...args, after: { ...after, from: -1 } },
+      { ...args, after: { from: 4, seen: 6 } },
+    ])
+      expect((await f.call('POST', 'jobs', job(invalid))).status).toBe(400);
+    expect((await f.call('POST', 'jobs', job(args))).status).toBe(200);
+    const next = job({ ...args, after });
+    expect((await f.call('POST', 'jobs', next)).status).toBe(200);
+    await f.call('GET', 'jobs', undefined, f.target);
+    const result = { ...after, lines: 'Synthetic live output\n', line: '', over: false };
+    expect(
+      (await f.call('PUT', `jobs/${next.id}`, { status: 'complete', events: [], result }, f.target))
+        .status,
+    ).toBe(200);
+    expect((await f.call('GET', `jobs/${next.id}`)).body.result).toEqual(result);
+    expect(JSON.stringify((await f.call('GET', 'workspace')).body)).not.toContain(
+      'Synthetic live output',
+    );
+    // It leaves as soon as its reader has it.
+    expect((await f.call('GET', `jobs/${next.id}`)).status).toBe(404);
+  });
   it('routes reads of the tables, documents and videos a reply showed by their call alone', async () => {
     const f = await fixture();
     await f.call(

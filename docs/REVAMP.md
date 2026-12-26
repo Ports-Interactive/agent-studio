@@ -172,6 +172,9 @@ user's words on each round decide where the two differ. For the window:
   which chats were snoozed.
 - A chat that stands out of its folder, under Back again, Snoozed or Pinned, says at the end of its row which that is,
   with its icon, and with that alone in a narrow list. The page says it nowhere there.
+- Back again and Snoozed stand by project, as the folders do, and the first chat of each alone names it, under a line
+  that parts it from those before. The user picked that of four ways drawn for them on 2026-12-26. The page has them as
+  they were snoozed.
 - A workflow's graph is arranged as the page arranges its samples and goes on from there for what those have not:
   branches with room for all they lead to, lines past several rows, loops in loops, and hundreds of steps
   (`native/src/workflows/graph/lay.rs`).
@@ -234,4 +237,4 @@ All else of it is built (2026-12-25).
 
 The window also has what the page has no place for, since nothing of today's may be lost: Stop while a question is
 open, 5-hour limits beside the weekly ones, costs per hour worked, the prompt a reply was sent with, and the computer's
-meters in full above the buttons of the sidebar's foot.
+meters in full on the row of the sidebar's foot or above it.

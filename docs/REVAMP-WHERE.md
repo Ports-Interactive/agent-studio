@@ -28,7 +28,7 @@ be lost on the way: a part is done once each of its lines works.
 | Menu of a row: fork, snooze, pin, worktree, delete | The same menu as ⋯ in the chat, with Rename, which is new |
 | New: a look at a chat on hover, with its whole name | Beside the list; can be switched off |
 | Width of the sidebar | Dragged at its edge, as now; pulled far in it becomes a rail |
-| Meters of processor, memory and graphics | Stay: small among the buttons, or in full above them (Customize, Foot of the sidebar), and say in words when something waits |
+| Meters of processor, memory and graphics | Stay: small among the buttons, or in full on their row or above it (Customize, Foot of the sidebar), and say in words when something waits |
 | Those meters as a button alone | Builds and reservations, a button of the foot that leads to the same page |
 | Reservations gauge | Joined with the meters |
 | Shut down when chats finish | The head of Now, and Ctrl K |

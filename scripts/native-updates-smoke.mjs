@@ -206,8 +206,7 @@ async function main() {
     publish('0.3.2');
     await ready(updated);
     await updated.picture(join(qa, 'ready.png'));
-    await updated.click('Button', 'Settings');
-    await updated.click('Button', 'This computer');
+    await updated.settings('This computer');
     await updated.press(await updated.reach('CheckBox', 'Keep running in the tray'));
     await until('The choice kept', () => {
       const file = join(data, 'tray.json');

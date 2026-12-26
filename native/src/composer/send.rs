@@ -169,16 +169,19 @@ fn beside(chat: &str, cx: &App) -> Option<Scratch> {
     let workspace = cx.model().workspace.read(cx);
     let row = workspace.row(chat)?;
     let location = row.project();
-    let computer = location.as_ref().map(|location| {
-        let fleet = &workspace.settings().fleet;
-        fleet.computer_of(location)
-    });
+    let settings = workspace.settings();
+    let computer = location
+        .as_ref()
+        .map(|location| settings.fleet.computer_of(location));
+    let last_branch = location.as_ref();
+    let last_branch = last_branch.and_then(|at| settings.preferences.last_branch(at));
     Some(Scratch {
         id: new_id(),
         computer: computer.unwrap_or_default(),
         location,
         settings: row.settings.clone(),
         created_at: format::now(),
+        last_branch,
         ..Scratch::default()
     })
 }

@@ -144,6 +144,7 @@ import {
   type ImportSource,
   type SourceChats,
 } from './imports';
+import { followOutput, livePartSchema, type LivePlace, type LiveText } from './live-output';
 import { mcpActionSchema, type McpAction, type McpResult } from './mcp';
 import { pluginActionSchema, type PluginAction, type PluginResult } from './plugins';
 import {
@@ -1297,6 +1298,7 @@ export const chatsRunningForOthers = (): string[] => [
 // Optional reads never keep this device from disconnecting; late results are discarded.
 function workspaceNoticeRead(method: RelayJob['method'], args: Record<string, unknown>) {
   return (
+    method === 'liveOutput' ||
     method === 'toolOutput' ||
     method === 'toolOutputImage' ||
     method === 'toolOutputModel' ||
@@ -3626,6 +3628,7 @@ async function localCall(
     mcp: 'manage_mcp',
     plugins: 'manage_plugins',
     nativeInstructions: 'read_native_instructions',
+    liveOutput: 'read_live_output',
     toolOutput: 'read_tool_output',
     toolOutputImage: 'read_tool_output_image',
     toolOutputModel: 'read_tool_output_model',
@@ -4086,6 +4089,26 @@ export async function readToolOutput(
   const read = () =>
     routed('toolOutput', { runId, toolId, connectionId, ...(full ? { full } : {}) }, connectionId);
   return toolOutputSchema.parse(await largeRead(connectionId, read));
+}
+/** How long it is before more of a command is asked for: here, and through the relay. */
+const LIVE_RESTS = [80, 700] as const;
+/**
+ * Tells what the command of a call prints while it runs, from where `text` ends, until it is over or
+ * what this returns is called (src/lib/live-output.ts). Its computer reads it only meanwhile.
+ */
+export function watchOutput(
+  { runId, toolId, connectionId }: { runId: string; toolId: string; connectionId?: string },
+  follows: { text?: LiveText; waits: boolean; tells: (text: LiveText) => void },
+): () => void {
+  const read = async (after?: LivePlace) =>
+    livePartSchema.parse(
+      await routed(
+        'liveOutput',
+        { runId, toolId, connectionId, ...(after ? { after } : {}) },
+        connectionId,
+      ),
+    );
+  return followOutput({ ...follows, read, rest: LIVE_RESTS[remoteTarget(connectionId) ? 1 : 0] });
 }
 /**
  * One 3D model of a finished tool call's result, whole: as raw bytes from this computer's own

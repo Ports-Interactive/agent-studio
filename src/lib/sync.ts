@@ -948,6 +948,7 @@ export type RelayJob = {
     | 'context'
     | 'mentions'
     | 'nativeInstructions'
+    | 'liveOutput'
     | 'toolOutput'
     | 'toolOutputImage'
     | 'toolOutputModel'

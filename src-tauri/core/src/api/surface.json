@@ -65,6 +65,7 @@
     "read_checkpoint_chats",
     "read_context",
     "read_instruction_files",
+    "read_live_output",
     "read_native_instructions",
     "read_project",
     "read_saved_chats",

@@ -1,5 +1,71 @@
 # Verification — 2026-09-08
 
+## A new chat begins with the branch last chosen in its folder — 2026-12-26
+
+The user: "Save/keep the latest branch I selected when creating a new chat/session".
+
+- Reading: a new chat kept the agent, the model and Worktree of the one before, and not its branch: each began on the one its folder is on. A worktree leaves the folder where it is, so whoever makes one after another from elsewhere chose that branch every time. The user's eight chats from `2.0` since 2026-12-18, five of them on this day, all began in a folder on `development`.
+- Change, in 2.0's window and on the page a phone has ([WORKTREES.md](WORKTREES.md#what-is-remembered)): the branch chosen for a new chat is the next one's in that folder on that device, through a restart too. It counts as it is chosen, sent or not, and by its name.
+- It never takes the folder itself from where its reader, or an agent, has put it since. One chosen for a worktree is for worktrees alone: with Worktree off a chat starts where the folder is. One chosen without a worktree is the next chat's too while the folder is where it was then, and no longer once a chat has put it there.
+- A draft goes on from the branch it began with, whatever is chosen for others meanwhile, after a restart too. With nothing left to choose, no draft would have had a branch of its own, and each would have gone along with the last choice for another.
+- Tests: the rules in both languages with the same cases, saved drafts, and in the whole window and on the page each way from one new chat to the next. Six rules of the page were broken on purpose, one at a time, and a test failed for each.
+- All 1,734 tests of `native` pass on the merged code, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+- The page: `npm run check` and the 1,123 unit tests that reach what changed on the merged code, all of them before it was merged, and the 108 browser tests of new chats, their folders and drafts, comparisons and workflows, in Edge and the tagged ones in WebKit. Beside a dozen other chats' work 28 unit tests and five browser tests missed time limits, and passed alone with more. The last of the five, a workflow's start, failed three times of three on `2.0` without the change as well, a moment before it passed three of three with it.
+- In the real window, on a desktop nobody sees, over a git repository made for it: a branch chosen for a worktree is the next new chat's, and still there after the app was closed and opened again; with Worktree off the folder's own shows, and one chosen for the folder itself holds until `git switch` puts the folder elsewhere. A message sent after such a restart had its worktree made from that branch, a real Claude (Haiku) answered in it, and the folder stayed on `main`. Also `native-window-smoke`, `native-drafts-smoke` and `native-composer-smoke`, whose first run wrote before its window had the keyboard, and which passed twice after it.
+- Not exercised: a real phone, and other computers over the real relay, for which each side has its tests.
+- Choices of mine, not confirmed: each folder on each device has a branch of its own; it counts as chosen, not as sent; what a branch chosen for a worktree means with Worktree off. The branch `development`, 1.x's, does not have the change.
+
+## Snoozed chats stand by project — 2026-12-26
+
+The user: "Can you also group/sort the snoozed by their project? (give some options for me to pick before proceeding)".
+
+- Asked first: four ways, drawn as the window draws its rows, at the width of the user's sidebar and with their nine snoozed chats, five of `bluevox` and four of `bluevox-next`. A heading for each project; sorted, each row naming its own; sorted, named once; and first in their own folder. They picked the third.
+- Change (`native/src/sidebar`, `window.css`): Back again and History's Snoozed list the chats of a project together, the projects in the order the folders have in every list, in each the chat snoozed last first, and in Back again those a usage limit let go of after them. The first of a project alone ends with the icon and the name, so that the other titles get the whole row, and a line parts it from the project before. As that chat goes, the next one names the project, where it was. Assistive technology hears the project of each. Pinned chats stay in the order their user gave them.
+- The page that 1.x and the Viewer share sorts its Snoozed and its Limit reset cards the same way (`byProject` in `src/lib/locations.ts`). Each keeps the icon of its folder.
+- Found by its pictures: a line one pixel high came out one or two pixels of a display at 150% thick, by where it fell, so that two in one box differed. It is drawn as the one between two days is by now, which is as strong everywhere.
+- Tests: how the projects stand and what begins each, the room between two, the snoozed chats of a folder that is moved by hand, and in the whole window both lists with their labels, their names as they are read aloud and the next chat's place as the first goes. The lists that change by chance have projects among their snoozed rows now; their long run, 60,000 lists of 40 changes each, never ran in a debug build, as its seeds went past 64 bits, and does. All 1,726 tests of `native` pass on the merged code, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; and `native-window-smoke` in the real window.
+- The page: `npm run check`, the unit tests of what changed and those that read the source, `snooze.spec.ts` in Edge with a new test of two projects, its test of the phone's list in WebKit as well, and in Edge the tests of the Limit reset cards and of the folders' order. The first run, beside a dozen other chats' work, missed time limits while the page server warmed up, and passed with more time.
+- Looked at over the user's own list, both tabs, at 433 px (kept on the computer), and over the sample world in the first look, the light one, in pixels, as a terminal, and in the compact one with two lines to a row.
+- Choices of mine, not confirmed: the chats a usage limit let go of go along with the others; with two lines to a row every row names its folder on its second line, as all rows do in that look; the cards of the page a phone has.
+
+## What a command prints shows while it runs, on 2.0 — 2026-12-26
+
+The user: "Is it possible to see the live output of the shell? Is there any cost to this?", and then "I'm asking more visually, it wouldn't change anything to agents, I just want to know if I could see what the command is outputting in real time and if that can affect the performance of the command itself (the command run end up slower)". Measured first, then offered for 2.0 (open a running command and see its lines appear as they print), the user: "Yes".
+
+- Does it slow the command? Measured before it was built, on the reserved computer, with commands that write straight into a file as Claude Code's do and a reader that reads what is new ten times a second or rests, in turns, eight pairs of each ([PERFORMANCE.md](PERFORMANCE.md#what-a-running-command-prints)): 0.27% for 400,000 lines as fast as they come (95%: -2.95 to 1.02%), -0.04% for a line every 4 ms from a command at work on a core (-0.94 to 0.35%), -0.72% with all 32 cores at work (-3.09 to 1.97%). The finished window takes 0.15 of a core more while a real Claude's open command prints 250 lines a second, in a development build. The agent is sent none of it, so it costs no token.
+- Change ([CAPABILITIES.md](CAPABILITIES.md#commands-inputs-and-results)):
+  - The core finds the file Claude Code has a shell command print into, by the task its lines name, and keeps what Codex sends as it comes (`live_output.rs`). `read_live_output` answers what came since a reader's place, and other devices ask it through the relay (`liveOutput`).
+  - An open command shows its lines as they come, and then its result in their place: in 2.0's window (`work/printing.rs`) and on the page a phone has (`live-output.ts`).
+  - Results a CLI shortened are whole now: Claude Code's past 30,000 characters, Codex's past a megabyte. A command in the background has what it printed as its result.
+- What the checks found, and mended:
+  - Whoever waited as a command ended missed the lines it printed last.
+  - An end Codex tells twice left the shortened output in the place of the whole one.
+  - The words a launch returns counted as the result of a command in the background, which was then not read at all.
+  - The relay's image lacked the new file, for which the relay would not have started.
+  - A window nobody sees went on reading, the live text of every command stayed until its chat was left, and a file that is not found was looked for ten times a second, through 322 folders here.
+  - For its first seconds a command said that what it prints comes at its end. It says so after ten seconds in which nobody told where that is.
+  - Two places draw lines of code that assistive technology was not told of, the source of a page and the lines of a file's changes, which showed once the tests were told of the lines a frame draws.
+- With the real CLIs, on Windows 11: Claude Code 2.1.358 (Haiku), a command in the foreground read 6.8 s before its end, whose 80 KB were kept whole, one in the background, and one in a WSL distribution, whose file Windows read line by line as it was written; Codex 0.180.0, 40,006 lines and 1.6 MB, kept whole. `native-reply-smoke` opens a real Claude's command in a real window on a desktop nobody sees, reads its lines as they come, and its result after them.
+- Beside the design at two new places, `prints` and `printed` (`native/pictures/mock/prints.mjs`): the last five lines unopened lie where the design has them, and all of them once opened. The window shows the command itself above them as well, as it does for one that ended.
+- Checks on the code as pushed, on Windows 11, beside other chats' builds:
+  - `native`: 1,720 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`. A new one opens the command at the end of a chat longer than its window, whose lines have to come into sight.
+  - `src-tauri`: the core's 1,429 tests, and 1,428 of them again as the window has it, the server's and 1.x's window; Clippy on all three crates; `cargo fmt --check`. Two that measure what real programs take of the processor failed beside the builds and passed alone, three times of three.
+  - The page: `npm run check`, 1,808 unit tests, of which three ran into their 5 seconds beside the builds and passed with more, and the 111 browser tests of all that shows calls.
+  - Real windows: `native-reply-smoke`, `native-window-smoke` and `native-started-chats-smoke`.
+- Known and left: a press while the chat is on its way to its end stops it from following (reported the same day, and mended in a chat of its own). A command opened in that moment therefore prints on below the view.
+- Not exercised: Gemini, which tells nothing of a command before its end; a phone over the real relay, of which each side has its tests; Codex in the new window; what an open command takes of the processor in the app as it ships.
+- Choices of mine, not confirmed: a chat that follows its end goes on doing so as the command there is opened; a line that tells of an error is red while its command runs, and plain once that went well; an open command says that its output comes at the end after ten seconds in which nobody told where it prints.
+
+## The computer's meters on the row of the buttons in 2.0 — 2026-12-26
+
+The user, on what the entry of the meters in full tells: "Can you add option where it's on the same row as the rest? (rather than 2 rows)".
+
+- Change (`native/look/window.css`, `native/src/resources`): Customize → Foot of the sidebar → This computer has Same row between Compact and Full. It has Full's bars among the buttons, where they take all the room those leave. As that gets short the percentages give way, then the names, where the bars stand upright as the small ones do, and what waits at last; the buttons never do. Which of these shows goes by the room alone and never by the numbers, so that nothing comes and goes at 100%.
+- However the meters stand they have their room from the window's first frame now. The small ones pushed the buttons after them aside as the first reading came.
+- Tests: the ones of the meters go through all three ways they can stand. All 1,706 of `native` pass, 22 opt-in ones ignored. Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+- Looked at in sidebars of 196 to 477 px with three to six other pieces, with a build that waits and without, all three at 100%, before the first reading and hovered, in the first, light, pixel and terminal looks and with larger text; and the same sheet laid out in Edge at 23 such widths, where nothing is cut or lies over anything. Full is the same to the pixel as before.
+- In the real window (on a desktop nobody sees): Same row, chosen by way of the drawing, is kept, and another start has it there from the first moment on, where nothing moves. `native-window-smoke` passes. It and `native-updates-smoke` go to This computer in Settings another way now, since the foot has a button of that name from the start; the second was not run again.
+
 ## The message box of 2.0 is Tall from the start — 2026-12-26
 
 The user: "Make the tall chat box the default style". On their own device Customize → Message box → Shape said Tall already.

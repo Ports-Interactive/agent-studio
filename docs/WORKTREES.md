@@ -29,7 +29,8 @@ main, Worktree from main, or Commit · a1b2c3d for a folder on no branch). Tab g
 field to Worktree, Shift+Tab back, and Tab again on past the button, to Model. The popover opens
 above the row, over the message.
 
-Branch starts on the branch the folder is on, or its commit when it is on none. Its list has the
+Branch starts as the one last chosen in the folder ([below](#what-is-remembered)), and before any
+was, on the one the folder is on, or its commit when it is on none. Its list has the
 repository's branches and its remotes' as last fetched, one entry a name: the folder's own, the
 repository's main one, then the most recently committed. Beside a name it says Current, Worktree
 (another worktree has it, whose folder shows on hover) or the remote that has it, when the
@@ -39,17 +40,43 @@ chat starts; nothing is fetched.
 
 Worktree is off unless the last new chat in that folder turned it on, which each device remembers
 (`preferences.worktreeFolders`). A draft keeps both choices, one that chose no worktree following
-its folder's last choice, and another folder or computer starts them afresh.
+its folder's last choice, and another folder or computer has its own.
 
 Neither shows for Standalone chats, for a folder outside git, ignored by its repository or in one
 without a commit, for workflow chats, while Compare is on (its runs have worktrees of their own),
 or for a computer whose app does not answer about repositories.
 
+## What is remembered
+
+A new chat begins with the branch last chosen for one in its folder, as it does with the model last
+chosen (requested 2026-12-26: "Save/keep the latest branch I selected when creating a new
+chat/session"). Until then each began on the folder's own, so whoever starts one worktree after
+another from a branch the folder is not on had to choose it every time. Each device remembers it for
+each folder (`preferences.branchByFolder`), as it is chosen and whether or not that chat is ever
+sent, by its name: worktrees go on being made from it wherever the folder goes. One the repository
+has no more gives way to the folder's own until it comes back.
+
+Without a worktree the chat's branch is where its folder is put, so there a remembered one holds for
+less, and a chat for which none was chosen never takes the folder from where its reader, or an agent,
+has put it since:
+
+- One chosen for a worktree is for worktrees alone. Turning Worktree off shows the folder's own
+  branch, and turning it on again the one last chosen.
+- One chosen without a worktree is the next chat's too while the folder is still where it was then
+  (`on`, its branch or commit), and no longer once a chat has put it there: from then on the folder's
+  own branch says where chats in it start.
+
+A draft goes on from the branch it began with (`lastBranch` of its scratch chat), whatever is chosen
+for others meanwhile, through a restart and on other devices too.
+
+The rules are `askedBranch` and `asLastBranch` in `src/lib/chat-worktrees.ts`, and `asked` and
+`as_last` in `native/src/worktrees/repository.rs`, with the same tests.
+
 ## Starting on a branch
 
 Without a worktree, sending the first message puts the folder on the branch chosen, when it is on
 another, as `git switch` does: a remote's branch becomes one of the repository's own that follows
-it, and uncommitted changes stay in the folder. A chat that chose no branch changes nothing.
+it, and uncommitted changes stay in the folder. A chat that asks for no branch changes nothing.
 
 - **Changes in the way.** When the switch would overwrite uncommitted changes, a dialog says how
   many files and lines they are, and the reader stashes them (untracked files too, as "Agent Studio:

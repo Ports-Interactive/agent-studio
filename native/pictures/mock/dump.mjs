@@ -10,6 +10,7 @@ import { extname, join } from 'node:path';
 import process from 'node:process';
 import { chromium } from 'playwright';
 import { kinds } from './kinds.mjs';
+import * as prints from './prints.mjs';
 
 /** Shows a chat of what replies show of each kind. */
 const kind = (id) => `(${kinds})();openChat("${id}",{focus:false})`;
@@ -19,8 +20,8 @@ export const PLACES = {
   chat: '',
   ended: 'startOver(); for (let i = 0; i < 2600 && chatOf("tide").run; i++) beatOf(0.1); S.alerts = []; S.toast = null; showTab("work")',
   history: 'set({list:"history"})',
-  snoozed: 'archive("names");for(const id of ["forecast","radio","neap"])snooze(id);S.toast=null;set({list:"history"})',
-  back: 'for(const id of ["forecast","radio","neap"]){snooze(id);const c=chatOf(id);c.asleep=false;c.back_="Snoozed until now"}S.toast=null;openChat("tide",{focus:false})',
+  snoozed: 'archive("names");for(const id of ["forecast","radio","neap","photo","left"])snooze(id);S.toast=null;set({list:"history"})',
+  back: 'for(const id of ["forecast","radio","neap","photo","left"]){snooze(id);const c=chatOf(id);c.asleep=false;c.back_="Snoozed until now"}S.toast=null;openChat("tide",{focus:false})',
   screens: 'set({list:"screens"});go("screen",{screen:SCREEN_LIST[0].id})',
   flows: 'set({list:"flows"});go("flow",{flow:"ship"})',
   settings: 'go("settings")',
@@ -108,6 +109,8 @@ export const PLACES = {
   readings: `${kind('tables')};viewer("readings",["stations","readings"])`,
   mine: kind('mine'),
   making: kind('making'),
+  prints: prints.onPage(false),
+  printed: prints.onPage(true),
 };
 
 const KINDS = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.webp': 'image/webp' };

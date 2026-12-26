@@ -81,7 +81,7 @@ impl Stage {
                 chats.any(|own| own == id)
             }
             Line::Whole(at) => board.past[*at].chats.iter().any(|own| own == id),
-            Line::Snoozed => group.snoozed.iter().any(|own| own == id),
+            Line::Snoozed => group.is_snoozed(id),
             Line::Pins => group.pinned.iter().any(|own| own.id == id),
             _ => false,
         };

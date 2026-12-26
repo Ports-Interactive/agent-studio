@@ -95,6 +95,13 @@ impl Given {
     }
 }
 
+/// Places given by hand, in this order.
+fn ranks(ids: &[&str]) -> Ranks {
+    let ranks = super::super::order::ranks_between(None, None, ids.len());
+    let ids = ids.iter().map(|id| SharedString::from((*id).to_owned()));
+    ids.zip(ranks.into_iter().map(SharedString::from)).collect()
+}
+
 fn names(sections: &[Section]) -> Vec<(String, Vec<Vec<String>>)> {
     let folders = |section: &Section| {
         let folders = section.folders.iter().map(|folder| {
@@ -380,7 +387,7 @@ fn pinned_chats_lead_their_tab() {
 }
 
 #[test]
-fn snoozed_chats_lead_history_as_they_were_snoozed() {
+fn snoozed_chats_lead_history_whatever_else_they_are() {
     let chats = [
         chat("in use", project()),
         away(chat("first", project())),
@@ -398,7 +405,7 @@ fn snoozed_chats_lead_history_as_they_were_snoozed() {
     let snoozed = ["last", "in use", "pinned", "elsewhere", "first"];
     given.snoozed = snoozed.map(SharedString::from).to_vec();
     let Groups { active, history } = given.group(&chats, &[]);
-    assert_eq!(history.snoozed, ["last", "pinned", "first"]);
+    assert_eq!(history.snoozed, [vec!["pinned", "first"], vec!["last"]]);
     // Each stands there alone.
     let pinned: Vec<_> = history.pinned.iter().map(|chat| &*chat.id).collect();
     assert_eq!(pinned, ["pinned too"]);
@@ -413,8 +420,36 @@ fn snoozed_chats_lead_history_as_they_were_snoozed() {
     );
     // What a search leaves of them stands as they do.
     let history = given.group(&chats[1..3], &[]).history;
-    assert_eq!(history.snoozed, ["pinned", "first"]);
+    assert_eq!(history.snoozed, [["pinned", "first"]]);
     assert!(history.pinned.is_empty() && history.sections.is_empty());
+}
+
+#[test]
+fn snoozed_chats_stand_by_project_as_the_folders_do() {
+    let folder = |name: &str| at("pc", "wsl", &format!("/home/test/{name}"));
+    // Each folder came to be with its first chat, and the chats of none follow whatever they did.
+    let chats = [
+        away(chat("own", at("pc", "win", ""))),
+        away(chat("a1", folder("a"))),
+        away(chat("b1", folder("b"))),
+        away(chat("a2", folder("a"))),
+        away(chat("own too", at("pc", "win", ""))),
+        away(chat("b2", folder("b"))),
+    ];
+    let mut given = given();
+    let snoozed = ["own", "b2", "a2", "own too", "b1", "a1"];
+    given.snoozed = snoozed.map(SharedString::from).to_vec();
+    let history = given.group(&chats, &[]).history;
+    // In each the one snoozed last is first.
+    let [a, b, own] = [["a2", "a1"], ["b2", "b1"], ["own", "own too"]];
+    assert_eq!(history.snoozed, [a, b, own]);
+    let begins = ["a2", "a1", "own", "elsewhere"].map(|id| history.begins(id));
+    assert_eq!(begins, [Some(0), None, Some(2), None]);
+    assert!(history.is_snoozed("a1") && history.leads("a1"));
+    // A folder their user placed takes its chats along here as well.
+    given.order.folders = ranks(&[&folder("b").key()]);
+    let history = given.group(&chats, &[]).history;
+    assert_eq!(history.snoozed, [b, a, own]);
 }
 
 #[test]
@@ -457,11 +492,6 @@ fn what_was_moved_stays_where_it_was_put() {
             listing("Desktop", &[&["Standalone", "standalone"]]),
         ]
     );
-    let ranks = |ids: &[&str]| -> Ranks {
-        let ranks = super::super::order::ranks_between(None, None, ids.len());
-        let ids = ids.iter().map(|id| SharedString::from((*id).to_owned()));
-        ids.zip(ranks.into_iter().map(SharedString::from)).collect()
-    };
     given.order = Order {
         chats: ranks(&["c", "a", "b", "history b", "history a"]),
         pinned: ranks(&["pinned one", "pinned two"]),

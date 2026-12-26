@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { lastBranchSchema, type LastBranch } from './chat-worktrees';
 import { chatSettingsSchema, locationSchema, type ChatLocation, type ChatSettings } from './domain';
 import { storedImage, storedImageSchema, type DraftImage, type StoredImage } from './images';
 import { hasMention, mentionSchema, retainMentions, type Mention } from './mentions';
@@ -38,6 +39,11 @@ export type ScratchChat = {
    */
   branch?: string;
   worktree?: boolean;
+  /**
+   * The branch last chosen in its folder when it began there, which it starts from while none is
+   * chosen for it: what is chosen for other chats meanwhile is not for this one.
+   */
+  lastBranch?: LastBranch;
   /**
    * A chat that starts a workflow or a mission with its first message, or becomes the assistant
    * chat of the workflow `id` names (docs/WORKFLOWS.md).
@@ -86,6 +92,7 @@ const savedScratchSchema = z.object({
   createdAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   branch: z.string().min(1).optional(),
   worktree: z.boolean().optional(),
+  lastBranch: lastBranchSchema.optional().catch(undefined),
   workflow: z
     .object({ mode: z.enum(['workflow', 'mission']), id: z.string().uuid().optional() })
     .optional(),

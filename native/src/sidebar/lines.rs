@@ -33,8 +33,8 @@ pub enum Empty {
 pub enum Line {
     /// The field that finds in History.
     Seek,
-    /// The chats that are back: snoozed until now, or let go of by a usage limit.
-    Backs(Rc<[(SharedString, bool)]>),
+    /// The chats that are back, by project: snoozed until now, or marked as let go of by a usage limit.
+    Backs(Rc<[Vec<(SharedString, bool)>]>),
     /// The heading of the snoozed chats, which lead History.
     Snoozed,
     /// The heading of the pinned chats.
@@ -214,6 +214,8 @@ const IN_DAY: f32 = 2.;
 const SEEK: [f32; 3] = [2., 30., 8.];
 /// Beneath the chats that are back, within their box and after it.
 const BACKS: [f32; 2] = [6., 10.];
+/// Between the chats of two projects that stand out of their folders, with the line that parts them.
+const PARTED: f32 = 11.;
 /// The button that makes another, and the room above it.
 const NEW: [f32; 2] = [8., 32.];
 /// Beneath the whole list.
@@ -243,12 +245,12 @@ impl Sizes {
         let heading = self.row - 1.;
         match line {
             Line::Seek => SEEK.iter().sum(),
-            Line::Backs(chats) => {
+            Line::Backs(projects) => {
                 // One that was snoozed says no more than its name.
-                let rows = chats
-                    .iter()
-                    .map(|(_, reset)| if *reset { SECOND } else { 0. });
-                heading + self.row * chats.len() as f32 + rows.sum::<f32>() + BACKS[0]
+                let rows = projects.iter().flatten();
+                let rows = rows.map(|(_, reset)| self.row + if *reset { SECOND } else { 0. });
+                let parted = PARTED * projects.len().saturating_sub(1) as f32;
+                heading + rows.sum::<f32>() + parted + BACKS[0]
             }
             Line::Section(_) => DAY + heading,
             line if line.is_heading() => heading,
@@ -441,8 +443,12 @@ impl Laid<'_> {
             return;
         }
         laying.put(Line::Snoozed);
-        if !self.lists.is_folded("snoozed") {
-            self.rows(&[], &group.snoozed, laying);
+        if self.lists.is_folded("snoozed") {
+            return;
+        }
+        for (at, project) in group.snoozed.iter().enumerate() {
+            laying.margin(if at == 0 { 0. } else { PARTED });
+            self.rows(&[], project, laying);
         }
     }
 
@@ -471,12 +477,8 @@ impl Laid<'_> {
 
     fn active(&self, group: &Group, laying: &mut Laying) {
         let board = self.board;
-        let due = board.due.iter().map(|chat| (chat.clone(), false));
-        let backs: Vec<_> = due
-            .chain(board.reset.iter().map(|chat| (chat.clone(), true)))
-            .collect();
-        if !backs.is_empty() {
-            laying.put(Line::Backs(backs.into()));
+        if !board.backs.is_empty() {
+            laying.put(Line::Backs(board.backs.clone()));
             laying.margin(BACKS[1]);
         }
         self.pinned(group, laying);

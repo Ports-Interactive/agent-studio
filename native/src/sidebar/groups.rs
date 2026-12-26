@@ -2,8 +2,8 @@
 //! by computer and folder, and those of History by app session and folder, or by day where they were
 //! last used before sessions were recorded. Folders keep their places whatever their chats do
 //! (order.rs). Unsent drafts are listed in Active only, first in their folder. Pinned chats lead the tab
-//! they are in instead of their folder, the snoozed ones of History lead all others there, and chats the
-//! reader moved keep the place they gave them, after those never moved.
+//! they are in instead of their folder, the snoozed ones of History lead all others there, by project, and
+//! chats the reader moved keep the place they gave them, after those never moved.
 use super::{
     order::{Came, Order, Ranks, arrange},
     sessions::{self, Start},
@@ -87,8 +87,8 @@ pub struct Section {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Group {
     pub count: usize,
-    /// Those that are snoozed, pinned or not, the one snoozed last first: History's alone.
-    pub snoozed: Vec<SharedString>,
+    /// Those that are snoozed, pinned or not, by project (`by_project`): History's alone.
+    pub snoozed: Vec<Vec<SharedString>>,
     pub pinned: Vec<Pinned>,
     pub sections: Vec<Section>,
 }
@@ -96,8 +96,17 @@ pub struct Group {
 impl Group {
     /// Whether the chat `id` stands atop the tab, out of its folder.
     pub fn leads(&self, id: &str) -> bool {
-        let snoozed = self.snoozed.iter().any(|own| own == id);
-        snoozed || self.pinned.iter().any(|own| own.id == id)
+        self.is_snoozed(id) || self.pinned.iter().any(|own| own.id == id)
+    }
+
+    pub fn is_snoozed(&self, id: &str) -> bool {
+        self.snoozed.iter().flatten().any(|own| own == id)
+    }
+
+    /// Which of the projects of its snoozed chats begins with the chat `id`.
+    pub fn begins(&self, id: &str) -> Option<usize> {
+        let mut projects = self.snoozed.iter();
+        projects.position(|own| own.first().is_some_and(|first| first == id))
     }
 }
 
@@ -143,6 +152,20 @@ pub fn called(location: Option<&Location>) -> SharedString {
         "" => "Standalone".into(),
         path => folder_name(path).to_owned().into(),
     }
+}
+
+/// The chats that stand out of their folders, each given with the id of its own, those of one folder together:
+/// the folders in the order the lists have them, and the chats of each in the one given.
+pub fn by_project<T>(chats: impl Iterator<Item = (SharedString, T)>, order: &Order) -> Vec<Vec<T>> {
+    let mut projects: Vec<(SharedString, Vec<T>)> = Vec::new();
+    for (folder, chat) in chats {
+        match projects.iter_mut().find(|own| own.0 == folder) {
+            Some((_, own)) => own.push(chat),
+            None => projects.push((folder, vec![chat])),
+        }
+    }
+    order.settle(&mut projects, |own| &own.0);
+    projects.into_iter().map(|(_, chats)| chats).collect()
 }
 
 /// Where each folder stands while nobody placed it, by its id. `chats` tell where each chat that the
@@ -270,9 +293,12 @@ pub fn group(chats: &[Entry], drafts: &[Draft], by: &By) -> Groups {
     let away: HashSet<&SharedString> = by.snoozed.iter().collect();
     let is_snoozed = |chat: &&Entry| chat.archived && away.contains(&chat.id);
     let (snoozed, others): (Vec<&Entry>, Vec<&Entry>) = chats.iter().partition(is_snoozed);
-    let listed: HashSet<&SharedString> = snoozed.into_iter().map(|chat| &chat.id).collect();
-    let snoozed = by.snoozed.iter().filter(|chat| listed.contains(chat));
-    let snoozed: Vec<SharedString> = snoozed.cloned().collect();
+    let folder = |chat: &Entry| folder_id(chat.location.as_ref());
+    let listed = snoozed.into_iter().map(|chat| (&chat.id, folder(chat)));
+    let listed: HashMap<&SharedString, SharedString> = listed.collect();
+    let snoozed = by.snoozed.iter();
+    let snoozed = snoozed.filter_map(|chat| Some((listed.get(chat)?.clone(), chat.clone())));
+    let snoozed = by_project(snoozed, by.order);
     let pinned = |archived: bool| {
         let chats = others.iter().filter(|chat| chat.archived == archived);
         let mut pinned: Vec<Pinned> = chats

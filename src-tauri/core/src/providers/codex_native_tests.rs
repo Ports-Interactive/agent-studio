@@ -385,6 +385,106 @@ async fn installed_codex_shows_an_artifact_and_reads_its_preview() {
     eprintln!("Answer: {answer}");
 }
 
+/// A command is read as it prints, and its result has all of what Codex hands over without its middle.
+#[tokio::test]
+#[ignore = "Opt-in installed Codex CLI test; uses subscription capacity and a model's tool choice."]
+async fn installed_codex_command_is_read_while_it_runs() {
+    use crate::live_output::{Live, Reply};
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let script = root.path().join("print.js");
+    std::fs::write(
+        &script,
+        "let i = 0; const t = setInterval(() => { console.log('tick ' + ++i); if (i === 6) { clearInterval(t); for (let j = 0; j < 40000; j++) console.log('line ' + j + ' of a long output of a command'); } }, 700);",
+    )
+    .unwrap();
+    let text = format!("This is an Agent Studio integration test. Run this exact command once and nothing else, and wait for it to end: node \"{}\"\nThen reply with: done", script.display());
+    let mut request: RunRequest = serde_json::from_value(json!({"runId":uuid::Uuid::new_v4(),"agent":{"provider":"codex","model":"","reasoning":"low","instructions":""},"messages":[{"role":"user","text":text}]})).unwrap();
+    request.conversation_id = Some(uuid::Uuid::new_v4().to_string());
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let exe = crate::providers::resolve("codex").await.unwrap();
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let mut process = Process::new(
+        exe,
+        command.spawn().unwrap(),
+        "real-live-output-test".into(),
+        String::new(),
+    )
+    .unwrap();
+    let live = std::sync::Arc::new(Live::default());
+    let (begins, mut calls) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let channel = EventSink::new(move |event| {
+        if let RunEvent::Tool { tool } = &event {
+            if tool.runs_command() && tool.status == "running" {
+                let _ = begins.send(tool.id.clone());
+            }
+        }
+        let _ = tx.send(event);
+        Ok(())
+    })
+    .with_outputs(crate::tool_output::Recorder::detached(&request.run_id))
+    .with_printing(Reply::over(&live, &request.run_id));
+    let reads = {
+        let (live, run) = (live.clone(), request.run_id.clone());
+        tokio::spawn(async move {
+            let call: String = calls.recv().await.expect("a command runs");
+            let mut parts = vec![live.read(&run, &call, None).await];
+            while !parts.last().unwrap().over {
+                let place = parts.last().unwrap().place;
+                parts.push(live.read(&run, &call, Some(place)).await);
+            }
+            parts
+        })
+    };
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, channel.clone())
+        .unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(300),
+        run(
+            &mut process,
+            &request,
+            Some(&channel),
+            CancellationToken::new(),
+            &mut questions,
+            None,
+            false,
+        ),
+    )
+    .await
+    .expect("Installed CLI test timed out");
+    process.kill().await;
+    assert_eq!(result.expect("Installed CLI failed").0, "complete");
+    let parts = tokio::time::timeout(Duration::from_secs(5), reads)
+        .await
+        .expect("its end is told")
+        .unwrap();
+    drop(channel);
+    let printed: String = parts.iter().map(|part| part.lines.as_str()).collect();
+    let mut summary = serde_json::Value::Null;
+    while let Ok(event) = received.try_recv() {
+        if let RunEvent::Tool { tool } = event {
+            let tool = serde_json::to_value(&tool).unwrap();
+            if tool["output"].is_object() {
+                summary = tool["output"].clone();
+            }
+        }
+    }
+    eprintln!(
+        "{} parts, {} lines; result {summary}",
+        parts.len(),
+        printed.lines().count()
+    );
+    let ticks = parts.iter().filter(|part| part.lines.starts_with("tick"));
+    assert!(ticks.count() >= 4, "it came as it was printed");
+    assert_eq!(summary["lines"], 40_006, "{summary}");
+}
+
 /// A chat compares two files through its call of the compare_files dynamic tool, which checks
 /// both where the chat runs and records them as one comparison, each file with its label.
 #[tokio::test]

@@ -2,7 +2,7 @@
 //! reply reports many times a second and can hold thousands of calls, so each report moves what it
 //! concerns alone (docs/PERFORMANCE.md).
 use super::{
-    footer, outputs,
+    footer, outputs, printing,
     timeline::{Followed, Timeline, tool_at},
 };
 use crate::{
@@ -68,6 +68,7 @@ pub fn let_go(chat: &Entity<Chat>, cx: &mut App) {
     let messages = chat.read(cx).messages.iter();
     let runs: HashSet<SharedString> = messages.filter_map(|it| it.run_id.clone()).collect();
     outputs::forget_failed(|asked| runs.contains(&asked.run), cx);
+    printing::let_go(|run| runs.contains(run), cx);
 }
 
 /// Lets go of what is worked out of the message `id`, unless something shows of it: whoever goes

@@ -438,6 +438,7 @@
           {tool}
           {runId}
           {connectionId}
+          goesOn={!toolWaits(tool, carried && tool.background ? 'running' : replyStatus)}
           {replyStatus}
           scope={scope && `${scope}/tool:${tool.id}`}
         />{/if}

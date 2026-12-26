@@ -186,7 +186,7 @@ fn new_carries_the_rest_of_its_line_into_another_chat(cx: &mut TestAppContext) {
 }
 
 /// Another device deletes the chat `id`, or this one does.
-fn deletes(stand: &mut Stand, id: &str, here: bool) {
+pub(super) fn deletes(stand: &mut Stand, id: &str, here: bool) {
     let id = SharedString::from(id.to_owned());
     if here {
         stand.cx.update(|_, cx| {

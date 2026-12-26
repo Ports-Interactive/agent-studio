@@ -843,6 +843,7 @@ mod tests {
             private: memory,
             began,
             system: false,
+            wants: None,
         }
     }
 

@@ -93,8 +93,8 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
   box of one's own.
 - `kit::menu(kind, press).label(…).open(|window, cx| vec![item("Rename").icon("pencil").press(…).into(), …])`,
   `menu_here(kind, position)` for a right click. `kind` is the class `m-kind`.
-- `kit::dialog(id, title).size("small").on_close(…).child(…).foot(cancel(…)).foot(go("Save").press(…))
-  .draw(window, cx)` in the `render` of an entity that `kit::open_dialog(id, view, …)` opened;
+- `kit::dialog(id, title).size("small").on_close(…).child(…).foot(cancel(…)).foot(go("Save").press(…))`,
+  drawn by `.draw(window, cx)` in the `render` of an entity that `kit::open_dialog(id, view, …)` opened;
   `kit::sure("Delete?", "Delete").danger().text(…).ask(run, window, cx)` for a question.
 - `kit::tell("Copied.", cx)`, `kit::tell_with(text, "Undo", run, cx)`.
 - `cx.own()` is the arrangement (`look/arranged.rs`): how a part looks and what it does goes by it
@@ -144,12 +144,12 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 
 ## What differs from the page's sheets
 
-| Rule | Why |
-|---|---|
-| `.tt-tab` has `max-width: 212px` | The layout library takes what is in a box for its largest size, where a browser takes its `flex-basis` |
-| `.news > li`, `.d-list > li` have a `::before` of their own (`window.css`) | A browser draws the points of a list by itself |
-| `.mx-row` has as many columns as there are computers (`--n`, `window.css`) | The page has its three |
-| Each line of a `.w-code` is an element of its own (`window.css`) | A browser cuts each line of a text with an ellipsis of its own, the window only the text |
+| Rule                                                                       | Why                                                                                                    |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `.tt-tab` has `max-width: 212px`                                           | The layout library takes what is in a box for its largest size, where a browser takes its `flex-basis` |
+| `.news > li`, `.d-list > li` have a `::before` of their own (`window.css`) | A browser draws the points of a list by itself                                                         |
+| `.mx-row` has as many columns as there are computers (`--n`, `window.css`) | The page has its three                                                                                 |
+| Each line of a `.w-code` is an element of its own (`window.css`)           | A browser cuts each line of a text with an ellipsis of its own, the window only the text               |
 
 ## Decisions
 
@@ -192,43 +192,34 @@ user's words on each round decide where the two differ. For the window:
   shows is private: it stays in `artifacts/preview`, is shown to nobody and copied nowhere. What only a window on the
   user's own desktop reads (Usage, Computer) says that it reads there.
 
-## Working side by side
+## Where each part is
 
-Each area is ported in a worktree and on a branch of its own, made from `2.0-revamp`, with a build folder of its
-own. An area changes its own files; what it needs of `kit`, `frame`, `look` or the engine (`native/markup`) goes into
-a commit of its own with nothing else in it, so that it can be taken over first. `docs/REVAMP.md` gets one line per
-area under [State](#state). Nothing is pushed.
+| Area                     | The page's files                                            | The window's files                                                                                                                                   |
+| ------------------------ | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sidebar, tabs, frame     | `side.js`, `pages.js` (App, Palette)                        | `frame/`, `shell/`, `sidebar/`, `palette.rs`                                                                                                         |
+| Chat                     | `chat.js` (Chat, its cards), `history.js`, `side.js` (Head) | `chat/`, `work/`, `questions/`, `text/`                                                                                                              |
+| Message box and new chat | `chat.js` (Composer, engine, limits, Start), `dialogs.js`   | `composer/`, `worktrees/`, `comparisons/`, `chat/start.rs`, `chat/folders/`                                                                          |
+| Side panel               | `panel.js`                                                  | `panel/`, `panels/`, `viewers/`, `context/`, `usage/time/`, `usage/panel/`                                                                           |
+| Usage, Settings, Now     | `pages.js`, `dialogs.js` (accounts, computers)              | `now/`, `usage/page/`, `usage/cost/`, `resources/`, `reservations/page.rs`, `settings/`, `connections/`, `administration/`, `history/import_dialog/` |
+| Customize                | `studio.js`, `look.js`                                      | `customize/`, `look/`                                                                                                                                |
+| Workflows and screens    | `flows.js`, `steps.js`, `screens.js`, `made.js`             | `workflows/`, `screens/`, `native/web/`                                                                                                              |
 
-- The computer runs four builds at once, for every chat on it: write a whole part before building, then
-  `cargo check --lib`, and build the tests (`cargo test --lib --no-run`) once that passes. The built program runs by
-  itself with the names of tests (`…/agent_studio_native-<hash>.exe composer:: --test-threads=8`). A refused build ran
-  nothing at all of its command, so keep edits in commands of their own.
-- `export CARGO_PROFILE_DEV_DEBUG=0` keeps a build folder at about 12 GB rather than 30.
+`chat/story/` is the readable history over what replies record, in every mode of Customize, and `chat/column/` keeps the
+chat tied to its end. Of the side panel `panel/` holds the tabs and what opens inside, `panels/` the pages, files and
+sub-agents of each chat, and `viewers/` what replies show: small in the chat, beside it and as large as the window.
+Where each of today's features went is in [REVAMP-WHERE.md](REVAMP-WHERE.md).
 
-### The areas
+## What is left of the page
 
-| Area | The page's files | The window's files |
-|---|---|---|
-| Sidebar, tabs, frame | `side.js`, `pages.js` (App, Palette) | `frame/`, `shell/`, `sidebar/`, `palette.rs` |
-| Chat | `chat.js` (Chat, its cards), `history.js`, `side.js` (Head) | `chat/`, `work/`, `questions/`, `text/` |
-| Message box and new chat | `chat.js` (Composer, engine, limits, Start), `dialogs.js` | `composer/`, `worktrees/`, `comparisons/`, `chat/start.rs`, `chat/folders/` |
-| Side panel | `panel.js` | `panel/`, `panels/`, `viewers/`, `context/`, `usage/time/`, `usage/panel/` |
-| Usage, Settings, Now | `pages.js`, `dialogs.js` (accounts, computers) | `now/`, `usage/page/`, `usage/cost/`, `resources/`, `reservations/page.rs`, `settings/`, `connections/`, `administration/`, `history/import_dialog/` |
-| Customize | `studio.js`, `look.js` | `customize/`, `look/` |
-| Workflows and screens | `flows.js`, `steps.js`, `screens.js`, `made.js` | `workflows/`, `screens/`, `native/web/` |
+All else of it is built (2026-12-25).
 
-## State
+- **What the core cannot do yet, of a workflow's settings:** the exit codes that count as done, a worktree for each
+  step, limits of money and of time, "Reached when" and "Asks you" of a goal, waiting for a usage limit, and "On the
+  phone too".
+- **What nothing tells:** how far a working chat or a running check is, and what four parts the context is made of.
+- **What the relay must have first:** the phones and browsers in the settings of a desktop, with their alerts, and the
+  end of one task of a reply on another computer. Both are built, and work once the relay runs this version.
+- **The Viewer** is 1.x's web app, which keeps its look.
 
-| Part | State |
-|---|---|
-| The engine (`native/markup`), its proof | done |
-| The look and the behavior as one arrangement (`look/arranged.rs`), Undo | done |
-| The kit (`kit/`), the frame, the tabs, the keys, the field that finds everything | done |
-| The sidebar | done, with its tests |
-| Chat | done: `chat/story/` is the readable history over what replies record, in every mode of Customize; `chat/column/` keeps it tied to its end |
-| Message box and new chat | done |
-| Side panel | done: `panel/` holds the tabs and what opens inside, `panels/` the pages, files and sub-agents of each chat, `viewers/` what replies show, small in the chat, beside it and as large as the window (`node native/pictures/mock/window.mjs <out> one,five,tables,files,making,mine,film,away,sides,gone,drawn,document,sound,model,readings,compared,lights`) |
-| Usage, Settings, Now, the dialogs of accounts and computers | done, with their tests |
-| Customize | done |
-| Workflows and screens | done, with the kit of what agents make |
-
+The window also has what the page has no place for, since nothing of today's may be lost: Stop while a question is
+open, 5-hour limits beside the weekly ones, costs per hour worked, and the prompt a reply was sent with.

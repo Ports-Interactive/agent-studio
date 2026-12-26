@@ -1,5 +1,15 @@
 # Verification — 2026-09-08
 
+## The computer's meters on the row of the buttons in 2.0 — 2026-12-26
+
+The user, on what the entry of the meters in full tells: "Can you add option where it's on the same row as the rest? (rather than 2 rows)".
+
+- Change (`native/look/window.css`, `native/src/resources`): Customize → Foot of the sidebar → This computer has Same row between Compact and Full. It has Full's bars among the buttons, where they take all the room those leave. As that gets short the percentages give way, then the names, where the bars stand upright as the small ones do, and what waits at last; the buttons never do. Which of these shows goes by the room alone and never by the numbers, so that nothing comes and goes at 100%.
+- However the meters stand they have their room from the window's first frame now. The small ones pushed the buttons after them aside as the first reading came.
+- Tests: the ones of the meters go through all three ways they can stand. All 1,706 of `native` pass, 22 opt-in ones ignored. Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+- Looked at in sidebars of 196 to 477 px with three to six other pieces, with a build that waits and without, all three at 100%, before the first reading and hovered, in the first, light, pixel and terminal looks and with larger text; and the same sheet laid out in Edge at 23 such widths, where nothing is cut or lies over anything. Full is the same to the pixel as before.
+- In the real window (on a desktop nobody sees): Same row, chosen by way of the drawing, is kept, and another start has it there from the first moment on, where nothing moves. `native-window-smoke` passes. It and `native-updates-smoke` go to This computer in Settings another way now, since the foot has a button of that name from the start; the second was not run again.
+
 ## The message box of 2.0 is Tall from the start — 2026-12-26
 
 The user: "Make the tall chat box the default style". On their own device Customize → Message box → Shape said Tall already.

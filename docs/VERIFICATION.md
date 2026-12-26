@@ -1,5 +1,16 @@
 # Verification — 2026-09-08
 
+## A rewind leaves the artifact beside the chat open — 2026-12-26
+
+The user reported, of the 2.0 window: "On rewind it seems like it's closing the opened artifact, can you investigate that, if that's the case, fix it?" 1.x's page did so too, in code of its own; the branch `2.0` records the window's.
+
+- Cause: it was meant to, since Rewind was first written, which nobody had asked for. The artifact closed at a rewind and at its undoing alike, whichever reply had made it.
+- Change (`+page.svelte`, `side-panels.ts`): nothing closes. A claude.ai artifact would then have loaded again, since a rewind makes an earlier card of it the chat's newest: a card the chat has had before is no news any more (`followPage`).
+- Tests: in `artifact-opens.spec.ts` a claude.ai artifact keeps its loading and its place through a rewind, its undoing, another rewind and the next message, and loads again once the next reply publishes it. A page whose reply is taken back runs on, its counter at the number it had, until the next reply makes another, in Edge and WebKit; and one closed after a rewind stays closed as that is undone. On the code before both fail as the rewind is pressed, and where every other card counts as news the first one does. A unit test goes through `followPage`.
+- Checks: `npm run check`; the unit tests of what changed with the two that read the whole source; and 63 browser tests of artifacts, rewinds, side panels, sub-agents and reading places in Edge and WebKit, over the built page. Beside other chats' builds 51 of them passed at first. The other 12, of which 11 were WebKit pages that took more than 30 seconds, passed by themselves.
+- Choice of mine, not confirmed: an artifact whose reply the rewind takes back stays open as well, until it is closed or the next reply opens another.
+- Not exercised: a real claude.ai pane on Windows, which nothing is asked of now.
+
 ## A press leaves a chat with its end, on the way to a message just sent — 2026-12-26
 
 The user reported, of the 2.0 window: "I noticed that everytime I click anywhere on the chat it stop automatically scrolling even though I'm still "full scrolled" at the bottom". There it had four causes, which the branch `2.0` records. One of them is 1.x's as well, though only for the 0.7 seconds in which a chat glides to a message its user sent.

@@ -604,6 +604,7 @@
     closeShown,
     createReplyOpens,
     docks,
+    followPage,
     leaveChats,
     newestPage,
     panelRoom,
@@ -1326,15 +1327,7 @@
     const opened = artifactView;
     if (!opened) return;
     // A claude.ai artifact published again loads again, by whichever reply and device.
-    if ('page' in opened) {
-      const newest = newestPage(active?.messages ?? [], opened.page.id);
-      if (newest && newest.version !== opened.version) {
-        opened.page = { ...newest.page };
-        opened.version = newest.version;
-        opened.load = crypto.randomUUID();
-      }
-      return;
-    }
+    if ('page' in opened) return followPage(opened, active?.messages ?? []);
     for (const message of active?.messages ?? []) {
       const latest = opened.artifact.visualization
         ? message.visualizations?.find((v) => `${message.id}:visual:${v.id}` === opened.artifact.id)
@@ -6390,7 +6383,6 @@
     const id = active.id,
       session = workspaceSession;
     let before: Conversation | undefined,
-      closedArtifact: ShownArtifact | undefined,
       restoreComposer = () => {};
     historyBusy = true;
     try {
@@ -6405,10 +6397,6 @@
       restoreComposer = returning
         ? returnToComposer(before, next, returning)
         : takeBackReturned(before);
-      // Its artifact closes with the change, not once its CLI let go: that took seconds, and
-      // closed an artifact the reader had opened again meanwhile (2026-12-10).
-      closedArtifact = artifactViews[next.id];
-      delete artifactViews[next.id];
       await persistChat(next.id);
       if (session !== workspaceSession) return;
       await releaseConversation(next.id, next.settings.connectionId).catch(() => {});
@@ -6431,8 +6419,6 @@
           c.id === saved.id ? saved : c,
         );
         restoreComposer();
-        // A rewind that could not be saved gives the artifact back, unless another took its place.
-        if (closedArtifact && !artifactViews[saved.id]) artifactViews[saved.id] = closedArtifact;
       }
       throw e;
     } finally {

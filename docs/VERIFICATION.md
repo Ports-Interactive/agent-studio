@@ -1,5 +1,21 @@
 # Verification — 2026-09-08
 
+## Snoozed chats lead History in 2.0 — 2026-12-26
+
+The user, on 2.0.2: "I can't see which chats were snoozed from the history, can you fix that?"
+
+- Reading: 1.x ends a snoozed chat's row in History with an alarm. The design has a group **Snoozed** on top of History instead, which the window never got, so that only hovering a row told. The page's group holds the chats that wait for the next start of the app alone. By then the app had started after each of the user's 17 snoozes, so that group would have been empty. Among the rows they pictured, seven of the session shown and one of the two pinned chats were snoozed, and looked like all others.
+- Change (`native/src/sidebar`): the group stands right under the field that finds, with the alarm and how many chats it holds, however History is arranged. It holds every chat of History whose snooze is in effect, those that are back as well, the one snoozed last first, out of its session, its folder and Pinned, and one an agent started that was snoozed by itself. It folds, and opening another chat leaves it folded. The rail's History begins with it, and with the pinned chats, which that never listed.
+- Found on the way, and mended:
+  - **Back to Chats** left the snooze as it was, so that a chat that was back stood in Chats twice, in its folder and under Back again, and came back once more at the next start. It ends the snooze.
+  - Folding Pinned left a hole as high as its rows for as long as the pointer was on the list, 62 px for two, and so did the groups by what chats do, a folder of History alone and Sub-chats of a row: the list knew each by another key than it is folded by. A line says itself what it is folded by now (`Line::folded_by`), which a test holds to what the lists hide.
+  - The first day of History stood 7 px under Pinned, where the sheet has 10.
+- Tests: 11 new ones, of the groups, the lines, the whole window (what stands there, the search, folding, the keyboard, the rail, a started chat, every heading's folding) and of how the list keeps its place, whose random lists now snooze, wake and fold too (200 seeds of 300 lists, 40 steps each). All 1,694 of `native` pass, 22 opt-in ones ignored. Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`. The page's 1,799 unit tests pass, three of them, which start processes of the relay, only with more than their five seconds beside other chats' builds.
+- Beside the design (`snoozed` in `dump.mjs` and `window.mjs`): the group, its rows and what follows them lie on the same pixels in the first look, and it was looked at in the light, pixel, terminal, sepia, compact two-line and narrow ones. Over the user's own list of 2,435 chats, without their texts, it held the 11 that were snoozed by then.
+- In the real window (`native-window-smoke`, on a desktop nobody sees): a chat snoozed in History stands on top of it, and after the app ended and started again it waits under Back again in Chats and stands on top of History still.
+- Choices of mine, not confirmed: the chats that are back stand there too; a pinned one stands there and not under Pinned; the group comes before Pinned; a row says its folder on its second line, where rows have one, and not that it is snoozed.
+- Not exercised: the comparison of models whose later run is snoozed by itself, which Back again lists and History shows as before; the Viewer, which keeps 1.x's alarm on the row.
+
 ## 2.0.2, the third beta of 2.0 — 2026-12-26
 
 The user: "Make a new beta release". `277dfb1d`, with the design of the entry below, was pushed to `2.0` and to `beta`.

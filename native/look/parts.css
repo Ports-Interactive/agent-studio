@@ -41,7 +41,7 @@
 @container side (max-width: 20em) { .as .lists [aria-selected='false'] span { display: none; } .as .lists [aria-selected='false'] .ic { display: block; } }
 .as .rows { position: relative; } .as .side > .scroll { padding: 0 8px 12px; }
 .as .end time { color: var(--text-muted); font-weight: 400; } .as .row.on .end time { color: var(--text-secondary); }
-.as .row.sub .end { gap: 6px; } .as .row.sub .light.work { width: 8px; height: 8px; }
+.as .row.sub .light.work { width: 8px; height: 8px; margin: 0 3px; }
 .as .row.draft > button:first-child { color: var(--text-muted); } .as .row.moving { opacity: 0.5; } .as .row.two .act { top: 50%; } .as .act.two-act { right: 28px; }
 .as .row:hover .end:has(+ .x) { opacity: 0; } .as .row > .act { background: var(--bg-sidebar); } .as .row:hover > .act { background: color-mix(in srgb, var(--text) 9%, var(--bg-sidebar)); }
 .as .fold .turn { opacity: 0; margin-left: -4px !important; } .as .group > header:hover .turn, .as .fold[aria-expanded='false'] .turn, .as .fold:focus-visible .turn { opacity: 1; }

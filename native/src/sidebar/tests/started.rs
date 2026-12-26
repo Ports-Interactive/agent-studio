@@ -2,6 +2,7 @@
 //! of the runs it started.
 use super::*;
 use crate::testing::click;
+use std::time::Duration;
 
 const HOST: &str = "Fix the login";
 
@@ -50,6 +51,62 @@ fn a_chat_an_agent_started_lies_under_its_row(cx: &mut TestAppContext) {
     assert_eq!(label("chat:mine", cx), waits);
     let now = "Now, 1 needs you, 0 working, 1 waiting, 0 finished";
     assert_eq!(label("now", cx), now);
+}
+
+/// A line is drawn again as its time goes on, and by itself as the pointer comes onto it: its light stays
+/// in step and in line with those of the others.
+#[gpui_kit::test]
+fn the_lights_of_a_chat_and_of_those_under_it_go_together(cx: &mut TestAppContext) {
+    let mut chats = with_sub_chats();
+    chats[0] = running("mine", HOST, "14:40", json!({}));
+    chats[3] = running("other", "Something else", "14:55", json!({}));
+    let (_, cx) = open_unread(workspace(chats, json!({})), "", cx);
+    let [under, away] = ["started:review", "now"].map(|name| place(name, cx).unwrap().center());
+    let marks = |cx: &mut VisualTestContext| cx.update(|window, cx| window.moving_marks(cx));
+    let mut before = marks(cx)[0].1;
+    for step in 1..=52 {
+        crate::ui::drawn();
+        cx.executor().advance_clock(Duration::from_millis(100));
+        match step % 10 {
+            0 => cx.update(|_, cx| {
+                let (clock, passed) = (cx.model().clock.clone(), step * 100);
+                let now = format::parse(NOW).unwrap() + passed;
+                clock.update(cx, |clock, cx| clock.put(now, cx));
+            }),
+            4 => cx.simulate_mouse_move(under, None, Modifiers::default()),
+            7 => cx.simulate_mouse_move(away, None, Modifiers::default()),
+            _ => {}
+        }
+        cx.run_until_parked();
+        let drawn = crate::ui::drawn().remove("sidebar/line").unwrap_or(0);
+        match step % 10 {
+            0 => assert!(drawn >= 3, "the time of each goes on"),
+            4 | 7 => assert_eq!(drawn, 1, "the one under the pointer alone"),
+            _ => assert_eq!(drawn, 0, "the window moves them by itself"),
+        }
+        let shown: Vec<f32> = marks(cx).iter().map(|(_, shows)| *shows).collect();
+        assert_eq!(shown.len(), 3, "a chat, the one under it, and another");
+        assert!(
+            shown.iter().all(|shows| (shows - shown[0]).abs() < 1e-3),
+            "{shown:?}"
+        );
+        assert!(
+            (shown[0] - before).abs() < 0.1,
+            "{before} and then {shown:?}"
+        );
+        before = shown[0];
+    }
+    // Whatever their size, they stand in one column, and so do the times beside them.
+    let middles: Vec<_> = marks(cx).iter().map(|(at, _)| at.center().x).collect();
+    assert_eq!(middles, [middles[0]; 3]);
+    let texts = cx.update(|window, _| window.drawn_texts());
+    let is_time = |text: &str| {
+        text.strip_suffix('m')
+            .is_some_and(|n| n.parse::<u32>().is_ok())
+    };
+    let times = texts.iter().filter(|(text, _)| is_time(text));
+    let ends: Vec<_> = times.map(|(_, at)| at.right()).collect();
+    assert_eq!(ends, [ends[0]; 3], "{texts:?}");
 }
 
 #[gpui_kit::test]

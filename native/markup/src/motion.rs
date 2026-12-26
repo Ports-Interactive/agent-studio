@@ -653,6 +653,52 @@ pub(crate) mod tests {
         assert_eq!(at(2600), shows(1.));
     }
 
+    /// All that pulses does so together and without a leap, whenever each of it was drawn: a row whose
+    /// time goes on is drawn every second, while the one under it stays as it is.
+    #[gpui_kit::test]
+    fn what_pulses_keeps_step_whenever_it_is_drawn(cx: &mut TestAppContext) {
+        struct Goes;
+        impl Render for Goes {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                el("div.goes")
+            }
+        }
+        let rows = [cx.new(|_| Goes), cx.new(|_| Goes)];
+        let own = rows.clone();
+        let cx = window(
+            move || {
+                let kept = |row: &gpui_kit::Entity<Goes>| row.clone().kept(px(80.), 0);
+                let [first, second] = own.each_ref().map(kept);
+                el("div")
+                    .put(first.into_any_element())
+                    .put(second.into_any_element())
+            },
+            cx,
+        );
+        passes(cx, 0);
+        for moment in 1..=26 {
+            cx.executor().advance_clock(Duration::from_millis(200));
+            if moment % 3 == 0 {
+                rows[0].update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            let (marks, passed) = cx.update(|window, cx| {
+                let passed = cx.background_executor().now() - cx.global::<Page>().began;
+                (window.moving_marks(cx), passed)
+            });
+            let half = passed.as_secs_f32() / 1.3 % 2.;
+            let curve = Curve::Along([0.42, 0., 0.58, 1.]);
+            let due = 1. - 0.6 * sampled(curve, if half < 1. { half } else { 2. - half });
+            let shown: Vec<f32> = marks.iter().map(|(_, shows)| *shows).collect();
+            assert_eq!(shown.len(), 2);
+            let is_due = |shows: &f32| (shows - due).abs() < 1e-3;
+            assert!(
+                shown.iter().all(is_due),
+                "{shown:?} at {passed:?}, not {due}"
+            );
+        }
+    }
+
     /// A kept view that lies elsewhere is drawn anew as it is placed, after everything was laid out.
     #[gpui_kit::test]
     fn a_view_that_is_drawn_as_it_is_placed_has_the_letters_around_it(cx: &mut TestAppContext) {

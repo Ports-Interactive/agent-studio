@@ -61,6 +61,7 @@ new GPUI stays a rebase.
 | A covered window draws nothing | The vsync thread looks whether other windows cover it, which Windows tells nobody, and asks it for no frame until it is uncovered | Windows |
 | `aria_live` | Assistive technology tells what changed in an element wherever the user is, as the count of chats that wait | All |
 | Alerts are live | What comes in a `Role::Alert` is read out by itself, as ARIA has it: to AccessKit a role alone says nothing of that. A status is only where it asks for it (`aria_live`), since one that scrolls into view again is no news | All |
+| `Window::paint_mask` | What the window's stylesheets draw in one color is a mask the app rasterizes, drawn again for nothing but another size. One that pulses goes through its poses by the app's one clock, whenever it was drawn, in step with all others; `Window::moving_marks` has tests hold that | All |
 | `Window::drawn_texts` | Tests hold what a frame drew, by words and places and of kept views too, beside what it told assistive technology and what it would be drawn as now; `NativeView::is_painted` says whether a frame has a view | All |
 | What draws itself moved is found there | `Element::a11y_bounds`, for one that was laid out elsewhere than it shows: a screen reader pressed beside it, and drew its frame there | All |
 | What cannot be used says so | `aria_disabled` on an element, and `Window::with_a11y_disabled` around those that have no such state of their own, as Kit's text fields: assistive technology took them for usable | All |

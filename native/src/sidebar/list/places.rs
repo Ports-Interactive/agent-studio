@@ -482,7 +482,14 @@ pub(super) mod tests {
         }
     }
 
-    fn laid(names: &[&str], room: impl Fn(&Line, &Line) -> f32) -> (Vec<Placed>, f32) {
+    /// Which project a snoozed row is of, by the number in its name.
+    pub fn project(name: &str) -> usize {
+        let row = name.split('.').next().unwrap_or(name);
+        let number = row.trim_start_matches(|own: char| !own.is_ascii_digit());
+        number.parse::<usize>().unwrap_or(0) % 3
+    }
+
+    fn laid(names: &[&str], mut room: impl FnMut(&Line, &Line) -> f32) -> (Vec<Placed>, f32) {
         let mut lines: Vec<Placed> = Vec::new();
         for name in names {
             let (line, height) = line(name);
@@ -500,11 +507,30 @@ pub(super) mod tests {
     }
 
     /// Those lines as far apart as the sidebar has them (lines.rs): more so after what lies under a row,
-    /// between two folders and between two computers.
+    /// between two folders, between two computers and between the snoozed rows of two projects.
     pub fn spaced(names: &[&str]) -> (Vec<Placed>, f32) {
+        // That of the snoozed row before, while the lines are among those.
+        let mut last = None;
         laid(names, |before, own| {
             let after = if before.is_under() { 2. } else { 0. };
+            let parted = match own {
+                Line::Draft(id) if last.is_some() || *before == Line::Snoozed => {
+                    let own = Some(project(id));
+                    let last = std::mem::replace(&mut last, own);
+                    if last.is_some() && last != own {
+                        10.
+                    } else {
+                        0.
+                    }
+                }
+                Line::Section(_) => {
+                    last = None;
+                    0.
+                }
+                _ => 0.,
+            };
             after
+                + parted
                 + match (before, own) {
                     (_, Line::Section(_)) => 14.,
                     (Line::Section(_), Line::Folder(..)) => 0.,

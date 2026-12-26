@@ -296,7 +296,7 @@ pub(super) fn past(press: &crate::kit::Press, window: &mut Window, cx: &mut App)
             let history = &board.groups.history;
             let pinned = history.pinned.iter().map(|chat| chat.id.clone());
             let atop: [(SharedString, Vec<_>); 2] = [
-                ("Snoozed".into(), history.snoozed.clone()),
+                ("Snoozed".into(), history.snoozed.concat()),
                 ("Pinned".into(), pinned.collect()),
             ];
             let workspace = cx.model().workspace.read(cx);

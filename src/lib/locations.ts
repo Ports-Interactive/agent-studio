@@ -23,7 +23,8 @@ import {
   type AppSession,
   type SessionTimeline,
 } from './app-sessions';
-import { arranged, orderIndex, type OrderIndex } from './sidebar-order';
+import { folderIconOf, type FolderIcon } from './folder-icons';
+import { arranged, byCame, orderIndex, settled, type Came, type OrderIndex } from './sidebar-order';
 
 export const locationKey = (location: ChatLocation) =>
   `${location.computerId}/${locationExecutionId(location)}/${location.environmentId}/${location.path}`;
@@ -379,27 +380,63 @@ export type PinnedChat = {
   // Its folder group's id, so the chat opened after it leaves Active stays in that folder.
   folderId: string;
 };
-// Folders and computers as the reader placed them. Those never placed come first, in their own
-// order, except those holding only unsent drafts, which follow the rest until they are placed.
-function placed<T>(
-  items: T[],
-  ranks: ReadonlyMap<string, string>,
-  id: (item: T) => string,
-  draftsOnly: (item: T) => boolean,
-) {
-  if (!ranks.size) return items;
-  const last = items.filter((item) => draftsOnly(item) && !ranks.has(id(item)));
-  if (!last.length) return arranged(items, ranks, id);
-  const rest = items.filter((item) => !last.includes(item));
-  return [...arranged(rest, ranks, id), ...last];
+// What the sidebar's groups know a folder and a computer by.
+const folderGroupId = (location: ChatLocation | undefined) =>
+  location ? locationKey(location) : 'unassigned';
+function computerGroupId(fleet: Fleet, location: ChatLocation | undefined) {
+  const execution = location ? locationExecutionEnvironment(fleet, location) : undefined;
+  return execution ? computerViewId(execution) : (location?.computerId ?? 'unassigned');
+}
+type Drafted = { computerId: string; location?: ChatLocation; createdAt?: number };
+/** When each folder and each computer the sidebar lists was first used, by its group's id. */
+export type FirstUses = {
+  folders: ReadonlyMap<string, Came>;
+  computers: ReadonlyMap<string, Came>;
+};
+/**
+ * By what the folders and computers never placed by hand stand in the sidebar. `conversations` are
+ * all the lists may show, so that what is archived, pinned or searched for moves none.
+ */
+export function firstUses(
+  conversations: Iterable<Conversation>,
+  scratches: Iterable<Drafted>,
+  fleet: Fleet,
+  installation?: Installation,
+  icons: ReadonlyMap<string, FolderIcon> = new Map(),
+): FirstUses {
+  const folders = new Map<string, Came>();
+  const computers = new Map<string, Came>();
+  const known = new Map<string, string>();
+  const note = (uses: Map<string, Came>, id: string, came: Came) => {
+    const before = uses.get(id);
+    if (!before || byCame(came, before) < 0) uses.set(id, came);
+  };
+  const begins = (location: ChatLocation | undefined, unsent: boolean, at: number) => {
+    if (!Number.isFinite(at)) return;
+    const id = folderGroupId(location);
+    let computer = known.get(id);
+    if (computer === undefined) {
+      known.set(id, (computer = computerGroupId(fleet, location)));
+      // Its icon was chosen as its first chat began, and says when once that is deleted.
+      const icon = location && folderIconOf(icons, location);
+      if (icon) begins(location, false, Date.parse(icon.chosenAt));
+    }
+    note(folders, id, { standalone: !location?.path, unsent, at });
+    note(computers, computer, { standalone: false, unsent, at });
+  };
+  for (const c of conversations)
+    begins(conversationLocation(c, fleet, installation), false, Date.parse(c.createdAt));
+  for (const scratch of scratches)
+    begins(scratchLocation(fleet, scratch), true, scratch.createdAt ?? 0);
+  return { folders, computers };
 }
 // Active conversations by computer and folder, and History ones by app session and folder.
-// Scratch chats, new conversations not sent yet, are listed in Active only: first in their
-// folder, and in folders of their own after the folders that hold conversations. Pinned chats
-// lead the tab they are in, the most recently pinned first, instead of their folder. Chats,
-// pinned chats, folders and computers the reader moved keep the places `order` gives them
-// (src/lib/sidebar-order.ts), after those never moved.
-export function groupConversations<S extends { computerId: string; location?: ChatLocation }>(
+// Folders and computers keep their places whatever their chats do (src/lib/sidebar-order.ts).
+// Scratch chats, new conversations not sent yet, are listed in Active only, first in their
+// folder. Pinned chats lead the tab they are in, the most recently pinned first, instead of their
+// folder. Chats and pinned chats the reader moved keep the places `order` gives them, after those
+// never moved.
+export function groupConversations<S extends Drafted>(
   conversations: Conversation[],
   fleet: Fleet,
   installation?: Installation,
@@ -408,16 +445,14 @@ export function groupConversations<S extends { computerId: string; location?: Ch
   now = Date.now(),
   pins: ReadonlyMap<string, { at: string }> = new Map(),
   order: OrderIndex = orderIndex(),
+  uses: FirstUses = firstUses(conversations, scratches, fleet, installation),
 ) {
   const views = computerViews(fleet);
   const computerName = (id: string) =>
     views.find((c) => c.id === id)?.name ?? 'Unavailable computer';
-  const computerOf = (location: ChatLocation | undefined) => {
-    const execution = location ? locationExecutionEnvironment(fleet, location) : undefined;
-    return execution ? computerViewId(execution) : (location?.computerId ?? 'unassigned');
-  };
+  const computerOf = (location: ChatLocation | undefined) => computerGroupId(fleet, location);
   const folderIn = (folders: Map<string, FolderGroup<S>>, location: ChatLocation | undefined) => {
-    const key = location ? locationKey(location) : 'unassigned';
+    const key = folderGroupId(location);
     let folder = folders.get(key);
     if (!folder) {
       const environment = fleet.environments.find(
@@ -455,11 +490,7 @@ export function groupConversations<S extends { computerId: string; location?: Ch
         .filter((c) => pins.has(c.id))
         .map((conversation) => {
           const location = conversationLocation(conversation, fleet, installation);
-          return {
-            conversation,
-            location,
-            folderId: location ? locationKey(location) : 'unassigned',
-          };
+          return { conversation, location, folderId: folderGroupId(location) };
         })
         .sort(
           (a, b) =>
@@ -469,11 +500,13 @@ export function groupConversations<S extends { computerId: string; location?: Ch
       order.pinned,
       (pinned) => pinned.conversation.id,
     );
-  // A folder's chats as the reader placed them.
-  const folderList = (folder: FolderGroup<S>): FolderGroup<S> =>
-    order.chats.size
-      ? { ...folder, conversations: arranged(folder.conversations, order.chats, (c) => c.id) }
-      : folder;
+  // Folders in their places, each with its chats as the reader placed them.
+  const listed = (folders: Map<string, FolderGroup<S>>): FolderGroup<S>[] =>
+    settled([...folders.values()], order.folders, uses.folders, (f) => f.id).map((folder) =>
+      order.chats.size
+        ? { ...folder, conversations: arranged(folder.conversations, order.chats, (c) => c.id) }
+        : folder,
+    );
   const active = conversations.filter((c) => !c.archived);
   for (const conversation of active)
     if (!pins.has(conversation.id))
@@ -535,26 +568,20 @@ export function groupConversations<S extends { computerId: string; location?: Ch
         sectionOf(conversation).folders,
         conversationLocation(conversation, fleet, installation),
       ).conversations.push(conversation);
-  const draftsOnly = (folder: FolderGroup<S>) => !folder.conversations.length;
   return [
     {
       id: 'active',
       name: 'Active',
       count: active.length,
       pinned: pinnedIn(active),
-      sections: placed(
-        [...computers.values()],
-        order.computers,
-        (c) => c.id,
-        (c) => [...c.folders.values()].every(draftsOnly),
-      ).map((c): ConversationSection<S> => ({
-        kind: 'computer',
-        id: c.id,
-        name: c.name,
-        folders: placed([...c.folders.values()], order.folders, (f) => f.id, draftsOnly).map(
-          folderList,
-        ),
-      })),
+      sections: settled([...computers.values()], order.computers, uses.computers, (c) => c.id).map(
+        (c): ConversationSection<S> => ({
+          kind: 'computer',
+          id: c.id,
+          name: c.name,
+          folders: listed(c.folders),
+        }),
+      ),
     },
     {
       id: 'history',
@@ -563,14 +590,11 @@ export function groupConversations<S extends { computerId: string; location?: Ch
       pinned: pinnedIn(archived),
       sections: [...sections.values()]
         .sort((a, b) => b.at - a.at)
-        .map(({ at, folders, ...section }): ConversationSection<S> => {
-          const listed = arranged([...folders.values()], order.folders, (f) => f.id);
-          return {
-            ...section,
-            computers: new Set(listed.map((f) => f.computerId)).size,
-            folders: listed.map(folderList),
-          };
-        }),
+        .map(({ at, folders, ...section }): ConversationSection<S> => ({
+          ...section,
+          computers: new Set([...folders.values()].map((f) => f.computerId)).size,
+          folders: listed(folders),
+        })),
     },
   ];
 }

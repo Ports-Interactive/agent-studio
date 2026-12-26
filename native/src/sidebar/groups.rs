@@ -1,17 +1,19 @@
 //! What the sidebar lists where (`groupConversations` in src/lib/locations.ts): the chats of Active
 //! by computer and folder, and those of History by app session and folder, or by day where they were
-//! last used before sessions were recorded. Unsent drafts are listed in Active only: first in their
-//! folder, and in folders of their own after the folders that hold chats. Pinned chats lead the tab
-//! they are in instead of their folder, the snoozed ones of History lead all others there, and what the
-//! reader moved keeps the place they gave it (order.rs), after what was never moved.
+//! last used before sessions were recorded. Folders keep their places whatever their chats do
+//! (order.rs). Unsent drafts are listed in Active only, first in their folder. Pinned chats lead the tab
+//! they are in instead of their folder, the snoozed ones of History lead all others there, and chats the
+//! reader moved keep the place they gave them, after those never moved.
 use super::{
-    order::{Order, Ranks, arrange},
+    order::{Came, Order, Ranks, arrange},
     sessions::{self, Start},
 };
 use crate::{
     format::{self, Look, Millis},
     model::{
-        Location, folder_name,
+        Location,
+        folder_icons::FolderIcons,
+        folder_name,
         settings::{AppSession, ComputerView, Fleet, Pin},
     },
 };
@@ -37,6 +39,7 @@ pub struct Entry {
 pub struct Draft {
     pub id: SharedString,
     pub location: Option<Location>,
+    pub created: Millis,
 }
 
 /// A chat pinned atop its tab.
@@ -142,6 +145,47 @@ pub fn called(location: Option<&Location>) -> SharedString {
     }
 }
 
+/// Where each folder stands while nobody placed it, by its id. `chats` tell where each chat that the
+/// lists may show works and when it began, archived, pinned and searched for or not: none of that has a
+/// folder go elsewhere.
+pub fn came(
+    chats: impl Iterator<Item = (Option<Location>, Millis)>,
+    drafts: &[Draft],
+    icons: &FolderIcons,
+) -> HashMap<SharedString, Came> {
+    let mut all: HashMap<SharedString, Came> = HashMap::new();
+    let mut begins = |location: Option<&Location>, unsent: bool, at: Millis| {
+        let own = Came {
+            standalone: !location.is_some_and(Location::has_folder),
+            unsent,
+            at,
+        };
+        let known = all.entry(folder_id(location)).or_insert_with(|| {
+            // Its icon was chosen as its first chat began, and says when once that is deleted.
+            let chosen = location.and_then(|location| icons.chosen_at(location));
+            chosen.map_or(own, |at| Came {
+                unsent: false,
+                at,
+                ..own
+            })
+        });
+        *known = own.min(*known);
+    };
+    // There are many chats to a place, and its id is long to write out for each.
+    let mut first: HashMap<Option<Location>, Millis> = HashMap::new();
+    for (location, at) in chats {
+        let known = first.entry(location).or_insert(at);
+        *known = at.min(*known);
+    }
+    for (location, at) in first {
+        begins(location.as_ref(), false, at);
+    }
+    for draft in drafts {
+        begins(draft.location.as_ref(), true, draft.created);
+    }
+    all
+}
+
 /// The id of the section of Active that lists chats at `location`: their computer's.
 pub fn computer_section(fleet: &Fleet, location: Option<&Location>) -> SharedString {
     location.map_or(UNASSIGNED.into(), |location| fleet.computer_of(location))
@@ -206,31 +250,9 @@ impl Grouping<'_> {
     }
 }
 
-/// Folders and computers as the reader placed them. Those never placed come first, in their own
-/// order, but for those that hold only unsent drafts, which follow the rest until they are placed.
-fn placed<T>(
-    items: Vec<T>,
-    ranks: &Ranks,
-    id: impl Fn(&T) -> &SharedString,
-    drafts_only: impl Fn(&T) -> bool,
-) -> Vec<T> {
-    if ranks.is_empty() {
-        return items;
-    }
-    let last = |item: &T| drafts_only(item) && !ranks.contains_key(id(item));
-    let (last, mut rest): (Vec<T>, Vec<T>) = items.into_iter().partition(last);
-    arrange(&mut rest, ranks, id);
-    rest.extend(last);
-    rest
-}
-
 fn arranged<T>(mut items: Vec<T>, ranks: &Ranks, id: impl Fn(&T) -> &SharedString) -> Vec<T> {
     arrange(&mut items, ranks, id);
     items
-}
-
-fn drafts_only(folder: &Folder) -> bool {
-    folder.chats.is_empty()
 }
 
 /// Groups `chats`, the most recently used first as each folder lists them, and `drafts`.
@@ -275,9 +297,12 @@ pub fn group(chats: &[Entry], drafts: &[Draft], by: &By) -> Groups {
             .filter(|chat| chat.archived == archived)
             .count()
     };
-    let in_place = |mut folder: Folder| {
-        arrange(&mut folder.chats, &by.order.chats, |id| id);
-        folder
+    let in_place = |mut folders: Vec<Folder>| {
+        by.order.settle(&mut folders, |folder| &folder.id);
+        for folder in &mut folders {
+            arrange(&mut folder.chats, &by.order.chats, |id| id);
+        }
+        folders
     };
     let mut computers: Vec<(SharedString, Folders)> = Vec::new();
     let mut places: HashMap<SharedString, usize> = HashMap::new();
@@ -299,26 +324,14 @@ pub fn group(chats: &[Entry], drafts: &[Draft], by: &By) -> Groups {
         let folder = grouping.folder(&mut computers[at].1, draft.location.as_ref());
         folder.drafts.push(draft.id.clone());
     }
-    let computers = placed(
-        computers,
-        &by.order.computers,
-        |(id, _)| id,
-        |(_, folders)| folders.list.iter().all(drafts_only),
-    );
     let active = computers.into_iter().map(|(id, folders)| {
-        let folders = placed(
-            folders.list,
-            &by.order.folders,
-            |folder| &folder.id,
-            drafts_only,
-        );
         let name = grouping.computer_name(&id);
         Section {
             kind: Kind::Computer,
             detail: name.clone(),
             name,
             computers: 1,
-            folders: folders.into_iter().map(in_place).collect(),
+            folders: in_place(folders.list),
             id,
         }
     });
@@ -330,12 +343,12 @@ pub fn group(chats: &[Entry], drafts: &[Draft], by: &By) -> Groups {
     };
     let history = history(own(true), &grouping, by);
     let history = history.into_iter().map(|(section, folders)| {
-        let folders = arranged(folders.list, &by.order.folders, |folder| &folder.id);
+        let folders = in_place(folders.list);
         let computers: HashSet<&SharedString> =
             folders.iter().map(|folder| &folder.computer).collect();
         Section {
             computers: computers.len(),
-            folders: folders.into_iter().map(in_place).collect(),
+            folders,
             ..section
         }
     });

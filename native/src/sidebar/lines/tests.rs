@@ -232,6 +232,59 @@ fn chats_stand_by_what_they_do_or_in_one_list() {
 }
 
 #[test]
+fn a_list_that_names_no_folder_goes_by_the_chat_used_last() {
+    let used = |id: &str, hour: usize| {
+        let at = format!("2026-12-22T{hour:02}:00:00.000Z");
+        row(id, serde_json::json!({ "updatedAt": at }))
+    };
+    let rows = [
+        used("a", 9),
+        used("b", 12),
+        used("c", 11),
+        used("d", 10),
+        used("e", 13),
+    ];
+    let folders = || {
+        vec![
+            section("pc", &[("one", &["b", "a"]), ("two", &["d"])]),
+            section("lap", &[("three", &["e", "c"])]),
+        ]
+    };
+    let shown = |board: &Board, lists: &Lists, own: &Arranged| {
+        let does = |id: &SharedString| (id == "a" || id == "e").then_some(State::Done);
+        let (lines, _) = lay(board, lists, &rows, None, &HashSet::new(), own, &does);
+        let said = said(&lines, board, lists.scope()).into_iter();
+        said.filter_map(|line| Some(line.strip_prefix("chat:")?.to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let active = board(folders());
+    let mut own = Arranged::default();
+    assert_eq!(
+        shown(&active, &Lists::default(), &own),
+        ["b", "a", "d", "e", "c"]
+    );
+    own.side.group = By::None;
+    assert_eq!(
+        shown(&active, &Lists::default(), &own),
+        ["e", "b", "c", "d", "a"]
+    );
+    // Those that are done come before the quiet ones.
+    own.side.group = By::State;
+    assert_eq!(
+        shown(&active, &Lists::default(), &own),
+        ["e", "a", "b", "c", "d"]
+    );
+    let days = vec![section(
+        "today",
+        &[("one", &["b", "a"]), ("two", &["e", "c", "d"])],
+    )];
+    let (past, lists) = past(days);
+    assert_eq!(shown(&past, &lists, &own), ["b", "a", "e", "c", "d"]);
+    own.side.past = Past::Sessions;
+    assert_eq!(shown(&past, &lists, &own), ["e", "b", "c", "d", "a"]);
+}
+
+#[test]
 fn history_stands_by_day_and_folder() {
     let days = || {
         vec![
@@ -576,7 +629,7 @@ fn the_folders_and_chats_of_history_stand_where_their_reader_placed_them() {
         (space, ids(&items)),
         (
             Space::Folders,
-            vec!["two".into(), "three".into(), "one".into()]
+            vec!["three".into(), "one".into(), "two".into()]
         )
     );
     let (space, items, at) = items_of(&lines, of("a").unwrap(), &board, Scope::History).unwrap();

@@ -111,8 +111,8 @@ fn what_is_dragged_shows_where_it_would_land(cx: &mut TestAppContext) {
 fn folders_move_with_their_chats(cx: &mut TestAppContext) {
     let tools = json!({ "location": at_folder(TOOLS) });
     let chats = vec![
-        chat("tools", "Tools chat", "14:00", tools),
-        chat("studio", "Studio chat", "13:00", json!({})),
+        chat("studio", "Studio chat", "14:00", json!({})),
+        chat("tools", "Tools chat", "13:00", tools),
     ];
     let (staged, cx) = open(workspace(chats, json!({})), "tools", cx);
     let (studio, tools) = (folder(STUDIO, cx), folder(TOOLS, cx));
@@ -201,7 +201,7 @@ fn the_folders_of_every_computer_are_one_list(cx: &mut TestAppContext) {
             chat(
                 "there",
                 "On the laptop",
-                "14:00",
+                "12:00",
                 json!({
                     "location": { "computerId": "lap", "environmentId": "mac", "path": "/src" },
                 }),

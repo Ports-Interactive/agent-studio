@@ -367,7 +367,7 @@ fn of(id: &str, used: &str, folder: &str) -> Value {
     chat(id, &format!("Chat {id}"), used, more)
 }
 
-/// Two folders, which stand by their latest chats: without a1, the first goes below the other.
+/// Two folders, the first of which was used first.
 fn two_folders() -> Value {
     let listed = vec![
         of("a1", "14:50", STUDIO),
@@ -386,26 +386,31 @@ fn heading(path: &str, cx: &mut VisualTestContext) -> String {
     format!("folder:{}", folder.expect("it is in sight"))
 }
 
-#[gpui_kit::test]
-fn the_heading_under_the_pointer_stays_as_its_folder_goes_up(cx: &mut TestAppContext) {
-    let (_, cx) = open(two_folders(), "b1", cx);
-    let (first, tools) = (top("chat:a1", cx), heading(TOOLS, cx));
-    let own = top(&tools, cx);
-    point_at(&tools, cx);
-    away_elsewhere("a1", true, cx);
-    assert_eq!(rows(cx), ["b1", "b2", "a2", "a3"]);
-    assert_eq!(top(&tools, cx), own);
-    point_elsewhere(cx);
-    assert_eq!(top("chat:b1", cx), first);
+/// Another device has the folders at `paths` stand in this order.
+fn placed_elsewhere(paths: &[&str], cx: &mut VisualTestContext) {
+    let ranks = paths.iter().zip(1..).map(|(path, at)| {
+        json!({ "id": format!("pc/win/win/{path}"), "rank": at.to_string(), "at": NOW })
+    });
+    let order = json!({ "folders": ranks.collect::<Vec<_>>() });
+    cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |workspace, cx| {
+            let put = |raw: &mut Map<String, Value>| {
+                raw.insert("sidebarOrder".into(), order);
+            };
+            workspace.change_settings(put, cx);
+        });
+    });
+    settle(cx);
 }
 
 /// The window over a folder of ten chats, a1 to a10, the last of which is the last that shows, and
 /// another beneath it. The next chat, which the keyboard goes on to from a10, is out of sight.
 fn ten_in_sight(cx: &mut TestAppContext) -> (BTreeMap<String, f32>, &mut VisualTestContext) {
     let mut listed: Vec<Value> = (1..=10)
-        .map(|at| of(&format!("a{at}"), &format!("14:{}", 59 - at), STUDIO))
+        .map(|at| of(&format!("a{at}"), &format!("13:{}", 59 - at), STUDIO))
         .collect();
-    listed.extend((1..=9).map(|at| of(&format!("b{at}"), &format!("13:{}", 59 - at), TOOLS)));
+    listed.extend((1..=9).map(|at| of(&format!("b{at}"), &format!("14:{}", 59 - at), TOOLS)));
     let (_, cx) = open(workspace(listed, json!({})), "a1", cx);
     let beneath = view(cx).bottom().as_f32() - top("chat:a10", cx) - 40.;
     cx.simulate_resize(size(px(1200.), px(1000. - beneath)));
@@ -516,7 +521,7 @@ fn the_list_stays_as_the_row_with_the_keyboard_ends_by_itself(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-fn the_next_row_comes_under_the_pointer_as_its_folder_goes_down(cx: &mut TestAppContext) {
+fn a_folder_stays_as_its_latest_chats_are_put_away(cx: &mut TestAppContext) {
     let (_, cx) = open(two_folders(), "b1", cx);
     let before = chats(cx);
     assert_eq!(rows(cx), ["a1", "a2", "a3", "b1", "b2"]);
@@ -536,12 +541,59 @@ fn the_next_row_comes_under_the_pointer_as_its_folder_goes_down(cx: &mut TestApp
     assert_eq!(top("chat:a3", cx), before["chat:a1"]);
     cx.simulate_click(point(px(800.), px(500.)), Modifiers::default());
     settle(cx);
-    assert_eq!(rows(cx), ["b1", "b2", "a3"]);
+    assert_eq!(rows(cx), ["a3", "b1", "b2"]);
+    assert_eq!(top("chat:a3", cx), before["chat:a1"]);
+}
+
+/// Nothing a chat does by itself, and none its user begins, has its folder change places with another.
+#[gpui_kit::test]
+fn folders_stay_whatever_their_chats_do(cx: &mut TestAppContext) {
+    let elsewhere = json!({ "location": at_folder(TOOLS) });
+    let mut works = running("works", "Sharpen the saw", "14:50", json!({}));
+    with(&mut works, elsewhere);
+    let listed = vec![
+        works,
+        chat("studio", "Paint the wall", "14:00", json!({})),
+        of("alone", "13:00", ""),
+        of("tools", "12:30", TOOLS),
+        chat("first", "Build the studio", "12:00", json!({})),
+    ];
+    let (staged, cx) = open(workspace(listed, json!({})), "studio", cx);
+    let order = ["studio", "first", "works", "tools", "alone"];
+    assert_eq!(rows(cx), order);
+    let before = tops("folder:", cx);
+    assert_eq!(before.len(), 3);
+    staged.ends("works-run", "complete");
+    settle(cx);
+    assert_eq!(rows(cx), order, "its reply ended");
+    use_again("tools", cx);
     assert_eq!(
-        top("chat:b1", cx),
-        before["chat:a1"],
-        "the list is at its beginning"
+        rows(cx),
+        ["studio", "first", "tools", "works", "alone"],
+        "it was used again, and leads its own folder"
     );
+    assert_eq!(tops("folder:", cx), before);
+    // One begun in the last folder stands there, as a draft and once another device sent it.
+    let tools = heading(TOOLS, cx);
+    point_at(&tools, cx);
+    click(&format!("{tools}/new"), cx);
+    cx.simulate_input("Oil the hinges");
+    settle(cx);
+    let drafted = lines(cx);
+    let draft = drafted.iter().position(|line| line.starts_with("draft:"));
+    assert_eq!(drafted[draft.unwrap() - 1], tools);
+    assert_eq!(of_kind("folder:", cx).len(), 3);
+    let above = |own: &BTreeMap<String, f32>| -> Vec<f32> {
+        let mut tops: Vec<f32> = own.values().copied().collect();
+        tops.sort_by(f32::total_cmp);
+        tops[..2].to_vec()
+    };
+    assert_eq!(above(&tops("folder:", cx)), above(&before));
+    // Neither does one put away: what is in History counts for its folder's place too.
+    away_elsewhere("first", true, cx);
+    away_elsewhere("studio", true, cx);
+    away_elsewhere("studio", false, cx);
+    assert_eq!(rows(cx), ["studio", "tools", "works", "alone"]);
 }
 
 #[gpui_kit::test]
@@ -745,7 +797,7 @@ fn a_list_never_shows_more_room_than_lines(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_heading_stays_as_it_folds_at_the_end(cx: &mut TestAppContext) {
     let listed = (0..50).map(|at| {
-        let used = format!("{:02}:{:02}", 14 - at / 40, 59 - at % 40);
+        let used = format!("{:02}:{:02}", 13 + at / 40, 59 - at % 40);
         let folder = if at < 40 { STUDIO } else { TOOLS };
         let more = json!({ "location": at_folder(folder) });
         chat(&format!("c{at}"), &format!("Chat {at}"), &used, more)
@@ -896,8 +948,8 @@ fn use_again(id: &str, cx: &mut VisualTestContext) {
     settle(cx);
 }
 
-/// Uses a chat of the second of three folders of so many chats each, in a list scrolled so far: the
-/// folder goes above the others, out of sight, and nothing else moves.
+/// Another device puts the second of three folders of so many chats each above the others, in a list
+/// scrolled so far: it goes out of sight, and nothing else moves.
 #[track_caller]
 fn second_folder_goes(counts: [usize; 3], by: f32, pointed: bool, cx: &mut TestAppContext) {
     let paths = [STUDIO, TOOLS, "C:\\Projects\\garden"];
@@ -905,7 +957,7 @@ fn second_folder_goes(counts: [usize; 3], by: f32, pointed: bool, cx: &mut TestA
         let more = json!({ "location": at_folder(paths[folder]) });
         (0..counts[folder]).map(move |at| {
             let id = format!("{}{at}", ["a", "b", "c"][folder]);
-            let used = format!("{}:{}", 14 - folder, 59 - at);
+            let used = format!("{}:{}", 12 + folder, 59 - at);
             chat(&id, &format!("Chat {id}"), &used, more.clone())
         })
     };
@@ -921,7 +973,7 @@ fn second_folder_goes(counts: [usize; 3], by: f32, pointed: bool, cx: &mut TestA
     }
     let before = chats(cx);
     assert!(before.contains_key("chat:b1") && before.contains_key("chat:c0"));
-    use_again("b1", cx);
+    placed_elsewhere(&[TOOLS, STUDIO, paths[2]], cx);
     let after = chats(cx);
     for (name, top) in &before {
         if !name.starts_with("chat:b") {

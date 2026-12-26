@@ -14,6 +14,7 @@ use crate::{
 };
 use gpui_kit::SharedString;
 use std::{
+    cmp::Reverse,
     collections::{HashMap, HashSet},
     ops::Range,
     rc::Rc,
@@ -498,7 +499,7 @@ impl Laid<'_> {
             }
             By::None => {
                 let drafts: Vec<_> = folders().flat_map(|own| own.2.drafts.clone()).collect();
-                let chats: Vec<_> = folders().flat_map(|own| own.2.chats.clone()).collect();
+                let chats = self.latest_first(folders().map(|own| own.2));
                 if !drafts.is_empty() || !chats.is_empty() {
                     self.next_group(laying);
                     laying.put(Line::All);
@@ -509,9 +510,9 @@ impl Laid<'_> {
             }
             By::State => {
                 let mut by: HashMap<Option<Standing>, Vec<SharedString>> = HashMap::new();
-                for chat in folders().flat_map(|own| &own.2.chats) {
-                    let does = (self.state)(chat).map(Standing::of);
-                    by.entry(does).or_default().push(chat.clone());
+                for chat in self.latest_first(folders().map(|own| own.2)) {
+                    let does = (self.state)(&chat).map(Standing::of);
+                    by.entry(does).or_default().push(chat);
                 }
                 let drafts: Vec<_> = folders().flat_map(|own| own.2.drafts.clone()).collect();
                 for does in Standing::ALL {
@@ -559,15 +560,16 @@ impl Laid<'_> {
                 if self.lists.is_away(&key, at) {
                     continue;
                 }
+                if past == Past::Sessions {
+                    self.rows(&[], &self.latest_first(section.folders.iter()), laying);
+                    continue;
+                }
                 for (place, folder) in section.folders.iter().enumerate() {
-                    if past == Past::Both {
-                        laying.margin(IN_DAY);
-                        laying.put(Line::Folder(at, place));
-                        if self.lists.is_folded(&folder_key(&key, &folder.id)) {
-                            continue;
-                        }
+                    laying.margin(IN_DAY);
+                    laying.put(Line::Folder(at, place));
+                    if !self.lists.is_folded(&folder_key(&key, &folder.id)) {
+                        self.rows(&[], &folder.chats, laying);
                     }
-                    self.rows(&[], &folder.chats, laying);
                 }
             }
         }
@@ -577,6 +579,13 @@ impl Laid<'_> {
                 false => Empty::History,
             }));
         }
+    }
+
+    /// The chats of these folders as a list that names none has them.
+    fn latest_first<'f>(&self, folders: impl Iterator<Item = &'f Folder>) -> Vec<SharedString> {
+        let mut chats: Vec<_> = folders.flat_map(|folder| folder.chats.clone()).collect();
+        latest_first(&mut chats, self.find);
+        chats
     }
 
     fn chat(&self, id: &SharedString, pinned: Option<usize>, laying: &mut Laying) {
@@ -590,8 +599,12 @@ impl Laid<'_> {
     }
 }
 
-/// The folders of History, each with its chats of every session, as their reader placed them and in the
-/// order they came up.
+/// Puts chats of several folders in the order they were used, the last one first.
+pub fn latest_first<'a>(chats: &mut [SharedString], find: impl Fn(&str) -> Option<&'a Row>) {
+    chats.sort_by_cached_key(|id| Reverse(find(id).map(|row| row.updated_at.clone())));
+}
+
+/// The folders of History, each with its chats of every session.
 pub fn whole(group: &Group, order: &Order) -> Vec<Folder> {
     let mut all: Vec<Folder> = Vec::new();
     for folder in group.sections.iter().flat_map(|section| &section.folders) {
@@ -603,7 +616,7 @@ pub fn whole(group: &Group, order: &Order) -> Vec<Folder> {
     for folder in &mut all {
         arrange(&mut folder.chats, &order.chats, |id| id);
     }
-    arrange(&mut all, &order.folders, |folder| &folder.id);
+    order.settle(&mut all, |folder| &folder.id);
     all
 }
 

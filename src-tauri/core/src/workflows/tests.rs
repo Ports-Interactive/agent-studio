@@ -106,11 +106,12 @@ async fn run_when(theater: &Theater, what: &str, done: impl Fn(&Value) -> bool) 
     );
 }
 
-/// A schedule that is due now, and not again for days: one of every minute ran twice where a minute
-/// turned while its test ran.
+/// A schedule that is due now, and never again. Its times are counted from 1970, so that an interval as
+/// long as the time since then has one at this minute. One of every minute ran twice where a minute turned
+/// while its test ran, and one of 10,000 was due on one day of seven, as none is started a day late.
 fn due_now() -> Value {
-    let minutes = 10_000;
-    let since = super::js::iso(now() - minutes * 60_000);
+    let minutes = now() / 60_000;
+    let since = super::js::iso(now() - 3_600_000);
     json!({
         "trigger": "schedule",
         "schedules": [{"id": "every", "every": "minutes", "interval": minutes, "since": since}],

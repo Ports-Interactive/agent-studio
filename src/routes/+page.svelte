@@ -450,6 +450,7 @@
     knownLocations,
     projectLocation,
     conversationLocation,
+    firstUses,
     groupConversations,
     historySectionId,
     nextActiveConversation,
@@ -3027,6 +3028,17 @@
     startedFrom(id, starters(workspace.conversations)).flatMap(
       (chat) => conversationsById.get(chat) ?? [],
     );
+  const iconsByFolder = $derived(folderIconIndex(workspace.folderIcons));
+  // When each folder and computer was first used, by which those never moved by hand stand.
+  const sidebarUses = $derived(
+    firstUses(
+      workspace.conversations.filter((c) => !hiddenChats.has(c.id)),
+      sidebarScratches,
+      workspace.fleet,
+      installation,
+      iconsByFolder,
+    ),
+  );
   const conversationGroups = $derived(
     groupConversations(
       topChats,
@@ -3037,9 +3049,9 @@
       today,
       pinsByChat,
       sidebarPlaces,
+      sidebarUses,
     ),
   );
-  const iconsByFolder = $derived(folderIconIndex(workspace.folderIcons));
   // The icon of each folder the Folder picker lists, by its choice's id; read only while it is open.
   const folderChoiceIcons = $derived(
     new Map(
@@ -8161,6 +8173,7 @@
         Date.now(),
         pinsByChat,
         sidebarPlaces,
+        sidebarUses,
       );
     const next = open
       ? (host ??

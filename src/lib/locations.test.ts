@@ -6,6 +6,7 @@ import {
   anotherLogin,
   conversationLocation,
   ensureLocationConnections,
+  firstUses,
   groupConversations,
   historySectionId,
   knownLocations,
@@ -22,6 +23,7 @@ import {
 } from './locations';
 import { emptyShared, mergeShared, sharedWorkspace } from './sync';
 import { sessionTimeline } from './app-sessions';
+import { folderIconIndex } from './folder-icons';
 import { orderIndex, withMove, type SidebarOrder } from './sidebar-order';
 
 function fixture() {
@@ -135,12 +137,18 @@ describe('computer and folder chat scope', () => {
       location: desktopFolder,
       title: 'Desktop agent',
       messages: [],
-      createdAt: '',
+      createdAt: '2026-09-01T10:00:00.000Z',
       updatedAt: '',
     };
     workspace.conversations = [
       base,
-      { ...base, id: crypto.randomUUID(), location, title: 'Linux agent' },
+      {
+        ...base,
+        id: crypto.randomUUID(),
+        location,
+        title: 'Linux agent',
+        createdAt: '2026-09-01T11:00:00.000Z',
+      },
     ];
     const restored = restoreWorkspace(workspace);
     expect(restored.conversations[0].location).toEqual(desktopFolder);
@@ -188,11 +196,7 @@ describe('computer and folder chat scope', () => {
   });
   it('keeps a removed terminal login out while another account of its agent is connected there', () => {
     const { workspace, installation } = fixture();
-    const native = {
-      computerId: installation.computerId,
-      environmentId: installation.id,
-      path: '',
-    };
+    const native = { computerId: installation.computerId, environmentId: installation.id, path: '' };
     const identities = (login: LoginIdentity) => ({
       login: (_environmentId: string, provider: string) => (provider === 'claude' ? login : null),
       connection: (): LoginIdentity => 'vinporb@example.com',
@@ -236,7 +240,11 @@ describe('computer and folder chat scope', () => {
   });
   it('does not register a terminal login again after it became a separate profile without an identity', () => {
     const { workspace, installation } = fixture();
-    const native = { computerId: installation.computerId, environmentId: installation.id, path: '' };
+    const native = {
+      computerId: installation.computerId,
+      environmentId: installation.id,
+      path: '',
+    };
     const account = {
       id: crypto.randomUUID(),
       name: 'vinicius.portela.stm',
@@ -450,7 +458,7 @@ describe('computer and folder chat scope', () => {
       settings: settingsFor(workspace.preferences),
       location,
       title: 'Chat',
-      createdAt: '',
+      createdAt: '2026-09-01T10:00:00.000Z',
       updatedAt: '',
       messages: [],
     };
@@ -468,6 +476,7 @@ describe('computer and folder chat scope', () => {
         ...conversation,
         id: crypto.randomUUID(),
         location: { ...location, computerId: other.computerId, environmentId: other.id },
+        createdAt: '2026-09-01T11:00:00.000Z',
       },
     ];
     rememberLocation(workspace, location);
@@ -499,15 +508,16 @@ describe('computer and folder chat scope', () => {
       settings: settingsFor(workspace.preferences),
       location,
       title: 'Chat',
-      createdAt: '',
+      createdAt: '2026-09-01T10:00:00.000Z',
       updatedAt: '',
       messages: [],
     };
+    // The newest first, as the sidebar hands them over.
     const scratches = [
-      { id: 'same folder', computerId: location.environmentId, location },
+      { id: 'unknown computer', computerId: crypto.randomUUID(), createdAt: 3 },
       // Without a folder yet, a scratch chat waits in its computer's Standalone group.
-      { id: 'no folder', computerId: installation.computerId },
-      { id: 'unknown computer', computerId: crypto.randomUUID() },
+      { id: 'no folder', computerId: installation.computerId, createdAt: 2 },
+      { id: 'same folder', computerId: location.environmentId, location, createdAt: 1 },
     ];
     const [active, history] = groupConversations(
       [conversation, { ...conversation, id: crypto.randomUUID(), archived: true }],
@@ -533,8 +543,8 @@ describe('computer and folder chat scope', () => {
       environmentId: installation.id,
       path: '',
     });
-    expect(scratchLocation(workspace.fleet, scratches[0])).toBe(location);
-    expect(scratchLocation(workspace.fleet, scratches[2])).toBeUndefined();
+    expect(scratchLocation(workspace.fleet, scratches[2])).toBe(location);
+    expect(scratchLocation(workspace.fleet, scratches[0])).toBeUndefined();
   });
   it('groups History by the app session each chat was last used in, else by day', () => {
     const { workspace, installation, location } = fixture();
@@ -768,15 +778,113 @@ describe('computer and folder chat scope', () => {
     // Without pins, nothing is pinned.
     expect(groupConversations(conversations, workspace.fleet, installation)[0].pinned).toEqual([]);
   });
+  it('keeps folders and computers in their places whatever their chats do', () => {
+    const { workspace, installation, location } = fixture();
+    ensureLocationConnections(workspace.fleet, location);
+    const at = (path: string) => ({ ...location, path });
+    const standalone = {
+      computerId: installation.computerId,
+      environmentId: installation.id,
+      path: '',
+    };
+    const chat = (title: string, day: number, place = location, archived = false) =>
+      ({
+        id: title,
+        settings: settingsFor(workspace.preferences),
+        location: place,
+        title,
+        createdAt: `2026-09-${String(day).padStart(2, '0')}T10:00:00.000Z`,
+        updatedAt: '',
+        messages: [],
+        ...(archived ? { archived } : {}),
+      }) as Conversation;
+    const icons = folderIconIndex([
+      {
+        environmentId: location.environmentId,
+        path: '/late',
+        icon: 'rocket',
+        chosenAt: '2026-09-05T10:00:01.000Z',
+      },
+    ]);
+    type Draft = { id: string; computerId: string; location: typeof location; createdAt: number };
+    const session = {
+      id: 's',
+      environmentId: installation.id,
+      startedAt: '2026-08-31T10:00:00.000Z',
+    };
+    // The folders of both tabs, by computer in Active, of chats handed over as the sidebar does:
+    // the one used last first, those `shown` alone.
+    const places = (chats: Conversation[], drafts: Draft[] = [], shown = chats) => {
+      const [active, history] = groupConversations(
+        shown,
+        workspace.fleet,
+        installation,
+        drafts,
+        [session],
+        Date.now(),
+        new Map(),
+        orderIndex(),
+        firstUses(chats, drafts, workspace.fleet, installation, icons),
+      );
+      const folders = (section: (typeof active.sections)[number]) =>
+        section.folders.map((f) => f.location?.path || 'Standalone');
+      return [active.sections.map(folders), history.sections.flatMap(folders)];
+    };
+    const first = chat('first', 1, at('/early'));
+    const second = chat('second', 3, at('/late'), true);
+    const others = [chat('desk', 2, standalone), chat('alone', 1, at(''))];
+    const active = (...chats: Conversation[]) => places(chats)[0];
+    // Which chat was used last changes nothing, and neither does another one.
+    const late = chat('late', 9, at('/late'));
+    const order = [['/early', '/late', 'Standalone'], ['Standalone']];
+    expect(active(first, ...others, second, late)).toEqual(order);
+    expect(active(late, ...others, first, second)).toEqual(order);
+    expect(active(chat('new', 10, at('/early')), late, ...others, first, second)).toEqual(order);
+    expect(active(chat('new', 10, at('/late')), first, ...others, second, late)).toEqual(order);
+    // A folder that comes back does so in its place: what is in History counts too.
+    const away = { ...first, archived: true };
+    expect(active(late, ...others, away, second)).toEqual([
+      ['/late', 'Standalone'],
+      ['Standalone'],
+    ]);
+    expect(active(chat('back', 11, at('/early')), late, ...others, away, second)).toEqual(order);
+    // A new one follows the other projects, on a computer of its own the other computers.
+    const fresh = chat('fresh', 12, at('/fresh'));
+    expect(active(fresh, late, ...others, first, second)).toEqual([
+      ['/early', '/late', '/fresh', 'Standalone'],
+      ['Standalone'],
+    ]);
+    // So does one that holds an unsent draft alone, which stays there as that is sent.
+    const draft = (path: string, createdAt: number) => ({
+      id: path,
+      computerId: installation.computerId,
+      location: at(path),
+      createdAt,
+    });
+    const all = [late, ...others, first, second];
+    const drafted = [['/early', '/late', '/fresh', 'Standalone'], ['Standalone']];
+    expect(places(all, [draft('/fresh', 1), draft('/early', 2)])[0]).toEqual(drafted);
+    expect(places([chat('fresh', 1, at('/newer')), ...all], [draft('/fresh', 1)])[0]).toEqual([
+      ['/early', '/newer', '/late', '/fresh', 'Standalone'],
+      ['Standalone'],
+    ]);
+    // A search shows what it finds where it is, in History too, and pins take no folder along.
+    const old = [late, chat('old', 4, at('/late'), true), ...others, away, second];
+    expect(places(old, [], [old[1], away])).toEqual([[], ['/early', '/late']]);
+    // Without its first chat a folder stays where that had put it: its icon says when that was.
+    const [later, between] = [chat('later', 20, at('/late')), chat('between', 6, at('/between'))];
+    expect(active(later, between, first)).toEqual([['/early', '/late', '/between']]);
+  });
   it('keeps chats, pinned chats, folders and computers where the reader placed them', () => {
     const { workspace, installation, location } = fixture();
     ensureLocationConnections(workspace.fleet, location);
+    let began = 0;
     const chat = (title: string, place = location, archived = false): Conversation => ({
       id: title,
       settings: settingsFor(workspace.preferences),
       location: place,
       title,
-      createdAt: '',
+      createdAt: new Date(Date.UTC(2026, 8, 1, began++)).toISOString(),
       updatedAt: '',
       messages: [],
       ...(archived ? { archived } : {}),
@@ -868,6 +976,12 @@ describe('computer and folder chat scope', () => {
       'a',
       'b',
     ]);
+    // A folder never placed follows those that were.
+    expect(
+      shown(
+        listed(order, [chat('new', { ...location, path: '/home/test/new' }), ...conversations]),
+      ).active[1][1].map((f) => f[0]),
+    ).toEqual(['other', 'project', 'new', 'drafts']);
     // Placed, the draft's folder keeps its place too.
     const placed = withMove(
       order,

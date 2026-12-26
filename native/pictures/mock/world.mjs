@@ -190,7 +190,8 @@ function workspace(world) {
       connections,
     },
     accountColors: accounts.map((own) => ({ accountId: id(own.id), color: own.hue })),
-    folderIcons: world.PROJECTS.filter((own) => own.path).map((own) => ({ environmentId: id(envs[own.on]), path: own.path, icon: own.icon, chosenAt: iso(now - 86400e3) })),
+    // Chosen as the first chat of each began, by which the projects stand as the page has them.
+    folderIcons: world.PROJECTS.filter((own) => own.path).map((own, index) => ({ environmentId: id(envs[own.on]), path: own.path, icon: own.icon, chosenAt: iso(now - (30 - index) * 86400e3) })),
     pins: world.CHATS.filter((own) => own.pin).map((own) => ({ conversationId: id(own.id), at: iso(now - 86400e3) })),
     appSessions: sessions,
     preferences: { lastProvider: 'claude', modelByProvider: { claude: 'opus', codex: 'gpt-6.3-astra', gemini: 'gemini-4-neon' }, reasoningByProvider: { claude: { opus: 'max', fable: 'max', sonnet: 'high', haiku: 'high' }, codex: { 'gpt-6.3-astra': 'high' } }, balanceAccounts: true, idleCompactTokens: 200000, recentLocations: world.PROJECTS.filter((own) => own.path).map((own) => location(own.id)) },

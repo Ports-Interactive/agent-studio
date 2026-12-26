@@ -333,6 +333,56 @@ fn snoozed_chats_stand_atop_history_however_that_is_arranged() {
 }
 
 #[test]
+fn what_each_line_is_folded_by_hides_what_is_beneath_it() {
+    let pinned = vec![Pinned {
+        id: "p".into(),
+        location: None,
+        folder: "one".into(),
+    }];
+    let mut active = board(vec![section("pc", &[("one", &["a"]), ("two", &["b"])])]);
+    active.groups.active.pinned = pinned.clone();
+    active.under.rows.insert("a".into(), ids(&["s"]));
+    let (mut history, _) = past(vec![section("today", &[("one", &["c"])])]);
+    history.groups.history.snoozed = ids(&["x"]);
+    history.groups.history.pinned = pinned;
+    let rows = [at_rest("a"), at_work("s")];
+    // The lines and their keys, with what `folded` hides folded away.
+    let shown = |board: &Board, scope: Scope, own: &Arranged, folded: Option<&str>| {
+        let mut lists = Lists::default();
+        lists.show_silently(scope);
+        if let Some(key) = folded {
+            lists.fold_silently(key);
+        }
+        let (lines, _) = lay(board, &lists, &rows, None, &HashSet::new(), own, &|_| None);
+        let keys = said(&lines, board, scope);
+        lines.into_iter().zip(keys).collect::<Vec<_>>()
+    };
+    let mut folds = 0;
+    for (group, past) in [
+        (By::Project, Past::Both),
+        (By::State, Past::Folders),
+        (By::None, Past::Sessions),
+    ] {
+        let mut own = Arranged::default();
+        (own.side.group, own.side.past) = (group, past);
+        for (board, scope) in [(&active, Scope::Active), (&history, Scope::History)] {
+            let all = shown(board, scope, &own, None);
+            for (placed, key) in &all {
+                // Beside the headings, a chat with one it started under its row.
+                if !placed.line.is_heading() && key != "chat:a" {
+                    continue;
+                }
+                let left = shown(board, scope, &own, Some(&placed.line.folded_by(key)));
+                assert!(left.len() < all.len(), "{key} hides nothing");
+                assert!(left.iter().any(|own| own.1 == *key), "{key} is gone");
+                folds += 1;
+            }
+        }
+    }
+    assert_eq!(folds, 4 + 4 + 3 + 3 + 3 + 3);
+}
+
+#[test]
 fn chats_that_are_back_and_pinned_ones_come_above_the_folders() {
     let mut board = board(vec![section("pc", &[("one", &["a"])])]);
     board.due = vec!["x".into(), "y".into()];

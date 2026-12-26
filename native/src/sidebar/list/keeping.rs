@@ -513,11 +513,8 @@ impl List {
                     .collect();
                 let lists = known.read(cx);
                 let is_acted_on = |line: usize| lists.is_acted_on(&before.keys[line], now);
-                let is_folded = |line: usize| {
-                    let key = before.keys[line].as_ref();
-                    let name = key.split_once(':').map_or("", |(_, name)| name);
-                    folds.contains(key) || folds.contains(name)
-                };
+                let folded_by = |line: usize| before.flow[line].line.folded_by(&before.keys[line]);
+                let is_folded = |line: usize| !folds.is_empty() && folds.contains(&folded_by(line));
                 Changed::new(&before.flow, &shown.flow, places, is_acted_on, is_folded)
             };
             known.update(cx, |lists, _| {

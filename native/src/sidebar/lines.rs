@@ -138,6 +138,19 @@ impl Line {
         }
     }
 
+    /// What hides the lines beneath this one as its reader folds them away (`Lists::fold`), `key` being
+    /// what it is known by.
+    pub fn folded_by(&self, key: &str) -> SharedString {
+        let name = key.split_once(':').map_or(key, |(_, name)| name);
+        match self {
+            Self::Pins => "pinned".into(),
+            Self::Doing(_) => format!("doing/{name}").into(),
+            Self::Whole(_) => folder_key("past", name),
+            Self::Chat { id, .. } => under_key(id),
+            _ => name.to_owned().into(),
+        }
+    }
+
     /// A line that names those beneath it, as far as the next of its kind.
     pub fn is_heading(&self) -> bool {
         let atop = matches!(

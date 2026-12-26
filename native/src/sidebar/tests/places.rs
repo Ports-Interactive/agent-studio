@@ -766,6 +766,61 @@ fn a_heading_stays_as_it_folds_at_the_end(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn whatever_its_reader_folds_closes_up_at_once(cx: &mut TestAppContext) {
+    let away = |id: &str, used: &str, path: &str| {
+        let mut chat = of(id, used, path);
+        with(&mut chat, json!({ "archived": true }));
+        chat
+    };
+    let mut review = running("review", "Review", "14:20", json!({}));
+    with(&mut review, json!({ "startedBy": { "chatId": "a1" } }));
+    let listed = vec![
+        of("p1", "14:50", STUDIO),
+        of("p2", "14:40", STUDIO),
+        running("a1", "At work", "14:30", json!({})),
+        review,
+        of("a2", "14:10", STUDIO),
+        away("h1", "12:40", STUDIO),
+        away("h2", "12:30", STUDIO),
+        away("t1", "12:20", TOOLS),
+    ];
+    let pin = |id: &str| json!({ "conversationId": id, "at": NOW });
+    let more = json!({ "pins": [pin("p1"), pin("p2")] });
+    let (_, cx) = open(workspace(listed, more), "a2", cx);
+    // The pointer stays on the heading, for which nothing would close by itself.
+    let folds = |heading: &str, next: &str, cx: &mut VisualTestContext| {
+        let before = top(heading, cx);
+        assert!(
+            top(next, cx) - before > 60.,
+            "{heading} has nothing to fold"
+        );
+        click(heading, cx);
+        assert_eq!(top(heading, cx), before, "{heading} stays");
+        assert_eq!(top(next, cx) - before, 40., "beneath {heading}");
+    };
+    let studio = heading(STUDIO, cx);
+    folds("pins", &studio, cx);
+    // What works for a chat, from the menu of its row.
+    assert_eq!(top("chat:a2", cx) - top("chat:a1", cx), ROW + UNDER);
+    ask_menu("chat:a1", cx);
+    click("menu/Sub-chats", cx);
+    assert_eq!(top("chat:a2", cx) - top("chat:a1", cx), ROW);
+    let arranged = |name: &str, to: &str, cx: &mut VisualTestContext| {
+        let (name, to) = (name.to_owned(), to.to_owned());
+        cx.update(|_, cx| look::set(&name, to, cx));
+        settle(cx);
+    };
+    arranged("side.group", "state", cx);
+    folds("doing:Some(Works)", "doing:None", cx);
+    arranged("side.past", "folder", cx);
+    click("list/history", cx);
+    let folders = places("folder:", cx).into_iter();
+    let mut folders: Vec<_> = folders.filter(|own| !own.0.ends_with("/new")).collect();
+    folders.sort_by(|a, b| a.1.top().partial_cmp(&b.1.top()).unwrap());
+    folds(&folders[0].0, &folders[1].0, cx);
+}
+
+#[gpui_kit::test]
 fn what_comes_atop_the_list_shows(cx: &mut TestAppContext) {
     let mut listed: Vec<Value> = (1..=8)
         .map(|at| {

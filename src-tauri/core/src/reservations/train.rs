@@ -82,6 +82,8 @@ pub fn config(main: &Path) -> Result<Config, String> {
 pub struct Car {
     pub id: String,
     pub conversation: String,
+    /// The sub-agent that queued it, which waits for what becomes of it; none for the chat's own agent.
+    pub agent: Option<String>,
     pub title: String,
     pub purpose: String,
     /// The checkout the chat works in, a worktree of the repository.
@@ -322,6 +324,7 @@ mod tests {
             cars: vec![Car {
                 id: "car-1".into(),
                 conversation: "chat-a".into(),
+                agent: None,
                 title: "Rivers".into(),
                 purpose: "Fed rivers".into(),
                 worktree: dir.join("wt"),

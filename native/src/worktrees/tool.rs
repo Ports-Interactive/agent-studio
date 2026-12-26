@@ -3,7 +3,7 @@
 use super::{
     of_chat::{called, makes},
     repository,
-    starts::Starts,
+    starts::{Starts, leave_last},
 };
 use crate::{
     kit::{Child, El, Press, el, field, icon, item, menu, scrolled, switch},
@@ -42,7 +42,8 @@ pub fn starts(cx: &mut App) -> Vec<El> {
         return Vec::new();
     };
     let repository = known.repository;
-    let branch = repository.starting(Starts::branch(cx).as_deref()).cloned();
+    let asked = starts.read(cx).branch(&folder, cx);
+    let branch = repository.starting(asked.as_deref()).cloned();
     let apart = Starts::apart(&folder, cx);
     let usable = Starts::preparing(cx).is_none();
     // A folder on no branch goes by its commit.
@@ -84,13 +85,15 @@ pub fn branches(press: &Press, window: &mut Window, cx: &mut App) {
 }
 
 fn listed(finds: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Vec<Child> {
-    let Some((folder, known)) = Starts::of(cx).read(cx).repository(cx) else {
+    let starts = Starts::of(cx);
+    let Some((folder, known)) = starts.read(cx).repository(cx) else {
         return Vec::new();
     };
     let written = finds.read(cx).value().trim().to_owned();
     let sought = written.to_lowercase();
     let repository = known.repository;
-    let chosen = repository.starting(Starts::branch(cx).as_deref()).cloned();
+    let asked = starts.read(cx).branch(&folder, cx);
+    let chosen = repository.starting(asked.as_deref()).cloned();
     let found: Vec<Child> = repository
         .listed()
         .into_iter()
@@ -142,15 +145,17 @@ fn listed(finds: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Vec<
 fn begin(folder: &Location, named: &str, cx: &mut App) -> Task<Result<(), SharedString>> {
     let branch = called(named);
     let made = repository::begin(&folder.environment_id, &folder.path, &branch, cx);
-    let folder = folder.key();
+    let folder = folder.clone();
     cx.spawn(async move |cx| {
         made.await.map_err(SharedString::from)?;
         cx.update(|cx| {
             let shown = Starts::of(cx).read(cx).repository(cx);
-            if shown.is_some_and(|(shown, _)| shown.key() == folder) {
+            if shown.is_some_and(|(shown, _)| shown.key() == folder.key()) {
                 Starts::choose_branch(branch.into(), cx);
                 look_again(cx);
             }
+            // The folder is on it already.
+            leave_last(&folder, cx);
         });
         Ok(())
     })

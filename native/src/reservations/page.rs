@@ -316,7 +316,7 @@ fn builds(now: &Snapshot, cx: &mut App) -> Vec<El> {
         let whose = title(&slot.conversation_id, cx);
         let why = match slot.granted {
             true => Some("room is kept for it".to_owned()),
-            false => slot_reason(slot, &now.slots, now.builds.as_ref()),
+            false => slot_reason(slot, &now.slots),
         };
         let why = why.unwrap_or_else(|| "waits for a build slot".into());
         let mut line = Line::new(
@@ -596,22 +596,10 @@ impl Render for Kept {
             true => Some("The history could not be read."),
             false => none.then_some("Nothing runs now."),
         };
-        let builds = now.builds.as_ref();
-        let slots = builds
-            .map(|builds| builds.slots)
-            .or(now.build_slots)
-            .filter(|slots| *slots > 0);
+        let free = now.builds.as_ref().and_then(|builds| builds.available);
         let head = el("h4").child("Builds, tests and measurements");
-        let once = slots.map(|slots| {
-            let free = builds.and_then(|builds| builds.available);
-            let free = free.map(|free| format!(", {} free", format::bytes(free)));
-            format!(
-                "{} at once{}",
-                plural(slots, "build", "builds"),
-                free.unwrap_or_default()
-            )
-        });
-        let says: Vec<String> = once.into_iter().chain(self.together()).collect();
+        let free = free.map(|free| format!("{} free for more builds", format::bytes(free)));
+        let says: Vec<String> = free.into_iter().chain(self.together()).collect();
         let head = match says.is_empty() {
             true => head,
             false => head.key("pc/all").title(says.join("\n")),

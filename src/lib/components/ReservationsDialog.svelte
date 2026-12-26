@@ -60,7 +60,6 @@
     waiting = [],
     waits = [],
     works = [],
-    buildSlots,
     builds,
     title,
     opens,
@@ -83,7 +82,6 @@
      * room, the builds running, one outside Agent Studio included.
      */
     works?: PcTask[];
-    buildSlots?: number;
     builds?: PcBuilds;
     /** A chat's title. */
     title: (conversationId: string) => string;
@@ -213,7 +211,6 @@
         list.push({ conversationId: build.conversationId, label: build.label, mark: 'build' });
     return list;
   });
-  const atOnce = $derived(builds?.slots ?? buildSlots);
   const turnName = (turn: { name: string; landing: boolean }) =>
     turn.landing ? turn.name.replace(/^the landing of /, 'Landing of ') : turn.name;
   const since = (reservation: PcReservation) =>
@@ -686,11 +683,8 @@
       {#if slots.length || running.length}
         <section class="card resource" aria-labelledby="pc-builds">
           <h3 id="pc-builds">
-            <Hammer size={14} aria-hidden="true" />Builds and runs{#if atOnce}<span
-                class="muted heading-facts"
-                >{' · '}{plural(atOnce, 'build', 'builds')} at once{#if builds?.available != null}{' · '}{formatBytes(
-                    builds.available,
-                  )} free{/if}</span
+            <Hammer size={14} aria-hidden="true" />Builds and runs{#if builds?.available != null}<span
+                class="muted heading-facts">{' · '}{formatBytes(builds.available)} free</span
               >{/if}
           </h3>
           {#if running.length}
@@ -716,7 +710,7 @@
                   slot.conversationId,
                   slot.label,
                   slot.since,
-                  slot.granted ? 'Room kept for it' : pcSlotReason(slot, slots, builds),
+                  slot.granted ? 'Room kept for it' : pcSlotReason(slot, slots),
                 )}
               {/each}
             </ul>

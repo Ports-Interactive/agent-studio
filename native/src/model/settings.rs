@@ -143,6 +143,18 @@ pub fn list_of<'a>(raw: &'a mut Map<String, Value>, name: &str) -> &'a mut Vec<V
     }
 }
 
+/// The object `name` of the workspace's settings, to change in place.
+pub fn object_of<'a>(raw: &'a mut Map<String, Value>, name: &str) -> &'a mut Map<String, Value> {
+    let object = raw.entry(name).or_insert_with(|| Value::Object(Map::new()));
+    if !object.is_object() {
+        *object = Value::Object(Map::new());
+    }
+    match object {
+        Value::Object(fields) => fields,
+        _ => unreachable!("it was made an object"),
+    }
+}
+
 /// The user's computers, what each can run on, and their accounts there.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Fleet {
@@ -357,6 +369,9 @@ pub struct Preferences {
     pub idle_compact_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_folders: Option<Vec<SharedString>>,
+    /// The branch last chosen for a new chat in each folder, by `Location::key`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub branch_by_folder: BTreeMap<String, LastBranch>,
 }
 
 impl Preferences {
@@ -365,6 +380,23 @@ impl Preferences {
         let named = self.start_by_provider.get(provider.id());
         named.or_else(|| self.connection_by_provider.get(provider.id()))
     }
+
+    /// The branch last chosen for a new chat in the folder `at`, which another there begins with.
+    pub fn last_branch(&self, at: &Location) -> Option<LastBranch> {
+        self.branch_by_folder.get(&at.key()).cloned()
+    }
+}
+
+/// The branch last chosen for a new chat in a folder, which the next ones there start from
+/// (requested 2026-12-26: "Save/keep the latest branch I selected when creating a new chat/session").
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastBranch {
+    pub branch: SharedString,
+    /// What the folder was on when it was itself to be put on that branch, by a chat without a
+    /// worktree: for such chats it holds while the folder is still there. Without it, it is for
+    /// worktrees alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<SharedString>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

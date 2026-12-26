@@ -26,7 +26,10 @@ December) showed where the time went, and 2.0 was changed for it: a call that ha
 as no work, a command that only reads never waits, a build or a test run waits at the gate without
 a word for up to two minutes, only what usually takes more than five minutes waits before a
 measurement's window opens, builds are sized by what they usually take, and each sub-agent has a place
-in line of its own. Each is told where it belongs below.
+in line of its own. Two days of 2.0.1 (24 to 26 December) showed two more: a wait ends with whichever
+comes first of what an agent waits for ([What ends a wait](#what-ends-a-wait)), and no number says how
+many builds run ([Which builds start](#which-builds-start-beside-others)). Each is told where it belongs
+below.
 
 The native broker is `src-tauri/core/src/reservations.rs`, with `reservations/tools.rs` (the agents'
 tools and the gate), `reservations/light.rs` (light commands), `reservations/machine.rs`
@@ -35,7 +38,9 @@ tools and the gate), `reservations/light.rs` (light commands), `reservations/mac
 `wsl-programs.sh` and `wsl-stop.sh` inside WSL), `reservations/hold.rs` (processes that wait
 for a window to end), `reservations/behind.rs` (what chats run in the background while another
 measures), `reservations/soon.rs` (what they still start until its window opens),
-`reservations/builds.rs` (build slots), `reservations/named.rs` (named
+`reservations/awaits.rs` (what an agent waits for in `pc_wait`), `reservations/builds.rs` (what a
+command builds or runs), `reservations/fit.rs` (which builds start beside others),
+`reservations/named.rs` (named
 reservations and landing turns) and `reservations/train.rs` (merge trains). Every Windows chat and the WSL distributions this computer manages share
 one broker, since they share the computer.
 
@@ -455,6 +460,66 @@ agent rests.
 Nothing is said twice: what a wait, a reservation's answer or a turn's answer already told, no
 message tells again, and a wait hears at once what came before it began.
 
+### What ends a wait
+
+A wait ends with **whichever comes first** of what its agent waits for (`reservations/awaits.rs`,
+requested 2026-12-26): the build or run the gate turned back has its slot or room, the command or MCP
+tool call a measurement refused may run, its turn at a name comes, its branch on a merge train landed or
+came back, or the window of its own reservation opens. The rest keeps its place in line, and the answer
+names it, as in "A build slot is free for you after 3m 2s: run your build now. The slot waits 2m for it.
+Your turn at bluevox-next pipeline has not come yet: call pc_wait again to wait for it." What comes at
+the same time is told together.
+
+Until then a chat's turn came before all else its agents waited for. Of the waits of two days, 40 that a
+turn ended had been for something else as well: the chats of one project hand its pipeline on as a named
+reservation, whose holder kept it for 42 minutes in the median, and meanwhile a build whose slot had
+come, or a command a measurement no longer held, went on waiting, 17 hours longer in all than it had to.
+Seven were sub-agents', which had asked for no turn: told that their chat held it now, one released it,
+and with it its chat's place in a line of over an hour.
+
+- **An agent waits for what it asked for or was refused itself**: its own reservation, turns and
+  branches (`Reservation::agent`, `Turn::agent`, `Car::agent`) and the work the gate turned back
+  from it. A sub-agent never waits for its chat's turn or window. One told to land or to measure for its
+  chat asks for that with `pc_reserve`, which keeps the chat's place and makes that agent the one that
+  waits, as its `pc_wait` says when it has nothing of its own to wait for. A chat's own agent with nothing
+  of its own waits for what its sub-agents asked for, since one may have ended and left it that. What a
+  wait began to wait for it goes on waiting for, though another agent of the chat asks for the same
+  meanwhile (`Seen`), and both hear that it came.
+- **What was turned back is remembered**, each kind of work once (`State::turned_away`), until the like of
+  it goes ahead (of the same weight, and as heavy at least), a wait says that it may, or the reply ends. So
+  an agent that calls `pc_wait` a while after its refusal hears at once that its command may run, though the
+  measurement ended meanwhile or its slot went to the next, rather than waiting for a turn that takes an
+  hour more. A build turned back stays what it waits for while a command that builds nothing runs, or a
+  build that soon ends. A chat that hands over waits for that measurement's end too, as it is told to.
+- **A window that is open comes first**: an agent hears of the turns and branches it still waits for once
+  it measured and released. A reservation that ends under a wait ends it as an error, which names the rest.
+  Until its window opens, an agent whose earlier refusal is over hears that what measures nothing may run.
+- **A slot it heard of** ends no second wait for something else: an agent that wants that build no more was
+  told of it by every wait for the two minutes the slot is kept.
+- **A measurement of GPU work alone** ends the waits for what it lets run, builds and headless tests, and of
+  agents that were refused nothing. Of what was turned back it is remembered whether it draws on the GPU.
+- **Its time report** counts the wait by what stopped its work: held by a measurement, waiting for a slot
+  or room, then waiting for its window, and for its turn when that is all it waits for. A measurement
+  that holds the computer beside such a wait held nothing of it, and its report leaves it out.
+- **A turn that comes while another chat measures** is told at once, since Git's landing steps run even
+  then, with the hint that the rest of its work waits.
+- **`pc_release` that names nothing gives back what is held**: the chat's reservation, else the names it
+  holds, and for a sub-agent only what it asked for itself, or its chat's open window. A place in line
+  goes by its name alone (`landing: true` or `name`). Of the four places given up since they are counted,
+  the three that were meant had been named, and the fourth was the sub-agent's above. With nothing to
+  give back the answer names what the chat keeps (`Broker::nothing_released`). A reservation of the
+  computer that waits behind another chat's has no name, so a release gives it up only where the chat holds
+  nothing else (`Broker::release_unnamed`): a chat that held its landing turn and waited in line to
+  measure lost that place with the release that was to end its turn.
+- **What became of a branch** on a merge train is a message (`Message::branch`) for the agent that queued
+  it, or its chat's own once that one or the reply ended. A sub-agent that waits reads what other chats
+  write to its chat, whose own agent it may hold up, and none of what Agent Studio tells that agent. It
+  reads that once and leaves it there (`Message::read_by`): the chat's own agent may be at work, and an ask
+  to hand over that only a sub-agent read kept the others waiting.
+- **What an agent leaves unheard** for a minute (`UNHEARD`), a turn, a window or what became of a branch,
+  its chat's own agent hears as another's, also while it waits: a Codex sub-agent ends without a word. One
+  that was only busy hears it all the same.
+
 ## Build slots and memory grants
 
 Several heavy builds at once compete for memory before they compete for the cores: with three or
@@ -487,19 +552,16 @@ memory, which the broker holds for it until it ends.
   `clang`, `rustc`, `link` and the like), every other build, one for each driver they run under
   (UnrealBuildTool, `dotnet`, `cargo`, MSBuild…): a chat's build left in the background, a Claude app
   or terminal session's, or one the user started by hand.
-- **Available memory** is the free commit less what the grants of the work started before have not
-  taken yet: each grant less what its chat's processes use now beyond what they used as its work
-  began, such as the chat's CLI (`available`), so a build that has not grown yet, or a game run
-  between its loads, still keeps its room. The grants of one chat's agents count together, since
+- **Available memory** is the free commit less what the work started before usually still takes: for
+  each grant what its work usually uses (`Grant::usual`: a measured build what its kind holds on
+  average, any other work what it was granted) less what its chat's processes use now beyond what they
+  used as its work began, such as the chat's CLI (`available`). So a build that has not grown yet, or a
+  game run between its loads, still keeps its room. The grants of one chat's agents count together, since
   nothing tells which of them took what.
-- **Room** is sized from bluevox's measurements: a compiler of its module commits 2.5 to 3.5 GB
-  (`builds::COMPILER`), one build alone ran 8 compilers with 17 GB free, and two heavy builds
-  together took free commit from 17 GB to 2.3. A build always starts alone. Beside others, one
-  starts while fewer builds run than the cores allow (one for each eight), at least 10 GB stays
-  available (`builds::BESIDE_FREE`), and the last build that started had 30 seconds to take its
-  memory (`builds::RAMP`). A build of a few files needs 4 GB available (`LIGHT_FREE`), unless no
-  grant holds memory; it takes no slot, nor waits for the last build to grow, nor behind the builds
-  in line, and neither does a run.
+- **A build always starts alone.** Which builds start beside others goes by what their kind takes
+  ([below](#which-builds-start-beside-others)). A build of a few files needs 4 GB available
+  (`LIGHT_FREE`), unless no grant holds memory; it takes no slot, nor waits for the last build to grow,
+  nor behind the builds in line, and neither does a run.
 - **A run needs what runs of its kind took** (requested 2026-11-27, after a 30-second filtered
   test run waited 4 and 16 minutes for the 8 GB every run asked): its kind is its program or script
   and the flags that change what it takes (`builds::signature`: `run-tests -filter`,
@@ -509,40 +571,6 @@ memory, which the broker holds for it until it ends.
   beyond what they used as it began, read with every look at the computer while its grant holds,
   and kept with its kind when the grant ends, once it held ten seconds (`keep_peak`), in
   `reservations/peaks.json` beside the history.
-- **A build of a measured kind needs what builds of its kind took** (requested 2026-12-06, after an
-  incremental `cargo build` in one repository was granted the 26 GB an Unreal build of another
-  could have used, and held it back for 42 seconds: build slots are the computer's, shared by every
-  repository, while every build was sized like an Unreal build). A build's kind is the compiler
-  drivers it runs with their subcommand (`builds::build_signature`: `cargo build`,
-  `cargo test --release`, `dotnet build`, `cmake --build`, `tauri build`) in the repository it runs
-  in (`build_kind`): its `origin` remote, else its common Git folder, as a landing turn names it, so
-  that every checkout and worktree of a repository shares its kinds, or the folder outside one,
-  where the CLI reports the command runs (the hook's `cwd`, a sub-agent's worktree included, else
-  the chat's folder). Once builds of a kind were measured, one needs the second highest of what the
-  last ten took (the highest while there are fewer than five), a quarter more and half a gigabyte,
-  between 2 GB and eight compilers (`builds::build_need`), is
-  granted exactly that, and starts beside others with a slot and that much available
-  (`builds::admits_sized`), waiting neither for the last build to grow nor for room for two
-  compilers: its compilers run whatever it is granted, and its grant holds what it will take, so it
-  leaves no last build to wait for either. Its peak is kept only once its chat's compilers were
-  seen (`Grant::compiled`): a build that compiled nothing, or one inside WSL, whose compilers this
-  computer does not see, would teach its kind to ask too little. One beside other work of its own
-  chat is not kept either (`Grant::alone`), since nobody can tell what was whose. A project's build
-  script, which may
-  size its compilers by its grant (bluevox's `Tools/Build.ps1`), Unreal's own tools, which size
-  theirs by the memory free, a command never measured anywhere, a chat inside WSL, whose folder this
-  computer does not read, and a workflow's command keep the rule above. A kind follows its larger
-  recent builds, so a first full build after many incremental ones, in a worktree with a target
-  folder of its own, can take more than its grant; a second one raises what the next builds of its
-  kind need.
-- **One full build no longer sizes the next ten** (requested 2026-12-24). Until then the highest of a
-  kind's peaks was what its builds asked, so a `cargo check` that took 4 GB asked for 18, and 87% of
-  the builds refused for memory would have fit in what was free. Judged on the 947 builds measured
-  until then, one asks 6.4 GB on average where it asked 8.8, to take 3.1, and asks too little 9% of
-  the time where it did 6%, by 1.6 GB in the median either way. A build whose kind has no peak in its
-  repository, as in a new one, asks what nine in ten builds by the same command took in the
-  others, once five are known (`build_need_elsewhere`), where it was granted up to eight compilers and
-  held the others back meanwhile.
 - **A build waits a while for two compilers** (requested 2026-11-27, after two bluevox builds ran 12
   and 15 minutes on one compiler, granted 3.5 GB while 15.7 GB of commit was free and held for other
   chats' runs, where the same builds took about four minutes on six to eight): one that would be
@@ -551,7 +579,7 @@ memory, which the broker holds for it until it ends.
   alone, it starts at once.
 - **A grant** (`builds::grant`): a build gets what is available less 3 GB left to the rest of the
   computer (`GRANT_KEEP`), between one compiler and eight (`GRANT_MOST`), and a build of a measured
-  kind what its kind needs; a build of a few files up to two compilers; a run what it needs. The broker writes it to the chat's file in app data,
+  kind what its kind usually holds; a build of a few files up to two compilers; a run what it needs. The broker writes it to the chat's file in app data,
   `reservations/grants/<chat>.json` (`{"bytes": …, "weight": "build" | "light" | "run",
   "grantedAt": …}`), which every Windows chat CLI's commands find by the `AGENT_STUDIO_PC_GRANT`
   variable (`chat_env`, beside `AGENT_STUDIO_PC_CHAT`, the chat's id), so that a build script runs as
@@ -589,11 +617,111 @@ from the build's own time, which before counted the wait inside a build script a
 history keeps every wait for a slot or for room as it ends (requested 2026-11-27, since a chat's
 waits for room left no trace once its reply ended): `"kind": "wait"`, with the chat, what it asked
 (`weight`, its `label`, the `signature` of a run or of a build of a kind, and `needBytes` for a run
-and a build of a measured kind), why it waited when it was last
-refused (`why`: `line`, `slots`, `memory`, `ramp`, `compilers` or `room`), when it asked, when a
+and a build of a measured kind), why it waited at the last look
+(`why`: `line`, `memory`, `processor`, `ramp`, `compilers`, `room`, or `slots` where memory cannot be
+read), when it asked, when a
 slot was kept for it and when it ended, how long it waited (`waitedMs`), and how (`endedBy`:
 `started`, `unused` when the slot kept for it went to the next, `stopped` when its command was given
 up while the gate held it, `agent` when the sub-agent it was of ended, `reply` or `closed`).
+
+### Which builds start beside others
+
+No number says how many builds run at once (`reservations/fit.rs`, requested 2026-12-26: "can't this be
+fully dynamic (it decides when it can fit more based on previous runs, always adaptive)?"). A build
+starts beside others once what builds of its kind usually take is free beside what the work under way may
+still take. Until then as many ran as the computer has eight cores, four here, each keeping a quarter more
+than its kind's highest peaks free until its command ended. In two days 629 builds waited 31 hours for
+that, 25 of them behind a build that waited itself, on a computer with 40 GB of commit free in the median.
+On the day before, half of the builds had started without asking (their commands were read wrong until
+2.0.2), and the computer ran out of memory in some fifteen spells, which ended builds, films and tests.
+
+**What a kind takes.** A build's kind is the compiler drivers it runs with their subcommand
+(`builds::build_signature`: `cargo build`, `cargo test --release`, `dotnet build`, `cmake --build`,
+`tauri build`) in the repository it runs in (`build_kind`): its `origin` remote, else its common Git
+folder, as a landing turn names it, so that every checkout and worktree of a repository shares its kinds,
+or the folder outside one, where the CLI reports the command runs (the hook's `cwd`, a sub-agent's
+worktree included, else the chat's folder). The broker keeps of the last ten builds of each kind what it
+took at its most (`peaks.json`), held on average while it ran (`means.json`) and how many of the
+processor's threads it wanted (`threads.json`), beside the history. They are read with every look at the
+computer while the build's grant holds, beyond what its chat's processes used as it began, and count once it
+ran ten seconds, its chat's compilers were seen (one that compiled nothing, or one inside WSL, would teach
+its kind to ask too little) and nothing else of its chat held memory beside it (`keep_peak`). An agent told
+that a slot is free for one build may run another on it: that one is sized and taught by its own kind.
+
+Builds do not peak together. Over two and a half hours of this computer's readings (2026-12-26), four at
+once held 63% of the sum of their peaks at most in the median, and 86% in 98 of 100. So averages are what
+adds up, and the way from there to a peak partly evens out (`Usual`):
+
+- `bytes`, what one holds on average: the mean of those ten, or 55% of its mean peak where only peaks are
+  known;
+- `spread`, how far one may go above that: to its mean peak, and as far as the peaks of its kind differ,
+  the squares of both added. A kind measured once or twice is taken to differ as kinds usually do (60%);
+- `threads`, those it wants: running or ready to run (`machine::wanted`), and six where none was
+  measured. What a build gets instead shrinks as the processor fills, which would let ever more start: over
+  21 minutes of a full processor 28 builds got 3.7 on average of the 5.5 they wanted, one of them 4 of 21.
+  Linux tells no such threads here, and a build there teaches the processor time it got.
+
+A build new in its repository goes by the same commands in others once five of their builds were measured,
+else by its program's builds (`Broker::usual`), so that a first `cargo doc` in a new clone is a `cargo`
+build and no Unreal one.
+
+**When it starts** (`Room::short_of`). Beside others a build needs
+
+- the commit free, less what the work under way still takes to its averages, to hold its own average and
+  twice the common spread (`CARE`; the root of all spreads squared and added, its own among them), with half
+  a gigabyte left;
+- some RAM left once the other builds hold their averages. Short of RAM the computer slows down rather than
+  fail, and idle programs give theirs up, so that it asks no more than that. What a build script, a game or a
+  test run is granted is what it may take in all, sized by the commit there is, and leaves RAM only as it
+  takes it: counted whole, one script with 40 GB of commit and 18 of RAM free let no other build start until
+  it ended;
+- no more threads than three times as many as the computer has, counting what the builds under way usually
+  want and its own.
+
+What it waits for its agent and the window say (`Room::why`): `memory` or `processor`, and `line` for the
+builds behind it, brought up to date with every look. Where the computer's memory cannot be read, one build
+runs for each eight cores as before (`slots`). A build the gate let start counts from then on, before its CLI
+reports it, and a merge train once it compiles. One that did not ask, as the user's own do not, counts as
+running, and what it holds as memory that is not free, but nothing is set aside for what it may still take.
+
+**A kind never measured** anywhere, and a build whose script or tools go by its grant, as bluevox's
+`Tools/Build.ps1` does, or by the memory free, as Unreal's own tools do, starts beside others with 10 GB
+available (`builds::BESIDE_FREE`) and once the last such build had 30 seconds to take its memory
+(`builds::RAMP`), and is granted what is left. That goes by bluevox's measurements: a compiler of its
+module commits 2.5 to 3.5 GB (`builds::COMPILER`), one build alone ran 8 compilers with 17 GB free, and
+two heavy builds together took free commit from 17 GB to 2.3.
+
+**How it was judged.** Two days of the chats' builds, 4,028 of them, ran again on simulated computers under
+2.0.2's rule and this one: each agent asked for its next build as long after the last as it had, builds
+grew and shrank as recorded ones did and wanted half as many threads again as those had got, all that wanted
+the processor shared it, other programs came and went with their memory, and an agent whose build ran out of
+memory asked for it again. The waits are the average of 24 such computers, and the builds that ran out of
+memory, whose number varies much from one to the next, the median.
+
+| Commit left to builds, in the middle | Waits in 2.0.2 | Now | Out of memory in 2.0.2 | Now |
+| --- | --- | --- | --- | --- |
+| 50 GB | 34 h | 13 h | 6 | 3 |
+| 45 GB, others wanting 28 of 32 threads | 91 h | 42 h | 18 | 15 |
+| 35 GB, others wanting 28 of 32 threads | 195 h | 110 h | 97 | 74 |
+| 25 GB | 392 h | 244 h | 349 | 333 |
+
+Builds ran 4 to 13% longer beside each other, two or three at once on average and up to eleven.
+
+What did not help was left out:
+
+- **a margin that learns from shortages**, growing after each and shrinking while none comes: a third to a
+  half fewer builds ran out of memory, which other programs mostly take, for up to nine times the waits;
+- **a margin that goes by how much the other programs usually grow**, or a few gigabytes more kept for them:
+  no less time lost in all;
+- **peaks in place of averages**: half as much waiting again;
+- **waiting for idle threads**: up to eight times the waits, as the processor is often full whatever builds
+  do (this computer's was through two hours of readings);
+- **a lower bound on the threads wanted**: were builds to want four times as many as recorded, one at half
+  as many again as the computer has saved nothing, and at its own number builds waited longer than before.
+  Without any they lose no more time here, where memory runs out first, but a computer of much memory and few
+  cores would start all of them at once;
+- **letting a later build pass** one that waits for memory, or **having a build wait though no other runs**:
+  no difference.
 
 ### Held at the gate
 
@@ -643,8 +771,8 @@ agent's builds and its runs, which take no slot, wait in places of their own (`S
 that tests it goes on with meanwhile leave its build its place.
 Claude Code names the sub-agent to its hooks (`agent_id`), by which the gate also knows whose
 `pc_wait` a call is, as the call carries its hook's `tool_use_id`; a Codex sub-agent works in a thread
-of its own. A sub-agent's `pc_wait` returns for its own build, whatever turn its chat is in line for,
-and for the computer as its chat's does. A window or a turn is told to the agent that asked for it,
+of its own. A sub-agent's `pc_wait` returns for what was refused to it, whatever turn its chat is in line
+for ([What ends a wait](#what-ends-a-wait)). A window or a turn is told to the agent that asked for it,
 whatever others of its chat wait for meanwhile, and to its chat's own once a sub-agent left it unheard
 for a minute (`UNHEARD`), as one that is gone does. A place goes with its sub-agent, as Claude Code
 says that it ended: by its `SubagentStop` hook, or for one that was stopped or failed, of which no hook
@@ -669,8 +797,8 @@ push, and give the turn back right after the push (requested 2026-11-26, after f
 to 172 minutes in line while each holder ran its whole pipeline under the turn). So another chat's
 landing never makes theirs redo its whole pipeline (38 minutes redone one afternoon), and none
 waits through another's. A named reservation holds nothing else: other chats' commands run. It
-ends with `pc_release` and its `name` or `landing`; `pc_release` alone releases a chat's named
-reservations only when it holds no reservation of the computer. `pc_status` lists each name with
+ends with `pc_release` and its `name` or `landing`; `pc_release` alone releases the names a chat holds
+when it holds no reservation of the computer, and never a place in line. `pc_status` lists each name with
 its holder and those waiting, and the history keeps each turn (`"kind": "turn"`, its `endedBy`
 `release`, `reply`, `stalled` or `closed`).
 
@@ -678,7 +806,9 @@ A turn **outlives the reply that took it** by five minutes (`TURN_KEEP`, request
 message the user sent ended a reply waiting on its build, and its chat lost the landing turn and its
 place, going back to the end of the line): the chat's next reply takes it on as it starts
 (`run_started`), held or still in line, and it ends only once that time passed with no reply of its
-chat (`watch_turns`, `endedBy: "reply"`). Closing the chat (Move to History, deleting it) ends it at
+chat (`watch_turns`, `endedBy: "reply"`). A reply that takes its chat over from one that only waits
+begins before that one ends, which hands it the turn (`run_ended`); until 2026-12-26 the turn ended five
+minutes later, though the chat worked on. Closing the chat (Move to History, deleting it) ends it at
 once (`chat_closed`, from `release_conversation` with `closed`).
 
 A turn whose holder's work **stalls** goes to the next in line (requested 2026-11-26, after a build
@@ -711,7 +841,8 @@ train** lands the branches queued together instead (requested 2026-11-27, `reser
   `.git` every worktree shares, `named::main_checkout`): `{"branch": "main", "command":
   ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "Tools/Land-Train.ps1"],
   "maxCars": 4}`. Without it `pc_land` says so, and the chat lands with its landing turn.
-- **A chat queues its branch** with `pc_land` and a purpose, once the branch, merged with a freshly
+- **A chat queues its branch** with `pc_land` and a purpose (another branch of the same chat rides beside
+  it; until 2026-12-26 it silently took the first one's place), once the branch, merged with a freshly
   fetched main branch, passed its own pipeline and is committed. The car carries the commit its
   checkout's branch is on, read from Git's own files (`named::head`); a checkout on the main branch
   itself or with a detached head is refused. The checkout is **the one the chat works in now**
@@ -1022,10 +1153,9 @@ reservation:
 A reply waiting in `pc_wait` counts that time as **Waiting for the computer** in its time ledger
 (`held`, in the On hold family of the Time report), or as **Waiting for a build slot** (`slot`) or
 **Waiting for its turn** (`turn`), as the broker tells the ledger what it waits for
-(`Ledger::held_for`). A chat in line for a turn waits for its turn even while a measurement holds
-the computer, and the measurement's report leaves its wait out; once its turn comes, it waits for
-the computer (until 2026-11-26 the hold came first, and 43 of one chat's 172 minutes in line for a
-landing turn read as held). The release's record in Work history carries the verdict as facts
+(`Ledger::held_for`). A chat that waits for its turn alone waits for that even while a measurement
+holds the computer, and the measurement's report leaves its wait out (until 2026-11-26 the hold came
+first, and 43 of one chat's 172 minutes in line for a landing turn read as held). The release's record in Work history carries the verdict as facts
 (Measurement, and Ran beside with each thing on a line), which the Time report lists below the
 time on hold, response by response, with how many of them ran beside other work.
 
@@ -1078,8 +1208,8 @@ following the chat would not see (a card under the reply's heading did until the
 the chat waits for and since when; whose reservation, turn or train that is and what for, the chat
 named opening on a click; where that measurement stands (measuring for how long, of about how many
 minutes, or what work in progress its window still waits for, with whose it is and since when);
-for a build or a run, why it waits (every slot taken, too little free memory, the last build still
-growing, builds ahead of it) beside the builds running or the work holding memory; and the facts:
+for a build or a run, why it waits (too little free memory, a processor the builds running keep busy, the
+last build still growing, builds ahead of it) beside the builds running or the work holding memory; and the facts:
 what the chat waits to run (the command or MCP tool call the reservation refused it last, with its
 description), its place in line, the other chats waiting. The chat whose own reservation waits for
 its window gets one too while it calls `pc_wait`, saying for whose work, and Reservations opens the
@@ -1087,7 +1217,7 @@ window. Its heading's live label says what it waits for in place of Responding. 
 what this needs: `waits` (each chat waiting for the computer, since when and what it asked to run,
 `Reservation::wanted`), each window blocker's `since`, each slot's `why` and `need`, each grant's
 `label`, and, while builds or runs wait for room, `builds` (the builds running, chats' and others',
-how many run at once here and the memory free for new work, `note_builds`).
+and the memory free for new work, `note_builds`).
 
 What a chat has under way is in `works` of `pc_state` (`WorkView`, `works` in
 `reservations.rs`), earliest first: each call of a running reply that builds or runs an engine, a
@@ -1103,8 +1233,8 @@ once never flickers, or at once when it waited, in the place of its wait (`pcTas
 
 The running reply of a chat with something under way shows it in a quiet card at the end of its live
 work, above a wait's (`pcActive`, `PcActiveCard.svelte`, `MessageView`'s `underWay`), a part for
-each: its builds, its tests, its game or editor, with each command, the memory set aside, the build
-slots in use, how long it waited and the chats waiting for room; its measurement, with what it runs
+each: its builds, its tests, its game or editor, with each command, the memory set aside, how many builds
+run side by side, how long it waited and the chats waiting for room; its measurement, with what it runs
 and who waits for the computer; its branch on a merge train, with the repository and who rides with
 it or waits for the next; and each turn it holds, with who waits for it and whether it may have
 stalled. The chats it names open from it, and its gauge opens the Reservations window. While its
@@ -1122,7 +1252,7 @@ on whom reads at a glance (requested 2026-11-28: "I can't know what they're wait
 waiting"): The computer (the chat that reserved it and where its measurement stands, its scope when
 it holds GPU work alone, what it means for other chats, the work in progress its window waits for,
 the chats waiting for it with what each asked to run, and the reservations next in line); Builds and
-runs (how many build at once and the memory free, the builds and runs under way with their memory
+runs (the memory free for more, the builds and runs under way with their memory
 and the icon their chats' rows have for them, then those waiting with why); each named reservation (its holder, how long it has held it and
 whether its reply ended or its work may have stalled, and the chats waiting for it); and each merge
 train (the branches on it and those waiting for the next). Each row names its chat, what it runs or

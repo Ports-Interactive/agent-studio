@@ -131,10 +131,12 @@ pub enum Weight {
 pub enum Why {
     /// Builds came before it.
     Line,
-    /// As many builds run as run at once here.
-    Slots,
-    /// Too little memory is free beside them.
+    /// Too little memory is free beside those that run.
     Memory,
+    /// They usually keep the processor busy.
+    Processor,
+    /// The computer's memory cannot be read, and as many run as its cores allow.
+    Slots,
     /// The last build is still taking its memory.
     Ramp,
     /// There is no room for two compilers.
@@ -230,14 +232,12 @@ pub struct Wait {
     pub label: Option<SharedString>,
 }
 
-/// While builds or runs wait for room: the builds running now, how many run at once here and the
-/// memory new work may start on.
+/// While builds or runs wait for room: the builds running now and the memory new work may start on.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Builds {
     #[serde(default, deserialize_with = "each")]
     pub running: Vec<Running>,
-    pub slots: usize,
     #[serde(default)]
     pub available: Option<u64>,
 }
@@ -319,9 +319,6 @@ pub struct Snapshot {
     /// The builds and runs under way, earliest first.
     #[serde(default, deserialize_with = "each")]
     pub works: Vec<Work>,
-    /// How many builds run at once here.
-    #[serde(default, deserialize_with = "maybe")]
-    pub build_slots: Option<usize>,
     #[serde(default, deserialize_with = "each")]
     pub trains: Vec<Train>,
     #[serde(default, deserialize_with = "maybe")]
@@ -457,7 +454,7 @@ mod tests {
         assert_eq!(old.reservations[0].phase, Phase::Open);
         assert_eq!(old.reservations[0].scope, Scope::Computer);
         assert_eq!(old.slots[0].weight, Weight::Build);
-        assert_eq!((old.build_slots, old.slots[0].why), (None, None));
+        assert_eq!((&old.builds, old.slots[0].why), (&None, None));
         // One in a state nobody knows is none, and leaves the rest.
         let odd = read(json!({
             "reservations": [{

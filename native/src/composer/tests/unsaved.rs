@@ -188,6 +188,30 @@ fn one_left_meanwhile_waits_among_the_new_chats(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn one_whose_chat_another_device_deleted_begins_as_new_chats_in_its_folder_do(
+    cx: &mut TestAppContext,
+) {
+    let mut workspace = idle();
+    let folder = format!(r"{HERE}/{HERE}/{HERE}/C:\Projects\studio");
+    workspace["preferences"]["branchByFolder"] = json!({ folder: { "branch": "2.0" } });
+    let mut stand = open(workspace, at(ONE), cx);
+    stand.app.holds("send_message");
+    stand.fill(LOGIN);
+    stand.press("enter");
+    super::drafts::deletes(&mut stand, ONE, false);
+    stand.app.release("send_message", Err(FULL.into()));
+    settle(stand.cx);
+    assert_eq!(stand.scratches(), [LOGIN]);
+    let next = stand.cx.update(|_, cx| cx.model().next.clone());
+    let begun = next.read_with(stand.cx, |next, _| {
+        let mut scratches = next.scratches().iter();
+        scratches.find(|scratch| scratch.filled).unwrap().clone()
+    });
+    assert_eq!(begun.location.unwrap().path, r"C:\Projects\studio");
+    assert_eq!(begun.last_branch.unwrap().branch, "2.0");
+}
+
+#[gpui_kit::test]
 fn its_images_come_back_with_it(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("one.png");

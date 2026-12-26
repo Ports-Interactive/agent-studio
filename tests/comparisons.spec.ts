@@ -98,8 +98,7 @@ test('the same task and model run twice side by side in worktrees of their own',
     ({ first, second }) =>
       (window as any).emitTauriEvent('studio-pc', {
         reservations: [],
-        buildSlots: 1,
-        slots: [{ conversationId: first, label: '`cargo build`', since: Date.now(), why: 'slots' }],
+        slots: [{ conversationId: first, label: '`cargo build`', since: Date.now(), why: 'memory' }],
         works: [
           {
             conversationId: second,

@@ -58,6 +58,11 @@
 /* As many computers as there are, where the page has its three. */
 .as .mx-row { grid-template-columns: minmax(0, 1fr) repeat(var(--n, 3), minmax(44px, 92px)); }
 .as .mx.warn { color: var(--warning); } .as .mx.warn .ic { opacity: 1; } .as .mx.off { opacity: 0.5; }
+/* A chat that stands out of its folder says at the end of its row which that is, but while the pointer has the buttons
+   there show. In a narrow list the icon is there alone. */
+.as .project { display: flex; align-items: center; gap: 6px; } .as .project > span { max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as .row:hover:has(.act) .project { opacity: 0; }
+@container side (max-width: 26em) { .as .project > span { display: none; } }
 /* Screens: the page of one fills what is under its head, a group in another stands in from it, what is named stands
    in its row, and what is dragged lies over the rest and shows where it would land. */
 .as .fills { flex: 1; min-height: 0; border-radius: 0 0 var(--r3) var(--r3); } .as[data-frame='full'] .fills { border-radius: 0; }

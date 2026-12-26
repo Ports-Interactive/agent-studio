@@ -56,7 +56,7 @@ fn view(cx: &mut VisualTestContext) -> Bounds<Pixels> {
 /// Where every line of the kind `kind` in sight begins, by its name.
 fn tops(kind: &str, cx: &mut VisualTestContext) -> BTreeMap<String, f32> {
     let view = view(cx);
-    let parts = ["/archive", "/back", "/new"];
+    let parts = ["/archive", "/back", "/new", "/project"];
     let lines = places(kind, cx).into_iter();
     let lines = lines.filter(|(name, _)| !parts.iter().any(|part| name.ends_with(part)));
     let seen = lines.filter(|(_, at)| at.bottom() > view.top() && at.top() < view.bottom());

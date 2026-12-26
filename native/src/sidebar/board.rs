@@ -325,7 +325,7 @@ impl Board {
     }
 
     /// Where the lists show a chat: a comparison's row stands in the folder it was made in.
-    fn location(&self, row: &Row, cx: &App) -> Option<Location> {
+    pub fn location(&self, row: &Row, cx: &App) -> Option<Location> {
         let workspace = cx.model().workspace.read(cx);
         let fleet = &workspace.settings().fleet;
         let compared = self.compared.of(&row.id);

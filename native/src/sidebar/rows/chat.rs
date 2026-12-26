@@ -1,10 +1,10 @@
 //! The row of a chat: what it uses, its name, and its one light, with the step of its plan and how long
 //! it has been at it. And the chats that are back, atop the list.
-use super::{Drawing, act, answers, began, button, named, peeked, print_of, runs, used};
+use super::{Drawing, act, answers, began, button, named, peeked, print_of, project, runs, used};
 use crate::{
     composer, customize, frame,
     kit::{El, el, ib, icon},
-    look::{self, HasLook},
+    look::{self, HasLook, arranged::Past},
     model::{HasModel, Place, Row, started},
     sidebar::{
         actions, lights,
@@ -12,7 +12,7 @@ use crate::{
         marks::Progress,
         menus::Of,
         peek,
-        state::{is_open, lists, under_key},
+        state::{Scope, is_open, lists, under_key},
     },
 };
 use gpui_kit::{
@@ -20,24 +20,23 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Window,
 };
 
-/// What the chat does now in words, or where it is.
+/// What the chat does now in words: nothing of a quiet one, and that one is snoozed is no news, since the
+/// heading it stands under says so.
 fn does(
     id: &SharedString,
     light: &lights::Light,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<SharedString> {
-    // That a quiet one is snoozed is no news: the heading it stands under says so.
-    if light.state.is_some()
-        && let Some(does) = lights::says(id, light, window, cx)
-    {
-        return Some(does);
-    }
-    let row = cx.model().workspace.read(cx).row(id)?;
-    let location = row.project().filter(|own| own.has_folder());
-    Some(location.map_or("No folder".into(), |own| {
-        crate::model::folder_name(&own.path).into()
-    }))
+    light.state?;
+    lights::says(id, light, window, cx)
+}
+
+/// Whether the row of the chat stands under another heading than that of its folder.
+fn is_apart(id: &SharedString, of: &Drawing, cx: &App) -> bool {
+    let scope = of.shown.scope;
+    let by_session = scope == Scope::History && cx.own().side.past == Past::Sessions;
+    by_session || of.shown.board.borrow().group_of(scope).leads(id)
 }
 
 /// Opens the chat of a row: in a tab of its own with Ctrl or the middle button, and with the keyboard in
@@ -101,7 +100,17 @@ pub(in crate::sidebar) fn chat(
     let two = own.row.lines == 2;
     let used = used(&row, &voice, cx);
     let running = reply.is_some() && light.state.map(Standing::of) == Some(Standing::Works);
+    // A second line says what the chat does, or else where it is. One that stands out of its folder says that
+    // at its end, unless it does so there.
+    let does = two.then(|| does(id, &light, window, cx)).flatten();
+    let says_where = two && does.is_none();
+    let is_apart = is_apart(id, of, cx);
+    let key = super::super::lines::chat_key(id);
+    let project = (says_where || is_apart).then(|| project(&row, &key, of, cx));
+    let (folder, project) = project.unzip();
     let mut notes = vec![row.title.to_string()];
+    let told = folder.as_ref().filter(|_| is_apart);
+    notes.extend(told.map(ToString::to_string));
     notes.extend(compared.map(|runs| format!("comparison of {runs} runs")));
     notes.extend(plan.map(|plan| plan.text().to_lowercase()));
     notes.extend((!light.why.is_empty()).then(|| light.told()));
@@ -112,20 +121,21 @@ pub(in crate::sidebar) fn chat(
         Some(_) => Some(icon("columns-3", 16.)),
         None => own.row.print.then(|| print_of(&used, 17., own.row.account)),
     };
-    let under = two.then(|| does(id, &light, window, cx)).flatten();
+    let under = does.or(folder.filter(|_| says_where));
     let steps = plan.filter(|_| own.row.plan && reply.is_some());
     let time = match own.row.time && running {
         true => reply.and_then(|reply| runs(began(reply), cx)),
         false => None,
     };
     let end = el("span.end")
+        .children(project.filter(|_| !says_where))
         .children(below.map(|count| el("small").child(format!("+{count}"))))
         .children(steps.map(|plan| el("small").child(format!("{}/{}", plan.count, plan.total))))
         .children(time)
         .children(light.draw());
     let (list, opened) = (of.list.clone(), id.clone());
     let face = button(held)
-        .key(super::super::lines::chat_key(id))
+        .key(key)
         .says(notes.join(", "))
         .aria_description(used.label.clone())
         .aria_selected(current)
@@ -252,11 +262,13 @@ pub(in crate::sidebar) fn backs(
         let current = is_open(&row, cx);
         let place = places(id, cx);
         let opened = id.clone();
+        let (folder, project) = project(&row, &format!("card:{id}"), of, cx);
         let face = button(&place)
             .key(SharedString::from(format!("card:{id}/open")))
-            .says(format!("{}, {}", row.title, told.to_lowercase()))
+            .says(format!("{}, {folder}, {}", row.title, told.to_lowercase()))
             .child(print_of(&used, 17., own.row.account))
             .child(named(row.title.clone(), why.map(Into::into)))
+            .child(el("span.end").child(project))
             .press(move |_, _, cx| actions::open_card(&opened, cx));
         let snooze: Act = |id, cx| _ = actions::snooze(id, cx);
         let end: Act = |id, cx| actions::end_snooze(id, cx);

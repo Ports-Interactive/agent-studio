@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     kit::{Child, El, el, folder_icon, ib, icon, typed},
-    model::{HasModel, Location},
+    model::{HasModel, Location, folder_icons::FolderIcons},
 };
 use gpui_kit::{
     App, Entity, FocusHandle, InteractiveElement as _, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -144,6 +144,14 @@ pub(super) fn count(section: &Section) -> usize {
         .sum()
 }
 
+/// The icon of a folder: the one chosen for it, or a bubble for the chats that have none.
+pub(super) fn glyph(location: Option<&Location>, icons: &FolderIcons, size: f32) -> El {
+    match location.filter(|location| location.has_folder()) {
+        Some(location) => folder_icon(icons.of(location), size),
+        None => icon("message-circle", size),
+    }
+}
+
 /// The heading of a folder: its icon, its name, and the computer it is on where that is not this one,
 /// with what begins a chat there.
 pub(super) fn folder(
@@ -155,12 +163,9 @@ pub(super) fn folder(
 ) -> Heading {
     let here = cx.model().workspace.read(cx).installation();
     let here = here.map(|own| own.computer_id.clone());
-    let glyph = match &folder.location {
-        Some(location) if location.has_folder() => {
-            let board = of.shown.board.borrow();
-            folder_icon(board.icons.of(location), 15.)
-        }
-        _ => icon("message-circle", 15.),
+    let glyph = {
+        let board = of.shown.board.borrow();
+        glyph(folder.location.as_ref(), &board.icons, 15.)
     };
     let elsewhere = folder.location.as_ref();
     let elsewhere = elsewhere.filter(|_| Some(&folder.computer) != here.as_ref());

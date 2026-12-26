@@ -93,6 +93,14 @@ pub struct Group {
     pub sections: Vec<Section>,
 }
 
+impl Group {
+    /// Whether the chat `id` stands atop the tab, out of its folder.
+    pub fn leads(&self, id: &str) -> bool {
+        let snoozed = self.snoozed.iter().any(|own| own == id);
+        snoozed || self.pinned.iter().any(|own| own.id == id)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Groups {
     pub active: Group,
@@ -127,6 +135,14 @@ const UNASSIGNED: &str = "unassigned";
 
 pub fn folder_id(location: Option<&Location>) -> SharedString {
     location.map_or(UNASSIGNED.into(), |location| location.key().into())
+}
+
+/// What the folder of chats at `location` is called.
+pub fn called(location: Option<&Location>) -> SharedString {
+    match location.map_or("", |location| location.path.as_ref()) {
+        "" => "Standalone".into(),
+        path => folder_name(path).to_owned().into(),
+    }
 }
 
 /// Where each folder stands while nobody placed it, by its id. `chats` tell where each chat that the
@@ -215,10 +231,7 @@ impl Grouping<'_> {
         let computer = self.computer_of(location);
         Folder {
             id,
-            name: match path {
-                "" => "Standalone".into(),
-                path => folder_name(path).to_owned().into(),
-            },
+            name: called(location),
             detail: format!(
                 "{} · {}",
                 environment.map_or("Unavailable environment", |place| &place.name),

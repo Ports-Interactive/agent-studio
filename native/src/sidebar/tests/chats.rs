@@ -164,7 +164,7 @@ fn a_chat_snoozed_from_its_menu_waits_in_history(cx: &mut TestAppContext) {
     assert_eq!(of_kind("card:", cx), [""; 0]);
     click("list/history", cx);
     assert_eq!(lines(cx), ["snoozed", "chat:second"]);
-    assert_eq!(label("chat:second", cx), "Second chat, snoozed");
+    assert_eq!(label("chat:second", cx), "Second chat, studio, snoozed");
     // Another entry of the same menu ends it, and the keyboard stays on the row.
     tab_to("chat:second", cx);
     keys("shift-f10", cx);
@@ -242,6 +242,85 @@ fn history_begins_with_the_chats_that_are_snoozed(cx: &mut TestAppContext) {
     assert_eq!(of_kind("card:", cx), ["idea"]);
     assert_eq!(rows(cx), ["roadmap", "voice", "active"]);
     assert_eq!(label("chat:voice", cx), "Voice of the guide");
+}
+
+/// What the end of the row `name` says of the project of its chat, and whether with its name: nothing where
+/// it stands under that.
+fn project_of(name: &str, cx: &mut VisualTestContext) -> Option<bool> {
+    let label = place(&format!("{name}/project"), cx)?;
+    // The icon is there alone in a narrow list.
+    Some(label.size.width > px(20.))
+}
+
+#[gpui_kit::test]
+fn a_chat_out_of_its_folder_says_which_that_is(cx: &mut TestAppContext) {
+    let of = |id: &str, used: &str, path: &str, away: bool| {
+        let more = json!({ "location": at_folder(path), "archived": away });
+        chat(id, &format!("Chat {id}"), used, more)
+    };
+    let mut garden = of("garden", "12:20", "D:\\trees\\garden-7f", true);
+    let worktree = json!({ "id": "w", "folder": "C:\\Projects\\garden", "branch": "x" });
+    with(&mut garden, json!({ "worktree": worktree }));
+    let chats = vec![
+        of("back", "12:40", TOOLS, true),
+        of("alone", "12:30", "", true),
+        garden,
+        of("plain", "12:10", STUDIO, true),
+        running("pinned", "Chat pinned", "14:30", json!({ "blocks": [] })),
+        of("quiet", "14:10", TOOLS, false),
+    ];
+    let snooze = |id: &str, at: &str| {
+        json!({ "conversationId": id, "lastMessageId": format!("{id}-said"),
+            "at": format!("2026-12-22T{at}:00.000Z") })
+    };
+    let pin = json!({ "conversationId": "pinned", "at": NOW });
+    let more = json!({
+        "snoozes": [snooze("alone", "14:20"), snooze("back", "13:00"), snooze("garden", "14:10")],
+        "pins": [pin],
+        "appSessions": [{ "id": "now", "environmentId": "win",
+            "startedAt": "2026-12-22T14:00:00.000Z" }],
+    });
+    let (_, cx) = open(workspace(chats, more), "quiet", cx);
+    let wide = |to: i32, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| look::set("side.width", to, cx));
+        settle(cx);
+    };
+    wide(430, cx);
+    for (name, says) in [
+        ("card:back", Some(true)),
+        ("chat:pinned", Some(true)),
+        // Its folder is over this one.
+        ("chat:quiet", None),
+    ] {
+        assert_eq!(project_of(name, cx), says, "{name}");
+    }
+    assert_eq!(
+        label("card:back/open", cx),
+        "Chat back, tools, snoozed until now"
+    );
+    assert_eq!(label("chat:pinned", cx), "Chat pinned, studio, working");
+    assert_eq!(label("chat:quiet", cx), "Chat quiet");
+    click("list/history", cx);
+    for id in ["alone", "garden", "back"] {
+        assert_eq!(project_of(&format!("chat:{id}"), cx), Some(true), "{id}");
+    }
+    assert_eq!(project_of("chat:plain", cx), None);
+    // One without a folder is called as its heading is, and one in a worktree by what that is of.
+    assert_eq!(label("chat:alone", cx), "Chat alone, Standalone, snoozed");
+    assert_eq!(label("chat:garden", cx), "Chat garden, garden, snoozed");
+    assert_eq!(testing::silent(cx), [""; 0]);
+    // By sessions alone each says so, and with two lines there instead.
+    cx.update(|_, cx| look::set("side.past", "session", cx));
+    settle(cx);
+    assert_eq!(project_of("chat:plain", cx), Some(true));
+    cx.update(|_, cx| look::set("row.lines", 2, cx));
+    settle(cx);
+    assert_eq!(project_of("chat:garden", cx), None);
+    assert_eq!(testing::silent(cx), [""; 0]);
+    cx.update(|_, cx| look::set("row.lines", 1, cx));
+    // In a narrow list a name leaves its room to the chat's.
+    wide(284, cx);
+    assert_eq!(project_of("chat:garden", cx), Some(false));
 }
 
 #[gpui_kit::test]
@@ -356,7 +435,7 @@ fn a_snoozed_chat_waits_atop_active_once_the_app_started_again(cx: &mut TestAppC
     assert_eq!(shown_first[..3], ["card:one", "card:two", "card:three"]);
     assert_eq!(
         label("card:one/open", cx),
-        "First snoozed, snoozed until now"
+        "First snoozed, studio, snoozed until now"
     );
     assert_eq!(label("card:one/again", cx), "Snooze again");
     assert_eq!(label("card:one/close", cx), "Leave it in History");
@@ -405,7 +484,8 @@ fn a_chat_let_go_of_by_its_limit_goes_on_or_is_dismissed(cx: &mut TestAppContext
     let chats = vec![limited("one", "Translate"), limited("two", "Summarize")];
     let (staged, cx) = open(workspace(chats, json!({})), "", cx);
     assert_eq!(lines(cx), ["card:one", "card:two"]);
-    assert_eq!(label("card:one/open", cx), "Translate, its limit has reset");
+    let told = "Translate, studio, its limit has reset";
+    assert_eq!(label("card:one/open", cx), told);
     click("list/chats", cx);
     tab_to("card:two/dismiss", cx);
     keys("enter", cx);
@@ -594,7 +674,7 @@ fn a_message_brings_a_chat_back_to_active(cx: &mut TestAppContext) {
     let more = json!({ "snoozes": [snooze] });
     let (staged, cx) = open(workspace(chats, more), "away", cx);
     assert_eq!(rows(cx), ["away"], "its place in History shows as it opens");
-    assert_eq!(label("chat:away", cx), "Release notes, snoozed");
+    assert_eq!(label("chat:away", cx), "Release notes, studio, snoozed");
     let letter = crate::model::Letter {
         message: Some(Value::Object(crate::model::user_message("Going on"))),
         ..Default::default()

@@ -166,6 +166,8 @@ user's words on each round decide where the two differ. For the window:
 - Snoozed, on top of History, holds the chats that are back since the last start of the app beside those that wait for
   the next one, and pinned ones too. The page has only those that wait, so that after a start nothing in its History says
   which chats were snoozed.
+- A chat that stands out of its folder, under Back again, Snoozed or Pinned, says at the end of its row which that is,
+  with its icon, and with that alone in a narrow list. The page says it nowhere there.
 - A workflow's graph is arranged as the page arranges its samples and goes on from there for what those have not:
   branches with room for all they lead to, lines past several rows, loops in loops, and hundreds of steps
   (`native/src/workflows/graph/lay.rs`).

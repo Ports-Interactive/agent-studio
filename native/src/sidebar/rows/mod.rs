@@ -11,6 +11,7 @@ pub(super) use under::{agent, started_chat, waiting_run, worker};
 
 use super::{
     flights::Shared,
+    groups, headings,
     list::{List, Shown},
     marks::Uses,
     menus::{Of, open_menu},
@@ -46,6 +47,19 @@ fn named(name: SharedString, under: Option<SharedString>) -> El {
     el("span.name")
         .child(el("span").child(name))
         .children(under.map(|under| el("small").child(under)))
+}
+
+/// The folder of a chat, as the heading there has it: what it is called, and that with its icon for the end
+/// of a row that stands out of it, by the name `key`.
+fn project(row: &Row, key: &str, of: &Drawing, cx: &App) -> (SharedString, El) {
+    let board = of.shown.board.borrow();
+    let location = board.location(row, cx);
+    let name = groups::called(location.as_ref());
+    let label = el("small.project")
+        .key(SharedString::from(format!("{key}/project")))
+        .child(headings::glyph(location.as_ref(), &board.icons, 14.))
+        .child(el("span").child(name.clone()));
+    (name, label)
 }
 
 /// The small button over the end of a row, which shows as the pointer or the keyboard is there.

@@ -122,7 +122,7 @@ try {
   await window.click('MenuItem', 'Snooze');
   const stands = async (at) => {
     const heading = await at.find('Button', 'Snoozed 1');
-    const snoozed = await at.find('Button', `${first.title}, snoozed`);
+    const snoozed = await at.find('Button', `${first.title}, Standalone, snoozed`);
     const [others] = await at.parts('Button', /^(Fix the flaky|Plan the release|Why the badge)/);
     assert.equal(others.name, snoozed.name, 'another chat stands above it');
     const below = snoozed.y - heading.y;
@@ -218,7 +218,7 @@ try {
 
   // The next start brings the snoozed chat back, and History has it atop the others still.
   const next = windowOf(desktop, await start());
-  await next.find('Button', `${first.title}, snoozed until now`);
+  await next.find('Button', `${first.title}, Standalone, snoozed until now`);
   await next.click('TabItem', /^History/);
   await stands(next);
   await next.picture(join(qa, 'pictures', 'snoozed-before.png'));

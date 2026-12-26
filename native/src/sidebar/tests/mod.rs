@@ -242,8 +242,8 @@ fn lines(cx: &mut VisualTestContext) -> Vec<String> {
         "waiting:",
         "new-workflow",
     ];
-    const PARTS: [&str; 8] = [
-        "/archive", "/back", "/new", "/open", "/again", "/close", "/go-on", "/dismiss",
+    const PARTS: [&str; 9] = [
+        "/archive", "/back", "/new", "/open", "/again", "/close", "/go-on", "/dismiss", "/project",
     ];
     place("", cx);
     let measures = cx.update(|_, cx| cx.global::<Measures>().0.clone());

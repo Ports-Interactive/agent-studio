@@ -1,7 +1,7 @@
 //! What can be done with a chat beside opening it: the one menu its row, its tab, the `⋯` of its head
 //! and a right click anywhere on it open. And that of a draft.
 use super::{
-    actions, deletion,
+    actions, deletion, groups,
     list::List,
     state::{board, lists, under_key},
 };
@@ -14,7 +14,7 @@ use crate::{
         self, HasLook,
         arranged::{self, Subs},
     },
-    model::{HasModel, Place, Row, folder_name},
+    model::{HasModel, Place, Row},
     workflows, worktrees,
 };
 use gpui_kit::{App, Entity, Pixels, Point, SharedString, Window};
@@ -277,12 +277,10 @@ pub fn of_chat(
 /// A chat of History in the rail's menu, with the folder it works in.
 fn past_chat(id: &SharedString, cx: &App) -> Option<Child> {
     let row = cx.model().workspace.read(cx).row(id)?;
-    let folder = row.project().filter(|own| own.has_folder());
-    let folder = folder.map(|own| folder_name(&own.path).to_owned().into());
     let used = super::rows::used(row, row, cx);
     let opened = id.clone();
     let entry = item(row.title.clone())
-        .note(folder.unwrap_or(SharedString::from("Standalone")))
+        .note(groups::called(row.project().as_ref()))
         .before(crate::kit::print(&used.mark, 16., used.account));
     Some(entry.press(move |_, cx| actions::open(&opened, cx)).into())
 }

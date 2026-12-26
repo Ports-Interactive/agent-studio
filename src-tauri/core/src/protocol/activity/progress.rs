@@ -1,5 +1,6 @@
-//! Only progress presence and elapsed time cross the native boundary. Never copy
-//! MCP messages, output deltas, terminal input, or connection-scoped process IDs.
+//! Only progress presence and elapsed time go into a call's record. Never copy MCP messages,
+//! terminal input, or connection-scoped process IDs. What a command prints meanwhile stays on this
+//! computer, for a reader who has it open (`live_output`).
 use super::*;
 use std::time::Instant;
 
@@ -172,6 +173,9 @@ impl ToolDecoder {
             return true;
         }
         if let Some(mut tool) = self.existing(&key).filter(|t| t.status == "running") {
+            if (kind, expected) == ("output", "commandExecution") {
+                self.command_sent(&tool.id, payload.as_str().unwrap_or_default());
+            }
             self.time_tool(&mut tool);
             tool.progress = Some(ToolProgress {
                 kind,
@@ -180,6 +184,25 @@ impl ToolDecoder {
             self.publish(tool, out);
         }
         true
+    }
+
+    /// Codex sent more of what a command prints.
+    fn command_sent(&mut self, id: &str, text: &str) {
+        self.sent_of(id).push(text);
+    }
+
+    /// What Codex sent so far of what the command `id` prints, which can be read from the first time on
+    /// that this is asked for.
+    pub(super) fn sent_of(&mut self, id: &str) -> &Sent {
+        let printing = &mut self.printing;
+        self.sent.entry(id.to_owned()).or_insert_with(|| {
+            let sent = Sent::default();
+            printing.push(Printing {
+                tool_id: id.to_owned(),
+                source: PrintsTo::Sent(sent.clone()),
+            });
+            sent
+        })
     }
 
     pub(super) fn claude_progress(&mut self, value: &Value, out: &mut Vec<ToolActivity>) -> bool {

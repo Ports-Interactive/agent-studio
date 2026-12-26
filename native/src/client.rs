@@ -53,6 +53,7 @@ pub(crate) fn asked_as(name: &str) -> Option<&'static str> {
         "manage_mcp" => "mcp",
         "manage_plugins" => "plugins",
         "read_native_instructions" => "nativeInstructions",
+        "read_live_output" => "liveOutput",
         "read_tool_output" => "toolOutput",
         "read_tool_output_image" => "toolOutputImage",
         "read_tool_output_model" => "toolOutputModel",

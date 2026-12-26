@@ -21,6 +21,7 @@ mod opened;
 pub mod outcome;
 pub mod outputs;
 pub mod plan;
+pub mod printing;
 pub mod subagents;
 pub mod tally;
 #[cfg(test)]

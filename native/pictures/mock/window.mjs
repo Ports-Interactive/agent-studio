@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'n
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
+import * as prints from './prints.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const world = JSON.parse(readFileSync(join(here, '../workspaces/world.json'), 'utf8'));
@@ -96,6 +97,9 @@ const MORE = {
   queue: { queuedMessages: [waits('q1', 'Then do the same for the phone'), waits('q2', 'And tell me what it cost')] },
   images: { conversations: pictured(['before', 'after', 'novo', 'farol', 'noon']) },
 };
+/** The reply that is at work on a command. */
+const printing = replies.at(-1).id;
+MORE.prints = MORE.printed = prints.inWindow(world, printing);
 /** To the end of the accounts, where the buttons for more of them stand. */
 const toEnd = [['wheel', 'account/' + account('harbor.keeper.dev', 'claude'), 60]];
 /** A new chat, begun as its button does. */
@@ -130,6 +134,8 @@ const PLACES = {
   ...Object.fromEntries(Object.entries(world.names.kinds).map(([name, id]) => [name, [id]])),
   ...Object.fromEntries(Object.keys(others).map((name) => [name, [name]])),
   chat: [chat('tide')],
+  prints: [chat('tide')],
+  printed: [chat('tide'), ['wait', 3000], ['click', prints.lineOf(printing)], ['away']],
   history: [chat('tide'), ['click', 'list/history']],
   snoozed: [chat('tide'), ['click', 'list/history']],
   back: [chat('tide')],
@@ -235,12 +241,14 @@ const PLACES = {
 const [out, places = 'chat', look, size = '1294x860'] = process.argv.slice(2);
 const looks = JSON.parse(readFileSync(join(here, 'looks.json'), 'utf8'));
 const worn = look ? (looks[look] ?? JSON.parse(look)) : {};
+/** The page stands with steps that come as they happen, which is when what a command prints shows unopened. */
+const live = { ...worn, do: { ...worn.do, pace: 'live' } };
 const [width, height] = size.split('x').map(Number);
 const named = places === 'all' ? Object.keys(PLACES) : places.split(',');
 const { names: _, now, ...workspace } = world;
 const shots = named.map((name) => {
   const [place, ...steps] = PLACES[name];
-  return { file: name, scene: 'window', size: [width, height], window: [width, height], scale: 1.5, theme: 'dark', look: null, own: worn, steps, workspace: { ...workspace, ...MORE[name] }, place, now };
+  return { file: name, scene: 'window', size: [width, height], window: [width, height], scale: 1.5, theme: 'dark', look: null, own: name.startsWith('print') ? live : worn, steps, workspace: { ...workspace, ...MORE[name] }, place, now };
 });
 mkdirSync(out, { recursive: true });
 const list = resolve(out, 'shots.json');

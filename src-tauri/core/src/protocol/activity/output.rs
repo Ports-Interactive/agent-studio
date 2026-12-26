@@ -53,6 +53,9 @@ pub struct CapturedOutput {
     pub others: Vec<String>,
     /// Files a reply shows: kept in the places the reply numbered them.
     pub sent: bool,
+    /// The file its CLI keeps all the command printed in, in place of `stdout`, which has as much of
+    /// it as the CLI handed over.
+    pub file: Option<Whole>,
 }
 impl CapturedOutput {
     pub(crate) fn new(tool_id: &str) -> Self {
@@ -67,12 +70,25 @@ impl CapturedOutput {
             models: vec![],
             others: vec![],
             sent: false,
+            file: None,
         }
     }
+    /// Whether there is anything of it to keep.
+    pub fn holds_something(&self) -> bool {
+        let text = match &self.file {
+            Some(file) => file.bytes > 0,
+            None => !self.stdout.is_empty(),
+        };
+        text || !self.stderr.is_empty() || !self.images.is_empty()
+    }
     fn summary(&self) -> OutputSummary {
+        let (lines, bytes) = match &self.file {
+            Some(file) => (file.lines, file.bytes),
+            None => (line_count(&self.stdout), self.stdout.len() as u64),
+        };
         OutputSummary {
-            lines: line_count(&self.stdout) + line_count(&self.stderr),
-            bytes: (self.stdout.len() + self.stderr.len()) as u64,
+            lines: lines + line_count(&self.stderr),
+            bytes: bytes + self.stderr.len() as u64,
             images: self.images.len() as u32,
             stderr: !self.stderr.is_empty(),
             exit_code: self.exit_code,
@@ -327,6 +343,25 @@ pub(super) fn claude_error_text(text: &str) -> &str {
         .unwrap_or(text)
 }
 
+impl ToolActivity {
+    /// What it printed, as the file its CLI kept that in holds it: for a command in the background,
+    /// whose launch returned before there was anything.
+    pub fn printed(&mut self, whole: Whole) -> CapturedOutput {
+        let mut output = CapturedOutput::new(&self.id);
+        output.exit_code = whole.exit_code;
+        output.file = Some(whole);
+        self.output = Some(output.summary());
+        output
+    }
+    /// What it printed, as Codex tells it with the end of a command a reply left running.
+    pub fn returned(&mut self, text: String, exit_code: Option<i64>) -> CapturedOutput {
+        let mut output = CapturedOutput::new(&self.id);
+        (output.stdout, output.exit_code) = (text, exit_code);
+        self.output = Some(output.summary());
+        output
+    }
+}
+
 impl ToolDecoder {
     /// Records a shell call's command, whole.
     pub(super) fn set_command(
@@ -352,16 +387,21 @@ impl ToolDecoder {
     /// Queues a result for the executing computer's store and records its summary.
     pub(super) fn capture(&mut self, tool: &mut ToolActivity, output: CapturedOutput) {
         tool.output = Some(output.summary());
-        if output.stdout.is_empty() && output.stderr.is_empty() && output.images.is_empty() {
-            return;
-        }
         self.captured.retain(|o| o.tool_id != output.tool_id);
-        self.captured.push(output);
+        if output.holds_something() {
+            self.captured.push(output);
+        }
     }
 
     /// Results decoded since the last call, for the executing computer's store.
     pub fn take_outputs(&mut self) -> Vec<CapturedOutput> {
         std::mem::take(&mut self.captured)
+    }
+
+    /// Commands whose output can be read from now on while they run (`live_output`), told of since
+    /// the last call.
+    pub fn take_printing(&mut self) -> Vec<Printing> {
+        std::mem::take(&mut self.printing)
     }
 }
 

@@ -22,10 +22,10 @@ use std::{
 };
 
 /// How many results are kept that no longer show, and how much text of them.
-const KEPT: usize = 48;
-const KEPT_BYTES: usize = 48_000_000;
+pub(super) const KEPT: usize = 48;
+pub(super) const KEPT_BYTES: usize = 48_000_000;
 /// What was not drawn for this long no longer shows.
-const SHOWS: Duration = Duration::from_secs(5);
+pub(super) const SHOWS: Duration = Duration::from_secs(5);
 /// Results read from other computers at a time: each comes whole through the relay.
 const AT_ONCE: usize = 2;
 /// Lines past this many are shown without their colors.
@@ -85,6 +85,8 @@ pub struct Asked {
     pub tool: SharedString,
     /// As much of it as its computer sends, where that sends only its ends otherwise.
     pub full: bool,
+    /// How large it is: a command in the background has another once it ended.
+    pub size: u64,
 }
 
 /// What shapes how it shows.

@@ -10,6 +10,7 @@ import { extname, join } from 'node:path';
 import process from 'node:process';
 import { chromium } from 'playwright';
 import { kinds } from './kinds.mjs';
+import * as prints from './prints.mjs';
 
 /** Shows a chat of what replies show of each kind. */
 const kind = (id) => `(${kinds})();openChat("${id}",{focus:false})`;
@@ -108,6 +109,8 @@ export const PLACES = {
   readings: `${kind('tables')};viewer("readings",["stations","readings"])`,
   mine: kind('mine'),
   making: kind('making'),
+  prints: prints.onPage(false),
+  printed: prints.onPage(true),
 };
 
 const KINDS = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.webp': 'image/webp' };

@@ -38,6 +38,7 @@ pub struct Leaf {
     says: Option<Texts>,
     whole: bool,
     words: bool,
+    goes_on: bool,
     points: Option<SharedString>,
     /// The piece it holds, which tells what it is drawn from and what it says.
     of: Option<Piece>,
@@ -70,6 +71,7 @@ pub fn leaf(
         says: None,
         whole: false,
         words: false,
+        goes_on: false,
         points: None,
         of: None,
     }
@@ -183,6 +185,12 @@ impl Leaf {
         self
     }
 
+    /// It grows at its end by itself (`Piece::goes_on`), where `goes_on`.
+    pub fn goes_on(mut self, goes_on: bool) -> Self {
+        self.goes_on = goes_on;
+        self
+    }
+
     /// Its version tells all that it is drawn from (`Piece::told_whole`).
     pub fn told_whole(mut self) -> Self {
         self.whole = true;
@@ -247,6 +255,7 @@ impl Leaf {
         // What it holds may be a page.
         piece.slides = self.of.as_ref().is_none_or(|of| of.slides);
         piece.words = self.words || self.of.as_ref().is_some_and(|of| of.words);
+        piece.goes_on = self.goes_on;
         if self.whole || self.of.is_some() {
             piece.made = match &self.of {
                 Some(of) => of.made(),

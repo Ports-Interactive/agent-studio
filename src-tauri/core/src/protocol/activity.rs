@@ -15,6 +15,11 @@ use output::{claude_error_text, claude_exit_code, result_parts, unwrap_shell};
 pub use output::{CapturedOutput, ImageSource, OutputSummary};
 use progress::{ToolClock, ToolProgress};
 
+use crate::{
+    live_output::{Printing, Sent, Source as PrintsTo},
+    tool_output::whole::Whole,
+};
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
@@ -677,6 +682,10 @@ pub struct ToolDecoder {
     agent_lifecycle: std::collections::HashSet<String>,
     /// Results waiting for `take_outputs`.
     captured: Vec<CapturedOutput>,
+    /// Commands whose output can be read while they run, waiting for `take_printing`, and what Codex
+    /// sent of each that runs.
+    printing: Vec<Printing>,
+    sent: HashMap<String, Sent>,
     /// Records whose newest state a streamed update held back, and when each sub-agent
     /// group last went out.
     held: std::collections::HashSet<String>,
@@ -1308,15 +1317,30 @@ impl ToolDecoder {
             let exit_code = item["exitCode"]
                 .as_i64()
                 .or_else(|| item["exit_code"].as_i64());
+            if tool.status == "running" && self.existing(&tool.id).is_none() {
+                // It sends what comes, so that until then it is known that nothing did.
+                self.sent_of(&tool.id);
+            }
             if event == "item.completed" {
                 let text = item["aggregatedOutput"]
                     .as_str()
                     .or_else(|| item["aggregated_output"].as_str())
                     .unwrap_or_default();
-                let mut output = CapturedOutput::new(&tool.id);
-                output.stdout = text.into();
-                output.exit_code = exit_code;
-                self.capture(&mut tool, output);
+                // Codex leaves out the middle of what is longer than a megabyte, which it sent.
+                let sent = self.sent.remove(&tool.id);
+                let whole = sent.and_then(|sent| sent.completes(text));
+                let known = self.existing(&tool.id).and_then(|known| known.output);
+                let known =
+                    known.filter(|known| whole.is_none() && known.bytes > text.len() as u64);
+                if known.is_some() {
+                    // Its end is told once more, without what was kept as it ended.
+                    tool.output = known;
+                } else {
+                    let mut output = CapturedOutput::new(&tool.id);
+                    output.stdout = whole.unwrap_or_else(|| text.into());
+                    output.exit_code = exit_code;
+                    self.capture(&mut tool, output);
+                }
             }
             for action in item["commandActions"].as_array().into_iter().flatten() {
                 match action["type"].as_str().unwrap_or_default() {
@@ -1637,8 +1661,15 @@ impl ToolDecoder {
         }
         self.publish(tool, out);
     }
-    /// The result of a finished Claude call, kept on the executing computer.
-    fn claude_output(&mut self, tool: &mut ToolActivity, block: &Value, result: &Value) {
+    /// The result of a finished Claude call, kept on the executing computer: `whole` where its CLI
+    /// keeps all of it in a file.
+    fn claude_output(
+        &mut self,
+        tool: &mut ToolActivity,
+        block: &Value,
+        result: &Value,
+        whole: Option<Whole>,
+    ) {
         if studio_tool(&tool.name)
             || tool.name == "Wait for background tasks"
             || matches!(tool.operation.as_deref(), Some("toolSearch" | "listAgents"))
@@ -1654,6 +1685,7 @@ impl ToolDecoder {
         }
         let mut output = CapturedOutput::new(&tool.id);
         output.images = images;
+        output.file = whole.filter(|_| tool.operation.as_deref() == Some("command"));
         match tool.operation.as_deref() {
             Some("command") if failed => {
                 let text = claude_error_text(&text);
@@ -1962,7 +1994,7 @@ impl ToolDecoder {
                                 }
                                 _ => {}
                             }
-                            self.claude_output(&mut tool, block, result);
+                            self.claude_output(&mut tool, block, result, Whole::of(v));
                             if tool.status == "error"
                                 && tool.detail.is_none()
                                 && tool.output.as_ref().is_none_or(|o| o.bytes == 0)
@@ -2036,6 +2068,18 @@ impl ToolDecoder {
                 // They belong to the existing tool, never a sub-agent result: their
                 // summary can contain raw stdout/stderr and must not cross the boundary.
                 if let Some(mut tool) = self.existing(&key) {
+                    let shell = tool.command_run || tool.operation.as_deref() == Some("monitor");
+                    if v["subtype"] == "task_started" && shell {
+                        // Claude Code says which file is whose once a command ran for some seconds,
+                        // or at once for one in the background.
+                        if let Some(session) = field(v, "session_id") {
+                            let task = task.clone();
+                            self.printing.push(Printing {
+                                tool_id: key.clone(),
+                                source: PrintsTo::Task { session, task },
+                            });
+                        }
+                    }
                     // A sub-agent an earlier reply started, which this reply's SendMessage call
                     // resumed: its first line gives it a record here (`claude_resumed_child`).
                     if v["subtype"] == "task_started"
@@ -2052,7 +2096,7 @@ impl ToolDecoder {
                         && v["is_backgrounded"] == true
                         && !tool.background
                         && tool.status == "running"
-                        && (tool.command_run || tool.operation.as_deref() == Some("monitor"))
+                        && shell
                     {
                         tool.background = true;
                         self.publish(tool, out);
@@ -2061,6 +2105,11 @@ impl ToolDecoder {
                     if v["subtype"] == "task_notification" {
                         tool.status = status(v["status"].as_str().unwrap_or_default()).into();
                         tool.elapsed_ms = None;
+                        // What one in the background printed lies in a file until it has ended.
+                        if let Some(whole) = Whole::of(v).filter(|_| shell && tool.background) {
+                            let output = tool.printed(whole);
+                            self.capture(&mut tool, output);
+                        }
                         self.publish(tool, out);
                     }
                     return;
@@ -2711,6 +2760,149 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn commands_say_where_they_print_while_they_run() {
+        let line = |d: &mut ToolDecoder, value: Value| d.decode("claude", &value);
+        let call = |id: &str, name: &str, parent: Value| {
+            json!({"type":"assistant","parent_tool_use_id":parent,"message":{"content":[
+                {"type":"tool_use","id":id,"name":name,"input":{"command":"npm test"}}]}})
+        };
+        let started = |id: &str, task: &str, more: Value| {
+            let mut value = json!({"type":"system","subtype":"task_started","session_id":"s1",
+                "task_id":task,"tool_use_id":id,"task_type":"local_bash"});
+            let own = value.as_object_mut().unwrap();
+            own.extend(more.as_object().unwrap().clone());
+            value
+        };
+        let own = |id: &str, task: &str| Printing {
+            tool_id: format!("claude:{id}"),
+            source: PrintsTo::Task {
+                session: "s1".into(),
+                task: task.into(),
+            },
+        };
+        let mut d = ToolDecoder::default();
+        for (id, name) in [
+            ("front", "Bash"),
+            ("shell", "PowerShell"),
+            ("watch", "Monitor"),
+        ] {
+            line(&mut d, call(id, name, Value::Null));
+            assert!(
+                d.take_printing().is_empty(),
+                "not before its task is told of"
+            );
+            let events = line(&mut d, started(id, &format!("b-{id}"), json!({})));
+            assert!(events.is_empty(), "its record stays as it was");
+            assert_eq!(d.take_printing(), [own(id, &format!("b-{id}"))]);
+        }
+        // One in the background, and one of a sub-agent.
+        line(&mut d, call("server", "Bash", Value::Null));
+        line(
+            &mut d,
+            started("server", "b2", json!({"is_backgrounded":true})),
+        );
+        assert_eq!(d.take_printing(), [own("server", "b2")]);
+        line(
+            &mut d,
+            json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"agent","name":"Agent","input":{"description":"Look"}}]}}),
+        );
+        line(
+            &mut d,
+            started("agent", "a1", json!({"task_type":"local_agent"})),
+        );
+        line(&mut d, call("child", "Bash", json!("agent")));
+        line(
+            &mut d,
+            started("child", "b3", json!({"owned_by_subagent":true})),
+        );
+        assert_eq!(d.take_printing(), [own("child", "b3")]);
+    }
+
+    #[test]
+    fn what_a_command_printed_is_whole_once_it_ended() {
+        let note = |path: &str, lines: u64, bytes: u64| json!({"path":path,"lines":lines,"bytes":bytes,"exitCode":0});
+        let mut d = ToolDecoder::default();
+        d.decode("claude", &json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"long","name":"Bash","input":{"command":"npm test"}}]}}));
+        // Claude Code hands over its beginning alone, and names the file with the rest.
+        let result = json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"long","content":"one"}]},
+            "tool_use_result":{"stdout":"one","stderr":"","persistedOutputPath":"C:\\kept.txt"},
+            "studio_output":note("C:\\kept.txt", 9000, 270_000)});
+        let done = d.decode("claude", &result).remove(0);
+        let summary = done.output.unwrap();
+        assert_eq!((summary.lines, summary.bytes), (9000, 270_000));
+        assert_eq!(summary.exit_code, Some(0));
+        let output = d.take_outputs().remove(0);
+        assert_eq!(output.stdout, "one", "what there is where the file is gone");
+        assert_eq!(output.file.unwrap().path.to_string_lossy(), "C:\\kept.txt");
+        // One in the background has its output once it ended, in place of what its launch said.
+        let launch = d.decode("claude", &json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"back","name":"Bash","input":{"command":"npm run e2e"}}]}}));
+        assert_eq!(launch[0].status, "running");
+        d.decode("claude", &json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"back","content":"Command running in background with ID: b1"}]},"tool_use_result":{"backgroundTaskId":"b1"}}));
+        d.take_outputs();
+        let notice = |note: Value| json!({"type":"system","subtype":"task_notification","task_id":"b1","tool_use_id":"back","status":"completed","output_file":"C:\\b1.output","studio_output":note});
+        let ended = d
+            .decode("claude", &notice(note("C:\\b1.output", 12, 400)))
+            .remove(0);
+        assert_eq!(
+            (ended.status.as_str(), ended.background),
+            ("complete", true)
+        );
+        assert_eq!(ended.output.unwrap().lines, 12);
+        assert_eq!(d.take_outputs().remove(0).tool_id, "claude:back");
+        // What names a file for anything else is no output of a command.
+        d.decode("claude", &json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"read","name":"Read","input":{"file_path":"a.txt"}}]}}));
+        d.decode("claude", &json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"read","content":"text"}]},"studio_output":note("C:\\kept.txt", 9, 9)}));
+        assert_eq!(d.take_outputs().remove(0).file, None);
+    }
+
+    #[test]
+    fn codex_output_is_read_as_it_comes_and_kept_whole() {
+        let mut d = ToolDecoder::default();
+        let item = |method: &str, more: Value| {
+            let mut item = json!({"type":"commandExecution","id":"c1","command":"npm test"});
+            item.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            json!({"method":method,"params":{"threadId":"root","turnId":"t","item":item}})
+        };
+        let sends = |text: &str| {
+            json!({"method":"item/commandExecution/outputDelta","params":{"threadId":"root",
+                "turnId":"t","itemId":"c1","delta":text}})
+        };
+        let begins = item("item/started", json!({"status":"inProgress"}));
+        d.codex_server(&begins, "root");
+        let printing = d.take_printing();
+        assert_eq!(printing[0].tool_id, "codex:root:c1");
+        let PrintsTo::Sent(sent) = printing[0].source.clone() else {
+            panic!("Codex sends it");
+        };
+        assert_eq!(sent.size(), 0);
+        let told = d.codex_server(&sends("PRIVATE one\n"), "root");
+        assert!(!serde_json::to_string(&told).unwrap().contains("PRIVATE"));
+        d.codex_server(&begins, "root");
+        let rest: String = (0..200).map(|at| format!("PRIVATE line {at}\n")).collect();
+        d.codex_server(&sends(&rest), "root");
+        assert!(d.take_printing().is_empty(), "it is told of once");
+        let whole = format!("PRIVATE one\n{rest}");
+        assert_eq!(sent.size(), whole.len() as u64);
+        // Codex hands a long one over without its middle.
+        let cut = format!("{}{}", &whole[..1200], &whole[whole.len() - 1200..]);
+        let done = item(
+            "item/completed",
+            json!({"status":"completed","exitCode":0,"aggregatedOutput":cut}),
+        );
+        let ended = d.codex_server(&done, "root").remove(0);
+        assert_eq!(ended.output.unwrap().lines, 201);
+        assert_eq!(d.take_outputs().remove(0).stdout, whole);
+        assert!(d.codex_server(&done, "root").is_empty(), "told once more");
+        assert!(d.take_outputs().is_empty());
+        // A file it changes is no command.
+        d.codex_server(&json!({"method":"item/started","params":{"threadId":"root","turnId":"t","item":{"type":"fileChange","id":"f","status":"inProgress"}}}), "root");
+        d.codex_server(&json!({"method":"item/fileChange/outputDelta","params":{"threadId":"root","turnId":"t","itemId":"f","delta":"PRIVATE"}}), "root");
+        assert!(d.take_printing().is_empty());
+    }
+
     #[test]
     fn background_launches_follow_their_task_without_reviving_or_exposing_it() {
         let mut d = ToolDecoder::default();

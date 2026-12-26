@@ -21,6 +21,7 @@ COPY src/lib/proposed-plans.ts ./src/lib/
 COPY src/lib/undone-edits.ts ./src/lib/
 COPY src/lib/elicitations.ts ./src/lib/
 COPY src/lib/live-usage.ts ./src/lib/
+COPY src/lib/live-output.ts ./src/lib/
 COPY src/lib/mentions.ts ./src/lib/
 COPY src/lib/structured-output.ts ./src/lib/
 COPY src/lib/claude-options.ts ./src/lib/

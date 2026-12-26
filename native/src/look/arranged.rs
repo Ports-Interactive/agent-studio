@@ -65,9 +65,9 @@ choices! {
     Tab { Work = "work", Changes = "changes", Results = "results", Details = "details" }
     Tile { Context = "context", Limits = "limits", Time = "time", Changes = "changes" }
     NowKind { Columns = "columns", List = "list" }
-    /// The computer's meters at the foot of the sidebar: small among its buttons, or in full above them. 1.x's
-    /// settings have the same words for them.
-    Meters { Compact = "compact", Full = "bars" }
+    /// The computer's meters at the foot of the sidebar: small among its buttons, or in full, among them or above.
+    /// Those that 1.x has go by the words of its settings.
+    Meters { Compact = "compact", Row = "row", Full = "bars" }
     Enter { Send = "send", Line = "line" }
     Working { After = "after", Steer = "steer" }
     Start { Last = "last", Now = "now", New = "new" }
@@ -589,9 +589,10 @@ impl Arranged {
             zoom: self.zoom,
             sidebar_motion: self.row.wire && self.motion != Motion::Off,
             subchats: self.row.subs.word().into(),
-            resource_meters: match self.has_meters() {
-                true => self.meters.word().into(),
-                false => "off".into(),
+            resource_meters: match self.meters {
+                _ if !self.has_meters() => "off".into(),
+                Meters::Compact => "compact".into(),
+                Meters::Row | Meters::Full => "bars".into(),
             },
         }
     }
@@ -859,7 +860,11 @@ mod tests {
         assert_eq!(taken_over(None, None), json!({}));
         let own = taken_over(None, Some(r#"{"resourceMeters":"bars"}"#));
         assert_eq!(own, json!({"meters": "bars"}));
-        assert_eq!(Arranged::of(&own).appearance(&[]).resource_meters, "bars");
+        let own = Arranged::of(&own);
+        for (how, as_1x_has_it) in [("bars", "bars"), ("row", "bars"), ("compact", "compact")] {
+            let own = own.with("meters", how.into());
+            assert_eq!(own.appearance(&[]).resource_meters, as_1x_has_it);
+        }
     }
 
     #[test]

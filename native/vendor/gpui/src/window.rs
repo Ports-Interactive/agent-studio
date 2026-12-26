@@ -1758,6 +1758,8 @@ pub struct Window {
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
+    /// When the one clock began that all that moves goes by, the app's own.
+    animation_epoch: Instant,
     /// What of the rendered scene its animations move in, once that was looked for, if that can be
     /// drawn alone.
     moving_part: Option<Option<MovingPart>>,
@@ -3004,6 +3006,7 @@ impl Window {
             #[cfg(any(test, feature = "test-support"))]
             pass_observer: None,
             scene_animation_interval,
+            animation_epoch: cx.synced_animation_epoch,
             moving_part: None,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
@@ -3922,6 +3925,15 @@ impl Window {
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_underlines(&self) -> Vec<Underline> {
         self.rendered_frame.scene.underlines.clone()
+    }
+
+    /// The marks that the window moves by itself, as the most recently rendered frame would show them
+    /// now: where each was laid out, and how much of its color shows. Tests hold that what fades and
+    /// comes back does so together, whenever each of it was drawn.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn moving_marks(&mut self, cx: &App) -> Vec<(Bounds<ScaledPixels>, f32)> {
+        self.advance_scene_animations(cx);
+        self.rendered_frame.scene.moving_marks()
     }
 
     /// Set the content size of the window.
@@ -6655,11 +6667,10 @@ impl Window {
         color: Hsla,
         draw: &mut dyn FnMut(Size<DevicePixels>, Size<f32>) -> Vec<u8>,
     ) -> Result<()> {
-        let scale_factor = self.scale_factor();
-        let moves = moves.map(|moves| {
-            // Its poses say by themselves since when they go.
-            SpriteAnimation::new(moves, bounds, scale_factor, Instant::now())
-        });
+        // By the clock it is moved by, and not by when it is painted: one that is drawn again goes on
+        // from where it was, in step with all others.
+        let (scale_factor, epoch) = (self.scale_factor(), self.animation_epoch);
+        let moves = moves.map(|moves| SpriteAnimation::new(moves, bounds, scale_factor, epoch));
         self.paint_mask_with(bounds, key, transformation, moves, color, &mut |params| {
             let whole = params.size.map(|side| i32::from(side) as f32);
             let room = params.room.map_or(whole, |room| {

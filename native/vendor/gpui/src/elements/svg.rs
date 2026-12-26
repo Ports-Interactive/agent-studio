@@ -612,9 +612,9 @@ mod tests {
     use std::{cell::Cell, f32::consts::FRAC_PI_2, rc::Rc, time::Duration};
 
     use crate::{
-        Context, Easing, IntoElement, Render, SpriteAnimationId, Styled, TestAppContext,
-        TimedTransformation, Transformation, VisualTestContext, Window, div, prelude::*, px, red,
-        size, svg,
+        App, Context, DevicePixels, Easing, IntoElement, Render, Size, SpriteAnimationId, Styled,
+        TestAppContext, TimedTransformation, Transformation, TransformationMatrix,
+        VisualTestContext, Window, canvas, div, prelude::*, px, red, size, svg,
     };
 
     const SQUARE_SVG: &[u8] =
@@ -778,6 +778,49 @@ mod tests {
         let pose = pose_after(Duration::from_millis(550));
         assert!((pose.center_offset[1] - 16.).abs() < 1e-3);
         assert_eq!(renders.get(), renders_before_frames);
+    }
+
+    #[crate::test]
+    fn test_masks_keep_step_whenever_they_are_painted(cx: &mut TestAppContext) {
+        let fades = TimedTransformation::following(cx.executor().now(), |passed, _| {
+            Transformation::alpha(1. - passed.as_secs_f32() / 10.)
+        });
+        let (view, cx) = cx.add_window_view(move |_, _| MaskView { fades });
+        cx.run_until_parked();
+        for second in 1..=4 {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            if second % 2 == 0 {
+                view.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            cx.update(|window, cx| {
+                window.advance_scene_animations(cx);
+                let mask = window.rendered_frame.scene.monochrome_sprites[0];
+                let due = 1. - second as f32 / 10.;
+                let shows = mask.color.a;
+                assert!((shows - due).abs() < 1e-5, "{shows} at {second} s");
+            });
+        }
+    }
+
+    struct MaskView {
+        fades: TimedTransformation,
+    }
+
+    impl Render for MaskView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let fades = self.fades;
+            let paint = move |bounds, _: (), window: &mut Window, _: &mut App| {
+                let still = TransformationMatrix::unit();
+                let mut full = |size: Size<DevicePixels>, _: Size<f32>| {
+                    vec![255; (size.width.0 * size.height.0) as usize]
+                };
+                window
+                    .paint_mask(bounds, "full".into(), still, Some(fades), red(), &mut full)
+                    .unwrap();
+            };
+            canvas(|_, _, _| {}, paint).size(px(16.))
+        }
     }
 
     #[crate::test]

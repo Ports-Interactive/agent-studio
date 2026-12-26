@@ -1,5 +1,19 @@
 # Verification — 2026-09-08
 
+## The computer's meters in full in 2.0 — 2026-12-26
+
+The user, on 2.0.2: "is there a way to make the usage bars like horizontal bars?", then, asked whether Full should come back: "Yes, adapting to the new design".
+
+- Reading: 2.0.1 showed the meters as Settings → Appearance → Resources had them, Full on the user's computer. 2.0.2 drew the design's small upright ones whatever that said, and offered no other.
+- Change (`native/src/{resources,look,customize}`, `native/src/sidebar/foot.rs`): Customize → Foot of the sidebar → This computer has Compact and Full. Full is a row above the buttons, drawn as the limits are in bars: a name, a percentage and a bar for each, Agent Studio's part in the accent, and what waits at its end. It is a piece of the foot as before, dragged out or taken away by its cross. Its room is there from the window's first frame, with the names alone until the first reading, so that nothing moves. A look 2.0.2 kept takes 1.x's choice over once, and what is chosen since then stays.
+- Found on the way, both in 2.0.2, and mended:
+  - On the drawing of Customize the part that is chosen lay over the others. The sidebar is chosen as it opens, and a press on Now, Chat in the list or Foot within it did nothing: none of six counted in the real window, all six do now. The design's page has the same fault.
+  - An element that keeps the pointer from what lies beneath it kept it from its own look as well. Search, New chat, the tabs above, the window's own buttons and those of the rail never showed that the pointer was on them.
+- Tests: 6 new ones and three longer. All 1,705 of `native` pass, 22 opt-in ones ignored. Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+- Looked at in the first, light, pixel, terminal, compact and sepia looks, with larger text, in sidebars of 196 to 477 px on either side, hovered, dragged and before the first reading. 19 other places of the window are the same to the pixel before and after the change of the engine.
+- In the real window (on a desktop nobody sees): over a look of 2.0.2 and 1.x's Full the row lies where it stays from the first moment on; Compact, chosen by way of the drawing, is kept and there after another start. `native-window-smoke` passes.
+- Not exercised: readings in a real window, which the app takes only for one on the user's own desktop. 1.x's third style, a button alone, has no like of its own: Builds and reservations leads to the same page.
+
 ## Folders keep their places in the sidebar — 2026-12-26
 
 The user, on 2.0.2: "I noticed that the group can shift their position based if the latest finished chat or if I start a new chat, I don't want that, I want their position to be consistent".

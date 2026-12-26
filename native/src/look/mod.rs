@@ -31,6 +31,8 @@ use std::{
 };
 use themes::Theme;
 
+/// How this release writes what the device keeps. The first one, 2.0.2's, knew the computer's meters small alone.
+const VERSION: u64 = 2;
 /// How long changes made one after another, as a drag makes them, wait to be kept together.
 const KEEP_AFTER: Duration = Duration::from_millis(250);
 
@@ -123,7 +125,12 @@ fn read(kept: &BTreeMap<String, String>) -> (Arranged, Vec<Theme>, Vec<Mine>) {
             look: own["look"].clone(),
         })
     });
-    (Arranged::of(&saved["look"]), themes, mine.collect())
+    let look = saved["look"].clone();
+    let look = match saved["version"].as_u64() {
+        Some(VERSION..) => look,
+        _ => arranged::with_meters(look, text(appearance::SETTINGS)),
+    };
+    (Arranged::of(&look), themes, mine.collect())
 }
 
 /// Shows the look this device keeps in `kept`, its settings by name (the core's
@@ -435,7 +442,7 @@ fn kept(shown: &Shown) -> BTreeMap<String, Option<String>> {
         .map(|own| json!({"id": own.id, "name": own.name, "look": own.look}))
         .collect();
     let all = json!({
-        "version": 1,
+        "version": VERSION,
         "look": look.unwrap_or_else(|| json!({})),
         "themes": themes,
         "mine": mine,
@@ -531,6 +538,43 @@ mod tests {
             assert_eq!((own.text, own.zoom), (15., 1.1));
             assert_eq!(own.light.theme, "sepia");
             assert_eq!(cx.look().mode, Mode::Dark);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_look_kept_before_the_meters_could_be_full_has_them_as_1x_did(cx: &mut TestAppContext) {
+        let told = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let keep: Keep = {
+            let told = told.clone();
+            Rc::new(move |changes, _: &mut App| told.borrow_mut().push(changes))
+        };
+        let mut kept = BTreeMap::from([
+            (
+                appearance::SETTINGS.to_string(),
+                r#"{"resourceMeters":"bars"}"#.to_string(),
+            ),
+            (
+                arranged::KEPT.to_string(),
+                r#"{"version":1,"look":{"side":{"width":320}}}"#.to_string(),
+            ),
+        ]);
+        cx.update(|cx| {
+            init(&kept, Some(keep), cx);
+            let own = cx.own();
+            assert_eq!((own.meters, own.side.width), (arranged::Meters::Full, 320.));
+            set("meters", "compact", cx);
+            keep_waiting(cx);
+        });
+        // What the reader chose since then stays, whatever 1.x's settings still say.
+        let last = told.borrow().last().cloned().unwrap();
+        kept.insert(arranged::KEPT.into(), last[arranged::KEPT].clone().unwrap());
+        cx.update(|cx| {
+            init(&kept, None, cx);
+            let own = cx.own();
+            assert_eq!(
+                (own.meters, own.side.width),
+                (arranged::Meters::Compact, 320.)
+            );
         });
     }
 

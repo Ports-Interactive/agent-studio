@@ -19,6 +19,11 @@ row of their own above the buttons, with their names and the computer's values; 
 alone, whose hover still tells the numbers; or Off, which shows nothing and reads nothing. The choice
 is `resourceMeters` in `agent-studio.appearance`, kept only when it is not Compact.
 
+In 2.0's window Customize → Foot of the sidebar → This computer has Compact and Full, `meters` in
+`agent-studio.look` by the same words (`native/src/resources/mod.rs`). 2.0.2 had lost Full, and a
+look it kept takes 1.x's choice over once (2026-12-26: "is there a way to make the usage bars like
+horizontal bars?", then "Yes, adapting to the new design").
+
 A press opens Resources (`ResourcesDialog.svelte`):
 
 - A tile for each, with its last ten minutes as a chart, Agent Studio's part under the rest, and both

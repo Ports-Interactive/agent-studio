@@ -23,7 +23,7 @@ mod studio;
 #[cfg(test)]
 mod tests;
 
-pub use bars::{Bar, bar};
+pub use bars::{Bar, above, bar, is_above};
 pub use looks::{Looks, copy_look, keep_look, paste};
 pub use over::Over;
 pub use parts::{note_fit, of, part};

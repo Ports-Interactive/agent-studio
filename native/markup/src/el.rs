@@ -1384,8 +1384,11 @@ impl Element for El {
             (hooks.lies)(key, bounds, shown, cx);
         }
         let pointed = placed.asks.states & BY_POINTER != 0 && computed.letters.touchable;
-        let touch = (self.touch.is_some() && pointed)
-            .then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+        let pointed = pointed && self.touch.is_some();
+        // Over its own area, which may keep the pointer from all that lies beneath it, and beneath what is in it.
+        let touches = move |window: &mut Window| {
+            pointed.then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal))
+        };
         let mask = clip(&computed, bounds, window.scale_factor());
         // How far what is in it reaches, but for what stands still over it.
         let size = match self.scrolls {
@@ -1433,7 +1436,7 @@ impl Element for El {
         };
         // As it was laid out with, for what the window draws in it by itself.
         let text = written(&computed, laid.tint);
-        let hitbox = match &mut self.interactivity {
+        let (hitbox, touch) = match &mut self.interactivity {
             Some(own) => own.prepaint(
                 id,
                 inspector,
@@ -1442,14 +1445,16 @@ impl Element for El {
                 window,
                 cx,
                 |_, offset, hitbox, window, cx| {
+                    let touch = touches(window);
                     // By whole pixels of the display, so that nothing in it moves against the rest.
                     draw(window.pixel_snap_point(offset), window, cx);
-                    hitbox
+                    (hitbox, touch)
                 },
             ),
             None => {
+                let touch = touches(window);
                 window.with_text_style(text, |window| draw(Point::default(), window, cx));
-                None
+                (None, touch)
             }
         };
         Spot {

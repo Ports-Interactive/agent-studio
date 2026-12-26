@@ -4,7 +4,10 @@
 use super::parts;
 use crate::{
     kit::{El, el, icon},
-    look::{self, arranged::Arranged},
+    look::{
+        self, HasLook,
+        arranged::{Arranged, Meters},
+    },
 };
 use gpui_kit::{
     App, AppContext as _, Bounds, Entity, Global, InteractiveElement as _, MouseButton,
@@ -191,8 +194,13 @@ pub(super) fn hold(piece: &str, from: Option<Bar>, at: Point<Pixels>, cx: &mut A
     });
 }
 
+/// Whether `piece` stands above the buttons of its bar, in a row of its own: so do the computer's meters in full.
+pub fn is_above(piece: &str, own: &Arranged) -> bool {
+    piece == "meters" && own.meters == Meters::Full
+}
+
 /// The bar at `at`, a little around it too, with the button that comes after there.
-fn place_at(piece: &str, at: Point<Pixels>) -> Option<(Bar, Option<String>)> {
+fn place_at(piece: &str, at: Point<Pixels>, own: &Arranged) -> Option<(Bar, Option<String>)> {
     let fits = known(piece)?.of;
     let there = |own: &Bounds<Pixels>| {
         at.x >= own.left() - px(34.)
@@ -206,6 +214,15 @@ fn place_at(piece: &str, at: Point<Pixels>) -> Option<(Bar, Option<String>)> {
             .find(|(bar, own)| fits.contains(bar) && there(own));
         bar.map(|own| own.0)
     })?;
+    // One that stands above the others stays among them where it was, or comes first.
+    if is_above(piece, own) {
+        let all = bar.pieces(own);
+        let after = all
+            .iter()
+            .position(|other| other == piece)
+            .map_or(0, |at| at + 1);
+        return Some((bar, all.get(after).cloned()));
+    }
     let next = LIE.with_borrow(|all| {
         let after = |own: &&Lie| own.0 == bar && own.1 != piece && own.2.center().x >= at.x;
         let all = all.iter().filter(after);
@@ -217,6 +234,7 @@ fn place_at(piece: &str, at: Point<Pixels>) -> Option<(Bar, Option<String>)> {
 }
 
 pub(super) fn drag_to(at: Point<Pixels>, cx: &mut App) {
+    let arranged = look::chosen(cx);
     held(cx).update(cx, |held, cx| {
         let Some(own) = &mut held.0 else { return };
         let (x, y) = ((at.x - own.start.x).as_f32(), (at.y - own.start.y).as_f32());
@@ -225,7 +243,7 @@ pub(super) fn drag_to(at: Point<Pixels>, cx: &mut App) {
         }
         own.moved = true;
         own.at = at;
-        own.to = place_at(&own.piece, at);
+        own.to = place_at(&own.piece, at, &arranged);
         cx.notify();
     });
 }
@@ -287,6 +305,7 @@ pub fn bar(of: Bar, pieces: Vec<(String, Option<El>)>, cx: &mut App) -> El {
     let drag = held(cx).read(cx).0.clone().filter(|drag| drag.moved);
     let to = drag
         .as_ref()
+        .filter(|drag| !is_above(&drag.piece, &look::chosen(cx)))
         .and_then(|drag| drag.to.clone())
         .filter(|(bar, _)| *bar == of);
     let mut drawn: Vec<El> = Vec::new();
@@ -315,7 +334,7 @@ pub fn bar(of: Bar, pieces: Vec<(String, Option<El>)>, cx: &mut App) -> El {
             drawn.push(el("i.drop").key("drop"));
             dropped = true;
         }
-        drawn.push(moved(of, id, own));
+        drawn.push(moved(of, id, own, true));
     }
     if to.is_some() && !dropped {
         drawn.push(el("i.drop").key("drop"));
@@ -329,8 +348,34 @@ pub fn bar(of: Bar, pieces: Vec<(String, Option<El>)>, cx: &mut App) -> El {
     whole.lies(lies).children(drawn)
 }
 
-/// A button of a bar that is arranged: it can be dragged, and taken away by its cross.
-fn moved(bar: Bar, id: String, own: El) -> El {
+/// The button `id` of the bar `of` where it stands above the others, as `draw` draws it. One that is dragged
+/// shows there for as long as that is where it goes.
+pub fn above(
+    of: Bar,
+    id: &str,
+    draw: impl FnOnce(&mut App) -> Option<El>,
+    cx: &mut App,
+) -> Option<El> {
+    let own = cx.own();
+    if !is_above(id, &own) {
+        return None;
+    }
+    let has = of.pieces(&own).iter().any(|piece| piece == id);
+    if !parts::arranges(of) {
+        return has.then(|| draw(cx)).flatten();
+    }
+    let drag = held(cx).read(cx).0.clone();
+    let shows = match drag.filter(|drag| drag.moved && drag.piece == id) {
+        Some(drag) => drag.to.is_some_and(|(bar, _)| bar == of),
+        None => has,
+    };
+    let own = shows.then(|| draw(cx)).flatten()?;
+    Some(moved(of, id.to_owned(), own, false).class("is-above"))
+}
+
+/// A button of a bar that is arranged: it can be dragged, and taken away by its cross. `among`: others can go
+/// before it.
+fn moved(bar: Bar, id: String, own: El, among: bool) -> El {
     let key = |part: &str| gpui_kit::SharedString::from(format!("piece/{id}{part}"));
     let (held, goes, named) = (id.clone(), id.clone(), id.clone());
     let away = el("b.off")
@@ -350,7 +395,9 @@ fn moved(bar: Bar, id: String, own: El) -> El {
         .lies(move |bounds, _, _| {
             LIE.with_borrow_mut(|all| {
                 all.retain(|own| (own.0, own.1.as_str()) != (bar, named.as_str()));
-                all.push((bar, named.clone(), bounds));
+                if among {
+                    all.push((bar, named.clone(), bounds));
+                }
             });
         })
         .capture_any_mouse_down(move |event: &MouseDownEvent, _, cx| {

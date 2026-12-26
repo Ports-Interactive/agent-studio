@@ -150,6 +150,7 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 | `.news > li`, `.d-list > li` have a `::before` of their own (`window.css`) | A browser draws the points of a list by itself                                                         |
 | `.mx-row` has as many columns as there are computers (`--n`, `window.css`) | The page has its three                                                                                 |
 | Each line of a `.w-code` is an element of its own (`window.css`)           | A browser cuts each line of a text with an ellipsis of its own, the window only the text               |
+| `.mp[aria-checked]` has no `z-index` (`window.css`)                        | The page raises the part chosen on its drawing: the sidebar then takes the presses of those within it  |
 
 ## Decisions
 
@@ -227,4 +228,5 @@ All else of it is built (2026-12-25).
 - **The Viewer** is 1.x's web app, which keeps its look.
 
 The window also has what the page has no place for, since nothing of today's may be lost: Stop while a question is
-open, 5-hour limits beside the weekly ones, costs per hour worked, and the prompt a reply was sent with.
+open, 5-hour limits beside the weekly ones, costs per hour worked, the prompt a reply was sent with, and the computer's
+meters in full above the buttons of the sidebar's foot.

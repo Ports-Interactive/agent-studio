@@ -1,5 +1,30 @@
 # Verification — 2026-09-08
 
+## The window of 2.0 drawn as its design — 2026-12-25
+
+The user, after five rounds on the design: "You can implement it from a worktree based on the 2.0 branch now. Ensure to make it 1:1 with the artifact (of course fixing anything you find in the path, it's a custom build of gpui, so build anything that is missing)".
+
+- Change ([REVAMP.md](REVAMP.md)): the design's own stylesheets draw the window through an engine of ours (`native/markup`), with every part of 2.0 in its place there ([REVAMP-WHERE.md](REVAMP-WHERE.md)). What is left of the design is listed at its end.
+- Beside the design: the same elements lie within half a pixel of Edge's in 99.6% of 171,000 cases, and the window was pictured at about 100 places beside the page and looked at one by one. Speed is in [PERFORMANCE.md](PERFORMANCE.md).
+- What samples did not show, found over a copy of the user's 2,417 chats, their workflows and their accounts, and mended:
+  - Long names, wide outputs, 18 sub-chats under one chat, compactions as last answers.
+  - Workflows of up to 116 steps, whose places their agents had saved: cards lay on one another, and each frame of a move took 20 ms. They arrange themselves, and take 4.
+  - The list of workflows came a minute late, since the core read 2.2 GB of chats first. It reads their light copies.
+- What only a real agent showed, on the last day, and mended:
+  - Each start had a line over the message box while the agents of the computer were looked for, for up to nine seconds. The box jumped up as it left, and Send did nothing until then. Nothing stands there now, and a message sent meanwhile goes by itself. 2.0.1 has the same line.
+  - A press on the message box beside its text took the keyboard away, and what was typed then went nowhere.
+  - A chat that waits for one its agent started said nothing of that, on its row or in Now.
+- Real agents, Claude Code 2.1.358 (Haiku), in real windows on a desktop nobody sees: `native-reply-smoke` (a message, a command, a message that waits behind it, the window built again meanwhile, and an old chat that goes on) and `native-started-chats-smoke` (a chat starts another, waits for it and goes on with its answer). Both pass on the final code.
+- Checks on the final code, on Windows 11, beside other chats' builds:
+  - `native`: `cargo fmt --check`, Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`, and 1,681 tests.
+  - `src-tauri`: `cargo fmt --check`, Clippy with warnings denied on all three crates, and the core's 1,410 tests, also built as the window has it.
+  - The engine's own suite over the fork: 611 tests and the other renderer's 69. Three of those failed at first, since the web shaders had not been told of a value shadows got.
+  - The page: 1,799 unit tests and no problem in 5,735 checked files.
+  - Real windows: `native-window-smoke`, `native-composer-smoke`, `native-drafts-smoke` with 1.x's page as the phone, and every part of `native-web-smoke` but `pace`.
+- Known and left: a development build of the window ended once, of about 80 starts with a real agent, a second after Ctrl+R built its window again (exception 0x87d of Direct3D 11's own checks, which only development builds have). 50 replays of those seconds with the checks' words listened to, and 390 more rebuilds, did not bring it back.
+- Not exercised: a pull request on GitHub changed from the window; replies of Codex and Gemini in the new window with the real CLIs; the whole browser suite, of which the specs of what changed pass; `native-updates-smoke`; the window on a Mac or on Linux.
+- Mine to choose, and not confirmed by the user: finished chats no longer count on the taskbar, only those that need them; one picture alone is a small one; Now leaves out a run that stands under its chat's row; the window opens on the last place; merging a pull request deletes the branch on GitHub alone; a workflow whose places an agent saved arranges itself.
+
 ## Short builds run on while a measurement waits for a long job, on 2.0 — 2026-12-25
 
 The user: "does it still talk to other chats about build slots, computer reservations, etc at any moment? For the reservations is there any chance of the chats having to wait 20min+ still, when?" It had happened that morning: a chat reserved at 09:53 while another's test run of 30 minutes had just begun, and nineteen chats were held from 09:57 to 10:32. Offered to let the others' short builds and tests run on until such a job ends, the user: "Yes". On 2.0 alone, as with the two entries on reservations below.

@@ -70,7 +70,7 @@ pub fn returned(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<Returned> 
         language: language.and_then(file_language),
         file,
     };
-    let read = outputs::read(&asked, reads, &lane.of, cx);
+    let read = outputs::read(&asked, reads, lane, cx);
     let (shown, failed) = match read {
         Read::Ready(shown) => (Some(shown), None),
         Read::Failed(error) => (None, Some(error)),

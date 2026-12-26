@@ -20,10 +20,10 @@ struct Chat {
     live: bool,
     start: Instant,
     ms: u64,
-    /// How often its messages changed by themselves.
-    changes: u64,
-    /// How often something its reader opened of them brought what it had to read first.
-    arrived: u64,
+    /// What is told of each message (`Made`).
+    told: BTreeMap<String, Made>,
+    /// The rows that are words of an answer.
+    words: HashSet<String>,
     /// How often each row became another version of itself.
     versions: BTreeMap<String, u64>,
     /// The rows that were measured by the last frame.
@@ -43,8 +43,8 @@ impl Chat {
             live: false,
             start: Instant::now(),
             ms: 0,
-            changes: 0,
-            arrived: 0,
+            told: BTreeMap::new(),
+            words: HashSet::new(),
             versions: BTreeMap::new(),
             measured: HashSet::new(),
             made: Vec::new(),
@@ -79,17 +79,64 @@ impl Chat {
         }
     }
 
+    fn told(&mut self, id: &str) -> &mut Made {
+        self.told.entry(id.into()).or_default()
+    }
+
+    /// The message has these rows since its reader opened or closed something in it.
+    fn opens(&mut self, id: &str, rows: &[&str]) {
+        self.told(id).opened += 1;
+        self.says(id, rows);
+    }
+
+    /// It came to these rows by itself.
+    fn comes(&mut self, id: &str, rows: &[&str]) {
+        self.told(id).changes += 1;
+        self.says(id, rows);
+    }
+
     fn high(&mut self, row: &str, height: f64) {
         self.heights.insert(row.into(), height);
+    }
+
+    /// A reply wrote on in a text, which is so high now.
+    fn writes(&mut self, row: &str, height: f64) {
+        self.words.insert(row.into());
+        self.turns_out(row, height);
+    }
+
+    /// The row is so high now by itself, as a step whose result came.
+    fn turns_out(&mut self, row: &str, height: f64) {
+        let message = self.message_of(row);
+        self.told(&message).changes += 1;
+        self.becomes(row, height);
+    }
+
+    /// What its reader opened in the row had to be read first, and is there: it is so high now.
+    fn arrives(&mut self, row: &str, height: f64) {
+        let message = self.message_of(row);
+        self.told(&message).arrived += 1;
+        self.becomes(row, height);
+    }
+
+    /// How far its end lies below the view.
+    fn left(&self) -> f64 {
+        self.column.length() - self.column.past() - self.view
+    }
+
+    /// The message that has the row.
+    fn message_of(&self, row: &str) -> String {
+        let holds = |(_, rows): &&(String, Vec<String>)| rows.iter().any(|own| own == row);
+        self.messages.iter().find(holds).unwrap().0.clone()
     }
 
     /// The row becomes another version of itself, so high: what a call opens is in its own row.
     fn becomes(&mut self, row: &str, height: f64) {
         self.high(row, height);
         *self.versions.entry(row.into()).or_default() += 1;
-        let holds = |(_, rows): &(String, Vec<String>)| rows.iter().any(|own| own == row);
-        let message = self.messages.iter().position(holds).unwrap();
-        self.column.stale(message);
+        let message = self.message_of(row);
+        let message = self.messages.iter().position(|(id, _)| *id == message);
+        self.column.stale(message.unwrap());
     }
 
     fn now(&self) -> Instant {
@@ -102,14 +149,14 @@ impl Chat {
         self.made.push(id.clone());
         let piece = |row: &String| {
             let version = self.versions.get(row).copied().unwrap_or_default();
-            Piece::new(row.clone(), version, |_, _| div().into_any_element())
+            let piece = Piece::new(row.clone(), version, |_, _| div().into_any_element());
+            match self.words.contains(row) {
+                true => piece.words(),
+                false => piece,
+            }
         };
         let pieces = rows.iter().map(piece);
-        let made = Made {
-            changes: self.changes,
-            arrived: self.arrived,
-            ..Made::default()
-        };
+        let made = self.told.get(id).copied().unwrap_or_default();
         self.column.made(message, pieces.collect(), made);
     }
 
@@ -291,6 +338,23 @@ fn a_followed_chat_shows_what_comes_at_its_end() {
     assert_eq!(chat.at("r20"), 240.);
 }
 
+/// The scrollbar is drawn with the last frame of it, and with no other after.
+#[test]
+fn a_chat_comes_to_its_end_where_it_rests() {
+    let mut chat = Chat::new(3);
+    for (at, height) in [30.3, 77.7, 41.1, 90.9, 55.5, 63.2].into_iter().enumerate() {
+        chat.high(&format!("call{at}"), height);
+    }
+    let rows = ["call0", "call1", "call2", "call3", "call4", "call5"];
+    for count in 1..=rows.len() {
+        chat.comes("m3", &rows[..count]);
+        chat.rest();
+        let (past, shows) = (chat.column.past(), chat.shows());
+        chat.frame();
+        assert_eq!((chat.column.past(), chat.shows()), (past, shows), "{count}");
+    }
+}
+
 #[test]
 fn a_reader_above_the_end_stays_where_they_are() {
     let mut chat = Chat::new(40);
@@ -448,13 +512,13 @@ fn what_is_opened_stays_under_the_pointer_and_ends_following() {
     assert_eq!(chat.at("r19"), 400.);
     // A press on `more` opens rows beneath it.
     chat.column.touched(Some(470.));
-    chat.says("m19", &["r19", "more", "a", "b", "c"]);
+    chat.opens("m19", &["r19", "more", "a", "b", "c"]);
     chat.frame();
     assert_eq!((chat.at("r19"), chat.at("more")), (400., 460.));
     assert!(!chat.follows(), "what it opened lies below");
     // Closed again, the view stays, over blank space.
     chat.column.touched(Some(470.));
-    chat.says("m19", &["r19", "more"]);
+    chat.opens("m19", &["r19", "more"]);
     chat.frame();
     assert_eq!((chat.at("r19"), chat.at("more")), (400., 460.));
     assert!(chat.follows());
@@ -512,14 +576,12 @@ fn what_arrives_in_what_was_opened_leaves_it_in_place() {
         for _ in 0..30 {
             chat.frame();
         }
-        chat.arrived += 1;
-        chat.becomes("r1", 700.);
+        chat.arrives("r1", 700.);
         chat.frame();
         assert_eq!((chat.at("r0"), chat.at("r1")), (0., 100.), "live {live}");
         assert!(!chat.follows(), "the end lies below now");
         // What the reply writes meanwhile moves nothing.
-        chat.changes += 1;
-        chat.says("m2", &["r2", "more"]);
+        chat.comes("m2", &["r2", "more"]);
         chat.frame();
         assert_eq!((chat.at("r0"), chat.at("r1")), (0., 100.));
     }
@@ -533,14 +595,12 @@ fn what_arrives_in_a_view_that_has_room_leaves_the_chat_following() {
     chat.rest();
     chat.column.touched(Some(120.));
     for height in [130., 200.] {
-        chat.arrived += 1;
-        chat.becomes("r1", height);
+        chat.arrives("r1", height);
         chat.rest();
         assert_eq!(chat.at("r1"), 100.);
         assert!(chat.follows());
     }
-    chat.changes += 1;
-    chat.says("m2", &["r2", "a", "b", "c"]);
+    chat.comes("m2", &["r2", "a", "b", "c"]);
     chat.rest();
     assert_eq!(chat.at("c"), 400.);
     assert!(chat.follows());
@@ -551,8 +611,7 @@ fn what_arrives_in_a_view_that_has_room_leaves_the_chat_following() {
 #[test]
 fn what_arrives_unasked_is_followed() {
     let mut chat = Chat::new(20);
-    chat.arrived += 1;
-    chat.becomes("r18", 300.);
+    chat.arrives("r18", 300.);
     chat.rest();
     assert_eq!(chat.at("r19"), 400.);
     assert!(chat.follows());
@@ -562,8 +621,7 @@ fn what_arrives_unasked_is_followed() {
     assert!(!chat.follows(), "it opened further");
     chat.scroll(500.);
     assert!(chat.follows());
-    chat.arrived += 1;
-    chat.becomes("r18", 390.);
+    chat.arrives("r18", 390.);
     chat.rest();
     assert_eq!(chat.at("r19"), 400.);
     assert!(chat.follows());
@@ -596,7 +654,7 @@ fn blank_space_holds_what_is_read_until_something_fills_it() {
     chat.rest();
     assert_eq!(chat.at("r19"), 100.);
     chat.column.touched(Some(150.));
-    chat.says("m19", &["r19"]);
+    chat.opens("m19", &["r19"]);
     chat.rest();
     assert_eq!(chat.at("r19"), 100., "300 pixels of nothing lie below");
     assert!(chat.follows());
@@ -642,7 +700,7 @@ fn what_closes_over_what_is_read_leaves_what_was_pressed() {
     assert_eq!(chat.at("collapse"), 400.);
     // Its control goes with what it closed: the heading takes its place.
     chat.column.touched(Some(450.));
-    chat.says("m10", &["heading"]);
+    chat.opens("m10", &["heading"]);
     chat.rest();
     assert_eq!(chat.at("heading"), 400.);
 }
@@ -666,17 +724,299 @@ fn what_a_reply_brings_just_after_a_press_is_followed_still() {
     chat.says("m20", &["r20"]);
     chat.rest();
     chat.column.touched(Some(100.));
-    chat.changes += 1;
-    chat.says("m20", &["r20", "call1"]);
+    chat.comes("m20", &["r20", "call1"]);
     chat.rest();
     assert_eq!(chat.at("call1"), 400.);
     assert!(chat.follows());
     // What the reader opens is theirs, as before.
     chat.column.touched(Some(100.));
-    chat.says("m20", &["r20", "call1", "opened"]);
+    chat.opens("m20", &["r20", "call1", "opened"]);
     chat.rest();
     assert_eq!(chat.at("call1"), 400.);
     assert!(!chat.follows());
+}
+
+/// A running reply has its chat on the way to its end nearly all the time.
+fn on_its_way() -> Chat {
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    chat.says("m20", &["r20"]);
+    chat.rest();
+    chat.comes("m20", &["r20", "call1", "call2"]);
+    for _ in 0..40 {
+        chat.frame();
+    }
+    assert!(chat.column.is_moving() && chat.left() > 100.);
+    chat
+}
+
+#[test]
+fn a_press_holds_a_chat_on_the_way_to_its_end_until_it_is_let_go_of() {
+    let mut chat = on_its_way();
+    let first = chat.shows()[0].clone();
+    chat.column.press(250.);
+    for _ in 0..40 {
+        chat.frame();
+    }
+    assert_eq!(
+        chat.shows()[0],
+        first,
+        "a press meets what it was meant for"
+    );
+    assert!(
+        !chat.column.is_moving(),
+        "no frame is drawn for it meanwhile"
+    );
+    // What comes meanwhile moves nothing either.
+    chat.comes("m20", &["r20", "call1", "call2", "call3"]);
+    chat.frame();
+    assert_eq!(chat.shows()[0], first);
+    chat.column.touched(Some(250.));
+    assert!(chat.column.let_go() && chat.follows());
+    chat.rest();
+    assert_eq!(chat.at("call3"), 400.);
+    // At its end there is nothing to go on with, nor where nothing was pressed.
+    chat.column.press(250.);
+    assert!(!chat.column.let_go() && !chat.column.let_go());
+    assert!(chat.follows());
+}
+
+#[test]
+fn what_comes_to_a_chat_that_is_pressed_waits_until_it_is_let_go_of() {
+    for follows in [Follows::End, Follows::AtOnce] {
+        let mut chat = Chat::new(20);
+        chat.column.follow_as(follows);
+        chat.live = true;
+        chat.column.press(250.);
+        chat.comes("m20", &["r20", "call1"]);
+        for _ in 0..20 {
+            chat.frame();
+        }
+        assert_eq!(chat.at("r19"), 400., "{follows:?}");
+        assert!(chat.column.let_go());
+        chat.rest();
+        assert_eq!(chat.at("call1"), 400., "{follows:?}");
+        assert!(chat.follows());
+    }
+}
+
+/// So does the scrollbar's thumb, which goes where its reader takes it.
+#[test]
+fn a_thumb_that_is_held_still_leaves_the_chat_following() {
+    let mut chat = on_its_way();
+    let first = chat.shows()[0].clone();
+    chat.column.start_drag();
+    chat.column.scroll_to(chat.column.past());
+    chat.frame();
+    chat.comes("m20", &["r20", "call1", "call2", "call3"]);
+    chat.frame();
+    assert_eq!(chat.shows()[0], first);
+    chat.column.end_drag();
+    chat.rest();
+    assert_eq!(chat.at("call3"), 400.);
+    // Taken up, it leaves the end.
+    chat.column.start_drag();
+    chat.column.scroll_to(chat.column.past() - 40.);
+    chat.frame();
+    chat.column.end_drag();
+    assert!(!chat.follows());
+}
+
+#[test]
+fn the_wheel_turned_down_on_the_way_to_the_end_only_hastens_it() {
+    let mut chat = on_its_way();
+    let left = chat.left();
+    for _ in 0..5 {
+        chat.scroll(4.);
+        assert!(chat.follows());
+    }
+    assert!(
+        (chat.left() - (left - 20.)).abs() < 0.01,
+        "as far as it turned"
+    );
+    chat.rest();
+    assert_eq!(chat.at("call2"), 400.);
+}
+
+/// Where the chat goes a page at a time, one that was turned by hand stays as long as any.
+#[test]
+fn a_page_that_was_turned_by_hand_stays_a_while_too() {
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    chat.column.follow_as(Follows::Page);
+    let rows: Vec<String> = (0..12).map(|at| format!("call{at}")).collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    chat.comes("m20", &rows);
+    chat.rest();
+    assert_eq!(chat.at("r19"), 400., "it stays a while");
+    chat.scroll(100.);
+    assert!(chat.follows() && !chat.column.is_moving());
+    chat.ms += 11_000;
+    chat.rest();
+    assert_eq!(chat.at("r19"), 300.);
+    chat.ms += 2_000;
+    chat.rest();
+    let turned = 300. - VIEW * 0.64;
+    assert!((chat.at("r19") - turned).abs() < 1., "{}", chat.at("r19"));
+    // By one page, and the next one after its time.
+    chat.ms += 11_000;
+    chat.rest();
+    assert!((chat.at("r19") - turned).abs() < 1.);
+}
+
+/// Neither what is new, nor what gives way above it, is what was pressed a moment before: what a reply shows
+/// comes a few seconds later, and its result later still.
+#[test]
+fn what_comes_after_a_press_is_not_what_it_opened() {
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    chat.says("m20", &["r20", "call1", "call2", "call3"]);
+    chat.rest();
+    // At rest nothing is drawn, so that what comes next is the first frame after the press.
+    chat.column.press(450.);
+    chat.column.touched(Some(450.));
+    chat.column.let_go();
+    chat.comes("m20", &["r20", "call1", "call2", "call3", "call4"]);
+    chat.rest();
+    assert_eq!(chat.at("call4"), 400.);
+    assert!(chat.follows());
+    chat.column.press(450.);
+    chat.column.touched(Some(450.));
+    chat.column.let_go();
+    // The step that was pressed gets its result, and one beside it turns out higher.
+    chat.turns_out("call4", 160.);
+    chat.high("call3", 130.);
+    chat.rest();
+    assert_eq!(chat.at("call4"), VIEW - 160.);
+    assert!(chat.follows());
+}
+
+/// What one closes on the way to the end takes nothing of it out of sight, and what one opens does.
+#[test]
+fn on_the_way_to_the_end_what_is_opened_is_read_and_what_is_closed_is_not() {
+    let mut chat = on_its_way();
+    let (row, at) = chat.shows()[2].clone();
+    chat.column.press(at + 1.);
+    chat.column.touched(Some(at + 1.));
+    chat.column.let_go();
+    chat.becomes(&row, 70.);
+    chat.frame();
+    assert_eq!(chat.at(&row), at, "what was pressed stays where it is");
+    assert!(
+        chat.follows() && chat.column.is_moving(),
+        "and it goes on from there"
+    );
+    chat.rest();
+    assert_eq!(chat.at("call2"), 400.);
+    // The same while the reply writes on.
+    let mut chat = on_its_way();
+    chat.column.press(at + 1.);
+    chat.column.touched(Some(at + 1.));
+    chat.column.let_go();
+    chat.becomes(&row, 140.);
+    chat.frame();
+    chat.comes("m20", &["r20", "call1", "call2", "call3"]);
+    chat.rest();
+    assert_eq!(chat.at(&row), at);
+    assert!(!chat.follows());
+}
+
+#[test]
+fn a_text_longer_than_the_view_shows_from_where_it_begins_and_then_as_its_reader_goes() {
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    chat.comes("m20", &["said"]);
+    for height in [200., 380., 520., 900.] {
+        chat.writes("said", height);
+        chat.rest();
+        let top = if height < 440. { VIEW - height } else { BEGINS };
+        assert_eq!(chat.at("said"), top, "{height}");
+        assert!(chat.follows());
+    }
+    // Going down within it is reading on, and at its end one reads it as it is written.
+    chat.ms += 1000;
+    chat.frame();
+    chat.scroll(100.);
+    assert!(!chat.follows());
+    chat.writes("said", 950.);
+    chat.rest();
+    assert_eq!(chat.at("said"), BEGINS - 100.);
+    chat.scroll(2000.);
+    assert!(chat.follows());
+    for height in [1000., 1300.] {
+        chat.writes("said", height);
+        chat.rest();
+        assert_eq!(chat.at("said"), VIEW - height);
+        assert!(chat.follows());
+    }
+    // What is said next shows from where it begins again.
+    chat.comes("m20", &["said", "call1", "more"]);
+    chat.writes("more", 700.);
+    chat.rest();
+    assert_eq!(chat.at("more"), BEGINS);
+}
+
+/// Rows of a kind nobody measured yet are guessed to be as high as others are.
+#[test]
+fn what_closes_to_a_line_makes_the_chat_shorter_whatever_was_guessed_of_that() {
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    for row in ["a", "b", "c"] {
+        chat.high(row, 20.);
+    }
+    chat.high("line", 25.);
+    chat.says("m20", &["r20", "a", "b", "c"]);
+    chat.rest();
+    chat.comes("m21", &["call1", "call2"]);
+    chat.frame();
+    let at = chat.at("a");
+    chat.column.touched(Some(at + 1.));
+    chat.opens("m20", &["r20", "line"]);
+    chat.frame();
+    assert_eq!(chat.at("line"), at);
+    assert!(chat.follows() && chat.column.is_moving());
+    chat.rest();
+    assert_eq!(chat.at("call2"), 400.);
+}
+
+/// What is said in a few words is no such text, however much is done after it.
+#[test]
+fn the_steps_after_a_few_words_are_followed() {
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    let steps: Vec<String> = (0..20).map(|at| format!("call{at}")).collect();
+    for count in [2, 5, 9, 20] {
+        let steps = steps[..count].iter().map(String::as_str);
+        let rows: Vec<&str> = ["r20", "said"].into_iter().chain(steps).collect();
+        chat.comes("m20", &rows);
+        chat.words.insert("said".into());
+        chat.rest();
+        assert!(chat.left().abs() < 0.01, "{} after {count}", chat.left());
+    }
+}
+
+#[test]
+fn who_asks_for_the_end_gets_there_through_a_long_text() {
+    let mut chat = Chat::new(20);
+    chat.comes("m20", &["r20", "said"]);
+    chat.writes("said", 1200.);
+    for up in [-300., -2500.] {
+        chat.column.follow_end();
+        chat.frame();
+        assert_eq!(chat.left(), 0.);
+        chat.scroll(up);
+        assert!(chat.column.offers_end());
+        chat.column.go_to_end();
+        chat.rest();
+        assert!(chat.left().abs() < 0.01, "{} from {up}", chat.left());
+        assert!(chat.follows());
+    }
+    // Another text begins where every one does.
+    chat.live = true;
+    chat.comes("m20", &["r20", "said", "call1", "more"]);
+    chat.writes("more", 900.);
+    chat.rest();
+    assert_eq!(chat.at("more"), BEGINS);
 }
 
 #[test]
@@ -748,15 +1088,16 @@ fn a_message_sent_from_the_end_glides_there() {
     );
     assert_eq!(chat.at("reply"), 400.);
     assert!(chat.follows());
-    // The wheel takes it over, where it is.
+    // Turned up, the wheel takes it over where it is.
     chat.column.ride_to_end();
     chat.says("m22", &["again"]);
-    chat.frame();
-    chat.frame();
+    for _ in 0..20 {
+        chat.frame();
+    }
     let at = chat.at("reply");
-    chat.column.takes_over();
+    chat.scroll(-1.);
     chat.frame();
-    assert_eq!(chat.at("reply"), at);
+    assert_eq!(chat.at("reply"), at + 1.);
     assert!(!chat.follows());
     // From above the end it goes there too: what its reader sent comes into view.
     chat.column.ride_to_end();

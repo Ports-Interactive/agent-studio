@@ -228,8 +228,9 @@ impl Of {
     }
 }
 
-/// Has the pieces of the messages of `chat` on screen made again, for what they show has come or gone
-/// though none of its messages changed: an answer reached its reply, a page was read.
+/// Has the pieces of the messages of `chat` on screen made again, for what they show has come or gone by
+/// itself though none of its messages changed: an answer reached its reply, a page was read. What its
+/// reader opens is told by `recall::set_open` and `work`, since the chat stays where that is.
 pub fn changed(chat: &SharedString, cx: &mut App) {
     let recalls = Recalls::of(cx);
     recalls.update(cx, |recalls, cx| recalls.changed(chat, cx));

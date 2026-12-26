@@ -8,6 +8,8 @@
 mod laying;
 mod rows;
 #[cfg(test)]
+mod sessions;
+#[cfg(test)]
 mod tests;
 
 use super::{
@@ -77,9 +79,9 @@ struct Row {
     /// As it was last laid out, or a guess until it is.
     height: f64,
     known: bool,
-    /// Its reader made it another version of what was laid out: once it turns out higher or lower,
-    /// they opened or closed something in it.
-    asked: bool,
+    /// The frame its reader's opening or closing something made it for, or made it another version for: what
+    /// it turns out higher or lower by is theirs.
+    asked: u64,
     /// The frame it was last laid out for.
     frame: u64,
 }
@@ -89,19 +91,24 @@ struct Row {
 pub struct Made {
     /// Of all of it.
     pub generation: u64,
-    /// How often the message itself changed.
+    /// How often it changed by itself.
     pub changes: u64,
-    /// What of it its reader opened.
+    /// How often its reader opened or closed something in it.
     pub opened: u64,
     /// How often something they opened brought what it had to read first.
     pub arrived: u64,
 }
 
 impl Made {
+    /// Whether its reader opened or closed something in it since `before`, or what they had opened came.
+    fn opens(&self, before: &Self) -> bool {
+        self.opened != before.opened || self.arrived != before.arrived
+    }
+
     /// Whether what changed since `before` is the message's own doing, as what a running reply
     /// brings is, and not its reader's.
     fn is_by_itself(&self, before: &Self) -> bool {
-        self.changes != before.changes && self.opened == before.opened
+        self.changes != before.changes && !self.opens(before)
     }
 }
 
@@ -168,16 +175,18 @@ struct Touch {
     anchors: [Option<Spot>; 2],
     /// Where what was pressed closed over itself, the row before it takes its place.
     instead: Option<Spot>,
-    /// Rows came or went, or changed their heights, though their message did not change.
-    seen: bool,
+    /// How much longer the chat became by what its reader opened, or shorter by what they closed, once
+    /// they did.
+    opened: Option<f64>,
     left: u8,
 }
 
-/// The reader holds the scrollbar's thumb: how long the column was as they took it, and where they
-/// put it last.
+/// The reader holds the scrollbar's thumb: how long the column was as they took it, where they put it
+/// last, and whether that is anywhere else than where they took it.
 struct Drag {
     content: f64,
     past: f64,
+    moved: bool,
 }
 
 /// The frame as it was laid out.
@@ -196,6 +205,8 @@ struct Laid {
     /// The frame of a glide it is, and how much of a page's turn is left.
     step: Option<super::glide::Step>,
     turn: Option<f64>,
+    /// It is on its way to its end and stays here for this frame.
+    rests: bool,
 }
 
 /// How much blank space may show below the column's end.
@@ -230,10 +241,14 @@ pub struct Column {
     /// A place whose rows are not all there yet.
     waits: Option<Place>,
     touch: Option<Touch>,
-    /// The messages its reader pressed something in since they last went anywhere: what that waits for
+    /// A button of the mouse is down in it.
+    held: bool,
+    /// The messages its reader opened something in since they last went anywhere: what that waits for
     /// is theirs as well, once it comes.
-    pressed: HashSet<SharedString>,
+    opened_in: HashSet<SharedString>,
     pub(super) glide: Option<Glide>,
+    /// The text whose end its reader asked for, by its message and its first row, however long it is.
+    asked_for: Option<[SharedString; 2]>,
     /// How much is left of a turn by a page.
     turn: Option<f64>,
     /// It comes up into its place, for what stood above it went.
@@ -274,8 +289,10 @@ impl Default for Column {
             goes: Some(Goes::End),
             waits: None,
             touch: None,
-            pressed: HashSet::new(),
+            held: false,
+            opened_in: HashSet::new(),
             glide: None,
+            asked_for: None,
             turn: None,
             rise: None,
             follows: Follows::End,
@@ -296,13 +313,20 @@ impl Column {
     /// Goes to `past` from the beginning, as the wheel, a key or the scrollbar asks.
     pub fn scroll_to(&mut self, past: f64) {
         self.waits = None;
-        self.glide = None;
         if let Some(drag) = &mut self.drag {
-            // The thumb goes along the column as it was when it was taken.
-            let share = past / (drag.content - self.view).max(1.);
+            // Held still it tells of its place too, and goes nowhere.
+            drag.moved |= (past - drag.past).abs() >= 1.;
+            if !drag.moved {
+                return;
+            }
+            // The thumb goes along the column as it was when it was taken. At its bottom that is the end,
+            // whatever came below meanwhile.
+            let most = (drag.content - self.view).max(1.);
             drag.past = past;
-            let past = share.clamp(0., 1.) * (self.content() - self.view).max(0.);
-            self.goes = Some(Goes::To(past));
+            self.goes = Some(match past >= most - 0.5 {
+                true => Goes::End,
+                false => Goes::To((past / most).max(0.) * (self.content() - self.view).max(0.)),
+            });
             return;
         }
         let by = past - self.past;
@@ -317,7 +341,6 @@ impl Column {
     /// The reader asked to go down, with the wheel, a key or the scrollbar. A chat at its end goes
     /// no further, and follows it again.
     pub fn asks_down(&mut self, now: Instant) {
-        self.glide = None;
         self.waits = None;
         self.seen
             .down(self.knows_below().then(|| self.range()), now);
@@ -326,35 +349,50 @@ impl Column {
         }
     }
 
+    /// The reader turned back up. Going there is what has the chat follow its end no longer (`scrolled`), and
+    /// not that they asked: something within it may take the turn, and at its beginning it goes nowhere.
     pub fn turns_up(&mut self) {
-        self.glide = None;
+        self.waits = None;
         self.seen.up();
     }
 
-    /// The reader takes the chat over from its glide, where it is.
-    pub fn takes_over(&mut self) {
+    /// The reader does something here, and so waits no longer for the rest of the place they came back to.
+    pub fn waits_no_more(&mut self) {
         self.waits = None;
-        if self.glide.take().is_some() {
-            self.following = self.range() - self.past < AT_END;
-        }
     }
 
     /// Something was pressed `y` below the top of the view, or a key was in a row there, which may
     /// open or close something.
     pub fn touched(&mut self, y: Option<f64>) {
+        self.waits = None;
         let pressed = y.and_then(|y| {
             let mut rows = self.shown.iter().rev();
             rows.find(|(_, top)| *top <= y).copied()
         });
-        if let Some((at, _)) = pressed {
-            self.pressed.insert(self.groups[at.message].id.clone());
-        }
         self.touch = Some(Touch {
             anchors: [self.shown.first().copied(), pressed],
             instead: None,
-            seen: false,
+            opened: None,
             left: ANSWERS,
         });
+    }
+
+    /// A button of the mouse went down `y` below the top of the view. Until it comes up the chat does not
+    /// go on by itself, so that a press meets what it was meant for.
+    pub fn press(&mut self, y: f64) {
+        self.held = true;
+        self.touched(Some(y));
+    }
+
+    /// The button came up, wherever that was. Answers whether the chat goes on now, and has to be drawn.
+    pub fn let_go(&mut self) -> bool {
+        let held = std::mem::take(&mut self.held);
+        held && self.following && self.range() - self.past > HAIR
+    }
+
+    /// Whether its reader holds it where it is, with the mouse in it or on its scrollbar.
+    fn is_held(&self) -> bool {
+        self.held || self.drag.is_some()
     }
 
     /// The first frame shows the beginning, and not the end.
@@ -365,8 +403,7 @@ impl Column {
 
     /// Goes to the end and follows it.
     pub fn follow_end(&mut self) {
-        self.waits = None;
-        self.glide = None;
+        (self.waits, self.touch) = (None, None);
         self.goes = Some(Goes::End);
         self.space = 0.;
         self.following = true;
@@ -377,16 +414,28 @@ impl Column {
         self.following || self.range() - self.past < AT_END
     }
 
-    /// Goes to its end from wherever it is, and follows it: what its reader sent comes into view, or they
-    /// asked to go there.
+    /// Goes on to its end from wherever it is, and follows it: what its reader sent comes into view.
     pub fn ride_to_end(&mut self) {
         if self.anchor.is_none() {
             return;
         }
-        (self.waits, self.goes) = (None, None);
+        // Nothing pressed before that has it stay.
+        (self.waits, self.goes, self.touch) = (None, None, None);
         self.glide = Some(Glide::default());
         self.following = true;
-        self.pressed.clear();
+        self.opened_in.clear();
+    }
+
+    /// Goes to its very end, as its reader asks, and follows it.
+    pub fn go_to_end(&mut self) {
+        self.ride_to_end();
+        self.asked_for = self.last_text().map(|(at, _)| self.named(at));
+    }
+
+    /// The message of a row and the row, by their names.
+    fn named(&self, at: At) -> [SharedString; 2] {
+        let group = &self.groups[at.message];
+        [group.id.clone(), group.rows[at.row].piece.key.clone()]
     }
 
     /// How it goes on by itself from now on.
@@ -394,21 +443,21 @@ impl Column {
         self.follows = follows;
     }
 
-    /// Where the last text of its last message begins: the first of the rows of words at its end.
-    fn last_text(&self) -> Option<At> {
+    /// Where the last text of its last message begins, and how high it is: the rows of words that follow one
+    /// another last.
+    fn last_text(&self) -> Option<Spot> {
         let message = self.groups.len().checked_sub(1)?;
         let rows = &self.groups[message].rows;
         let last = rows.iter().rposition(|row| row.piece.words)?;
         let before = rows[..last].iter().rposition(|row| !row.piece.words);
-        Some(At {
-            message,
-            row: before.map_or(0, |at| at + 1),
-        })
+        let row = before.map_or(0, |at| at + 1);
+        let high = rows[row..=last].iter().map(|row| row.height).sum();
+        Some((At { message, row }, high))
     }
 
     /// Whether it moves by itself, so another frame has to follow.
     pub fn is_moving(&self) -> bool {
-        self.glide.is_some() || self.rise.is_some()
+        self.glide.is_some() && !self.is_held() || self.rise.is_some()
     }
 
     /// The first row that reaches down to `above` pixels over the top of the view, with its message, while
@@ -496,7 +545,6 @@ impl Column {
     /// Goes back to where the reader was, or to the end where that is gone.
     pub fn go_back(&mut self, place: Place) {
         self.goes = Some(Goes::Back(place));
-        self.glide = None;
     }
 
     /// What a place waited for may have come.
@@ -527,10 +575,13 @@ impl Column {
         std::mem::take(&mut self.drift)
     }
 
+    /// The reader took the scrollbar's thumb: until they let go of it the chat goes where that does.
     pub fn start_drag(&mut self) {
+        self.waits = None;
         self.drag = Some(Drag {
             content: self.content() + self.space,
             past: self.past,
+            moved: false,
         });
     }
 

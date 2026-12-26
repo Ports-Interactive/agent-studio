@@ -846,7 +846,7 @@ mod tests {
         let tool = "mcp__unreal-mcp__execute_python";
         assert!(decide(&broker, sub_agent, tool, "", None, None).is_some());
         let state = broker.lock();
-        let turned_away = &state.queue[0].turned_away;
+        let turned_away = &state.turned_away;
         assert!(turned_away.contains_key(&("api".into(), Some("child".into()))));
         assert!(!turned_away.contains_key(&("api".into(), None)));
     }

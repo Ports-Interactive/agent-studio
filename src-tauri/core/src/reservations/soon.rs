@@ -840,7 +840,7 @@ mod tests {
         let status = |chat: &str| broker.wait_status(chat.into());
         let reserved =
             "The computer is still reserved: call pc_wait again before running what waits for it.";
-        assert_eq!((status("x"), status("y")), (reserved, reserved));
+        assert_eq!([status("x"), status("y")], [reserved, reserved]);
         let cancel = CancellationToken::new();
         let moment = Duration::from_millis(100);
         let goes_on = async {

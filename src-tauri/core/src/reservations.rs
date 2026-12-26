@@ -45,6 +45,7 @@
 //! step's action wait for a measurement, a build slot or room for a run as a chat's commands wait,
 //! then count among the work a window waits for and hold their grant until they end. Each goes by
 //! an id of its own (`WORKFLOW`, `SCREEN`) where a chat goes by its conversation.
+mod awaits;
 mod behind;
 pub mod builds;
 pub mod codex_gate;
@@ -61,6 +62,7 @@ mod soon;
 pub mod tools;
 pub mod train;
 
+use awaits::TurnedAway;
 pub use behind::Halt;
 use behind::{Halted, Stuck};
 use soon::{LastRead, Load, Timed};
@@ -485,6 +487,9 @@ struct State {
     /// Calls the gate refused, which Claude Code reports as started before it asks the gate:
     /// they never ran, so they count for nothing until they end.
     refused: HashSet<String>,
+    /// What the gate turned back from each agent last (`Asker::who`), which its `pc_wait` ends for:
+    /// it outlives the measurement that refused it, and the slot kept for it that nobody took.
+    turned_away: HashMap<(String, Option<String>), TurnedAway>,
     /// Messages their chats have not read yet, oldest first.
     messages: Vec<Message>,
     /// Messages chats' Claude sessions sent each other with Claude Code's own SendMessage
@@ -1052,9 +1057,6 @@ struct Reservation {
     refused_calls: HashSet<String>,
     /// What each chat it refused asked to run last, which the window shows beside its wait.
     wanted: HashMap<String, String>,
-    /// How much what each agent was refused last loads the computer, until something of its may start:
-    /// its `pc_wait` ends once that may (`holds_wait`).
-    turned_away: HashMap<(String, Option<String>), Load>,
     /// Chats it asked to hand over what they hold.
     asks: Vec<Ask>,
     /// Programs chats stopped while it held the computer.
@@ -1947,6 +1949,9 @@ impl Broker {
         // What it stopped without reserving afterwards reports nowhere.
         state.prepared.retain(|s| s.by != conversation);
         // A build it waited a slot for will not start.
+        state
+            .turned_away
+            .retain(|(chat, _), _| chat != conversation);
         let waiting = state.slots.len();
         end_slot_waits(state, |w| w.conversation == conversation, "reply");
         ended |= state.slots.len() != waiting;
@@ -2193,15 +2198,18 @@ impl Broker {
     }
 
     /// `deliver`, also of what other chats wrote to the chat of a sub-agent that `waits` in
-    /// `pc_wait`: the chat's own agent may only read it once that sub-agent is done.
+    /// `pc_wait`: the chat's own agent may only read it once that sub-agent is done. What became of
+    /// the chat's branch on a merge train waits for its own agent.
     fn take_messages(&self, asker: Asker, waits: bool) -> Option<String> {
         let conversation = asker.chat;
         let (text, sink, shown, snapshot) = {
             let mut state = self.lock();
             self.grant_news(&mut state, asker);
+            let landed = state.outcomes.get(conversation).cloned();
+            let its_chat_s =
+                |m: &Message| waits && m.agent.is_none() && Some(&m.text) != landed.as_ref();
             let mine = |m: &Message| {
-                m.to == conversation
-                    && (m.agent.as_deref() == asker.agent || (waits && m.agent.is_none()))
+                m.to == conversation && (m.agent.as_deref() == asker.agent || its_chat_s(m))
             };
             if !state.messages.iter().any(mine) {
                 return None;
@@ -2811,7 +2819,6 @@ impl Broker {
                     refused: 0,
                     refused_calls: HashSet::new(),
                     wanted: HashMap::new(),
-                    turned_away: HashMap::new(),
                     asks: vec![],
                     stopped: prepared,
                     frozen: vec![],
@@ -3027,14 +3034,18 @@ impl Broker {
         });
     }
 
-    /// Ends `conversation`'s reservation and reports on it.
-    pub fn release(&self, conversation: &str) -> Option<Report> {
+    /// Ends the reservation of `asker`'s chat and reports on it. A sub-agent ends one another agent of
+    /// its chat made only once its window is open, when the others wait for it: until then that one is
+    /// in line for it.
+    pub fn release<'a>(&self, asker: impl Into<Asker<'a>>) -> Option<Report> {
+        let asker = asker.into();
+        let conversation = asker.chat;
         let (report, snapshot) = {
             let mut state = self.lock();
-            let index = state
-                .queue
-                .iter()
-                .position(|r| r.conversation == conversation)?;
+            let index = state.queue.iter().position(|r| {
+                let its = asker.agent.is_none() || r.agent.as_deref() == asker.agent;
+                r.conversation == conversation && (its || r.opened.is_some())
+            })?;
             let run_id = state.queue[index].run_id.clone();
             let report = self.end(&mut state, index, Instant::now(), "release");
             state
@@ -3150,14 +3161,29 @@ impl Broker {
         )
     }
 
-    /// Ends `conversation`'s turns at `key`, or at every name when `key` is None, and reports
-    /// on each: the text for its agent, or None when it held none.
-    pub fn release_turns(&self, conversation: &str, key: Option<&str>) -> Option<String> {
+    /// Ends the turn of `asker`'s chat at `key`, held or waited for, or with none named every turn
+    /// it holds, and reports on each: the text for its agent, or None when there was none. Only its name
+    /// gives up a place in line, and a sub-agent that names none gives back only what it asked for itself
+    /// (requested 2026-12-26: one released its chat's place in a line of over an hour, told that a turn
+    /// it never asked for had come).
+    pub fn release_turns<'a>(
+        &self,
+        asker: impl Into<Asker<'a>>,
+        key: Option<&str>,
+    ) -> Option<String> {
+        let asker = asker.into();
         let (reports, snapshot) = {
             let mut state = self.lock();
+            let its = |t: &Turn| asker.agent.is_none() || t.agent.as_deref() == asker.agent;
             let reports = self.end_turns(
                 &mut state,
-                |t| t.conversation == conversation && key.is_none_or(|key| t.key == key),
+                |t| {
+                    t.conversation == asker.chat
+                        && match key {
+                            Some(key) => t.key == key,
+                            None => t.granted.is_some() && its(t),
+                        }
+                },
                 Instant::now(),
                 "release",
             );
@@ -3176,6 +3202,32 @@ impl Broker {
                 .map(|r| r.text.as_str())
                 .collect::<Vec<_>>()
                 .join("\n"),
+        )
+    }
+
+    /// What the agent of `asker` hears that named nothing to release and holds nothing to give back:
+    /// what its chat keeps, which only its name gives up.
+    pub fn nothing_released(&self, asker: Asker) -> String {
+        let state = self.lock();
+        let its = |t: &&Turn| t.conversation == asker.chat;
+        let kept: Vec<String> = state
+            .turns
+            .iter()
+            .filter(its)
+            .map(|turn| {
+                let stands = match turn.granted {
+                    Some(_) => "holds",
+                    None => "is in line for",
+                };
+                format!("{stands} {} ({})", turn.name, release_hint(turn))
+            })
+            .collect();
+        if kept.is_empty() {
+            return "This chat holds no reservation.".into();
+        }
+        format!(
+            "Released nothing: this chat {}. Name it to give it up.",
+            kept.join(" and ")
         )
     }
 
@@ -3550,13 +3602,25 @@ impl Broker {
                 if steps {
                     reason.push_str(LANDING_STEPS);
                 }
+                self.turned_away(start.asker, load, weight);
                 return Some(Refusal {
                     reason,
                     place: None,
                 });
             }
-            match self.slot(start, &own, work.as_ref()?) {
-                Ok(answer) => return answer,
+            let answer = match &work {
+                Some(work) => self.slot(start, &own, work),
+                None => Ok(None),
+            };
+            match answer {
+                Ok(refused) => {
+                    match &refused {
+                        Some(_) => self.turned_away(start.asker, load, weight),
+                        None if !light => self.went_ahead(start.asker, weight),
+                        None => {}
+                    }
+                    return refused;
+                }
                 // It opened its window meanwhile, beside which this build would have begun.
                 Err(HeldNow) => continue,
             }
@@ -3598,6 +3662,8 @@ impl Broker {
             at.map(|at| {
                 let wait = state.slots.remove(at);
                 slot_wait_ended(&mut state, &wait, "stopped");
+                let who = (wait.conversation.clone(), wait.agent.clone());
+                state.turned_away.remove(&who);
                 if let Some(held) = wait.held.filter(|_| runs) {
                     state.refused.remove(&held.id);
                     report_begun(&mut state, &wait.conversation, &held.id, held.reported);
@@ -4430,7 +4496,13 @@ impl Broker {
         let begins = None::<fn() -> Call>;
         let what = Asked::Tool;
         let asker = asker.into();
-        self.hold(asker, load, !light, what, call, wait, asked, begins)
+        let refused = self.hold(asker, load, !light, what, call, wait, asked, begins);
+        match &refused {
+            Some(_) => self.turned_away(asker, load, None),
+            None if !light => self.went_ahead(asker, None),
+            None => {}
+        }
+        refused
     }
 
     /// A job Agent Studio runs for a workflow (`WORKFLOW`, `SCREEN`) at the gate, as `id`.
@@ -4505,6 +4577,7 @@ impl Broker {
         let (snapshot, regrant) = {
             let mut state = self.lock();
             state.refused.remove(id);
+            state.turned_away.retain(|(job, _), _| job != id);
             let ran = state.runs.remove(id);
             let waiting = state.slots.len();
             end_slot_waits(&mut state, |w| w.conversation == id, "stopped");
@@ -4555,11 +4628,8 @@ impl Broker {
             // While it waits for a lull, other chats work on.
             let first = state.queue.first_mut()?;
             if !first.holds(conversation, renders, load) {
-                if load != Load::Light {
-                    first.turned_away.remove(&asker.who());
-                    if let Some(begins) = begins {
-                        soon::count(&mut state, conversation, call, begins);
-                    }
+                if let Some(begins) = begins.filter(|_| load != Load::Light) {
+                    soon::count(&mut state, conversation, call, begins);
                 }
                 return None;
             }
@@ -4567,7 +4637,6 @@ impl Broker {
             if call.is_none_or(|call| first.refused_calls.insert(call.into())) {
                 first.refused += 1;
             }
-            first.turned_away.insert(asker.who(), load);
             // As Claude Code reported it before it asked: a first report may lack its command.
             let refused = refused_call(&mut state, call).map(|(_, call)| call);
             let weighed = refused.as_ref().is_some_and(|call| call.weight.is_some());
@@ -4634,247 +4703,6 @@ impl Broker {
         )
     }
 
-    /// Waits for what `asker` waits for: the window of its chat's own reservation, or else for no
-    /// other chat to hold the computer, its chat's turn at a name, or a slot or room for the build
-    /// or run the gate turned back from that agent. The answer says how long it waited and what for.
-    /// `reason` hears what the chat waits for while it waits, for its reply's time report: the
-    /// computer (`held`), a build slot (`slot`) or its turn at a name (`turn`), and None once it
-    /// no longer waits.
-    pub async fn wait<'a>(
-        &self,
-        asker: impl Into<Asker<'a>>,
-        cancel: &CancellationToken,
-        reason: &(dyn Fn(Option<&'static str>) + Send + Sync),
-    ) -> Result<String, String> {
-        let asker = asker.into();
-        let conversation = asker.chat;
-        let mut changes = self.version.subscribe();
-        let began = Instant::now();
-        // What comes for the chat once this wait began, the wait tells it (`grant_news`); what
-        // came before, it hears as a message at once.
-        let mut listening = None;
-        let (own, slot, turns, cars) = {
-            let mut state = self.lock();
-            let cars = has_car(&state, conversation);
-            // An outcome from before this wait began is no news of the car it waits for.
-            if cars {
-                state.outcomes.remove(conversation);
-            }
-            (
-                state.queue.iter().any(|r| r.conversation == conversation),
-                state.slots.iter().any(|w| w.of(asker)),
-                state
-                    .turns
-                    .iter()
-                    .filter(|t| t.conversation == conversation && t.granted.is_none())
-                    .map(|t| t.key.clone())
-                    .collect::<Vec<_>>(),
-                cars,
-            )
-        };
-        let mut guard = None;
-        let mut heard = None;
-        // When the holder hears what its window, still closed, waits for (`HOLD_REPORT`).
-        let mut report_at: Option<Instant> = None;
-        reason(None);
-        let hear = |now: Option<&'static str>, heard: &mut Option<&'static str>| {
-            if now != *heard {
-                reason(now);
-                *heard = now;
-            }
-        };
-        enum Step {
-            Opened(String),
-            Done(String),
-            Ended,
-            /// What it waits for, and whether its wait for the computer just began.
-            Wait(&'static str, bool),
-        }
-        let result = loop {
-            // A message ends the wait: the agent reads it, and waits again when it must.
-            if let Some(messages) = self.take_messages(asker, true) {
-                let status = self.wait_status(asker);
-                // What became of its branch was told now.
-                self.lock().outcomes.remove(conversation);
-                break Ok(format!("{messages}\n\n{status}"));
-            }
-            listening.get_or_insert_with(|| Listening::new(self, asker));
-            let step = {
-                let mut state = self.lock();
-                let asked = state
-                    .queue
-                    .first()
-                    .filter(|first| first.conversation != conversation)
-                    .filter(|first| {
-                        first.asks.iter().any(|a| {
-                            a.conversation == conversation && a.ended.is_none() && !a.closing
-                        })
-                    })
-                    .map(|first| (first.conversation.clone(), first.purpose.clone()));
-                let place = place_of(&state, asker);
-                let held = holds_wait(&state, asker);
-                // A sub-agent whose build waits for a slot waits for nothing its chat is in line for.
-                let builds = asker.agent.is_some() && place.is_some();
-                if let Some((holder, purpose)) = asked {
-                    Step::Done(format!(
-                        "{} asked this chat to hand over what it holds for its measurement ({purpose}). Your commands run again until you do: finish what you need, then call pc_release.",
-                        capitalized(&self.named(&holder))
-                    ))
-                } else if own {
-                    report_at = None;
-                    match state
-                        .queue
-                        .iter()
-                        .position(|r| r.conversation == conversation)
-                    {
-                        None => Step::Ended,
-                        Some(0) if state.queue[0].opened.is_some() => {
-                            // The agent that reserved hears it too, where another waited.
-                            if state.queue[0].agent.as_deref() == asker.agent {
-                                state.queue[0].told = state.queue[0].opened;
-                            }
-                            Step::Opened(self.opened_text(&state.queue[0], began.elapsed()))
-                        }
-                        // Holding other chats' new work with its window closed, it says what the
-                        // window waits for every `HOLD_REPORT`, counted from this wait on.
-                        Some(0) if state.queue[0].holding.is_some() => {
-                            let since = state.queue[0].holding.map_or(began, |h| h.max(began));
-                            let at = since + state.hold_report.unwrap_or(HOLD_REPORT);
-                            if Instant::now() >= at {
-                                Step::Done(self.holding_text(&state, conversation))
-                            } else {
-                                report_at = Some(at);
-                                Step::Wait("held", false)
-                            }
-                        }
-                        Some(_) => Step::Wait("held", false),
-                    }
-                } else if !builds
-                    && state
-                        .turns
-                        .iter()
-                        .any(|t| t.conversation == conversation && t.granted.is_none())
-                {
-                    // Its turn first: a measurement holding the computer meanwhile holds its
-                    // commands, not this wait, which its time report counts as waiting for its
-                    // turn and the measurement's report leaves out (until 2026-11-26 the hold came
-                    // first: 43 of one chat's 172 minutes in line read as held).
-                    Step::Wait("turn", false)
-                } else if !builds && has_car(&state, conversation) {
-                    // Its branch on a merge train, which lands it or gives it back: its time
-                    // report counts this as waiting for its turn at the landing.
-                    Step::Wait("turn", false)
-                } else if held {
-                    if guard.is_none() {
-                        state.next += 1;
-                        let id = state.next;
-                        state.waits.push(Wait {
-                            id,
-                            conversation: conversation.into(),
-                            from: Instant::now(),
-                            until: None,
-                        });
-                        guard = Some(WaitGuard { broker: self, id });
-                        Step::Wait("held", true)
-                    } else {
-                        Step::Wait("held", false)
-                    }
-                } else if let Some(wait) = place.map(|at| &mut state.slots[at]) {
-                    let after = if slot {
-                        format!(" after {}", duration(began.elapsed()))
-                    } else {
-                        String::new()
-                    };
-                    wait.told |= wait.granted.is_some();
-                    match (wait.granted, wait.weight) {
-                        (Some(at), builds::Weight::Run) => Step::Done(format!(
-                            "Room for your game or test run is free{after}: run it now. The room waits {} for it.",
-                            duration(GRANT.saturating_sub(at.elapsed()))
-                        )),
-                        (Some(at), _) => Step::Done(format!(
-                            "A build slot is free for you{after}: run your build now. The slot waits {} for it.",
-                            duration(GRANT.saturating_sub(at.elapsed()))
-                        )),
-                        (None, _) => Step::Wait("slot", false),
-                    }
-                } else {
-                    let came: Vec<String> = state
-                        .turns
-                        .iter_mut()
-                        .filter(|t| t.conversation == conversation && turns.contains(&t.key))
-                        .map(|t| {
-                            t.told |= t.agent.as_deref() == asker.agent;
-                            t.name.clone()
-                        })
-                        .collect();
-                    Step::Done(if !came.is_empty() {
-                        format!(
-                            "Your turn came after {}: this chat holds {} now. Release it with pc_release as soon as you are done.",
-                            duration(began.elapsed()),
-                            came.join(" and ")
-                        )
-                    } else if cars {
-                        match state.outcomes.get(conversation) {
-                            Some(outcome) => capitalized(outcome),
-                            None => "This chat has no branch on a merge train any more.".into(),
-                        }
-                    } else if let Some(first) = state
-                        .queue
-                        .first()
-                        .filter(|r| r.turned_away.contains_key(&asker.who()))
-                    {
-                        // Older work goes on, so what ends soon may start again.
-                        format!(
-                            "Your command may run now, though the computer is still reserved: run it. {} until the measurement ends.",
-                            capitalized(waiting_work(first.scope, true))
-                        )
-                    } else if guard.is_some() {
-                        format!(
-                            "The computer is free again after {}: run your command or tool call now.",
-                            duration(began.elapsed())
-                        )
-                    } else if slot || !turns.is_empty() {
-                        "This chat no longer waits for a build slot or a turn.".into()
-                    } else if !state.queue.is_empty() {
-                        "A measurement waits for a moment when no other chat runs heavy work, and holds nothing yet: run your command or tool call now.".into()
-                    } else {
-                        "The computer is not reserved: run your command or tool call now.".into()
-                    })
-                }
-            };
-            // A wait for the computer ends once nothing holds the chat for it.
-            if !matches!(step, Step::Wait("held", _)) {
-                drop(guard.take());
-            }
-            match step {
-                Step::Opened(text) => {
-                    let left = self.left_running().await;
-                    break Ok(format!("{text}{}", self.left_text(conversation, &left)));
-                }
-                Step::Done(text) => break Ok(text),
-                Step::Ended => {
-                    break Err("This chat's reservation ended before its window opened.".into())
-                }
-                Step::Wait(what, fresh) => {
-                    hear(Some(what), &mut heard);
-                    // The window shows how many chats wait.
-                    if fresh {
-                        let snapshot = self.view(&self.lock());
-                        self.tell(&snapshot);
-                    }
-                }
-            }
-            let pause = report_at.map(|at| at.saturating_duration_since(Instant::now()));
-            tokio::select! {
-                changed = changes.changed() => if changed.is_err() { break Err("Agent Studio stopped following reservations.".into()) },
-                _ = cancel.cancelled() => break Err("Stopped while waiting for the computer.".into()),
-                _ = tokio::time::sleep(pause.unwrap_or_default()), if pause.is_some() => {}
-            }
-        };
-        hear(None, &mut heard);
-        result
-    }
-
     /// What the holder of the first reservation hears from `pc_wait` while it holds other chats'
     /// new work with its window still closed (`HOLD_REPORT`): for how long, what the window waits
     /// for, and that releasing lets the others go on.
@@ -4916,78 +4744,6 @@ impl Broker {
                 )
             })
             .collect()
-    }
-
-    /// Where `asker` stands, for an agent that went on working beside its `pc_wait`
-    /// (`tools::CodexWait`), with what its own reservation does to the others meanwhile. An agent
-    /// that still waits for something hears not to end its turn instead, which a Claude chat's
-    /// `pc_wait`, holding its turn until it returns, never lets it do (requested 2026-12-16).
-    fn went_on_status(&self, asker: Asker) -> String {
-        let holds = self.lock().queue.first().is_some_and(|r| {
-            r.conversation == asker.chat && r.holding.is_some() && r.opened.is_none()
-        });
-        let status = self.wait_status(asker);
-        let mut text = status.to_string();
-        if holds {
-            text.push_str(" Meanwhile your reservation holds other chats' new work: wait for your window now, or call pc_release and reserve again once you are ready to measure.");
-        }
-        if status.contains("call pc_wait again") {
-            text.push_str(" Do not end your turn while you still wait: once nothing else is left to do, call pc_wait and wait for its answer.");
-        }
-        text
-    }
-
-    /// Where `asker` stands after reading its messages in `pc_wait`.
-    fn wait_status(&self, asker: Asker) -> &'static str {
-        let conversation = asker.chat;
-        let state = self.lock();
-        match state
-            .queue
-            .iter()
-            .position(|r| r.conversation == conversation)
-        {
-            Some(0) if state.queue[0].opened.is_some() => {
-                "Your window is open: measure now, then call pc_release."
-            }
-            Some(_) => "Your window has not opened yet: call pc_wait again to wait for it.",
-            None => match state.queue.first() {
-                Some(first)
-                    if first
-                        .asks
-                        .iter()
-                        .any(|a| a.conversation == conversation && a.ended.is_none()) =>
-                {
-                    "Your commands and tool calls run again until you hand over with pc_release."
-                }
-                Some(_) if holds_wait(&state, asker) => {
-                    "The computer is still reserved: call pc_wait again before running what waits for it."
-                }
-                _ if state
-                    .slots
-                    .iter()
-                    .any(|w| w.of(asker) && w.granted.is_none()) =>
-                {
-                    "Your build still waits for a slot: call pc_wait again before running it."
-                }
-                _ if state
-                    .turns
-                    .iter()
-                    .any(|t| t.conversation == conversation && t.granted.is_none()) =>
-                {
-                    "Your turn has not come yet: call pc_wait again to wait for it."
-                }
-                _ if has_car(&state, conversation) => {
-                    "Your branch is still on a merge train: call pc_wait again to wait for what becomes of it."
-                }
-                _ if state.outcomes.contains_key(conversation) => {
-                    "This chat's branch is off the merge train: nothing more to wait for."
-                }
-                Some(first) if first.turned_away.contains_key(&asker.who()) => {
-                    "Your command may run now, though the computer is still reserved."
-                }
-                _ => "The computer is not reserved: run your command or tool call now.",
-            },
-        }
     }
 
     fn opened_text(&self, reservation: &Reservation, waited: Duration) -> String {
@@ -6055,7 +5811,14 @@ impl Broker {
     /// (`pc_land`): the worktree the chat works in, as `tools` chooses it, else its folder. The
     /// answer says where it stands. The car needs no reply of its chat: it rides whether or not one
     /// still runs, and what became of it waits for the chat's next tool call.
-    pub fn land(&self, conversation: &str, folder: &Path, purpose: &str) -> Result<String, String> {
+    pub fn land<'a>(
+        &self,
+        asker: impl Into<Asker<'a>>,
+        folder: &Path,
+        purpose: &str,
+    ) -> Result<String, String> {
+        let asker = asker.into();
+        let conversation = asker.chat;
         let repository = named::repository(folder)
             .ok_or("This chat's folder is not in a Git repository, so it has no branch to land.")?;
         let main = named::main_checkout(folder).ok_or(
@@ -6121,6 +5884,7 @@ impl Broker {
             let car = train::Car {
                 id: car_id,
                 conversation: conversation.into(),
+                agent: asker.agent.map(String::from),
                 title: title.trim().into(),
                 purpose: purpose.trim().into(),
                 worktree: head.top,
@@ -6129,11 +5893,9 @@ impl Broker {
                 queued: now,
                 queued_at: epoch_ms(),
             };
-            let updated = match line
-                .waiting
-                .iter_mut()
-                .find(|c| c.conversation == conversation)
-            {
+            // A new commit of the branch takes its car's place; another branch of the chat rides beside.
+            let same = |c: &train::Car| c.conversation == conversation && c.branch == branch;
+            let updated = match line.waiting.iter_mut().find(|c| same(c)) {
                 Some(waiting) => {
                     let place = waiting.queued;
                     let at = waiting.queued_at;
@@ -6150,11 +5912,7 @@ impl Broker {
                     false
                 }
             };
-            let ahead = line
-                .waiting
-                .iter()
-                .position(|c| c.conversation == conversation)
-                .unwrap_or_default();
+            let ahead = line.waiting.iter().position(same).unwrap_or_default();
             let riding = line.running.as_ref().map(|r| (r.cars.len(), r.started));
             let mine_riding = line
                 .running
@@ -7280,7 +7038,7 @@ fn holds_wait(state: &State, asker: Asker) -> bool {
     match place_of(state, asker) {
         Some(at) => first.holds_place(&state.slots[at]),
         None => {
-            let refused = first.turned_away.get(&asker.who()).copied();
+            let refused = state.turned_away.get(&asker.who()).map(|last| last.load);
             first.holds(asker.chat, true, refused.unwrap_or(Load::Heavy))
         }
     }
@@ -7946,19 +7704,6 @@ fn chat_memory(
         }
     }
     used
-}
-
-/// Whether `conversation` has a branch on a merge train, waiting or on its way.
-fn has_car(state: &State, conversation: &str) -> bool {
-    state.lines.values().any(|line| {
-        line.waiting
-            .iter()
-            .any(|car| car.conversation == conversation)
-            || line
-                .running
-                .as_ref()
-                .is_some_and(|r| r.cars.iter().any(|car| car.conversation == conversation))
-    })
 }
 
 /// Records for the history that the wait `wait` for a slot or for room ended (requested

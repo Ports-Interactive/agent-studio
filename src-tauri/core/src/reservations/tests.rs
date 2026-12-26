@@ -1,7 +1,10 @@
 use super::*;
 use crate::protocol::activity::ToolDecoder;
 
-fn broker_with(background: Vec<BackgroundWork>, history: Option<PathBuf>) -> Arc<Broker> {
+pub(super) fn broker_with(
+    background: Vec<BackgroundWork>,
+    history: Option<PathBuf>,
+) -> Arc<Broker> {
     let broker = lulling(background, history);
     broker.set_settings(Settings { lull_minutes: 0.0 }).unwrap();
     broker
@@ -441,7 +444,6 @@ fn held_time_goes_to_what_kept_the_window_closed() {
         refused: 0,
         refused_calls: HashSet::new(),
         wanted: HashMap::new(),
-        turned_away: HashMap::new(),
         asks: vec![],
         stopped: vec![],
         frozen: vec![],
@@ -1002,7 +1004,7 @@ pub(super) fn eight_cores() -> Option<machine::Reading> {
     Some(reading(Instant::now(), 0, 8, 32 << 30, vec![]))
 }
 /// Thirty-two cores with little memory left.
-fn little_memory() -> Option<machine::Reading> {
+pub(super) fn little_memory() -> Option<machine::Reading> {
     Some(reading(Instant::now(), 0, 32, 6 << 30, vec![]))
 }
 /// Thirty-two cores with room.
@@ -1011,10 +1013,10 @@ fn roomy() -> Option<machine::Reading> {
 }
 
 /// What a wait told its reply, in order.
-type Told = Arc<Mutex<Vec<Option<&'static str>>>>;
+pub(super) type Told = Arc<Mutex<Vec<Option<&'static str>>>>;
 
 /// What a wait told its reply it waits for, in order.
-fn heard() -> (Told, impl Fn(Option<&'static str>) + Send + Sync + 'static) {
+pub(super) fn heard() -> (Told, impl Fn(Option<&'static str>) + Send + Sync + 'static) {
     let heard = Arc::new(Mutex::new(vec![]));
     let tell = heard.clone();
     (heard, move |reason| tell.lock().unwrap().push(reason))
@@ -1726,14 +1728,14 @@ async fn a_command_queued_behind_its_own_wait_keeps_no_window_closed() {
 }
 
 /// `agent`, a sub-agent of `chat`.
-fn sub<'a>(chat: &'a str, agent: &'a str) -> Asker<'a> {
+pub(super) fn sub<'a>(chat: &'a str, agent: &'a str) -> Asker<'a> {
     Asker {
         chat,
         agent: Some(agent),
     }
 }
 /// Asks the gate to start `command` for `asker`, as its call `call`.
-fn asks(broker: &Broker, asker: Asker, command: &str, call: &str) -> Option<Refusal> {
+pub(super) fn asks(broker: &Broker, asker: Asker, command: &str, call: &str) -> Option<Refusal> {
     broker.start(&Start {
         asker,
         command,
@@ -2212,22 +2214,18 @@ async fn what_comes_for_a_chat_reaches_its_own_agent_whatever_its_sub_agents_wai
     for (run, chat) in [("run-ui", "ui"), ("run-art", "art")] {
         broker.take_turn(run, chat, "main", "the landing of my/game", true, "Push");
     }
-    let waits = |agent: &'static str| {
+    assert!(asks(&broker, sub("art", "one"), "cargo test", "claude:1").is_some());
+    let builds = {
         let broker = broker.clone();
         tokio::spawn(async move {
-            let asker = sub("art", agent);
+            let asker = sub("art", "one");
             broker.wait(asker, &CancellationToken::new(), &quiet).await
         })
     };
-    // One waits for its own build, the other for what its chat waits for.
-    assert!(asks(&broker, sub("art", "one"), "cargo test", "claude:1").is_some());
-    let (builds, lands) = (waits("one"), waits("two"));
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert!(broker.deliver("art").is_none());
     broker.release_turns("ui", Some("main")).unwrap();
-    let told = tokio::time::timeout(Duration::from_secs(5), lands).await;
-    let told = told.unwrap().unwrap().unwrap();
-    assert!(told.starts_with("Your turn came after"), "{told}");
+    tokio::time::sleep(Duration::from_millis(30)).await;
     assert!(!builds.is_finished());
     let own = broker.deliver("art").expect("its own agent hears it");
     assert!(own.contains("Your turn came: this chat holds"), "{own}");
@@ -3670,19 +3668,36 @@ async fn a_chat_in_line_for_its_turn_waits_for_its_turn_while_another_measures()
     assert_eq!(*told.lock().unwrap(), [None, Some("turn")]);
     assert!(broker.snapshot().waiting.is_empty());
     assert_eq!(broker.snapshot().reservations[0].held, 0);
-    // Its turn comes while the measurement still holds the computer: from then on it waits for
-    // the computer, whose window its commands could not run beside, and hears once both are its.
+    // Its turn comes while the measurement still holds the computer: it hears so at once, since Git's
+    // landing steps run beside that, and that the rest of its work waits on.
     broker.release_turns("bench", Some(&key));
-    tokio::time::sleep(Duration::from_millis(30)).await;
-    assert!(!waiting.is_finished());
-    assert_eq!(*told.lock().unwrap(), [None, Some("turn"), Some("held")]);
-    broker.release("perf");
     let came = tokio::time::timeout(Duration::from_secs(5), waiting)
         .await
         .unwrap()
         .unwrap()
         .unwrap();
-    assert!(came.starts_with("Your turn came after"), "{came}");
+    assert!(
+        came.starts_with("Your turn came after")
+            && came.ends_with("The computer is still reserved: call pc_wait again before running what waits for it."),
+        "{came}"
+    );
+    assert!(broker
+        .gate("ui", "git push origin main", None, "pc_wait")
+        .is_none());
+    let (told, tell) = heard();
+    let waiting = {
+        let broker = broker.clone();
+        tokio::spawn(async move { broker.wait("ui", &CancellationToken::new(), &tell).await })
+    };
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(*told.lock().unwrap(), [None, Some("held")]);
+    broker.release("perf");
+    let free = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(free.starts_with("The computer is free again"), "{free}");
 }
 
 /// A grant a chat's work took `ago` from now, as `hold_grant` makes one.

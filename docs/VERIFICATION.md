@@ -1,5 +1,19 @@
 # Verification — 2026-09-08
 
+## A reply that ended shows no cards of the chats it started — 2026-12-26
+
+The user, with a picture of two such cards, both Finished, under a reply of 2.0: "Can you stop showing the spawned subchats cards at the bottom of the agent reply (on the finished)?"
+
+- Change: a reply has the cards of the chats it started only while it runs, in 2.0's window (`Cards::of`, `native/src/chat/story/cards.rs`) and on the page a phone has (`+page.svelte`). Once it ended they are gone, also that of a chat that still works: the row of the chat that started it says that it waits, and the one at work lies under it. What the reply made, a page, a screen or a pull request, keeps its card. "Show 4 more", which folded many such cards under a reply that ended, goes with them.
+- Where they are now: the side panel's Work, and Sub-chats on the page, list and open them as before. The reply's Work history names each at the step that started it. Its line said only "Started the chat" and names the chat now, on both sides (`liveTarget`, `target` in `work/action.rs`): found by a test whose reply records the call as the core does.
+- A running reply is as it was: the same places in the sample's chat before and after, to the pixel but for the scrollbar, since an earlier reply there is shorter now.
+- The design has these cards below the answer. Its copy here leaves them out too (`chat.js`), so that the two are still pictured alike.
+- Tests: a reply that runs shows a card for each chat it started, one at work, one done and one that failed; as it ends all three go, its answer stays, and its opened work names the three; nor do they come in a chat that shows no work. All 1,726 of `native` pass, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+- The page: `npm run check`, the unit tests of what changed and those that read the source, and in Edge `started-chats`, `app-sync`, `background-work`, `live-activity`, `work-history`, `reply-turns` and `subagent-panel`, 47 tests, of which two hold the new rule: for a chat that had ended by then, and for one still at work.
+- With a real agent in a real window (on a desktop nobody sees): `native-started-chats-smoke`, which holds it too now. A real Claude started a chat and ended its reply, which had no card of it while that chat still worked, and its Work history read "Started the chat Slow fruit". `native-window-smoke` passes as well.
+- Found on the way, and left as it is: the window knows the calls that have a card by the names `chat_start`, `chat_message`, `workflow_run` and `dynamic_start`, as the sample chats of the pictures have them, while the core records them as "Start a chat", "Message a chat", "Run a workflow" and "Start a dynamic workflow". So in real replies that run the card of a started chat stands at the end and not at its step, a message to another chat is a plain line, and a run of a workflow has no card. In twelve days of the user's chats none of 970 such calls had the other names.
+- Choices of mine, not confirmed: "the finished" is the reply, and not the chat it started; a reply that a limit or a failure stopped stands in 2.0 as it did while it ran, with its cards, until its chat goes on.
+
 ## Snoozed chats stand by project — 2026-12-26
 
 The user: "Can you also group/sort the snoozed by their project? (give some options for me to pick before proceeding)".

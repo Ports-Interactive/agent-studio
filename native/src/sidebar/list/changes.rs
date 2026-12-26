@@ -1397,7 +1397,8 @@ mod tests {
             for part in 0..8 {
                 all.spawn(move || {
                     for seed in 1..=25 {
-                        happens((part * 25 + seed) * 0x9e37_79b9_7f4a_7c15, 300);
+                        let seed: u64 = part * 25 + seed;
+                        happens(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15), 300);
                     }
                 });
             }

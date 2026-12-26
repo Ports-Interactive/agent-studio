@@ -119,7 +119,7 @@
 .as .light { display: grid; place-items: center; width: 14px; height: 14px; flex: none; border-radius: 99px; font: 700 10px / 1 var(--ui); font-style: normal; }
 .as .light.needs { background: var(--warning); color: var(--bg); }
 .as .light.bad { background: var(--danger); }
-.as .light.done { background: var(--info); color: var(--bg); } .as .light.done .ic { stroke-width: 3.8; }
+.as .light.done { background: var(--info); color: var(--bg); } .as .light.done .ic { color: inherit; stroke-width: 3.8; }
 .as .light.wait { background: conic-gradient(var(--text-muted) var(--left, 50%), transparent 0) content-box; padding: 2.5px; box-shadow: inset 0 0 0 1.3px var(--text-muted); }
 .as .light.still { width: 8px; height: 8px; margin: 0 3px; background: var(--text-faint); }
 .as .light.work { width: 10px; height: 10px; margin: 0 2px; background: var(--accent-strong); }

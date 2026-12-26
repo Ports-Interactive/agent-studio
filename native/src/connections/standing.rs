@@ -170,7 +170,10 @@ impl<'a> Standing<'a> {
             };
         }
         if !self.paired || !self.peer(environment).is_some_and(|peer| peer.online) {
-            return Status::Offline;
+            return match self.accounts.knows_others(self.cx) {
+                true => Status::Offline,
+                false => Status::Checking,
+            };
         }
         let managed = self.takes_sign_ins(environment, true);
         let place = self.fleet.environment(environment);
@@ -363,7 +366,8 @@ impl<'a> Standing<'a> {
             .filter(|peer| self.paired && peer.online)
             .peekable();
         if online.peek().is_none() {
-            return ("Offline", false);
+            let known = !self.paired || self.accounts.knows_others(self.cx);
+            return (if known { "Offline" } else { "Checking…" }, false);
         }
         match online.any(|peer| !peer.running.is_empty()) {
             true => ("Working", true),

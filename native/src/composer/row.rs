@@ -168,8 +168,8 @@ impl Composer {
     pub(super) fn sending(&self, cx: &gpui_kit::App) -> (&'static str, &'static str, bool) {
         let running = self.standing.as_ref().and_then(|it| it.running.as_ref());
         let Some(running) = running else {
-            let waits = self.submitting || self.is_starting();
-            let usable = self.can_send(cx) && self.has_content() && !waits;
+            let waits = self.submitting || self.is_starting() || self.awaits_agent();
+            let usable = self.takes_one(cx) && self.has_content() && !waits;
             return ("Send", "Send", usable);
         };
         if !running.stopping && self.answers(cx) {

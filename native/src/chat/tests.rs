@@ -403,6 +403,17 @@ fn jump_to_latest_goes_to_the_end_and_follows_it(cx: &mut TestAppContext) {
     assert!(shown.cx.update(|window, _| typing(window)));
 }
 
+/// Each step has the pointer over something else, which shows what can be done with it although the pointer
+/// stays, whatever else is drawn meanwhile.
+#[gpui_kit::test]
+fn what_comes_under_a_still_pointer_shows_so(cx: &mut TestAppContext) {
+    let workspace = json!({ "conversations": [long("one", 30)] });
+    let mut shown = open(workspace, Place::Chat("one".into()), cx);
+    for _ in 0..12 {
+        shown.wheel(-17.);
+    }
+}
+
 /// A message sent glides into view, from wherever its reader was.
 #[gpui_kit::test]
 fn a_message_sent_from_the_end_glides_into_view(cx: &mut TestAppContext) {

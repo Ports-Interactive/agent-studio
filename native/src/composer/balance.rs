@@ -136,7 +136,7 @@ fn most_room(
         &candidates,
         settings.provider.id(),
         &settings.model,
-        format::now(),
+        cx.now(),
         settings.connection_id.as_deref().filter(|_| settled),
     );
     choice.map(|choice| choice.to_owned().into())

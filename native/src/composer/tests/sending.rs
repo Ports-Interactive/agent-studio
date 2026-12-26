@@ -1,8 +1,8 @@
 //! Sending, queuing, steering and stopping (tests/queue.spec.ts, steering.spec.ts,
 //! composer-stop.spec.ts, codex-goals.spec.ts and persistent-mode.spec.ts).
 use super::*;
-use crate::composer;
-use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+use crate::{composer, testing::reads};
+use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point};
 
 /// A chat whose reply runs.
 fn running(id: &str, settings: Value) -> Value {
@@ -649,4 +649,92 @@ fn a_message_goes_with_what_is_chosen_beside_it(cx: &mut TestAppContext) {
     let settings = &stand.sent()[0]["settings"];
     assert_eq!(settings["fastMode"], true);
     assert_eq!(settings["planMode"], true);
+}
+
+/// An app that has not heard yet how its accounts stand, as a moment after a start.
+fn just_started(to: Place, chats: Vec<Value>, cx: &mut TestAppContext) -> Stand<'_> {
+    let mut workspace = workspace(chats);
+    workspace["accounts"]["statuses"] = json!({});
+    open_with(workspace, to, |app| app.holds("detect_connection"), cx)
+}
+
+/// The accounts are found, that of Codex as `auth` says.
+fn found(stand: &mut Stand<'_>, auth: &str) {
+    for (id, auth) in [("codex", auth), ("claude", "ready")] {
+        let status = json!({ "id": id, "installed": true, "auth": auth });
+        stand.app.release("detect_connection", Ok(status));
+    }
+    settle(stand.cx);
+}
+
+/// A line that says so came and went over the box with each start, which moved it and the chat over it.
+#[gpui_kit::test]
+fn nothing_moves_as_the_accounts_are_found(cx: &mut TestAppContext) {
+    let mut stand = just_started(at(ONE), vec![chat(ONE, "Idle", codex(), json!({}))], cx);
+    let lies =
+        |stand: &mut Stand<'_>| ["composer", "message", "send"].map(|name| place(name, stand.cx));
+    let before = lies(&mut stand);
+    assert!(before.iter().all(Option::is_some));
+    assert!(!stand.shows("setup-hint"));
+    found(&mut stand, "ready");
+    assert_eq!(lies(&mut stand), before);
+}
+
+#[gpui_kit::test]
+fn one_sent_while_its_agent_is_looked_for_goes_once_that_is_found(cx: &mut TestAppContext) {
+    let mut stand = just_started(Place::NewChat, vec![], cx);
+    assert_eq!(stand.button(), ("Send", false), "nothing is written");
+    stand.fill("Hello");
+    assert_eq!(stand.button(), ("Send", true));
+    stand.press("enter");
+    assert!(stand.shows("setup-hint"), "it says what it waits for");
+    assert_eq!(stand.button(), ("Send", false));
+    assert_eq!((stand.sent().len(), stand.text()), (0, "Hello".into()));
+    found(&mut stand, "ready");
+    assert_eq!((stand.sent().len(), stand.last_text()), (1, "Hello".into()));
+    assert_eq!(stand.text(), "");
+}
+
+#[gpui_kit::test]
+fn one_written_in_again_meanwhile_is_not_sent_by_itself(cx: &mut TestAppContext) {
+    let mut stand = just_started(Place::NewChat, vec![], cx);
+    stand.fill("Hello");
+    stand.press("enter");
+    stand.fill("Hello there");
+    assert!(!stand.shows("setup-hint"));
+    assert_eq!(stand.button(), ("Send", true));
+    found(&mut stand, "ready");
+    assert_eq!(
+        (stand.sent().len(), stand.text()),
+        (0, "Hello there".into())
+    );
+}
+
+#[gpui_kit::test]
+fn one_whose_agent_turns_out_to_be_signed_out_stays(cx: &mut TestAppContext) {
+    let mut stand = just_started(Place::NewChat, vec![], cx);
+    stand.fill("Hello");
+    stand.press("enter");
+    found(&mut stand, "login");
+    let read = reads(stand.cx);
+    assert!(
+        read.iter().any(|line| line.contains("is signed out.")),
+        "{read:#?}"
+    );
+    assert_eq!((stand.sent().len(), stand.text()), (0, "Hello".into()));
+}
+
+/// What was typed after such a press went nowhere.
+#[gpui_kit::test]
+fn a_press_beside_the_text_goes_on_writing(cx: &mut TestAppContext) {
+    let mut stand = open(workspace(vec![]), Place::NewChat, cx);
+    stand.fill("One");
+    stand.cx.update(|window, cx| window.blur(cx));
+    stand.types(" lost");
+    let beside = place("engine", stand.cx).unwrap();
+    let beside = point(beside.left() - px(8.), beside.center().y);
+    stand.cx.simulate_click(beside, Default::default());
+    settle(stand.cx);
+    stand.types(" two");
+    assert_eq!(stand.text(), "One two");
 }

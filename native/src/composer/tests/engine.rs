@@ -346,3 +346,29 @@ fn the_limits_have_their_room_before_they_are_known(cx: &mut TestAppContext) {
     assert!(limits(&mut stand).is_some());
     assert_eq!(stand.lies("composer"), empty);
 }
+
+/// The button said Opus and then Opus 5.6, a moment after each start.
+#[gpui_kit::test]
+fn a_model_has_its_name_from_the_start(cx: &mut TestAppContext) {
+    let opus = json!([{ "id": "opus", "name": "Opus 5.6", "reasoningLevels": ["low", "high"] }]);
+    let mut begun = workspace(vec![]);
+    begun["answers"]["list_models"]["claude"] = opus;
+    begun["preferences"] = json!({ "lastProvider": "claude", "recentLocations": [folder()],
+        "modelByProvider": { "claude": "opus" } });
+    let says = |stand: &mut Stand<'_>| {
+        let read = reads(stand.cx);
+        read.iter().any(|line| line.contains("Opus 5.6"))
+    };
+    let mut stand = open(begun.clone(), Place::NewChat, cx);
+    assert!(says(&mut stand));
+    let kept = stand.cx.update(|_, cx| {
+        let device = cx.model().device.read(cx);
+        device.get("agent-studio.model-lists").map(str::to_owned)
+    });
+    // The next start, before the CLI answered anything.
+    begun["device"] = json!({ "agent-studio.model-lists": kept.unwrap() });
+    begun["accounts"]["statuses"] = json!({});
+    let waits = |app: &Staged| app.holds("detect_connection");
+    let mut stand = open_with(begun, Place::NewChat, waits, cx);
+    assert!(says(&mut stand));
+}

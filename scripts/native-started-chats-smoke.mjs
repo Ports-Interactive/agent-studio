@@ -105,7 +105,7 @@ try {
   await window.activate();
   await window.press(await window.find('Edit', 'Message'));
   await window.type(ask);
-  await window.click('Button', 'Send message');
+  await window.click('Button', 'Send');
   const first = await ended('starter', 0);
   assert.match(said(first), /Started/i);
   const { starter, started } = saved();

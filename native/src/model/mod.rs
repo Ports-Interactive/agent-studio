@@ -117,7 +117,8 @@ impl Model {
         cx: &mut App,
     ) -> Self {
         let workspace = Workspace::new(&client, cx);
-        let accounts = Accounts::new(&client, &workspace, cx);
+        let device = Device::new(&client, kept, cx);
+        let accounts = Accounts::new(&client, &workspace, &device, cx);
         let nav = Nav::new(Place::default(), cx);
         let replies = Replies::new(&client, &workspace, cx);
         let next = Next::new(&workspace, &accounts, &nav, cx);
@@ -140,7 +141,6 @@ impl Model {
             nav: nav.clone(),
             next: next.clone(),
         };
-        let device = Device::new(&client, kept, cx);
         let flows = Parts {
             client: client.clone(),
             workspace: workspace.clone(),

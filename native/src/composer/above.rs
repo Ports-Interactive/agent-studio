@@ -44,7 +44,10 @@ impl Composer {
             let says = "Rewound. The files stay as they are.";
             strips.push(strip("rewound", "undo-2", says).child(undo));
         }
-        let Some(hint) = standing.hint.clone() else {
+        // An agent that is still looked for is there in a moment, and a line that comes and goes would move the
+        // box: only what was sent meanwhile says what it waits for.
+        let shows = !standing.looks() || self.awaits_agent();
+        let Some(hint) = standing.hint.clone().filter(|_| shows) else {
             return strips;
         };
         let says = hint.says();

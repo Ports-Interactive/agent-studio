@@ -1,10 +1,12 @@
 //! The user's accounts as this computer and the others say they stand: whether each is signed in,
 //! the models it offers and how much of its limits it used. Every screen that names an account
 //! reads it here, so each is asked for once.
+mod lists;
 mod told;
 
 use super::{
-    account_colors,
+    Device, HasModel as _, account_colors,
+    link::Pairing,
     live_usage::{self, AccountUpdate, Gate, LiveAccount},
     message::{ChatSettings, Provider, Status},
     read::{each, maybe},
@@ -30,6 +32,8 @@ use std::{
 const CHECKED: Duration = Duration::from_secs(10);
 /// How often the other computers are asked how they stand, through the relay.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
+/// How often they are asked in vain before those that said nothing are taken to be offline.
+const IN_VAIN: usize = 5;
 /// How long a catalog of models counts as fresh.
 const FRESH: Millis = 300_000;
 
@@ -307,7 +311,12 @@ pub struct Accounts {
     presence: Vec<Presence>,
     /// The other computers answered at least once.
     pub heard: bool,
+    /// How often they were asked in vain before that.
+    in_vain: usize,
     models: HashMap<Scope, Asked<Catalog>>,
+    device: Entity<Device>,
+    /// What this device kept of the models from before this start.
+    kept: HashMap<Scope, Catalog>,
     usage: HashMap<UsageKey, Asked<UsageSnapshot>>,
     /// The newest that each account's CLIs told of it.
     told: Gate,
@@ -320,9 +329,17 @@ pub struct Accounts {
 }
 
 impl Accounts {
-    pub fn new(client: &Client, workspace: &Entity<Workspace>, cx: &mut App) -> Entity<Self> {
+    pub fn new(
+        client: &Client,
+        workspace: &Entity<Workspace>,
+        device: &Entity<Device>,
+        cx: &mut App,
+    ) -> Entity<Self> {
         cx.new(|cx: &mut Context<Self>| {
             cx.subscribe(workspace, |accounts, _, told, cx| {
+                if matches!(told, Told::Opened) {
+                    accounts.take_lists(cx);
+                }
                 if matches!(told, Told::Opened | Told::Settings) {
                     accounts.check_new(cx);
                     accounts.color_new(cx);
@@ -357,8 +374,13 @@ impl Accounts {
                         None => None,
                     };
                     let told = accounts.update(cx, |accounts, cx| {
+                        let answered = heard.is_some();
                         let mut peers = heard.map(|heard| heard.peers).unwrap_or_default();
                         if !peers.is_empty() && !std::mem::replace(&mut accounts.heard, true) {
+                            accounts.changed(None, cx);
+                        }
+                        if answered && !accounts.heard && accounts.in_vain < IN_VAIN {
+                            accounts.in_vain += 1;
                             accounts.changed(None, cx);
                         }
                         for peer in &mut peers {
@@ -385,7 +407,10 @@ impl Accounts {
                 cli_check: None,
                 presence: Vec::new(),
                 heard: false,
+                in_vain: 0,
                 models: HashMap::new(),
+                device: device.clone(),
+                kept: HashMap::new(),
                 usage: HashMap::new(),
                 told: Gate::default(),
                 moved: HashSet::new(),
@@ -699,6 +724,17 @@ impl Accounts {
         })
     }
 
+    /// Whether another computer nobody told of is offline. Right after a start the relay has yet to say.
+    pub fn knows_others(&self, cx: &App) -> bool {
+        let link = cx.model().link.read(cx);
+        let told = match link.pairing() {
+            Pairing::Restoring => false,
+            Pairing::None => true,
+            Pairing::Paired(_) => self.heard || self.in_vain >= IN_VAIN,
+        };
+        told || link.error.is_some()
+    }
+
     /// Whether the environment `id` can be asked anything now.
     pub fn is_online(&self, environment: &str, cx: &App) -> bool {
         match self.workspace.read(cx).host_of_environment(environment) {
@@ -732,14 +768,15 @@ impl Accounts {
         if !fresh && self.can_ask(provider, connection.map(|id| id.as_ref()), cx) {
             self.ask_models(provider, connection.cloned(), cx);
         }
-        let held = self.models.get(&scope).and_then(|held| held.value.clone());
-        // Until an account said its own, the names are those of another of its agent.
+        // Until an account said its own, they are those it had before, or those of another of its agent.
         let beside = || {
-            let mut others = self.models.iter().filter(|((of, _), _)| *of == provider);
-            others.find_map(|(_, held)| held.value.clone())
+            let now = self.models.iter();
+            let now = now.filter_map(|(scope, held)| Some((scope, held.value.as_ref()?)));
+            let mut others = now.chain(&self.kept);
+            others.find_map(|((of, _), list)| (*of == provider).then_some(list))
         };
-        held.or_else(beside)
-            .unwrap_or_else(|| fallback_models(provider))
+        let known = self.known(provider, connection).or_else(beside);
+        known.cloned().unwrap_or_else(|| fallback_models(provider))
     }
 
     /// The models of an account as they are held, asking nothing.
@@ -799,6 +836,7 @@ impl Accounts {
                         let own = listed.get(provider.id()).cloned().unwrap_or(listed);
                         held.value = serde_json::from_value(own).ok();
                         held.error = None;
+                        accounts.keep_lists(cx);
                     }
                     Err(error) => held.error = Some(error.into()),
                 }

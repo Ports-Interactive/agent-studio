@@ -83,9 +83,9 @@ impl Names for Live<'_> {
         let beside = || {
             let fleet = &self.0.model().workspace.read(self.0).settings().fleet;
             let mut connections = fleet.connections.iter();
-            connections.find_map(|own| accounts.listed(provider, Some(&own.id)))
+            connections.find_map(|own| accounts.known(provider, Some(&own.id)))
         };
-        match accounts.listed(provider, None).or_else(beside) {
+        match accounts.known(provider, None).or_else(beside) {
             Some(catalog) => selected_model_name(id, catalog),
             None => model_name(id),
         }

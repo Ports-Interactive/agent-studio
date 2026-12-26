@@ -91,7 +91,7 @@ try {
   await window.type(first);
   await picture('written');
   // Once this computer's Claude reads as ready.
-  await window.click('Button', 'Send message');
+  await window.click('Button', 'Send');
   await until('The reply', () => saved().messages[1]?.status === 'running', 60_000);
   assert.equal(said(saved().messages[0]), first);
   pass('a new chat was made, its message sent, and its reply runs');
@@ -186,7 +186,7 @@ try {
   await next.openChat(chat.title.replace(/[^\w ]/g, '\\$&'));
   await next.press(await next.find('Edit', 'Message'));
   await next.type('Which two words did I give you in this chat? Answer with those words alone.');
-  await next.click('Button', 'Send message');
+  await next.click('Button', 'Send');
   await until('The next reply', () => /complete|error/.test(saved().messages[7]?.status), 120_000);
   const reply = saved().messages[7];
   assert.equal(reply.status, 'complete', reply.error);

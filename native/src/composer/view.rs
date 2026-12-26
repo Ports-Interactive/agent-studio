@@ -80,6 +80,9 @@ pub struct Composer {
     /// The images of a message are being kept, or its commands read, before it goes.
     pub(super) keeping: bool,
     pub(super) submitting: bool,
+    /// What was sent while its agent was still looked for: it goes once that is found, unless something else
+    /// is written by then.
+    pub(super) awaits: Option<(Key, Content)>,
     /// New chats that begin once their start is prepared (worktrees).
     pub(super) starting: HashSet<SharedString>,
     /// Queued messages on their way back.
@@ -159,6 +162,17 @@ impl Composer {
             it.follow(window, cx)
         })
         .detach();
+        // Each poll of the relay tells of itself, and only what it says of the relay matters here.
+        let mut reached = None;
+        cx.observe_in(&model.link, window, move |it, link, window, cx| {
+            let link = link.read(cx);
+            let now = (link.pairing().clone(), link.error.is_some());
+            if reached.as_ref() != Some(&now) {
+                reached = Some(now);
+                it.follow(window, cx);
+            }
+        })
+        .detach();
         cx.observe_in(&model.replies, window, |it, _, window, cx| {
             it.follow(window, cx)
         })
@@ -226,6 +240,7 @@ impl Composer {
             round: 0,
             keeping: false,
             submitting: false,
+            awaits: None,
             starting: HashSet::new(),
             taking: HashSet::new(),
             stops: Stops::default(),
@@ -314,6 +329,7 @@ impl Composer {
         self.look(false, cx);
         self.weigh(cx);
         self.take_held(window, cx);
+        self.goes_as_found(window, cx);
         self.watch_stop(cx);
         cx.notify();
     }

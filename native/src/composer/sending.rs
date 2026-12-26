@@ -60,9 +60,47 @@ impl Composer {
 
     /// Whether the next message can go now.
     pub(super) fn can_send(&self, cx: &App) -> bool {
-        self.standing.as_ref().is_some_and(|it| it.ready)
-            && !self.is_settling()
-            && !Self::is_preparing(cx)
+        self.standing.as_ref().is_some_and(|it| it.ready) && self.is_free(cx)
+    }
+
+    fn is_free(&self, cx: &App) -> bool {
+        !self.is_settling() && !Self::is_preparing(cx)
+    }
+
+    /// Whether the next message can be sent: now, or while its agent is still looked for, which it waits
+    /// for then.
+    pub(super) fn takes_one(&self, cx: &App) -> bool {
+        let looks = self.standing.as_ref().is_some_and(Standing::looks);
+        self.can_send(cx) || looks && self.is_free(cx)
+    }
+
+    /// Whether what is written was sent, and waits for its agent to be found.
+    pub(super) fn awaits_agent(&self) -> bool {
+        let standing = self.standing.as_ref().filter(|it| it.looks());
+        self.awaits.as_ref().is_some_and(|(key, sent)| {
+            standing.is_some_and(|it| it.key == *key) && self.content.is_same(sent)
+        })
+    }
+
+    /// Whether what is written goes now. Sent while its agent is still looked for, it waits for that.
+    fn goes_now(&mut self, key: &Key, cx: &mut Context<Self>) -> bool {
+        let now = self.can_send(cx);
+        if !now && self.takes_one(cx) {
+            self.awaits = Some((key.clone(), self.content.clone()));
+            cx.notify();
+        }
+        now
+    }
+
+    /// Its agent was found: what waited for that goes, or stays under what keeps it from going.
+    pub(super) fn goes_as_found(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(standing) = self.standing.as_ref().filter(|it| !it.looks()) else {
+            return;
+        };
+        let sent = self.awaits.take();
+        if sent.is_some_and(|(key, sent)| standing.key == key && self.content.is_same(&sent)) {
+            self.send(window, cx);
+        }
     }
 
     /// Whether where the new chat it writes starts, or the runs of its comparison, are being
@@ -164,7 +202,7 @@ impl Composer {
 
     /// Sends the task of a new chat that compares to its runs, each a chat of its own.
     fn compare(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_send(cx) || !self.has_content() {
+        if !self.has_content() || !self.goes_now(&key, cx) {
             return;
         }
         let post = self.post(Carried::default());
@@ -237,7 +275,8 @@ impl Composer {
         {
             return self.queue(chat.clone(), standing.key.clone(), post, window, cx);
         }
-        if !self.can_send(cx) || post.text.is_empty() && post.images.is_empty() {
+        let nothing = post.text.is_empty() && post.images.is_empty();
+        if nothing || !self.goes_now(&standing.key, cx) {
             return;
         }
         let key = standing.key.clone();

@@ -43,6 +43,8 @@ pub enum Hint {
     Disconnected,
     /// The chat's account is no longer connected.
     Gone,
+    /// The agents of this computer are still looked for, or the other computers are yet to be heard of, a
+    /// moment after a start.
     Checking,
     /// The account of this name asks for its sign-in.
     SignIn(SharedString, Option<SharedString>),
@@ -57,7 +59,7 @@ impl Hint {
             Self::NoComputer => "Choose a computer.".into(),
             Self::Disconnected => "The computer is offline, or the relay is.".into(),
             Self::Gone => "This account is not there any more.".into(),
-            Self::Checking => "Looks for the agents of this computer…".into(),
+            Self::Checking => "Goes as soon as its agent is found.".into(),
             Self::SetUp(provider, _) => format!("{} is not set up here.", provider.name()).into(),
             Self::SignIn(name, _) => format!("{name} is signed out.").into(),
             Self::Unverified(provider, _) => format!("{} does not answer.", provider.name()).into(),
@@ -184,7 +186,10 @@ pub fn hint(
     if let Some(view) = view {
         let mut places = view.environments.iter();
         if !places.any(|place| accounts.is_online(&place.id, cx)) {
-            return Some(Hint::Offline(view.name.clone()));
+            return Some(match accounts.knows_others(cx) {
+                true => Hint::Offline(view.name.clone()),
+                false => Hint::Checking,
+            });
         }
     }
     if location.is_none() && !saved {
@@ -201,7 +206,8 @@ pub fn hint(
     let Some(status) = status(settings, cx) else {
         let elsewhere = known.is_some_and(|known| workspace.host_of(Some(&known.id)) != Host::Here);
         return Some(match () {
-            () if elsewhere => Hint::Disconnected,
+            () if elsewhere && accounts.knows_others(cx) => Hint::Disconnected,
+            () if elsewhere => Hint::Checking,
             () if connection.is_some() && known.is_none() => Hint::Gone,
             () => Hint::Checking,
         });
@@ -351,6 +357,11 @@ impl Standing {
             read_only,
             rewound,
         })
+    }
+
+    /// Whether who answers is still looked for, as a moment after a start.
+    pub fn looks(&self) -> bool {
+        self.hint == Some(Hint::Checking)
     }
 
     /// Whether it makes a workflow with its first message.

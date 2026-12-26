@@ -310,6 +310,16 @@ impl Composer {
             .class_if(self.is_big(), "big")
             .role("form")
             .says("Message")
+            // A press beside its text and its buttons goes on writing.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|composer, _, window, cx| {
+                    if !window.default_prevented() {
+                        composer.field.focus_handle(cx).focus(window, cx);
+                        window.prevent_default();
+                    }
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 move |event: &MouseDownEvent, window, cx| {

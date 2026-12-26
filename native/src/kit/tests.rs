@@ -331,6 +331,48 @@ fn a_switch_answers_on_its_words_and_by_the_keyboard(cx: &mut TestAppContext) {
     );
 }
 
+/// By Tab, as any control does: one in a box that clips what is in it, none of which shows, and one far
+/// down in a box that scrolls by itself, which is out of sight too.
+#[gpui_kit::test]
+fn what_takes_the_keyboard_comes_into_view_with_the_boxes_around_it(cx: &mut TestAppContext) {
+    let (_, cx) = window(
+        |_, window, cx| {
+            let button = |name: String| soft(name.clone()).key(name).press(|_, _, _| {});
+            let far = || el("div").style("height:900px");
+            let cut = el("div").style("overflow:hidden;height:60px");
+            let list = el("div").key("list").style("overflow:auto;height:120px");
+            let list = list.children((0..20).map(|at| button(format!("row {at}"))));
+            let page = el("div")
+                .key("page")
+                .style("overflow:auto;width:300px;height:300px")
+                .child(button("first".into()))
+                .child(far())
+                .child(cut.child(button("cut".into())))
+                .child(far())
+                .child(scrolled("list", list, window, cx));
+            vec![scrolled("page", page, window, cx).into()]
+        },
+        cx,
+    );
+    let shows = |name: &str, within: &str, cx: &mut VisualTestContext| {
+        let (own, within) = (place(name, cx).unwrap(), place(within, cx).unwrap());
+        own.top() >= within.top() - px(1.) && own.bottom() <= within.bottom() + px(1.)
+    };
+    keys("tab", cx);
+    assert_eq!(focused(cx).as_deref(), Some("first"));
+    assert!(!shows("cut", "page", cx));
+    keys("tab", cx);
+    assert_eq!(focused(cx).as_deref(), Some("cut"));
+    assert!(shows("cut", "page", cx), "it is out of sight");
+    keys("shift-tab", cx);
+    assert!(shows("first", "page", cx) && !shows("list", "page", cx));
+    assert!(!shows("row 19", "list", cx));
+    keys("shift-tab", cx);
+    assert_eq!(focused(cx).as_deref(), Some("row 19"));
+    assert!(shows("row 19", "list", cx), "the list stands where it was");
+    assert!(shows("row 19", "page", cx), "the page stands where it was");
+}
+
 #[gpui_kit::test]
 fn an_edge_that_is_dragged_is_one_step_of_undo(cx: &mut TestAppContext) {
     let (_, cx) = window(

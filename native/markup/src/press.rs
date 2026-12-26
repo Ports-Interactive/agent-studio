@@ -175,7 +175,8 @@ pub fn stays_out_of_view(focus: &FocusHandle, window: &Window, cx: &mut App) {
         .insert(window.window_handle().window_id(), focus.clone());
 }
 
-/// What takes the keyboard out of sight comes into view, once, as in a browser.
+/// What takes the keyboard out of sight comes into view, once, as in a browser. What lies in a box
+/// that is out of sight itself comes there from the outside in, a frame for each.
 pub(crate) fn comes_into_view(
     focus: &FocusHandle,
     bounds: Bounds<Pixels>,
@@ -193,8 +194,10 @@ pub(crate) fn comes_into_view(
     if came || !(window.last_input_was_keyboard() || window.is_a11y_active()) {
         return;
     }
-    cx.default_global::<Came>().0.insert(id, focus.clone());
-    let seen = window.sight();
+    if !window.sight().is_empty() {
+        cx.default_global::<Came>().0.insert(id, focus.clone());
+    }
+    let seen = window.sight_around();
     if seen.contains(&bounds.origin) && seen.contains(&bounds.bottom_right()) {
         return;
     }

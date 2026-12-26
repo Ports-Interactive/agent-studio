@@ -59,8 +59,9 @@ impl Global for Came {}
 
 impl Ringed {
     /// What takes the keyboard out of sight comes into view, once, as in a browser: whatever a press
-    /// of assistive technology finds afterwards is there. GPUI Kit does so for its own buttons alone,
-    /// and only as Tab comes to them.
+    /// of assistive technology finds afterwards is there. What lies in a box that is out of sight
+    /// itself comes there from the outside in, a frame for each. GPUI Kit does so for its own buttons
+    /// alone, and only as Tab comes to them.
     fn comes_into_view(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let came = cx.default_global::<Came>().0.as_ref() == Some(&self.focus);
         if !self.focus.is_focused(window) {
@@ -72,8 +73,10 @@ impl Ringed {
         if came || !(window.last_input_was_keyboard() || window.is_a11y_active()) {
             return;
         }
-        cx.set_global(Came(Some(self.focus.clone())));
-        let seen = window.sight();
+        if !window.sight().is_empty() {
+            cx.set_global(Came(Some(self.focus.clone())));
+        }
+        let seen = window.sight_around();
         if seen.contains(&bounds.origin) && seen.contains(&bounds.bottom_right()) {
             return;
         }

@@ -71,6 +71,7 @@ new GPUI stays a rebase.
 | What a view that is taken over is to the system | The areas that move the window and stand for its own buttons are taken over with a kept view: they were lost with it, so the window could not be dragged by its head once something else was drawn. `Window::hovered_window_control` says which the pointer is on | All |
 | `ViewElement::stands` | A view of `cached_while` stays as it was drawn last, whatever changed, as what was there before stands until what follows can be seen | All |
 | `ViewElement::slides` | A kept view whose place alone changed, by whole device pixels, is moved as it was drawn: it is painted beyond what clips it, and what shows of it is told apart. `Window::sight` says what shows. It is drawn anew where it came to rest and before a press or a key, and does not slide while assistive technology listens. `Hitbox::current_bounds` says where what answers the pointer is meanwhile. One that is taken over with the view around it is not forgotten: it is drawn anew all the same | All |
+| `Window::sight_around` | What shows around an element whose own box is out of sight, as a card far down a page is: what takes the keyboard in there is brought into view by it. `Window::sight` is empty there | All |
 
 The two changes "from GPUI after 0.3.0" are GPUI's own, taken ahead of its next release: they fall
 away in a rebase onto it.

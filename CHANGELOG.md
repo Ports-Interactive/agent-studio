@@ -5,6 +5,48 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 2.0.3 - 2026-12-27
+
+The fourth beta of 2.0, for Windows alone.
+
+### Added
+
+- A running command, once opened, shows what it prints as it prints it, and then its whole result,
+  however long
+- Commands that only read, search, list or ask Git show as that, with the files and lines, and reading
+  has a part of its own in the Time report
+- An artifact has a size of its own beside its chat, apart from the panel's tabs
+- A new chat begins with the branch last chosen in its folder, with Worktree off as well
+- History begins with the snoozed chats, which stand by project. A chat shown outside its folder says
+  which one it is from
+- The CPU, memory and GPU of this computer show in full again, as horizontal bars above the buttons at
+  the foot of the sidebar or on their row. Customize has both under Foot of the sidebar
+
+### Changed
+
+- Chats, new chats and pages open in the tab that shows. Ctrl, the middle button and the + beside the
+  tabs open another, and Keep open in a tab's menu holds one
+- A chat that finished has a blue disc, one that waits a grey dot, and one at work the steps of its
+  plan as a ring around its dot
+- Folders keep their places in the sidebar whatever their chats do, and what you put away leaves no gap
+- The message box is Tall from the start. Customize has the other shapes
+- A reply that ended shows no cards of the chats it started. Its history names them, and Work beside
+  the chat lists them
+- Chats wait less for one another: a build starts once what builds of its kind usually take is free,
+  and a chat that waits for several things goes on with whichever comes first
+
+### Fixed
+
+- A chat follows its end whatever you press in it, until you scroll up or open something that takes
+  the end out of sight
+- The pictures an agent looked at show again, beneath the line that says so
+- Rewind and its undoing leave the artifact beside the chat open
+- What pulses no longer leaps, and all of it pulses together
+- The messages no longer go for a moment between a chat with a panel beside it and one without
+- Back to Chats no longer lists a snoozed chat twice, and Undo after Snooze again brings it back
+- Search, New chat, the tabs and the window's own buttons show that the pointer is on them
+- The parts of the sidebar can be chosen on Customize's drawing
+
 ## 2.0.2 - 2026-12-26
 
 The third beta of 2.0, for Windows alone, with a new design. What 2.0.1 does is still there, in fewer

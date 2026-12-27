@@ -154,7 +154,7 @@ fn the_keyboard_goes_through_the_window_as_it_reads(cx: &mut TestAppContext) {
         "Button Settings",
         "Splitter Width of the sidebar",
         "Tab One",
-        "Button Close",
+        "Button Close One",
         "Button New tab",
         "Button Minimize window",
         "Button Maximize window",

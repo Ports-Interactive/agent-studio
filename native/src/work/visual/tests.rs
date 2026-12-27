@@ -277,6 +277,7 @@ fn every_mark_has_its_drawing() {
         Skill,
         Agent,
         Message,
+        Received,
         Directory,
         ToolSearch,
         Plug,

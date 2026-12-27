@@ -1,7 +1,7 @@
 //! How large the side panel is with what a reply made in it, which is apart from how large it is with all else.
 use super::*;
 use crate::{
-    look::arranged::{PanelAt, PanelOf},
+    look::arranged::PanelAt,
     panel::tests::{reply, wide},
     testing::{place, reads},
 };

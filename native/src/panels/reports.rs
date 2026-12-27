@@ -1,7 +1,9 @@
 //! What the replies of each chat open beside it by themselves (`applyReported`, `openReported` and
 //! `openDelivered` in src/routes/+page.svelte): an artifact its reply makes, changes or opens stands in
-//! the side panel of its own chat, on screen or not, unless its reader closed that panel or has
-//! something open in it. It never lies over what they do: in a narrow window it waits in the panel.
+//! the side panel of its own chat, on screen or not, and again each time once its reader closed it
+//! (reported on 2026-12-27: "I noticed artifacts don't reopen automatically if I close them previously, but
+//! the agent updates or create a new one"). Only what they opened there themselves stays, as long as it is
+//! open. It never lies over what they do: in a narrow window it waits in the panel.
 use super::{
     Beside,
     found::{Found, delivered},
@@ -9,10 +11,10 @@ use super::{
     side_panels::{SidePanels, Viewer, whole},
 };
 use crate::{
-    frame::{At, Panel},
-    look::{self, arranged::Tab},
+    frame::At,
+    look,
     model::{Event, HasModel, Message, PublishedArtifact, Replies, ReplyTold, Status},
-    workflows,
+    viewers, workflows,
 };
 use gpui_kit::{App, Context, Entity, SharedString};
 
@@ -29,11 +31,24 @@ fn in_reply<R>(
     read(messages.find(own)?)
 }
 
-/// Whether the chat still has the message `at` shows something of: a rewind can have taken it back.
+/// Whether what the replies of `chat` make opens by itself: a workflow's agents open nothing for a reader,
+/// who can have turned it off as well.
+fn opens_any(chat: &SharedString, cx: &App) -> bool {
+    look::acts(cx).pages && !workflows::owns(chat, cx)
+}
+
+/// Whether the chat has the message `at` shows something of: a rewind can have taken it back, and where all
+/// chats have the one panel it can be another's.
 fn is_there(chat: &str, at: &At, cx: &App) -> bool {
+    let own = |id: &str| Some(SharedString::from(id.to_owned()));
+    let message = match at.kind {
+        "plan" | "reply" | "memories" => own(&at.id),
+        "native" => at.id.split_once('/').and_then(|(message, _)| own(message)),
+        _ => Beside::of(at).map(|what| what.message().clone()),
+    };
     let held = cx.model().workspace.read(cx).held(chat);
-    let of = held.zip(Beside::of(at));
-    of.is_none_or(|(held, what)| held.read(cx).message(what.message()).is_some())
+    let of = held.zip(message);
+    of.is_none_or(|(held, message)| held.read(cx).message(&message).is_some())
 }
 
 impl SidePanels {
@@ -82,7 +97,7 @@ impl SidePanels {
         let mut messages = held.read(cx).messages.iter().rev();
         let reply = messages.find(|message| message.is_reply());
         let sent = reply.and_then(|reply| Some((reply, reply.run_id.clone()?)));
-        let Some((reply, run)) = sent.filter(|(_, run)| replies.was_sent_here(run)) else {
+        let Some((reply, run)) = sent.filter(|(_, run)| replies.was_sent_here(run, chat)) else {
             return;
         };
         let made = reply.artifacts.iter().cloned().map(Event::Artifact);
@@ -126,11 +141,6 @@ impl SidePanels {
         cx: &mut Context<Self>,
     ) {
         match event {
-            // The reader wrote to the reply, which may show them again what they closed.
-            Event::Steering { .. } => self.opens.wrote(chat),
-            Event::Question { question, .. } if question.status == "answered" => {
-                self.opens.wrote(chat);
-            }
             Event::Artifact(record) => {
                 let found = in_reply(chat, run, cx, |reply| {
                     Some((reply.id.clone(), Found::shown(reply, &record.id)?))
@@ -210,32 +220,44 @@ impl SidePanels {
     }
 
     /// Shows something a chat's reply made, changed or opened in the panel of its own chat, which has it
-    /// there when it is shown again. What its reader has open there of the chat stays, and a panel they
-    /// closed stays closed.
+    /// there when it is shown again, whether its reader had closed the panel or not. What they have open
+    /// there of the chat stays.
     fn open_reported(&mut self, chat: &SharedString, what: Beside, cx: &mut Context<Self>) {
-        // A workflow's agents open nothing for a reader.
-        if workflows::owns(chat, cx) || !look::acts(cx).pages {
+        if !opens_any(chat, cx) {
             return;
         }
         let (_, at) = what.at();
         let frame = cx.model().frame.clone();
-        let shown = frame.read(cx).panel(chat, cx);
+        let shown = self.has_open(chat, cx);
         let is_theirs = |at: &At| !at.itself && is_there(chat, at, cx);
-        if shown.shut || shown.at.as_ref().is_some_and(is_theirs) {
+        if shown.as_ref().is_some_and(is_theirs) {
             return;
         }
+        // One that comes back does so as it is now, also where its reader looked at an earlier version last,
+        // unless they still read that in a larger place.
+        let comes = shown.is_none_or(|shown| shown.id != at.id);
+        let comes = comes && !viewers::is_read_large(chat, &at, cx);
+        if let Some(Viewer::Artifact(viewer)) = self.known(chat, &at).filter(|_| comes).cloned()
+            && let Some(held) = whole(chat, cx)
+        {
+            viewer.update(cx, |viewer, cx| viewer.look_ahead(&held, cx));
+        }
         // It opens where its last version was read.
-        let panel = Panel {
-            open: true,
-            shut: false,
-            tab: Tab::Results,
-            at: Some(at.by_itself()),
-        };
-        frame.update(cx, |frame, cx| {
-            frame.change_panel(chat, |own| *own = panel, cx)
-        });
+        frame.update(cx, |frame, cx| frame.opens_by_itself(chat, at, cx));
         self.keep_one_page(cx);
         cx.notify();
+    }
+
+    /// What stands in the panel of `chat` in place of a tab while its reader has that open: in a narrow window
+    /// as long as it lies over the chat.
+    fn has_open(&self, chat: &SharedString, cx: &App) -> Option<At> {
+        let frame = cx.model().frame.read(cx);
+        let panel = frame.panel(chat, cx);
+        let is_open = match self.slim {
+            true => frame.sheet && self.on_screen.as_ref() == Some(chat),
+            false => panel.open,
+        };
+        panel.at.filter(|_| is_open)
     }
 
     /// Where the window shows no claude.ai pages one opens in the browser, once: each time is
@@ -248,8 +270,8 @@ impl SidePanels {
         cx: &mut Context<Self>,
     ) {
         let looks = self.on_screen.as_ref() == Some(chat) && cx.active_window().is_some();
-        let sent = cx.model().replies.read(cx).was_sent_here(run);
-        if looks && sent && self.in_browser.insert(page.id.clone()) {
+        let sent = cx.model().replies.read(cx).was_sent_here(run, chat);
+        if opens_any(chat, cx) && looks && sent && self.in_browser.insert(page.id.clone()) {
             cx.open_url(&page.url);
         }
     }

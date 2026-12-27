@@ -1,21 +1,27 @@
 //! The work of the chat: its small instruments, its pull requests, what it does now, the plan of its
-//! reply, all it has started, what runs in the background, and what it wrote to other chats.
+//! reply, all it has started, what runs in the background, and what it and other chats wrote to each other.
 use super::{Of, Pulls, changes, crew, pull, show_context, show_limits, show_time, time};
 use crate::{
-    chat::open_chat,
+    chat::{addressed, begins_with, open_chat, told_from, writer},
     context, format,
     kit::{Child, El, el, ib_of, icon, state_dot, time as took},
     look::{
         HasLook,
         arranged::{Tab, Tile},
     },
-    model::{HasModel, Message, Status, StepStatus, background::RunKind},
+    model::{
+        ActivityStatus, HasModel, Message, Row, Status, StepStatus, Tool, Workspace,
+        background::RunKind,
+    },
     panels, sidebar,
     usage::panel::{Shown, context_tile, limits_tile},
-    work::{self, plan},
+    work::{
+        self, plan,
+        visual::{Mark, fact},
+    },
 };
 use gpui_kit::{App, SharedString, Window};
-use std::rc::Rc;
+use std::{cmp::Reverse, rc::Rc};
 
 /// How many pull requests show here, and how many of the last messages with other chats.
 const PULLS: usize = 3;
@@ -216,59 +222,103 @@ fn background(of: &Of, cx: &mut App) -> Vec<Child> {
 struct Mail {
     id: SharedString,
     out: bool,
+    /// The other chat, where the window has it.
     chat: Option<SharedString>,
     name: SharedString,
     text: SharedString,
     at: Option<format::Millis>,
 }
 
+impl Mail {
+    /// The message the call `tool` of `reply` sent, or stands for where one came while that ran. What Agent
+    /// Studio told its agent is from no chat, and what was refused went nowhere.
+    fn of(reply: &Message, tool: &Tool, workspace: &Workspace) -> Option<Self> {
+        let out = match tool.operation.as_deref()? {
+            "sendMessage" if tool.status == ActivityStatus::Complete => true,
+            "receivedMessage" => false,
+            _ => return None,
+        };
+        let (with, text) = (tool.detail.as_ref()?, fact(tool, "Message")?.clone());
+        let (row, name) = match out {
+            true => (addressed(with, workspace), with.clone()),
+            false => {
+                let (id, name) = told_from(with)?;
+                let row = id.and_then(|id| begins_with(id, workspace));
+                (row, name.to_owned().into())
+            }
+        };
+        // What came is numbered anew each time the app starts.
+        let id = format!("{}/{}", reply.id, tool.id);
+        Some(Self::with(row, name, id.into(), out, text))
+    }
+
+    /// One with the chat of `row`, or with one that was called `name`.
+    fn with(
+        row: Option<&Row>,
+        name: SharedString,
+        id: SharedString,
+        out: bool,
+        text: SharedString,
+    ) -> Self {
+        Self {
+            id,
+            out,
+            chat: row.map(|row| row.id.clone()),
+            name: row.map_or(name, |row| row.title.clone()),
+            text,
+            at: None,
+        }
+    }
+}
+
+/// When the call before `tool` was done, in milliseconds into the reply.
+fn done_before(message: &Message, tool: &Tool) -> Option<u64> {
+    let mut before = message.tools().rev().skip_while(|own| own.id != tool.id);
+    before.find_map(|own| {
+        let took = own.elapsed_ms.filter(|_| own.background != Some(true));
+        Some(own.start_ms? + took.unwrap_or(0))
+    })
+}
+
+/// The last messages between this chat and others, the newest first.
 fn mail(of: &Of, cx: &App) -> Vec<Mail> {
     let workspace = cx.model().workspace.read(cx);
-    let mut all = Vec::new();
+    let row = workspace.row(&of.id);
+    let starter = row.and_then(|row| Some(row.started_by.as_ref()?.chat_id.as_ref()));
+    let mut all: Vec<Mail> = Vec::new();
     for message in of.chat.read(cx).messages.iter().rev() {
-        if all.len() >= MAIL {
+        let began = format::parse(&message.created_at);
+        // One that had it answer.
+        if let Some((from, name)) = writer(message, starter) {
+            let row = from.and_then(|id| workspace.row(&id));
+            let text = message.text().into();
+            all.push(Mail {
+                at: began,
+                ..Mail::with(row, name, message.id.clone(), false, text)
+            });
+        }
+        // When the call after began.
+        let mut next = None;
+        for tool in message.tools().rev() {
+            if all.len() == MAIL {
+                break;
+            }
+            if let Some(own) = Mail::of(message, tool, workspace) {
+                // One went as its call was done, which may have waited for those before it.
+                let done = tool.start_ms.map(|at| at + tool.elapsed_ms.unwrap_or(0));
+                // Up to 2.0.3 nothing was kept of when one came. Its agent went on once it had read it.
+                let into = done.or(next).or_else(|| done_before(message, tool));
+                let at = began.zip(into);
+                let at = at.map(|(began, into)| began + into as format::Millis);
+                all.push(Mail { at, ..own });
+            }
+            next = tool.start_ms.or(next);
+        }
+        if all.len() == MAIL {
             break;
         }
-        let at = format::parse(&message.created_at);
-        if let Some(from) = &message.from_chat {
-            let row = from.chat_id.as_ref().and_then(|id| workspace.row(id));
-            all.push(Mail {
-                id: message.id.clone(),
-                out: false,
-                chat: row.map(|row| row.id.clone()),
-                name: row.map_or(from.name.clone(), |row| row.title.clone()),
-                text: message.text().into(),
-                at,
-            });
-        }
-        let sent = message
-            .tools()
-            .filter(|tool| tool.operation.as_deref() == Some("sendMessage"));
-        let mut own: Vec<Mail> = Vec::new();
-        for tool in sent {
-            let Some(to) = tool.detail.clone() else {
-                continue;
-            };
-            let text = tool.facts.iter().find(|fact| fact.label == "Message");
-            let Some(text) = text.map(|fact| fact.value.clone()) else {
-                continue;
-            };
-            let row = crate::chat::addressed(&to, workspace);
-            own.push(Mail {
-                id: tool.id.clone(),
-                out: true,
-                chat: row.map(|row| row.id.clone()),
-                name: row.map_or(to, |row| row.title.clone()),
-                text,
-                at: at
-                    .zip(tool.start_ms)
-                    .map(|(at, start)| at + start as format::Millis)
-                    .or(at),
-            });
-        }
-        all.extend(own.into_iter().rev());
     }
-    all.truncate(MAIL);
+    all.sort_by_key(|own| Reverse(own.at));
     all
 }
 
@@ -287,10 +337,15 @@ fn mails(of: &Of, cx: &App) -> Vec<Child> {
         let name = el("span.name")
             .child(el("span").child(own.name.clone()))
             .child(el("small").child(first.to_owned()));
+        let (mark, way) = match own.out {
+            true => (Mark::Message, "Sent"),
+            false => (Mark::Received, "Received"),
+        };
         let row = el("button.line")
             .key(SharedString::from(format!("mail/{}", own.id)))
+            .title(way)
             .disabled(own.chat.is_none())
-            .child(icon(if own.out { "arrow-up-right" } else { "mail" }, 15.))
+            .child(icon(mark.icon(), 15.))
             .child(name)
             .children(own.at.map(|at| el("time").child(super::when(at, now))))
             .press(move |_, _, cx| {

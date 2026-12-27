@@ -46,7 +46,7 @@ pub use instructions::show as show_instructions;
 pub use list::{beside, follow};
 pub use notes::open_chat;
 pub use page::ChatPage;
-pub use story::{addressed, agent_work, awaits, path};
+pub use story::{addressed, agent_work, awaits, begins_with, path, told_from, writer};
 
 use crate::{
     model::{Chat, HasModel, Message},

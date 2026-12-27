@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     composer, customize, frame,
-    kit::{El, el, ib, icon},
+    kit::{self, El, el, ib, icon},
     look::{self, HasLook, arranged::Past},
     model::{HasModel, Place, Row, started},
     sidebar::{
@@ -199,11 +199,8 @@ pub(in crate::sidebar) fn chat(
         .class_if(current, "on")
         .class_if(two, "two")
         .class_if(is_parted, "parted")
-        .on_mouse_down(MouseButton::Middle, |_, window, _| window.prevent_default())
-        .on_mouse_up(MouseButton::Middle, move |_, window, cx| {
-            open(&middle, true, window, cx)
-        })
         .child(face);
+    let whole = kit::middle(whole, move |window, cx| open(&middle, true, window, cx));
     let back = row.archived.then(|| {
         let own = id.clone();
         let says = format!("Move {} back to Chats", row.title);
@@ -246,7 +243,7 @@ pub(in crate::sidebar) fn peg(
     light: &lights::Light,
     on: bool,
 ) -> El {
-    let (opened, menu) = (id.clone(), id.clone());
+    let (opened, apart, menu) = (id.clone(), id.clone(), id.clone());
     let own = stands(el("button.peg"), light, true)
         .key(super::super::lines::chat_key(id))
         .class_if(on, "on")
@@ -268,6 +265,7 @@ pub(in crate::sidebar) fn peg(
                     cx,
                 );
         });
+    let own = kit::middle(own, move |window, cx| open(&apart, true, window, cx));
     peeked(own, id)
 }
 

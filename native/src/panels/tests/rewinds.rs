@@ -194,6 +194,22 @@ fn what_was_taken_back_gives_way_to_the_next(cx: &mut TestAppContext) {
     window.shows("Clock");
 }
 
+/// So is a plan whose reply was taken back, in whose place the panel has its tabs.
+#[gpui_kit::test]
+fn a_plan_that_was_taken_back_gives_way_too(cx: &mut TestAppContext) {
+    let mut window = open(json!([]), cx);
+    makes(&mut window, show_("counter", 1, "Counter"));
+    let plan = At::of("plan", message_of(&mut window));
+    window
+        .cx
+        .update(|_, cx| show(&"first".into(), Tab::Work, Some(plan), cx));
+    settle(window.cx);
+    rewinds(&mut window);
+    let run = window.ask("first");
+    window.says(&run, vec![show_("clock", 1, "Clock")]);
+    window.shows("Clock");
+}
+
 /// One put away after a rewind stays away as that is taken back, and nothing an earlier reply made opens
 /// as the chat ends with it again, whether it asked to be opened then or not.
 #[gpui_kit::test]
@@ -212,13 +228,19 @@ fn nothing_opens_by_itself_as_a_chat_goes_back(cx: &mut TestAppContext) {
     window.shows("Clock");
     takes_that_back(&mut window);
     window.shows("Clock");
-    rewinds(&mut window);
-    window.click("panel/back");
-    window.shows(None);
-    takes_that_back(&mut window);
-    window.shows(None);
-    rewinds(&mut window);
-    window.shows(None);
+    for closes in ["panel/back", "panel/close"] {
+        let (message, id) = (message_of(&mut window), "clock".into());
+        window.opens(Beside::Artifact { message, id });
+        rewinds(&mut window);
+        window.shows("Clock");
+        window.click(closes);
+        window.shows(None);
+        takes_that_back(&mut window);
+        window.shows(None);
+        rewinds(&mut window);
+        window.shows(None);
+        takes_that_back(&mut window);
+    }
 }
 
 /// A file stays too, without what is asked of its reply.

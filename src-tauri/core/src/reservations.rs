@@ -5489,7 +5489,8 @@ impl Broker {
     }
 
     /// A chat as tools name it: its title and the start of its id. A repository's merge train goes
-    /// by that.
+    /// by that. The records of the messages an agent read keep it, and 2.0's window reads the chat
+    /// back out of it (`told_from` in `native/src/chat/story/people.rs`): change the two together.
     fn named(&self, conversation: &str) -> String {
         if conversation.starts_with(train::PREFIX) {
             return self.chat(conversation);

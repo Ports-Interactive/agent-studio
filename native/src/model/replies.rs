@@ -15,7 +15,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString
 use serde::Deserialize;
 use serde_json::{Map, Value, json, value::RawValue};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -126,8 +126,8 @@ pub struct Replies {
     /// The replies whose message the app has yet to take, by run, and whether each was stopped
     /// meanwhile.
     asking: HashMap<SharedString, Arc<AtomicBool>>,
-    /// The replies to messages this window sent, by run.
-    sent: HashSet<SharedString>,
+    /// The chats this window sent a message in, by the run of its reply.
+    sent: HashMap<SharedString, SharedString>,
 }
 
 const CLOSED: &str = "The window has closed.";
@@ -193,7 +193,7 @@ impl Replies {
                 awaited: HashMap::new(),
                 stopping: HashMap::new(),
                 asking: HashMap::new(),
-                sent: HashSet::new(),
+                sent: HashMap::new(),
             }
         })
     }
@@ -401,9 +401,10 @@ impl Replies {
         settings.is_none_or(|settings| workspace.runs_here(settings.connection_id.as_deref()))
     }
 
-    /// Whether the reply of `run` answers a message this window sent.
-    pub fn was_sent_here(&self, run: &str) -> bool {
-        self.sent.contains(run)
+    /// Whether the reply of `run` in `chat` answers a message this window sent there. A fork has the replies
+    /// it copied under their own runs.
+    pub fn was_sent_here(&self, run: &str, chat: &str) -> bool {
+        self.sent.get(run).is_some_and(|own| own == chat)
     }
 
     /// Whether the reply that runs in the chat `chat` was asked to stop. The one after it was not.
@@ -474,7 +475,7 @@ impl Replies {
             None => "This computer · CLI login".into(),
         };
         let (reply_id, run, now) = (new_id(), new_id(), format::iso(format::now()));
-        self.sent.insert(run.clone());
+        self.sent.insert(run.clone(), id.clone());
         let mut reply = json!({
             "id": reply_id, "role": "assistant", "status": "running", "runId": run,
             "createdAt": now, "blocks": [], "modelName": letter.model_name,

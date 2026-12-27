@@ -6,22 +6,24 @@ use crate::{
     identity::VERSION,
     kit::el,
     look::{self, HasLook},
-    model::{HasModel, Model, Place, Reading, staged::Staged},
+    model::{HasModel, How, Model, Place, Reading, staged::Staged},
     settings::Played,
     shell::Shell,
     testing::{button, place, settle, shapes, stage},
     ui::{self, Measures, drawn, icon, kept, made_of, measured, scroll_box, sliding_but_for},
 };
 use gpui_kit::{
-    App, AppContext as _, IntoElement as _, Modifiers, ParentElement as _, PathBuilder,
-    ScrollDelta, ScrollEvent, ScrollHandle, Styled as _, TestAppContext, VisualTestContext, Window,
-    WindowControlArea, base::Root, black, canvas, div, point, px, size,
+    App, AppContext as _, IntoElement as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    ParentElement as _, PathBuilder, Pixels, Point, ScrollDelta, ScrollEvent, ScrollHandle,
+    Styled as _, TestAppContext, VisualTestContext, Window, WindowControlArea, base::Root, black,
+    canvas, div, point, px, size,
 };
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
+    time::Duration,
 };
 
 const NOW: &str = "2026-12-22T15:00:00.000Z";
@@ -133,9 +135,25 @@ fn scrolled(by: f32, cx: &mut VisualTestContext) -> BTreeMap<String, usize> {
     cx.simulate_mouse_move(beside, None, Modifiers::default());
     frames(cx);
     drawn();
+    turned(beside, by, cx)
+}
+
+/// Turns it once by so many pixels.
+fn turned_once(at: Point<Pixels>, by: f32, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
+        ..ScrollEvent::default()
+    });
+    cx.run_until_parked();
+}
+
+/// The same with the pointer `at` that place already.
+fn turned(at: Point<Pixels>, by: f32, cx: &mut VisualTestContext) -> BTreeMap<String, usize> {
     for _ in 0..12 {
         cx.simulate_event(ScrollEvent {
-            position: beside,
+            position: at,
             delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
             ..ScrollEvent::default()
         });
@@ -182,6 +200,90 @@ fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
             assert!(parts.is_empty(), "{page} by {by}: {drew:?}");
         }
     }
+}
+
+/// So do the tabs above, of which only what counts those out of sight is drawn as that goes by.
+#[gpui_kit::test]
+fn scrolling_the_tabs_draws_none_of_them(cx: &mut TestAppContext) {
+    let (_, cx) = over(sample("world"), Place::Now, cx);
+    cx.update(|_, cx| {
+        let model = cx.model().clone();
+        let chats = model.workspace.read(cx).rows().map(|row| row.id.clone());
+        let chats: Vec<_> = chats.take(24).collect();
+        model.nav.update(cx, |nav, cx| {
+            for chat in chats {
+                nav.go_as(Place::Chat(chat), How { apart: true }, cx);
+            }
+            nav.go(Place::Now, cx);
+        });
+    });
+    settle(cx);
+    // On what counts them the pointer comes to none of them, which would light up.
+    let over = place("tabs-after", cx).expect("a count").center();
+    for by in [31., -29., 23.] {
+        cx.simulate_mouse_move(over, None, Modifiers::default());
+        frames(cx);
+        drawn();
+        let drew = turned(over, by, cx);
+        assert!(drew["tabs"] >= 10, "by {by}: {drew:?}");
+        let parts = drew.iter().filter(|own| own.0.contains('/') && *own.1 > 2);
+        assert_eq!(parts.count(), 0, "by {by}: {drew:?}");
+    }
+}
+
+/// One that is half beneath a count glides from there as it is pressed, and gets there though it is pressed once
+/// more on its way, which holds the strip.
+#[gpui_kit::test]
+fn a_tab_that_is_pressed_twice_comes_into_sight(cx: &mut TestAppContext) {
+    let (_, cx) = over(sample("world"), Place::Now, cx);
+    let at = cx.update(|_, cx| {
+        let model = cx.model().clone();
+        let chats = model.workspace.read(cx).rows().map(|row| row.id.clone());
+        let chats: Vec<_> = chats.take(24).collect();
+        model.nav.update(cx, |nav, cx| {
+            for chat in chats.clone() {
+                nav.go_as(Place::Chat(chat), How { apart: true }, cx);
+            }
+            nav.go(Place::Chat(chats[11].clone()), cx);
+            nav.tab()
+        })
+    });
+    settle(cx);
+    let lies = |cx: &mut VisualTestContext| {
+        let [own, strip] = [format!("tab-{at}"), "tabs-strip".into()].map(|name| place(&name, cx));
+        (own.unwrap(), own.unwrap().left() - strip.unwrap().left())
+    };
+    // So much lies beneath what counts those to the left, and some of it more.
+    let covers = px(72.);
+    let (own, left) = lies(cx);
+    let by = (left - covers + px(48.)).as_f32();
+    turned_once(own.center(), by, cx);
+    settle(cx);
+    let (own, left) = lies(cx);
+    assert!((left - (covers - px(48.))).abs() < px(1.), "{left:?}");
+    let press = point(own.left() + px(80.), own.center().y);
+    cx.simulate_mouse_move(press, None, Modifiers::default());
+    cx.simulate_click(press, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_millis(30));
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    let on_its_way = lies(cx).1;
+    assert!(on_its_way < covers - px(2.), "{on_its_way:?}");
+    let twice = MouseDownEvent {
+        position: press,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..MouseDownEvent::default()
+    };
+    cx.simulate_event(twice);
+    cx.simulate_event(MouseUpEvent {
+        position: press,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..MouseUpEvent::default()
+    });
+    settle(cx);
+    assert!((lies(cx).1 - covers).abs() < px(1.), "{:?}", lies(cx).1);
 }
 
 /// Assistive technology is told where everything is, so nothing slides while it listens, and nothing

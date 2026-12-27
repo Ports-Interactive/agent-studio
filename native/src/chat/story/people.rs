@@ -17,6 +17,7 @@ use crate::{
     text::{Said, markdown, selectable},
     ui::made_of,
     viewers,
+    work::visual::Mark,
 };
 use gpui_kit::{App, SharedString, Window};
 use serde_json::Value;
@@ -141,19 +142,36 @@ pub fn others(of: &Of, cx: &App) -> Option<Option<Leaf>> {
         let row = cx.model().workspace.read(cx).row(&of.chat_id);
         row.and_then(|row| Some(row.started_by.as_ref()?.chat_id.clone()))
     };
+    if let Some((from, name)) = writer(message, starter.as_deref()) {
+        return Some(Some(letter(of, message, from, name, text)));
+    }
     let ended = started::ended(message, starter.as_deref());
     if !ended.is_empty() {
         return Some(Some(endings(of, message, ended)));
     }
-    let (from, name) = match (&message.from_chat, message.senders.first()) {
-        (Some(from), _) => (from.chat_id.clone(), from.name.clone()),
-        (_, Some(sender)) => (Some(sender.chat_id.clone()), sender.name.clone()),
-        _ if message.sent_by.as_deref() == Some("workflow") => {
-            return Some(Some(update(of, message, text)));
-        }
-        _ => return None,
-    };
-    Some(Some(letter(of, message, from, name, text)))
+    let workflow = message.sent_by.as_deref() == Some("workflow");
+    workflow.then(|| Some(update(of, message, text)))
+}
+
+/// The chat whose agent wrote a message, by its id where that is known, and what it was called: none for what its
+/// user, the app or a workflow wrote, nor for what the chats this one started came to. `starter` is the chat that
+/// started this one.
+pub fn writer(
+    message: &Message,
+    starter: Option<&str>,
+) -> Option<(Option<SharedString>, SharedString)> {
+    let app = message.sent_by.as_deref() == Some("limit")
+        || message.idle_compact
+        || message.from_work.is_some()
+        || started::wakes(&message.senders, starter);
+    if app {
+        return None;
+    }
+    match (&message.from_chat, message.senders.first()) {
+        (Some(from), _) => Some((from.chat_id.clone(), from.name.clone())),
+        (_, Some(sender)) => Some((Some(sender.chat_id.clone()), sender.name.clone())),
+        _ => None,
+    }
 }
 
 /// A quiet line of what happened.
@@ -194,8 +212,8 @@ pub fn mail(
 ) -> El {
     let known = with.and_then(|id| Some((title_of(&id, cx)?, id)));
     let (mark, to) = match way {
-        "out" => ("arrow-up-right", "To "),
-        _ => ("mail", "From "),
+        "out" => (Mark::Message, "To "),
+        _ => (Mark::Received, "From "),
     };
     let title = match (&known, name.is_empty()) {
         (Some((title, _)), _) => title.clone(),
@@ -216,7 +234,7 @@ pub fn mail(
     };
     let words = el("span").put(markdown(id, text));
     row.class(way)
-        .child(icon(mark, 15.))
+        .child(icon(mark.icon(), 15.))
         .child(el("span").child(head).child(words))
         .children(known.and_then(|(_, chat)| print_of(&chat, 17., cx)))
 }
@@ -256,6 +274,30 @@ pub fn addressed<'a>(named: &str, workspace: &'a Workspace) -> Option<&'a Row> {
         row.title == named || row.id == named || begins
     };
     workspace.rows().find(is_it)
+}
+
+/// The chat whose id begins with `id`: none where several do.
+pub fn begins_with<'a>(id: &str, workspace: &'a Workspace) -> Option<&'a Row> {
+    let mut rows = workspace.rows().filter(|row| row.id.starts_with(id));
+    rows.next().filter(|_| rows.next().is_none())
+}
+
+/// The chat, or session of Claude Code's, that the core says a message an agent read is from
+/// (`Broker::named`): the beginning of its id, which a session has none of, and what it is called. None for
+/// all else that tells an agent something, as Agent Studio itself.
+pub fn told_from(said: &str) -> Option<(Option<&str>, &str)> {
+    let ends = said.strip_suffix(')');
+    let (who, id) = match ends.and_then(|said| said.rsplit_once(" (id ")) {
+        Some((who, id)) => (who, Some(id)),
+        None => (said, None),
+    };
+    let named = |of: &str| who.strip_prefix(of)?.strip_suffix('"');
+    let name = match who {
+        "another chat" => "Another chat",
+        "another Claude session" => "Another Claude session",
+        _ => named("the chat \"").or_else(|| named("the Claude session \""))?,
+    };
+    Some((id, name))
 }
 
 fn letter(
@@ -349,4 +391,44 @@ fn update(of: &Of, message: &Message, text: SharedString) -> Leaf {
         true => Said::one(said.clone()),
         false => Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::told_from;
+
+    /// As `Broker::named` of the core has them, which the records of messages keep.
+    #[test]
+    fn who_a_message_is_from_is_read_as_the_core_says_it() {
+        for (said, id, name) in [
+            (
+                "the chat \"Fix the build\" (id 3f2a91c0)",
+                Some("3f2a91c0"),
+                "Fix the build",
+            ),
+            // A title may have the same signs in it.
+            (
+                "the chat \"Is \"x\" (id 7) \"y\"?\" (id 3f2a91c0)",
+                Some("3f2a91c0"),
+                "Is \"x\" (id 7) \"y\"?",
+            ),
+            (
+                "another chat (id 3f2a91c0)",
+                Some("3f2a91c0"),
+                "Another chat",
+            ),
+            ("the Claude session \"notes-3f\"", None, "notes-3f"),
+            ("another Claude session", None, "Another Claude session"),
+        ] {
+            assert_eq!(told_from(said), Some((id, name)), "{said}");
+        }
+        for no_chat in [
+            "Agent Studio",
+            "the merge train of studio",
+            "a workflow's command (id workflow:1:2)",
+            "",
+        ] {
+            assert_eq!(told_from(no_chat), None, "{no_chat}");
+        }
+    }
 }

@@ -621,6 +621,18 @@ pub fn open_page(chat: &SharedString, at: &Shows, cx: &mut App) {
     nav.update(cx, |nav, cx| nav.open(PAGE, view, cx));
 }
 
+/// Whether `at` of `chat` is read as large as the window, or in a tab of its own.
+pub fn is_read_large(chat: &str, at: &Shows, cx: &App) -> bool {
+    let is_it = |of: &SharedString, id: &SharedString| of == chat && *id == at.id;
+    let nav = cx.model().nav.read(cx);
+    let large = nav.over().any(|(_, view)| {
+        let page = view.clone().downcast::<PageLarge>().ok();
+        page.is_some_and(|page| is_it(&page.read(cx).chat, &page.read(cx).at.id))
+    });
+    let has_tab = |place: &Place| matches!(place, Place::Result { chat, id } if is_it(chat, id));
+    large || nav.tabs().iter().any(|tab| has_tab(&tab.place))
+}
+
 impl Render for PageLarge {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sides = SidePanels::of(cx);

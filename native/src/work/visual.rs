@@ -49,7 +49,10 @@ pub enum Mark {
     Page,
     Skill,
     Agent,
+    /// A message its agent wrote to another.
     Message,
+    /// One that came from another.
+    Received,
     Directory,
     ToolSearch,
     Plug,
@@ -105,7 +108,9 @@ impl Mark {
             Self::Web => "globe",
             Self::Page => "link",
             Self::Skill => "sparkles",
-            Self::Message => "send",
+            // As a message itself has them, in the chat and beside it.
+            Self::Message => "arrow-up-right",
+            Self::Received => "mail",
             Self::Directory => "users",
             Self::ToolSearch => "package-search",
             Self::Plug => "plug",
@@ -366,7 +371,8 @@ fn of_agents(tool: &Tool) -> Option<Visual> {
     let detailed = |mark| Visual::new(mark, tool.name.clone()).detail(tool.detail.clone());
     let named = |mark| Visual::new(mark, tool.name.clone());
     Some(match tool.operation.as_deref().unwrap_or_default() {
-        "sendMessage" | "receivedMessage" => detailed(Mark::Message),
+        "sendMessage" => detailed(Mark::Message),
+        "receivedMessage" => detailed(Mark::Received),
         // A rest between two checks, with what the agent said it will do after it.
         "rest" => detailed(Mark::Rest),
         "listAgents" => detailed(Mark::Directory),

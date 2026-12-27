@@ -608,6 +608,7 @@ impl Render for List {
             handle: Some(self.scroll.clone()),
             drifts: Some(Rc::new(self.keeps.drifts())),
             within: Some(self.panel.clone()),
+            ..ScrollsBy::default()
         };
         scrolled_with("conversations", by, scroll.child(rows), window, cx)
             .still(self.hears_pointer(cx))

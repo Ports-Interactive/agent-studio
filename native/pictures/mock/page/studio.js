@@ -158,7 +158,7 @@ function pointOut(part, el) {
 /** Chooses a part to customize, and shows it where it is not in sight. */
 function choosePart(part) {
   const p = SAME_PART[part] || part, chat = /header|messages|composer|panel/.test(p); if (chat && (S.page !== 'chat' || !chatOf())) openChat(chatOf() ? S.chat : chats()[0].id, { focus: false }); if (p === 'now' && S.page !== 'now') go('now');
-  if (p === 'panel' && S.w >= 900 && chatOf()) Object.assign(panelOf(), { open: true, shutBy: false }); const list = /sidebar|row|footer/.test(p); if (list && own.side.kind === 'hidden') S.drawer = true; if (S.w < 640) S.deep = !list; if (S.w < 900) S.sheet = p === 'panel';
+  if (p === 'panel' && S.w >= 900 && chatOf()) panelOf().open = true; const list = /sidebar|row|footer/.test(p); if (list && own.side.kind === 'hidden') S.drawer = true; if (S.w < 640) S.deep = !list; if (S.w < 900) S.sheet = p === 'panel';
   set({ picking: false, spot: null, menu: null, edit: { ...(S.edit || {}), half: 'look', tab: 'parts', part: p } });
 }
 /** The window as it stands now, 298 by 196: where every part is, and what is drawn there. */

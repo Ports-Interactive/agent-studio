@@ -86,7 +86,6 @@ impl Sort {
             Self::Build => "hammer",
             Self::Agents => "bot",
             Self::Run | Self::Other => match visual(tool, None, false).mark {
-                Mark::Message => "mail",
                 Mark::PullRequest => Mark::PullRequest.icon(),
                 Mark::Git => "git-graph",
                 // Every other command is one.
@@ -580,6 +579,25 @@ mod tests {
         let says = |calls: &[usize]| summed(&message, calls, None, |_| None);
         assert_eq!(says(&calls[..2]), "Viewed 2 images");
         assert_eq!(says(&calls), "Read 1 file and viewed 2 images");
+    }
+
+    #[test]
+    fn a_message_that_was_sent_and_one_that_came_have_a_mark_each() {
+        let with = |operation: &str| json!({ "operation": operation, "detail": "Fix the build" });
+        let message = reply(
+            vec![
+                call("a", "Message a chat", 1_000, with("sendMessage")),
+                call(
+                    "b",
+                    "Message from another chat",
+                    2_000,
+                    with("receivedMessage"),
+                ),
+            ],
+            json!({}),
+        );
+        let icons = message.tools().map(|tool| Sort::of(tool).icon(tool));
+        assert_eq!(icons.collect::<Vec<_>>(), ["arrow-up-right", "mail"]);
     }
 
     #[test]

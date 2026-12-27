@@ -9,8 +9,10 @@ import type { PublishedArtifact } from './published-artifacts';
 // An artifact also opens by itself as its chat's reply makes it, changes it or makes another
 // (requested 2026-12-06: "when the agent generates an artifact it can open it automatically, same
 // if it updates it or if it generated another artifact"): beside its own chat, on screen or not,
-// without taking focus. One the reader closed, or opened something else in the place of, stays
-// away until they write again (`createReplyOpens`).
+// without taking focus, and again once the reader closed it (reported 2026-12-27: "I noticed
+// artifacts don't reopen automatically if I close them previously, but the agent updates or create
+// a new one"). What they opened in its place stays until they close that or write again
+// (`createReplyOpens`).
 
 /** How a chat shows an artifact. */
 type Shown = {
@@ -133,15 +135,18 @@ export interface ReplyOpens {
   /**
    * Whether `reply` opens an artifact it reports at `revision`: only as news, since a reply
    * followed again after its window reloaded reports again what its message already `held`, and
-   * never one the reader put away.
+   * never one the reader has something else in the place of.
    */
   opens(chat: string, reply: string, id: string, revision: number, held?: number): boolean;
-  /** The reader closed an artifact, or opened something else in its place, during `reply`. */
+  /** The reader opened something else in the place of an artifact, during `reply`. */
   putAway(chat: string, reply: string, id: string): void;
   /** The reader opened it again. */
   reopened(chat: string, id: string): void;
-  /** The reader wrote to the running reply, which may then open everything again. */
-  wrote(chat: string): void;
+  /**
+   * What the reader opened is gone, as they closed it or it gave way, or they wrote to the reply:
+   * it may open everything again.
+   */
+  letBack(chat: string): void;
   forget(chat: string): void;
 }
 
@@ -168,7 +173,7 @@ export function createReplyOpens(): ReplyOpens {
     reopened(chat, id) {
       chats.get(chat)?.away.delete(id);
     },
-    wrote(chat) {
+    letBack(chat) {
       chats.get(chat)?.away.clear();
     },
     forget(chat) {
@@ -179,19 +184,23 @@ export function createReplyOpens(): ReplyOpens {
 
 /**
  * Leaves every chat but the one shown: its modal closes, and its side panel, shown again with
- * its chat, leaves focus where it is.
+ * its chat, leaves focus where it is. Answers the chats whose modal closed.
  */
 export function leaveChats(
   artifacts: Record<string, ShownArtifact>,
   subagents: Record<string, SubagentView>,
   shown: string | null,
-) {
+): string[] {
+  const closed: string[] = [];
   for (const [id, view] of Object.entries(artifacts)) {
     if (id === shown) continue;
-    if (view.mode === 'modal') closeShown(artifacts, id);
-    else view.focus = false;
+    if (view.mode === 'modal') {
+      closeShown(artifacts, id);
+      closed.push(id);
+    } else view.focus = false;
   }
   for (const [id, view] of Object.entries(subagents)) if (id !== shown) view.focus = false;
+  return closed;
 }
 
 /**

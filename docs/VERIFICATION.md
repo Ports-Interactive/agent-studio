@@ -1,5 +1,73 @@
 # Verification — 2026-09-08
 
+## An artifact its reader closed opens again, on 2.0 — 2026-12-27
+
+The user, on 2.0.3: "I noticed artifacts don't reopen automatically if I close them previously, but the agent updates or create a new one, can you fix that?"
+
+- Cause: two rules of mine that nobody had asked for. A side panel closed once opened for no reply of its chat any more, which came with the design's page (`Panel::shut`), and what a reply had made and its reader put away that reply opened no more until they wrote, which came from 1.x (`ReplyOpens`). Of the 859 replies in the user's chats that made or changed a page, 544 changed one of an earlier reply: after one press on the ×, none of those showed.
+- Found on the way: what hears of a reply's artifacts was made only as the first side panel or card was drawn. In a window that had shown neither, as with the panel turned off in Customize, the first artifact opened nowhere.
+- Change (`native/src/panels`, `frame/mod.rs`): a closed panel is only closed. An artifact opens each time its reply makes it, changes it or makes another, whichever way the last was put away, for a chat on screen or not. What a reply tells of a version once more, after a reload, a sync or a rewind, opens nothing, as before. What its reader opened in the panel themselves still stays, for as long as the panel is open. Where all chats have the one panel, what a reply opens stands beside its own chat alone: a chat out of sight would otherwise have opened the panel beside the one being read. `development` has the page's part: there what stood in an artifact's place leaves it away until that goes, or its reader writes.
+- Reviewed by GPT-6.3-Astra at max reasoning, three times, the second and third time what the look before had changed. Mended, each with a test:
+  - A page of Codex's closed at an earlier version came back at that one. It comes back at the last, unless the earlier one is still read as large as the window or in a tab.
+  - In 1.x's page, closing something else that lay over the chat let an artifact push out a sub-agent its reader had opened in its place.
+  - A fork of a chat opened what its original's reply had made; "New pages open by themselves" did not hold for one that goes to the browser; and a plan whose reply a rewind took back still kept the next artifact away.
+  - A mend for windows made narrower or wider after the panel was closed cost more than it gave, since with it Ctrl+B no longer brought back the panel over a workflow's graph. It was taken out again.
+- Left as it is:
+  - A reply that runs on another computer brings its chat alone, which says neither which publishes asked to be opened nor their order across artifacts. That takes a field in what both computers keep.
+  - The panel over a page narrower than 900 px and the one beside a wider one are closed each for itself, so one closed in one of them shows in the other once the window has that width.
+  - Where all chats have the one panel, a pull request or a file of the project opened beside one chat still keeps an artifact of another from opening.
+- Tests: seven of the window's fail on the code before, each for its own reason. Five ways to close an artifact (the ×, its key, its edge, the arrow back, back and then the ×), after each of which the same version again opens nothing, and the next one, another artifact and the first one again do; one closed on something its reader had opened; a narrow window; one panel for all chats; a reply that runs on another computer; the first artifact of a window that has shown no panel; and somebody who writes as it opens again, whose message has every letter.
+- Checks on Windows 11 beside other chats' builds, which kept the processor full most of the time:
+  - `native`, merged with what landed meanwhile: all 1,944 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and, before the last small mend, for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - Real windows on a desktop nobody sees, with a real WebView2, before that merge: `native-web-smoke opens`, which is new, closes a page by its × four times and has the reply change it or make another while a sentence is typed; each time the page is back in its new colors, though it asks for the keyboard as it loads, and the message has every letter. `native-web-smoke whole`, and `native-window-smoke` with the app itself.
+  - The page the phone uses: `npm run check`, the unit tests and 76 browser tests in Edge and WebKit, and in 1.x's own window the check of its artifacts (`development` records it).
+- Choices of mine, not confirmed: the tabs of the panel give way to a new version too, as they did to a new artifact; what its reader opened in the panel stays, so that a new artifact is then a card alone; and a page that shows what is written to it, such as a document of Claude Docs, opens once a reply as before, since agents write to those many times a minute. 12 of the user's 259 chats with pages have one.
+- Not exercised: a Mac, and a page on claude.ai itself in 2.0's window, which needs a login. There a page of Codex's kind stood for it, and in 1.x's window a claude.ai of the check's own.
+
+## A message that was sent and one that came have a mark each, on 2.0 — 2026-12-27
+
+The user, with a picture of the side panel in which Messages with other chats held one row, an arrow and "From the chat about the waiting steps in the inbox (fadacd92): thanks, no collision…": "Is send and receive messages using the same icon, if so can you fix that?"
+
+- Cause, in two places:
+  - The side panel gave the two an icon each, and the message in the picture was sent. But it knew what came only as a message that had the chat answer, and nearly all of it comes while the chat works, where its agent reads it between two calls: 741 messages of the user's chats, and none the other way. So every row they ever saw there had the arrow. Of the 289 chats that wrote to others or heard from them, 127 had done both and showed what they sent alone, and 144 had only heard and showed nothing.
+  - In the steps of a reply both had the envelope, and in the web app both the paper plane.
+- Change in 2.0's window: what was sent has the arrow and what came the envelope, as the message itself has them in the chat, in the steps, their sums and the side panel, which all take them from one place (`Mark::Message`, `Mark::Received`). The panel's list holds what came while the chat worked, what had it answer and what the chat that started it wrote, beside what it sent, and says Sent or Received as the pointer rests on a row. What Agent Studio itself told the agent is recorded in the same way and is left out (636 of those), as is what was refused (27).
+- The core dates such a record with when the message came (`EventSink::heard`), which nothing told until then. An older one goes by the call after it, as its agent went on, or by the end of the one before: of 662 that lie between two calls, 616 have a minute and a half or less between these, and most of the others had waited for that very message.
+- In the web app what came has the envelope, which a message of another chat has there already.
+- GPT-6.3 Astra reviewed it twice at max reasoning before the push, the second time what the first had changed. Mended:
+  - A sender was looked up by the beginning of its id or by a title, whichever came first, and its row could lead to another chat.
+  - The time of a row could move as the next call began, for which the core tells it now, and one that was sent counted from when its agent began to write it, though it may have waited ten minutes for the command before it.
+  - Two rows could share a key, since what comes is numbered anew with each start of the app.
+  - With a time of its own, a message that came was what the reply still did to the line over the message box, until its next call.
+  - A test of the web app passed without the change.
+- Left as they were: what an agent sends with Claude Code's own SendMessage is not in the list, for neither its text nor the chat it went to is kept (16 messages against 783). While one reply of a chat takes over from another that waits, a message that is read in that moment can be recorded with neither, which is older than this change (`take_messages` hands it to whichever of the two it meets first). The times are counted from when the reply was asked for, as all others in the window, and so are early by the seconds its CLI took to start.
+- Checks on the merged code, on Windows 11, beside other chats' builds:
+  - `native`: 1,937 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - The core: 538 tests, those of the runner, the reservations, the protocol, the time report, the records of replies and the turns a parked process begins, as 1.x builds it and with `preserve_order`; Clippy with the server and 1.x's window, and `cargo fmt --check`.
+  - The page: `npm run check`, the 159 unit tests that reach the changed files, and in Edge seven browser tests of messages in a reply. Looked at 390 and 1100 pixels wide.
+  - Looked at in the real window: a new place of the pictures with both kinds (`mails` of `native/pictures/mock/window.mjs`) in the first look, the light one and the one in pixels, and the chat of the user's picture as it stood at 08:56 that morning, where the message of 08:48 it had answered stands beneath its answer now.
+- Choices of mine, not confirmed: the words Sent and Received on hover, and that the first message of a chat an agent started, which that agent wrote, is one that came.
+- Not exercised: two real agents that write to each other in a build of this, and a real phone.
+
+## The tabs above are as wide as one another, and scroll once they have no room, on 2.0 — 2026-12-27
+
+The user, on 2.0.3: "Can you make the tabs width fixed so it doesn't grow up while I'm writing a draft (it can reduce in size when creating new tabs, so it can fit (until a limit), passing the limit we have to handle this in some way, give some proposals on an artifact)". Of five ways that worked, drawn for them on an artifact, they picked the first, scrolling, and gave 120 px as the narrowest a tab gets.
+
+- Cause: the names of the tabs said how wide all of them were together. A draft names its tab by its words, so every letter moved the tabs beside it, and a tab alone was as narrow as its name.
+- Change (`native/src/frame/tabs`, `native/look/parts.css`; the design's page has it too): all are 212 px wide whatever they are called, and get narrower together down to 120. Past that the wheel moves them, whichever way it turns, each end counts those out of sight there and lists them by name at a press, and the + stays in sight. The tab that shows comes into sight, clear of the counts, and stays there as the window or the others change, but not for whoever scrolled it away until they ask for it again.
+- A frame of the scrolling strip moves the tabs as they were drawn (`kit::slides_in`). With 40 tabs, on a busy computer, that takes 1.5 to 1.6 ms a frame in the middle, where drawing them all anew took 4.5 to 6.8, and a page that scrolls takes 1.0 to 1.3 (`native-speed.mjs --pages full tabs costs`; the strip is a part of its own there now).
+- Found on the way, and mended with it: the middle button on a chat at the side opened its tab, and where the list was longer than the window that began to scroll by itself as well. 2.0.2 and 2.0.3 do that. The prints of the narrow sidebar and the list of screens had the same.
+- What only a real window showed: with what lets the wheel through a tab, Windows took a press on it for the caption's, and would have moved the window by it. The step for this in `native-web-smoke whole` failed, and a test of the whole window asks for it now too (`Window::hovered_window_control`).
+- Reviewed by Astra 6.3 at max reasoning, from the request and the diff, and twice more after the fixes: 15 findings, then 12, then 7 smaller ones. The worst: the middle button closed whatever came under the pointer by the time it was let go of; the count to the left let a press through to the × beneath it; a tab let go of within a frame was held on; one dragged over several at once stayed where it was; and closing one after another at the end of the strip went backwards.
+- Left of those: a list of tabs out of sight stays as it was opened; a glide goes on as the keyboard moves meanwhile, as in a browser; what lights up under a still pointer follows once the strip rests, as everywhere in the window; a second button of the mouse that is let go of ends a drag; and a window hardly wider than its sidebar and Customize together has no room for tabs, as before.
+- Tests: `shell_tests/tabs.rs` drives the whole window, from a draft that is typed to a strip at eight widths and two scales of the display, `drawn_tests.rs` counts what a frame of the strip draws, and `strip.rs` holds the arithmetic by itself. With each of 36 parts of the change taken out alone, a test fails.
+- Checks on the merged code, on Windows 11, beside other chats' builds:
+  - `native`: 1,929 tests, 22 opt-in ones ignored, and the engine's 28; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; the unit tests of the page that read documents, rules or sources.
+  - In a real window (on a desktop nobody sees), `native-web-smoke whole`: Windows leaves the tabs and what counts them to the window, a turn of the wheel moves them, and each end lists those out of sight. `native-window-smoke`, with the app itself.
+  - Beside the design (`dump.mjs`, `window.mjs`), at 150%: `many` and `manylist`, two new places, and `kept`, `plan` and `chat`. The strip, its counts and its list lie where Edge has them. Looked at in the first look, the light one, in pixels and as a terminal.
+- Mine to choose, and not confirmed: once the pointer closed a tab the others stay as they lie until it leaves them, so that the next has its × there; under 150 px a chat's light lies on its mark, to leave the name the room; a count shows a light only for a chat that needs its reader or has finished; a tab held at an end has the strip go on.
+- Not exercised: a touchpad, a real screen reader and a Mac.
+
 ## Now keeps the chats that were read, on 2.0 — 2026-12-27
 
 The user, on 2.0.3: "I noticed that chats that I had read but still active doesn't show up on the inbox anymore, can you fix that?" The inbox is Now, whose icon that is.

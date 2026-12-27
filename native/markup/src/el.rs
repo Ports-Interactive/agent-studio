@@ -1421,7 +1421,8 @@ impl Element for El {
         }
         let pointed = placed.asks.states & BY_POINTER != 0 && computed.letters.touchable;
         let pointed = pointed && self.touch.is_some();
-        // Over its own area, which may keep the pointer from all that lies beneath it, and beneath what is in it.
+        // Over its own area and all that is in it, any of which may keep the pointer from what lies beneath, as
+        // the thumb of a scrollbar does: a pointer on something in an element is on that too, as in a page.
         let touches = move |window: &mut Window| {
             pointed.then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal))
         };
@@ -1488,16 +1489,14 @@ impl Element for El {
                 window,
                 cx,
                 |_, offset, hitbox, window, cx| {
-                    let touch = touches(window);
                     // By whole pixels of the display, so that nothing in it moves against the rest.
                     draw(window.pixel_snap_point(offset), window, cx);
-                    (hitbox, touch)
+                    (hitbox, touches(window))
                 },
             ),
             None => {
-                let touch = touches(window);
                 window.with_text_style(text, |window| draw(Point::default(), window, cx));
-                (None, touch)
+                (None, touches(window))
             }
         };
         Spot {

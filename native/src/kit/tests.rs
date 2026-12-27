@@ -3,11 +3,11 @@ use super::*;
 use crate::{
     look::{self, arranged::Arranged},
     model::{HasModel, Model, staged::Staged},
-    testing::{click, drawn, focused, keys, place, reads, settle, stage},
+    testing::{click, drawn, focused, keys, place, reads, settle, stage, thumbs},
 };
 use gpui_kit::{
-    AppContext as _, InteractiveElement as _, IntoElement as _, Modifiers, MouseButton,
-    TestAppContext, VisualTestContext, base::input::InputState, point, px,
+    AppContext as _, InteractiveElement as _, IntoElement as _, Modifiers, MouseButton, Point,
+    ScrollHandle, TestAppContext, VisualTestContext, base::input::InputState, point, px,
 };
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
@@ -552,4 +552,174 @@ fn the_sign_in_a_light_is_the_same_wherever_it_stands(cx: &mut TestAppContext) {
     });
     assert_eq!(signs.len(), 4);
     assert!(signs.iter().all(|color| *color == signs[0]), "{signs:?}");
+}
+
+/// A box of 300 by 60 whose bar comes with the pointer, over a line of 900 and beneath a button that comes
+/// with it too, as what a command printed is in a chat.
+fn wide(cx: &mut TestAppContext) -> (ScrollHandle, &mut VisualTestContext) {
+    let handle = ScrollHandle::new();
+    let own = handle.clone();
+    let (_, cx) = window(
+        move |_, window, cx| {
+            let line = el("div").style("width:900px;height:60px");
+            let lines = el("div.printed").style("width:300px;margin:0;padding:0");
+            let lines = sideways_by("wide", &own, lines.key("wide").child(line), window, cx);
+            let copy = ib("copy", "Copy").class("in-copy").key("copy");
+            let whole = el("div.printed-box").key("whole").style("width:300px");
+            vec![whole.child(lines).child(copy).into()]
+        },
+        cx,
+    );
+    (handle, cx)
+}
+
+/// The pointer goes there, with the button of the mouse down or not.
+fn points(at: Point<Pixels>, held: bool, cx: &mut VisualTestContext) {
+    let button = held.then_some(MouseButton::Left);
+    cx.simulate_mouse_move(at, button, Modifiers::default());
+    settle(cx);
+}
+
+/// A bar that comes with the pointer is there for the pointer: until 2026-12-27 it went as the pointer came
+/// onto it, since what is under a scrollbar has the pointer no more, its own box among that.
+#[gpui_kit::test]
+fn a_bar_that_comes_with_the_pointer_is_there_to_be_taken(cx: &mut TestAppContext) {
+    let (handle, cx) = wide(cx);
+    let past = || (-handle.offset().x.as_f32()).round();
+    let own = place("wide", cx).unwrap();
+    let away = point(px(800.), px(600.));
+    points(away, false, cx);
+    assert_eq!(thumbs(cx), [], "it shows without the pointer");
+    points(own.center(), false, cx);
+    let [rests] = thumbs(cx)[..] else {
+        panic!("it has no bar: {:?}", thumbs(cx));
+    };
+    let shows = own.bottom() - px(12.)..own.bottom();
+    assert!(shows.contains(&rests.center().y), "{rests:?} in {own:?}");
+    // The pointer comes onto it from its box, or from beside that.
+    for from in [own.center(), away] {
+        points(from, false, cx);
+        points(rests.center(), false, cx);
+        let [on] = thumbs(cx)[..] else {
+            panic!("it goes as the pointer comes from {from:?}");
+        };
+        assert!(on.size.height > rests.size.height, "it does not answer");
+    }
+    // It goes along with the pointer, wherever that is by then.
+    let left = Modifiers::default();
+    cx.simulate_mouse_down(rests.center(), MouseButton::Left, left);
+    let (track, length) = (own.size.width - px(4.), rests.size.width);
+    let half = (track - length) * 0.5;
+    for down in [px(0.), px(200.)] {
+        let to = rests.center() + point(half, down);
+        points(to, true, cx);
+        assert_eq!(past(), 300., "{down} below");
+        assert_eq!(thumbs(cx).len(), 1, "{down} below");
+    }
+    let below = rests.center() + point(half, px(200.));
+    cx.simulate_mouse_up(below, MouseButton::Left, left);
+    points(below, false, cx);
+    assert_eq!((past(), thumbs(cx).len()), (300., 0));
+    points(rests.center(), false, cx);
+    assert_eq!(past(), 300., "let go, it stays");
+}
+
+/// As in a page: the pointer is on an element as long as it is on anything in that, be it a scrollbar or
+/// another that keeps the pointer from all that lies beneath it.
+#[gpui_kit::test]
+fn the_pointer_on_what_is_in_an_element_is_on_that_too(cx: &mut TestAppContext) {
+    let signs = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.rendered_scene().monochrome_sprites.len())
+    };
+    let (_, own) = wide(cx);
+    let (whole, away) = (place("whole", own).unwrap(), point(px(800.), px(600.)));
+    points(away, false, own);
+    assert_eq!(signs(own), 0, "Copy shows without the pointer");
+    points(whole.center(), false, own);
+    assert_eq!(signs(own), 1, "Copy does not come with the pointer");
+    let [bar] = thumbs(own)[..] else {
+        panic!("it has no bar");
+    };
+    points(bar.center(), false, own);
+    assert_eq!(signs(own), 1, "Copy goes as the pointer is on the bar");
+}
+
+/// The same of what lies in an element and stops every press, or all but the wheel.
+#[gpui_kit::test]
+fn what_stops_the_pointer_leaves_it_to_what_it_stands_in(cx: &mut TestAppContext) {
+    let (_, cx) = window(
+        |_, _, _| {
+            let small = |key: &'static str| el("i").key(key).style("width:20px;height:20px");
+            let line = |own: El| el("button.line").style("width:200px").child(own);
+            [
+                line(small("lets")).key("one"),
+                line(small("stops").occlude()).key("two"),
+                line(small("lets scroll").block_mouse_except_scroll()).key("three"),
+            ]
+            .map(Child::from)
+            .into()
+        },
+        cx,
+    );
+    for (line, within) in [("one", "lets"), ("two", "stops"), ("three", "lets scroll")] {
+        points(point(px(800.), px(600.)), false, cx);
+        let away = drawn(cx);
+        let own = place(line, cx).unwrap();
+        points(point(own.right() - px(4.), own.center().y), false, cx);
+        let beside = drawn(cx);
+        assert_ne!(
+            beside, away,
+            "{line} does not show that the pointer is on it"
+        );
+        let at = place(within, cx).unwrap().center();
+        points(at, false, cx);
+        assert_eq!(drawn(cx), beside, "{within}");
+    }
+}
+
+/// An edge that is dragged shows its line as the pointer is on it, and goes back with a double click.
+#[gpui_kit::test]
+fn an_edge_that_is_dragged_shows_and_goes_back(cx: &mut TestAppContext) {
+    let (_, cx) = window(
+        |_, window, cx| {
+            let width = crate::look::HasLook::own(cx).panel.width;
+            let own = grip("side panel", width, [260., 900.], 400., |to, cx| {
+                look::drift(cx, |own: &mut Arranged| own.panel.width = to);
+            });
+            let holds = el("div").style(format!("position:relative;height:300px;width:{width}px"));
+            vec![holds.child(own.draw(window, cx)).into()]
+        },
+        cx,
+    );
+    points(point(px(800.), px(600.)), false, cx);
+    let away = drawn(cx);
+    let edge = place("grip/side panel", cx).unwrap().center();
+    points(edge, false, cx);
+    assert_ne!(drawn(cx), away, "nothing shows that it can be dragged");
+    cx.update(|_, cx| look::change(cx, |own| own.panel.width = 520.));
+    settle(cx);
+    let edge = place("grip/side panel", cx).unwrap().center();
+    for count in [1, 2] {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        cx.simulate_event(gpui_kit::MouseDownEvent {
+            position: edge,
+            modifiers,
+            button,
+            click_count: count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui_kit::MouseUpEvent {
+            position: edge,
+            modifiers,
+            button,
+            click_count: count,
+        });
+    }
+    settle(cx);
+    let width = cx.update(|_, cx| crate::look::HasLook::own(cx).panel.width);
+    assert_eq!(width, 400.);
+    // As one step of Undo.
+    cx.update(|_, cx| look::undo(cx));
+    let width = cx.update(|_, cx| crate::look::HasLook::own(cx).panel.width);
+    assert_eq!(width, 520.);
 }

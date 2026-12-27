@@ -3,8 +3,8 @@
 use super::{El, el};
 use crate::look;
 use gpui_kit::{
-    App, Bounds, ClickEvent, CursorStyle, DispatchPhase, HitboxBehavior, InteractiveElement as _,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString,
+    App, Bounds, CursorStyle, DispatchPhase, HitboxBehavior, InteractiveElement as _, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, canvas,
 };
 use std::rc::Rc;
@@ -91,7 +91,7 @@ impl Grip {
         let along = move |at: gpui_kit::Point<Pixels>| if flat { at.y } else { at.x };
         let sign = if self.flip { -1. } else { 1. };
         let (at, low, high, first) = (self.at, self.low, self.high.max(self.low), self.first);
-        let (put, shut) = (self.put.clone(), self.shut.clone());
+        let (put, shut, back) = (self.put.clone(), self.shut.clone(), self.put.clone());
         let state = held.clone();
         let drags = canvas(
             |bounds: Bounds<Pixels>, window, _| {
@@ -116,6 +116,11 @@ impl Grip {
                     cx.stop_propagation();
                     window.prevent_default();
                     look::begin(cx);
+                    // This hears its presses, and nothing else of the edge does.
+                    if event.click_count == 2 {
+                        back(first, cx);
+                        return look::let_go(cx);
+                    }
                     own.update(cx, |own, cx| {
                         own.from = Some((along(event.position), at));
                         own.moved = false;
@@ -157,7 +162,7 @@ impl Grip {
         )
         .absolute()
         .inset_0();
-        let (keyed, back) = (self.put.clone(), self.put);
+        let keyed = self.put;
         el("div.grip")
             .class_if(flat, "flat")
             .class_if(held.read(cx).from.is_some(), "held")
@@ -167,12 +172,6 @@ impl Grip {
             .says(format!("Width of the {}", self.of))
             .title("Drag, or double click to go back")
             .aria_numeric_value(f64::from(at))
-            .on_click(move |event: &ClickEvent, _, cx| {
-                if event.click_count() == 2 {
-                    look::begin(cx);
-                    back(first, cx);
-                }
-            })
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
                 let key = &event.keystroke;
                 let way = match key.key.as_str() {

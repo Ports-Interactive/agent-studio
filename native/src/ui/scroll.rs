@@ -454,6 +454,7 @@ impl Scroller {
 /// The scrollbar along `axis`, over the edge of what holds it.
 fn bar(
     axis: Axis,
+    id: &ElementId,
     kept: &Entity<Scroller>,
     handle: &Handle,
     window: &Window,
@@ -473,14 +474,20 @@ fn bar(
         color(&[Part::On]),
     ];
     let (measured, drawn) = (handle.clone(), handle.clone());
-    let kept = kept.clone();
+    let (id, kept) = (id.clone(), kept.clone());
     canvas(
-        move |bounds, window, _| {
+        move |bounds, window, cx| {
             let shown = measured.viewport_bounds().size.along(axis);
             let content = measured.content_size().along(axis);
             let past = reach(&measured, axis).0;
             let bar = bounds.size.along(axis);
             let lies = lies(bar, shown, content, past, window.scale_factor());
+            let wide = bounds.size.along(axis.invert());
+            let thumb = Bounds::from_corners(
+                place(axis, &bounds, lies.start, px(0.)),
+                place(axis, &bounds, lies.start + lies.length, wide),
+            );
+            tells(axis, &id, thumb, window, cx);
             (
                 lies,
                 window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll),
@@ -496,6 +503,18 @@ fn bar(
         Axis::Vertical => this.top_0().bottom_0().right_0().w(bar_room(window)),
         Axis::Horizontal => this.left_0().right_0().bottom_0().h(bar_room(window)),
     })
+}
+
+/// Tells the checks where the thumb of the box `id` can be taken, as much of it as shows.
+fn tells(axis: Axis, id: &ElementId, thumb: Bounds<Pixels>, window: &Window, cx: &mut App) {
+    let seen = thumb.intersect(&window.sight());
+    if !seen.is_empty() {
+        let along = match axis {
+            Axis::Horizontal => "across",
+            Axis::Vertical => "down",
+        };
+        super::measure(|| format!("thumb/{along}/{}", super::name_of(id)), seen, cx);
+    }
 }
 
 /// A place along `axis` and across it, from the corner of `bounds`.
@@ -823,11 +842,12 @@ pub(crate) fn of_text(
 ) -> gpui_kit::base::input::EditorScrollbarRenderer {
     let key = (id.clone(), "scroller");
     let kept = window.use_keyed_state(key, cx, |_, cx| Scroller::new(cx));
+    let id = id.clone();
     Rc::new(move |text, window, cx| {
         let handle: Handle = Rc::new(text);
         let shown = [false, overflows(&handle, Axis::Vertical)];
         let beneath = if stretches { bar_room(window) } else { px(0.) };
-        let bar = shown[1].then(|| bar(Axis::Vertical, &kept, &handle, window, cx));
+        let bar = shown[1].then(|| bar(Axis::Vertical, &id, &kept, &handle, window, cx));
         div()
             .relative()
             .size_full()
@@ -904,6 +924,8 @@ pub struct ScrollsBy {
     pub across: bool,
     /// So far from its ends stands what comes into view in it, as long as there is more beyond that.
     pub clear: Pixels,
+    /// Its thumbs show only while the pointer is over it, or holds one.
+    pub comes: bool,
 }
 
 /// What scrolls the element `id` along `axes`.
@@ -914,7 +936,7 @@ pub fn scrolls(
     window: &mut Window,
     cx: &mut App,
 ) -> Scrolls {
-    let key = (id, "scroller");
+    let key = (id.clone(), "scroller");
     let kept = window.use_keyed_state(key, cx, |_, cx| Scroller::new(cx));
     let (own, focus) = kept.update(cx, |this, _| {
         this.within = by.within;
@@ -928,7 +950,8 @@ pub fn scrolls(
     let along = [Axis::Horizontal, Axis::Vertical];
     let shown = along.map(|axis| axes[at(axis)] && overflows(&handle, axis));
     let bars = along.into_iter().filter(|axis| shown[at(*axis)]);
-    let bars = bars.map(|axis| thumb(axis, &kept, &handle, cx)).collect();
+    let bars = bars.map(|axis| thumb(axis, &id, by.comes, &kept, &handle, cx));
+    let bars = bars.collect();
     let (keyed, pressed) = (kept.clone(), handle.clone());
     let mover = Mover {
         kept: kept.clone(),
@@ -950,20 +973,29 @@ pub fn scrolls(
 }
 
 /// A thumb alone, over the edge of what it is of: it takes no room there, and what is under the rest of
-/// the edge answers the pointer.
-fn thumb(axis: Axis, kept: &Entity<Scroller>, handle: &Handle, cx: &App) -> AnyElement {
+/// the edge answers the pointer. One that `comes` shows while the pointer is over the box or on the thumb,
+/// under which nothing of the box has it, and as long as it is held, wherever the pointer goes with it.
+fn thumb(
+    axis: Axis,
+    id: &ElementId,
+    comes: bool,
+    kept: &Entity<Scroller>,
+    handle: &Handle,
+    cx: &App,
+) -> AnyElement {
     let look = cx.look();
     let state = kept.read(cx);
     let on = state.held.or(state.over) == Some((axis, Part::Thumb));
+    let is_held = state.held.is_some_and(|(held, _)| held == axis);
     let color = if on {
         look.scrollbar_held()
     } else {
         look.scrollbar
     };
-    let (kept, handle) = (kept.clone(), handle.clone());
+    let (id, kept, handle) = (id.clone(), kept.clone(), handle.clone());
     let measured = handle.clone();
     canvas(
-        move |bounds, window, _| {
+        move |bounds, window, cx| {
             let handle = measured;
             let shown = handle.viewport_bounds().size.along(axis);
             let content = handle.content_size().along(axis);
@@ -985,13 +1017,19 @@ fn thumb(axis: Axis, kept: &Entity<Scroller>, handle: &Handle, cx: &App) -> AnyE
                 place(axis, &bar, lies.start, px(beside)),
                 place(axis, &bar, lies.start + lies.length, px(beside + wide)),
             );
+            tells(axis, &id, own, window, cx);
+            let over = comes
+                .then(|| window.insert_hitbox(handle.viewport_bounds(), HitboxBehavior::Normal));
             let behavior = HitboxBehavior::BlockMouseExceptScroll;
             let hitbox = window.insert_hitbox(own.dilate(px(2.)), behavior);
-            (own, bar, lies, hitbox)
+            (own, bar, lies, over, hitbox)
         },
-        move |_, (own, bar, lies, hitbox), window, _| {
-            let round = own.size.width.min(own.size.height) / 2.;
-            window.paint_quad(fill(own, color).corner_radii(round));
+        move |_, (own, bar, lies, over, hitbox), window, _| {
+            let shows = over.is_none_or(|over| comes_over([over, hitbox.clone()], window));
+            if shows || is_held {
+                let round = own.size.width.min(own.size.height) / 2.;
+                window.paint_quad(fill(own, color).corner_radii(round));
+            }
             hears(axis, bar, lies, hitbox, &kept, &handle, window);
         },
     )
@@ -1001,6 +1039,20 @@ fn thumb(axis: Axis, kept: &Entity<Scroller>, handle: &Handle, cx: &App) -> AnyE
         Axis::Horizontal => this.left_0().right_0().bottom_0().h(px(WIDTH)),
     })
     .into_any_element()
+}
+
+/// Whether the pointer is on one of `areas` now. The view is drawn again as that changes.
+fn comes_over(areas: [Hitbox; 2], window: &mut Window) -> bool {
+    let is_over = move |window: &Window| {
+        !window.last_input_was_touch() && areas.iter().any(|area| area.is_hovered(window))
+    };
+    let (view, before) = (window.current_view(), is_over(window));
+    window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+        if phase.capture() && is_over(window) != before {
+            cx.notify(view);
+        }
+    });
+    before
 }
 
 /// What is said of a box Tab comes to, and where its ring stands.
@@ -1172,7 +1224,7 @@ impl RenderOnce for ScrollBox {
             .into_iter()
             .filter(|axis| shown[at(*axis)])
             .map(|axis| {
-                let bar = bar(axis, &kept, &handle, window, cx);
+                let bar = bar(axis, &self.id, &kept, &handle, window, cx);
                 if !(shown[0] && shown[1]) {
                     return bar.into_any_element();
                 }
@@ -1297,7 +1349,7 @@ impl RenderOnce for ScrollList {
         let kept = window.use_keyed_state(key, cx, |_, cx| Scroller::new(cx));
         let axes = [false, true];
         let shown = [false, overflows(&self.handle, Axis::Vertical)];
-        let bar = shown[1].then(|| bar(Axis::Vertical, &kept, &self.handle, window, cx));
+        let bar = shown[1].then(|| bar(Axis::Vertical, &self.id, &kept, &self.handle, window, cx));
         self.outer
             .relative()
             .flex()
@@ -1373,7 +1425,7 @@ impl RenderOnce for ScrollArea {
             .filter(|axis| shown[at(*axis)])
             .map(|axis| {
                 // Where both show, neither lies over the other's end.
-                let bar = bar(axis, &kept, &handle, window, cx);
+                let bar = bar(axis, &self.id, &kept, &handle, window, cx);
                 let both = shown[0] && shown[1];
                 let along = div().absolute().top_0().left_0();
                 let along = match (axis, both) {
@@ -1506,7 +1558,7 @@ impl RenderOnce for ScrollColumn {
         let axes = [false, true];
         let shown = [false, overflows(&self.handle, Axis::Vertical)];
         // It lies over what it scrolls, and takes no room from that.
-        let bar = shown[1].then(|| thumb(Axis::Vertical, &kept, &self.handle, cx));
+        let bar = shown[1].then(|| thumb(Axis::Vertical, &self.id, false, &kept, &self.handle, cx));
         let (keyed, pressed) = (kept.clone(), self.handle.clone());
         self.outer
             .relative()

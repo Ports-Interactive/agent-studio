@@ -1,8 +1,8 @@
 //! The app's own window over the sample world (../workspaces/world.json), used as its user does: what
 //! moves and sizes it and its own buttons as the system asks for them, more tabs than have room, the
-//! keyboard with an input method,
-//! what opens over the page and gives the keyboard back, a web page beside its chat with something over
-//! it, made wider, and as the chat is rewound, and the window on displays of other scales.
+//! keyboard with an input method, what opens over the page and gives the keyboard back, a web page beside
+//! its chat with something over it, made wider, and as the chat is rewound, the window on displays of other
+//! scales, and lines longer than their box, which go with its bar.
 use crate::{files::differ, shot::Shot, window::Stage};
 use agent_studio_native::{
     composer, history,
@@ -39,6 +39,8 @@ use windows_sys::Win32::{
 const CHAT: &str = "00000000-0000-4000-8000-000000000021";
 /// The message there whose reply made the page.
 const ASKED: &str = "00000000-0000-4000-8000-000000000013";
+/// A chat whose reply changed a file.
+const CHANGED: &str = "00000000-0000-4000-8000-000000000062";
 const WINDOW: [f32; 2] = [1294., 860.];
 /// How wide Windows has each button of its captions.
 const CAPTION: f32 = 46.;
@@ -85,6 +87,7 @@ pub async fn the_window_works(
     a_page_has_a_width_of_its_own(&stage, say, folder, scale, cx).await?;
     it_is_sharp_on_every_display(&mut stage, say, folder, scale, cx).await?;
     stage.close(cx).await;
+    a_bar_goes_with_the_pointer(say, scale, cx).await?;
     a_page_stands_through_a_rewind(say, folder, scale, cx).await
 }
 
@@ -319,6 +322,52 @@ async fn the_tabs_take_the_wheel(
     })?;
     stage.rest(600, cx).await;
     say("ok - more tabs than have room go with the wheel, and each end lists those out of sight");
+    Ok(())
+}
+
+/// Lines longer than their box is wide go along with the bar beneath them, which shows with the pointer
+/// alone: that comes straight onto it, and takes it along though it leaves the box meanwhile.
+async fn a_bar_goes_with_the_pointer(
+    say: &impl Fn(&str),
+    scale: f32,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    const BY: [f32; 2] = [30., -120.];
+    let mut world = world()?;
+    let mut chats = world["conversations"].as_array_mut().into_iter().flatten();
+    let chat = chats.find(|chat| chat["id"] == CHANGED);
+    let hunk = "/messages/1/fileChanges/edits/0/files/0/hunks/0/lines/3";
+    let line = chat.and_then(|chat| chat.pointer_mut(hunk));
+    let long = format!("+  const told = [{}];", "heights, ".repeat(40));
+    *line.context("the sample has no such change")? = long.into();
+    let stage = open_over(world, WINDOW, scale, cx).await?;
+    stage.update(cx, |_, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.go(Place::Chat(CHANGED.into()), cx));
+    })?;
+    stage.rest(900, cx).await;
+    let name = stage.named("thumb/across/0000", cx).await?;
+    let [x, y, wide, high] = stage.places(cx).await?[&name];
+    let at = [x + wide / 2., y + high / 2.];
+    stage.point_at(at, cx).await;
+    stage.button(at, true);
+    for step in 1..=5 {
+        stage.rest(30, cx).await;
+        let part = step as f32 / 5.;
+        stage.moves([at[0] + BY[0] * part, at[1] + BY[1] * part], true);
+    }
+    stage.rest(60, cx).await;
+    let taken = stage.places(cx).await?[&name][0];
+    stage.button([at[0] + BY[0], at[1] + BY[1]], false);
+    stage.rest(60, cx).await;
+    stage.moves([at[0], at[1] + BY[1]], false);
+    let stays = stage.places(cx).await?[&name][0];
+    ensure!(
+        (taken - x - BY[0]).abs() < 1.5 && (stays - taken).abs() < 0.1,
+        "the bar went from {x} to {taken}, and to {stays} once it was let go of"
+    );
+    stage.close(cx).await;
+    say("ok - lines longer than their box go with its bar, wherever the pointer takes that");
     Ok(())
 }
 

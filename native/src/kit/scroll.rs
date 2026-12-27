@@ -4,9 +4,8 @@ use super::El;
 pub use crate::ui::ScrollsBy;
 use crate::ui::{self, Mover, Scrolls};
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, MouseButton,
-    ParentElement as _, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div,
+    AnyElement, App, ElementId, InteractiveElement as _, MouseButton, Pixels, ScrollHandle,
+    StatefulInteractiveElement as _, Window,
 };
 
 fn within(own: El, scrolls: Scrolls) -> El {
@@ -92,7 +91,7 @@ pub fn middle(own: El, pressed: impl Fn(&mut Window, &mut App) + 'static) -> El 
 /// `own` scrolled sideways alone. Its bar comes with the pointer: one under every wide thing in sight would
 /// be all one sees.
 pub fn sideways(id: impl Into<ElementId>, own: El, window: &mut Window, cx: &mut App) -> El {
-    sideways_with(id.into(), ScrollsBy::default(), own, window, cx)
+    sideways_with(id.into(), None, own, window, cx)
 }
 
 /// The same by `handle`, which others read and move too.
@@ -103,21 +102,21 @@ pub fn sideways_by(
     window: &mut Window,
     cx: &mut App,
 ) -> El {
-    let by = ScrollsBy {
-        handle: Some(handle.clone()),
-        ..ScrollsBy::default()
-    };
-    sideways_with(id.into(), by, own, window, cx)
+    sideways_with(id.into(), Some(handle.clone()), own, window, cx)
 }
 
-fn sideways_with(id: ElementId, by: ScrollsBy, own: El, window: &mut Window, cx: &mut App) -> El {
-    let group = SharedString::from(format!("{id:?}/sideways"));
-    let mut scrolls = ui::scrolls(id, [true, false], by, window, cx);
-    let bars = std::mem::take(&mut scrolls.bars).into_iter().map(|bar| {
-        let own = div().absolute().inset_0().invisible();
-        let own = own.group_hover(group.clone(), |own| own.visible());
-        own.child(bar).into_any_element()
-    });
-    scrolls.bars = bars.collect();
-    within(own.group(group.clone()), scrolls)
+fn sideways_with(
+    id: ElementId,
+    handle: Option<ScrollHandle>,
+    own: El,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let by = ScrollsBy {
+        handle,
+        comes: true,
+        ..ScrollsBy::default()
+    };
+    let scrolls = ui::scrolls(id, [true, false], by, window, cx);
+    within(own, scrolls)
 }

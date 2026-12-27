@@ -2,7 +2,7 @@
 //! keyboard, the pointer and the clock.
 use crate::{
     kit::{El, el},
-    look,
+    look::{self, HasLook},
     model::HasModel,
     ui::{self, Measures},
 };
@@ -169,6 +169,27 @@ pub fn drawn(cx: &mut VisualTestContext) -> Vec<String> {
         comes_to_rest(cx);
     }
     cx.update(|window, _| shapes(window))
+}
+
+/// The thumbs of the scrollbars that show, each where it lies: what is drawn in their two colors.
+pub fn thumbs(cx: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
+    cx.update(|window, cx| {
+        let (look, scale) = (cx.look(), window.scale_factor());
+        let colors = [look.scrollbar, look.scrollbar_held()];
+        let mut own: Vec<Bounds<Pixels>> = Vec::new();
+        for quad in &window.rendered_scene().quads {
+            let bounds = quad.bounds.map(|side| px(side.as_f32() / scale));
+            let color = quad.background.as_solid();
+            let is_one = color.is_some_and(|color| colors.contains(&color))
+                // Others may have such a color.
+                && bounds.size.width.min(bounds.size.height) < px(9.);
+            // In a box with round corners it is drawn in several parts.
+            if is_one && !own.contains(&bounds) {
+                own.push(bounds);
+            }
+        }
+        own
+    })
 }
 
 /// Whether the frame that follows what a test just did, in which each part that seems not to have

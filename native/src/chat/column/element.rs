@@ -8,7 +8,7 @@ use super::{
 use crate::{
     kit::standing,
     text::{self, Found, InRegion},
-    ui::{kept_but_for, made_of, scroll_column, sliding_but_for, typing},
+    ui::{is_on_bar, kept_but_for, made_of, scroll_column, sliding_but_for, typing},
 };
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, EntityId,
@@ -336,7 +336,10 @@ fn listens(handle: Handle) -> impl IntoElement {
             };
             let (pressed, over) = (handle.clone(), hitbox.clone());
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                if !phase.capture() || !over.is_hovered(window) {
+                // The bar of something in it keeps the pointer from all that lies beneath, and is in it too.
+                let is_in_it = over.is_hovered(window)
+                    || over.should_handle_scroll(window) && is_on_bar(window, cx);
+                if !phase.capture() || !is_in_it {
                     return;
                 }
                 let y = down(&pressed, event.position);

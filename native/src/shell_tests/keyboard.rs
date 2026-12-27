@@ -11,7 +11,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 /// The saved workflow of the pictures that has every kind of step.
-pub(super) const WORKFLOW: &str = "workflow:6a097e88-2598-4aca-8643-94cc05aa806a";
+const WORKFLOW: &str = "workflow:6a097e88-2598-4aca-8643-94cc05aa806a";
 
 /// Whether the control with the keyboard shows, where it draws a ring by which that is known.
 fn shows(cx: &mut VisualTestContext) -> bool {

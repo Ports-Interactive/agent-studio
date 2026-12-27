@@ -52,15 +52,16 @@ Layout and text follow Chromium's rules, by which the design was made:
 ## The controls
 
 `src/ui` is what the kit's elements stand on. `ringed` shows the focus after a key and brings what takes
-it out of sight into view. Boxes that scroll have a wheel that glides as Chromium's and its scrolling by the
-middle button (`ui/scroll/pan.rs`), but over what stops that button's press, as a link does. What is wider
-than its box has a bar that comes with the pointer and stays while it is on that or holds it. `rows` makes
-only those in view. One that is there to be read, as a result or a diff, is a `stop` of the keyboard's, whose
-keys scroll it. The other button of the mouse opens the menu a browser gives a field, a picture, a link and
-chosen text. What a user writes in a language of theirs is checked as they write (`spelled`,
-`ui/spelling`), by the dictionaries of Windows. Text that is no control's name is told to nobody: `spoken`
-gives it to assistive technology, `spoken_state` has it read out as it comes, as what loads or failed is, and
-the tests read them with `reads`.
+it out of sight into view. Boxes that scroll have a wheel that glides as Chromium's and its scrolling by
+the middle button (`ui/scroll/pan.rs`), but over what stops that button's press, as a link does. What
+`kit::sideways` scrolls has a bar that comes with the pointer, and stays while that is on it or holds
+it; the others are always there. `rows` makes only those in view. One that is there to be read, as a
+result or a diff, is a `stop` of the keyboard's, whose keys scroll it. The other button of the mouse
+opens the menu a browser gives a field, a picture, a link and chosen text. What a user writes in a
+language of theirs is checked as they write (`spelled`, `ui/spelling`), by the dictionaries of Windows.
+Text that is no control's name is told to nobody: `spoken` gives it to assistive technology,
+`spoken_state` has it read out as it comes, as what loads or failed is, and the tests read them with
+`reads`.
 
 ## Text
 

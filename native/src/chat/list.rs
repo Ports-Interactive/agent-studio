@@ -624,9 +624,11 @@ impl Render for MessageList {
                 });
             },
         );
-        div()
+        // Over all of it: a bar in a message, which keeps the pointer from what lies beneath, is of that too.
+        let points = div()
             .id("messages/pointed")
-            .size_full()
+            .absolute()
+            .inset_0()
             .on_mouse_move(cx.listener(|list, event: &MouseMoveEvent, _, cx| {
                 let y = event.position.y - list.lies_at.get();
                 let on = list
@@ -640,9 +642,13 @@ impl Render for MessageList {
                 if !on && point_at(None, cx) {
                     cx.notify();
                 }
-            }))
+            }));
+        div()
+            .relative()
+            .size_full()
             .child(measured("messages", messages))
             .child(tells.absolute().top_0().left_0().size(px(0.)))
+            .child(points)
             .into_any_element()
     }
 }

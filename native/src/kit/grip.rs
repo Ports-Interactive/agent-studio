@@ -3,8 +3,8 @@
 use super::{El, el};
 use crate::look;
 use gpui_kit::{
-    App, Bounds, CursorStyle, DispatchPhase, HitboxBehavior, InteractiveElement as _, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString,
+    App, Bounds, CursorStyle, DispatchPhase, Entity, HitboxBehavior, InteractiveElement as _,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, canvas,
 };
 use std::rc::Rc;
@@ -55,6 +55,20 @@ struct Held {
     /// Where the pointer took it, and how long what it is of was.
     from: Option<(Pixels, f32)>,
     moved: bool,
+    /// It was pressed last, and let go of where it was.
+    pressed: bool,
+}
+
+/// Its button came up, which `pressed` it or dragged it.
+fn lets_go(held: &Entity<Held>, pressed: bool, cx: &mut App) {
+    held.update(cx, |own, cx| {
+        *own = Held {
+            pressed,
+            ..Held::default()
+        };
+        cx.notify();
+    });
+    look::let_go(cx);
 }
 
 /// Whether the one of `of` is held now, which may lie where nothing of it shows for that long.
@@ -107,35 +121,39 @@ impl Grip {
                     true => window.set_window_cursor_style(cursor),
                     false => window.set_cursor_style(cursor, &hitbox),
                 }
+                // Heard always, and not as it is held alone: a press, where it goes from there and the release
+                // may all come before the next frame.
                 let own = state.clone();
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                    let left = phase.bubble() && event.button == MouseButton::Left;
-                    if !left || !hitbox.is_hovered(window) {
+                    if !hitbox.is_hovered(window) {
+                        // A press elsewhere lies between two of its own.
+                        if phase.capture() && own.read(cx).pressed {
+                            own.update(cx, |own, _| own.pressed = false);
+                        }
+                        return;
+                    }
+                    if !phase.bubble() || event.button != MouseButton::Left {
                         return;
                     }
                     cx.stop_propagation();
                     window.prevent_default();
                     look::begin(cx);
-                    // This hears its presses, and nothing else of the edge does.
-                    if event.click_count == 2 {
-                        back(first, cx);
-                        return look::let_go(cx);
-                    }
                     own.update(cx, |own, cx| {
                         own.from = Some((along(event.position), at));
                         own.moved = false;
                         cx.notify();
                     });
                 });
-                if !holds {
-                    return;
-                }
                 let own = state.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    let Held { from, moved } = *own.read(cx);
+                    let Held { from, moved, .. } = *own.read(cx);
                     let Some((from, was)) = from.filter(|_| phase == DispatchPhase::Capture) else {
                         return;
                     };
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        // It was let go of where nobody told of it.
+                        return lets_go(&own, false, cx);
+                    }
                     cx.stop_propagation();
                     let by = (along(event.position) - from).as_f32() * sign;
                     if !moved && by.abs() < FIRM {
@@ -149,14 +167,22 @@ impl Grip {
                     put(want.clamp(low, high).round(), cx);
                 });
                 let own = state.clone();
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && own.read(cx).from.is_some() {
-                        own.update(cx, |own, cx| {
-                            *own = Held::default();
-                            cx.notify();
-                        });
-                        look::let_go(cx);
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    let Held {
+                        from,
+                        moved,
+                        pressed,
+                    } = *own.read(cx);
+                    let is_own = phase == DispatchPhase::Capture && from.is_some();
+                    if !is_own || event.button != MouseButton::Left {
+                        return;
                     }
+                    // Pressed twice, and not dragged the second time.
+                    let twice = pressed && !moved && event.click_count >= 2;
+                    if twice {
+                        back(first, cx);
+                    }
+                    lets_go(&own, !moved && !twice, cx);
                 });
             },
         )

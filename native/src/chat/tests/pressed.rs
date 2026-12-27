@@ -2,7 +2,7 @@
 //! or opening something that takes the end out of sight, has it stay where they are.
 use super::*;
 use crate::look;
-use gpui_kit::{MouseDownEvent, MouseUpEvent, Point, base::ScrollbarHandle as _, size};
+use gpui_kit::{App, MouseDownEvent, MouseUpEvent, Point, base::ScrollbarHandle as _, size};
 
 /// Frames as a display shows them for so long, each of which draws what changed and nothing more.
 pub(super) fn passes(ms: u64, cx: &mut VisualTestContext) {
@@ -243,6 +243,56 @@ fn a_chat_that_is_held_goes_on_once_it_is_let_go_of(cx: &mut TestAppContext) {
         shown.cx.simulate_mouse_move(aside, None, none);
         shown.comes_to_its_end("the pointer went on");
     }
+}
+
+/// The bar of something in the chat is in it as well, such as that of what a command printed in lines wider
+/// than their box: what it moves lies still under the pointer.
+#[gpui_kit::test]
+fn a_chat_is_held_by_the_bar_of_something_in_it(cx: &mut TestAppContext) {
+    let (mut shown, run) = running(cx);
+    shown.cx.update(|_, cx| look::set("do.pace", "live", cx));
+    let long = "It goes on for a while. ".repeat(20);
+    let output = json!({ "truncated": false, "images": [], "imagesOmitted": 0,
+        "stdout": { "text": long, "bytes": long.len(), "complete": true },
+        "stderr": { "text": "", "bytes": 0, "complete": true } });
+    shown
+        .app
+        .answers("read_tool_output", move |_| Ok(output.clone()));
+    let mut printed = ran("long");
+    printed["tool"]["output"] = json!({ "lines": 1, "bytes": long.len() });
+    shown.reports(&run, vec![printed]);
+    shown.comes_to_its_end("what a command printed");
+    shown.reports(&run, (0..4).map(|step| ran(&format!("{step}"))).collect());
+    passes(200, shown.cx);
+    assert!(shown.moves());
+    let bar = |shown: &mut Shown| {
+        let bars = places("thumb/across/", shown.cx);
+        bars.first().expect("the lines are wider than it").1
+    };
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    let before = bar(&mut shown);
+    // What shows with the message that has the pointer does so there too.
+    let above = before.center() - point(px(0.), px(12.));
+    let [on_lines, on_bar] = [above, before.center()].map(|at| {
+        shown.cx.simulate_mouse_move(at, None, none);
+        let pointed = |cx: &App| cx.global::<crate::chat::Pointed>().0.clone();
+        shown.cx.update(|_, cx| pointed(cx))
+    });
+    assert!(on_lines.is_some() && on_bar == on_lines, "{on_bar:?}");
+    shown.cx.simulate_mouse_down(before.center(), left, none);
+    passes(24, shown.cx);
+    let held = bar(&mut shown);
+    shown.reports(&run, vec![ran("last")]);
+    passes(600, shown.cx);
+    let to = before.center() + point(px(30.), px(-80.));
+    shown.cx.simulate_mouse_move(to, left, none);
+    passes(24, shown.cx);
+    let now = bar(&mut shown);
+    assert_eq!(now.top(), held.top(), "it went on under the pointer");
+    let by = (now.left() - held.left()).as_f32();
+    assert!((by - 30.).abs() < 0.6, "it went by {by}");
+    shown.cx.simulate_mouse_up(to, left, none);
+    shown.comes_to_its_end("it was let go of");
 }
 
 /// What a reply comes to shows a few seconds later, so that it can be read: nothing of that is what a press

@@ -349,7 +349,24 @@ async fn a_bar_goes_with_the_pointer(
     let name = stage.named("thumb/across/0000", cx).await?;
     let [x, y, wide, high] = stage.places(cx).await?[&name];
     let at = [x + wide / 2., y + high / 2.];
+    // How much lighter it is there than beside the bar, on the ground of the same box.
+    let stands_out = async |cx: &mut AsyncApp| {
+        let size = WINDOW.map(|length| (length * scale) as u32);
+        let whole = stage.picture(size, cx).await?;
+        let light = |across: f32| {
+            let [across, down] = [across, at[1]].map(|at| (at * scale) as u32);
+            i32::from(whole.get_pixel(across, down).0[1])
+        };
+        anyhow::Ok(light(at[0]) - light(x + wide + 20.))
+    };
+    let away = stands_out(cx).await?;
     stage.point_at(at, cx).await;
+    stage.rest(100, cx).await;
+    let shows = stands_out(cx).await?;
+    ensure!(
+        away.abs() < 4 && shows > 60,
+        "it stands out by {away} without the pointer, and by {shows} with that on it"
+    );
     stage.button(at, true);
     for step in 1..=5 {
         stage.rest(30, cx).await;

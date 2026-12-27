@@ -20,8 +20,10 @@
 /* ---------- edges to drag ---------- */
 .as .side-box .side { flex: none; }
 .as .panel-box { position: relative; display: flex; min-height: 0; } .as .panel-box .panel { flex: none; }
-.as .grip { position: absolute; z-index: 7; top: 0; bottom: 0; right: -5px; width: 10px; cursor: col-resize; touch-action: none; } .as .grip::after { content: ''; position: absolute; top: 14px; bottom: 14px; left: 4px; width: 2px; border-radius: 2px; background: var(--accent-strong); opacity: 0; transition: opacity 0.14s; } .as .grip:hover::after { opacity: 0.7; transition-delay: 0.08s; } .as .grip:focus-visible { outline: 0; } .as .grip:focus-visible::after { opacity: 1; }
-.as .panel-box > .grip { right: auto; left: -5px; } .as[data-side='right'] .side-box > .grip { right: auto; left: -5px; }
+/* An edge that is dragged lies over the part at its right, but for a pixel: at the end of the one at its left stands
+   the scrollbar of that. */
+.as .grip { position: absolute; z-index: 7; top: 0; bottom: 0; right: -7px; width: 8px; cursor: col-resize; touch-action: none; } .as .grip::after { content: ''; position: absolute; top: 14px; bottom: 14px; left: 0; width: 2px; border-radius: 2px; background: var(--accent-strong); opacity: 0; transition: opacity 0.14s; } .as .grip:hover::after { opacity: 0.7; transition-delay: 0.08s; } .as .grip:focus-visible { outline: 0; } .as .grip:focus-visible::after { opacity: 1; }
+.as .panel-box > .grip { right: auto; left: -1px; } .as[data-side='right'] .side-box > .grip { right: auto; left: -1px; }
 .as .grip.flat { inset: -5px 0 auto 0 !important; width: auto; height: 10px; cursor: row-resize; } .as .grip.flat::after { inset: 4px 14px auto; width: auto; height: 2px; }
 .is-sizing, .is-sizing * { cursor: col-resize !important; user-select: none !important; } .is-sizing.y, .is-sizing.y * { cursor: row-resize !important; }
 .as[data-panel='bottom'] .panel-box:not(.over) { height: var(--panel-h); } .as[data-panel='bottom'] .panel-box:not(.over) .panel { width: 100%; } .as[data-panel='bottom'] .sheet.with-panel { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }

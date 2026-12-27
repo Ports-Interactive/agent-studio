@@ -1,14 +1,11 @@
-//! The scrollbars of the whole window under the pointer: each is there to be taken as the pointer comes onto
-//! it, one that shows only with the pointer as well.
-use super::{
-    go,
-    keyboard::{PAGES, WORKFLOW},
-    open, scene, workspace,
-};
+//! The scrollbars of the whole window under the pointer: each is there to be taken as that comes onto it, one
+//! that shows only with the pointer as well, and nothing lies over it.
+use super::{go, keyboard::PAGES, open, scene, workspace};
 use crate::{
     frame,
     model::Place,
     testing::{click, places, settle, thumbs},
+    workflows,
 };
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
@@ -27,21 +24,21 @@ fn are_taken(at: &str, cx: &mut VisualTestContext) -> [usize; 2] {
             cx.simulate_mouse_move(to, None, Modifiers::default());
             cx.run_until_parked();
         }
-        let is_there = thumbs(cx).iter().any(|own| own.contains(&thumb.center()));
-        assert!(
-            is_there,
-            "{at}: {name} at {thumb:?} is gone under the pointer"
-        );
+        let mut all = thumbs(cx).into_iter();
+        let has_it = all.any(|(own, has_pointer)| has_pointer && own.contains(&thumb.center()));
+        assert!(has_it, "{at}: the pointer is not on {name} at {thumb:?}");
     }
     count
 }
 
-/// Those of its chats, such as of the lines a file was changed in and of tabs that have too little room, and
-/// those of its pages.
+/// Those of its chats, such as of the lines a file was changed in and of tabs that have too little room, of its
+/// pages and of a workflow.
 #[gpui_kit::test]
 fn every_scrollbar_of_the_sample_world_is_there_to_be_taken(cx: &mut TestAppContext) {
     let world = workspace("world");
-    let chats = CHATS.map(|name| world["names"][name].as_str().expect(name).to_owned());
+    let named = |own: &serde_json::Value| own.as_str().expect("its id").to_owned();
+    let chats = CHATS.map(|name| named(&world["names"][name]));
+    let flow = named(&world["names"]["flows"]["issues"]);
     let (_, cx) = open(world, Place::Now, cx);
     let mut count = [0; 2];
     let mut at = |name: &str, cx: &mut VisualTestContext| {
@@ -65,22 +62,18 @@ fn every_scrollbar_of_the_sample_world_is_there_to_be_taken(cx: &mut TestAppCont
         });
         at(page, cx);
     }
+    cx.update(|_, cx| workflows::open(&flow, cx));
+    at("a workflow", cx);
     assert!(
         count.iter().all(|count| *count > 3),
         "it has only {count:?}"
     );
 }
 
-#[test]
-fn every_scrollbar_of_the_other_windows_is_there_to_be_taken() {
-    let work = Some("00000000-0000-4000-8000-000000000502");
-    for (app, place) in [
-        ("work", work),
-        ("screens", None),
-        ("workflows", Some(WORKFLOW)),
-    ] {
-        let mut cx = TestAppContext::single();
-        let (_, cx) = scene(app, place, &mut cx);
-        are_taken(app, cx);
-    }
+/// That of tabs in the head of a panel with too little room for them.
+#[gpui_kit::test]
+fn the_scrollbar_of_tabs_with_too_little_room_is_there_to_be_taken(cx: &mut TestAppContext) {
+    let (_, cx) = scene("work", Some("00000000-0000-4000-8000-000000000502"), cx);
+    let [across, _] = are_taken("work", cx);
+    assert!(across > 0, "they have room enough");
 }

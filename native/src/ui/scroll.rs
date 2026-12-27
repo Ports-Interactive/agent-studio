@@ -11,7 +11,7 @@ use crate::{
 };
 use gpui_kit::{
     Along, AnyElement, App, Axis, Bounds, Context, Div, Edges, ElementId, Entity, FocusHandle,
-    Global, Hitbox, HitboxBehavior, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
+    Global, Hitbox, HitboxBehavior, HitboxId, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels,
     Point, RenderOnce, Role, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement, StyleRefinement, Styled, Task, WeakEntity, Window,
@@ -145,6 +145,8 @@ struct Scroller {
     turns: Option<Turns>,
     /// What it moves, and along which axes, as last drawn.
     moves: Option<(Handle, [bool; 2])>,
+    /// Where its bars answer the pointer, as each was drawn last.
+    bars: [Option<HitboxId>; 2],
 }
 
 /// Which pages had more than fits as they were drawn last, along each axis: one that is drawn after it
@@ -202,6 +204,7 @@ impl Scroller {
             guesses: false,
             turns: None,
             moves: None,
+            bars: [None, None],
         }
     }
 
@@ -387,6 +390,24 @@ impl Scroller {
         true
     }
 
+    /// Lets go of a bar that is gone, as once what it moved along fits: nobody hears its button come up there.
+    fn loses(&mut self, shown: [bool; 2], handle: &Handle) {
+        let is_gone = |bar: Option<(Axis, Part)>| bar.is_some_and(|(axis, _)| !shown[at(axis)]);
+        if is_gone(self.over) {
+            self.over = None;
+        }
+        if is_gone(self.held) {
+            if self
+                .held
+                .take()
+                .is_some_and(|(_, part)| part == Part::Thumb)
+            {
+                handle.end_drag();
+            }
+            self.repeats = None;
+        }
+    }
+
     /// Whether a key may scroll it: in a field it moves the caret, and Space presses the control
     /// that has the keyboard.
     fn heeds(&self, event: &KeyDownEvent, window: &Window) -> bool {
@@ -474,7 +495,7 @@ fn bar(
         color(&[Part::On]),
     ];
     let (measured, drawn) = (handle.clone(), handle.clone());
-    let (id, kept) = (id.clone(), kept.clone());
+    let (id, kept, own) = (id.clone(), kept.clone(), kept.clone());
     canvas(
         move |bounds, window, cx| {
             let shown = measured.viewport_bounds().size.along(axis);
@@ -488,10 +509,9 @@ fn bar(
                 place(axis, &bounds, lies.start + lies.length, wide),
             );
             tells(axis, &id, thumb, window, cx);
-            (
-                lies,
-                window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll),
-            )
+            let hitbox = window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
+            own.update(cx, |own, _| own.bars[at(axis)] = Some(hitbox.id));
+            (lies, hitbox)
         },
         move |bounds, (lies, hitbox), window, _| {
             draw(axis, bounds, lies, colors, window);
@@ -616,14 +636,20 @@ fn hears(
             cx.notify();
         });
     });
-    let (state, scrolled, over) = (kept.clone(), handle.clone(), hitbox);
+    // The part of it that has the pointer.
+    let part = move |at: Point<Pixels>, window: &Window| {
+        let has_it = hitbox.is_hovered(window);
+        has_it.then(|| (axis, lies.part(along(at), length)))
+    };
+    let (state, scrolled, now) = (kept.clone(), handle.clone(), part.clone());
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
         if !phase.bubble() {
             return;
         }
+        let now = now(event.position, window);
         // Its button came up where nobody heard of it, as while something else showed here.
         if event.pressed_button.is_none() {
-            lets_go(&state, axis, &scrolled, cx);
+            lets_go(&state, axis, now, &scrolled, cx);
         }
         let at = along(event.position);
         let held = state.read(cx).held;
@@ -635,8 +661,6 @@ fn hears(
             });
             return cx.stop_propagation();
         }
-        let hovers = over.is_hovered(window);
-        let now = hovers.then(|| (axis, lies.part(at, length)));
         let before = state.read(cx).over;
         // Each of two bars speaks for itself.
         if now != before && (now.is_some() || before.is_some_and(|(on, _)| on == axis)) {
@@ -647,15 +671,21 @@ fn hears(
         }
     });
     let (state, scrolled) = (kept.clone(), handle.clone());
-    window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if phase.bubble() {
-            lets_go(&state, axis, &scrolled, cx);
+            lets_go(&state, axis, part(event.position, window), &scrolled, cx);
         }
     });
 }
 
-/// The button that held the scrollbar along `axis` came up.
-fn lets_go(state: &Entity<Scroller>, axis: Axis, scrolled: &Handle, cx: &mut App) {
+/// The button that held the scrollbar along `axis` came up, with the pointer on the part `now` of it.
+fn lets_go(
+    state: &Entity<Scroller>,
+    axis: Axis,
+    now: Option<(Axis, Part)>,
+    scrolled: &Handle,
+    cx: &mut App,
+) {
     if state.read(cx).held.is_none_or(|(on, _)| on != axis) {
         return;
     }
@@ -663,9 +693,19 @@ fn lets_go(state: &Entity<Scroller>, axis: Axis, scrolled: &Handle, cx: &mut App
         if this.held.take() == Some((axis, Part::Thumb)) {
             scrolled.end_drag();
         }
-        this.repeats = None;
+        (this.over, this.repeats) = (now, None);
         cx.notify();
     });
+}
+
+/// Whether the pointer is on the bar of a box, as of one in a message, and not on that of a column.
+pub(crate) fn is_on_bar(window: &Window, cx: &App) -> bool {
+    let all = cx.try_global::<Scrollers>().into_iter();
+    let mut all = all.flat_map(|all| &all.0).filter_map(WeakEntity::upgrade);
+    all.any(|own| {
+        let own = own.read(cx);
+        !own.guesses && own.bars.iter().flatten().any(|bar| bar.is_hovered(window))
+    })
 }
 
 /// How far a box that shows `view` along an axis scrolls on for `part` to show, by no more than it
@@ -797,7 +837,12 @@ fn wheel(
     let redraws = kept.clone();
     canvas(
         move |_, window, cx| {
-            redraws.update(cx, |this, _| this.moves = Some((measured.clone(), axes)));
+            redraws.update(cx, |this, _| {
+                this.moves = Some((measured.clone(), axes));
+                if let Some(shown) = shown {
+                    this.loses(shown, &measured);
+                }
+            });
             // What fits is known only once it was laid out: the scrollbar comes, or goes, with the
             // next frame.
             let now = [Axis::Horizontal, Axis::Vertical]
@@ -993,7 +1038,7 @@ fn thumb(
         look.scrollbar
     };
     let (id, kept, handle) = (id.clone(), kept.clone(), handle.clone());
-    let measured = handle.clone();
+    let (measured, laid) = (handle.clone(), kept.clone());
     canvas(
         move |bounds, window, cx| {
             let handle = measured;
@@ -1022,6 +1067,7 @@ fn thumb(
                 .then(|| window.insert_hitbox(handle.viewport_bounds(), HitboxBehavior::Normal));
             let behavior = HitboxBehavior::BlockMouseExceptScroll;
             let hitbox = window.insert_hitbox(own.dilate(px(2.)), behavior);
+            laid.update(cx, |laid, _| laid.bars[at(axis)] = Some(hitbox.id));
             (own, bar, lies, over, hitbox)
         },
         move |_, (own, bar, lies, over, hitbox), window, _| {

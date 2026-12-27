@@ -181,7 +181,9 @@ Those of the design are in `artifacts/ui-revamp/DESIGN.md` of the checkout it wa
 user's words on each round decide where the two differ. For the window:
 
 - Scrollbars lie over what they scroll and take no room, so nothing moves as a list grows (the user
-  dislikes what moves by itself).
+  dislikes what moves by itself). Nothing lies over them: an edge that is dragged has its place past the bar at its left,
+  over the first pixels of the part at its right, with its line where it was (2026-12-27: it had lain over both by five,
+  and so over two thirds of a bar). The page's copy here does the same (`parts.css`, `flows.css`).
 - The device keeps the look under `agent-studio.look`, only what differs from the first one, beside the
   user's own looks and themes. The first start takes over what Settings → Appearance kept
   (`agent-studio.theme`, `agent-studio.appearance`), which stay as they are for 1.x.

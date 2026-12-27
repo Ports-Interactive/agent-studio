@@ -171,21 +171,22 @@ pub fn drawn(cx: &mut VisualTestContext) -> Vec<String> {
     cx.update(|window, _| shapes(window))
 }
 
-/// The thumbs of the scrollbars that show, each where it lies: what is drawn in their two colors.
-pub fn thumbs(cx: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
+/// The thumbs of the scrollbars that show, each where it lies and whether it has the pointer: what is drawn
+/// in their two colors.
+pub fn thumbs(cx: &mut VisualTestContext) -> Vec<(Bounds<Pixels>, bool)> {
     cx.update(|window, cx| {
         let (look, scale) = (cx.look(), window.scale_factor());
-        let colors = [look.scrollbar, look.scrollbar_held()];
-        let mut own: Vec<Bounds<Pixels>> = Vec::new();
+        let mut own: Vec<(Bounds<Pixels>, bool)> = Vec::new();
         for quad in &window.rendered_scene().quads {
             let bounds = quad.bounds.map(|side| px(side.as_f32() / scale));
             let color = quad.background.as_solid();
-            let is_one = color.is_some_and(|color| colors.contains(&color))
+            let has_pointer = color == Some(look.scrollbar_held());
+            let is_one = (has_pointer || color == Some(look.scrollbar))
                 // Others may have such a color.
                 && bounds.size.width.min(bounds.size.height) < px(9.);
             // In a box with round corners it is drawn in several parts.
-            if is_one && !own.contains(&bounds) {
-                own.push(bounds);
+            if is_one && !own.contains(&(bounds, has_pointer)) {
+                own.push((bounds, has_pointer));
             }
         }
         own

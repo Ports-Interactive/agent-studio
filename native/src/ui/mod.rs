@@ -70,7 +70,7 @@ pub use scroll::{
     Mover, ScrollBox, Scrolls, ScrollsBy, scroll_area, scroll_box, scroll_column, scroll_list,
     scrolls, show_within,
 };
-pub(crate) use scroll::{bring_into_view, has_the_keyboard, of_text as scrolls_text};
+pub(crate) use scroll::{bring_into_view, has_the_keyboard, is_on_bar, of_text as scrolls_text};
 pub use slider::value_slider;
 pub use spoken::spoken;
 use std::collections::BTreeMap;

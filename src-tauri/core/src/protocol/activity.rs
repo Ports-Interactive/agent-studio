@@ -241,6 +241,11 @@ impl ToolActivity {
         }
         tool
     }
+    /// Dates a record of what came about just now, in a reply that began at `origin`.
+    pub fn dated(mut self, origin: Option<std::time::Instant>) -> Self {
+        self.start_ms = origin.map(since);
+        self
+    }
     /// Work a turn the CLI began by itself started in the background while no reply followed
     /// it (`background_work`): a Monitor, or a shell command, named by its description.
     pub fn background_launch(call: &str, monitor: bool, description: Option<&str>) -> Self {
@@ -271,6 +276,10 @@ fn fact(tool: &mut ToolActivity, label: &str, value: impl ToString) {
             value,
         });
     }
+}
+/// How long ago `origin` was, in milliseconds, as a record has it.
+fn since(origin: std::time::Instant) -> u64 {
+    (origin.elapsed().as_millis() as u64).min(progress::MAX_ELAPSED_MS)
 }
 /// Text without control characters other than line breaks and tabs, kept whole.
 fn clean(value: &str) -> String {
@@ -738,8 +747,7 @@ impl ToolDecoder {
         self.origin = Some(origin);
     }
     fn since_origin(&self) -> Option<u64> {
-        self.origin
-            .map(|origin| (origin.elapsed().as_millis() as u64).min(progress::MAX_ELAPSED_MS))
+        self.origin.map(since)
     }
     pub fn owns_codex_thread(&self, thread: &str, root: &str) -> bool {
         thread == root

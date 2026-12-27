@@ -21,7 +21,7 @@ use crate::{
     },
 };
 use gpui_kit::{App, SharedString, Window};
-use std::rc::Rc;
+use std::{cmp::Reverse, rc::Rc};
 
 /// How many pull requests show here, and how many of the last messages with other chats.
 const PULLS: usize = 3;
@@ -287,9 +287,6 @@ fn mail(of: &Of, cx: &App) -> Vec<Mail> {
     let starter = row.and_then(|row| Some(row.started_by.as_ref()?.chat_id.as_ref()));
     let mut all: Vec<Mail> = Vec::new();
     for message in of.chat.read(cx).messages.iter().rev() {
-        if all.len() == MAIL {
-            break;
-        }
         let began = format::parse(&message.created_at);
         // One that had it answer.
         if let Some((from, name)) = writer(message, starter) {
@@ -304,19 +301,24 @@ fn mail(of: &Of, cx: &App) -> Vec<Mail> {
         let mut next = None;
         for tool in message.tools().rev() {
             if all.len() == MAIL {
-                return all;
+                break;
             }
             if let Some(own) = Mail::of(message, tool, workspace) {
+                // One went as its call was done, which may have waited for those before it.
+                let done = tool.start_ms.map(|at| at + tool.elapsed_ms.unwrap_or(0));
                 // Up to 2.0.3 nothing was kept of when one came. Its agent went on once it had read it.
-                let into = tool.start_ms.or(next);
-                let into = into.or_else(|| done_before(message, tool));
+                let into = done.or(next).or_else(|| done_before(message, tool));
                 let at = began.zip(into);
                 let at = at.map(|(began, into)| began + into as format::Millis);
                 all.push(Mail { at, ..own });
             }
             next = tool.start_ms.or(next);
         }
+        if all.len() == MAIL {
+            break;
+        }
     }
+    all.sort_by_key(|own| Reverse(own.at));
     all
 }
 

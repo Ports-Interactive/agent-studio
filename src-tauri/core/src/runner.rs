@@ -321,9 +321,8 @@ impl EventSink {
     }
     /// Sends on the record of a message the reply read just now, with when that was: nothing else of it
     /// tells, and 2.0's window says when each came (`native/src/panel/work.rs`).
-    pub fn heard(&self, mut message: ToolActivity) {
-        let began = self.began();
-        message.start_ms = began.map(|began| began.elapsed().as_millis() as u64);
+    pub fn heard(&self, message: ToolActivity) {
+        let message = message.dated(self.began());
         let _ = self.send(RunEvent::Tool {
             tool: Box::new(message),
         });

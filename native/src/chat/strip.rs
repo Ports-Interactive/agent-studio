@@ -11,6 +11,7 @@ use crate::{
     work::{
         self,
         plan::{progress, progress_while},
+        visual,
     },
 };
 use gpui_kit::{App, Entity, IntoElement as _, SharedString, Window, px};
@@ -19,6 +20,8 @@ use std::collections::HashMap;
 /// What the reply did so many milliseconds into it.
 fn did(message: &Message, at: f64) -> String {
     let calls = message.tools().filter(|tool| tool.parent_id.is_none());
+    // What another chat wrote is nothing it did.
+    let calls = calls.filter(|tool| !visual::does(tool, "receivedMessage"));
     let mut before = calls
         .rev()
         .filter(|tool| tool.start_ms.is_some_and(|from| from as f64 <= at));
@@ -204,4 +207,27 @@ fn facts(of: &Of, cx: &mut App) -> El {
             .press(|_, _, cx| frame::show_in_panel(Tab::Work, None, cx))
     });
     el("span.st-facts").children(changed).children(plan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn what_another_chat_wrote_is_nothing_the_reply_did() {
+        let call = |operation: &str, more: &str, at: u64| {
+            json!({ "type": "activity", "text": "", "tool": { "id": operation, "name": "Call",
+                "category": "tool", "status": "complete", "operation": operation,
+                "command": more, "detail": "Fix the build", "startMs": at } })
+        };
+        let reply: Message = serde_json::from_value(json!({
+            "id": "r", "role": "assistant", "status": "running",
+            "blocks": [call("command", "npm test", 1_000), call("receivedMessage", "", 5_000)],
+        }))
+        .unwrap();
+        assert_eq!(did(&reply, 500.), "Began");
+        assert_ne!(did(&reply, 2_000.), "Began");
+        assert_eq!(did(&reply, 9_000.), did(&reply, 2_000.));
+    }
 }

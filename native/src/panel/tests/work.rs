@@ -647,15 +647,17 @@ fn mark_of(row: &str, desk: &mut Desk) -> String {
 #[gpui_kit::test]
 fn messages_sent_and_received_are_told_apart(cx: &mut TestAppContext) {
     let at = |at: i64| json!({ "startMs": at * MINUTE });
+    let held = json!({ "startMs": 2 * MINUTE, "elapsedMs": 18 * MINUTE });
     let refused = json!({ "status": "error", "startMs": 25 * MINUTE });
     let review = "the chat \"Review of the wind\" (id reviewer)";
     let worked = reply(
         "one",
         json!({ "createdAt": NOON, "durationMs": 60 * MINUTE, "blocks": [
+            // Written before the other came, and held back until the command before it was done.
             ran("a", 1),
+            mailed("sent", "sendMessage", "reviewer", "Thanks, **mended**.", held),
             mailed("came", "receivedMessage", review, "`windAt` is off.", at(8)),
             ran("b", 10),
-            mailed("sent", "sendMessage", "reviewer", "Thanks, **mended**.", at(20)),
             mailed("refused", "sendMessage", "reviewer", "Are you there?", refused),
             mailed("own", "receivedMessage", "Agent Studio", "Your turn has come.", at(26)),
             mailed("last", "receivedMessage", "the Claude session \"notes\"", "Bye.", at(28)),

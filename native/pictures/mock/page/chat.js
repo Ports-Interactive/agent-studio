@@ -81,14 +81,15 @@ const PARTS_OF = {
 /** What a finished reply took, in one quiet line. */
 const After = ({ r, c }) => { const e = r.end, open = (fn) => () => fn(); return html`<div class="after">${e.how === 'stopped' && html`<span class="stopped">Stopped</span>`}<button type="button" title="Time and cost" onClick=${open(() => showTab('work', { kind: 'time' }))}>${time(e.took)}<span>${dollars(e.cost)}</span></button>${e.files > 0 && html`<button type="button" title="Its changes" onClick=${open(() => { S.scope = 'reply'; S.scopeOf = e.n; showTab('changes'); })}>${many(e.files, 'file')} <b class="add">+${e.add}</b>${e.del > 0 && html` <b class="del">−${e.del}</b>`}</button>`}${e.steps && html`<button type="button" title="Its plan" onClick=${open(() => showTab('work'))}>Plan ${e.steps.filter((s) => s[1] === 'done').length}/${e.steps.length}</button>`}<span class="hovered">${html`<${IB} n="copy" s=${14} t="Copy" click=${() => copyText(r.parts.filter((p) => p.k === 'say').map((p) => p.full).join('\n\n'))} /><${IB} n="git-fork" s=${14} t="Fork from here" click=${() => fork(c)} />`}${e.files > 0 && html`<${IB} n="undo-2" s=${14} t="Undo edits" click=${() => dialog('undo', { c: c.id, n: e.n })} />`}</span></div>`; };
 /** A finished reply in two: the work that folds, and what stays in sight, which is what it said at the end with the
-    visuals among it, and below that a card for all it made. A message that steered it begins another stretch. */
-const splits = new WeakMap(), CARDS_ = /^(made|pr|chat|flow)$/;
+    visuals among it, and below that a card for all it made. The chats it started are part of its work. A message that
+    steered it begins another stretch. */
+const splits = new WeakMap(), CARDS_ = /^(made|pr|flow)$/;
 function toldOf(r) {
   if (r.end && splits.has(r)) return splits.get(r); const segs = [{ me: null, all: [] }]; for (const p of r.parts) if (p.k === 'me') segs.push({ me: p, all: [] }); else segs.at(-1).all.push(p);
   segs.forEach((s, i) => {
     const at = s.all.findLastIndex((p) => /^(work|mail|hold|limit|compact|approve|ask)$/.test(p.k)), said = (p) => p.k === 'say' && p.full, cards = s.all.filter((p) => CARDS_.test(p.k)), last = i === segs.length - 1;
     let tail = last ? s.all.slice(at + 1).filter((p) => said(p) || p.k === 'show') : []; if (last && !tail.some(said)) tail = [s.all.findLast(said), ...tail].filter(Boolean); if (r.end) tail.push(...s.all.filter((p) => p.k === 'fail' && !p.done));
-    s.outs = [...tail, ...cards]; s.past = s.all.filter((p) => !s.outs.includes(p) && p.k !== 'switch' && (p.k !== 'say' || p.full)); if (!s.past.some((p) => /^(work|mail)$/.test(p.k))) { s.outs = s.all.filter((p) => !/^(chapter|switch)$/.test(p.k) && (p.k !== 'say' || p.full)); s.past = []; } s.answer = s.outs.find(said)?.id;
+    s.outs = [...tail, ...cards]; s.past = s.all.filter((p) => !s.outs.includes(p) && p.k !== 'switch' && (p.k !== 'say' || p.full)); if (!s.past.some((p) => /^(work|mail)$/.test(p.k))) { s.outs = s.all.filter((p) => !/^(chapter|switch|chat)$/.test(p.k) && (p.k !== 'say' || p.full)); s.past = []; } s.answer = s.outs.find(said)?.id;
   });
   if (r.end) splits.set(r, segs); return segs;
 }

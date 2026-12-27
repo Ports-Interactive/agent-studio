@@ -1,6 +1,7 @@
 //! The cards of a reply beside its words: what it asked, the pages and screens it made and the chats it
 //! started. While it runs each stands at the call it came of, and what waits for the user at its end.
-//! Once it ended what was asked stays in its work, and what it made follows its answer.
+//! Once it ended what was asked stays in its work, what it made follows its answer, and the chats it
+//! started have none.
 use super::{
     entry::{card, placed},
     people, started,
@@ -129,8 +130,14 @@ impl Cards {
             };
             (kind, card(piece, !runs).into())
         });
-        let started = started::cards(of, !runs, cx).into_iter();
-        let started = started.map(|own| (Kind::Chat, placed(own, !runs).into()));
+        // Afterwards its work says that it started them, and the side panel lists them for good.
+        let started = match runs {
+            true => started::cards(of, cx),
+            false => Vec::new(),
+        };
+        let started = started
+            .into_iter()
+            .map(|own| (Kind::Chat, placed(own, false).into()));
         let calls_one = |tool: &Tool| Kind::of(tool) == Some(Kind::Flow);
         let flows = of
             .read(cx)

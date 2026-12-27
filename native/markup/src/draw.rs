@@ -961,28 +961,55 @@ pub(crate) fn round_within(
     let _ = window.paint_mask(bounds, key, still, moves, color, &mut draw);
 }
 
-/// The line of a box of `laid` turned by so many degrees, from the box's own corner on, all in pixels of
-/// the display. As a browser has it, the box is as large as whole ones and the line as wide, and both turn
-/// around the middle of what was laid out.
-fn turned_sides(laid: Size<f32>, widths: Edges<f32>, turned: f32) -> Option<Path> {
-    let [wide, high] = [laid.width, laid.height].map(|side| (side + 0.5 + 1. / 256.).floor());
-    let whole = widths.map(|width| match *width > 0. {
-        true => width.floor().max(1.),
-        false => 0.,
-    });
-    let mut path = PathBuilder::new();
-    for (width, [left, top, right, bottom]) in [
-        (whole.top, [0., 0., wide, whole.top]),
-        (whole.right, [wide - whole.right, 0., wide, high]),
-        (whole.bottom, [0., high - whole.bottom, wide, high]),
-        (whole.left, [0., 0., whole.left, high]),
-    ] {
-        if width > 0. {
-            path.push_rect(Rect::from_ltrb(left, top, right, bottom)?);
+/// The line of a turned box, in pixels of the display from the corner of that box on: its outline, and the
+/// whole pixels it reaches.
+struct TurnedLine {
+    path: Path,
+    from: (f32, f32),
+    size: Size<f32>,
+}
+
+impl TurnedLine {
+    /// That of a box of `laid` turned by so many degrees. As a browser has it, the box is as large as whole
+    /// pixels and its line as wide, and both turn around the middle of what was laid out.
+    fn new(laid: Size<f32>, widths: Edges<f32>, turned: f32) -> Option<Self> {
+        let [wide, high] = [laid.width, laid.height].map(|side| (side + 0.5 + 1. / 256.).floor());
+        let whole = widths.map(|width| match *width > 0. {
+            true => width.floor().max(1.),
+            false => 0.,
+        });
+        let mut path = PathBuilder::new();
+        for (width, [left, top, right, bottom]) in [
+            (whole.top, [0., 0., wide, whole.top]),
+            (whole.right, [wide - whole.right, 0., wide, high]),
+            (whole.bottom, [0., high - whole.bottom, wide, high]),
+            (whole.left, [0., 0., whole.left, high]),
+        ] {
+            if width > 0. {
+                path.push_rect(Rect::from_ltrb(left, top, right, bottom)?);
+            }
         }
+        let turn = Transform::from_rotate_at(turned, laid.width / 2., laid.height / 2.);
+        let path = path.finish()?.transform(turn)?;
+        let reach = path.bounds();
+        let from = (reach.left().floor(), reach.top().floor());
+        let size = size(
+            reach.right().ceil() - from.0,
+            reach.bottom().ceil() - from.1,
+        );
+        Some(Self { path, from, size })
     }
-    let turn = Transform::from_rotate_at(turned, laid.width / 2., laid.height / 2.);
-    path.finish()?.transform(turn)
+
+    /// How much of each pixel of a mask of `size` it covers, row by row, `FINE` of them in one of the display's.
+    fn mask(&self, size: Size<u32>) -> Vec<u8> {
+        let Some(mut mask) = Mask::new(size.width, size.height) else {
+            return vec![0; (size.width * size.height) as usize];
+        };
+        let (left, top) = self.from;
+        let to = Transform::from_translate(-left, -top).post_scale(FINE, FINE);
+        mask.fill_path(&self.path, FillRule::Winding, true, to);
+        mask.take()
+    }
 }
 
 /// Draws the line of a box that is turned, as a check mark is two sides of one. The box begins at a whole pixel
@@ -1000,27 +1027,16 @@ pub(crate) fn turned_line(
         .size
         .map(|side| (side.as_f32() * 64.).round() / 64. * scale);
     let widths = widths.map(|width| width.as_f32() * scale);
-    let Some(path) = turned_sides(laid, widths, turned) else {
+    let Some(own) = TurnedLine::new(laid, widths, turned) else {
         return;
     };
-    let reach = path.bounds();
-    let (left, top) = (reach.left().floor(), reach.top().floor());
-    let (right, bottom) = (reach.right().ceil(), reach.bottom().ceil());
-    let own = |length: f32| px(length / scale);
-    let area = Bounds::new(
-        bounds.origin + point(own(left), own(top)),
-        size(own(right - left), own(bottom - top)),
-    );
+    let (left, top) = own.from;
+    let from = point(px(left / scale), px(top / scale));
+    let area = Bounds::new(bounds.origin + from, own.size.map(|side| px(side / scale)));
     let key = format!("turned-{turned}-{laid:?}-{widths:?}");
     let still = TransformationMatrix::unit();
     let mut draw = |size: Size<gpui_kit::DevicePixels>, _: Size<f32>| {
-        let size = size.map(|side| i32::from(side) as u32);
-        let Some(mut mask) = Mask::new(size.width, size.height) else {
-            return vec![0; (size.width * size.height) as usize];
-        };
-        let to = Transform::from_translate(-left, -top).post_scale(FINE, FINE);
-        mask.fill_path(&path, FillRule::Winding, true, to);
-        mask.take()
+        own.mask(size.map(|side| i32::from(side) as u32))
     };
     let _ = window.paint_mask(area, key.into(), still, pulsing(), color, &mut draw);
 }
@@ -1201,32 +1217,34 @@ mod tests {
             bottom: 3.,
             ..Edges::default()
         };
-        let path = turned_sides(size(7.5, 11.25), two, 42.).expect("it has sides");
-        let mut mask = Mask::new(14, 11).unwrap();
-        let from = Transform::from_translate(3., -2.);
-        mask.fill_path(&path, FillRule::Winding, true, from);
-        let signs = mask.data().iter().map(|covered| match covered {
-            217.. => '#',
-            128.. => '+',
-            39.. => '-',
-            _ => '.',
-        });
-        let signs: String = signs.collect();
-        let rows: Vec<&str> = (0..11).map(|row| &signs[row * 14..][..14]).collect();
+        let line = TurnedLine::new(size(7.5, 11.25), two, 42.).expect("it has sides");
+        assert_eq!((line.from, line.size), ((-3., 2.), size(14., 11.)));
+        // Two by two its pixels are one of the display's. None is near to half covered.
+        let mask = line.mask(size(28, 22));
+        assert_eq!(mask.len(), 28 * 22);
+        let sign = |x: usize, y: usize| {
+            let four = [(0, 0), (1, 0), (0, 1), (1, 1)];
+            let four = four.map(|(dx, dy)| u32::from(mask[(y * 2 + dy) * 28 + x * 2 + dx]));
+            let covered = four.iter().sum::<u32>() / 4;
+            if covered > 131 { '#' } else { '.' }
+        };
+        let rows: Vec<String> = (0..11)
+            .map(|y| (0..14).map(|x| sign(x, y)).collect())
+            .collect();
         assert_eq!(
             rows,
             [
-                "...........-..",
-                "..........+#+.",
-                ".........+###-",
-                ".-#-....-###+.",
-                "-###-..-###+..",
-                "-####--###+...",
-                ".-#######+....",
+                "..............",
+                "..........###.",
+                ".........####.",
+                "..#......####.",
+                ".###....####..",
+                ".####..####...",
+                "..########....",
                 "...######.....",
-                "....+###-.....",
-                ".....+#-......",
-                "......-.......",
+                "....####......",
+                ".....##.......",
+                "..............",
             ],
             "{rows:#?}"
         );

@@ -265,7 +265,7 @@ fn questions_are_answered_together_and_nothing_goes_before_send(cx: &mut TestApp
 }
 
 /// Send stands at the end of the card, how far it is beside it, and what leaves it to the agent at the beginning,
-/// also where they take a line each.
+/// however narrow the card is.
 #[gpui_kit::test]
 fn send_stands_at_the_end_of_the_card(cx: &mut TestAppContext) {
     let mut window = open(json!({}), cx);
@@ -273,16 +273,23 @@ fn send_stands_at_the_end_of_the_card(cx: &mut TestAppContext) {
     window.click("option-0");
     window.is_read("1 of 3 answered");
     window.is_read("Decide the rest yourself");
-    for (wide, together) in [(600., true), (220., false)] {
-        window.wide.set(wide);
-        let [option, leave, send] = ["option-0", "leave", "send"].map(|part| {
+    let mut lines = Vec::new();
+    for wide in (200_u16..=600).step_by(20) {
+        window.wide.set(wide.into());
+        let parts = ["option-0", "leave", "sends", "send"];
+        let [option, leave, sends, send] = parts.map(|part| {
             let part = format!("question/{ASKED}/{part}");
             place(&part, window.cx).expect("it shows")
         });
         assert_eq!(leave.left(), option.left(), "{wide} wide");
         assert_eq!(send.right(), option.right(), "{wide} wide");
-        assert_eq!(leave.bottom() > send.top(), together, "{wide} wide");
+        // How far it is goes with it.
+        assert_eq!(sends.right(), send.right(), "{wide} wide");
+        assert!(sends.left() < send.left(), "{wide} wide");
+        lines.push(leave.bottom() > send.top());
     }
+    lines.dedup();
+    assert_eq!(lines, [false, true], "two lines, then one");
 }
 
 #[gpui_kit::test]
@@ -577,6 +584,26 @@ fn an_mcp_form_sends_what_was_entered_as_it_is_typed(cx: &mut TestAppContext) {
         "revision": 2, "status": "accepted", "mode": "form", "serverName": "Booking server" } }),
     );
     window.is_read("Booking server, request accepted");
+}
+
+/// The row that ends its card begins with Send and has Cancel at its end, however narrow the card is.
+#[gpui_kit::test]
+fn cancel_stands_at_the_end_of_an_mcp_request(cx: &mut TestAppContext) {
+    let mut window = open(json!({}), cx);
+    window.is_asked("form");
+    let mut lines = Vec::new();
+    for wide in (120_u16..=600).step_by(20) {
+        window.wide.set(wide.into());
+        let [option, send, cancel] = ["Seat/true", "send", "cancel"].map(|part| {
+            let part = format!("elicitation/{FORM}/{part}");
+            place(&part, window.cx).expect("it shows")
+        });
+        assert_eq!(send.left(), option.left(), "{wide} wide");
+        assert_eq!(cancel.right(), option.right(), "{wide} wide");
+        lines.push(send.bottom() > cancel.top());
+    }
+    lines.dedup();
+    assert_eq!(lines, [false, true], "two lines or more, then one");
 }
 
 #[gpui_kit::test]

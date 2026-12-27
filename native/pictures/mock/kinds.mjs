@@ -28,5 +28,7 @@ export const kinds = () => {
   CHATS.at(-1).log.find((one) => one.k === 'me').images = ['before', 'after'];
   chat('making', 'Being made', 'Are the icons there?', [P('Not yet.')], { asked: 'Draw three of them.', beats: [B.say('Three drawings of the same lantern, from plain to night.'), B.make(['iconA', 'iconB', 'iconC'])] });
   chat('several', 'Several answers', 'Is the wind there?', [P('Not yet.')], { asked: 'Then put it on the page.', beats: [B.ask([{ ask: 'Where should the wind stand?', several: true, options: [['Below the chart', 'An arrow for each hour'], ['On the map', 'One for each harbour'], ['In the table', 'A column of its own']] }])] });
+  // One that asks tells of it over the page, which belongs to none of these.
+  S.alerts = [];
   draw();
 };

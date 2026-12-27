@@ -131,14 +131,19 @@ try {
   pass('while it works it lies under the chat’s row, which waits for it');
 
   // The reply that started it ended, so it has no card of it: a card says its state after a space.
-  assert.deepEqual(await window.parts('Button', new RegExp(`^${title} `)), []);
+  // What names chats may have begun the name of its starter with the same words.
+  const cards = async () => {
+    const named = await window.parts('Button', new RegExp(`^${title} `));
+    return named.filter(({ name }) => !name.startsWith(saved().starter.title));
+  };
+  assert.deepEqual(await cards(), []);
   await window.click('Button', 'Work history');
   await until('What started it', async () => {
     const lines = await window.parts('Button', new RegExp(`^Started the chat ${title}( |$)`));
     return lines.length === 1;
   });
   await picture('history');
-  assert.deepEqual(await window.parts('Button', new RegExp(`^${title} `)), []);
+  assert.deepEqual(await cards(), []);
   await window.click('Button', 'Work history');
   pass('the reply that started it shows no card of it once it ended, and its work names it');
 

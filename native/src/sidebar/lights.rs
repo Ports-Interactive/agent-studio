@@ -45,6 +45,8 @@ pub struct Light {
     pub mail: Option<SharedString>,
     /// How far its agent is with the plan it goes through, while it works, asks or waits for something.
     pub plan: Option<Progress>,
+    /// What works is a compaction of the app's own, beside a chat that is idle: it is its reader's turn there still.
+    pub aside: bool,
     /// The chat it is about: the one it is of, or of a comparison the run that does what it says.
     pub by: Option<SharedString>,
     /// Its reader has the steps stand around it.
@@ -78,6 +80,7 @@ impl Light {
             brief,
             mail,
             plan: None,
+            aside: false,
             by: None,
             rings: false,
             of: None,
@@ -259,7 +262,8 @@ fn told(id: &SharedString, compared: bool, cx: &mut App) -> Light {
     let voice: Row = voice.unwrap_or(&row).clone();
     let mail = board.mail.get(id).and_then(|mail| written(mail, workspace));
     drop(board);
-    let unread = watch.read(cx).is_unread(id);
+    // What a chat did for the one that started it is that one's to tell.
+    let unread = watch.read(cx).is_unread(id) && !started::works_for_starter(&row, None);
     let lit = |state: State, why: String| Light {
         by: Some(voice.id.clone()),
         ..Light::new(Some(state), why, mail.clone())
@@ -297,6 +301,17 @@ fn told(id: &SharedString, compared: bool, cx: &mut App) -> Light {
         let light = amid(&voice, State::Waits(Some(left)), why);
         return light.in_short(limited(&voice, now));
     }
+    // One that failed needs its reader, whatever of its chat still runs. The app's own compaction of an idle chat is
+    // no reply of theirs, failed or not.
+    let failed = voice.latest_reply();
+    let failed = failed.filter(|last| unread && last.status == Status::Error);
+    if let Some(failed) = failed.filter(|_| reply.is_none()) {
+        let light = lit(State::Failed, "Failed".into());
+        return match failed.error.as_deref().and_then(work::first_line) {
+            Some(error) => light.in_short(error),
+            None => light,
+        };
+    }
     let names: Vec<&str> = runs.iter().map(AsRef::as_ref).collect();
     let marks = reservations::marks(&names, cx);
     let waits = |mark: &&reservations::Mark| {
@@ -333,7 +348,10 @@ fn told(id: &SharedString, compared: bool, cx: &mut App) -> Light {
             Some(mark) => mark.title.to_string(),
             None => "Working".to_owned(),
         };
-        return amid(&voice, State::Works, why);
+        return Light {
+            aside: rests,
+            ..amid(&voice, State::Works, why)
+        };
     }
     let monitors = runs.iter().map(|run| work::monitors(run, cx));
     let watches: usize = monitors.map(|own| own.running).sum();
@@ -378,16 +396,7 @@ fn told(id: &SharedString, compared: bool, cx: &mut App) -> Light {
         }
     }
     if unread {
-        let failed = voice.last().filter(|last| last.status == Status::Error);
-        let Some(failed) = failed else {
-            return lit(State::Done, "New reply".into());
-        };
-        let error = failed.error.as_deref().and_then(work::first_line);
-        let light = lit(State::Failed, "Failed".into());
-        return match error {
-            Some(error) => light.in_short(error),
-            None => light,
-        };
+        return lit(State::Done, "New reply".into());
     }
     let snoozed = actions::snoozed(id, cx).is_some();
     Light::new(None, if snoozed { "Snoozed" } else { "" }, mail)

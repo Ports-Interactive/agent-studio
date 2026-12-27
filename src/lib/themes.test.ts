@@ -83,6 +83,9 @@ describe('built-in themes', () => {
         expect(ratio(shown.muted, ground), `${each.name} muted`).toBeGreaterThanOrEqual(4.5);
         expect(ratio(tokens['--accent-text'], ground), each.name).toBeGreaterThanOrEqual(4.5);
       }
+      const quiet = ratio(tokens['--text-quiet'], shown.sidebar);
+      expect(quiet, `${each.name} chat at work`).toBeGreaterThanOrEqual(4.45);
+      expect(quiet, each.name).toBeLessThanOrEqual(ratio(shown.muted, shown.sidebar) + 0.05);
       expect(ratio(tokens['--accent-fg'], shown.accent), each.name).toBeGreaterThanOrEqual(4.5);
       for (const key of ['success', 'warning', 'danger', 'info'] as const)
         expect(ratio(shown[key], shown.background), `${each.name} ${key}`).toBeGreaterThanOrEqual(
@@ -171,6 +174,8 @@ describe('a theme’s tokens', () => {
         expect(onBackground(tokens['--text-prose']), same).toBeGreaterThanOrEqual(4.5);
         expect(contrast(rgb(shown.text), rgb(shown.sidebar)), same).toBeGreaterThanOrEqual(4.4);
         expect(onBackground(shown.secondary), same).toBeGreaterThanOrEqual(3);
+        for (const color of [shown.muted, tokens['--text-quiet']])
+          expect(contrast(rgb(color), rgb(shown.sidebar)), same).toBeGreaterThanOrEqual(2.95);
         expect(onBackground(shown.danger), same).toBeGreaterThanOrEqual(3);
         expect(
           contrast(rgb(tokens['--accent-fg']), rgb(shown.accent)),
@@ -178,6 +183,15 @@ describe('a theme’s tokens', () => {
         ).toBeGreaterThanOrEqual(3.5);
         expect(contrast(rgb(shown.keyword), rgb(shown.code)), same).toBeGreaterThanOrEqual(3);
       }
+  });
+
+  it('keep a chat at work readable on a sidebar its muted text is named after', () => {
+    const { tokens, shown } = themeLook(
+      theme({ background: '#000000', text: '#ffffff', sidebar: '#646464', muted: '#646464' }),
+    );
+    const onSidebar = (color: string) => contrast(rgb(color), rgb(shown.sidebar));
+    expect(onSidebar(shown.muted)).toBeGreaterThanOrEqual(2.95);
+    expect(onSidebar(tokens['--text-quiet'])).toBeGreaterThanOrEqual(2.95);
   });
 
   it('stand further apart with more contrast, closer with less', () => {

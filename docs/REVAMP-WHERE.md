@@ -24,6 +24,7 @@ be lost on the way: a part is done once each of its lines works.
 | Plan count | A ring around the light that fills with the steps done and the one under way; the count on hover |
 | Running time | Stays |
 | Green dot for finished, stopped and failed replies | A blue disc with a check for finished, a red one for failed |
+| New: names are grey while their chats work and white once it is your turn, and a row has the color of its light until you saw it | Chat in the list; how grey, the faded icons and the colors can each be chosen |
 | Sub-agents, started chats and runs under a row | Those at work stay there; what has finished is on the Work tab |
 | The wire of a message between chats | Stays, and the letter lies there until it is read |
 | Menu of a row: fork, snooze, pin, worktree, delete | The same menu as ⋯ in the chat, with Rename, which is new |

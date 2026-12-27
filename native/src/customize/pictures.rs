@@ -2,7 +2,7 @@
 //! names: the design's own (native/pictures/mock/page/studio.js), whose colors its sheets give them, and those of
 //! what the window alone has.
 
-pub const PICTURES: [(&str, &str); 94] = [
+pub const PICTURES: [(&str, &str); 98] = [
     (
         "chat.folds/end",
         r#"<rect class="f" x="2" y="2" width="60" height="40" rx="4"/><path class="o" d="M9 10l3 2.6-3 2.6"/><rect class="l" x="16" y="11.5" width="22" height="2" rx="1"/><rect class="t" x="9" y="22" width="46" height="2" rx="1"/><rect class="t" x="9" y="29" width="36.800000000000004" height="2" rx="1"/>"#,
@@ -300,6 +300,22 @@ pub const PICTURES: [(&str, &str); 94] = [
     (
         "panel.at/right",
         r#"<rect class="f" x="2" y="2" width="60" height="40" rx="4"/><rect class="a" x="42" y="2" width="20" height="40" rx="4"/><rect class="l" x="8" y="12" width="28" height="2" rx="1"/><rect class="l" x="8" y="19" width="22.400000000000002" height="2" rx="1"/><rect class="l" x="8" y="26" width="25.76" height="2" rx="1"/>"#,
+    ),
+    (
+        "row.fade/little",
+        r#"<rect class="f" x="2" y="2" width="60" height="40" rx="4"/><rect class="t" x="8" y="10" width="38" height="2.4" rx="1" opacity="0.7"/><rect class="t" x="8" y="21" width="46" height="2.4" rx="1"/><rect class="t" x="8" y="32" width="32" height="2.4" rx="1" opacity="0.7"/>"#,
+    ),
+    (
+        "row.fade/lot",
+        r#"<rect class="f" x="2" y="2" width="60" height="40" rx="4"/><rect class="t" x="8" y="10" width="38" height="2.4" rx="1" opacity="0.25"/><rect class="t" x="8" y="21" width="46" height="2.4" rx="1"/><rect class="t" x="8" y="32" width="32" height="2.4" rx="1" opacity="0.25"/>"#,
+    ),
+    (
+        "row.fade/medium",
+        r#"<rect class="f" x="2" y="2" width="60" height="40" rx="4"/><rect class="t" x="8" y="10" width="38" height="2.4" rx="1" opacity="0.45"/><rect class="t" x="8" y="21" width="46" height="2.4" rx="1"/><rect class="t" x="8" y="32" width="32" height="2.4" rx="1" opacity="0.45"/>"#,
+    ),
+    (
+        "row.fade/off",
+        r#"<rect class="f" x="2" y="2" width="60" height="40" rx="4"/><rect class="t" x="8" y="10" width="38" height="2.4" rx="1"/><rect class="t" x="8" y="21" width="46" height="2.4" rx="1"/><rect class="t" x="8" y="32" width="32" height="2.4" rx="1"/>"#,
     ),
     (
         "row.lines/1",

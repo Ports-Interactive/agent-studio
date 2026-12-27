@@ -1,6 +1,8 @@
 //! The row of a chat: what it uses, its name, and its one light, with the step of its plan and how long
 //! it has been at it. And the chats that are back, atop the list.
-use super::{Drawing, act, answers, began, button, named, peeked, print_of, project, runs, used};
+use super::{
+    Drawing, act, answers, began, button, named, peeked, print_of, project, runs, stands, used,
+};
 use crate::{
     composer, customize, frame,
     kit::{self, El, el, ib, icon},
@@ -51,16 +53,28 @@ pub(in crate::sidebar) fn open(id: &SharedString, apart: bool, window: &mut Wind
     }
 }
 
-/// How much works under the row of the chat `id`, once its reader folded that away.
-fn folded(id: &SharedString, voice: &Row, of: &Drawing, cx: &mut App) -> Option<usize> {
+/// What works under the row of a chat once its reader folded that away.
+struct Folded {
+    count: usize,
+    /// The first of the chats there that waits for its reader's answer.
+    asks: Option<SharedString>,
+}
+
+fn folded(id: &SharedString, voice: &Row, of: &Drawing, cx: &mut App) -> Option<Folded> {
     if !lists(cx).read(cx).is_folded(&under_key(id)) {
         return None;
     }
     let board = of.shown.board.borrow();
     let workspace = cx.model().workspace.read(cx);
     let started = board.under.rows.get(id).into_iter().flatten();
-    let works = started.filter(|id| workspace.row(id).is_some_and(started::at_work));
-    Some(voice.agents().len() + works.count()).filter(|count| *count > 0)
+    let started = started.filter_map(|id| workspace.row(id));
+    let works: Vec<&Row> = started.filter(|row| started::at_work(row)).collect();
+    let asks = |row: &&&Row| started::standing(row) == started::Standing::Asking;
+    let count = voice.agents().len() + works.len();
+    (count > 0).then(|| Folded {
+        count,
+        asks: works.iter().find(asks).map(|row| row.title.clone()),
+    })
 }
 
 /// A chat's own row.
@@ -122,7 +136,17 @@ pub(in crate::sidebar) fn chat(
     notes.extend((!light.why.is_empty()).then(|| light.told()));
     notes.extend(light.mail.as_ref().map(ToString::to_string));
     let below = folded(id, &voice, of, cx);
-    notes.extend(below.map(|count| format!("{count} folded below")));
+    let asks_below = below.as_ref().and_then(|below| below.asks.clone());
+    notes.extend(
+        below
+            .as_ref()
+            .map(|below| format!("{} folded below", below.count)),
+    );
+    notes.extend(
+        asks_below
+            .as_ref()
+            .map(|title| format!("{title} waits for you")),
+    );
     let mark = match compared {
         Some(_) => Some(icon("columns-3", 16.)),
         None => own.row.print.then(|| print_of(&used, 17., own.row.account)),
@@ -134,7 +158,10 @@ pub(in crate::sidebar) fn chat(
     };
     let end = el("span.end")
         .children(project.filter(|_| names && !says_where))
-        .children(below.map(|count| el("small").child(format!("+{count}"))))
+        .children(below.map(|below| {
+            let count = el("small").child(format!("+{}", below.count));
+            count.class_if(below.asks.is_some(), "needs")
+        }))
         .children(time)
         .children(light.draw());
     let (list, opened) = (of.list.clone(), id.clone());
@@ -161,7 +188,14 @@ pub(in crate::sidebar) fn chat(
         });
     let middle = id.clone();
     let archivable = !row.archived && actions::can_archive(id, cx);
-    let whole = customize::part(el("div.row"), "row", customize::of(id), current)
+    let whole = customize::part(el("div.row"), "row", customize::of(id), current);
+    // What asks is out of sight there, and its row says so in its place.
+    let whole = match (of.shown.scope, asks_below) {
+        (Scope::Active, Some(_)) => whole.class("yours").class("is-needs"),
+        (Scope::Active, None) => stands(whole, &light, true),
+        _ => whole,
+    };
+    let whole = whole
         .class_if(current, "on")
         .class_if(two, "two")
         .class_if(is_parted, "parted")
@@ -206,16 +240,16 @@ pub(in crate::sidebar) fn peg(
     id: &SharedString,
     title: SharedString,
     used: &super::Used,
-    light: Option<El>,
+    light: &lights::Light,
     on: bool,
 ) -> El {
     let (opened, apart, menu) = (id.clone(), id.clone(), id.clone());
-    let own = el("button.peg")
+    let own = stands(el("button.peg"), light, true)
         .key(super::super::lines::chat_key(id))
         .class_if(on, "on")
         .says(title)
         .child(print_of(used, 22., true))
-        .children(light)
+        .children(light.draw())
         .press(move |press, window, cx| {
             let apart = press.event.modifiers().secondary(cx);
             open(&opened, apart, window, cx);
@@ -304,7 +338,7 @@ pub(in crate::sidebar) fn backs(
                 })
         });
         group = group.child(
-            el("div.row")
+            el("div.row.yours")
                 .key(SharedString::from(format!("card:{id}")))
                 .class_if(why.is_some(), "two")
                 .class_if(current, "on")

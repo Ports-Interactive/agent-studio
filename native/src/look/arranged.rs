@@ -50,6 +50,8 @@ choices! {
     Find { Field = "field", Icon = "icon" }
     List { Chats = "chats", History = "history", Screens = "screens", Flows = "flows" }
     Subs { All = "all", Chats = "chats", Off = "off" }
+    /// How grey the names of the chats get that work by themselves.
+    Fade { Off = "off", Little = "little", Medium = "medium", Lot = "lot" }
     Width { Narrow = "narrow", Normal = "normal", Wide = "wide", Full = "full" }
     Mine { Bubble = "bubble", Plain = "plain" }
     Marks { Print = "print", Tile = "tile", Name = "name", None = "none" }
@@ -124,6 +126,11 @@ pub struct Rows {
     pub time: bool,
     pub subs: Subs,
     pub wire: bool,
+    pub fade: Fade,
+    /// The marks of those chats step back too.
+    pub dim: bool,
+    /// The row of a chat has the color of its light while that is about its reader.
+    pub lit: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -300,6 +307,9 @@ impl Default for Arranged {
                 time: true,
                 subs: Subs::All,
                 wire: true,
+                fade: Fade::Lot,
+                dim: true,
+                lit: true,
             },
             top: Top { tabs: true },
             head: named(&["pr", "archive", "more", "panel"]),

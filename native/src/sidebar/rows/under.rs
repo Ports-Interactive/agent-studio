@@ -2,7 +2,7 @@
 //! chats of runs. What has ended is on the Work tab of the chat.
 use super::{
     Drawing, act, answers, began, button, chat::open as open_row, flows::open_run, named,
-    of_account, peeked, print_of, runs, used,
+    of_account, peeked, print_of, runs, stands, used,
 };
 use crate::{
     customize,
@@ -69,7 +69,7 @@ pub(in crate::sidebar) fn agent(
             actions::open(&of_chat, cx);
             panels::open(&of_chat, beside.clone(), cx);
         });
-    sub(id, current).child(face)
+    sub(id, current).class("at-work").child(face)
 }
 
 /// A chat under another: one its agent started, or one of a run it works for.
@@ -120,7 +120,9 @@ fn chat_under(id: &SharedString, kind: &str, held: &FocusHandle, of: &Drawing, c
             },
         )
     });
-    let whole = sub(id, current).child(face).children(away);
+    let whole = stands(sub(id, current), &light, true)
+        .child(face)
+        .children(away);
     let whole = match kind {
         "started" => answers(whole, Of::Started(id.clone()), of),
         _ => whole,
@@ -169,5 +171,6 @@ pub(in crate::sidebar) fn waiting_run(
         .child(named(run.title.clone(), None))
         .child(el("span.end").children(time).children(light.draw()))
         .press(move |_, _, cx| open_run(&opened, cx));
-    sub(&run.id, workflows::shows(&run.id, cx)).child(face)
+    let whole = sub(&run.id, workflows::shows(&run.id, cx));
+    stands(whole, &light, false).child(face)
 }

@@ -230,9 +230,9 @@ impl Sidebar {
             .filter_map(|id| {
                 let row = cx.model().workspace.read(cx).row(&id)?.clone();
                 let used = used(&row, &row, cx);
-                let light = lights::of(&id, cx).draw();
+                let light = lights::of(&id, cx);
                 let on = shown.as_ref() == Some(&id);
-                let peg = rows::peg(&id, row.title.clone(), &used, light, on);
+                let peg = rows::peg(&id, row.title.clone(), &used, &light, on);
                 let stage = self.stage.clone();
                 Some(peg.lies(move |bounds, _, _| {
                     stage.borrow_mut().pegs.insert(id.clone(), bounds);

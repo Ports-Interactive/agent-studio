@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
+import { stands, yours } from './row-helper';
 
 // Chats agents start (docs/CAPABILITIES.md, Chats agents start; src/lib/started-chats.ts), on the
 // desktop mock, whose replies wait until a test finishes them: a chat's agent starts others with
@@ -268,6 +269,9 @@ test('what a started chat asks you reaches you, and what you write in it is your
   await expect(sub).toHaveCount(0);
   await expect(row.locator('.conversation-waiting')).toBeVisible();
   await expect(row).toHaveAccessibleName(/Review of the diff waits for you/);
+  // Though its own reply runs on, all of that row says so.
+  await page.mouse.move(700, 500);
+  await expect.poll(() => stands(row)).toEqual({ ...yours, ground: '--warning-soft' });
   await fold.click();
   await reply(page, review.runId, 'Two bugs.');
   await pending(page, 0);

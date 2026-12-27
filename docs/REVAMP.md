@@ -188,6 +188,12 @@ user's words on each round decide where the two differ. For the window:
   steps as well, in grey (asked for later that day), and so has its tile in Now the bar. The steps are the chat's, as in
   the design, and not its last reply's: a turn its agent begins by itself, or after a limit, goes on with those before it
   (asked for on 2026-12-27: "Can you keep showing the current steps of the tasks on the inbox while they're waiting?").
+- A chat that works steps back, and one whose turn is its reader's stands out (asked for on 2026-12-27: "simply the running
+  chats becoming gray while the finished ones turn white (text)"), picked from a page that drew several ways over their own
+  list: grey names with faded icons while chats work, white ones until they run again, and rows in the color of their light
+  until what they are about was seen. History has none of it. The design had one grey for all. How grey, the icons and the colors are choices of
+  Customize ("Grey at work", "Faded icons at work", "Colored rows"). The tabs above stay as they were. The page's copy
+  here does the same (`app.css`, `side.js`, `look.js`).
 - The message box is Tall from the start, with room for three lines (asked for on 2026-12-26: "Make the tall chat box the
   default style"), where the design began with Card. The page's copy here begins so too (`look.js`), so that the two are
   still pictured alike. A look that names no shape of its own follows: all but Terminal, which has Line.

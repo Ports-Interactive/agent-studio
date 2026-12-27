@@ -46,6 +46,7 @@ export const PLACES = {
   computer: 'go("usage",{usage:"computer"})',
   now: 'go("now")',
   sidebar: 'customize("sidebar")',
+  rows: 'customize("row")',
   behavior: 'customize("do")',
   looks: 'customize()',
   colors: 'customize();S.edit.tab="colors";draw()',

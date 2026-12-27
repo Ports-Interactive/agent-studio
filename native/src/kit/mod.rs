@@ -76,6 +76,9 @@ pub fn page(cx: &App) -> El {
             if cx.reduce_motion() { "off" } else { "calm" },
         )
         .attr("data-side", own.side.at.word())
+        .attr("data-fade", own.row.fade.word())
+        .attr_if(own.row.dim, "data-dim")
+        .attr_if(own.row.lit, "data-lit")
         .attr("data-panel", own.panel.at.word())
 }
 

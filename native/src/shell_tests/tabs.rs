@@ -2,7 +2,7 @@
 //! that goes on in one of them. Past the narrowest they scroll, and each end counts those out of sight.
 use super::{chat, chats_of, open};
 use crate::{
-    look,
+    frame, look,
     model::{HasModel, How, Nav, Place},
     testing::{click, focused, keys, place, places, reads, settle, turn, wheel},
     ui::Measures,
@@ -396,10 +396,34 @@ fn the_next_closes_where_one_did_at_the_end_too(cx: &mut TestAppContext) {
     assert_eq!(ids(cx), all[..10]);
     assert_eq!(place(&format!("close-tab-{}", all[9]), cx), Some(at));
     // Once the pointer left them the strip ends with the last again.
+    let ends = |cx: &mut VisualTestContext| {
+        let last = *tabs(cx).last().unwrap();
+        assert!(near(last.right(), strip(cx).view.right()), "{last:?}");
+        assert_eq!(strip(cx).after.0, 0);
+    };
     cx.simulate_mouse_move(point(px(700.), px(500.)), None, Modifiers::default());
     settle(cx);
-    assert!(near(tabs(cx)[9].right(), strip(cx).view.right()));
-    assert_eq!(strip(cx).after.0, 0);
+    ends(cx);
+    // And so it does as others go without the pointer, though that waits there.
+    click(&format!("close-tab-{}", all[8]), cx);
+    keys("ctrl-w", cx);
+    assert_eq!(ids(cx), all[..8]);
+    ends(cx);
+}
+
+/// A page that closes there gives its room back to the chat it took that from, which lies where it did.
+#[gpui_kit::test]
+fn a_page_leaves_its_chat_where_it_closed(cx: &mut TestAppContext) {
+    let cx = with_tabs(14, cx);
+    nav(cx, |nav, cx| nav.go(Place::Usage, cx));
+    let all = ids(cx);
+    click(&format!("close-tab-{}", all[12]), cx);
+    let before = tabs(cx);
+    let close = format!("close-tab-{}", all[13]);
+    let at = place(&close, cx);
+    click(&close, cx);
+    assert!(is_open("13-chat", cx) && !is_open("12-chat", cx));
+    assert_eq!((tabs(cx), place(&close, cx)), (before, at));
 }
 
 /// The one that shows is not lost as the window gets narrower or others go, but it stays away for whoever
@@ -558,6 +582,26 @@ fn let_go(position: Point<Pixels>) -> PlatformInput {
     event.to_platform_input()
 }
 
+fn pressed_twice(position: Point<Pixels>) -> PlatformInput {
+    let event = MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..MouseDownEvent::default()
+    };
+    event.to_platform_input()
+}
+
+fn let_go_twice(position: Point<Pixels>) -> PlatformInput {
+    let event = MouseUpEvent {
+        position,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..MouseUpEvent::default()
+    };
+    event.to_platform_input()
+}
+
 /// All of these come before the next frame, as from a mouse that tells a thousand times a second.
 fn at_once(events: impl IntoIterator<Item = PlatformInput>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
@@ -698,10 +742,16 @@ fn a_tab_that_is_taken_holds_the_strip(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let on_its_way = first(cx);
     assert!(on_its_way < -2. && on_its_way > -290., "{on_its_way}");
+    let before = ids(cx);
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
-    drag(at + point(px(8.), px(0.)), cx);
+    settle(cx);
     assert!((first(cx) - on_its_way).abs() < 1.1, "{}", first(cx));
-    at_once([let_go(at + point(px(8.), px(0.)))], cx);
+    // So a small movement passes one tab at most, and none here.
+    let beside = tabs(cx).into_iter().find(|tab| tab.contains(&at)).unwrap();
+    let way = (beside.center().x - at.x).as_f32().signum();
+    drag(at + point(px(8.) * way, px(0.)), cx);
+    at_once([let_go(at)], cx);
+    assert_eq!(ids(cx), before);
 }
 
 /// Others may go meanwhile, as that of a chat that is deleted elsewhere: nobody knows where the rest lie until
@@ -985,8 +1035,25 @@ fn the_tab_that_shows_comes_back_as_it_is_asked_for(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(shows(cx), 7);
     assert!(is_clear(7, cx));
-    // Or its chat at the side, and a new one that is there already.
+    // A second press as it comes holds nothing back.
+    wheel(&own, (tabs(cx)[7].left() - to).as_f32(), cx);
+    let lies = tabs(cx)[7];
+    let at = point(lies.left() + lies.size.width * 0.6, lies.center().y);
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_click(at, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_millis(40));
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    at_once([pressed_twice(at), let_go_twice(at)], cx);
+    assert!(is_clear(7, cx));
+    keys("escape", cx);
+    // What is asked of the chat that shows, as of its side panel, moves nothing for whoever scrolled it away.
     turn(&own, 9., cx);
+    let from = first(cx);
+    cx.update(|_, cx| frame::show_in_panel(look::arranged::Tab::Changes, None, cx));
+    settle(cx);
+    assert_eq!(first(cx), from);
+    // Or its chat at the side, and a new one that is there already.
     assert!(!is_clear(7, cx));
     click("chat:7-chat", cx);
     assert!(is_clear(7, cx));

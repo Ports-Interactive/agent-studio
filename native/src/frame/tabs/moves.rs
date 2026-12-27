@@ -32,7 +32,7 @@ pub struct Held {
 }
 
 impl Held {
-    pub fn new(id: u64, at: Pixels) -> Self {
+    fn new(id: u64, at: Pixels) -> Self {
         Self {
             id,
             from: at,
@@ -49,6 +49,8 @@ pub struct Stays {
     pub wide: Pixels,
     /// How far the strip is scrolled, though there may be too few for that.
     pub past: Pixels,
+    /// How many there are: with more, or fewer, nobody waits any longer.
+    pub count: usize,
 }
 
 /// The tabs as they were laid out last.
@@ -111,14 +113,33 @@ impl TopTabs {
         -self.scroll.offset().x
     }
 
-    /// The others stay as they lie as the pointer closes the tab `id`.
-    pub(super) fn stay(&mut self, id: u64) {
+    /// The others stay as they lay before the pointer closed the tab `id`, in which the chat may be back that its
+    /// page stood before.
+    pub(super) fn stay(&mut self, id: u64, cx: &App) {
+        let tabs = cx.model().nav.read(cx).tabs();
+        let is_gone = tabs.iter().all(|tab| tab.id != id);
         let laid = self.laid.borrow();
         if let Some(at) = laid.ids.iter().position(|own| *own == id) {
             self.stays = Some(Stays {
                 wide: laid.strip.wide(),
-                past: laid.strip.closes(at, self.past()),
+                past: match is_gone {
+                    true => laid.strip.closes(at, self.past()),
+                    false => self.past(),
+                },
+                count: tabs.len(),
             });
+        }
+    }
+
+    /// The tab `id` is held from `at` on, and lies still under that whatever the wheel began.
+    pub(super) fn holds(&mut self, id: u64, at: Pixels, cx: &mut Context<Self>) {
+        self.held = Some(Held::new(id, at));
+        self.stops(cx);
+    }
+
+    pub(super) fn stops(&mut self, cx: &mut Context<Self>) {
+        if let Some(mover) = &self.mover {
+            mover.stands(self.past(), cx);
         }
     }
 
@@ -235,18 +256,11 @@ impl TopTabs {
 
     /// The pointer is at `at` with a tab held.
     fn drags(&mut self, at: Pixels, window: &mut Window, cx: &mut Context<Self>) {
-        let past = self.past();
         let Some(held) = &mut self.held else {
             return;
         };
-        if !held.moved {
-            if (at - held.from).abs() < DRAGS {
-                return;
-            }
-            // What the wheel began would go on under the hand.
-            if let Some(mover) = &self.mover {
-                mover.stands(past, cx);
-            }
+        if !held.moved && (at - held.from).abs() < DRAGS {
+            return;
         }
         (held.at, held.moved) = (at, true);
         self.passes(cx);

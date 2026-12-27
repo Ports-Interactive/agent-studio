@@ -423,6 +423,13 @@ impl Nav {
         self.go_as(place, How::default(), cx);
     }
 
+    /// Goes to a place for something that is to show in it, which moves nothing for whoever is there.
+    pub fn go_for(&mut self, place: Place, cx: &mut Context<Self>) {
+        if self.place != place {
+            self.go(place, cx);
+        }
+    }
+
     pub fn go_as(&mut self, place: Place, how: How, cx: &mut Context<Self>) {
         cx.emit(Went);
         let row = look::acts(cx).row;

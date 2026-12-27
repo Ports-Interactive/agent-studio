@@ -156,10 +156,10 @@ impl TopTabs {
         if !tabs.iter().any(|tab| tab.id == id && tab.place == *place) {
             return;
         }
-        if by_pointer {
-            self.stay(id);
-        }
         close(id, cx);
+        if by_pointer {
+            self.stay(id, cx);
+        }
     }
 
     /// All of them, which are moved as they were drawn while they scroll.
@@ -208,9 +208,13 @@ impl TopTabs {
                     return;
                 }
                 if press.event.click_count() == 2 {
+                    // The second press held it on its way into sight.
+                    let _ = pressed.update(cx, |tabs, cx| tabs.seeks(cx));
                     let nav = cx.model().nav.clone();
                     nav.update(cx, |nav, cx| nav.used(cx));
                     if goes.is_chat() && goes != Place::NewChat {
+                        // The field for its name takes the keyboard as it is drawn, which is after the tabs.
+                        window.blur(cx);
                         let frame = cx.model().frame.clone();
                         frame.update(cx, |frame, cx| {
                             frame.naming = true;
@@ -242,8 +246,8 @@ impl TopTabs {
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |tabs, event: &MouseDownEvent, _, _| {
-                    tabs.held = Some(Held::new(id, event.position.x));
+                cx.listener(move |tabs, event: &MouseDownEvent, _, cx| {
+                    tabs.holds(id, event.position.x, cx);
                 }),
             )
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
@@ -257,7 +261,13 @@ impl TopTabs {
                     .class("tt-x")
                     .key(("close-tab", id))
                     // It is no part of the tab to drag that by.
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|tabs, _, _, cx| {
+                            tabs.stops(cx);
+                            cx.stop_propagation();
+                        }),
+                    )
                     .press(move |press, _, cx| pressed(!press.by_keys(), cx))
                     .on_a11y_action(AccessibleAction::Click, move |_, _, cx| told(false, cx)),
             );
@@ -364,8 +374,8 @@ impl Render for TopTabs {
         let ids: Vec<u64> = nav.tabs().iter().map(|tab| tab.id).collect();
         let (after, drawn) = {
             let laid = self.laid.borrow();
-            // Another one is to be seen whole, and takes the room of those that waited for the pointer.
-            self.stays = self.stays.filter(|_| ids.len() <= laid.ids.len());
+            // Another one is to be seen whole, and one that closed otherwise leaves its room to all.
+            self.stays = self.stays.filter(|own| own.count == ids.len());
             let after = |own: Stays| laid.strip.follows(ids.len(), own.wide, own.past);
             (self.stays.map_or(px(0.), after), laid.draws(ids.len()))
         };

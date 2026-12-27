@@ -31,7 +31,7 @@ use super::{
 };
 use crate::{
     frame,
-    kit::{self, Child, El, el, grip, ib, icon, scrolled_by, tabs},
+    kit::{self, Child, El, el, grip, ib, icon, scrolled_by, tabs_within},
     look,
     model::HasModel,
 };
@@ -314,15 +314,10 @@ pub fn draw(
 /// Its edge, which makes it wider and shuts it.
 fn edge(at: f32, most: f32, window: &mut Window, cx: &mut App) -> El {
     let first = look::arranged::Arranged::default().panel.width;
-    grip(
-        "side panel",
-        at,
-        [frame::PANEL_LEAST, most],
-        first,
-        |width, cx| {
-            look::drift(cx, |own| own.panel.width = width);
-        },
-    )
+    let bounds = [frame::panel_least(window, cx), most];
+    grip("side panel", at, bounds, first, |width, cx| {
+        look::drift(cx, |own| own.panel.width = width);
+    })
     .flip(true)
     .shut(|width, cx| {
         let out = width < 190.;
@@ -372,10 +367,18 @@ fn head(side: &Entity<Side>, stands: Stands, window: &mut Window, cx: &mut App) 
     if stands.chat {
         list.push((Tab::Chat, "Chat".into(), None));
     }
-    let of = id.clone();
-    let list = tabs("Beside the graph", &stands.tab, list, move |tab, _, cx| {
-        going::show_tab(&of, tab, cx);
-    });
+    let list = list.into_iter().map(kit::Tab::from).collect();
+    let (of, now) = (id.clone(), stands.tab);
+    let show = move |tab, _: &mut Window, cx: &mut App| going::show_tab(&of, tab, cx);
+    let list = tabs_within(
+        "side/tabs",
+        "Beside the graph",
+        &now,
+        list,
+        show,
+        window,
+        cx,
+    );
     let back = step.and(editor).map(|editor| {
         ib("arrow-left", "Back to the workflow")
             .key("back")
@@ -383,7 +386,7 @@ fn head(side: &Entity<Side>, stands: Stands, window: &mut Window, cx: &mut App) 
                 editor.update(cx, |editor, cx| editor.select(None, cx));
             })
     });
-    let close = ib("x", "Close").key("close").press(|_, window, cx| {
+    let close = ib("x", "Close").key("side/close").press(|_, window, cx| {
         going::show_beside(false, window, cx);
     });
     whole

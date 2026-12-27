@@ -2,12 +2,14 @@
 use super::Now;
 use crate::{
     chat::{Of, Piece},
-    composer, format, frame,
+    comparisons, composer, format, frame,
     kit::{El, el, ib_of, icon, menu, print, rich, soft},
     model::{HasModel, Location, Place, Row, StepStatus, folder_name, limits},
     questions, reservations, sidebar,
     sidebar::{Light, LightState},
-    usage, workflows,
+    usage,
+    work::plan,
+    workflows,
 };
 use gpui_kit::{
     App, ClickEvent, Context, InteractiveElement as _, MouseButton, SharedString, Window,
@@ -67,18 +69,12 @@ fn opens(id: &SharedString, apart: bool, cx: &mut App) {
     }
 }
 
-/// The steps of the plan of a chat that works, or `waits` in the middle of it, which lead to its Work tab.
-fn steps(row: &Row, waits: bool) -> Option<El> {
-    let running = row.tail().rev().filter(|message| message.is_running());
-    let plan = running
-        .chain(row.latest_reply().filter(|_| waits))
-        .filter_map(|reply| reply.plan.as_ref())
-        .find(|plan| !plan.steps.is_empty())?;
-    let now = plan
-        .steps
-        .iter()
-        .find(|step| step.status == StepStatus::Running);
-    let segments = plan.steps.iter().map(|step| match step.status {
+/// The steps its agent goes through, at work or waiting for something, which lead to its Work tab.
+fn steps(row: &Row, light: &Light) -> Option<El> {
+    light.plan?;
+    let steps = plan::steps(row.planned()?)?;
+    let now = steps.iter().find(|step| step.status == StepStatus::Running);
+    let segments = steps.iter().map(|step| match step.status {
         StepStatus::Complete => el("i.done"),
         StepStatus::Running => el("i.now"),
         _ => el("i"),
@@ -89,7 +85,10 @@ fn steps(row: &Row, waits: bool) -> Option<El> {
         .children(segments)
         .press(move |_, _, cx| {
             sidebar::open(&id, cx);
-            frame::show_in_panel(crate::look::arranged::Tab::Work, None, cx);
+            // The runs of a comparison side by side have all of the page.
+            if comparisons::on_screen_with(&id, cx).len() == 1 {
+                frame::show_in_panel(crate::look::arranged::Tab::Work, None, cx);
+            }
         });
     Some(match now {
         Some(step) => segments.title(step.title.clone()),
@@ -156,7 +155,7 @@ impl Now {
     /// is pressed.
     fn failed(&mut self, row: &Row, voice: &Row, cx: &mut Context<Self>) -> El {
         self.hold(&voice.id, cx);
-        let last = voice.last().and_then(|last| last.error.clone());
+        let last = voice.latest_reply().and_then(|last| last.error.clone());
         let says = last
             .filter(|says| !says.is_empty())
             .unwrap_or_else(|| "The reply failed.".into());
@@ -189,7 +188,7 @@ impl Now {
             .child(el("i.light.work"))
             .child(el("span").child(does))
             .children(super::runs(began, cx));
-        [line].into_iter().chain(steps(row, false)).collect()
+        [line].into_iter().chain(steps(row, light)).collect()
     }
 
     fn waits(row: &Row, light: &Light, cx: &mut App) -> Vec<El> {
@@ -202,7 +201,7 @@ impl Now {
             .title(light.why.clone())
             .children(dot.draw())
             .child(el("span").child(light.brief.clone()));
-        let mut all: Vec<El> = [line].into_iter().chain(steps(row, true)).collect();
+        let mut all: Vec<El> = [line].into_iter().chain(steps(row, light)).collect();
         if until.is_none() {
             let runs = reservations::run_it_now(&row.id, format!("now/run/{}", row.id), cx);
             all.extend(runs.map(|runs| el("div.acts").child(runs)));
@@ -276,7 +275,9 @@ impl Now {
     ) -> Option<El> {
         let row = cx.model().workspace.read(cx).row(id)?.clone();
         // Of a comparison, the run its light is about.
-        let voice = sidebar::voice(id, cx)?;
+        let by = light.by.as_ref();
+        let by = by.and_then(|by| cx.model().workspace.read(cx).row(by));
+        let by = by.cloned().unwrap_or_else(|| row.clone());
         let tile = el("article.tile")
             .key(SharedString::from(format!("now/tile/{id}")))
             .child(head(&row, cx));
@@ -288,14 +289,10 @@ impl Now {
             LightState::Failed => tile
                 .class("is-needs")
                 .class("is-bad")
-                .child(self.failed(&row, &voice, cx)),
-            LightState::Works => tile
-                .class("is-work")
-                .children(self.works(&voice, light, cx)),
-            LightState::Waits(_) => tile
-                .class("is-wait")
-                .children(Self::waits(&voice, light, cx)),
-            LightState::Done => tile.class("is-done").children(self.done(&row, &voice, cx)),
+                .child(self.failed(&row, &by, cx)),
+            LightState::Works => tile.class("is-work").children(self.works(&by, light, cx)),
+            LightState::Waits(_) => tile.class("is-wait").children(Self::waits(&by, light, cx)),
+            LightState::Done => tile.class("is-done").children(self.done(&row, &by, cx)),
         })
     }
 

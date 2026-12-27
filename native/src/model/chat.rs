@@ -3,9 +3,10 @@
 //! takes in what its running reply reports (docs/PERFORMANCE.md: one conversation moves, never all).
 use super::{
     events::{self, Applied, Event, Places},
-    message::*,
+    message::{self, *},
     names, read,
     settings::Head,
+    started,
 };
 use crate::{
     format::{self, Millis},
@@ -18,7 +19,7 @@ use gpui_kit::SharedString;
 use rayon::prelude::*;
 use serde::{
     Deserialize, Deserializer,
-    de::{MapAccess, Visitor},
+    de::{IgnoredAny, MapAccess, Visitor},
 };
 use serde_json::{Map, Value, value::RawValue};
 use std::{
@@ -140,6 +141,8 @@ pub struct Row {
     tail: Vec<Arc<Message>>,
     /// The last message before those that asks for something, without its work.
     asked: Option<Arc<Message>>,
+    /// The reply that made the plan its latest one goes on with, that one or one before it, without its work.
+    planned: Option<Arc<Message>>,
     /// The sub-agents at work for its running reply.
     agents: Arc<[WorkingAgent]>,
     said: Arc<Said>,
@@ -201,12 +204,74 @@ struct Glance {
     idle_compact: bool,
     #[serde(default)]
     sent_by: Option<SharedString>,
+    #[serde(default)]
+    from_work: Option<IgnoredAny>,
+    #[serde(default)]
+    from_chat: Option<IgnoredAny>,
+    #[serde(default, deserialize_with = "read::each")]
+    senders: Vec<message::Sender>,
+    #[serde(default)]
+    plan: Option<IgnoredAny>,
+    #[serde(default)]
+    workflow: Option<IgnoredAny>,
 }
 
 /// Whether a message asks its chat for something, rather than being a reply or the app going on by
 /// itself after a usage limit or compacting.
 fn asks(role: Role, sent_by: Option<&str>, idle_compact: bool) -> bool {
     role == Role::User && sent_by != Some("limit") && !idle_compact
+}
+
+/// What a message does to the plan its chat's agent goes through.
+#[derive(Clone, Copy, PartialEq)]
+enum Turn {
+    /// It asks for something new.
+    Asks,
+    /// It tells of a plan.
+    Plans,
+    /// The agent goes on with the one it has, by itself or as its app has it: what it left running reports,
+    /// chats it started end, another chat writes to it, its limit resets, or it is compacted.
+    GoesOn,
+}
+
+impl Turn {
+    /// Of a message that `asks` for something, or `reports` what goes on beside its chat.
+    fn of(
+        asks: bool,
+        reports: bool,
+        senders: &[message::Sender],
+        starter: Option<&SharedString>,
+        plans: bool,
+    ) -> Self {
+        let starter = starter.map(|starter| &**starter);
+        match asks && !reports && !started::wakes(senders, starter) {
+            true => Self::Asks,
+            false if plans => Self::Plans,
+            false => Self::GoesOn,
+        }
+    }
+}
+
+impl Glance {
+    fn turn(&self, starter: Option<&SharedString>) -> Turn {
+        Turn::of(
+            asks(self.role, self.sent_by.as_deref(), self.idle_compact),
+            self.from_work.is_some() || self.from_chat.is_some(),
+            &self.senders,
+            starter,
+            self.plan.is_some() || self.workflow.is_some(),
+        )
+    }
+}
+
+/// Which message made the plan that is gone through at the one at `at`: that, or the last before it that tells
+/// of one, while nobody asked for something new.
+fn planned(at: usize, turn: impl Fn(usize) -> Turn) -> Option<usize> {
+    let mut back = (0..=at)
+        .rev()
+        .map(|at| (at, turn(at)))
+        .take_while(|(_, turn)| *turn != Turn::Asks);
+    Some(back.find(|(_, turn)| *turn == Turn::Plans)?.0)
 }
 
 /// Who sent a message, when that was not the user.
@@ -252,19 +317,27 @@ impl Row {
             whole(at).map(Cow::Owned)
         });
         let row = Self::of_head(saved.head);
+        let held = |message: Message| Arc::new(light(message));
+        let said = Arc::new(said(&tail));
+        let tail: Vec<Arc<Message>> = tail.into_iter().map(held).collect();
+        let turn = |at: usize| {
+            let starter = started::starter(&row);
+            known(at).map_or(Turn::GoesOn, |glance| glance.turn(starter))
+        };
+        let planned = reply.and_then(|reply| planned(reply, turn));
+        let planned = planned.and_then(|at| match known(at).filter(|_| from <= at) {
+            Some(glance) => tail.iter().find(|own| own.id == glance.id).cloned(),
+            None => whole(at).map(held),
+        });
         Self {
             messages: count,
             workflow_began: sender.as_deref() == Some("workflow"),
             spent: records::of_saved(&row.id, &row.settings, &saved.messages),
-            asked: asked
-                .and_then(whole)
-                .map(|message| Arc::new(light(message))),
+            asked: asked.and_then(whole).map(held),
+            planned,
             agents: agents.into(),
-            said: Arc::new(said(&tail)),
-            tail: tail
-                .into_iter()
-                .map(|message| Arc::new(light(message)))
-                .collect(),
+            said,
+            tail,
             ..row
         }
     }
@@ -284,6 +357,7 @@ impl Row {
             workflow_began: self.workflow_began,
             tail: self.tail.clone(),
             asked: self.asked.clone(),
+            planned: self.planned.clone(),
             agents: self.agents.clone(),
             said: self.said.clone(),
             spent: self.spent.clone(),
@@ -318,16 +392,16 @@ impl Row {
         let alike = |a: &Arc<Message>, b: &Arc<Message>| same(&without_work(a), &without_work(b));
         let tail = self.tail.len() == other.tail.len()
             && self.tail.iter().zip(&other.tail).all(|(a, b)| alike(a, b));
-        let asked = match (&self.asked, &other.asked) {
-            (Some(a), Some(b)) => alike(a, b),
-            (a, b) => a.is_none() && b.is_none(),
+        let either = |a: &Option<Arc<Message>>, b: &Option<Arc<Message>>| {
+            a.is_some() == b.is_some() && a.iter().zip(b).all(|(a, b)| alike(a, b))
         };
         let parts = [
             ("raw", self.raw == other.raw),
             ("messages", self.messages == other.messages),
             ("workflow", self.workflow_began == other.workflow_began),
             ("tail", tail),
-            ("asked", asked),
+            ("asked", either(&self.asked, &other.asked)),
+            ("planned", either(&self.planned, &other.planned)),
             ("agents", self.agents == other.agents),
             ("spent", self.spent == other.spent),
         ];
@@ -338,14 +412,15 @@ impl Row {
     /// Whether two rows tell a list the same, whichever copies of the chat they were read from.
     pub fn is_like(&self, other: &Self) -> bool {
         let alike = |a: &Arc<Message>, b: &Arc<Message>| same(&without_work(a), &without_work(b));
+        let either = |a: &Option<Arc<Message>>, b: &Option<Arc<Message>>| {
+            a.is_some() == b.is_some() && a.iter().zip(b).all(|(a, b)| alike(a, b))
+        };
         self.raw == other.raw
             && (self.messages, self.workflow_began) == (other.messages, other.workflow_began)
             && self.tail.len() == other.tail.len()
             && self.tail.iter().zip(&other.tail).all(|(a, b)| alike(a, b))
-            && match (&self.asked, &other.asked) {
-                (Some(a), Some(b)) => alike(a, b),
-                (a, b) => a.is_none() && b.is_none(),
-            }
+            && either(&self.asked, &other.asked)
+            && either(&self.planned, &other.planned)
             && self.agents == other.agents
             && self.spent == other.spent
     }
@@ -416,6 +491,14 @@ impl Row {
         messages.find(|message| message.is_reply() && !message.idle_compact)
     }
 
+    /// The reply that tells how far its agent is with its plan: of those that run the newest that does, since
+    /// one that takes over another runs beside it, else its latest, or the one whose plan that goes on with.
+    pub fn planned(&self) -> Option<&Message> {
+        let mut running = self.tail().rev().filter(|message| message.is_running());
+        let runs = running.find(|reply| reply.has_steps());
+        runs.or(self.planned.as_deref().filter(|reply| reply.has_steps()))
+    }
+
     /// What its latest answer says first: the app's own compactions answer nobody.
     pub fn first_words(&self) -> Option<String> {
         self.latest_reply().or_else(|| self.last())?.first_words()
@@ -424,6 +507,18 @@ impl Row {
     /// Its newest messages, from its latest reply on.
     pub fn tail(&self) -> impl DoubleEndedIterator<Item = &Message> {
         self.tail.iter().map(|message| &**message)
+    }
+}
+
+impl Message {
+    fn turn(&self, starter: Option<&SharedString>) -> Turn {
+        Turn::of(
+            asks(self.role, self.sent_by.as_deref(), self.idle_compact),
+            self.from_work.is_some() || self.from_chat.is_some(),
+            &self.senders,
+            starter,
+            self.plan.is_some() || self.workflow.is_some(),
+        )
     }
 }
 
@@ -564,6 +659,18 @@ impl Chat {
             .iter()
             .rev()
             .find(|message| message.is_reply())
+    }
+
+    /// The reply that made the plan its agent goes through at the message `id`: that one, or the last before it
+    /// that tells of a plan, as long as nobody asked for something new since.
+    pub fn planned(&self, id: &str) -> Option<&Message> {
+        let at = self.messages.iter().rposition(|message| message.id == id)?;
+        self.planned_at(at).map(|at| &self.messages[at])
+    }
+
+    fn planned_at(&self, at: usize) -> Option<usize> {
+        let starter = started::starter(&self.head);
+        planned(at, |at| self.messages[at].turn(starter))
     }
 
     /// Shows messages before the app has them: a message as it is sent, and its reply. Answers which
@@ -707,15 +814,23 @@ impl Chat {
             before.find(|message| message.id == id).map(Cow::Borrowed)
         });
         let held = |message: &Message| Arc::new(without_work(message));
+        let said = Arc::new(said(tail));
+        let tail: Vec<Arc<Message>> = tail.iter().map(held).collect();
+        let planned = reply.and_then(|reply| self.planned_at(reply));
+        let planned = planned.map(|at| match at.checked_sub(from) {
+            Some(at) => tail[at].clone(),
+            None => held(&before[at]),
+        });
         Row {
             raw: Arc::new(self.raw.clone()),
             head: self.head.clone(),
             messages: count,
             workflow_began: sender == Some("workflow"),
-            tail: tail.iter().map(held).collect(),
+            tail,
             asked: asked.map(held),
+            planned,
             agents: agents.into(),
-            said: Arc::new(said(tail)),
+            said,
             spent: self.spent(),
         }
     }
@@ -995,6 +1110,101 @@ mod tests {
         assert_eq!(compacted.latest_reply().unwrap().id, "a1");
         assert_eq!(compacted.running().unwrap().id, "a2");
         assert_eq!(compacted.last().unwrap().id, "a2");
+    }
+
+    /// A plan is gone through until somebody asks for something new, whichever of the agent's own turns come
+    /// meanwhile. A row says so read from a saved chat and made of one held whole.
+    #[test]
+    fn a_plan_goes_on_through_what_nobody_asked_for() {
+        let plan = |steps: &[&str]| {
+            let steps = steps.iter().enumerate();
+            let steps = steps.map(
+                |(at, status)| json!({ "id": at.to_string(), "title": "Step", "status": status }),
+            );
+            json!({ "plan": { "revision": 1, "steps": steps.collect::<Vec<_>>() } })
+        };
+        let of = |fields: Value, turns: &[(Value, Value)]| {
+            let turns = turns.iter().enumerate();
+            let messages = turns.flat_map(|(at, (asked, reply))| {
+                let ids = [format!("u{at}"), format!("a{at}")];
+                [
+                    message(&ids[0], "user", asked.clone()),
+                    message(&ids[1], "assistant", reply.clone()),
+                ]
+            });
+            let mut chat = json!({ "id": "chat", "title": "A chat", "messages": messages.collect::<Vec<_>>() });
+            chat.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().cloned().unwrap());
+            let copy = saved(chat);
+            let mut whole = Chat::default();
+            whole.take(copy.clone().into(), |_| false);
+            let (read, own) = (Row::read(copy), whole.row());
+            assert_eq!(read.unlike(&own), [""; 0]);
+            assert!(read.is_like(&own));
+            let id = |row: &Row| row.planned().map(|reply| reply.id.to_string());
+            assert_eq!(id(&read), id(&own));
+            id(&read)
+        };
+        let (none, asks) = (json!({}), json!({}));
+        let steps = plan(&["complete", "running", "pending"]);
+        let begins = |more: Value| {
+            of(
+                json!({}),
+                &[(asks.clone(), steps.clone()), (more, none.clone())],
+            )
+        };
+        // Its own work reports, a chat writes to it, chats it started end, a limit resets, the app compacts it.
+        for more in [
+            json!({ "fromWork": { "kind": "monitor" } }),
+            json!({ "fromChat": { "name": "Another" } }),
+            json!({ "senders": [{ "chatId": "review", "name": "Review", "result": "complete" }] }),
+            json!({ "sentBy": "limit" }),
+        ] {
+            assert_eq!(begins(more.clone()).as_deref(), Some("a0"), "{more}");
+        }
+        // Its user asks for something else, and so may the chat that started it, whatever that is saved with.
+        assert_eq!(begins(json!({})), None);
+        let starter =
+            json!({ "senders": [{ "chatId": "starter", "name": "Mine", "result": "complete" }] });
+        let started = json!({ "startedBy": { "chatId": "starter" } });
+        assert_eq!(
+            of(
+                started,
+                &[(asks.clone(), steps.clone()), (starter, none.clone())]
+            ),
+            None
+        );
+        // However many of those turns there are, and until one of them makes a plan or gives it up.
+        let watch = json!({ "fromWork": { "kind": "monitor" } });
+        let compacts = json!({ "idleCompact": true });
+        let turn = |reply: &Value| (watch.clone(), reply.clone());
+        let mut turns = vec![
+            (asks.clone(), steps.clone()),
+            turn(&none),
+            (compacts.clone(), compacts),
+            turn(&none),
+        ];
+        assert_eq!(of(json!({}), &turns).as_deref(), Some("a0"));
+        turns.push(turn(&plan(&["running"])));
+        turns.push(turn(&none));
+        assert_eq!(of(json!({}), &turns).as_deref(), Some("a4"));
+        turns.push(turn(&plan(&[])));
+        assert_eq!(of(json!({}), &turns), None);
+        // One that takes over another runs beside it, which goes on with its plan.
+        let mut runs = steps.clone();
+        runs["status"] = "running".into();
+        let beside = [
+            (asks.clone(), runs),
+            (asks.clone(), json!({ "status": "running" })),
+        ];
+        assert_eq!(of(json!({}), &beside).as_deref(), Some("a0"));
+        // The app's own compaction hides nothing.
+        let compacts = json!({ "idleCompact": true, "status": "running" });
+        assert_eq!(
+            of(json!({}), &[(asks, steps), (compacts.clone(), compacts)]).as_deref(),
+            Some("a0")
+        );
     }
 
     #[test]

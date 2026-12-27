@@ -28,8 +28,10 @@ pub const TABS: &str = "agent-studio.tabs";
 /// How wide Customize is, and what the page keeps beside whatever stands at its sides.
 pub const STUDIO: f32 = 333.;
 const PAGE: f32 = 360.;
-/// How wide a side panel can be made, and the sidebar as it shows prints alone.
-pub const PANEL_LEAST: f32 = 230.;
+/// How narrow a side panel can be made, and where the window's own buttons end its head, which would leave
+/// nothing of its tabs.
+const PANEL_LEAST: [f32; 2] = [230., 276.];
+/// How wide the sidebar is as it shows prints alone.
 pub const RAIL: f32 = 52.;
 
 /// How large the window is, by which its parts stand beside one another or over one another.
@@ -250,6 +252,11 @@ fn shows_made(cx: &App) -> bool {
     })
 }
 
+/// How narrow what stands at the right can be made.
+pub fn panel_least(window: &Window, cx: &App) -> f32 {
+    PANEL_LEAST[usize::from(!cfg!(target_os = "macos") && !tabbed(window, cx))]
+}
+
 pub fn lay(window: &Window, cx: &App) -> Lay {
     let (fit, own) = (Fit::of(window), cx.own());
     let frame = cx.model().frame.read(cx);
@@ -263,17 +270,19 @@ pub fn lay(window: &Window, cx: &App) -> Lay {
         true => STUDIO,
         false => 0.,
     };
-    let most_right = (fit.wide - side - studio - PAGE).max(PANEL_LEAST);
-    let made = shows_made(cx);
-    let right = own.panel.size(made).width;
-    let right = right.clamp(PANEL_LEAST, most_right).round();
     let inset = !fit.phone() && own.frame == look::arranged::Frame::Inset;
     let around = match (inset, side > 0.) {
         (false, _) => 0.,
         (true, true) => 7.,
         (true, false) => 14.,
     };
-    let page = fit.wide - side - studio - around;
+    let page = (fit.wide - side - studio - around).max(0.);
+    let least = panel_least(window, cx);
+    let most_right = (fit.wide - side - studio - PAGE).max(least);
+    let made = shows_made(cx);
+    let right = own.panel.size(made).width.clamp(least, most_right);
+    // With Customize open beside a wide sidebar there can be less than that for all of the page.
+    let right = right.min(page).round();
     let below = own.panel.at == PanelAt::Bottom;
     Lay {
         side,

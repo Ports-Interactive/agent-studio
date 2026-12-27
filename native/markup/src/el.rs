@@ -9,8 +9,8 @@ use crate::{
     names::Name,
     notes::{Noted, note, noted},
     page::{
-        Inside, Kinds, New, Placed, around, held, note_room, pass_over, place, stands_in, stirred,
-        within,
+        Inside, Kinds, New, Placed, around, held, know_room, note_room, pass_over, place,
+        stands_in, stirred, within,
     },
     paint,
     press::{By, Hooks, Press, Pressed, comes_into_view, hear, role_of, toggled},
@@ -121,6 +121,8 @@ pub struct El {
     /// The same goes for what is in it.
     hushes: bool,
     elsewhere: Option<Elsewhere>,
+    /// How wide it comes out, where that is known before it is laid out.
+    comes_out: Option<Pixels>,
     /// Whether it goes on above, and below, what is drawn of it here.
     goes_on: [bool; 2],
     /// What GPUI knows it by, the same from the first time that is asked: before it is placed for one no
@@ -214,6 +216,7 @@ impl El {
             hushed: false,
             hushes: false,
             elsewhere: None,
+            comes_out: None,
             goes_on: [false; 2],
             known: Default::default(),
         }
@@ -429,6 +432,13 @@ impl El {
             }),
             None => Box::new(lies),
         });
+        self
+    }
+
+    /// Says how wide it comes out, where that is known before it is laid out: the rules for what is in it that
+    /// go by that (`@container`) hold from its first drawing, and not from a second one of the same frame.
+    pub fn comes_out(mut self, wide: Pixels) -> Self {
+        self.comes_out = Some(wide);
         self
     }
 
@@ -1193,6 +1203,9 @@ impl Element for El {
         cx: &mut App,
     ) -> (LayoutId, Laid) {
         let placed = self.place(window, cx);
+        if let Some(wide) = self.comes_out {
+            know_room(&placed, wide, window, cx);
+        }
         let computed = placed.computed().clone();
         let kinds = self.kinds();
         let children = std::mem::take(&mut self.children);

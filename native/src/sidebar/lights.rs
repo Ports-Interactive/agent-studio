@@ -2,7 +2,9 @@
 //! works, waits for something, or has ended with something they have not seen. Its shape says as much
 //! as its color. An envelope takes its place while a message from another chat waits in it.
 use super::{
-    actions, lines,
+    actions,
+    faces::Compared,
+    lines,
     marks::{self, Progress},
     state::board,
     watch::{self, watch},
@@ -44,8 +46,12 @@ pub struct Light {
     pub brief: SharedString,
     /// Who wrote the message of another chat that waits in it.
     pub mail: Option<SharedString>,
-    /// How far it is with its plan while it works, or waits for something, once it has one.
+    /// How far its agent is with the plan it goes through, while it works, asks or waits for something.
     pub plan: Option<Progress>,
+    /// The chat it is about: the one it is of, or of a comparison the run that does what it says.
+    pub by: Option<SharedString>,
+    /// Its reader has the steps stand around it.
+    rings: bool,
     /// The chat or the workflow it is of.
     of: Option<SharedString>,
 }
@@ -75,6 +81,8 @@ impl Light {
             brief,
             mail,
             plan: None,
+            by: None,
+            rings: false,
             of: None,
         }
     }
@@ -117,6 +125,11 @@ impl Light {
         matches!(self.state, Some(State::Asks | State::Failed))
     }
 
+    /// The steps that stand around it.
+    pub fn ring(&self) -> Option<Progress> {
+        self.plan.filter(|_| self.rings)
+    }
+
     pub fn draw(&self) -> Option<El> {
         if let Some(mail) = self.mail.as_ref().filter(|_| !self.needs()) {
             let own = el("span.letter").title(mail.clone());
@@ -147,7 +160,7 @@ impl Light {
             false => working(),
         };
         let own = own.key(SharedString::from(format!("light/{of}")));
-        match self.plan {
+        match self.ring() {
             Some(plan) => own
                 .class("planned")
                 .own("--at", format!("{}%", plan.share() * 100.))
@@ -207,24 +220,27 @@ fn written(unread: &[reservations::Message], workspace: &Workspace) -> Option<Sh
     }
 }
 
-/// The chat whose messages tell of the row `id`, as its light does: itself, or of a comparison the run that asks,
-/// works or is at its limit, else one that ended unseen, before all one that failed.
-pub fn voice(id: &SharedString, cx: &mut App) -> Option<Row> {
-    let (board, watch) = (board(cx), watch(cx));
-    let workspace = cx.model().workspace.read(cx);
-    let (row, board) = (workspace.row(id)?, board.borrow());
-    let runs = board.compared.runs(id);
+/// The chat whose replies tell of `row`, whose light tells of `runs`: itself, or of a comparison the run that asks, works
+/// or is at its limit, else one that ended unseen, before all one that failed.
+fn voice<'a>(
+    row: &'a Row,
+    runs: &[SharedString],
+    compared: &Compared,
+    is_unread: impl Fn(&SharedString) -> bool,
+    workspace: &'a Workspace,
+    now: Millis,
+) -> &'a Row {
     if runs.len() == 1 {
-        return Some(row.clone());
+        return row;
     }
-    let voice = board.compared.voice(row, |id| workspace.row(id), cx.now());
-    if voice.id != row.id || row.running().is_some() || limits::at_limit(row, cx.now()) {
-        return Some(voice.clone());
+    let voice = compared.voice(row, |id| workspace.row(id), now);
+    if voice.id != row.id || row.running().is_some() || limits::at_limit(row, now) {
+        return voice;
     }
-    let unseen = runs.iter().filter(|run| watch.read(cx).is_unread(run));
+    let unseen = runs.iter().filter(|run| is_unread(run));
     let unseen: Vec<&Row> = unseen.filter_map(|run| workspace.row(run)).collect();
     let failed = unseen.iter().find(|run| has_failed(run));
-    Some(failed.or(unseen.first()).copied().unwrap_or(row).clone())
+    failed.or(unseen.first()).copied().unwrap_or(row)
 }
 
 fn has_failed(chat: &Row) -> bool {
@@ -233,45 +249,84 @@ fn has_failed(chat: &Row) -> bool {
 
 /// The light of the chat `id`: of a comparison, that of the run that speaks for it.
 pub fn of(id: &SharedString, cx: &mut App) -> Light {
-    let light = of_chat(id, cx);
+    of_chat(id, true, cx)
+}
+
+/// That of the chat `id` by itself, though it is a run of a comparison.
+pub fn alone(id: &SharedString, cx: &mut App) -> Light {
+    of_chat(id, false, cx)
+}
+
+fn of_chat(id: &SharedString, compared: bool, cx: &mut App) -> Light {
+    let light = told(id, compared, cx);
     Light {
+        rings: cx.own().row.plan,
         of: Some(id.clone()),
         ..light
     }
 }
 
-fn of_chat(id: &SharedString, cx: &mut App) -> Light {
-    let Some(voice) = voice(id, cx) else {
-        return Light::new(None, "", None);
-    };
+fn told(id: &SharedString, compared: bool, cx: &mut App) -> Light {
     let board = board(cx);
     let watch = watch(cx);
     let model = cx.model().clone();
     let workspace = model.workspace.read(cx);
+    let Some(row) = workspace.row(id) else {
+        return Light::new(None, "", None);
+    };
     let now = cx.now();
-    let shows_plan = cx.own().row.plan;
     let board = board.borrow();
-    let runs = board.compared.runs(id);
+    let runs = match compared {
+        true => board.compared.runs(id),
+        false => vec![id.clone()],
+    };
+    let is_unread = |run: &SharedString| watch.read(cx).is_unread(run);
+    let voice = voice(row, &runs, &board.compared, is_unread, workspace, now).clone();
     let mail = board.mail.get(id).and_then(|mail| written(mail, workspace));
     drop(board);
-    let unread = runs.iter().any(|run| watch.read(cx).is_unread(run));
-    let lit = |state: State, why: String| Light::new(Some(state), why, mail.clone());
-    let still = |why: String| Light {
-        plan: Progress::of_waiting(&voice).filter(|_| shows_plan),
-        ..lit(State::Waits(None), why)
+    let unread = runs.iter().any(is_unread);
+    let lit = |state: State, why: String| Light {
+        by: Some(voice.id.clone()),
+        ..Light::new(Some(state), why, mail.clone())
     };
     let reply = voice.running();
+    let monitored = watch.read(cx).monitored();
+    let is_kept = runs.iter().any(|run| monitored.contains(run));
+    // The app compacts a chat at rest too, whose agent goes through nothing.
+    let rests = voice.last().is_some_and(|last| last.idle_compact) && !is_kept;
+    // In the middle of something it tells how far `by` is with that.
+    let amid = |by: &Row, state: State, why: String| Light {
+        plan: Progress::of(by).filter(|_| !rests),
+        by: Some(by.id.clone()),
+        ..lit(state, why)
+    };
+    // The run of a comparison that something is of which its replies do not tell.
+    let run_with = |has: &dyn Fn(&SharedString) -> bool| {
+        let run = runs.iter().filter(|_| runs.len() > 1).find(|run| has(run));
+        run.and_then(|run| workspace.row(run)).unwrap_or(&voice)
+    };
+    let marked = |kind: MarkKind| {
+        run_with(&|run| {
+            reservations::marks(&[run], cx)
+                .iter()
+                .any(|own| own.kind == kind)
+        })
+    };
     if reply.is_some_and(Message::awaits_answer) {
-        return lit(State::Asks, "Waits for you".into());
+        return amid(&voice, State::Asks, "Waits for you".into());
     }
     // What failed is gone from it before its next reply is there: it works from the press that asked for that.
-    if runs.iter().any(|run| history::is_answering(run, cx)) {
-        return lit(State::Works, "Working".into());
+    if let Some(run) = runs.iter().find(|run| history::is_answering(run, cx)) {
+        return Light {
+            by: Some(run.clone()),
+            ..lit(State::Works, "Working".into())
+        };
     }
     if reply.is_none() && limits::at_limit(&voice, now) {
         let until = limits::limited_until(&voice).unwrap_or(now);
         let why = limits::notes(&voice, now).join(", ");
-        let light = lit(State::Waits(Some(left(until, now, FIVE_HOURS))), why);
+        let left = left(until, now, FIVE_HOURS);
+        let light = amid(&voice, State::Waits(Some(left)), why);
         return light.in_short(limited(&voice, now));
     }
     let names: Vec<&str> = runs.iter().map(AsRef::as_ref).collect();
@@ -287,7 +342,12 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
             .next()
             .unwrap_or_default()
             .to_owned();
-        return still(waits.title.to_string()).in_short(brief);
+        let light = amid(
+            marked(waits.kind),
+            State::Waits(None),
+            waits.title.to_string(),
+        );
+        return light.in_short(brief);
     }
     if let Some(reply) = reply {
         if let Some((until, next)) = reply.rests() {
@@ -297,18 +357,15 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
                 Some(next) => format!("Rests: {next}"),
                 None => marks::resting_note(until, now),
             };
-            return lit(State::Waits(Some(left(until, now, until - began))), why);
+            let left = left(until, now, until - began);
+            return amid(&voice, State::Waits(Some(left)), why);
         }
         let why = match marks.first() {
             _ if reply.is_compacting() => "Compacting".to_owned(),
             Some(mark) => mark.title.to_string(),
             None => "Working".to_owned(),
         };
-        let plan = Progress::of(&voice).filter(|_| shows_plan);
-        return Light {
-            plan,
-            ..lit(State::Works, why)
-        };
+        return amid(&voice, State::Works, why);
     }
     let monitors = runs.iter().map(|run| work::monitors(run, cx));
     let watches: usize = monitors.map(|own| own.running).sum();
@@ -318,24 +375,27 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
             several => format!("{several} monitors watch"),
         };
         let watched = runs.iter().filter_map(|run| watched(run, cx)).next();
-        let light = still(why);
+        let by = run_with(&|run| work::monitors(run, cx).running > 0);
+        let light = amid(by, State::Waits(None), why);
         return match watched.filter(|_| watches == 1) {
             Some(watched) => light.in_short(watched),
             None => light,
         };
     }
     if let Some(mark) = marks.first() {
-        return lit(State::Works, mark.title.to_string());
+        return amid(marked(mark.kind), State::Works, mark.title.to_string());
     }
     // What its last Monitor reported begins a turn of its agent's own in a moment.
-    if runs.iter().any(|run| work::monitors(run, cx).acting) {
-        return lit(State::Works, "Acting on its monitor".into());
+    let acts = |run: &SharedString| work::monitors(run, cx).acting;
+    if runs.iter().any(acts) {
+        return amid(
+            run_with(&acts),
+            State::Works,
+            "Acting on its monitor".into(),
+        );
     }
     // Its agent goes on by itself as the chats it started end.
-    if runs
-        .iter()
-        .any(|run| watch.read(cx).monitored().contains(run))
-    {
+    if is_kept {
         let of_it = |row: &&Row| started::starter(row).is_some_and(|by| runs.contains(by));
         let awaited = workspace.rows().filter(of_it);
         let awaited: Vec<&Row> = awaited.filter(|row| watch::reports(row, cx)).collect();
@@ -345,7 +405,8 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
             _ => Some(format!("Waits for {} chats", awaited.len())),
         };
         if let Some(why) = why {
-            return still(why);
+            let by = run_with(&|run| monitored.contains(run));
+            return amid(by, State::Waits(None), why);
         }
     }
     // It works until what came of a reply that just ended is told, which the next look at it does, or its
@@ -355,10 +416,7 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
         row.is_some_and(|row| watch.read(cx).is_due(row, now))
     };
     if runs.iter().any(is_due) {
-        return Light {
-            plan: Progress::of_waiting(&voice).filter(|_| shows_plan),
-            ..lit(State::Works, "Working".into())
-        };
+        return amid(run_with(&is_due), State::Works, "Working".into());
     }
     if unread {
         let failed = voice.last().filter(|_| has_failed(&voice));

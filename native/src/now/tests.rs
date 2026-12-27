@@ -89,11 +89,19 @@ fn open(
     cx: &mut TestAppContext,
 ) -> (Staged, &mut VisualTestContext) {
     format::set_locale("en-US");
+    let last = |chat: &Value| {
+        chat["messages"]
+            .as_array()
+            .unwrap()
+            .last()
+            .cloned()
+            .unwrap()
+    };
     let live = chats
         .iter()
-        .filter(|chat| chat["messages"][1]["status"] == "running");
+        .filter(|chat| last(chat)["status"] == "running");
     let live = live.map(|chat| {
-        json!({ "runId": chat["messages"][1]["runId"], "conversationId": chat["id"], "job": false,
+        json!({ "runId": last(chat)["runId"], "conversationId": chat["id"], "job": false,
             "ended": false, "seq": 0 })
     });
     let live: Vec<Value> = live.collect();
@@ -1062,4 +1070,217 @@ fn the_computer_and_the_accounts_show_at_a_glance(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), Place::Usage);
     let page = cx.update(|_, cx| cx.model().frame.read(cx).usage.to_string());
     assert_eq!(page, "computer");
+}
+
+/// What a reply tells of its plan: its steps by their titles, and how each stands.
+fn plan(steps: &[(&str, &str)]) -> Value {
+    let step =
+        |(title, status): &(&str, &str)| json!({ "id": title, "title": title, "status": status });
+    let steps: Vec<Value> = steps.iter().map(step).collect();
+    json!({ "plan": { "revision": 1, "steps": steps } })
+}
+
+/// The chat `id`, whose first reply left a plan in the middle.
+fn begun(id: &str) -> Value {
+    let left = plan(&[
+        ("Read it", "complete"),
+        ("Write it", "running"),
+        ("Test it", "pending"),
+    ]);
+    chat(id, id, "14:00", left)
+}
+
+/// The same chat after one more turn, which `asked` began.
+fn then(mut own: Value, asked: Value, reply: Value) -> Value {
+    let id = own["id"].as_str().unwrap().to_owned();
+    let messages = own["messages"].as_array_mut().unwrap();
+    let next = chat(&format!("{id}-{}", messages.len() / 2), &id, "14:30", reply);
+    let mut turn = next["messages"].as_array().unwrap().clone();
+    with(&mut turn[0], asked);
+    messages.extend(turn);
+    own
+}
+
+/// A chat shows how far it is with its plan while it waits as well, whichever turn it waits in: one its agent
+/// began by itself goes on with the plan it had, and so does one after a limit. What its user asks for is new.
+#[gpui_kit::test]
+fn a_chat_keeps_its_steps_through_whatever_it_waits_for(cx: &mut TestAppContext) {
+    let none = || json!({});
+    let report = || json!({ "fromWork": { "kind": "monitor" } });
+    let compacts = || json!({ "idleCompact": true });
+    let chats = vec![
+        // Its Monitor woke it twice, and watches on.
+        then(then(begun("watches"), report(), none()), report(), none()),
+        then(begun("acts"), report(), runs(none())),
+        then(begun("builds"), json!({ "sentBy": "limit" }), runs(none())),
+        then(begun("asked"), none(), runs(none())),
+        then(begun("compacted"), compacts(), runs(compacts())),
+    ];
+    let (_, cx) = open(chats, json!({}), cx);
+    let tell = |event: &str, told: Value, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.model().client.clone().tell(event, &told, cx));
+        settle(cx);
+    };
+    let watches = |runs: Value, cx: &mut VisualTestContext| {
+        let told = json!({ "kind": "snapshot", "conversationId": "watches", "monitored": true,
+            "runs": runs });
+        tell(agent_studio_core::background_work::EVENT, told, cx);
+    };
+    let watch = json!({ "id": "watch", "runId": "watches-2-run", "kind": "monitor",
+        "label": "The checks", "elapsedMs": 1000 });
+    watches(json!([watch]), cx);
+    let slot = json!({ "conversationId": "builds", "label": "Build", "since": 0, "why": "slots" });
+    tell("studio-pc", json!({ "revision": 1, "slots": [slot] }), cx);
+    let sorted = |name: &str, cx: &mut VisualTestContext| {
+        let mut chats = column(name, cx);
+        chats.sort();
+        chats
+    };
+    assert_eq!(sorted("wait", cx), ["builds", "watches"]);
+    assert_eq!(sorted("work", cx), ["acts", "asked", "compacted"]);
+    let keeps = |id: &str, cx: &mut VisualTestContext| {
+        let bar = place(&format!("now/plan/{id}"), cx).is_some();
+        let light = cx.update(|_, cx| sidebar::light_of(&id.to_owned().into(), cx));
+        let ring = light.ring().map(|plan| (plan.count, plan.total));
+        assert_eq!(ring, bar.then_some((2, 3)), "the ring of {id}");
+        bar
+    };
+    for id in ["watches", "acts", "builds"] {
+        assert!(keeps(id, cx), "{id}");
+    }
+    // The app compacts a chat at rest by itself.
+    for id in ["asked", "compacted"] {
+        assert!(!keeps(id, cx), "{id}");
+    }
+    // At work without a reply it is as far: while a build it left runs, and as its Monitor has reported.
+    let work =
+        json!({ "conversationId": "watches", "weight": "build", "label": "Build", "since": 1 });
+    for (revision, works) in [(2, json!([work])), (3, json!([]))] {
+        watches(json!([]), cx);
+        tell(
+            "studio-pc",
+            json!({ "revision": revision, "works": works }),
+            cx,
+        );
+        assert!(column("work", cx).contains(&"watches".into()));
+        assert!(keeps("watches", cx), "{works}");
+    }
+    // It leads to where the same steps are told.
+    click("now/plan/watches", cx);
+    assert_eq!(shown(cx), Place::Chat("watches".into()));
+    is_read("Write it, In progress", cx);
+    // In the chat the card of what goes on has them too, and so has the line below it, which leaves to the side
+    // panel what that tells.
+    cx.update(|_, cx| look::set("chat.work", "steps", cx));
+    for (id, keeps) in [("acts", true), ("asked", false)] {
+        cx.update(|_, cx| sidebar::open(&id.into(), cx));
+        settle(cx);
+        assert!(place("strip/plan", cx).is_none());
+        cx.update(|window, cx| crate::frame::toggle_panel(window, cx));
+        settle(cx);
+        let steps = place(&format!("{id}-1-said/now/plan"), cx);
+        assert_eq!(steps.is_some(), keeps, "the card of {id}");
+        assert_eq!(place("strip/plan", cx).is_some(), keeps, "the line of {id}");
+    }
+    // Until there is another, what was asked before had this plan, which is over.
+    cx.update(|_, cx| crate::frame::show_in_panel(look::arranged::Tab::Work, None, cx));
+    settle(cx);
+    is_read("Write it, Not confirmed complete", cx);
+}
+
+/// The steps of a comparison are those of the run that does what it says, and not of its first, whose place it
+/// has: of the one that works, that a Monitor keeps, and that waits for a build slot, which starts at once there.
+#[gpui_kit::test]
+fn a_comparison_shows_the_steps_of_the_run_it_is_about(cx: &mut TestAppContext) {
+    let steps = || plan(&[("Write it", "running"), ("Test it", "pending")]);
+    let read = || plan(&[("Read it", "complete")]);
+    let chats = vec![
+        chat("works", "One works", "14:00", read()),
+        chat("works-2", "One works", "14:00", runs(steps())),
+        chat("watches", "One is watched", "13:00", read()),
+        chat("watches-2", "One is watched", "13:00", steps()),
+        // Its first holds a turn, for which it waits for nothing.
+        chat("builds", "One waits", "12:00", runs(read())),
+        chat("builds-2", "One waits", "12:00", runs(steps())),
+        chat("leads", "The first works", "11:00", runs(steps())),
+        // Its second is watched meanwhile, and its third is over.
+        chat("leads-2", "The first works", "11:00", steps()),
+        chat("leads-3", "The first works", "11:00", steps()),
+    ];
+    let compared = ["works", "watches", "builds", "leads"].map(|id| {
+        let run = |id: &str| json!({ "conversationId": id, "worktree": 0, "branch": id });
+        let ids = chats.iter().filter_map(|chat| chat["id"].as_str());
+        let runs: Vec<Value> = ids.filter(|own| own.starts_with(id)).map(run).collect();
+        json!({ "id": id, "createdAt": NOW, "at": NOW, "isolation": "worktree", "runs": runs })
+    });
+    let (staged, cx) = open(chats, json!({ "comparisons": compared }), cx);
+    let watched = |id: &str| {
+        let watch = json!({ "id": "watch", "runId": format!("{id}-run"), "kind": "monitor",
+            "label": "The checks", "elapsedMs": 1000 });
+        let told = json!({ "kind": "snapshot", "conversationId": id, "monitored": true,
+            "runs": [watch] });
+        (agent_studio_core::background_work::EVENT, told)
+    };
+    let slot = json!({ "id": "slot", "conversationId": "builds-2", "label": "Build", "since": 0,
+        "why": "slots" });
+    let turn = json!({ "id": "turn", "name": "pipeline", "landing": false, "conversationId": "builds",
+        "purpose": "Run it", "askedAt": 1, "grantedAt": 2 });
+    let told = [
+        watched("watches-2"),
+        watched("leads-2"),
+        (
+            "studio-pc",
+            json!({ "revision": 1, "slots": [slot], "turns": [turn] }),
+        ),
+    ];
+    for (event, told) in told {
+        cx.update(|_, cx| cx.model().client.clone().tell(event, &told, cx));
+        settle(cx);
+    }
+    assert_eq!(column("work", cx), ["works", "leads"]);
+    assert_eq!(column("wait", cx), ["watches", "builds"]);
+    is_read("Waiting for a build slot", cx);
+    for (id, by) in [
+        ("works", "works-2"),
+        ("watches", "watches-2"),
+        ("builds", "builds-2"),
+        ("leads", "leads"),
+    ] {
+        assert!(place(&format!("now/plan/{by}"), cx).is_some(), "{id}");
+        let light = cx.update(|_, cx| sidebar::light_of(&id.to_owned().into(), cx));
+        let ring = light.ring().map(|plan| (plan.count, plan.total));
+        assert_eq!(ring, Some((1, 2)), "{id}");
+    }
+    staged.answers("pc_run_now", |_| Ok(Value::Null));
+    click("now/run/builds-2", cx);
+    assert_eq!(staged.asked("pc_run_now").len(), 1);
+    // They lead to that run, beside which its steps are told. The first stands among the others, with no panel.
+    let goes = |to: Place, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.go(to, cx));
+        });
+        settle(cx);
+    };
+    click("now/plan/works-2", cx);
+    assert_eq!(shown(cx), Place::Chat("works-2".into()));
+    is_read("Write it, In progress", cx);
+    goes(Place::Now, cx);
+    click("now/plan/leads", cx);
+    assert_eq!(shown(cx), Place::Chat("leads".into()));
+    assert!(
+        !reads(cx)
+            .iter()
+            .any(|line| line.contains("Write it, In progress"))
+    );
+    // Each tells of itself there, whichever run the comparison's light is about.
+    for (id, says) in [
+        ("leads-2", "Write it, In progress"),
+        ("leads-3", "Write it, Not confirmed complete"),
+    ] {
+        goes(Place::Chat(id.into()), cx);
+        cx.update(|_, cx| crate::frame::show_in_panel(look::arranged::Tab::Work, None, cx));
+        settle(cx);
+        is_read(says, cx);
+    }
 }

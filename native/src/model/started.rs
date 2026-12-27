@@ -140,22 +140,28 @@ pub fn under<'a>(
     under
 }
 
-/// Whether the agent of the chat `starter`, which started this one, wrote `message` (`fromStarter`).
-/// Versions 1.5.10 to 2.0.1 saved such a message with a result, as one that brings what a started chat
-/// came to has. It has none: a chat never started the one that started it.
-fn from_starter(message: &Message, starter: &str) -> bool {
-    let mut senders = message.senders.iter();
-    senders.any(|sender| sender.chat_id == starter)
+/// Whether the agent of the chat `starter`, which started this one, is among the `senders` of a message
+/// (`fromStarter`). Versions 1.5.10 to 2.0.1 saved such a message with a result, as one that brings what a
+/// started chat came to has. It has none: a chat never started the one that started it.
+fn from_starter(senders: &[Sender], starter: &str) -> bool {
+    senders.iter().any(|sender| sender.chat_id == starter)
 }
 
 /// The chats whose ends `message` tells its chat's agent, none for one of the chat `starter`, which
 /// started its chat (`endedChats`).
 pub fn ended(message: &Message, starter: Option<&str>) -> Vec<Sender> {
-    if starter.is_some_and(|starter| from_starter(message, starter)) {
+    if !wakes(&message.senders, starter) {
         return Vec::new();
     }
     let ended = message.senders.iter().filter(|it| it.result.is_some());
     ended.cloned().collect()
+}
+
+/// Whether a message of these `senders` wakes its chat's agent over what chats it started came to. One of the
+/// chat `starter`, which started its own, asks it for something.
+pub fn wakes(senders: &[Sender], starter: Option<&str>) -> bool {
+    let asks = starter.is_some_and(|starter| from_starter(senders, starter));
+    !asks && senders.iter().any(|sender| sender.result.is_some())
 }
 
 /// Whether a reply of a started chat works for the chat that started it: it answers a message that
@@ -163,7 +169,7 @@ pub fn ended(message: &Message, starter: Option<&str>) -> Vec<Sender> {
 /// chat's news, which nobody else is told. The latest one is meant where `reply` names none.
 pub fn works_for_starter(chat: &Row, reply: Option<&str>) -> bool {
     let asked = starter(chat).zip(chat.asked_before(reply));
-    asked.is_some_and(|(starter, asked)| from_starter(asked, starter))
+    asked.is_some_and(|(starter, asked)| from_starter(&asked.senders, starter))
 }
 
 /// Whether a reply of a chat runs now, but for a compaction the app runs while it is idle (`atWork`).

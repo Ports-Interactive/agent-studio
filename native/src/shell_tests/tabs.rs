@@ -413,6 +413,42 @@ fn the_middle_button_closes_a_tab_in_a_long_list(cx: &mut TestAppContext) {
     assert!(place("menu", cx).is_some());
 }
 
+/// The middle button opens a chat of the sidebar in a tab of its own, however long the list is that it would
+/// scroll anywhere else.
+#[gpui_kit::test]
+fn the_middle_button_opens_a_tab_from_a_long_list(cx: &mut TestAppContext) {
+    let names: Vec<String> = (0..60).map(|at| format!("{at}-chat")).collect();
+    let chats = names.iter().map(|id| chat(id, "14:00", json!({})));
+    let (_, cx) = open(chats_of(chats.collect(), json!({})), on("0-chat"), cx);
+    for count in 2..5 {
+        let row = places("chat:", cx).into_iter().find(|(name, at)| {
+            let id = name.strip_prefix("chat:").unwrap_or_default();
+            let is_row = names.iter().any(|own| own == id);
+            let seen = at.top() > px(200.) && at.bottom() < px(800.);
+            is_row && seen && !is_open(id, cx)
+        });
+        let (name, at) = row.expect("a chat in sight that has no tab");
+        middle(at.center(), cx);
+        assert_eq!(ids(cx).len(), count, "{name}");
+        assert!(is_open(&name["chat:".len()..], cx));
+        // And nothing goes on scrolling with the pointer.
+        cx.simulate_mouse_move(
+            at.center() + point(px(0.), px(90.)),
+            None,
+            Modifiers::default(),
+        );
+        settle(cx);
+        assert!(place("panning", cx).is_none());
+    }
+}
+
+fn is_open(id: &str, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| {
+        let nav = cx.model().nav.read(cx);
+        nav.tabs().iter().any(|tab| tab.place == on(id))
+    })
+}
+
 fn press(at: Point<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_mouse_move(at, None, Modifiers::default());
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());

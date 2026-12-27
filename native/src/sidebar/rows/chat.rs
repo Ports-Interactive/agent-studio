@@ -170,7 +170,11 @@ pub(in crate::sidebar) fn chat(
         .class_if(current, "on")
         .class_if(two, "two")
         .class_if(is_parted, "parted")
-        .on_mouse_down(MouseButton::Middle, |_, window, _| window.prevent_default())
+        .on_mouse_down(MouseButton::Middle, |_, window, cx| {
+            // The list must not begin to scroll by it.
+            window.prevent_default();
+            cx.stop_propagation();
+        })
         .on_mouse_up(MouseButton::Middle, move |_, window, cx| {
             open(&middle, true, window, cx)
         })

@@ -644,16 +644,19 @@ fn room_closes_around_the_row_the_keyboard_went_on_to(cx: &mut TestAppContext) {
     agents(&["a", "b"], &staged, cx);
     tab_to("chat:c1", cx);
     let before = chats(cx);
-    agents(&[], &staged, cx);
+    // Nothing runs by then whose time would have the list drawn each second.
+    staged.ends("mine-run", "complete");
+    settle(cx);
     // On the row beneath it the room stays, however long that is.
     pass(6000, cx);
     assert_eq!(chats(cx), before);
-    // From the row above it the next comes up, with nothing else that has the list drawn again.
-    keys("shift-tab", cx);
-    assert_eq!(focused(cx).as_deref(), Some("chat:mine"));
+    // From the one above it, past the button at its end, the next comes up, though nothing else has the list
+    // drawn again.
+    cx.simulate_keystrokes("shift-tab shift-tab");
     pass(6000, cx);
-    assert_eq!(top("chat:mine", cx), before["chat:mine"]);
     assert_eq!(top("chat:c1", cx), before["chat:mine"] + ROW);
+    assert_eq!(top("chat:mine", cx), before["chat:mine"]);
+    assert_eq!(focused(cx).as_deref(), Some("chat:mine"));
 }
 
 #[gpui_kit::test]

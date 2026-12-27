@@ -8,7 +8,7 @@ const DEFAULT = {
   font: '', chatFont: '', codeFont: '', text: 13, chatText: 14, codeText: 11, leading: 1.65, ligatures: false, zoom: 1,
   corners: 'round', lines: 'soft', density: 'normal', frame: 'inset', motion: 'calm',
   side: { at: 'left', kind: 'list', width: 284, group: 'project', past: 'both', find: 'field', lights: true }, lists: ['chats', 'history', 'screens', 'flows'],
-  row: { lines: 1, print: true, account: true, plan: true, time: true, subs: 'all', wire: true },
+  row: { lines: 1, print: true, account: true, plan: true, time: true, subs: 'all', wire: true, fade: 'lot', dim: true, lit: true },
   top: { tabs: true },
   head: ['pr', 'archive', 'more', 'panel'], headProject: true,
   chat: { width: 'normal', mine: 'bubble', marks: 'print', work: 'read', live: 'card', thoughts: 'plain', folds: 'steps', strip: true },

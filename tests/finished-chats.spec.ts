@@ -18,7 +18,7 @@ const finish = (page: Page, runId: string, status = 'complete') =>
     { runId, status },
   );
 
-test('a chat that finishes out of sight keeps a green dot until it is opened', async ({ page }) => {
+test('a chat that finishes out of sight keeps a blue dot until it is opened', async ({ page }) => {
   await mockDesktop(page, 'capabilities');
   await page.goto('/');
   await chooseTestFolder(page);
@@ -39,13 +39,13 @@ test('a chat that finishes out of sight keeps a green dot until it is opened', a
 
   await finish(page, first.runId);
   await expect(dot(page, 'First task')).toBeVisible();
-  // A small green circle at the end of its row, after its title, drawn in the theme's own
-  // success color.
+  // A small blue circle at the end of its row, after its title, drawn in the theme's own color of
+  // news, as its row is.
   const mark = await page.evaluate(() => {
     const probe = document.createElement('span');
-    probe.style.color = 'var(--success)';
+    probe.style.color = 'var(--info)';
     document.body.append(probe);
-    const success = getComputedStyle(probe).color;
+    const info = getComputedStyle(probe).color;
     probe.remove();
     const dot = document.querySelector('.conversation-finished')!;
     const style = getComputedStyle(dot);
@@ -54,14 +54,14 @@ test('a chat that finishes out of sight keeps a green dot until it is opened', a
       width: parseFloat(style.width),
       height: parseFloat(style.height),
       background: style.backgroundColor,
-      success,
+      info,
       after: dot.getBoundingClientRect().left >= title.getBoundingClientRect().right,
       last: !dot.nextElementSibling,
     };
   });
   expect(mark.width).toBe(mark.height);
   expect(mark.width).toBeLessThan(10);
-  expect(mark.background).toBe(mark.success);
+  expect(mark.background).toBe(mark.info);
   expect(mark.after).toBe(true);
   expect(mark.last).toBe(true);
 
@@ -101,4 +101,96 @@ test('a reply finishing behind Settings marks its chat, and returning to it clea
   await page.reload();
   await expect(page.getByRole('tab', { name: /^History/ })).toBeVisible();
   await expect(page.locator('.conversation-finished')).toHaveCount(0);
+});
+
+/** How a chat's row stands: the tokens its name and its ground are drawn in, and how much of its icon shows. */
+const stands = (page: Page, title: string) =>
+  row(page, title).evaluate((row) => {
+    const probe = document.querySelector('.sidebar')!.appendChild(document.createElement('span'));
+    const token = (color: string, names: string[]) =>
+      names.find((name) => {
+        probe.style.color = `var(${name})`;
+        return getComputedStyle(probe).color === color;
+      }) ?? color;
+    const { color, backgroundImage } = getComputedStyle(row);
+    const ground = /linear-gradient\((rgba?\([^)]*\))/.exec(backgroundImage)?.[1];
+    const own = {
+      name: token(color, ['--text', '--text-secondary', '--text-muted', '--text-quiet']),
+      ground: ground ? token(ground, ['--info-soft', '--warning-soft', '--danger-soft']) : '',
+      icon: +getComputedStyle(row.querySelector('.chat-uses')!).opacity,
+    };
+    probe.remove();
+    return own;
+  });
+
+test('a chat steps back in grey while it works, and stands out in white once it is your turn @webkit', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mockDesktop(page, 'capabilities');
+  await page.goto('/');
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+  const runs: string[] = [];
+  for (const task of ['Asks', 'Fails', 'Ends', 'Goes on', 'Open']) {
+    if (runs.length)
+      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await chooseTestFolder(page);
+    await composer.fill(`${task} task`);
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await expect.poll(() => heldRuns(page).then((held) => held.length)).toBe(runs.length + 1);
+    runs.push((await heldRuns(page)).find((run) => !runs.includes(run.runId))!.runId);
+  }
+  const [asks, fails, ends] = runs;
+  const works = { name: '--text-quiet', ground: '', icon: 0.42 };
+  const yours = { name: '--text', ground: '', icon: 1 };
+  for (const task of ['Asks', 'Fails', 'Ends', 'Goes on'])
+    expect(await stands(page, `${task} task`), task).toEqual(works);
+  // The open one is a little brighter, on its own ground.
+  expect(await stands(page, 'Open task')).toEqual({ ...works, name: '--text-secondary' });
+
+  await page.evaluate((runId) => {
+    const question = {
+      id: crypto.randomUUID(),
+      revision: 1,
+      status: 'pending',
+      questions: [
+        { id: 'color', header: 'Color', question: 'Which?', multiSelect: false, options: [] },
+      ],
+    };
+    (window as any).capabilityRuns[runId].emit({ kind: 'question', question });
+  }, asks);
+  await finish(page, fails, 'error');
+  await finish(page, ends);
+  await expect(dot(page, 'Ends task')).toBeVisible();
+  await expect(row(page, 'Asks task').locator('.conversation-waiting')).toBeVisible();
+  expect(await stands(page, 'Ends task')).toEqual({ ...yours, ground: '--info-soft' });
+  expect(await stands(page, 'Fails task')).toEqual({ ...yours, ground: '--danger-soft' });
+  expect(await stands(page, 'Asks task')).toEqual({ ...yours, ground: '--warning-soft' });
+  expect(await stands(page, 'Goes on task')).toEqual(works);
+  // Once seen it is white still, and has no color of its own.
+  await row(page, 'Ends task').click();
+  expect(await stands(page, 'Ends task')).toEqual(yours);
+  expect(await stands(page, 'Open task')).toEqual(works);
+
+  // All of it is this device's to choose.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const grey = page.getByRole('radiogroup', { name: 'Grey at work', exact: true });
+  await expect(grey.getByRole('radio', { name: 'A lot', exact: true })).toBeChecked();
+  await grey.getByRole('radio', { name: 'Medium', exact: true }).click();
+  expect(await stands(page, 'Goes on task')).toEqual({ ...works, name: '--text-muted' });
+  await page.getByRole('checkbox', { name: 'Faded icons at work', exact: true }).uncheck();
+  await page.getByRole('checkbox', { name: 'Colored rows', exact: true }).uncheck();
+  expect(await stands(page, 'Goes on task')).toEqual({ ...yours, name: '--text-muted' });
+  expect(await stands(page, 'Fails task')).toEqual(yours);
+  await grey.getByRole('radio', { name: 'Off', exact: true }).click();
+  for (const task of ['Goes on', 'Fails', 'Asks'])
+    expect((await stands(page, `${task} task`)).name, task).toBe('--text-secondary');
+  const saved = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem('agent-studio.appearance') ?? 'null'));
+  await expect
+    .poll(saved)
+    .toEqual({ version: 1, atWork: 'off', fadedIcons: false, colouredRows: false });
+  await page.getByRole('button', { name: 'Reset layout', exact: true }).click();
+  expect(await stands(page, 'Goes on task')).toEqual(works);
+  expect(await stands(page, 'Fails task')).toEqual({ ...yours, ground: '--danger-soft' });
 });

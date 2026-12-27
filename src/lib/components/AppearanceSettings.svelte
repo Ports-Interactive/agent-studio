@@ -46,6 +46,7 @@
     zoomSteps,
     type AppearanceSettings,
     type ResourceMeters,
+    type AtWork,
     type SubchatsShown,
   } from '$lib/appearance-settings';
   import {
@@ -141,6 +142,12 @@
     { id: 'workflows', name: 'Chats' },
     { id: 'off', name: 'Off' },
   ];
+  const greys: { id: AtWork; name: string }[] = [
+    { id: 'off', name: 'Off' },
+    { id: 'little', name: 'A little' },
+    { id: 'medium', name: 'Medium' },
+    { id: 'lot', name: 'A lot' },
+  ];
   const cornerSizes = [
     { id: 0, name: 'Square' },
     { id: 0.5, name: 'Subtle' },
@@ -162,6 +169,9 @@
     'sidebarMotion',
     'resourceMeters',
     'subchats',
+    'atWork',
+    'fadedIcons',
+    'colouredRows',
   ] as const;
   const differs = (keys: readonly (keyof AppearanceSettings)[]) =>
     keys.some((key) => key in changed);
@@ -579,6 +589,29 @@
             onchange={(subchats) => change({ subchats })}
           />
         </div>
+        <div class="row">
+          <span class="row-name">Grey at work</span>
+          <SegmentedChoice
+            label="Grey at work"
+            options={greys}
+            value={settings.atWork}
+            onchange={(atWork) => change({ atWork })}
+          />
+        </div>
+        <label class="checkbox"
+          ><input
+            type="checkbox"
+            checked={settings.fadedIcons}
+            onchange={(event) => change({ fadedIcons: event.currentTarget.checked })}
+          /><span>Faded icons at work</span></label
+        >
+        <label class="checkbox"
+          ><input
+            type="checkbox"
+            checked={settings.colouredRows}
+            onchange={(event) => change({ colouredRows: event.currentTarget.checked })}
+          /><span>Colored rows</span></label
+        >
         <label class="checkbox"
           ><input
             type="checkbox"

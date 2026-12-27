@@ -1272,6 +1272,52 @@ pre {
   color: var(--text);
   font-weight: 500;
 }
+/* A chat that works by itself steps back, its name as grey as Settings has it and its icon with it,
+   and one whose turn is its user's stands out: its name in white, and its row in the colour of its
+   mark until they saw what that is about (requested 2026-12-27; row-stand.ts). The native window's
+   rows go by the same (native/look/app.css). */
+:root[data-at-work='little'] .sidebar {
+  --at-work: color-mix(in srgb, var(--text-secondary) 50%, var(--text-muted));
+  --at-work-small: var(--text-muted);
+}
+:root[data-at-work='medium'] .sidebar {
+  --at-work: var(--text-muted);
+  --at-work-small: var(--text-muted);
+}
+:root[data-at-work='lot'] .sidebar {
+  --at-work: var(--text-quiet);
+  --at-work-small: var(--text-quiet);
+}
+:root:not([data-at-work='off']) .conversation-item.at-work {
+  color: var(--at-work);
+}
+:root:not([data-at-work='off']) .subchat-item.at-work,
+:root:not([data-at-work='off']) .conversation-item.at-work .conversation-plan {
+  color: var(--at-work-small);
+}
+:root:not([data-at-work='off'])
+  :is(.conversation-item, .subchat-item).at-work:is(.current, :hover) {
+  color: var(--text-secondary);
+}
+:root:not([data-at-work='off']) :is(.conversation-item, .subchat-item).yours,
+:root:not([data-at-work='off']) .snoozed-title {
+  color: var(--text);
+}
+:root.faded-icons
+  :is(.conversation-item, .subchat-item).at-work
+  > :is(.chat-uses, .chat-uses + svg, svg:first-child) {
+  opacity: 0.42;
+}
+/* Over the ground the pointer or the open chat gives a row. */
+:root.coloured-rows :is(.conversation-item, .subchat-item).is-done {
+  background-image: linear-gradient(var(--info-soft), var(--info-soft));
+}
+:root.coloured-rows :is(.conversation-item, .subchat-item).is-needs {
+  background-image: linear-gradient(var(--warning-soft), var(--warning-soft));
+}
+:root.coloured-rows :is(.conversation-item, .subchat-item).is-bad {
+  background-image: linear-gradient(var(--danger-soft), var(--danger-soft));
+}
 /* Scratch chats, new conversations not sent yet, are quieter rows marked by a pen. */
 .conversation-list .scratch-item:not(.current, :hover) {
   color: var(--text-muted);
@@ -1317,16 +1363,20 @@ pre {
 .conversation-item.current > .chat-uses + svg {
   color: var(--text-secondary);
 }
-/* A chat whose reply finished while you were reading elsewhere ends its row with a green dot
-   until you open it. */
+/* A chat whose reply finished while you were reading elsewhere ends its row with a blue dot until
+   you open it, as blue as its row and as the native window's mark, or a red one where it failed. */
 :is(.conversation-item, .subchat-item) .conversation-finished {
   flex: none;
   width: 8px;
   height: 8px;
   margin-inline: 3px;
   border-radius: 50%;
-  background: var(--success);
-  box-shadow: 0 0 0 3px var(--success-soft);
+  background: var(--info);
+  box-shadow: 0 0 0 3px var(--info-soft);
+}
+:is(.conversation-item, .subchat-item).is-bad .conversation-finished {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
 }
 /* A running reply counts its time so far, as running calls do, and shows an orange question
    instead while it waits for your answer. A reply whose start cannot be read keeps a spinner. */

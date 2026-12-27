@@ -1,6 +1,8 @@
 //! The row of a chat: what it uses, its name, and its one light, with the step of its plan and how long
 //! it has been at it. And the chats that are back, atop the list.
-use super::{Drawing, act, answers, began, button, named, peeked, print_of, project, runs, used};
+use super::{
+    Drawing, act, answers, began, button, named, peeked, print_of, project, runs, stands, used,
+};
 use crate::{
     composer, customize, frame,
     kit::{El, el, ib, icon},
@@ -166,7 +168,8 @@ pub(in crate::sidebar) fn chat(
         });
     let middle = id.clone();
     let archivable = !row.archived && actions::can_archive(id, cx);
-    let whole = customize::part(el("div.row"), "row", customize::of(id), current)
+    let whole = customize::part(el("div.row"), "row", customize::of(id), current);
+    let whole = stands(whole, &light, of.shown.scope == Scope::Active)
         .class_if(current, "on")
         .class_if(two, "two")
         .class_if(is_parted, "parted")
@@ -214,16 +217,16 @@ pub(in crate::sidebar) fn peg(
     id: &SharedString,
     title: SharedString,
     used: &super::Used,
-    light: Option<El>,
+    light: &lights::Light,
     on: bool,
 ) -> El {
     let (opened, menu) = (id.clone(), id.clone());
-    let own = el("button.peg")
+    let own = stands(el("button.peg"), light, true)
         .key(super::super::lines::chat_key(id))
         .class_if(on, "on")
         .says(title)
         .child(print_of(used, 22., true))
-        .children(light)
+        .children(light.draw())
         .press(move |press, window, cx| {
             let apart = press.event.modifiers().secondary(cx);
             open(&opened, apart, window, cx);
@@ -311,7 +314,7 @@ pub(in crate::sidebar) fn backs(
                 })
         });
         group = group.child(
-            el("div.row")
+            el("div.row.yours")
                 .key(SharedString::from(format!("card:{id}")))
                 .class_if(why.is_some(), "two")
                 .class_if(current, "on")

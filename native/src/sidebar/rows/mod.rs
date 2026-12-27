@@ -12,6 +12,7 @@ pub(super) use under::{agent, started_chat, waiting_run, worker};
 use super::{
     flights::Shared,
     groups, headings,
+    lights::{Light, State},
     list::{List, Shown},
     marks::Uses,
     menus::{Of, open_menu},
@@ -126,6 +127,20 @@ fn print_of(used: &Used, size: f32, framed: bool) -> El {
     print(&used.mark, size, used.account.filter(|_| framed))
 }
 
+/// Has the look go by how the chat of a row or a peg stands: what works by itself steps back, and what is its
+/// reader's turn stands out, in the color of its light until they saw what that is about. One that does
+/// nothing is their turn where it is `listed` among those in use, and as any other elsewhere.
+fn stands(own: El, light: &Light, listed: bool) -> El {
+    let (class, is) = match light.state {
+        Some(State::Works | State::Waits(_)) => return own.class("at-work"),
+        Some(State::Done) => ("yours", "is-done"),
+        Some(State::Asks) => ("yours", "is-needs"),
+        Some(State::Failed) => ("yours", "is-bad"),
+        None => return own.class_if(listed, "yours"),
+    };
+    own.class(class).class(is)
+}
+
 /// How long something runs since `began`, counted on while it is on screen.
 fn runs(began: Option<format::Millis>, cx: &mut App) -> Option<El> {
     let passed = cx.clock() - began?;
@@ -180,4 +195,69 @@ fn peeked(row: El, id: &SharedString) -> El {
     let own = lies.clone();
     row.lies(move |bounds, _, _| own.set(bounds))
         .on_hover(move |on, window, cx| peek::hovers(&id, lies.get(), *on, window, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        kit::{self, css},
+        look::{self, Tokens},
+        testing::{settle, stage},
+    };
+    use gpui_kit::{IntoElement as _, TestAppContext, canvas};
+    use std::{cell::RefCell, collections::BTreeMap};
+
+    /// What works by itself is as grey as its reader has it, and never brighter for what it is than another. Whose
+    /// turn it is theirs is white, and a chat of History is as it was.
+    #[gpui_kit::test]
+    fn names_are_as_grey_as_their_reader_has_them(cx: &mut TestAppContext) {
+        const ROWS: [(&str, &str); 6] = [
+            ("works", "div.row.at-work"),
+            ("open", "div.row.on.at-work"),
+            ("below", "div.row.sub.at-work"),
+            ("yours", "div.row.yours"),
+            ("asks below", "div.row.sub.yours.is-needs"),
+            ("another", "div.row"),
+        ];
+        let seen: Rc<RefCell<BTreeMap<&str, String>>> = Rc::default();
+        let told = seen.clone();
+        let (_, cx) = stage(cx, move |_, cx| {
+            let rows = ROWS.map(|(name, sign)| {
+                let told = told.clone();
+                let ink = canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        let color = window.text_style().color;
+                        told.borrow_mut().insert(name, css(color));
+                    },
+                );
+                el(sign).key(name).child(el("button").put(ink))
+            });
+            kit::page(cx).children(rows).into_any_element()
+        });
+        let look = cx.update(|_, cx| cx.look());
+        let half = crate::look::mix(look.text_secondary, look.text_muted, 0.5);
+        let Tokens {
+            text,
+            text_secondary: soft,
+            text_muted: muted,
+            text_quiet: quiet,
+            ..
+        } = *look;
+        for (fade, [works, open, below, yours]) in [
+            ("off", [soft, text, muted, soft]),
+            ("little", [half, soft, muted, text]),
+            ("medium", [muted, soft, muted, text]),
+            ("lot", [quiet, soft, quiet, text]),
+        ] {
+            cx.update(|_, cx| look::set("row.fade", fade, cx));
+            settle(cx);
+            let asks = if fade == "off" { muted } else { text };
+            let expected = [works, open, below, yours, asks, soft];
+            let expected = ROWS.iter().zip(expected);
+            let expected = expected.map(|((name, _), color)| (*name, css(color)));
+            assert_eq!(*seen.borrow(), expected.collect(), "{fade}");
+        }
+    }
 }

@@ -107,6 +107,27 @@
 .as .row.sub { margin-left: 26px; }
 .as .row.sub > button:first-child { height: calc(var(--row) - 3px); font-size: var(--fs-s); color: var(--text-muted); }
 .as .row.on.sub > button:first-child { color: var(--text); }
+/* A chat that works by itself steps back, its name as grey as is chosen, with what is written beside that, and its mark.
+   One whose turn is its reader's stands out: its name in white, and its row in the color of its light until they saw it. */
+.as[data-fade='little'] { --at-work: color-mix(in srgb, var(--text-secondary) 50%, var(--text-muted)); --at-work-small: var(--text-muted); }
+.as[data-fade='medium'] { --at-work: var(--text-muted); --at-work-small: var(--text-muted); }
+.as[data-fade='lot'] { --at-work: var(--text-quiet); --at-work-small: var(--text-quiet); }
+.as:not([data-fade='off']) .row.at-work > button:first-child { color: var(--at-work); }
+.as:not([data-fade='off']) .row.at-work:not(.on) :is(small, time) { color: var(--at-work-small); }
+.as:not([data-fade='off']) .row.sub.at-work > button:first-child { color: var(--at-work-small); }
+.as:not([data-fade='off']) .row.on.at-work > button:first-child { color: var(--text-secondary); }
+.as:not([data-fade='off']) .row.yours > button:first-child { color: var(--text); }
+/* The mark fades under a veil of the ground's color: with opacity each would be drawn apart from all else, at every frame. */
+.as :is(.row > button:first-child, .peg) > .print { position: relative; }
+.as :is(.row > button:first-child, .peg) > .print::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: transparent; transition: background 0.45s cubic-bezier(0.3, 0.7, 0.2, 1); }
+.as[data-dim] :is(.row.at-work > button:first-child, .peg.at-work) > .print::after { background: color-mix(in srgb, var(--bg-sidebar) 58%, transparent); }
+.as[data-lit] :is(.row.is-done > button:first-child, .peg.is-done:not(.on, :hover)) { background: var(--info-soft); }
+.as[data-lit] :is(.row.is-needs > button:first-child, .peg.is-needs:not(.on, :hover)) { background: var(--warning-soft); }
+.as[data-lit] :is(.row.is-bad > button:first-child, .peg.is-bad:not(.on, :hover)) { background: var(--danger-soft); }
+.as[data-lit] .row.is-done:hover > .act { background: color-mix(in srgb, var(--info) 12%, color-mix(in srgb, var(--text) 9%, var(--bg-sidebar))); }
+.as[data-lit] .row.is-bad:hover > .act { background: color-mix(in srgb, var(--danger) 11%, color-mix(in srgb, var(--text) 9%, var(--bg-sidebar))); }
+.as .row:not(.on) > button:first-child { transition: color 0.45s cubic-bezier(0.3, 0.7, 0.2, 1), background 0.45s cubic-bezier(0.3, 0.7, 0.2, 1); }
+.as[data-motion='off'] .row > button:first-child, .as[data-motion='off'] :is(.row > button:first-child, .peg) > .print::after { transition: none; }
 .as .name { flex: 1; display: grid; overflow: hidden; }
 .as .name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .as .name small { line-height: 1.35; font-size: var(--fs-s); }

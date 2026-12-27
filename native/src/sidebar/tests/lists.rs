@@ -1,11 +1,13 @@
 //! What the lists show: their order, the search, History's sessions and what is folded away.
 use super::*;
 use crate::{
+    kit::css,
+    look::HasLook,
     model::Start,
     sidebar::{LightState, state::Scope},
     testing::{click, focused, keys},
 };
-use gpui_kit::App;
+use gpui_kit::{App, Hsla};
 use std::time::Duration;
 
 #[gpui_kit::test]
@@ -361,6 +363,121 @@ fn a_row_says_what_its_chat_does(cx: &mut TestAppContext) {
     assert_eq!(label("chat:quiet", cx), "Quiet");
     let quiet = read("chat:quiet", cx).unwrap();
     assert_eq!(quiet["description"], "Opus · Personal");
+}
+
+/// What the row `name` lies on by itself, and how much its chat's mark is veiled.
+fn stands_out(name: &str, cx: &mut VisualTestContext) -> (Option<Hsla>, f32) {
+    let row = place(name, cx).unwrap();
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let quads = window.rendered_scene().quads.iter();
+        let quads: Vec<_> = quads
+            .filter_map(|quad| {
+                let color = quad.background.as_solid().filter(|color| color.a > 0.)?;
+                let origin = quad.bounds.origin.map(|at| px(at.as_f32() / scale));
+                let size = quad.bounds.size.map(|side| px(side.as_f32() / scale));
+                Some((gpui_kit::Bounds { origin, size }, color))
+            })
+            .collect();
+        let near = |one: Pixels, other: Pixels| (one - other).abs() < px(0.7);
+        let is_row = |at: &gpui_kit::Bounds<Pixels>| {
+            near(at.top(), row.top()) && near(at.bottom(), row.bottom())
+        };
+        let ground = quads
+            .iter()
+            .find(|(at, _)| is_row(at) && near(at.size.width, row.size.width));
+        // The frame of its print, in the color of the account, and what lies over all of that.
+        let marks = quads.iter().filter(|(at, _)| {
+            near(at.size.width, px(17.))
+                && near(at.center().y, row.center().y)
+                && at.left() < row.left() + px(12.)
+        });
+        let marks: Vec<f32> = marks.map(|(_, color)| color.a).collect();
+        assert!(marks.contains(&1.), "its mark is there: {marks:?}");
+        let veil = marks.into_iter().find(|shows| *shows < 1.);
+        (ground.map(|(_, color)| *color), veil.unwrap_or(0.))
+    })
+}
+
+/// All of a row goes by what its chat does: one that works by itself steps back, and one whose turn is its
+/// reader's has the color of its light until they saw what that is about.
+#[gpui_kit::test]
+fn a_row_stands_as_its_chat_does(cx: &mut TestAppContext) {
+    let question = json!({ "questions": [{ "id": "q", "revision": 1, "status": "pending",
+        "questions": [] }] });
+    let chats = vec![
+        running("ends", "Ends", "14:47", json!({})),
+        running("fails", "Fails", "14:45", json!({})),
+        running("asks", "Asks", "14:40", question),
+        running("works", "Works", "14:30", json!({})),
+        chat("quiet", "Quiet", "13:00", json!({})),
+        chat("open", "Open", "12:00", json!({})),
+    ];
+    let (staged, cx) = open(workspace(chats, json!({})), "open", cx);
+    let look = cx.update(|_, cx| cx.look());
+    let [seen, faded] = [0., 0.58];
+    let is = |name: &str, ground: Option<Hsla>, veil: f32, cx: &mut VisualTestContext| {
+        let (own, lies) = stands_out(name, cx);
+        assert_eq!(own.map(css), ground.map(css), "what {name} lies on");
+        assert!((lies - veil).abs() < 0.01, "{name} has a veil of {lies}");
+    };
+    is("chat:works", None, faded, cx);
+    is("chat:ends", None, faded, cx);
+    is("chat:asks", Some(look.warning_soft), seen, cx);
+    is("chat:quiet", None, seen, cx);
+    // The mark of each would be drawn apart from all else, at every frame, were it to fade by itself.
+    let apart =
+        |window: &mut gpui_kit::Window, _: &mut App| window.rendered_scene().group_opacities.len();
+    assert_eq!(cx.update(apart), 0);
+    staged.ends("ends-run", "complete");
+    staged.ends("fails-run", "error");
+    settle(cx);
+    is("chat:ends", Some(look.info_soft), seen, cx);
+    is("chat:fails", Some(look.danger_soft), seen, cx);
+    is("chat:works", None, faded, cx);
+    // It was seen, so that it lies on the ground of the one that is open alone.
+    click("chat:ends", cx);
+    is("chat:ends", Some(look.selected), seen, cx);
+    is("chat:open", None, seen, cx);
+    // Whoever wants neither has neither.
+    cx.update(|_, cx| {
+        look::set("row.dim", false, cx);
+        look::set("row.lit", false, cx);
+    });
+    settle(cx);
+    for name in ["chat:works", "chat:asks", "chat:fails", "chat:open"] {
+        is(name, None, seen, cx);
+    }
+}
+
+/// As a chat ends its row goes to how it stands from then on, without a leap, and rests there.
+#[gpui_kit::test]
+fn a_row_goes_to_how_its_chat_stands(cx: &mut TestAppContext) {
+    let chats = vec![
+        running("ends", "Ends", "14:47", json!({})),
+        chat("open", "Open", "12:00", json!({})),
+    ];
+    let (staged, cx) = open_unread(workspace(chats, json!({})), "open", cx);
+    let blue = cx.update(|_, cx| cx.look()).info_soft.a;
+    let moves = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        let (ground, veil) = stands_out("chat:ends", cx);
+        (ground.map_or(0., |ground| ground.a), veil)
+    };
+    assert_eq!(moves(cx), (0., 0.58));
+    staged.ends("ends-run", "complete");
+    cx.run_until_parked();
+    let way: Vec<(f32, f32)> = (0..20).map(|_| moves(cx)).collect();
+    let between = way.iter().filter(|(ground, veil)| {
+        (0.001..blue - 0.001).contains(ground) && (0.001..0.579).contains(veil)
+    });
+    assert!((6..=10).contains(&between.count()), "{way:?}");
+    let steps = way.windows(2);
+    let goes_on = |two: &[(f32, f32)]| two[0].0 <= two[1].0 && two[0].1 >= two[1].1;
+    assert!(steps.into_iter().all(goes_on), "{way:?}");
+    assert_eq!(way.last(), Some(&(blue, 0.)));
 }
 
 /// The steps of a plan stand around the light of its chat, which goes from what it showed to what it is to

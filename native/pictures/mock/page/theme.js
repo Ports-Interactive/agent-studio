@@ -598,6 +598,8 @@ function themeLook(theme) {
     const secondary = own('secondary') ?? readable(over(level(step.secondary)), grounds, 4.5);
     const muted = own('muted') ?? readable(over(level(step.muted)), grounds, 4.5);
     const faint = readable(over(level(step.faint)), [background], 2.6);
+    // The greyest that still reads on the sidebar, and never brighter than the muted text.
+    const quiet = readable(mix(muted, faint, 0.47), [sidebar], Math.min(4.5, contrast(muted, sidebar)));
     const border = colors.border ? rgb(colors.border) : undefined;
     const accent = rgb(colors.accent);
     const { l, c, h } = toOklch(accent);
@@ -636,6 +638,7 @@ function themeLook(theme) {
     set('--text-secondary', secondary);
     set('--text-muted', muted);
     set('--text-faint', faint);
+    set('--text-quiet', quiet);
     set('--text-inverse', background);
     set('--accent', accent);
     set('--accent-hover', fromOklch({ l: l + (dark ? 0.035 : -0.045), c: c * (dark ? 0.8 : 1.06), h }));
@@ -792,6 +795,7 @@ const base = {
   "--text-secondary": "#b4b4bb",
   "--text-muted": "#8b8b94",
   "--text-faint": "#65656e",
+  "--text-quiet": "#797982",
   "--text-inverse": "#111113",
   "--bubble-bg": "var(--surface-2)",
   "--bubble-text": "var(--text)",
@@ -931,6 +935,7 @@ const base = {
   "--text-secondary": "#3f3f46",
   "--text-muted": "#6b6b76",
   "--text-faint": "#9d9da7",
+  "--text-quiet": "#70707b",
   "--text-inverse": "#ffffff",
   "--bubble-bg": "var(--surface-2)",
   "--bubble-text": "var(--text)",

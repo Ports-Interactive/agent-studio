@@ -537,6 +537,7 @@
   } from '$lib/auto-continue';
   import { atLimit, limitedReply, limitedUntil, limitWait } from '$lib/limit-resets';
   import { rowIcon } from '$lib/row-icon';
+  import { rowStands } from '$lib/row-stand';
   import { idleCompactDue, idleCompactPlan } from '$lib/idle-compact';
   import { exhaustedUntil } from '$lib/workflow-usage';
   import { accountColorIndex, accountColorValue, assignAccountColors } from '$lib/account-colors';
@@ -11251,12 +11252,19 @@
     subchats.length > 0 || agents.length > 0 || shownBelow.length > 0}{@const folded =
     nested && !!foldedSubchats[`chat:${c.id}`]}{@const asksBelow =
     folded ? started.filter(asksNow) : []}{@const archivable =
-    !c.archived && !conversationRunning(c) && !started.some(conversationRunning)}
+    !c.archived && !conversationRunning(c) && !started.some(conversationRunning)}{@const stands =
+    rowStands({
+      works: !!runningReply || limited || monitoredList.has(c.id) || standing.length > 0,
+      asks: asking,
+      ended: finished,
+      failed: c.messages.findLast((m) => m.role === 'assistant')?.status === 'error',
+      listed: !c.archived,
+    })}
   <!-- What works for the chat lies under its row (src/lib/subchats.ts), moving with it. -->
   <div class="conversation-entry" data-order={c.id}>
   <div class="conversation-row" class:nested class:folded class:archivable>
     <button
-      class="conversation-item"
+      class={['conversation-item', stands]}
       class:pinned-item={!!pinned}
       class:current={current}
       aria-current={current ? 'page' : undefined}
@@ -11408,7 +11416,7 @@
         ? rowAccounts.get(chat.settings.connectionId ?? '')
         : undefined}<li>
         <button
-          class="subchat-item"
+          class="subchat-item at-work"
           class:current={shown}
           aria-current={shown ? 'true' : undefined}
           title={[agent.name, agent.model].filter(Boolean).join(' · ')}
@@ -11442,7 +11450,15 @@
         class:archivable
       >
         <button
-          class="subchat-item"
+          class={[
+            'subchat-item',
+            rowStands({
+              works: !!reply || limited,
+              asks: asking,
+              ended: finished,
+              failed: sub.messages.findLast((m) => m.role === 'assistant')?.status === 'error',
+            }),
+          ]}
           class:current={shown}
           class:idle={!reply}
           aria-current={shown ? 'page' : undefined}
@@ -11499,7 +11515,7 @@
             !!reply && awaitingAnswer(reply)}{@const uses = rowUses(sub, reply)}{@const shown =
             chatShown(sub)}{@const started = reply ? Date.parse(reply.createdAt) : NaN}<li>
             <button
-              class="subchat-item"
+              class={['subchat-item', rowStands({ works: !!reply, asks: asking })]}
               class:current={shown}
               class:idle={!reply}
               aria-current={shown ? 'page' : undefined}
@@ -11529,7 +11545,7 @@
                 ? 'Paused'
                 : run.detail || 'Running'}<li>
             <button
-              class="subchat-item"
+              class={['subchat-item', rowStands({ works: true, asks: !!run.questions })]}
               class:current={shown}
               aria-current={shown ? 'page' : undefined}
               title={`${run.title} · ${state}`}
@@ -11807,7 +11823,13 @@
                 class:nested={subchats.length > 0}
                 class:folded={subchats.length > 0 && folded}
               ><button
-                class="conversation-item workflow-item"
+                class={[
+                  'conversation-item workflow-item',
+                  rowStands({
+                    works: !!run && runActive(run.status),
+                    asks: !!run && runActive(run.status) && !!run.questions,
+                  }),
+                ]}
                 class:current={shown}
                 aria-current={shown ? 'page' : undefined}
                 title={summary.title}
@@ -12004,7 +12026,10 @@
                   class:folded={subchats.length > 0 && folded}
                 >
                   <button
-                    class="conversation-item workflow-run-item"
+                    class={[
+                      'conversation-item workflow-run-item',
+                      rowStands({ works: true, asks: !!s.questions }),
+                    ]}
                     class:current={shown}
                     aria-current={shown ? 'page' : undefined}
                     title={`${s.title} · ${state}`}

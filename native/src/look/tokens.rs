@@ -136,6 +136,7 @@ tokens! {
     text_secondary: color = "--text-secondary",
     text_muted: color = "--text-muted",
     text_faint: color = "--text-faint",
+    text_quiet: color = "--text-quiet",
     text_inverse: color = "--text-inverse",
     bubble_bg: color = "--bubble-bg",
     bubble_text: color = "--bubble-text",

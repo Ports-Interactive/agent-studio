@@ -226,6 +226,7 @@ const PLACES = {
   tabs: [chat('tide'), ['customize', 'tabs']],
   kept: [chat('tide'), ['menu', 'tab-1'], ['click', 'menu/Keep open'], ['click', `chat:${chat('map')}`], ['away']],
   sidebar: [chat('tide'), ['customize', 'sidebar']],
+  rows: [chat('tide'), ['customize', 'row']],
   box: [chat('tide'), ['customize', 'composer']],
   pick: [chat('tide'), ['customize', ''], ['click', 'customize/pick'], ['hover', 'message']],
   arrange: [chat('tide'), ['customize', 'composer'], ['click', 'tray/attach'], ['click', 'tray/templates'], ['away']],

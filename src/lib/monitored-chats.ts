@@ -3,7 +3,7 @@
  * while it has a monitor running"). A reply can end while a Monitor it armed goes on watching, and
  * each event, exit and expiry of that Monitor begins a turn of the CLI's own, whose agent acts on
  * it and often arms the next one. Until that is over the chat has not finished, though its reply
- * completed: no alert, chime, phone push or green dot, and no place in the pending counts. Then it
+ * completed: no alert, chime, phone push or blue dot, and no place in the pending counts. Then it
  * finishes as any chat does, told once.
  *
  * Only the computer that runs a chat knows its Monitors (src-tauri/core/src/background_work.rs). Its

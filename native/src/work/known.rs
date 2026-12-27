@@ -229,17 +229,26 @@ fn whole_path(path: &str, folder: Option<&str>) -> SharedString {
     }
 }
 
+/// The parts of a path. The folder of an account's own profile is called by an id, and stands for the one
+/// of its CLI.
+fn parts_of(path: &str) -> Vec<&str> {
+    let parts: Vec<&str> = (path.split(['/', '\\']).filter(|part| !part.is_empty())).collect();
+    let profile = parts.windows(3).position(|own| own[0] == "profiles");
+    let own = profile.and_then(|at| {
+        let own = match parts[at + 1] {
+            "claude" => ".claude",
+            "codex" => ".codex",
+            _ => return None,
+        };
+        Some(std::iter::once(own).chain(parts[at + 3..].iter().copied()))
+    });
+    own.map(Iterator::collect).unwrap_or(parts)
+}
+
 /// What each of these files is called: its name, with as much of its folders before it as tells it from
 /// another of that name.
 fn called(paths: &[&str]) -> Vec<String> {
-    let parts: Vec<Vec<&str>> = paths
-        .iter()
-        .map(|path| {
-            path.split(['/', '\\'])
-                .filter(|part| !part.is_empty())
-                .collect()
-        })
-        .collect();
+    let parts: Vec<Vec<&str>> = paths.iter().map(|path| parts_of(path)).collect();
     let tail = |at: usize, many: usize| {
         let own = &parts[at];
         own[own.len().saturating_sub(many)..].join("/")
@@ -358,15 +367,9 @@ fn skills(message: &Message, place: &Place) -> Vec<Skill> {
     all
 }
 
-/// Whether a command holds the end of a memory's name: most do not, and need no reading here.
-fn names_text(tool: &Tool) -> bool {
-    let command = tool.command.as_deref().unwrap_or_default();
-    command.contains(".md") || command.contains(".MD")
-}
-
 /// The files a command read that does nothing else, as it names them.
 fn command_read(tool: &Tool) -> impl Iterator<Item = &str> {
-    let reads = names_text(tool).then(|| tool.looks()).flatten();
+    let reads = tool.names_text().then(|| tool.looks()).flatten();
     let looks = reads.into_iter().flat_map(|reads| &reads.looks);
     let looks = looks.filter(|look| look.act == Act::Read);
     looks.filter_map(|look| look.path.as_deref())
@@ -683,7 +686,7 @@ pub fn of_chat(of: &Of, cx: &mut App) -> Rc<Whole> {
         return before;
     }
     let calls = messages.iter().flat_map(Message::tools);
-    let calls = calls.filter(|tool| names_text(tool));
+    let calls = calls.filter(|tool| tool.names_text());
     let unread: Vec<_> = calls.filter_map(Tool::unlooked).collect();
     if unread.iter().map(|own| own.long()).sum::<usize>() > FEW {
         let id = of.chat_id.clone();

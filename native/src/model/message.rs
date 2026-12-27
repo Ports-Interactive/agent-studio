@@ -299,10 +299,17 @@ pub struct Tool {
     pub looked: Looked,
 }
 
-/// What a call's command only looks at, told once for all copies of the call: every row that is drawn of
-/// it asks.
+/// What a call's command tells, worked out once for all copies of the call: every row that is drawn of it
+/// asks, and with each call of a reply all it has made, thousands in a long one.
 #[derive(Clone, Default)]
-pub struct Looked(Arc<OnceLock<Option<Reads>>>);
+pub struct Looked(Arc<OfCommand>);
+
+#[derive(Default)]
+struct OfCommand {
+    /// What it only looks at.
+    reads: OnceLock<Option<Reads>>,
+    names_text: OnceLock<bool>,
+}
 
 impl fmt::Debug for Looked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -327,7 +334,7 @@ impl Unlooked {
     pub fn look(self) {
         let shell = self.shell.as_deref();
         let told = || command_reads::reads(&self.command, shell);
-        self.looked.0.get_or_init(told);
+        self.looked.0.reads.get_or_init(told);
     }
 }
 
@@ -1560,7 +1567,15 @@ impl Tool {
     pub fn looks(&self) -> Option<&Reads> {
         let command = self.looking()?;
         let told = || command_reads::reads(command, self.shell.as_deref());
-        self.looked.0.get_or_init(told).as_ref()
+        self.looked.0.reads.get_or_init(told).as_ref()
+    }
+
+    /// Whether its command holds the end of a Markdown file's name, as every memory and every skill is one.
+    /// Most do not, and need no reading for these.
+    pub fn names_text(&self) -> bool {
+        let command = self.command.as_deref().unwrap_or_default();
+        let told = || command.contains(".md") || command.contains(".MD");
+        *self.looked.0.names_text.get_or_init(told)
     }
 
     /// Its command, unless that is one that waits.
@@ -1572,7 +1587,8 @@ impl Tool {
 
     /// Its command where `looks` has yet to be told of it.
     pub fn unlooked(&self) -> Option<Unlooked> {
-        let command = self.looking().filter(|_| self.looked.0.get().is_none())?;
+        let command = self.looking();
+        let command = command.filter(|_| self.looked.0.reads.get().is_none())?;
         Some(Unlooked {
             command: command.clone(),
             shell: self.shell.clone(),

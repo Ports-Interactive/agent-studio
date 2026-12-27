@@ -393,6 +393,12 @@ fn names_that_are_alike_are_told_apart() {
             "work.md"
         ]
     );
+    // The user's own instructions are not called by the id of the account that has them.
+    let profile = "C:\\Users\\me\\AppData\\Local\\studio\\profiles\\claude\\38b7-06ab\\CLAUDE.md";
+    assert_eq!(
+        called(&[profile, paths[0]]),
+        [".claude/CLAUDE.md", "app/CLAUDE.md"]
+    );
     // The same path twice ends with all of it.
     assert_eq!(called(&["/a/b.md", "/a/b.md"]), ["a/b.md", "a/b.md"]);
 }

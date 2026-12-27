@@ -1,14 +1,15 @@
 // Native check of the 2.0 window (docs/MIGRATION-2.0.md, ticket 2): a build of native/ with a QA
 // identity runs on a Windows desktop of its own and in a home of its own (native-app.mjs). It opens
 // on seeded chats, unfolds a day at the end of their list, shows one, opens and closes a call near the
-// end of another, hides in the tray as its window closes, comes back for a second launch, builds its
-// window again, and ends once told not to stay in the tray. The chat it snoozed is back at its next start,
-// where the list closes up at once as its card is put away.
+// end of another, shows the pictures an agent looked at, hides in the tray as its window closes, comes
+// back for a second launch, builds its window again, and ends once told not to stay in the tray. The chat
+// it snoozed is back at its next start, where the list closes up at once as its card is put away.
 //
 //   node scripts/native-window-smoke.mjs [--keep]   Builds first; --keep leaves the home and pictures.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { writePng } from '../native/pictures/png.mjs';
 import {
   build,
   freshHome,
@@ -68,7 +69,41 @@ function worked() {
   });
   return { id, title: 'Read the menu', settings, createdAt, updatedAt: createdAt, messages };
 }
-const [first] = seedChats(data, 60, [worked()]);
+
+/** A chat whose agent looked at two pictures, one after another, as Claude Code's Read of them is kept. */
+function looked() {
+  const id = '00000000-0000-4000-8000-00000000abce';
+  const [run, width, height] = ['00000000-0000-4000-8000-00000000abcf', 960, 600];
+  const settings = { provider: 'claude', model: 'opus', reasoning: '', instructions: '' };
+  const createdAt = '2026-12-20T14:00:00.000Z';
+  const message = (own) => ({ ...own, status: 'complete', createdAt });
+  const looks = ['before', 'after'].map((name, at) => {
+    const pixels = Buffer.alloc(width * height * 4, 255);
+    for (let i = 0; i < pixels.length; i += 4) pixels.set([200 - 160 * at, 90 + 80 * at, 60], i);
+    const tool = `look-${name}`;
+    const pictures = [writePng({ width, height, data: pixels })];
+    keepResult(data, { run, tool, conversation: id, pictures });
+    return {
+      type: 'activity',
+      text: 'View image',
+      tool: {
+        ...{ id: tool, revision: 1, category: 'tool', name: 'View image', operation: 'viewImage' },
+        ...{ path: `C:\\studio\\${name}.png`, status: 'complete' },
+        ...{ facts: [], sources: [], agents: [], output: { lines: 0, bytes: 0, images: 1 } },
+      },
+    };
+  });
+  const said = (text) => ({ type: 'markdown', text });
+  const messages = [
+    message({ id: `${id}-1`, role: 'user', blocks: [said('Is the page right?')] }),
+    message({
+      ...{ id: `${id}-2`, role: 'assistant', runId: run, settings, modelName: 'Opus 5.6' },
+      blocks: [...looks, said('It is, since the change.')],
+    }),
+  ];
+  return { id, title: 'Look at the page', settings, createdAt, updatedAt: createdAt, messages };
+}
+const [first] = seedChats(data, 60, [worked(), looked()]);
 const { desktop, start, close } = stage(home);
 try {
   const app = await start();
@@ -162,6 +197,21 @@ try {
     assert(Math.abs(now - place) <= 1, `it moved from ${place} to ${now} as it ${does}`);
   }
   pass('a call near the end of a chat opens and closes where it is');
+
+  // What an agent looked at its reader sees, beneath the line and whole once that is opened.
+  await window.click('Button', /^Look at the page/);
+  await window.click('Button', /^Work history/);
+  const small = await window.find('Button', 'Open after.png, 960 × 600');
+  assert(small.width > 100 && small.height > 60, `it is ${small.width} by ${small.height}`);
+  await picture('looked');
+  await window.click('Button', /^Viewed 2 images/);
+  await window.click('Button', /^C:.*after\.png$/);
+  const whole = await window.find('Button', /^Open after\.png, 960 × 600, /);
+  assert(whole.width > 3 * small.width, `whole it is ${whole.width} by ${whole.height}`);
+  const shape = whole.width / whole.height;
+  assert(Math.abs(shape - 1.6) < 0.02, `its shape is ${shape}`);
+  await picture('looked-whole');
+  pass(`a picture an agent looked at shows ${small.width} pixels wide, and ${whole.width} opened`);
 
   await window.settings('This computer');
   const keeps = 'Keep running in the tray';

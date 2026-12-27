@@ -52,10 +52,11 @@ fn head(row: &Row, cx: &App) -> El {
         .press(move |_, _, cx| sidebar::open(&id, cx))
 }
 
-/// The steps of the plan of a chat that works, which lead to its Work tab.
-fn steps(row: &Row) -> Option<El> {
+/// The steps of the plan of a chat that works, or `waits` in the middle of it, which lead to its Work tab.
+fn steps(row: &Row, waits: bool) -> Option<El> {
     let running = row.tail().rev().filter(|message| message.is_running());
     let plan = running
+        .chain(row.latest_reply().filter(|_| waits))
         .filter_map(|reply| reply.plan.as_ref())
         .find(|plan| !plan.steps.is_empty())?;
     let now = plan
@@ -171,20 +172,24 @@ impl Now {
             .child(el("i.light.work"))
             .child(el("span").child(does))
             .children(super::runs(began, cx));
-        [line].into_iter().chain(steps(row)).collect()
+        [line].into_iter().chain(steps(row, false)).collect()
     }
 
     fn waits(row: &Row, light: &Light, cx: &mut App) -> Vec<El> {
         let now = cx.now();
         let until = limits::limited_until(row).filter(|until| *until > now);
+        // Its steps lie in a line of their own here, as those of a chat that works.
+        let mut dot = light.clone();
+        dot.plan = None;
         let line = el("p.does")
             .title(light.why.clone())
-            .children(light.draw())
+            .children(dot.draw())
             .child(el("span").child(light.brief.clone()));
+        let mut all: Vec<El> = [line].into_iter().chain(steps(row, true)).collect();
         if until.is_none() {
             let runs = reservations::run_it_now(&row.id, format!("now/run/{}", row.id), cx);
-            let runs = runs.map(|runs| el("div.acts").child(runs));
-            return [line].into_iter().chain(runs).collect();
+            all.extend(runs.map(|runs| el("div.acts").child(runs)));
+            return all;
         }
         let id = row.id.clone();
         let others = composer::has_other_account(row, cx);
@@ -198,7 +203,8 @@ impl Now {
                 let choose = move |to: &SharedString, cx: &mut App| go_on_with(&chat, to, cx);
                 composer::use_account(&id, menu("accounts", press), choose, window, cx);
             });
-        vec![line, el("div.acts").child(another)]
+        all.push(el("div.acts").child(another));
+        all
     }
 
     fn done(row: &Row) -> Vec<El> {

@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui_kit::SharedString;
 
-/// How far a running reply is with its plan, as the ring around its chat's light shows it.
+/// How far a reply is with its plan, as the ring around its chat's light shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
     /// The steps done and the one under way.
@@ -23,6 +23,14 @@ impl Progress {
         running
             .filter_map(Self::of_reply)
             .find(|progress| progress.total > 0)
+    }
+
+    /// The same of a chat that waits: its reply waits itself, or has ended for now, and its agent goes on with
+    /// the plan once what it waits for is there.
+    pub fn of_waiting(chat: &Row) -> Option<Self> {
+        let ended = || chat.latest_reply().and_then(Self::of_reply);
+        let progress = Self::of(chat).or_else(ended);
+        progress.filter(|progress| progress.total > 0)
     }
 
     fn of_reply(reply: &Message) -> Option<Self> {
@@ -142,6 +150,12 @@ mod tests {
         assert_eq!(between.text(), "1 of 3 plan steps complete");
         assert_eq!(of(plan("complete", &["complete"])), None);
         assert_eq!(of(plan("running", &[])), None);
+        // One that waits has the plan its last reply left as well.
+        let waits = |message: Value| Progress::of_waiting(&row(json!({}), json!([message])));
+        let left = waits(plan("complete", &["complete", "running", "pending"])).unwrap();
+        assert_eq!((left.count, left.total), (2, 3));
+        assert_eq!(waits(plan("running", &["running"])).unwrap().total, 1);
+        assert_eq!(waits(plan("complete", &[])), None);
     }
 
     #[test]

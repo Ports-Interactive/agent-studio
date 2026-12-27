@@ -1,5 +1,56 @@
 # Verification — 2026-09-08
 
+## A chat that waits keeps the steps of its plan, on 2.0 — 2026-12-26
+
+The user, once the marks below were in: "Could you also update the waiting icon with the steps as well?"
+
+- Change (`native/src/sidebar/lights.rs`, `marks.rs`, `native/look`): the grey dot of a chat that waits has the ring of its plan around it, in grey, wherever its light shows, and its tile in Now the bar of the steps. That goes for a reply that waits itself, as for a build slot, and for one that ended for now, whose agent goes on by itself: there it is the plan its last reply left. Assistive technology hears the step as well.
+- Working and waiting are one light now. As a chat begins to wait and goes on, the ring stays, its colors glide, and the dot leaves its pulse from what shows of it by then and comes back into it the same way. The engine did only the first: the dot would have leapt from 0.4 to all of it from one frame to the next, which the new test sees without the change.
+- Tried and left out: the ring around the slice of a usage limit or of an agent's rest. At 14 pixels the two circles run into one another. Those marks stay as they were.
+- Found by the pictures alone, with every test passing: the window has a sheet of its own beside the design's, in which the class I had chosen was taken, by what the file viewer shows while it reads. Its padding took the dot away and moved the ring. The class is another one now, and the test of a light holds its place and its dot. On the rail the slice of a usage limit had lost its circle to the edge a mark has there, in the design too; it has both now.
+- Tests: a pulse that leaves and comes at eight moments, twice before it was there, five milliseconds a frame for six seconds; a chat that waits in the middle of its plan and goes on, whose one line is drawn for 0.6 seconds each time and then rests; what its row says; the plan a reply left; the steps in Now.
+- Beside the design (`chat` and `now`) in the first, the light and the pixel look, and 27 moments of a light that begins to wait and goes on, with a plan and without.
+- Checks on the merged code, on Windows 11, beside other chats' builds:
+  - `native`: 1,800 tests, 22 opt-in ones ignored, and the engine's 26; one, of copying a whole chat, failed beside other builds, since it gave a copy that goes by real time so many frames, and waits for the copy now; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - Real windows on a desktop nobody sees: `native-started-chats-smoke`, in which a real agent's chat waits for the one it started, and `native-window-smoke`.
+  - The page of marks the user chose from, in Edge and WebKit: no frame leaps as a chat there waits and goes on.
+- Mine to choose, and not confirmed: a plan whose steps are all done keeps its ring, full, while its chat still waits; the bar in Now stands in the tile of a chat at its limit too.
+- Not exercised: a real agent that waits in the middle of a plan. The phone's Viewer and 1.x keep their marks.
+
+## The branch last chosen holds with Worktree off too — 2026-12-26
+
+The user, told of the first version ([below](#a-new-chat-begins-with-the-branch-last-chosen-in-its-folder--2026-12-26)) that a branch chosen for a worktree was not applied with Worktree off, since the next message would then switch their own checkout: "I would like to change the branch even with worktree off".
+
+- Change, in 2.0's window and on the page a phone has ([WORKTREES.md](WORKTREES.md#what-is-remembered)): how a branch was chosen counts no more. Turning Worktree off leaves it as it is, and the chat's first message puts the folder on it, with the questions one chosen for that very chat asks: uncommitted changes in the way, and chats that reply in the folder.
+- What stays: the folder's own branch shows once somebody has put the folder elsewhere since the branch was chosen, or a chat has put it there already.
+- Found on the way: a message sent before the folder's repository was read would have gone without the branch, since only the reading tells where the folder is. It waits for that now, as one with a worktree did, and a folder somebody moved after the last look stays where it is.
+- Tests: the rules in both languages with the same cases, and in the whole window and on the page the ways from one new chat to the next, with a message ahead of the reading. Six rules of the page were broken on purpose, one at a time, and a test failed for each. The 24 browser tests of branches and worktrees pass in Edge, the tagged one in WebKit too.
+- On the merged code: all 1,800 tests of `native`, 22 opt-in ones ignored, Clippy with warnings denied on every target and `cargo fmt --check`; and of the page `npm run check`, the 1,129 unit tests that reach what changed and 59 browser tests. Before the last of three merges, which touched none of this, Clippy with the speed check and for `aarch64-apple-darwin` as well.
+- In the real window, on a desktop nobody sees, over a git repository made for it, before those merges: after a restart a worktree was made from the branch last chosen; with Worktree turned off the message put the folder itself on it, with a file that was not committed still there; once `git switch` had put the folder back a chat started where it was; and one chosen with Worktree off was there after a restart as well. A real Claude (Haiku) answered in the worktree and in the folder. In the first of two runs one start had shown no window after 20 seconds, on a computer at its limit; the 47 starts after it all did, in 0.3 to 10 seconds.
+- Not exercised: a real phone.
+- A choice of mine, not confirmed: what stays, above.
+
+## The pictures an agent looked at show, on 2.0 — 2026-12-26
+
+The user, on 2.0.2: "I noticed the app isn't showing what the agent saw (images) anymore instead it just shows "read xyz.png" and when expanded it doesn't show the image either".
+
+- Cause: nothing was lost. The store of results held all 14,411 pictures agents looked at in three days of the user's chats. A picture opened in the list of several files read one after another stood under that list's own rule for buttons (`.looked button`), which lays them out as a line of text: its frame had no width. In Edge with the window's sheets it is 0 by 0, and in a test of the window a strip 21 px high with nothing in it, where a call by itself had 160 by 100. Of the user's 6,104 entries with pictures 3,415 hold several, and each of those opened to nothing. Every sample of a result in the tests and in the design's world had `"images": []`.
+- Change (`native/src/chat/story/saw.rs`, `native/src/viewers/result.rs`, `native/look/window.css`; [CAPABILITIES.md](CAPABILITIES.md#commands-inputs-and-results)):
+  - Pictures show beneath the line that says an agent looked at them, without opening it, as the lines of an edit and what a search found do: small and side by side, each called by its file where there are several. A press has one as large as the window, and the arrows step through those beside it.
+  - What the line opens to has each whole and in its own shape, up to 420 px high, where it was cut to 16:10 at a quarter of the column.
+  - Eight show until all are asked for. 95 of 100 entries have six or fewer, and the longest had 54.
+  - The screenshots of connected tools show the same way, and the summed-up card of what the agent does now has the picture it looks at.
+  - Several pictures read "Viewed 4 images", as one reads "Viewed" and as 1.x had it, where it said "Read 4 files".
+- A picture has its room from the first frame, since the record of a call tells how many there are, and is read alone: a chat that opens reads no result for it. One that cannot be read keeps its room, says why and is read again by a press, and Retry in the opened call reads both again.
+- Two pictures of one name side by side, as from before a change and after it, are told apart by the folder that differs (`before/page.png`): 393 of 6,675 entries with several hold such.
+- Looked at in the real window over four of the user's real chats, on a desktop nobody sees (kept on the computer): 124, 99 and 98 looks of Claude and 18 of Codex, up to 32 in a row, read from a copy of the store. All of them showed, and none was still being read as the view came to rest. Over the sample world at four new places (`saw`, `sawone`, `sawlist` and `sawlook` of `native/pictures/mock/window.mjs`), in the first look, the light one, in pixels and as a terminal, and with the pointer on one.
+- Checks on the code as pushed, on Windows 11, beside other chats' builds:
+  - `native`: 1,798 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`. Eleven are new, and the one of several pictures fails on the code before. They hold a picture to its size alone and in the list, to its room before it comes, and what is told where it cannot be read.
+  - `native-window-smoke` in a real window has a new step: a picture out of the store of results is 222 pixels wide beneath its line and 894 once that is opened.
+  - The unit tests that read the native sources, the rules and the documentation.
+- Not exercised: a picture kept by another computer, which comes through the relay the way those a reply shows do. The page a phone has is as it was: a call shows its pictures there once it is opened.
+- Choices of mine, not confirmed: that pictures show without being opened, eight at most; the small ones cut to 16:10, as those a reply shows; the words "Viewed 4 images"; the folder before the name where two are called the same.
+
 ## A chat of 2.0 follows its end whatever is pressed in it — 2026-12-26
 
 The user, on 2.0.2: "I noticed that everytime I click anywhere on the chat it stop automatically scrolling even though I'm still "full scrolled" at the bottom".

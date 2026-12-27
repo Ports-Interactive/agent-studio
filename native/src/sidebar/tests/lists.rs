@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     model::Start,
-    sidebar::state::Scope,
+    sidebar::{LightState, state::Scope},
     testing::{click, focused, keys},
 };
 use gpui_kit::App;
@@ -330,18 +330,25 @@ fn a_row_says_what_its_chat_does(cx: &mut TestAppContext) {
         { "id": "b", "title": "Write", "status": "running" },
         { "id": "c", "title": "Test", "status": "pending" },
     ] } });
+    let ended = json!({ "status": "complete", "plan": plan["plan"] });
     let question = json!({ "questions": [{ "id": "q", "revision": 1, "status": "pending",
         "questions": [] }] });
     let chats = vec![
         running("plan", "Rework the importer", "14:47", plan),
         running("asks", "Choose a cache", "14:40", question),
+        // Its reply ended, and its agent goes on with the plan once its build is through.
+        running("waits", "Build the importer", "14:20", ended),
         chat("turn", "Land the fix", "14:00", json!({})),
         chat("quiet", "Quiet", "13:00", json!({})),
     ];
     let (_, cx) = open(workspace(chats, json!({})), "quiet", cx);
     let turn = json!({ "id": "t", "name": "landing", "landing": true, "conversationId": "turn",
         "purpose": "Land the fix", "askedAt": 1, "grantedAt": 2 });
-    tell("studio-pc", json!({ "turns": [turn] }), cx);
+    let slot = json!({ "conversationId": "waits", "label": "Build", "since": 0, "why": "slots" });
+    tell("studio-pc", json!({ "turns": [turn], "slots": [slot] }), cx);
+    let waits = label("chat:waits", cx);
+    let told = "Build the importer, plan step 2 of 3, waiting for a build slot";
+    assert!(waits.starts_with(told), "{waits}");
     assert_eq!(
         label("chat:plan", cx),
         "Rework the importer, plan step 2 of 3, working"
@@ -405,6 +412,37 @@ fn the_light_of_a_chat_goes_along_with_its_plan(cx: &mut TestAppContext) {
     assert_eq!(comes_to(&[done, now, next, next], cx), Some((2, 4)));
     let texts = cx.update(|window, _| window.drawn_texts());
     assert!(!texts.iter().any(|(text, _)| text == "2/4"), "{texts:?}");
+    // In line for the computer it keeps its steps and goes grey, without a leap, and pulses no more.
+    let pulses = |cx: &mut VisualTestContext| cx.update(|window, cx| window.moving_marks(cx).len());
+    // Where its box is, and how many dots there are in the middle of that.
+    let light = |cx: &mut VisualTestContext| {
+        let own = place("light/plan", cx).unwrap();
+        let dots = cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let signs = window.rendered_scene().monochrome_sprites.iter();
+            let middles = signs.map(|sign| sign.bounds.center().map(|at| at.as_f32() / scale));
+            let middle = own.center().map(|at| at.as_f32());
+            let is_there = |at: &Point<f32>| (at.x - middle.x).hypot(at.y - middle.y) < 1.;
+            middles.filter(is_there).count()
+        });
+        (own, dots)
+    };
+    let works = light(cx);
+    assert_eq!((works.0.size, works.1), (size(px(14.), px(14.)), 1));
+    let slot = json!({ "conversationId": "plan", "label": "Build", "since": 0, "why": "slots" });
+    for (slots, state, pulse) in [
+        (json!([slot]), LightState::Waits(None), 0),
+        (json!([]), LightState::Works, 1),
+    ] {
+        tell("studio-pc", json!({ "slots": slots }), cx);
+        let moved = moves(cx);
+        assert!((8..=14).contains(&moved), "it takes its time: {moved}");
+        assert_eq!(moves(cx), 0, "and rests");
+        assert_eq!((shows(cx), pulses(cx)), (Some((2, 4)), pulse));
+        assert_eq!(light(cx), works, "it stands where it stood");
+        let own = cx.update(|_, cx| crate::sidebar::light_of(&"plan".into(), cx));
+        assert_eq!(own.state, Some(state));
+    }
     // Whoever wants the dot alone has that.
     cx.update(|_, cx| look::set("row.plan", false, cx));
     moves(cx);

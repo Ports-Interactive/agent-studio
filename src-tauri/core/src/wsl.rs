@@ -469,6 +469,36 @@ pub async fn installations(
         Err("WSL inspection is available from Windows.".into())
     }
 }
+/// What Claude Code keeps of the sessions listed under `name` inside a distribution, a JSON text a line, by the
+/// list of the CLI `profile` runs there. Asked in there, for the list holds hundreds of files of CLIs that are
+/// gone: read through `\\wsl.localhost` 556 of them took 1.6 seconds, and this 0.1 (2026-12-27).
+pub async fn claude_sessions(
+    distribution: &str,
+    profile: &crate::profiles::Profile,
+    name: &str,
+) -> Option<String> {
+    #[cfg(windows)]
+    {
+        let own = if profile.isolated { &*profile.id } else { "" };
+        let script = embedded_script(include_str!("wsl-sessions.sh"));
+        let mut command = tokio::process::Command::new("wsl.exe");
+        command
+            .args(["--distribution", distribution, "--cd", "~", "--exec"])
+            .args(["bash", "-lc", &script, "sessions", &profile.namespace])
+            .args([own, name])
+            .creation_flags(0x08000000)
+            .kill_on_drop(true)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let output = command.output().await.ok()?;
+        String::from_utf8(output.stdout).ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (distribution, profile, name);
+        None
+    }
+}
 #[cfg(any(windows, test))]
 fn parse_installations(text: &str) -> Result<Vec<crate::providers::CliInstallation>, String> {
     ["codex", "claude", "gemini"]

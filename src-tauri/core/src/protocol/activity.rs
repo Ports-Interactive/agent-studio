@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 mod acp;
 mod hooks;
+mod letters;
 mod output;
 mod progress;
 mod queue;
@@ -126,6 +127,14 @@ pub struct ToolActivity {
     /// reads that from the command, so that calls saved before tell it too.
     #[serde(skip)]
     looks: bool,
+    /// What a call of Claude Code's own SendMessage takes along, until its answer tells where that
+    /// went (`went`).
+    #[serde(skip)]
+    letter: Option<letters::Letter>,
+    /// The session such a message went to, as its call names it, until somebody says whose that is
+    /// (`take_addressee`).
+    #[serde(skip)]
+    addressee: Option<String>,
 }
 /// What a reply waits for while a record of its own runs (`time_spent`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -356,6 +365,8 @@ fn fresh(id: String, category: &str, name: &str) -> ToolActivity {
         agents: vec![],
         connected: None,
         looks: false,
+        letter: None,
+        addressee: None,
     }
 }
 /// The server and tool of an MCP tool as Claude Code and Codex name it, `mcp__<server>__<tool>`,
@@ -1931,10 +1942,12 @@ impl ToolDecoder {
                                 continue;
                             }
                             let result = &v["tool_use_result"];
-                            // Of a task that is not there Claude Code says so without calling it an error.
+                            // Of a task that is not there, and of a message nobody took, Claude Code says
+                            // so without calling it an error.
                             let failed = block["is_error"] == true
                                 || block["content"]["type"] == "web_search_tool_result_error"
-                                || tool.name == "TaskUpdate" && result["success"] == false;
+                                || matches!(tool.name.as_str(), "TaskUpdate" | "Message agent")
+                                    && result["success"] == false;
                             // A launch that returns while its task keeps running moved that
                             // task to the background: a shell, or a Monitor watching one. A
                             // sub-agent's result does not say so, but its task did as it started.
@@ -1960,6 +1973,7 @@ impl ToolDecoder {
                             if tool.operation.as_deref() == Some("listAgents") {
                                 Self::claude_agent_list(&mut tool, result);
                             }
+                            tool.went(result);
                             match tool.operation.as_deref() {
                                 Some("read") => {
                                     for (key, label) in [

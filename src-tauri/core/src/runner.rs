@@ -1880,7 +1880,9 @@ async fn take_turn(
                     }
                     let events = if routed { vec![] } else { decoder.decode(&request.agent.provider, &line) };
                     if let Some(channel) = channel { channel.takes(&mut decoder); }
-                    for event in events {
+                    for mut event in events {
+                        // A message Claude Code's own SendMessage sent names the chat it went to.
+                        if let (RunEvent::Tool { tool }, Some(pc)) = (&mut event, questions.as_ref().and_then(|q| q.pc.as_ref())) { pc.names_addressee(&process.exe, tool).await; }
                         if let (Some(watch), RunEvent::Tool { tool }) = (&process.background, &event) { watch.tool(&request.run_id, tool); }
                         if matches!(event, RunEvent::Plan { .. }) { process.plans = decoder.plans(); }
                         if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }

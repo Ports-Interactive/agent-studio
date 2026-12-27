@@ -408,7 +408,9 @@ impl ToolDecoder {
                 }) {
                     fact(tool, "Message type", kind);
                 }
-                // Message bodies are tool input, not child-authored reply text.
+                // Its words are recorded once its answer says that they went to another session, as
+                // those of `chat_message` are. What an agent writes to its own sub-agents stays out.
+                tool.letter = letters::Letter::of(input);
             }
             "ListAgents" => {
                 tool.name = "List agents".into();

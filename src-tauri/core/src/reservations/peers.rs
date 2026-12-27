@@ -19,6 +19,7 @@
 
 use super::Broker;
 use crate::pool::OutputObserver;
+use crate::providers::Executable;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 const OTHERS_CONTENT: &str = "<artifact-content-authored-by-others/>";
 /// How the line begins in which a sender's CLI tells what became of a message (`turned_away`).
 const TOLD: &str = "Cross-session message ";
+/// How a call names a session by its pipe.
+const PIPE: &str = "uds:";
 
 /// A chat's Claude session, as its CLI's `init` line names it.
 #[derive(Clone, Debug, PartialEq)]
@@ -120,7 +123,7 @@ pub fn received(value: &Value) -> Option<Received> {
             .into(),
         from: origin["from"]
             .as_str()
-            .and_then(|from| from.strip_prefix("uds:"))
+            .and_then(|from| from.strip_prefix(PIPE))
             .filter(|path| !path.is_empty())
             .map(Into::into),
         name: origin["name"]
@@ -157,6 +160,38 @@ fn body(text: &str) -> String {
     own.trim().to_string()
 }
 
+/// Whom a SendMessage call writes to, where that can be another session: it also writes to the
+/// session's own sub-agents and teammates.
+pub fn recipient(input: &Value) -> Option<&str> {
+    let its_own = input["recipient_kind"]
+        .as_str()
+        .is_some_and(|kind| kind != "name" && kind != "session");
+    let to = input["to"]
+        .as_str()
+        .or_else(|| input["recipient"].as_str())?;
+    Some(to.trim()).filter(|to| !its_own && !to.is_empty())
+}
+
+/// Claude Code's id of the message a SendMessage call sent another session, by what it was answered:
+/// none for one to an agent of the session's own, which a name can mean too, nor for one nobody took.
+pub fn message_id(answer: &Value) -> Option<&str> {
+    let id = answer["msg_id"].as_str().filter(|id| !id.is_empty());
+    id.filter(|_| answer["success"] == true)
+}
+
+/// The name a call has for a session: none where it goes by its pipe.
+pub fn name(to: &str) -> Option<&str> {
+    Some(to).filter(|to| !to.starts_with(PIPE))
+}
+
+/// A session that is no chat's here, as records of messages name it.
+pub fn called(name: Option<&str>) -> String {
+    match name {
+        Some(name) => format!("the Claude session \"{name}\""),
+        None => "another Claude session".into(),
+    }
+}
+
 /// The SendMessage calls a line of the sender's CLI makes, by call id, with whom each writes to.
 fn calls(value: &Value) -> Vec<(String, String)> {
     if value["type"] != "assistant" {
@@ -169,18 +204,8 @@ fn calls(value: &Value) -> Vec<(String, String)> {
         .iter()
         .filter(|item| item["type"] == "tool_use" && item["name"] == "SendMessage")
         .filter_map(|item| {
-            let input = &item["input"];
-            // SendMessage also writes to the session's own sub-agents and teammates.
-            if input["recipient_kind"]
-                .as_str()
-                .is_some_and(|kind| kind != "name" && kind != "session")
-            {
-                return None;
-            }
-            let to = input["to"]
-                .as_str()
-                .or_else(|| input["recipient"].as_str())?;
-            Some((item["id"].as_str()?.to_string(), to.trim().to_string()))
+            let to = recipient(&item["input"])?;
+            Some((item["id"].as_str()?.to_string(), to.to_string()))
         })
         .collect()
 }
@@ -194,11 +219,7 @@ fn answers(value: &Value) -> Vec<(String, Option<String>)> {
     let Some(content) = value["message"]["content"].as_array() else {
         return vec![];
     };
-    let result = &value["tool_use_result"];
-    let id = (result["success"] == true)
-        .then(|| result["msg_id"].as_str())
-        .flatten()
-        .filter(|id| !id.is_empty());
+    let id = message_id(&value["tool_use_result"]);
     content
         .iter()
         .filter(|item| item["type"] == "tool_result")
@@ -234,31 +255,44 @@ pub fn lookup(sessions: &Path, name: &str) -> Vec<Target> {
     let Ok(entries) = std::fs::read_dir(sessions) else {
         return vec![];
     };
-    let mut found = vec![];
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().is_none_or(|extension| extension != "json") {
-            continue;
-        }
-        let Some(value) = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        else {
-            continue;
-        };
-        if value["name"].as_str().map(str::trim) != Some(name) {
-            continue;
-        }
-        if let Some(socket) = value["messagingSocketPath"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-        {
-            found.push(Target::Socket(socket.into()));
-        } else if let Some(session) = value["sessionId"].as_str().filter(|s| !s.is_empty()) {
-            found.push(Target::Session(session.into()));
-        }
+    let files = entries.flatten().map(|entry| entry.path());
+    let files = files.filter(|path| path.extension().is_some_and(|own| own == "json"));
+    let listed = files.filter_map(|path| std::fs::read(path).ok());
+    listed.filter_map(|bytes| listed_as(&bytes, name)).collect()
+}
+
+/// The session that `listed`, what a CLI keeps of one, is about, where that goes by `name`.
+fn listed_as(listed: &[u8], name: &str) -> Option<Target> {
+    let value: Value = serde_json::from_slice(listed).ok()?;
+    if value["name"].as_str().map(str::trim) != Some(name) {
+        return None;
     }
-    found
+    let given = |key: &str| Some(value[key].as_str().filter(|own| !own.is_empty())?.into());
+    given("messagingSocketPath")
+        .map(Target::Socket)
+        .or_else(|| given("sessionId").map(Target::Session))
+}
+
+/// The sessions that `to` can mean in a SendMessage call of the CLI `exe`, by the list the CLI of the
+/// selected profile keeps: a separate account's keeps one of its own, whatever else it shares
+/// (`linking::SHARED_DIRS`). Sessions that are gone stay in it, and a name can be that of several.
+pub async fn targets(exe: &Executable, to: &str) -> Vec<Target> {
+    if let Some(socket) = to.strip_prefix(PIPE) {
+        return vec![Target::Socket(socket.into())];
+    }
+    if let Some(wsl) = &exe.wsl {
+        let profile = crate::profiles::current();
+        let listed = crate::wsl::claude_sessions(&wsl.distribution, &profile, to).await;
+        let listed = listed.unwrap_or_default();
+        let sessions = listed.lines().map(str::as_bytes);
+        return sessions.filter_map(|own| listed_as(own, to)).collect();
+    }
+    let Some(folder) = crate::profiles::claude_config_dir() else {
+        return vec![];
+    };
+    let name = to.to_string();
+    let found = crate::panics::spawn_blocking(move || lookup(&folder.join("sessions"), &name));
+    found.await.unwrap_or_default()
 }
 
 /// Follows what `conversation`'s CLI prints about these messages, whether a reply reads its output
@@ -340,7 +374,7 @@ impl Follow {
                 continue;
             };
             sent.push((to.clone(), message.clone()));
-            match to.strip_prefix("uds:") {
+            match to.strip_prefix(PIPE) {
                 Some(socket) => self.broker.native_sent(
                     &self.conversation,
                     &message,
@@ -607,6 +641,58 @@ mod tests {
         let mut failed = answer.clone();
         failed["tool_use_result"] = json!({"success":false,"message":"No session named that"});
         assert_eq!(answers(&failed), vec![("toolu_01YY".to_string(), None)]);
+    }
+
+    #[tokio::test]
+    async fn a_message_went_to_the_chat_whose_session_its_call_means() {
+        let chats = Chats::new();
+        let sessions = chats._sessions.path();
+        let went = |targets: &[Target]| chats.broker.addressee("bench", targets);
+        let ui = Some("another chat (id ui)".to_string());
+        assert_eq!(went(&lookup(sessions, "ui-b5")), ui);
+        let pipe = |of: &str| [Target::Socket(format!(r"\\.\pipe\LOCAL\cc-msg-{of}"))];
+        assert_eq!(went(&pipe("ui")), ui);
+        // No chat's here, its own, and none that it can be.
+        assert_eq!(went(&pipe("elsewhere")), None);
+        assert_eq!(went(&pipe("bench")), None);
+        assert_eq!(went(&lookup(sessions, "nobody")), None);
+        // The list keeps sessions that are gone, one of which may have had the same name.
+        let lists = |file: &str, session: &str| {
+            let session = json!({"sessionId":session,"name":"ui-b5"}).to_string();
+            std::fs::write(sessions.join(file), session).unwrap();
+        };
+        lists("2.json", "s-gone");
+        assert_eq!(went(&lookup(sessions, "ui-b5")), ui);
+        // Of two chats that go by one name nobody says which of them it was.
+        let art = Peer {
+            session: "s-art".into(),
+            socket: None,
+        };
+        chats.broker.peer("art", art);
+        lists("3.json", "s-art");
+        assert_eq!(went(&lookup(sessions, "ui-b5")), None);
+    }
+
+    /// What a WSL distribution answers with (`wsl-sessions.sh`): what each file holds, a line for each.
+    #[test]
+    fn a_session_is_known_by_what_its_cli_keeps_of_it() {
+        let listed = concat!(
+            r#"{"pid":7,"sessionId":"s-1","name":"olympus-59","messagingSocketPath":"/run/user/1000/cc-socks/7.sock"}"#,
+            "\n",
+            r#"{"pid":8,"sessionId":"s-2","name":"olympus-59"}"#,
+            "\n",
+            r#"{"pid":9,"sessionId":"s-3","name":"Look at olympus-59"}"#,
+            "\nnothing\n",
+        );
+        let known = listed
+            .lines()
+            .map(|own| listed_as(own.as_bytes(), "olympus-59"));
+        let socket = Target::Socket("/run/user/1000/cc-socks/7.sock".into());
+        let session = Target::Session("s-2".into());
+        assert_eq!(
+            known.collect::<Vec<_>>(),
+            [Some(socket), Some(session), None, None]
+        );
     }
 
     #[test]

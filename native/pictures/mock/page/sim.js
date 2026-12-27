@@ -36,7 +36,7 @@ const B = {
 const KIND = {
   think: ['brain', 'Thinking', 'Thought', '', 'model'], read: ['file-text', 'Reading', 'Read', 'file', 'model'], find: ['search', 'Searching', 'Searched', 'time', 'model'], edit: ['file-pen', 'Editing', 'Edited', 'file', 'model'],
   run: ['terminal', 'Running', 'Ran', 'command', 'tools'], test: ['flask-conical', 'Testing', 'Tested', 'command', 'tools'], build: ['hammer', 'Building', 'Built', 'command', 'tools'], web: ['globe', 'Looking up', 'Looked up', 'page', 'model'],
-  agents: ['bot', 'Starting', 'Started', '', 'model'], mail: ['mail', 'Writing to', 'Wrote to', 'chat', 'model'], make: ['app-window', 'Making', 'Made', '', 'model'], pr: ['git-pull-request', 'Opening a pull request', 'Opened a pull request', '', 'tools'], start: ['message-circle', 'Starting a chat', 'Started a chat', '', 'model'], show: ['chart-column', 'Drawing', 'Drew', '', 'model'], flow: ['workflow', 'Starting a workflow', 'Started a workflow', '', 'model'], join: ['bot', 'Waiting for its agents', 'Its agents are back', '', 'hold'], compact: ['fold-vertical', 'Compacting', 'Compacted', '', 'rest'],
+  agents: ['bot', 'Starting', 'Started', '', 'model'], mail: ['arrow-up-right', 'Writing to', 'Wrote to', 'chat', 'model'], make: ['app-window', 'Making', 'Made', '', 'model'], pr: ['git-pull-request', 'Opening a pull request', 'Opened a pull request', '', 'tools'], start: ['message-circle', 'Starting a chat', 'Started a chat', '', 'model'], show: ['chart-column', 'Drawing', 'Drew', '', 'model'], flow: ['workflow', 'Starting a workflow', 'Started a workflow', '', 'model'], join: ['bot', 'Waiting for its agents', 'Its agents are back', '', 'hold'], compact: ['fold-vertical', 'Compacting', 'Compacted', '', 'rest'],
 };
 
 const CHATS = [];

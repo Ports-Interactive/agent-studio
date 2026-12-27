@@ -96,6 +96,26 @@ const found = ['src/lib/chart/scale.ts:12:  return round(height * 10) / 10;', 's
 const lines = Array.from({ length: 40 }, (_, line) => (line % 6 === 5 ? '' : `  const y${line} = scale(points[${line}].height); // ${line}`));
 const printed = (text) => ({ truncated: false, images: [], imagesOmitted: 0, stdout: { text, bytes: text.length, complete: true }, stderr: { text: '', bytes: 0, complete: true } });
 others.reads = shows('reads', 'one', [], { status: 'complete', durationMs: 132_000, blocks: [...readings, { type: 'markdown', text: 'The heights are rounded twice.' }] });
+/** What it and another chat wrote to each other while it worked, as its computer records that: the first that came as up
+    to 2.0.3, without its time, and what Agent Studio told it is recorded the same way. */
+others.mails = (() => {
+  // By its whole id: those of the sample world all begin alike.
+  const { id, title } = world.conversations.find((one) => one.id === chat('map'));
+  const call = (id, own) => ({ type: 'activity', text: '', tool: { id, revision: 1, category: 'tool', status: 'complete', facts: [], sources: [], agents: [], ...own } });
+  const ran = (id, command, detail, startMs) => call(id, { name: 'Bash', operation: 'command', commandRun: true, shell: 'bash', command, detail, startMs, elapsedMs: 41_000 });
+  const wrote = (id, detail, text, more) => call(id, { name: 'Message a chat', operation: 'sendMessage', detail, facts: [{ label: 'Message', value: text }], ...more });
+  const came = (id, detail, text, more) => wrote(id, detail, text, { name: 'Message from another chat', operation: 'receivedMessage', ...more });
+  return shows('mails', 'one', [], { status: 'complete', durationMs: 1_500_000, blocks: [
+    ran('m1', 'npm test -- --run chart', 'Run the tests of the chart', 20_000),
+    came('m2', `the chat "${title}" (id ${id})`, 'The map draws the wind of every station now. Does `windAt` still take hours?'),
+    wrote('m3', id, 'It does, in local time. Nothing changes for the map.', { startMs: 300_000, elapsedMs: 900 }),
+    ran('m4', 'npm run build', 'Build the page', 420_000),
+    came('m5', 'Agent Studio', 'Your turn has come.', { startMs: 600_000 }),
+    came('m6', `the chat "${title}" (id ${id})`, 'Thanks. The map is done, so `src/lib/wind` is yours again.', { startMs: 1_080_000 }),
+    ran('m7', 'git push', 'Push the branch', 1_200_000),
+    { type: 'markdown', text: 'The chart is 260 pixels high now, with the wind below it.' },
+  ] });
+})();
 /** What an agent looked at on its way, whose reply runs. */
 const looked = shows('saw', 'one', [], { createdAt: world.now }, saw.calls);
 const opened = (id, list) => ['click', saw.lineOf(looked.messages[1].id, id, list)];
@@ -170,6 +190,7 @@ const PLACES = {
   reads: ['reads', ['click', 'reads reply/work//history'], ['away']],
   read: ['reads', ['click', 'reads reply/work//history'], ['click', 'reads reply/work//tool:read-2'], ['away']],
   readall: ['reads', ['click', 'reads reply/work//history'], ['click', 'reads reply/work//looks:read-5'], ['away']],
+  mails: ['mails', ['click', 'mails reply/work//history'], ['away']],
   readtime: ['reads', ['click', 'tile/time'], ['click', 'time/more/reply'], ['wheel', 'time/copy-reply', 8], ['away']],
   chat: [chat('tide')],
   saw: ['saw'],

@@ -1,5 +1,5 @@
 use crate::{
-    protocol::{Decoder, RunEvent},
+    protocol::{activity::ToolActivity, Decoder, RunEvent},
     providers::{chat_command, take_over, RunRequest},
 };
 use std::{
@@ -319,6 +319,15 @@ impl EventSink {
             observe(&mut ledger.lock().unwrap_or_else(|e| e.into_inner()));
         }
     }
+    /// Sends on the record of a message the reply read just now, with when that was: nothing else of it
+    /// tells, and 2.0's window says when each came (`native/src/panel/work.rs`).
+    pub fn heard(&self, mut message: ToolActivity) {
+        let began = self.began();
+        message.start_ms = began.map(|began| began.elapsed().as_millis() as u64);
+        let _ = self.send(RunEvent::Tool {
+            tool: Box::new(message),
+        });
+    }
     pub fn send(&self, event: RunEvent) -> Result<(), String> {
         if let (Some(printing), RunEvent::Tool { tool }) = (&self.printing, &event) {
             printing.tool(tool);
@@ -585,11 +594,7 @@ async fn run_reply(
             }));
             // The messages other chats send it show in its Work history.
             let shown = output.clone();
-            session.show(Arc::new(move |tool| {
-                let _ = shown.send(RunEvent::Tool {
-                    tool: Box::new(tool),
-                });
-            }));
+            session.show(Arc::new(move |message| shown.heard(message)));
             questions.pc = Some(session);
         }
     }
@@ -2126,6 +2131,36 @@ mod tests {
 
     /// The interface that asks for the tests' replies, as the desktop window does.
     const WINDOW: u64 = 1;
+
+    #[test]
+    fn a_message_a_reply_read_is_recorded_with_when_it_came() {
+        let seen = Arc::new(Mutex::new(vec![]));
+        let told = seen.clone();
+        let mut output = EventSink::new(move |event| {
+            told.lock()
+                .unwrap()
+                .push(serde_json::to_value(event).unwrap());
+            Ok(())
+        });
+        let read = || {
+            let from = "the chat \"Chunk benchmark\" (id 3f2a91c0)";
+            ToolActivity::received_message("studio-message:ui:1", from, "It is done.", false)
+        };
+        // A reply that keeps no time has none to tell.
+        output.heard(read());
+        let mut ledger = crate::protocol::time_spent::Ledger::new("run");
+        ledger.begin(std::time::Instant::now() - std::time::Duration::from_secs(90));
+        output.time = Some(Arc::new(Mutex::new(ledger)));
+        output.heard(read());
+        let seen = seen.lock().unwrap();
+        let [untimed, timed] = [0, 1].map(|at| &seen[at]["tool"]);
+        assert_eq!(untimed["operation"], "receivedMessage");
+        assert_eq!(untimed.get("startMs"), None);
+        let at = timed["startMs"].as_u64().expect("When it came");
+        assert!((90_000..120_000).contains(&at), "{at}");
+        // It took none of the reply's time.
+        assert_eq!(timed.get("elapsedMs"), None);
+    }
 
     #[tokio::test]
     async fn conversations_run_side_by_side_but_each_admits_one_reply() {

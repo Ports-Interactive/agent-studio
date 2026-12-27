@@ -26,8 +26,7 @@ pub mod tree;
 pub use agent::agent_work;
 pub use code::path;
 pub use fold::{Reads, fold_above, fold_done};
-pub use people::addressed;
-pub use people::{mine, others};
+pub use people::{addressed, begins_with, mine, others, told_from, writer};
 
 use super::{
     Of, Piece, answer,

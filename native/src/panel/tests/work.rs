@@ -1,6 +1,9 @@
 //! What the chat does and has done: its instruments, what it started, its time, its changes.
 use super::*;
-use crate::testing::{told_now, wheel};
+use crate::{
+    panel::when,
+    testing::{described, told_now, wheel},
+};
 
 fn agents() -> Value {
     json!([
@@ -576,4 +579,221 @@ fn the_steps_of_a_reply_are_told_by_its_plan_or_its_notes(cx: &mut TestAppContex
         .iter()
         .any(|text| text.contains("First the wind."));
     assert!(!notes);
+}
+
+/// A call of a reply that is about a message: one its agent sent to `with`, or one that came from there while it
+/// worked, whose record had no time up to 2.0.3.
+fn mailed(id: &str, operation: &str, with: &str, text: &str, more: Value) -> Value {
+    let mut tool = json!({ "id": id, "name": "Message", "category": "tool", "revision": 1,
+        "status": "complete", "operation": operation, "detail": with,
+        "facts": [{ "label": "Message", "value": text }] });
+    let more = more.as_object().cloned().unwrap_or_default();
+    tool.as_object_mut().unwrap().extend(more);
+    json!({ "type": "activity", "text": "", "tool": tool })
+}
+
+const MINUTE: i64 = 60_000;
+const NOON: &str = "2026-12-22T12:00:00.000Z";
+
+/// The clock so many minutes past noon.
+fn past_noon(minutes: i64) -> String {
+    when(
+        crate::format::parse(NOON).unwrap() + minutes * MINUTE,
+        super::NOW,
+    )
+}
+
+/// A command that ran for two minutes, from so many minutes into its reply on.
+fn ran(id: &str, at: i64) -> Value {
+    json!({ "type": "activity", "text": "", "tool": { "id": id, "name": "Bash", "category": "tool",
+        "revision": 1, "status": "complete", "command": "npm test", "startMs": at * MINUTE,
+        "elapsedMs": 2 * MINUTE } })
+}
+
+/// The window over a chat with these messages, and the one that reviews the wind.
+fn beside_the_review(messages: Value, cx: &mut TestAppContext) -> Desk<'_> {
+    let chats = vec![
+        chat("first", "First", messages),
+        chat("reviewer-of-the-wind", "Review the wind", json!([])),
+    ];
+    let nothing: Rc<Main> = Rc::new(|_, _, _| Vec::new());
+    open_with(workspace(chats, json!({})), "first", |_| {}, nothing, cx)
+}
+
+/// The names of the messages the panel lists.
+fn listed(desk: &mut Desk) -> Vec<String> {
+    let listed = crate::testing::places("mail/", desk.cx).into_iter();
+    let mut listed: Vec<String> = listed.map(|(name, _)| name).collect();
+    listed.sort_unstable();
+    listed
+}
+
+/// The picture a row begins with, by where it lies among those the window drew.
+fn mark_of(row: &str, desk: &mut Desk) -> String {
+    let row = place(row, desk.cx).unwrap_or_else(|| panic!("there is no {row}"));
+    desk.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let mut signs = window.rendered_scene().monochrome_sprites.iter();
+        let sign = signs.find(|sign| {
+            let at = sign.bounds.center().map(|at| px(at.as_f32() / scale));
+            row.contains(&at) && at.x < row.left() + px(30.)
+        });
+        format!("{:?}", sign.expect("it begins with a mark").tile)
+    })
+}
+
+/// What was sent and what came stand in one list, the newest first, each with the mark of its way. What Agent Studio
+/// told the agent is of no chat, and what was refused was never sent.
+#[gpui_kit::test]
+fn messages_sent_and_received_are_told_apart(cx: &mut TestAppContext) {
+    let at = |at: i64| json!({ "startMs": at * MINUTE });
+    let refused = json!({ "status": "error", "startMs": 25 * MINUTE });
+    let review = "the chat \"Review of the wind\" (id reviewer)";
+    let worked = reply(
+        "one",
+        json!({ "createdAt": NOON, "durationMs": 60 * MINUTE, "blocks": [
+            ran("a", 1),
+            mailed("came", "receivedMessage", review, "`windAt` is off.", at(8)),
+            ran("b", 10),
+            mailed("sent", "sendMessage", "reviewer", "Thanks, **mended**.", at(20)),
+            mailed("refused", "sendMessage", "reviewer", "Are you there?", refused),
+            mailed("own", "receivedMessage", "Agent Studio", "Your turn has come.", at(26)),
+            mailed("last", "receivedMessage", "the Claude session \"notes\"", "Bye.", at(28)),
+            ran("c", 30),
+        ] }),
+    );
+    let mut desk = beside_the_review(json!([worked]), cx);
+    for (name, says, minute) in [
+        ("notes", "Bye.", 28),
+        ("Review the wind", "Thanks, mended.", 20),
+        ("Review the wind", "windAt is off.", 8),
+    ] {
+        desk.is_read(&format!("{name} {says} {}", past_noon(minute)));
+    }
+    let rows = ["mail/one/last", "mail/one/sent", "mail/one/came"];
+    let tops = rows.map(|row| place(row, desk.cx).expect(row).top());
+    assert!(tops.is_sorted(), "the newest comes first: {tops:?}");
+    assert_eq!(listed(&mut desk).len(), 3);
+    let [last, sent, came] = rows.map(|row| mark_of(row, &mut desk));
+    assert_eq!(last, came);
+    assert_ne!(sent, came);
+    let ways = described(desk.cx).into_iter();
+    let ways = ways.filter(|own| own == "Sent" || own == "Received");
+    assert_eq!(ways.collect::<Vec<_>>(), ["Received", "Sent", "Received"]);
+    desk.is_told("messages with other chats");
+    desk.click("mail/one/came");
+    let place = desk
+        .cx
+        .update(|_, cx| cx.model().nav.read(cx).place().clone());
+    assert_eq!(place, Place::Chat("reviewer-of-the-wind".into()));
+}
+
+/// One whose record says no time came as its agent went on after it, or as the call before it was done. Of one
+/// without either nothing is said.
+#[gpui_kit::test]
+fn an_older_message_goes_by_the_calls_beside_it(cx: &mut TestAppContext) {
+    let review = "the chat \"Review of the wind\" (id reviewer)";
+    let came = |id: &str, text: &str| mailed(id, "receivedMessage", review, text, json!({}));
+    let worked = |id: &str, blocks: Value| {
+        reply(
+            id,
+            json!({ "createdAt": NOON, "durationMs": 60 * MINUTE, "blocks": blocks }),
+        )
+    };
+    let messages = json!([
+        worked("one", json!([came("1", "Alone.")])),
+        worked(
+            "two",
+            json!([
+                ran("a", 1),
+                came("1", "On the way."),
+                ran("b", 10),
+                came("2", "At the end.")
+            ])
+        ),
+    ]);
+    let mut desk = beside_the_review(messages, cx);
+    desk.is_read(&format!("Review the wind At the end. {}", past_noon(12)));
+    desk.is_read(&format!("Review the wind On the way. {}", past_noon(10)));
+    desk.is_read("Review the wind Alone.");
+    // They are numbered anew as the app starts, and each is a row of its own.
+    let all = ["mail/one/1", "mail/two/1", "mail/two/2"];
+    assert_eq!(listed(&mut desk), all);
+}
+
+/// Of two chats whose ids begin alike it is told by its name alone, and leads to neither.
+#[gpui_kit::test]
+fn a_message_leads_to_no_other_chat_than_its_own(cx: &mut TestAppContext) {
+    let from = "the chat \"Review of the wind\" (id reviewer)";
+    let came = mailed("came", "receivedMessage", from, "Done.", json!({}));
+    let worked = json!([reply("one", json!({ "blocks": [came] }))]);
+    let chats = vec![
+        chat("first", "First", worked),
+        chat("reviewer-of-the-tide", "Review the tide", json!([])),
+        chat("reviewer-of-the-wind", "Review the wind", json!([])),
+        // Called as the other's id begins.
+        chat("third", "reviewer", json!([])),
+    ];
+    let nothing: Rc<Main> = Rc::new(|_, _, _| Vec::new());
+    let mut desk = open_with(workspace(chats, json!({})), "first", |_| {}, nothing, cx);
+    desk.is_read("Review of the wind Done.");
+    let disabled = crate::testing::disabled(desk.cx);
+    assert!(
+        disabled
+            .iter()
+            .any(|line| line.contains("Review of the wind")),
+        "{disabled:#?}"
+    );
+}
+
+/// A chat hears from others between its replies too: from the one that started it, and from a session of Claude
+/// Code's. That those it started ended, or that a limit reset, is nobody's message.
+#[gpui_kit::test]
+fn a_message_that_had_the_chat_answer_is_listed_as_well(cx: &mut TestAppContext) {
+    let wrote = |id: &str, text: &str, by: Value| {
+        let mut own = json!({ "id": id, "role": "user", "status": "complete",
+            "createdAt": "2026-12-22T14:00:00.000Z",
+            "blocks": [{ "type": "markdown", "text": text }] });
+        own.as_object_mut()
+            .unwrap()
+            .extend(by.as_object().cloned().unwrap());
+        own
+    };
+    let starter = json!({ "chatId": "second", "name": "As it was called then" });
+    let helper = json!({ "chatId": "helper", "name": "Helper", "result": "complete" });
+    let messages = json!([
+        wrote(
+            "task",
+            "Review the wind.",
+            json!({ "senders": [starter.clone()] })
+        ),
+        reply("one", json!({})),
+        wrote("ended", "Helper finished.", json!({ "senders": [helper] })),
+        reply("two", json!({})),
+        wrote(
+            "limit",
+            "Go on.",
+            json!({ "sentBy": "limit", "senders": [starter] })
+        ),
+        reply("three", json!({})),
+        wrote(
+            "peer",
+            "Hello there.",
+            json!({ "fromChat": { "name": "terminal" } })
+        ),
+        reply("four", json!({})),
+        wrote("mine", "Is it done?", json!({})),
+    ]);
+    let mut first = chat("first", "First", messages);
+    first["startedBy"] = json!({ "chatId": "second", "runId": "run" });
+    let chats = vec![first, chat("second", "Second", json!([]))];
+    let nothing: Rc<Main> = Rc::new(|_, _, _| Vec::new());
+    let mut desk = open_with(workspace(chats, json!({})), "first", |_| {}, nothing, cx);
+    assert_eq!(listed(&mut desk), ["mail/peer", "mail/task"]);
+    desk.is_seen("Second Review the wind.");
+    desk.is_seen("terminal Hello there.");
+    assert_eq!(
+        mark_of("mail/peer", &mut desk),
+        mark_of("mail/task", &mut desk)
+    );
 }

@@ -248,7 +248,7 @@ const kindIcons: Record<keyof typeof phrases, ToolIconKey> = {
   background: 'background',
   backgroundAgent: 'agent',
   message: 'message',
-  received: 'message',
+  received: 'received',
   directory: 'directory',
   skill: 'skill',
   image: 'image',

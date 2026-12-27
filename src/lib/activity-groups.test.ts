@@ -651,7 +651,7 @@ describe('activity groups', () => {
       status: 'complete',
     });
     expect(liveAction(received, 'complete')).toMatchObject({
-      icon: 'message',
+      icon: 'received',
       verb: 'Received a message from',
       target: 'the chat "Chunk benchmark" (id 3f2a91c0)',
     });
@@ -663,6 +663,8 @@ describe('activity groups', () => {
     expect(activityGroupSummary([received, sent], 'complete').label).toBe(
       'Received 1 agent message and sent 1 agent message',
     );
+    expect(groupIcon([received, sent])).toBe('received');
+    expect(groupIcon([sent, received])).toBe('message');
     expect(
       liveAction(tool('stop', { name: "Stop a chat's programs", operation: 'pc' }), 'running')
         .verb,

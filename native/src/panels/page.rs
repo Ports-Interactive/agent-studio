@@ -19,7 +19,7 @@ pub struct PageViewer {
     /// The Claude account whose session shows it.
     pub account: SharedString,
     pub web: Entity<WebPage>,
-    /// Another version was published since it loaded.
+    /// Another version was published since it loaded, by whichever chat.
     pub stale: bool,
 }
 
@@ -104,6 +104,12 @@ impl PageViewer {
     fn renew(&mut self, page: PublishedArtifact, version: Version, cx: &mut Context<Self>) {
         self.page = page;
         self.version = Some(version);
+        self.stale = true;
+        cx.notify();
+    }
+
+    /// Another chat published the page again, so it loads again, and is its own chat's newest card still.
+    pub fn outdated(&mut self, cx: &mut Context<Self>) {
         self.stale = true;
         cx.notify();
     }

@@ -195,6 +195,9 @@ impl SidePanels {
         }
         // Heard of once, it is no news either where the chat is read again.
         let is_news = self.is_news(chat, &reply, &page.id, page.revision);
+        if is_news && !live {
+            self.renew_elsewhere(chat, &page.id, cx);
+        }
         if !open || !is_news {
             return;
         }

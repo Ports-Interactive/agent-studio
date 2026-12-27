@@ -1,6 +1,6 @@
 //! A page its reader closed comes back beside the chat as the reply changes it or makes another
 //! (src/panels/reports.rs): alive, as it is now, and beside somebody who writes on, though it asks for the
-//! keyboard as it loads.
+//! keyboard as it loads. And one on claude.ai loads again where it shows as another chat publishes it.
 use crate::{files::WINDOW, scenes::Staging, shot::Shot, window::Stage};
 use agent_studio_native::{composer, panels};
 use anyhow::{Result, ensure};
@@ -13,23 +13,47 @@ const CHAT: &str = "00000000-0000-4000-8000-000000000be5";
 /// How long a page may take to show.
 const COMES: Duration = Duration::from_secs(20);
 
-/// A chat whose reply runs and has nothing to show yet.
+/// The chat a reply of the first has publish its page, and that reply.
+const HELPS: &str = "helps";
+const HELPER: &str = "00000000-0000-4000-8000-000000000be6";
+
+/// Whose claude.ai session shows the page: the folder of its profile is named so, and each run of the
+/// script has its own (native-web-smoke.mjs).
+fn account() -> String {
+    std::env::var("NATIVE_SITE_ACCOUNT").unwrap_or_else(|_| "native-web-qa".into())
+}
+
+/// Two chats whose replies run and have nothing to show yet.
 fn workspace() -> Value {
     let created = "2026-12-22T14:00:00.000Z";
     let settings = json!({ "provider": "claude", "model": "opus", "reasoning": "",
-        "instructions": "" });
-    json!({
-        "conversations": [{
-            "id": CHAT, "title": "Opens again", "settings": settings, "createdAt": created,
+        "instructions": "", "connectionId": "own" });
+    let chat = |id: &str, title: &str, run: &str| {
+        json!({
+            "id": id, "title": title, "settings": settings, "createdAt": created,
             "updatedAt": created,
             "messages": [
-                { "id": "asks", "role": "user", "status": "complete", "createdAt": created,
+                { "id": format!("{run}-asks"), "role": "user", "status": "complete",
+                    "createdAt": created,
                     "blocks": [{ "type": "markdown", "text": "Paint it" }] },
-                { "id": "paints", "role": "assistant", "status": "running", "createdAt": created,
-                    "settings": settings, "runId": RUN, "blocks": [] },
+                { "id": format!("{run}-paints"), "role": "assistant", "status": "running",
+                    "createdAt": created, "settings": settings, "runId": run, "blocks": [] },
             ],
-        }],
-        "answers": { "live_runs": [{ "runId": RUN, "conversationId": CHAT, "ended": false }] },
+        })
+    };
+    let live = |id: &str, run: &str| json!({ "runId": run, "conversationId": id, "ended": false });
+    let account = account();
+    json!({
+        "fleet": {
+            "computers": [{ "id": "here", "name": "Desktop" }],
+            "environments": [{ "id": "here", "computerId": "here", "name": "Desktop",
+                "platform": "windows" }],
+            "accounts": [{ "id": account, "name": "Work", "provider": "claude", "purpose": "work" }],
+            "connections": [{ "id": "own", "environmentId": "here", "accountId": account,
+                "profile": "existing" }],
+        },
+        "conversations": [chat(CHAT, "Opens again", RUN), chat(HELPER, "Publishes it", HELPS)],
+        "answers": { "live_runs": [live(CHAT, RUN), live(HELPER, HELPS)] },
     })
 }
 
@@ -78,6 +102,50 @@ async fn shows(stage: &Stage, scale: f32, paint: Paint, cx: &mut AsyncApp) -> Re
         }
         ensure!(began.elapsed() < COMES, "the {paint:?} page never came");
     }
+}
+
+/// The claude.ai page a reply publishes at `version`, `open` where it asks to be shown and `live` where
+/// the page shows what is written to it by itself.
+fn on_claude(version: u64, [open, live]: [bool; 2]) -> Value {
+    let id = "00000000-0000-4000-8000-000000000be7";
+    json!({ "kind": "publishedartifact", "open": open, "live": live, "publishedArtifact": {
+        "id": id, "revision": version, "title": "Painted",
+        "url": format!("https://claude.ai/code/artifact/{id}") } })
+}
+
+/// A page on claude.ai, which the script that runs this plays and paints with the other color each time
+/// one loads. It counts them too: four are due.
+pub async fn one_published_elsewhere_loads_again(
+    say: &impl Fn(&str),
+    scale: f32,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let mut shot = Shot::of("opens", WINDOW, scale);
+    (shot.workspace, shot.place) = (Some(workspace()), Some(CHAT.into()));
+    let stage = Stage::of_shot(&shot, scale, cx).await?;
+    cx.update(panels::begin);
+    stage.rest(500, cx).await;
+    let staged = cx.update(|cx| cx.global::<Staging>().0.clone());
+    staged.says(RUN, vec![on_claude(1, [true, false])]);
+    shows(&stage, scale, Paint::Purple, cx).await?;
+    // Another chat publishes it, and says what it may use.
+    staged.says(HELPS, vec![on_claude(1, [true, false])]);
+    shows(&stage, scale, Paint::Green, cx).await?;
+    staged.says(HELPS, vec![on_claude(2, [false, false])]);
+    shows(&stage, scale, Paint::Purple, cx).await?;
+    // It shows what is written to it by itself, and so it stays.
+    staged.says(HELPS, vec![on_claude(3, [true, true])]);
+    stage.rest(1500, cx).await;
+    shows(&stage, scale, Paint::Purple, cx).await?;
+    // Its own chat's reply changes it.
+    staged.says(RUN, vec![on_claude(2, [true, false])]);
+    shows(&stage, scale, Paint::Green, cx).await?;
+    say(
+        "ok - a page on claude.ai loads again beside its chat as another chat publishes it, and says what it \
+         may use, and stays while it shows what is written to it",
+    );
+    stage.close(cx).await;
+    Ok(())
 }
 
 pub async fn a_closed_page_comes_back(

@@ -55,6 +55,7 @@ pub async fn run(
     }
     if is_asked("opens") {
         crate::opens::a_closed_page_comes_back(say, scale, cx).await?;
+        crate::opens::one_published_elsewhere_loads_again(say, scale, cx).await?;
     }
     if is_asked("files") {
         crate::files::files_work(say, scale, cx).await?;

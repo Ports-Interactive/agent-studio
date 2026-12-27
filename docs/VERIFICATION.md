@@ -1,5 +1,28 @@
 # Verification — 2026-09-08
 
+# Verification — 2026-09-08
+
+## An open artifact loads again whichever chat publishes it, on 2.0 — 2026-12-27
+
+The user, on 2.0.3: "Another thing, I also noticed that if I have the artifact opened and then the agent updates it, it keeps showing the older version (doesn't refresh), can you fix that as well"
+
+- Found in what the user's computer keeps, read by times and ids alone: the window's journal of its claude.ai pages (`diagnostics/claude-pages.log`), the publishes in Claude Code's session files, and the addresses in the pages' browser cache, which name the version each came from (`<artifact>.frame.claudeusercontent.com/_f/<version>/`, where a version begins with the second it was published). Every publish of the three days 2.0 had run there was laid beside what the window did. Where the publishing chat was the one with the page open, the page loaded again each time and the new version was there within about 1.5 seconds.
+- First cause: a publish reached the open copy of its own chat alone. To the user an agent updated their page; to the window another chat did. An artifact is private to the account that published it, so an agent whose chat went on to another account starts a chat on the first one to publish it, and several chats work on one page: 17 publish the user's roadmap. Of the 462 publishes in three weeks that changed a page, 100 came from another session than the one before. In the three days an older version stood in sight twice, for 138 and for 34 seconds, both times after another chat's publish.
+- claude.ai's own page does not make up for it. It hears of a new version, but once its reader has used the page it holds that back for up to 20 minutes, as its script says.
+- Second cause: `declare_capabilities`, which says what a page may use, such as a store for its data, publishes a version too, and the core did not know it. 42 of 45 such calls came 3 to 10 seconds after the page was published, mostly with nothing published after them, so a page that opened at the publish went on without its store.
+- Change: what one chat publishes loads again in every other chat that has it open (`renew_elsewhere` in `native/src/panels/side_panels.rs`), at once where it is on screen, in the side panel, in a tab or as large as the window, and else as its reader comes back to it. A declared page is a version that asks for nothing (`Made::Declared` in the core): one that shows loads again, and one its reader closed stays closed. A page that shows what is written to it by itself stays loaded, and what is told twice loads nothing, both as before. `development` has the same for 1.x's page.
+- Reviewed by GPT-6.3-Astra at max reasoning, and its mends once more. Mended:
+  - In 1.x's page a reply that runs on another computer tells of its page again whenever its list of calls is shortened, and each time would have loaded that once more in the other chats. What a reply tells is news once (`isNews` of `createReplyOpens`), for them as for what opens.
+  - A call that makes a page from a type and is repeated changes nothing, and yet loaded the page again. It leaves it loaded.
+  - The tests had shown neither that whoever writes keeps the keyboard nor that no load came beyond those due.
+- Left as it is: a reply on another computer brings its page's card without what was asked of it, so a declaration opens a page there that its reader had closed, and one that comes with nothing but a sync tells the other chats nothing. Both take a field in what computers sync, and all 3,959 replies of the user's December ran on their computer or its WSL distribution.
+- Tests: three of the window's: a page beside its chat and as large as the window; one out of sight, which loads as its reader comes back and only once; and one in a tab of its own. The first two were run on the code before and fail there, with no load where one is due. In the core, the answer the server gives for a declared page, which fails there too.
+- Checks on Windows 11 beside other chats' builds:
+  - `native`: all 1,959 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target and with the speed check; `cargo fmt --check`. The core: all 1,500 tests.
+  - Real windows on a desktop nobody sees, with a real WebView2 (`native-web-smoke opens`, before the last merge, which brought the line over the message box): a page on a claude.ai served there, painted with the other color each time it loads, changes on screen as another chat publishes it and as that says what it may use, stays while it shows what is written to it, and changes as its own chat's reply does. The four loads that were due came, and no other. With the call of `renew_elsewhere` taken out the page keeps its first color and the check fails.
+  - The page the phone uses: `npm run check`, 637 unit tests and 38 browser tests in Edge and WebKit.
+- Not covered: a sub-agent's publish tells the window nothing, of which three weeks of the user's chats hold none among 543. claude.ai itself was not opened by a test, which needs a login: the check in a real window has a claude.ai of its own.
+
 ## A compaction leaves the last reply its time, on 2.0 — 2026-12-27
 
 The user, on 2.0.3, with a picture of "Compacted while idle, 906.4K → 59.3K tokens" above a line of 1m 16s in grey: "I noticed that after the agent automatically compacts it "loses" the time usage of the last round, can you fix that?"

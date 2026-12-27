@@ -2445,6 +2445,27 @@ impl Broker {
         chat_of_socket(&self.lock(), socket)
     }
 
+    /// The chat that a message of `from`'s went to, by the sessions its call can mean, as tools name
+    /// it: the one of them that is a chat's here, and none where several are. Reads that chat for its
+    /// title, so call it from a blocking task.
+    pub fn addressee(&self, from: &str, targets: &[peers::Target]) -> Option<String> {
+        let is_one = |peer: &peers::Peer| {
+            targets.iter().any(|target| match target {
+                peers::Target::Socket(socket) => peer.socket.as_ref() == Some(socket),
+                peers::Target::Session(session) => peer.session == *session,
+            })
+        };
+        let chats: Vec<String> = {
+            let state = self.lock();
+            let peers = state.peers.iter().filter(|(_, peer)| is_one(peer));
+            peers.map(|(chat, _)| chat.clone()).collect()
+        };
+        match chats.as_slice() {
+            [chat] if chat != from => Some(self.named(chat)),
+            _ => None,
+        }
+    }
+
     /// `from`'s Claude session sent the message `id` to the session `targets` name, with Claude
     /// Code's own SendMessage. When that session is a chat's here, the window shows the message
     /// travel to it, and the reader's row holds it until its CLI takes it.
@@ -2571,10 +2592,9 @@ impl Broker {
             (sender, sink, texts, changed.then(|| self.view(state)))
         };
         if let Some(sink) = sink {
-            let from = match (&sender, &received.name) {
-                (Some(chat), _) => self.named(chat),
-                (None, Some(name)) => format!("the Claude session \"{name}\""),
-                (None, None) => "another Claude session".into(),
+            let from = match &sender {
+                Some(chat) => self.named(chat),
+                None => peers::called(received.name.as_deref()),
             };
             for (index, text) in texts {
                 let id = match index {

@@ -1,6 +1,33 @@
 # Verification — 2026-09-08
 
-# Verification — 2026-09-08
+## What agents write to other chats with Claude Code's own SendMessage is listed too, on 2.0 — 2026-12-27
+
+The user, told that the side panel's Messages with other chats left these out: "Could you also include the "Messages sent with Claude Code's own SendMessage"?"
+
+- Cause: the record of such a call kept whom it named and what its agent summed it up as, and neither its words nor which chat that was. The same tool writes to a chat's own sub-agents, which that list is not about. Of the 525 calls in the user's saved chats 445 went to a sub-agent of the chat and 41 were a sub-agent's own. 39 went to other sessions, in 17 chats, from November 1 on: 16 by a pipe and 23 by a session's name, 14 of those inside WSL. The entry on their marks below had counted 16.
+- Change in the core (`protocol/activity/letters.rs`): a call that Claude Code answers with the id it gives a message between sessions is recorded as one of `chat_message` is, with its words, its summary and the chat it went to. That chat is found from the pipe or the name its call gives (`Session::find_addressee`), inside WSL by a script there, while the reply goes on. A message nobody took is recorded as failed, where it was as sent. What an agent writes to its own sub-agents stays out of the record as before, which names that Sub-agent now.
+- Change in 2.0's window: the list has them, by their summary, and leads to the chat. Those of before it has by what is known of them, the name of the session or "Another Claude session", and their summary. In 15 of the 17 chats one is among the last four, which are what the list shows.
+- Probed with real sessions of Claude Code 2.1.358 (Haiku): what a call and its answer are by a name, by a pipe and to nobody; that a session in Plan holds what one in Build sends it, and lets it through once its mode is the same.
+- Reviewed by GPT-6.3 Astra at max reasoning, from the request and the diff, and twice more after what was mended. Of what it found first:
+  - Where one line answers several calls, the words of a message to a sub-agent could have been taken for one to a chat.
+  - The reply waited for the name of the chat, for up to three seconds, with Stop and the hooks unanswered, and the title of a long chat was read there.
+  - A sub-agent called as sessions are ("models-3d") would have been listed as a session.
+  - A name with quotes was not found inside WSL, nor any after a login shell that greets without ending its line.
+- Two of my own mendings went again after its next look. One followed what the other session did with a message, which it holds, refuses or lets through later, mostly once the reply is over: a record says that a message was sent, as that of `chat_message` does. The other had a reply wait at its end for a name, while nobody read what its CLI wrote.
+- Left as they are:
+  - A reply that ends within the milliseconds a name takes to find keeps the name of the session, and no way to the chat.
+  - A session in a terminal by the very name of a chat's is taken for that chat, and two WSL distributions whose sessions have one socket path mix up the envelopes in the sidebar, as before.
+  - Two messages of before that nobody took are listed as sent, for their records say nothing else.
+  - Found by the first runs of the new check, and older than this: of two messages that reach a resting chat within a second it answers both and shows the first alone. Its second turn begins 25 ms after the first ends, while its process is put aside, which drops what the CLI says in that moment (`Process::park`).
+- Checks on Windows 11, beside other chats' builds, on the code merged with what landed the same day:
+  - Two real agents, Claude Code 2.1.358 (Haiku), in the real window on a desktop nobody sees (`scripts/native-messages-smoke.mjs`, new): one writes to the other by the name of its session, and then by its pipe. Both are saved with their words and the chat they went to, that chat reads and answers each by itself, the lists of both have both, and a row leads to the other chat.
+  - `native-started-chats-smoke`, and `native-reply-smoke` but for its look at all a command printed, which came too late three times: the answer followed within a second and folded that away.
+  - The core: 607 tests, those of the runner, the processes, the reservations, the protocol, the time report, the records of replies, the turns a parked process begins, artifacts and WSL, as 1.x builds it and with `preserve_order`, and one in a real WSL distribution; Clippy with the server and 1.x's window, and `cargo fmt --check`. One of the 607, which measures how much of the processor a real program gets (`real_jobs_tell_a_waiting_command_from_one_that_works`), starved in the second of these beside other chats' work, and passed in one of three runs by itself.
+  - `native`: 1,961 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - The page: 589 unit tests of those that read documents, rules or sources.
+  - Looked at in the real window: the place `mails` of `native/pictures/mock/window.mjs` in the first look, the light one and in pixels, and two of the user's own older chats, whose lists say "agent-studio-ba, Acknowledge 0d18297 and the push plan" and the like now.
+- Choices of mine, not confirmed: that a row says what the agent summed its message up as rather than how it begins, and that messages of before are listed though their words are not known.
+- Not exercised: a chat inside WSL that writes to another in a build of this, and a Mac.
 
 ## An open artifact loads again whichever chat publishes it, on 2.0 — 2026-12-27
 

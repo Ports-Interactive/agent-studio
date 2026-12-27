@@ -21,7 +21,7 @@ use crate::{
     },
 };
 use gpui_kit::{App, SharedString, Window};
-use std::{cmp::Reverse, rc::Rc};
+use std::{cell::OnceCell, cmp::Reverse, collections::HashSet, rc::Rc};
 
 /// How many pull requests show here, and how many of the last messages with other chats.
 const PULLS: usize = 3;
@@ -225,26 +225,60 @@ struct Mail {
     /// The other chat, where the window has it.
     chat: Option<SharedString>,
     name: SharedString,
+    /// Its words, or what its agent summed them up as.
     text: SharedString,
     at: Option<format::Millis>,
 }
 
+/// The other chat of a message by what its record calls that: as the core names chats, or as its agent did the one
+/// it wrote to with `chat_message`. None for what is no chat, as Agent Studio itself.
+fn other<'a>(
+    with: &SharedString,
+    out: bool,
+    workspace: &'a Workspace,
+) -> Option<(Option<&'a Row>, SharedString)> {
+    if let Some((id, name)) = told_from(with) {
+        let row = id.and_then(|id| begins_with(id, workspace));
+        return Some((row, name.to_owned().into()));
+    }
+    out.then(|| (addressed(with, workspace), with.clone()))
+}
+
+/// The session a call of Claude Code's own SendMessage wrote to up to 2.0.3, when its record kept no words, nor whose
+/// session that is. None where it wrote to an agent of the chat's own, or was one's.
+fn session_of(call: &Tool, is_agent: &dyn Fn(&str) -> bool) -> Option<SharedString> {
+    let its_own = call.parent_id.as_ref().is_some_and(|by| !by.is_empty());
+    let to = fact(call, "Recipient").filter(|_| !its_own)?;
+    if to.starts_with("uds:") {
+        return Some("Another Claude session".into());
+    }
+    // Claude Code calls a session by its folder and two digits.
+    let (_, digits) = to.rsplit_once('-')?;
+    let is_session = digits.len() == 2 && digits.bytes().all(|own| own.is_ascii_hexdigit());
+    (is_session && !is_agent(to)).then(|| to.clone())
+}
+
 impl Mail {
     /// The message the call `tool` of `reply` sent, or stands for where one came while that ran. What Agent
-    /// Studio told its agent is from no chat, and what was refused went nowhere.
-    fn of(reply: &Message, tool: &Tool, workspace: &Workspace) -> Option<Self> {
+    /// Studio told its agent is from no chat, and what was refused went nowhere. `is_agent` tells the names of the
+    /// chat's sub-agents.
+    fn of(
+        reply: &Message,
+        tool: &Tool,
+        is_agent: &dyn Fn(&str) -> bool,
+        workspace: &Workspace,
+    ) -> Option<Self> {
         let out = match tool.operation.as_deref()? {
             "sendMessage" if tool.status == ActivityStatus::Complete => true,
             "receivedMessage" => false,
             _ => return None,
         };
-        let (with, text) = (tool.detail.as_ref()?, fact(tool, "Message")?.clone());
-        let (row, name) = match out {
-            true => (addressed(with, workspace), with.clone()),
-            false => {
-                let (id, name) = told_from(with)?;
-                let row = id.and_then(|id| begins_with(id, workspace));
-                (row, name.to_owned().into())
+        let says = fact(tool, "Summary").or_else(|| fact(tool, "Message"));
+        let ((row, name), text) = match says {
+            Some(says) => (other(tool.detail.as_ref()?, out, workspace)?, says.clone()),
+            None => {
+                let summary = tool.detail.clone().unwrap_or_default();
+                ((None, session_of(tool, is_agent)?), summary)
             }
         };
         // What came is numbered anew each time the app starts.
@@ -285,8 +319,20 @@ fn mail(of: &Of, cx: &App) -> Vec<Mail> {
     let workspace = cx.model().workspace.read(cx);
     let row = workspace.row(&of.id);
     let starter = row.and_then(|row| Some(row.started_by.as_ref()?.chat_id.as_ref()));
+    let chat = of.chat.read(cx);
+    let agents = OnceCell::new();
+    let is_agent = |name: &str| {
+        let all = agents.get_or_init(|| {
+            let calls = chat.messages.iter().flat_map(Message::tools);
+            let agents = calls.flat_map(|call| &call.agents);
+            agents
+                .map(|own| own.name.as_ref())
+                .collect::<HashSet<&str>>()
+        });
+        all.contains(name)
+    };
     let mut all: Vec<Mail> = Vec::new();
-    for message in of.chat.read(cx).messages.iter().rev() {
+    for message in chat.messages.iter().rev() {
         let began = format::parse(&message.created_at);
         // One that had it answer.
         if let Some((from, name)) = writer(message, starter) {
@@ -303,7 +349,7 @@ fn mail(of: &Of, cx: &App) -> Vec<Mail> {
             if all.len() == MAIL {
                 break;
             }
-            if let Some(own) = Mail::of(message, tool, workspace) {
+            if let Some(own) = Mail::of(message, tool, &is_agent, workspace) {
                 // One went as its call was done, which may have waited for those before it.
                 let done = tool.start_ms.map(|at| at + tool.elapsed_ms.unwrap_or(0));
                 // Up to 2.0.3 nothing was kept of when one came. Its agent went on once it had read it.
@@ -334,9 +380,10 @@ fn mails(of: &Of, cx: &App) -> Vec<Child> {
             .lines()
             .find(|line| !line.trim().is_empty())
             .unwrap_or_default();
+        let says = (!first.is_empty()).then(|| el("small").child(first.to_owned()));
         let name = el("span.name")
             .child(el("span").child(own.name.clone()))
-            .child(el("small").child(first.to_owned()));
+            .children(says);
         let (mark, way) = match own.out {
             true => (Mark::Message, "Sent"),
             false => (Mark::Received, "Received"),

@@ -101,6 +101,9 @@ async function open() {
   const window = windowOf(desktop, app);
   await until('The window', window.shown);
   await window.activate();
+  // No agent is installed here, which a notice above the message says once the app has looked. It moves
+  // the message down, so that a press aimed at it before that lands beside it.
+  await window.find('Button', 'Set up');
   const written = async () => (await window.find('Edit', 'Message')).value.replaceAll('\r', '');
   return {
     ...window,

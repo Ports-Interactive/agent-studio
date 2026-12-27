@@ -15,7 +15,12 @@
   } from '$lib/rewind';
   import { trackMobileViewport } from '$lib/mobileViewport';
   import { trackDrawerSwipe } from '$lib/drawerSwipe';
-  import { asksTheUser, notificationConversation, requestsAttention } from '$lib/notifications';
+  import {
+    asksTheUser,
+    failedLast,
+    notificationConversation,
+    requestsAttention,
+  } from '$lib/notifications';
   import { createFinishedChatTracker, type FinishedChats } from '$lib/finished-chats';
   import { createChangeMarks } from '$lib/change-marks';
   import { createChatSnapshots } from '$lib/chat-snapshots';
@@ -11213,7 +11218,11 @@
 {#snippet conversationRow(c: Conversation, pinned?: PinnedChat)}{@const runningReply =
     c.messages.find((m) => m.status === 'running')}{@const limited =
     !runningReply && atLimit(c, limitNow)}{@const finished =
-    !runningReply && !limited && !monitoredList.has(c.id) && !!finishedChats[c.id]}{@const told =
+    !runningReply &&
+    !limited &&
+    !monitoredList.has(c.id) &&
+    !!finishedChats[c.id] &&
+    !worksForStarter(c)}{@const told =
     !!runningReply && !!finishedChats[c.id]}{@const monitors =
     runningReply ? undefined : rowMonitors(c)}{@const plan =
     runningReply && runningPlanProgress(c.messages)}{@const snoozed =
@@ -11253,13 +11262,20 @@
     nested && !!foldedSubchats[`chat:${c.id}`]}{@const asksBelow =
     folded ? started.filter(asksNow) : []}{@const archivable =
     !c.archived && !conversationRunning(c) && !started.some(conversationRunning)}{@const stands =
-    rowStands({
-      works: !!runningReply || limited || monitoredList.has(c.id) || standing.length > 0,
-      asks: asking,
-      ended: finished,
-      failed: c.messages.findLast((m) => m.role === 'assistant')?.status === 'error',
-      listed: !c.archived,
-    })}
+    c.archived
+      ? ''
+      : rowStands({
+          // The app's own compaction of an idle chat is no work of its agent's.
+          works:
+            (!!runningReply && !runningReply.idleCompact) ||
+            limited ||
+            monitoredList.has(c.id) ||
+            standing.length > 0,
+          asks: asking || asksBelow.length > 0,
+          ended: finished,
+          failed: finished && failedLast(c.messages),
+          listed: true,
+        })}
   <!-- What works for the chat lies under its row (src/lib/subchats.ts), moving with it. -->
   <div class="conversation-entry" data-order={c.id}>
   <div class="conversation-row" class:nested class:folded class:archivable>
@@ -11453,10 +11469,10 @@
           class={[
             'subchat-item',
             rowStands({
-              works: !!reply || limited,
+              works: (!!reply && !reply.idleCompact) || limited || monitoredList.has(sub.id),
               asks: asking,
               ended: finished,
-              failed: sub.messages.findLast((m) => m.role === 'assistant')?.status === 'error',
+              failed: finished && failedLast(sub.messages),
             }),
           ]}
           class:current={shown}

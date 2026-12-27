@@ -184,7 +184,7 @@ user's words on each round decide where the two differ. For the window:
 - A chat that works steps back, and one whose turn is its reader's stands out (asked for on 2026-12-27: "simply the running
   chats becoming gray while the finished ones turn white (text)"), picked from a page that drew several ways over their own
   list: grey names with faded icons while chats work, white ones until they run again, and rows in the color of their light
-  until what they are about was seen. The design had one grey for all. How grey, the icons and the colors are choices of
+  until what they are about was seen. History has none of it. The design had one grey for all. How grey, the icons and the colors are choices of
   Customize ("Grey at work", "Faded icons at work", "Colored rows"). The tabs above stay as they were. The page's copy
   here does the same (`app.css`, `side.js`, `look.js`).
 - The message box is Tall from the start, with room for three lines (asked for on 2026-12-26: "Make the tall chat box the

@@ -129,9 +129,11 @@ fn print_of(used: &Used, size: f32, framed: bool) -> El {
 
 /// Has the look go by how the chat of a row or a peg stands: what works by itself steps back, and what is its
 /// reader's turn stands out, in the color of its light until they saw what that is about. One that does
-/// nothing is their turn where it is `listed` among those in use, and as any other elsewhere.
+/// nothing is their turn where it is `listed` among those in use, and as any other elsewhere. History has
+/// none of it: its rows look as they always did.
 fn stands(own: El, light: &Light, listed: bool) -> El {
     let (class, is) = match light.state {
+        Some(State::Works) if light.aside => return own.class_if(listed, "yours"),
         Some(State::Works | State::Waits(_)) => return own.class("at-work"),
         Some(State::Done) => ("yours", "is-done"),
         Some(State::Asks) => ("yours", "is-needs"),
@@ -208,22 +210,33 @@ mod tests {
     use gpui_kit::{IntoElement as _, TestAppContext, canvas};
     use std::{cell::RefCell, collections::BTreeMap};
 
-    /// What works by itself is as grey as its reader has it, and never brighter for what it is than another. Whose
-    /// turn it is theirs is white, and a chat of History is as it was.
+    /// What works by itself is as grey as its reader has it, the app's own work beside an idle chat aside. What is
+    /// their turn is white, and a workflow that does nothing is as it always was.
     #[gpui_kit::test]
     fn names_are_as_grey_as_their_reader_has_them(cx: &mut TestAppContext) {
-        const ROWS: [(&str, &str); 6] = [
-            ("works", "div.row.at-work"),
-            ("open", "div.row.on.at-work"),
-            ("below", "div.row.sub.at-work"),
-            ("yours", "div.row.yours"),
-            ("asks below", "div.row.sub.yours.is-needs"),
-            ("another", "div.row"),
+        const WORKS: Option<State> = Some(State::Works);
+        // The name of each, its row, what its chat does, and whether that is listed among those in use.
+        const ROWS: [(&str, &str, Option<State>, bool); 12] = [
+            // It lies under the pointer, which a window of these tests has in its corner.
+            ("pointed", "div.row", WORKS, true),
+            ("works", "div.row", WORKS, true),
+            ("waits", "div.row", Some(State::Waits(None)), true),
+            ("limited", "div.row", Some(State::Waits(Some(0.5))), true),
+            ("open", "div.row.on", WORKS, true),
+            ("below", "div.row.sub", WORKS, true),
+            ("yours", "div.row", None, true),
+            ("done", "div.row", Some(State::Done), true),
+            ("failed", "div.row", Some(State::Failed), true),
+            ("aside", "div.row", WORKS, true),
+            ("asks below", "div.row.sub", Some(State::Asks), true),
+            ("workflow", "div.row", None, false),
         ];
         let seen: Rc<RefCell<BTreeMap<&str, String>>> = Rc::default();
         let told = seen.clone();
         let (_, cx) = stage(cx, move |_, cx| {
-            let rows = ROWS.map(|(name, sign)| {
+            let rows = ROWS.map(|(name, sign, state, listed)| {
+                let mut light = Light::works();
+                (light.state, light.aside) = (state, name == "aside");
                 let told = told.clone();
                 let ink = canvas(
                     |_, _, _| {},
@@ -232,7 +245,8 @@ mod tests {
                         told.borrow_mut().insert(name, css(color));
                     },
                 );
-                el(sign).key(name).child(el("button").put(ink))
+                let own = stands(el(sign), &light, listed);
+                own.key(name).child(el("button").put(ink))
             });
             kit::page(cx).children(rows).into_any_element()
         });
@@ -254,9 +268,11 @@ mod tests {
             cx.update(|_, cx| look::set("row.fade", fade, cx));
             settle(cx);
             let asks = if fade == "off" { muted } else { text };
-            let expected = [works, open, below, yours, asks, soft];
-            let expected = ROWS.iter().zip(expected);
-            let expected = expected.map(|((name, _), color)| (*name, css(color)));
+            let own = [
+                soft, works, works, works, open, below, yours, yours, yours, yours, asks, soft,
+            ];
+            let expected = ROWS.iter().zip(own);
+            let expected = expected.map(|((name, ..), color)| (*name, css(color)));
             assert_eq!(*seen.borrow(), expected.collect(), "{fade}");
         }
     }

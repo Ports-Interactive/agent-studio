@@ -382,7 +382,7 @@ fn worked_out(theme: &Theme) -> ThemeLook {
 
     let secondary = own("secondary", &[background])
         .unwrap_or_else(|| readable(over(level(step.secondary)), &grounds, 4.5));
-    let muted = own("muted", &[background])
+    let muted = own("muted", &[background, sidebar])
         .unwrap_or_else(|| readable(over(level(step.muted)), &grounds, 4.5));
     let faint = readable(over(level(step.faint)), &[background], 2.6);
     // The greyest that still reads on the sidebar, and never brighter than the muted text.

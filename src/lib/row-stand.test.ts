@@ -15,8 +15,8 @@ describe('how a row stands', () => {
     expect(rowStands({ listed: true })).toBe('yours');
   });
 
-  it('leaves a quiet chat of History as it was', () => {
+  it('leaves one that does nothing outside the chats in use as it was', () => {
     expect(rowStands({})).toBe('');
-    expect(rowStands({ ended: true })).toBe('yours is-done');
+    expect(rowStands({ works: false, asks: false, ended: false })).toBe('');
   });
 });

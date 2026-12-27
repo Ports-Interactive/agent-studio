@@ -596,7 +596,7 @@ function themeLook(theme) {
     const code = colors.code ? rgb(colors.code) : below(0.28);
     const grounds = [background, sidebar, surface, raised];
     const secondary = own('secondary') ?? readable(over(level(step.secondary)), grounds, 4.5);
-    const muted = own('muted') ?? readable(over(level(step.muted)), grounds, 4.5);
+    const muted = own('muted', [background, sidebar]) ?? readable(over(level(step.muted)), grounds, 4.5);
     const faint = readable(over(level(step.faint)), [background], 2.6);
     // The greyest that still reads on the sidebar, and never brighter than the muted text.
     const quiet = readable(mix(muted, faint, 0.47), [sidebar], Math.min(4.5, contrast(muted, sidebar)));

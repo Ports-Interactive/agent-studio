@@ -365,40 +365,6 @@ fn a_row_says_what_its_chat_does(cx: &mut TestAppContext) {
     assert_eq!(quiet["description"], "Opus · Personal");
 }
 
-/// What the row `name` lies on by itself, and how much its chat's mark is veiled.
-fn stands_out(name: &str, cx: &mut VisualTestContext) -> (Option<Hsla>, f32) {
-    let row = place(name, cx).unwrap();
-    cx.update(|window, _| {
-        let scale = window.scale_factor();
-        let quads = window.rendered_scene().quads.iter();
-        let quads: Vec<_> = quads
-            .filter_map(|quad| {
-                let color = quad.background.as_solid().filter(|color| color.a > 0.)?;
-                let origin = quad.bounds.origin.map(|at| px(at.as_f32() / scale));
-                let size = quad.bounds.size.map(|side| px(side.as_f32() / scale));
-                Some((gpui_kit::Bounds { origin, size }, color))
-            })
-            .collect();
-        let near = |one: Pixels, other: Pixels| (one - other).abs() < px(0.7);
-        let is_row = |at: &gpui_kit::Bounds<Pixels>| {
-            near(at.top(), row.top()) && near(at.bottom(), row.bottom())
-        };
-        let ground = quads
-            .iter()
-            .find(|(at, _)| is_row(at) && near(at.size.width, row.size.width));
-        // The frame of its print, in the color of the account, and what lies over all of that.
-        let marks = quads.iter().filter(|(at, _)| {
-            near(at.size.width, px(17.))
-                && near(at.center().y, row.center().y)
-                && at.left() < row.left() + px(12.)
-        });
-        let marks: Vec<f32> = marks.map(|(_, color)| color.a).collect();
-        assert!(marks.contains(&1.), "its mark is there: {marks:?}");
-        let veil = marks.into_iter().find(|shows| *shows < 1.);
-        (ground.map(|(_, color)| *color), veil.unwrap_or(0.))
-    })
-}
-
 /// All of a row goes by what its chat does: one that works by itself steps back, and one whose turn is its
 /// reader's has the color of its light until they saw what that is about.
 #[gpui_kit::test]
@@ -439,13 +405,21 @@ fn a_row_stands_as_its_chat_does(cx: &mut TestAppContext) {
     click("chat:ends", cx);
     is("chat:ends", Some(look.selected), seen, cx);
     is("chat:open", None, seen, cx);
+    // In History its row looks as it always did, seen or not.
+    point_at("chat:fails", cx);
+    click("chat:fails/archive", cx);
+    click("list/history", cx);
+    point_at("now", cx);
+    is("chat:fails", None, seen, cx);
+    assert_eq!(label("chat:fails", cx), "Fails, failed");
+    click("list/chats", cx);
     // Whoever wants neither has neither.
     cx.update(|_, cx| {
         look::set("row.dim", false, cx);
         look::set("row.lit", false, cx);
     });
     settle(cx);
-    for name in ["chat:works", "chat:asks", "chat:fails", "chat:open"] {
+    for name in ["chat:works", "chat:asks", "chat:open"] {
         is(name, None, seen, cx);
     }
 }
@@ -478,6 +452,29 @@ fn a_row_goes_to_how_its_chat_stands(cx: &mut TestAppContext) {
     let goes_on = |two: &[(f32, f32)]| two[0].0 <= two[1].0 && two[0].1 >= two[1].1;
     assert!(steps.into_iter().all(goes_on), "{way:?}");
     assert_eq!(way.last(), Some(&(blue, 0.)));
+}
+
+/// While it is on its way it alone is drawn for each frame, and then nothing is.
+#[gpui_kit::test]
+fn a_row_on_its_way_is_drawn_by_itself(cx: &mut TestAppContext) {
+    let mut chats = vec![running("ends", "Ends", "14:47", json!({}))];
+    let others = ["one", "two", "three", "four", "open"];
+    chats.extend(others.map(|id| chat(id, id, "12:00", json!({}))));
+    let (staged, cx) = open_unread(workspace(chats, json!({})), "open", cx);
+    staged.ends("ends-run", "complete");
+    cx.run_until_parked();
+    let lines: Vec<usize> = (0..20)
+        .map(|_| {
+            crate::ui::drawn();
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+            crate::ui::drawn().remove("sidebar/line").unwrap_or(0)
+        })
+        .collect();
+    assert!(lines[2..].iter().all(|lines| *lines <= 1), "{lines:?}");
+    assert!(lines[2..7].iter().all(|lines| *lines == 1), "{lines:?}");
+    assert!(lines[13..].iter().all(|lines| *lines == 0), "{lines:?}");
 }
 
 /// The steps of a plan stand around the light of its chat, which goes from what it showed to what it is to

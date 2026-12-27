@@ -1,4 +1,4 @@
-/** What a chat, or a run beside it, does and holds for its user, as its row in the sidebar tells it. */
+/** What a chat in use, or a run beside it, does and holds for its user, as its row tells it. */
 export type RowState = {
   /** It works by itself, or goes on by itself once what it waits for is there. */
   works?: boolean;
@@ -17,7 +17,8 @@ export type RowState = {
  * window's rows have the same, native/src/sidebar/rows). What works by itself steps back, grey, and
  * what is its user's turn stands out in white, in the colour of its mark until they saw it
  * (requested 2026-12-27: "simply the running chats becoming gray while the finished ones turn white
- * (text)", and of a coloured row that it "also applies to questions").
+ * (text)", and of a coloured row that it "also applies to questions"). History has none of it: its
+ * rows look as they always did.
  */
 export function rowStands({ works, asks, ended, failed, listed }: RowState): string {
   if (asks) return 'yours is-needs';

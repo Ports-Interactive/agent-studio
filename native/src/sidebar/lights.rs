@@ -45,6 +45,8 @@ pub struct Light {
     pub mail: Option<SharedString>,
     /// How far it is with its plan while it works, or waits for something, once it has one.
     pub plan: Option<Progress>,
+    /// What works is a compaction of the app's own, beside a chat that is idle: it is its reader's turn there still.
+    pub aside: bool,
     /// The chat or the workflow it is of.
     of: Option<SharedString>,
 }
@@ -74,6 +76,7 @@ impl Light {
             brief,
             mail,
             plan: None,
+            aside: false,
             of: None,
         }
     }
@@ -239,7 +242,8 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
         .clone();
     let mail = board.mail.get(id).and_then(|mail| written(mail, workspace));
     drop(board);
-    let unread = watch.read(cx).is_unread(id);
+    // What a chat did for the one that started it is that one's to tell.
+    let unread = watch.read(cx).is_unread(id) && !started::works_for_starter(&row, None);
     let lit = |state: State, why: String| Light::new(Some(state), why, mail.clone());
     let still = |why: String| Light {
         plan: Progress::of_waiting(&voice).filter(|_| shows_plan),
@@ -254,6 +258,17 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
         let why = limits::notes(&voice, now).join(", ");
         let light = lit(State::Waits(Some(left(until, now, FIVE_HOURS))), why);
         return light.in_short(limited(&voice, now));
+    }
+    // One that failed needs its reader, whatever of its chat still runs. The app's own compaction of an idle chat is
+    // no reply of theirs, failed or not.
+    let failed = voice.latest_reply();
+    let failed = failed.filter(|last| unread && last.status == Status::Error);
+    if let Some(failed) = failed.filter(|_| reply.is_none()) {
+        let light = lit(State::Failed, "Failed".into());
+        return match failed.error.as_deref().and_then(work::first_line) {
+            Some(error) => light.in_short(error),
+            None => light,
+        };
     }
     let names: Vec<&str> = runs.iter().map(AsRef::as_ref).collect();
     let marks = reservations::marks(&names, cx);
@@ -288,6 +303,7 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
         let plan = Progress::of(&voice).filter(|_| shows_plan);
         return Light {
             plan,
+            aside: reply.idle_compact,
             ..lit(State::Works, why)
         };
     }
@@ -330,16 +346,7 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
         }
     }
     if unread {
-        let failed = voice.last().filter(|last| last.status == Status::Error);
-        let Some(failed) = failed else {
-            return lit(State::Done, "New reply".into());
-        };
-        let error = failed.error.as_deref().and_then(work::first_line);
-        let light = lit(State::Failed, "Failed".into());
-        return match error {
-            Some(error) => light.in_short(error),
-            None => light,
-        };
+        return lit(State::Done, "New reply".into());
     }
     let snoozed = actions::snoozed(id, cx).is_some();
     Light::new(None, if snoozed { "Snoozed" } else { "" }, mail)

@@ -7710,13 +7710,13 @@
     const key = locationKey(startFolder);
     const others = (workspace.preferences.worktreeFolders ?? []).filter((k) => k !== key);
     workspace.preferences.worktreeFolders = apart ? [...others, key] : others;
-    rememberBranch();
     saveLocalSoon();
   }
+  // The branch chosen for this chat is the next one's in its folder.
   function chooseBranch(branch: string) {
     draftBranch = branch;
-    rememberBranch();
-    saveLocalSoon();
+    if (!startFolder || !startRepository) return;
+    keepLastBranch(startFolder, asLastBranch(startRepository, branch));
   }
   // The branch last chosen for a new chat in a folder, which another one there begins with.
   function lastBranchAt(location?: ChatLocation): LastBranch | undefined {
@@ -7726,19 +7726,13 @@
   function keepLastBranch(location: ChatLocation, last: LastBranch) {
     const others = workspace.preferences.branchByFolder;
     workspace.preferences.branchByFolder = { ...others, [locationKey(location)]: last };
+    saveLocalSoon();
   }
-  // The branch chosen for this chat is the next one's in its folder.
-  function rememberBranch() {
-    if (!startFolder || !startRepository || !draftBranch) return;
-    keepLastBranch(startFolder, asLastBranch(startRepository, draftBranch, startApart));
-  }
-  // A chat put a folder on the branch chosen for it, whose own branch says from here on where the
-  // chats in it start: the one last chosen is for worktrees alone again.
+  // A chat put a folder on the branch chosen for it. From here on the folder's own branch says
+  // where the chats without a worktree start, wherever it goes next.
   function leaveLastBranch(location: ChatLocation) {
     const last = lastBranchAt(location);
-    if (!last?.on) return;
-    keepLastBranch(location, { branch: last.branch });
-    saveLocalSoon();
+    if (last?.on) keepLastBranch(location, { branch: last.branch });
   }
   type ChatStart = { id: string; location: ChatLocation; worktree?: ChatWorktree };
   // A branch switch that waits for the reader's decision.
@@ -7760,6 +7754,7 @@
     const key = scratchId;
     const session = workspaceSession;
     const apart = startApart;
+    const [own, last] = [draftBranch, draftLastBranch];
     const chosen = startBranch;
     if (!apart && !chosen) return { id, location: folder };
     starting[key] = {
@@ -7774,7 +7769,9 @@
       const repository =
         (apart && repositories.at(folder)) || (await repositories.read(folder));
       if (!wanted()) return;
-      const branch = chosen && repository?.branches.find((known) => known.name === chosen);
+      // So the one last chosen may hold no longer.
+      const asked = askedBranch(repository, apart, own, last);
+      const branch = asked && repository?.branches.find((known) => known.name === asked);
       if (!repository?.repository || (!apart && (!branch || branch.name === repository.current)))
         return { id, location: folder };
       if (apart) {

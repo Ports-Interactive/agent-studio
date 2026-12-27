@@ -35,6 +35,11 @@ pub struct Lane {
     place: Cell<usize>,
 }
 
+/// The name the call `id` is open under.
+pub fn name_of(id: &str) -> SharedString {
+    format!("tool:{id}").into()
+}
+
 impl Lane {
     /// The lane of a reply as it is read: what its reader opened stays so as it ends.
     pub fn reading(of: &Of, work: &Rc<RefCell<Work>>, name: SharedString, live: bool) -> Rc<Self> {
@@ -155,6 +160,12 @@ impl Lane {
 
     pub fn is_open(&self, name: &str, cx: &App) -> bool {
         self.left(name, cx) == Some(true)
+    }
+
+    /// Whether its reader opened the call `id`, or the Work history it is in. What a call shows of itself
+    /// while its reply runs nobody opened.
+    pub fn has_opened(&self, id: &str, cx: &App) -> bool {
+        self.is_open("history", cx) || self.is_open(&name_of(id), cx)
     }
 
     /// Where the keyboard is on its Work history's heading.

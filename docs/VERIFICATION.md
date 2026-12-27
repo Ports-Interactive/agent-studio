@@ -1,5 +1,67 @@
 # Verification — 2026-09-08
 
+## The branch last chosen holds with Worktree off too — 2026-12-26
+
+The user, told of the first version ([below](#a-new-chat-begins-with-the-branch-last-chosen-in-its-folder--2026-12-26)) that a branch chosen for a worktree was not applied with Worktree off, since the next message would then switch their own checkout: "I would like to change the branch even with worktree off".
+
+- Change, in 2.0's window and on the page a phone has ([WORKTREES.md](WORKTREES.md#what-is-remembered)): how a branch was chosen counts no more. Turning Worktree off leaves it as it is, and the chat's first message puts the folder on it, with the questions one chosen for that very chat asks: uncommitted changes in the way, and chats that reply in the folder.
+- What stays: the folder's own branch shows once somebody has put the folder elsewhere since the branch was chosen, or a chat has put it there already.
+- Found on the way: a message sent before the folder's repository was read would have gone without the branch, since only the reading tells where the folder is. It waits for that now, as one with a worktree did, and a folder somebody moved after the last look stays where it is.
+- Tests: the rules in both languages with the same cases, and in the whole window and on the page the ways from one new chat to the next, with a message ahead of the reading. Six rules of the page were broken on purpose, one at a time, and a test failed for each. The 24 browser tests of branches and worktrees pass in Edge, the tagged one in WebKit too.
+- On the merged code: all 1,800 tests of `native`, 22 opt-in ones ignored, Clippy with warnings denied on every target and `cargo fmt --check`; and of the page `npm run check`, the 1,129 unit tests that reach what changed and 59 browser tests. Before the last of three merges, which touched none of this, Clippy with the speed check and for `aarch64-apple-darwin` as well.
+- In the real window, on a desktop nobody sees, over a git repository made for it, before those merges: after a restart a worktree was made from the branch last chosen; with Worktree turned off the message put the folder itself on it, with a file that was not committed still there; once `git switch` had put the folder back a chat started where it was; and one chosen with Worktree off was there after a restart as well. A real Claude (Haiku) answered in the worktree and in the folder. In the first of two runs one start had shown no window after 20 seconds, on a computer at its limit; the 47 starts after it all did, in 0.3 to 10 seconds.
+- Not exercised: a real phone.
+- A choice of mine, not confirmed: what stays, above.
+
+## The pictures an agent looked at show, on 2.0 — 2026-12-26
+
+The user, on 2.0.2: "I noticed the app isn't showing what the agent saw (images) anymore instead it just shows "read xyz.png" and when expanded it doesn't show the image either".
+
+- Cause: nothing was lost. The store of results held all 14,411 pictures agents looked at in three days of the user's chats. A picture opened in the list of several files read one after another stood under that list's own rule for buttons (`.looked button`), which lays them out as a line of text: its frame had no width. In Edge with the window's sheets it is 0 by 0, and in a test of the window a strip 21 px high with nothing in it, where a call by itself had 160 by 100. Of the user's 6,104 entries with pictures 3,415 hold several, and each of those opened to nothing. Every sample of a result in the tests and in the design's world had `"images": []`.
+- Change (`native/src/chat/story/saw.rs`, `native/src/viewers/result.rs`, `native/look/window.css`; [CAPABILITIES.md](CAPABILITIES.md#commands-inputs-and-results)):
+  - Pictures show beneath the line that says an agent looked at them, without opening it, as the lines of an edit and what a search found do: small and side by side, each called by its file where there are several. A press has one as large as the window, and the arrows step through those beside it.
+  - What the line opens to has each whole and in its own shape, up to 420 px high, where it was cut to 16:10 at a quarter of the column.
+  - Eight show until all are asked for. 95 of 100 entries have six or fewer, and the longest had 54.
+  - The screenshots of connected tools show the same way, and the summed-up card of what the agent does now has the picture it looks at.
+  - Several pictures read "Viewed 4 images", as one reads "Viewed" and as 1.x had it, where it said "Read 4 files".
+- A picture has its room from the first frame, since the record of a call tells how many there are, and is read alone: a chat that opens reads no result for it. One that cannot be read keeps its room, says why and is read again by a press, and Retry in the opened call reads both again.
+- Two pictures of one name side by side, as from before a change and after it, are told apart by the folder that differs (`before/page.png`): 393 of 6,675 entries with several hold such.
+- Looked at in the real window over four of the user's real chats, on a desktop nobody sees (kept on the computer): 124, 99 and 98 looks of Claude and 18 of Codex, up to 32 in a row, read from a copy of the store. All of them showed, and none was still being read as the view came to rest. Over the sample world at four new places (`saw`, `sawone`, `sawlist` and `sawlook` of `native/pictures/mock/window.mjs`), in the first look, the light one, in pixels and as a terminal, and with the pointer on one.
+- Checks on the code as pushed, on Windows 11, beside other chats' builds:
+  - `native`: 1,798 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`. Eleven are new, and the one of several pictures fails on the code before. They hold a picture to its size alone and in the list, to its room before it comes, and what is told where it cannot be read.
+  - `native-window-smoke` in a real window has a new step: a picture out of the store of results is 222 pixels wide beneath its line and 894 once that is opened.
+  - The unit tests that read the native sources, the rules and the documentation.
+- Not exercised: a picture kept by another computer, which comes through the relay the way those a reply shows do. The page a phone has is as it was: a call shows its pictures there once it is opened.
+- Choices of mine, not confirmed: that pictures show without being opened, eight at most; the small ones cut to 16:10, as those a reply shows; the words "Viewed 4 images"; the folder before the name where two are called the same.
+
+## A chat of 2.0 follows its end whatever is pressed in it — 2026-12-26
+
+The user, on 2.0.2: "I noticed that everytime I click anywhere on the chat it stop automatically scrolling even though I'm still "full scrolled" at the bottom".
+
+- Seen as they said it: in the real window of 2.0.2 on a desktop nobody sees, over a real Haiku reply that runs one command after another, the first click in the chat left it standing there while the reply went on below.
+- It had four causes, of which the first three were each seen in a test of a whole window over the code before:
+  - Since 2.0.2 a chat moves up slowly with what is new, so that while its reply works it is on the way to its end, and short of it, nearly all the time. A press, any key in the chat such as Ctrl+C, and the wheel turned down each ended that way, as a press in 1.x ends the glide to a message just sent, and a chat more than 2 pixels short of its end then counted as one its reader had left.
+  - What a reply does shows every 3.2 seconds, and the timer for it told the chat of that as of something its reader had opened. After a click in a chat at rest, the next steps were taken for what the click had opened, and what one opens is read where it is.
+  - The output a step shows of its own is read as the step comes, and was told as something its reader had waited for, in every message they had pressed anything in. So a click in a reply also ended the following long after, with the next search whose results took more room than was kept for them.
+  - The log of a screen's job never said that what it prints comes by itself.
+- Found on the way, in the same code, and mended with it:
+  - A few words said on the way counted as a text longer than the view as soon as the steps after them were longer than that: the chat stayed with those words while the reply went on out of sight, without a way back to its end.
+  - Whoever stood at the end of a text longer than the view, as of an answer still being written, stayed there as it went on.
+  - The way back to the end led nowhere from within such a text, and only to its beginning from above it, also where the text was not known of yet.
+  - "The chat moves on: Slowly, by the page" went on to the very end instead of by a page.
+  - A long text that began while the chat was going fast was run past by up to 50 pixels.
+  - A message box that grew pushed the beginning of a long text out of sight while its reader read that.
+  - Far down a chat, one turn of the wheel in some dozens began with a step a hair up, for a scroll has its place in 32 bits, and so left the end. Holding the scrollbar's thumb still at its bottom did too.
+  - On a display at 100% or 125% a chat at rest could ask for frames for ever, for its end rests up to a pixel lower than its view.
+  - A scrollbar whose button came up while something else showed in its place held on to the pointer.
+- Change (`native/src/chat/column`, `work/opened.rs`, `work/outputs.rs`, `chat/recall.rs`, `ui/scroll.rs`): only scrolling up, and opening something that takes the end out of sight, has a chat stay where it is. While a button of the mouse is down nothing moves under it, as in the design, and then the chat goes on. What a reader opened and what came by itself are counted apart where they come from, and only the first is theirs. A long text is gone along with until it begins at the top of the view, and which of its beginning and its end the reader is at is remembered by its name. The rules are in `.claude/rules/native-app.md`.
+- Review: an agent that had not seen the change traced eight wrong results in the code, four of which the change itself had brought: a long answer ran past its own beginning as it was written, as did one read from there in a view that got wider; a page that turned as its reply ended left the chat short of its end; and opening a step laid out every row above it. Each has a test that failed over the code it had read.
+- Tests: `chat/tests/pressed.rs` clicks, double-clicks, chooses text, copies it, presses the right button, turns the wheel down and scrolls by a key in a whole window, on the way to the end and at rest, writes a long answer line by line, and lets go of a button where the window does not hear of it. `column/state/sessions.rs` plays random sessions of a reply that goes on by itself and a reader who does all kinds of things, 900 with every run: 60,000 more of each of the three ways a chat goes on passed. They found the braking, the message box and the thumb above. Of 28 ways to break the logic on purpose each was noticed by one of its fixed tests.
+- Checks: `cargo fmt --check`, both Clippy runs, the check for macOS and all 1,787 tests of the window on the merged code; `npm run check` and 1,815 unit tests; and, for the page 2.0 has too, 58 browser tests in Edge of following, the end, blank space, places, tool output and snoozing, 41 of them again on the last merge, and 10 of following in WebKit.
+- In a real window: `node scripts/native-follow-smoke.mjs`, which has Haiku write a list longer than the window and then clicks in the chat of its working reply about once a second. The window of 2.0.2 failed it after one to four clicks. With the change it was clicked 74 times, half of them on what the commands had printed, and came to the end; turned up it stayed, and the way back led to the end. That build was from before the last merges, which leave the column as it was.
+- Not exercised: a touchpad and a touch screen; macOS and Linux beyond the type check.
+- Mine to choose, and not confirmed by the user: turning the wheel down on the way keeps following, while going down by hand within a text longer than the view reads on there until its end is reached; and a message box that grows covers the end of such a text rather than push its beginning away, which the design does.
+
 ## A rewind leaves what is open beside the chat in 2.0 — 2026-12-26
 
 The user, on 2.0.2: "On rewind it seems like it's closing the opened artifact, can you investigate that, if that's the case, fix it?"
@@ -316,6 +378,16 @@ The user: "the chat "Unexepcted Images Appearing Before Chat Ends" stuck all oth
   - In real windows on a desktop nobody sees: `native-window-smoke`, and `native-reply-smoke`, where a real Claude runs a command through the gate. The second passed whole four times in eight. Three times a window did not come, or did not answer, within 20 seconds, with the computer at 100% CPU: the app's own report of one shows its window thread inside Windows' UI Automation (`a11y_init`), waiting for another process, which nothing here touches. Once Haiku answered with one of the two words it was asked for.
 - Not exercised: a server inside WSL; a day of several chats with it, which only the next beta brings.
 - Mine to choose, and not confirmed by the user: the 20 seconds and the minute; that builds, tests and pipelines tell nobody, however long they take; that a Monitor which only watches goes on; that a chat that handed over waits before the others do.
+
+## A press leaves a chat with its end, on the way to a message just sent — 2026-12-26
+
+The user reported, of the 2.0 window: "I noticed that everytime I click anywhere on the chat it stop automatically scrolling even though I'm still "full scrolled" at the bottom". There it had four causes, which the branch `2.0` records. One of them is 1.x's as well, though only for the 0.7 seconds in which a chat glides to a message its user sent.
+
+- Cause: any press or key in the conversation ended that glide where it was, and with it the following: the chat stood short of its end, and its reply went on below the view. The wheel turned down did the same, unless it came all the way.
+- Change (`+page.svelte`, `seen-end.ts`): a press holds the glide still while the button is down, so that it meets what it was meant for, and lets it go on after. A key that scrolls nothing does nothing to it, and the wheel or a key turned down hastens it. The wheel or a key turned up, the scrollbar, a touch that scrolls, find in page and something opened on the way end it as before. What was opened is told by how much longer the conversation became since the click (`virtual-space.ts`), so closing something on the way goes on too.
+- Tests: `chat-follow.spec.ts` presses, taps on a phone, turns the wheel down and presses a key within a frame of the glide, and opens a reply's usage, each in Edge and WebKit. On the code before, the press and the key left the chat short of its end in both.
+- Checks: `npm run check`; the unit tests of what changed with the two that read the whole source; and 133 browser tests in Edge and WebKit that scroll a chat, expand something in it or follow it, the Viewer's on its production build among them. One of the Viewer's in WebKit did not show its sign-in page within 5 seconds in 3 of 5 runs, on a computer that 17 chats worked on, and passed otherwise.
+- Not exercised: a real iPhone, for which WebKit with touch stood in.
 
 ## A page server that a build left working for nobody — 2026-12-25
 

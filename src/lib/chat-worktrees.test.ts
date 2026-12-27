@@ -140,41 +140,43 @@ describe('the branch last chosen in a folder', () => {
   });
 
   it('is what the next worktrees there are made from, wherever the folder is', () => {
-    const last = asLastBranch(on('develop'), '2.0', true);
-    expect(last).toEqual({ branch: '2.0' });
+    const last = asLastBranch(on('develop'), '2.0');
+    expect(last).toEqual({ branch: '2.0', on: 'develop' });
     for (const folder of [on('develop'), on('main'), on(), undefined])
       expect(askedBranch(folder, true, undefined, last)).toBe('2.0');
     // One chosen for a chat comes first, and a folder nobody chose one in is taken as it is.
-    expect(askedBranch(on('develop'), true, 'main', last)).toBe('main');
-    expect(askedBranch(on('develop'), true)).toBeUndefined();
+    for (const apart of [true, false]) {
+      expect(askedBranch(on('develop'), apart, 'main', last)).toBe('main');
+      expect(askedBranch(on('develop'), apart)).toBeUndefined();
+    }
     // It stands by its name, the folder's own branch too.
-    const own = asLastBranch(on('develop'), 'develop', true);
+    const own = asLastBranch(on('develop'), 'develop');
     expect(askedBranch(on('main'), true, undefined, own)).toBe('develop');
   });
 
-  it('never moves the folder for a chat that chose none, unless it was to go there itself', () => {
-    // Chosen for a worktree, it says nothing of the folder.
-    const apart = asLastBranch(on('develop'), '2.0', true);
-    expect(askedBranch(on('develop'), false, undefined, apart)).toBeUndefined();
-    // Chosen for the folder, it holds while that is where it was.
-    const itself = asLastBranch(on('develop'), '2.0', false);
-    expect(itself).toEqual({ branch: '2.0', on: 'develop' });
-    expect(askedBranch(on('develop'), false, undefined, itself)).toBe('2.0');
-    for (const folder of [on('main'), on('2.0'), on(), undefined])
-      expect(askedBranch(folder, false, undefined, itself)).toBeUndefined();
-    expect(askedBranch(on('main'), true, undefined, itself)).toBe('2.0');
+  it('is where a chat without a worktree puts the folder, but not from elsewhere', () => {
+    const last = asLastBranch(on('develop'), '2.0');
+    expect(askedBranch(on('develop'), false, undefined, last)).toBe('2.0');
+    // Somebody has put the folder where it is since, or it is there already.
+    for (const folder of [on('main'), on('2.0'), on()])
+      expect(askedBranch(folder, false, undefined, last)).toBeUndefined();
+    // Whoever has read the repository knows where it is.
+    expect(askedBranch(undefined, false, undefined, last)).toBe('2.0');
+    // A chat has put it there, and it goes on from where it is.
+    for (const folder of [on('develop'), on('main'), undefined])
+      expect(askedBranch(folder, false, undefined, { branch: '2.0' })).toBeUndefined();
     // A folder on no branch is at its commit.
-    const loose = asLastBranch(on(), '2.0', false);
+    const loose = asLastBranch(on(), '2.0');
     expect(loose).toEqual({ branch: '2.0', on: 'a1b2c3d' });
     expect(askedBranch(on(), false, undefined, loose)).toBe('2.0');
     expect(askedBranch({ ...on(), commit: 'b2c3d4e' }, false, undefined, loose)).toBeUndefined();
     // On the branch already, there is nothing to put it on.
-    expect(asLastBranch(on('develop'), 'develop', false)).toEqual({ branch: 'develop' });
+    expect(asLastBranch(on('develop'), 'develop')).toEqual({ branch: 'develop' });
   });
 
   it('gives way to the folder’s own once the repository has it no more', () => {
     for (const apart of [true, false]) {
-      const last = asLastBranch(on('develop'), '2.0', apart);
+      const last = asLastBranch(on('develop'), '2.0');
       const without = { ...on('develop'), branches: [{ name: 'main' }, { name: 'develop' }] };
       expect(askedBranch(without, apart, undefined, last)).toBeUndefined();
       expect(startingBranch(without, askedBranch(without, apart, undefined, last))).toBe('develop');

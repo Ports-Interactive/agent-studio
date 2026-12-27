@@ -38,7 +38,7 @@ pub use kept::{gone_through, let_go, work as worked_out};
 pub use links::{failing, open as open_link};
 #[cfg(any(test, feature = "checks"))]
 pub use opened::open_everything;
-pub use opened::{arrived, generation, opened};
+pub use opened::{arrived, came, generation, opened, opens};
 
 use crate::{
     chat::Of,

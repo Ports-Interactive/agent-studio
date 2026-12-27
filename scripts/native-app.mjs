@@ -69,13 +69,22 @@ export function namedId(space, name) {
   return named.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
 }
 
-/** Keeps what the call `tool` of the reply `run` returned, as the app has it (tool_output.rs). */
-export function keepResult(data, { run, tool, conversation, stdout }) {
+/** Keeps what the call `tool` of the reply `run` returned, text and PNG files, as the app has it (tool_output.rs). */
+export function keepResult(data, { run, tool, conversation, stdout = '', pictures = [] }) {
   const folder = join(data, 'tool-output', run);
   const key = namedId('6d1f1c8e-52a4-4f0e-9a4b-7c1e2d3f4a5b', tool);
   mkdirSync(join(folder, key), { recursive: true });
   writeFileSync(join(folder, key, 'stdout.txt'), stdout);
-  writeFileSync(join(folder, key, 'meta.json'), JSON.stringify({ version: 2, toolId: tool }));
+  const images = pictures.map((picture, index) => {
+    const file = `image-${index}.png`;
+    writeFileSync(join(folder, key, file), picture);
+    const size = { width: picture.readUInt32BE(16), height: picture.readUInt32BE(20) };
+    return { file, mediaType: 'image/png', bytes: picture.length, ...size };
+  });
+  writeFileSync(
+    join(folder, key, 'meta.json'),
+    JSON.stringify({ version: 2, toolId: tool, images }),
+  );
   const manifest = { conversationId: conversation, createdAt: Date.now(), bytes: stdout.length };
   writeFileSync(join(folder, 'run.json'), JSON.stringify(manifest));
 }

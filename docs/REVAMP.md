@@ -196,6 +196,10 @@ user's words on each round decide where the two differ. For the window:
 - A workflow's graph is arranged as the page arranges its samples and goes on from there for what those have not:
   branches with room for all they lead to, lines past several rows, loops in loops, and hundreds of steps
   (`native/src/workflows/graph/lay.rs`).
+- What an agent looked at shows beneath the line that says so: the pictures small and side by side, each called by its
+  file where there are several, and whole in what the line opens to. The page's sample has no picture an agent looked at,
+  so nothing there tells how one shows; `node native/pictures/mock/window.mjs <out> saw,sawone,sawlist,sawlook` pictures
+  the window's own.
 - Artifacts, visuals and screens stay web content in the sandboxed views, drawn with the kit of the
   page (`made.js`, `made.css`).
 

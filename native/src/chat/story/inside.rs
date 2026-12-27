@@ -4,6 +4,7 @@ use super::{
     came::{Returned, returned, seen},
     code::{self, Printed},
     items::Sort,
+    saw,
     step::{Told, flips},
 };
 use crate::{
@@ -355,7 +356,11 @@ fn output(
     let mut parts: Vec<El> = Vec::new();
     if let Some(error) = &back.failed {
         let (asked, of) = (back.asked.clone(), lane.of.clone());
-        let retry = move |_: &Press, _: &mut Window, cx: &mut App| outputs::retry(&asked, &of, cx);
+        let images = saw::pictures(lane, tool, None, "in", cx);
+        let retry = move |_: &Press, _: &mut Window, cx: &mut App| {
+            outputs::retry(&asked, &of, cx);
+            viewers::read_again(&images, cx);
+        };
         parts.push(
             note(error.clone())
                 .class("is-bad")
@@ -365,10 +370,14 @@ fn output(
     let Some(shown) = &back.shown else {
         if let Some(seen) = seen(lane, tool, back, cx) {
             parts.push(lines_of(lane, told, vec![seen], false, window, cx));
-        } else if back.failed.is_none() {
+        } else if back.failed.is_none() && back.lines > 0 {
             let lines = "\n".repeat(back.lines.min(TALL));
             let blank = Printed::new(vec![Rc::new(Code::new(lines))], None, &cx.look());
             parts.push(super::came::printed(id("blank"), blank, window, cx));
+        }
+        if back.failed.is_none() && saw::count(tool) > 0 {
+            let images = saw::pictures(lane, tool, None, "in", cx);
+            parts.push(viewers::whole_images(images, cx));
         }
         return parts;
     };
@@ -394,22 +403,8 @@ fn output(
         parts.push(line);
     }
     if !output.images.is_empty() {
-        let connection = lane.connection(cx);
-        let images = output.images.iter().map(|image| viewers::ResultImage {
-            run: back.asked.run.clone(),
-            tool: tool.id.clone(),
-            connection: connection.clone(),
-            name: tool.name.clone(),
-            index: image.index,
-            bytes: image.bytes,
-            size: image.width.zip(image.height),
-        });
-        let mut row = el("div.pics-row");
-        for image in images {
-            let name = id(&format!("image-{}", image.index));
-            row = row.put(viewers::result_image(name, image));
-        }
-        parts.push(row);
+        let images = saw::pictures(lane, tool, Some(output), "in", cx);
+        parts.push(viewers::whole_images(images, cx));
     }
     if output.images_omitted > 0 {
         let count = many(output.images_omitted as usize, "image", "images");

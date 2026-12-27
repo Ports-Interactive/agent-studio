@@ -174,7 +174,7 @@ test('a new chat starts in a worktree of its own, made from the branch chosen', 
     .poll(async () => (await saved(page)).preferences.worktreeFolders?.length)
     .toBe(1);
   expect(Object.values((await saved(page)).preferences.branchByFolder)).toEqual([
-    { branch: 'develop' },
+    { branch: 'develop', on: 'main' },
   ]);
   await page.reload();
   await expect(branch(page)).toHaveAttribute('title', 'Worktree from develop');
@@ -240,7 +240,7 @@ test('a chat on another branch puts its folder on it, with its changes stashed o
   expect(await calls(page, 'switch')).toHaveLength(3);
 });
 
-test('without a worktree a new chat moves its folder only where its reader wants it', async ({
+test('without a worktree a new chat puts its folder on the branch last chosen as well', async ({
   page,
 }) => {
   await open(page);
@@ -255,54 +255,86 @@ test('without a worktree a new chat moves its folder only where its reader wants
   await startApart(page, 'Apart');
   await another();
   await expect(branch(page)).toHaveAttribute('title', 'Worktree from develop');
-  // What was chosen for a worktree says nothing of the folder, which stays as it is.
+  // Turning Worktree off leaves the branch as it is, and the message puts the folder on it.
   await chooseWorktree(page, false);
-  await expect(branch(page)).toHaveAttribute('title', 'Branch · main');
-  await expect(branch(page)).not.toHaveClass(/accent/);
-  await chooseWorktree(page);
-  await expect(branch(page)).toHaveAttribute('title', 'Worktree from develop');
-  await chooseWorktree(page, false);
+  await expect(branch(page)).toHaveAttribute('title', 'Branch · develop');
+  await expect(branch(page)).toHaveClass(/accent/);
   await composer(page).fill('In the folder');
   await send(page).click();
   await expect.poll(async () => (await requests(page)).length).toBe(2);
   expect((await requests(page))[1].location?.path).toBe(studio);
-  expect(await calls(page, 'switch')).toEqual([]);
+  expect(await calls(page, 'switch')).toEqual([
+    expect.objectContaining({ path: studio, branch: 'develop' }),
+  ]);
   await finish(page, (await requests(page))[1].runId);
 
-  // A branch chosen for the folder itself is the next chat's too, also where the first was left
-  // before anything was written.
+  // The folder is there from then on, and goes on from wherever somebody puts it next.
   await another();
+  await expect(branch(page)).toHaveAttribute('title', 'Branch · develop');
+  await expect(branch(page)).not.toHaveClass(/accent/);
+  await put('main');
   await expect(branch(page)).toHaveAttribute('title', 'Branch · main');
+  await composer(page).fill('Where it is now');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(3);
+  expect(await calls(page, 'switch')).toHaveLength(1);
+  await finish(page, (await requests(page))[2].runId);
+  // A worktree is made from the last one chosen all the same.
+  await another();
+  await chooseWorktree(page);
+  await expect(branch(page)).toHaveAttribute('title', 'Worktree from develop');
+  await chooseWorktree(page, false);
+  await expect(branch(page)).toHaveAttribute('title', 'Branch · main');
+
+  // One chosen without a worktree is the next chat's too, also where the first was left before
+  // anything was written, until somebody puts the folder elsewhere.
   await chooseBranch(page, 'develop');
   await rows(page).filter({ hasText: 'Apart' }).click();
   await another();
   await expect(branch(page)).toHaveAttribute('title', 'Branch · develop');
   await expect(branch(page)).toHaveClass(/accent/);
-  // Not once somebody put the folder elsewhere: there it stays.
   await put('feature/search');
   await expect(branch(page)).toHaveAttribute('title', 'Branch · feature/search');
-  await composer(page).fill('Where it is now');
-  await send(page).click();
-  await expect.poll(async () => (await requests(page)).length).toBe(3);
-  expect(await calls(page, 'switch')).toEqual([]);
-  await finish(page, (await requests(page))[2].runId);
-
-  // Nor once a chat put the folder on it, which then says so itself, wherever it goes next.
-  await another();
-  await chooseBranch(page, 'develop');
-  await composer(page).fill('On develop');
-  await send(page).click();
-  await expect.poll(async () => (await requests(page)).length).toBe(4);
-  expect(await calls(page, 'switch')).toHaveLength(1);
-  await finish(page, (await requests(page))[3].runId);
-  await another();
-  await expect(branch(page)).toHaveAttribute('title', 'Branch · develop');
   await expect(branch(page)).not.toHaveClass(/accent/);
-  await put('feature/search');
-  await expect(branch(page)).toHaveAttribute('title', 'Branch · feature/search');
-  // It is still the last one chosen, for a worktree.
-  await chooseWorktree(page);
-  await expect(branch(page)).toHaveAttribute('title', 'Worktree from develop');
+});
+
+test('a message sent before the repository was read waits for where its chat starts', async ({
+  page,
+}) => {
+  await open(page);
+  await chooseBranch(page, 'develop');
+  await expect
+    .poll(async () => Object.values((await saved(page)).preferences.branchByFolder ?? {}))
+    .toEqual([{ branch: 'develop', on: 'main' }]);
+  await page.addInitScript(() => ((window as any).holdRepository = ['branches']));
+  // The folder is on the branch it was on, and the message puts it on the one last chosen.
+  await page.reload();
+  await expect.poll(async () => (await calls(page, 'branches')).length).toBe(1);
+  await expect(branch(page)).toHaveCount(0);
+  await composer(page).fill('At once');
+  await send(page).click();
+  await expect(composer(page)).not.toBeEditable();
+  expect(await requests(page)).toEqual([]);
+  await release(page);
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  expect(await calls(page, 'switch')).toHaveLength(1);
+
+  // Somebody has put it elsewhere meanwhile, which only the reading tells: there it stays.
+  await finish(page, (await requests(page))[0].runId);
+  await page.getByRole('button', { name: 'New conversation in studio' }).click();
+  await release(page);
+  await chooseBranch(page, 'main');
+  await expect
+    .poll(async () => Object.values((await saved(page)).preferences.branchByFolder ?? {}))
+    .toEqual([{ branch: 'main', on: 'develop' }]);
+  await keep(page, 'test-repository', { ...repository, current: 'feature/search' });
+  await page.reload();
+  await expect.poll(async () => (await calls(page, 'branches')).length).toBe(1);
+  await composer(page).fill('At once again');
+  await send(page).click();
+  await release(page);
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  expect(await calls(page, 'switch')).toEqual([]);
 });
 
 test('chats replying in the folder are named before its branch changes under them', async ({
@@ -495,8 +527,8 @@ test('a draft goes on from the branch it began with, whatever other chats choose
       ),
     )
     .toEqual([
-      ['From the other one', 'feature/search', { branch: 'develop' }],
-      ['Later, from develop', undefined, { branch: 'develop' }],
+      ['From the other one', 'feature/search', { branch: 'develop', on: 'main' }],
+      ['Later, from develop', undefined, { branch: 'develop', on: 'main' }],
     ]);
   await page.reload();
   await later.click();

@@ -318,7 +318,8 @@ fn card(of: &Of, lane: &Rc<Lane>, does: Does, line: bool, cx: &mut App) -> Leaf 
         false => || apart(el("section.live")),
     };
     leaf(of.key("now"), version, sign, move |own, window, cx| {
-        let steps = of.read(cx).and_then(plan::steps).unwrap_or_default();
+        let planned = of.chat.read(cx).planned(&of.message);
+        let steps = planned.and_then(plan::steps).unwrap_or_default();
         let look = if line {
             None
         } else {

@@ -2,11 +2,12 @@
 //! model and account it uses (src/lib/chat-uses.ts).
 use crate::{
     format::{self, Look, Millis},
-    model::{ChatSettings, Message, Provider, Row, StepStatus, names},
+    model::{ChatSettings, Provider, Row, StepStatus, names},
+    work::plan,
 };
 use gpui_kit::SharedString;
 
-/// How far a reply is with its plan, as the ring around its chat's light shows it.
+/// How far a chat's agent is with its plan, as the ring around its light shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
     /// The steps done and the one under way.
@@ -16,30 +17,10 @@ pub struct Progress {
 }
 
 impl Progress {
-    /// What the newest running reply that reports steps counts, since a reply taking over another
-    /// runs beside it (`runningPlanProgress`).
+    /// What the plan counts that the chat's agent goes through (`Row::planned`).
     pub fn of(chat: &Row) -> Option<Self> {
-        let running = chat.tail().rev().filter(|message| message.is_running());
-        running
-            .filter_map(Self::of_reply)
-            .find(|progress| progress.total > 0)
-    }
-
-    /// The same of a chat that waits: its reply waits itself, or has ended for now, and its agent goes on with
-    /// the plan once what it waits for is there.
-    pub fn of_waiting(chat: &Row) -> Option<Self> {
-        let ended = || chat.latest_reply().and_then(Self::of_reply);
-        let progress = Self::of(chat).or_else(ended);
-        progress.filter(|progress| progress.total > 0)
-    }
-
-    fn of_reply(reply: &Message) -> Option<Self> {
-        let steps: Vec<StepStatus> = match (&reply.workflow, &reply.plan) {
-            (Some(workflow), _) => workflow.steps.iter().map(|step| step.status).collect(),
-            (None, Some(plan)) => plan.steps.iter().map(|step| step.status).collect(),
-            (None, None) => return None,
-        };
-        let count = |status: StepStatus| steps.iter().filter(|step| **step == status).count();
+        let steps = plan::steps(chat.planned()?)?;
+        let count = |status: StepStatus| steps.iter().filter(|step| step.status == status).count();
         let complete = count(StepStatus::Complete);
         Some(Self {
             count: complete + count(StepStatus::Running),
@@ -135,7 +116,7 @@ mod tests {
     }
 
     #[test]
-    fn a_row_counts_its_running_reply_s_plan() {
+    fn a_row_counts_the_plan_its_agent_goes_through() {
         let step = |status: &str| json!({ "id": status, "title": "x", "status": status });
         let plan = |status: &str, steps: &[&str]| {
             let steps: Vec<Value> = steps.iter().map(|status| step(status)).collect();
@@ -148,14 +129,14 @@ mod tests {
         assert_eq!(progress.text(), "Plan step 2 of 3");
         let between = of(plan("running", &["complete", "pending", "pending"])).unwrap();
         assert_eq!(between.text(), "1 of 3 plan steps complete");
-        assert_eq!(of(plan("complete", &["complete"])), None);
-        assert_eq!(of(plan("running", &[])), None);
-        // One that waits has the plan its last reply left as well.
-        let waits = |message: Value| Progress::of_waiting(&row(json!({}), json!([message])));
-        let left = waits(plan("complete", &["complete", "running", "pending"])).unwrap();
+        // Its reply may have ended for now.
+        let left = of(plan("complete", &["complete", "running", "pending"])).unwrap();
         assert_eq!((left.count, left.total), (2, 3));
-        assert_eq!(waits(plan("running", &["running"])).unwrap().total, 1);
-        assert_eq!(waits(plan("complete", &[])), None);
+        assert_eq!(of(plan("running", &["running"])).unwrap().total, 1);
+        for status in ["running", "complete"] {
+            assert_eq!(of(plan(status, &[])), None);
+            assert_eq!(of(reply(json!({ "status": status }))), None);
+        }
     }
 
     #[test]

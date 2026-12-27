@@ -50,15 +50,21 @@ pub fn plan_steps(message: &Message) -> Option<Vec<Step>> {
 
 /// What the footer sums it up as (`planProgress`).
 pub fn progress(message: &Message) -> Option<Progress> {
-    let steps = steps(message)?;
+    progress_while(message, message.is_running())
+}
+
+/// The same of a plan that is gone through now where it is `live`, which it can be though the reply that made it
+/// has ended.
+pub fn progress_while(message: &Message, live: bool) -> Option<Progress> {
+    // One whose agent took every step of its plan back has none.
+    let steps = steps(message).filter(|steps| !steps.is_empty())?;
     let in_progress = |step: &&Step| step.status == StepStatus::Running;
-    let running = message.is_running();
-    let current = steps.iter().find(in_progress).filter(|_| running);
+    let current = steps.iter().find(in_progress).filter(|_| live);
     let complete = steps
         .iter()
         .filter(|step| step.status == StepStatus::Complete);
     let complete = complete.count();
-    let begun = if running {
+    let begun = if live {
         steps.iter().filter(in_progress).count()
     } else {
         0
@@ -173,6 +179,8 @@ mod tests {
         assert_eq!(legacy.title, "Release");
         assert_eq!(legacy.current.unwrap(), "Tag");
         assert_eq!(progress(&reply("running", json!({}))), None);
+        let gone = json!({ "plan": { "revision": 4, "steps": [] } });
+        assert_eq!(progress(&reply("complete", gone)), None);
     }
 
     #[test]

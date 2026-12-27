@@ -2,6 +2,25 @@
 
 # Verification — 2026-09-08
 
+## An answer shows from where it begins — 2026-12-27
+
+The user: "When "swapping" from the live chat history to a final agent reply instead of scrolling to the bottom of the agent reply, scroll it to the top (since I'll read top to bottom)". Asked for of the 2.0 window; the page a phone has did the same, and the branch `2.0` records the window's part.
+
+- Cause: Claude and Codex tell what they write last as a comment among their work, and as the answer once their turn is over. As a reply ended its work folded to a line, the answer came below that, and a chat that followed its end went to the end of the answer.
+- Change (`src/lib/answer-top.ts`, `+page.svelte`): a chat that follows its end shows the answer from where it begins, 24 px below the top of the view, follows its end no longer and offers Jump to latest. An answer that shows whole stays at the end, and is gone to if it turns out longer later, as with a visual. Who reads elsewhere stays there, and who reads in the words as they are written stays at their line as those become the answer. A chat left at its end is come back to in the same way. A reply that failed or met a usage limit shows its end, where that is told.
+- Reviewed by GPT-6.3 Astra at max reasoning four times with the window's part, each time what the look before had changed. Mended in the page, each with a test:
+  - The end of a reply with the next message and its reply in one update, as a sync brings them, went to the bottom.
+  - A message told to the user on the way was taken for the answer below it.
+  - A small step down right after the answer showed jumped to the end the chat had until then.
+  - An answer that showed whole and grew later went to its bottom.
+  - A scroll the browser had yet to report as the reply ended was lost, and a line in the words as the chat was left and come back to.
+  - A reader at a heading that comes twice in an answer, with nothing but a picture around each, was taken from the first to the second.
+- Found on the way, older than this and mended: in WebKit a reply that ended within the 0.7 seconds in which the page still glides to a message just sent left the chat 70 px above its end and no longer following.
+- Left as it is: typing within the moment in which the picture of a short answer still loads shows the bottom of that; a chat the Viewer holds light, whose last reply lacks its text while another began since, shows the later one; undoing on another device a rewind made there shows the first long answer that came back. And as before this change, a finger that scrolls up in the very frame in which something below gets higher, such as a visual that tells its height, is taken back to the end once.
+- Tests: 18 of the page (`tests/chat-answer.spec.ts`) and one of the Viewer, those of `answer-top.ts`, and the specs that open a long answer to look at its end now go there by hand.
+- Checks, on Windows 11 beside other chats' builds: `npm run check` without an error; all 1,760 unit tests; 193 browser tests in Edge of everything around a chat, one of which, the time an update of an open sub-agent takes, was 1.7 ms over its 25 beside the others and passed five times of five alone; 32 in WebKit.
+- Not exercised: the phone itself, for which WebKit on Windows stood.
+
 ## An open artifact loads again whichever chat publishes it — 2026-12-27
 
 The user, on 2.0.3: "Another thing, I also noticed that if I have the artifact opened and then the agent updates it, it keeps showing the older version (doesn't refresh), can you fix that as well". 1.x had both causes too; the branch `2.0` records the window's part.

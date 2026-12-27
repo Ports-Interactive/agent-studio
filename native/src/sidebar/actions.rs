@@ -483,6 +483,7 @@ pub fn go_on(id: &SharedString, cx: &mut App) {
 /// Keeps the chat from going on by itself after the limit that stopped its last reply
 /// (`cancelContinue`).
 pub fn stay(id: &SharedString, cx: &mut App) {
+    acts_on(std::slice::from_ref(id), cx);
     let now = format::iso(cx.now());
     let off = move |plan: &mut Map<String, Value>| {
         if plan.get("off") != Some(&true.into()) {
@@ -495,7 +496,6 @@ pub fn stay(id: &SharedString, cx: &mut App) {
 
 /// Leaves a chat held for its user where it is, which goes on no more (`dismissHeld`).
 pub fn dismiss(id: &SharedString, cx: &mut App) {
-    acts_on(std::slice::from_ref(id), cx);
     stay(id, cx);
     // Its card took the place of the snooze that brought it back.
     if snoozed(id, cx) == Some(Standing::Due) {

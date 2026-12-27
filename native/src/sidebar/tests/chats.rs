@@ -569,16 +569,6 @@ fn cards_keep_the_keyboard_as_each_is_handled(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_chat_let_go_of_by_its_limit_goes_on_or_is_dismissed(cx: &mut TestAppContext) {
-    let limited = |id: &str, title: &str| {
-        let mut chat = chat(id, title, "2026-12-21T12:00", json!({ "archived": true }));
-        let text = "You've hit your session limit · resets 2pm (UTC)";
-        let stopped = json!({ "status": "error", "error": text,
-            "usageLimit": { "revision": 1, "text": text },
-            "autoContinue": { "at": "2026-12-22T14:01:00.000Z", "held": true,
-                "changedAt": "2026-12-21T12:30:00.000Z" } });
-        with(&mut chat["messages"][1], stopped);
-        chat
-    };
     let chats = vec![limited("one", "Translate"), limited("two", "Summarize")];
     let (staged, cx) = open(workspace(chats, json!({})), "", cx);
     assert_eq!(lines(cx), ["card:one", "card:two"]);

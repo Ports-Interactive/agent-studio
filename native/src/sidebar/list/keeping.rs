@@ -1,6 +1,7 @@
 //! Keeps the list where its reader has it as its lines come, leave and move, which changes.rs and
-//! places.rs work out (.claude/rules/sidebar.md). What goes by itself leaves its room, what they do
-//! something to closes up, and room that was left closes once they went elsewhere.
+//! places.rs work out (.claude/rules/sidebar.md). What they do something to closes up at once. What goes
+//! by itself leaves its room, which closes as soon as they are elsewhere or rest, so that none stands
+//! for long.
 use super::{
     List, Shown,
     changes::{Changed, Had},
@@ -17,7 +18,7 @@ use crate::{
         board::Board,
         lights::{self, State},
         lines::{Laid as Layout, Line, Placed, Sizes},
-        state::{Mode, Scope, lists},
+        state::{Lists, Mode, Scope, lists, under_key},
         watch::watch,
     },
 };
@@ -35,6 +36,13 @@ use std::{
 /// How long its reader is away before the room left blank in it closes: the pointer may only have passed
 /// over its edge.
 const AWAY: Duration = Duration::from_millis(300);
+/// How long nothing more leaves it before that closes where they were away already: what ends one after
+/// another closes up once, and what begins right after it takes its room. Waiting longer spares hardly a
+/// movement (docs/VERIFICATION.md, 2026-12-26).
+const CALM: Duration = Duration::from_secs(1);
+/// How long they do nothing in it before it closes around the row they are at: the pointer rests where it
+/// pressed the chat they read by now.
+const RESTS: Duration = Duration::from_secs(5);
 /// The share of its way after which what gives way has cleared the place of what came.
 const CLEARED: f32 = 0.35;
 
@@ -67,8 +75,6 @@ pub(super) struct Keeping {
     has_room: bool,
     /// Blank room at its end keeps it where it is.
     has_end: bool,
-    /// More than half of its view is blank for that.
-    is_blank: bool,
     /// All of its lines would show at its beginning.
     fits: bool,
     /// How high it is from its first line to its last.
@@ -77,11 +83,18 @@ pub(super) struct Keeping {
     scrolls: bool,
     /// Its reader is in it: the pointer is over it, or the keyboard or the menu of a row in it.
     attended: bool,
+    /// They hold something of it, or have a menu of it open.
+    held: bool,
     /// Where the pointer last moved to, and whether it left the window from there.
     pointer: Point<Pixels>,
     is_out: bool,
-    /// They left it a moment ago.
-    left: Option<Task<()>>,
+    /// When they last did something in it, or left it, and when its lines last changed.
+    touched: Instant,
+    changed: Instant,
+    /// What room is left is all their row needs to stay where it is as they rest at it.
+    rests: bool,
+    /// It is looked at again then, for the room left in it to close.
+    looks: Option<(Instant, Task<()>)>,
     /// They went elsewhere, so what room is left closes.
     closes: bool,
     /// The lines changed their order as they moved one from the keyboard.
@@ -98,7 +111,7 @@ pub(super) struct Keeping {
 }
 
 impl Keeping {
-    pub fn new(place: Place) -> Self {
+    pub fn new(place: Place, now: Instant) -> Self {
         Self {
             of: None,
             past: px(0.),
@@ -106,14 +119,17 @@ impl Keeping {
             begins: true,
             has_room: false,
             has_end: false,
-            is_blank: false,
             fits: false,
             length: 0.,
             scrolls: false,
             attended: false,
+            held: false,
             pointer: Point::default(),
             is_out: false,
-            left: None,
+            touched: now,
+            changed: now,
+            rests: false,
+            looks: None,
             closes: false,
             ordered: false,
             keyed: None,
@@ -126,7 +142,26 @@ impl Keeping {
 
     /// Whether it is elsewhere than its lines alone would have it.
     fn is_apart(&self) -> bool {
-        self.has_room || self.is_blank || (self.past > px(HAIR) && (self.begins || self.fits))
+        self.has_room || self.has_end || (self.past > px(HAIR) && (self.begins || self.fits))
+    }
+
+    /// When the room left in it closes, unless its reader does something in it before.
+    fn closes_at(&self) -> Option<Instant> {
+        if !self.is_apart() || self.held || self.rests {
+            return None;
+        }
+        let calm = self.changed + CALM;
+        Some(match self.attended {
+            true => calm.max(self.touched + RESTS),
+            // What was there as they left closes right after.
+            false if self.changed <= self.touched => self.touched + AWAY,
+            false => calm,
+        })
+    }
+
+    /// Its reader does something in it, or left it.
+    fn stirs(&mut self, now: Instant) {
+        (self.touched, self.rests) = (now, false);
     }
 
     /// Whether there is more of it than its view shows, once that was laid out.
@@ -211,6 +246,40 @@ impl Sliding {
 /// A line its reader let go of, by its key, and where it lies below the top of the view.
 pub(super) type Dropped = (SharedString, f32);
 
+impl Shown {
+    /// The chats that are back, whose box is one line.
+    fn backs(&self) -> impl Iterator<Item = &SharedString> {
+        let boxes = self.flow.iter().filter_map(|placed| match &placed.line {
+            Line::Backs(projects) => Some(projects),
+            _ => None,
+        });
+        boxes.flat_map(|projects| projects.iter().flatten().map(|own| &own.0))
+    }
+
+    /// What its reader did something to a moment ago for which the line `at` left its place, or part of it
+    /// did (`acts_on`): what it is of, the row it lies under, or a chat of its box that is no longer in
+    /// that of `after`.
+    fn acted_on(&self, at: usize, after: &Self, lists: &Lists, now: Instant) -> Vec<SharedString> {
+        let line = &self.flow[at].line;
+        let mut of: Vec<SharedString> = Vec::new();
+        if matches!(line, Line::Backs(_)) {
+            let stays: HashSet<&SharedString> = after.backs().collect();
+            of.extend(self.backs().filter(|own| !stays.contains(own)).cloned());
+        } else if let Some((_, own)) = self.keys[at].split_once(':') {
+            of.push(own.to_owned().into());
+        }
+        if line.is_under() {
+            let row = self.flow[..at].iter().rfind(|own| !own.line.is_under());
+            of.extend(row.and_then(|row| match &row.line {
+                Line::Chat { id, .. } => Some(under_key(id)),
+                _ => None,
+            }));
+        }
+        of.retain(|own| lists.is_acted_on(own, now));
+        of
+    }
+}
+
 /// The keys of `lines`, those of `before` for a line that is the same.
 fn keys(lines: &[Placed], before: &Shown, board: &Board, scope: Scope) -> Vec<SharedString> {
     // These are known by their places in the board, which holds others there by now.
@@ -249,7 +318,8 @@ impl List {
     /// Brings the list up to what changed in it, what its reader did and where they are. `is_laid` says
     /// that what its lines tell of is as it was.
     pub(super) fn keep(&mut self, is_laid: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.attends(window, cx);
+        let now = cx.background_executor().now();
+        self.attends(now, window, cx);
         let view = self.scroll.bounds().size.height;
         // A view that got higher has come down to where the list ended, whose blank room gets as much
         // higher.
@@ -264,20 +334,22 @@ impl List {
         if scrolled || past <= px(HAIR) {
             self.keeps.begins = past <= px(HAIR);
         }
-        if scrolled && self.keeps.left.is_some() {
+        if scrolled {
             // They are in it still, whatever is under the pointer.
-            self.waits(cx);
+            self.keeps.stirs(now);
         }
         if !is_laid {
             self.lay(None, window, cx);
         } else if scrolled || view != self.keeps.view {
             self.follow_reader(window);
         }
-        if std::mem::take(&mut self.keeps.closes) && !self.keeps.attended {
+        let is_left = std::mem::take(&mut self.keeps.closes) && !self.keeps.attended;
+        if is_left || self.keeps.closes_at().is_some_and(|at| at <= now) {
             self.close_up(window, cx);
         }
+        self.looks_again(cx);
         (self.keeps.past, self.keeps.view) = (-self.scroll.offset().y, view);
-        let (now, look) = (cx.background_executor().now(), cx.look());
+        let look = cx.look();
         let slides = self.keeps.slides.take();
         self.keeps.slides = slides.filter(|slides| !slides.is_over(now, &look));
         if self.keeps.slides.is_some() {
@@ -317,28 +389,34 @@ impl List {
     }
 
     /// The keyboard came to the row.
-    pub(super) fn comes_with_keyboard(&mut self, row: &SharedString) {
+    pub(super) fn comes_with_keyboard(&mut self, row: &SharedString, cx: &mut Context<Self>) {
         self.keeps.keyed = Some(row.clone());
+        self.keeps.stirs(cx.background_executor().now());
+        self.looks_again(cx);
     }
 
-    /// Looks where its reader is: once they are away for a moment, the room left in it closes.
-    fn attends(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let holds = self.press.is_some() || self.drag.is_some();
-        let by_hand = self.menu.is_some() || self.has_keyboard(window, cx);
-        let attended = holds || by_hand || self.is_over(window);
-        let before = std::mem::replace(&mut self.keeps.attended, attended);
-        if attended {
-            self.keeps.left = None;
-        } else if before && self.keeps.is_apart() {
-            self.waits(cx);
+    /// Looks where its reader is, who came to it or left it by now.
+    fn attends(&mut self, now: Instant, window: &Window, cx: &App) {
+        let held = self.press.is_some() || self.drag.is_some() || self.menu.is_some();
+        let attended = held || self.has_keyboard(window, cx) || self.is_over(window);
+        if (held, attended) != (self.keeps.held, self.keeps.attended) {
+            (self.keeps.held, self.keeps.attended) = (held, attended);
+            self.keeps.stirs(now);
         }
     }
 
     /// The pointer moved to `at`, or out of the window.
     fn points(&mut self, at: Option<Point<Pixels>>, window: &Window, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        // Windows tells of one that did not move as well, as when what is under it changed.
+        let has_moved = at.is_some_and(|at| at != self.keeps.pointer);
         self.keeps.is_out = at.is_none();
         self.keeps.pointer = at.unwrap_or(self.keeps.pointer);
-        self.attends(window, cx);
+        self.attends(now, window, cx);
+        if has_moved && self.is_over(window) {
+            self.keeps.stirs(now);
+        }
+        self.looks_again(cx);
     }
 
     /// Whether the last press was where the pointer had moved to.
@@ -346,15 +424,34 @@ impl List {
         self.keeps.pointer == window.mouse_position()
     }
 
-    /// Has the room left in it close if they stay away for a moment.
-    fn waits(&mut self, cx: &mut Context<Self>) {
-        self.keeps.left = Some(cx.spawn(async move |list, cx| {
-            cx.background_executor().timer(AWAY).await;
+    /// Has it looked at again as the room left in it may close. That is once, however often its reader does
+    /// something before.
+    fn looks_again(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.keeps.closes_at() else {
+            self.keeps.looks = None;
+            return;
+        };
+        if self
+            .keeps
+            .looks
+            .as_ref()
+            .is_some_and(|(then, _)| *then <= at)
+        {
+            return;
+        }
+        let wait = at.saturating_duration_since(cx.background_executor().now());
+        let looks = cx.spawn(async move |list, cx| {
+            cx.background_executor().timer(wait).await;
             let _ = list.update(cx, |list, cx| {
-                list.keeps.left = None;
-                list.goes_elsewhere(cx);
+                list.keeps.looks = None;
+                let now = cx.background_executor().now();
+                match list.keeps.closes_at() {
+                    Some(at) if at <= now => cx.notify(),
+                    _ => list.looks_again(cx),
+                }
             });
-        }));
+        });
+        self.keeps.looks = Some((at, looks));
     }
 
     /// Its reader does something else by now, so that nothing they look at moves as its room closes.
@@ -490,7 +587,6 @@ impl List {
             }
             (shown.lines, shown.height) = (shown.flow.clone(), shown.flow_height);
             (self.keeps.has_room, self.keeps.has_end) = (false, false);
-            self.keeps.is_blank = false;
             (self.keeps.scrolls, self.keeps.slides) = (false, None);
             self.keeps.length = shown.flow_height;
             self.shown = Rc::new(shown);
@@ -512,16 +608,19 @@ impl List {
                     .map(|key| places.get(key).copied())
                     .collect();
                 let lists = known.read(cx);
-                let is_acted_on = |line: usize| lists.is_acted_on(&before.keys[line], now);
+                let is_acted_on = |line| !before.acted_on(line, &shown, lists, now).is_empty();
                 let folded_by = |line: usize| before.flow[line].line.folded_by(&before.keys[line]);
                 let is_folded = |line: usize| !folds.is_empty() && folds.contains(&folded_by(line));
                 Changed::new(&before.flow, &shown.flow, places, is_acted_on, is_folded)
             };
             known.update(cx, |lists, _| {
-                for line in &changed.done {
-                    lists.act_shows(&before.keys[*line]);
+                let done = changed.done.iter();
+                let done = done.flat_map(|line| before.acted_on(*line, &shown, lists, now));
+                for own in done.collect::<Vec<_>>() {
+                    lists.act_shows(&own);
                 }
             });
+            (self.keeps.changed, self.keeps.rests) = (now, false);
             self.change(&changed, (dropped, ordered), shown, window, cx);
         }
     }
@@ -668,9 +767,11 @@ impl List {
         self.measures(window);
     }
 
-    /// Closes the room left in the list, whose lines slide to where they alone would have them: from its
-    /// beginning if its reader was there or all of it shows, else from the first in sight.
+    /// Closes the room left in the list, whose lines slide to where they alone would have them: around the
+    /// row its reader is at, or from its beginning if they were there or all of it shows, else from the
+    /// first in sight.
     fn close_up(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.keeps.rests = true;
         let (view, past) = (self.view(window), self.past(window));
         let shown = self.shown.clone();
         if !self.keeps.is_apart() || shown.flow.is_empty() || view.height <= 0. {
@@ -678,9 +779,15 @@ impl List {
         }
         let flow = shown.flow();
         let seen = in_sight(flow, &shown.tops(), past, view);
-        let stays = flow.closes(&seen, self.keeps.begins, view);
-        self.keeps.begins = stays == Stays::Beginning;
-        let lies = flow.closed(stays, view);
+        let at = self.reader(&seen, window, cx).and_then(|(line, _)| line);
+        let lies = match seen.iter().find(|seen| Some(seen.line) == at) {
+            Some(own) => flow.around(&seen, *own, view),
+            None => {
+                let stays = flow.closes(&seen, self.keeps.begins, view);
+                self.keeps.begins = stays == Stays::Beginning;
+                flow.alone(stays, view)
+            }
+        };
         let shows = seen.iter().map(|seen| {
             let (y, much) = self.shows(seen, cx);
             (Seen { y, ..*seen }, much)
@@ -722,8 +829,6 @@ impl List {
         self.keeps.begins |= lies.past <= 0.;
         self.keeps.has_room = lies.has_room;
         self.keeps.has_end = lies.has_end;
-        let view = self.view(window);
-        self.keeps.is_blank = lies.has_end && shown.flow().blank(&lies, view) > view.height / 2.;
         (shown.height, self.keeps.length) = (lies.height, lies.length);
         shown.lines = at(&shown.flow, &lies.tops);
         self.shown = Rc::new(shown);

@@ -13,6 +13,7 @@ use crate::{
     client::Host,
     comparisons,
     model::{HasModel, Place, Scratch},
+    sidebar,
     worktrees::{self, Prepared},
 };
 use gpui_kit::{App, Context, SharedString, Window};
@@ -560,6 +561,7 @@ impl Composer {
     pub(super) fn stop(&mut self, cx: &mut Context<Self>) {
         let chat = self.standing.as_ref().and_then(|it| it.chat.clone());
         let Some(chat) = chat else { return };
+        sidebar::stops(&chat, cx);
         let replies = cx.model().replies.clone();
         let stopping = replies.update(cx, |replies, cx| replies.stop(&chat, cx));
         cx.spawn(async move |_, cx| {

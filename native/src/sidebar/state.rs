@@ -63,9 +63,9 @@ pub struct Lists {
     shown_away: bool,
     /// The next chat opens with the lists left as they are.
     keeps: bool,
-    /// What the user did something to, by its chat's or its draft's id, and when, until it left its place
-    /// for that: the list closes up after it, where what leaves by itself leaves its room
-    /// (list/keeping.rs).
+    /// What the user did something to and when, until it left its place for that: a chat, a draft or a run
+    /// by its id, and what works under a chat's row by the key that is folded by (`under_key`). The list
+    /// closes up after it, where what leaves by itself leaves its room (list/keeping.rs).
     acted_on: HashMap<SharedString, Instant>,
     /// What they folded or unfolded since the list was last laid out, by the key it is folded by.
     folds: HashSet<SharedString>,
@@ -275,26 +275,22 @@ impl Lists {
         std::mem::take(&mut self.folds)
     }
 
-    /// The user does something to these chats or drafts at `now`, for which they leave their places.
+    /// The user does something to these at `now`, for which they leave their places.
     fn acts_on(&mut self, ids: &[SharedString], now: Instant) {
         self.acted_on.retain(|_, at| now - *at < ACTS);
         let acts = ids.iter().map(|id| (id.clone(), now));
         self.acted_on.extend(acts);
     }
 
-    /// Whether they did a moment ago to what the line `key` is of, which is still in its place.
-    pub fn is_acted_on(&self, key: &str, now: Instant) -> bool {
-        let acted = key
-            .split_once(':')
-            .and_then(|(_, id)| self.acted_on.get(id));
+    /// Whether they did a moment ago to `id`, which is still in its place.
+    pub fn is_acted_on(&self, id: &str, now: Instant) -> bool {
+        let acted = self.acted_on.get(id);
         acted.is_some_and(|at| now - *at < ACTS)
     }
 
-    /// What they did to what the line `key` is of shows.
-    pub fn act_shows(&mut self, key: &str) {
-        if let Some((_, id)) = key.split_once(':') {
-            self.acted_on.remove(id);
-        }
+    /// What they did to `id` shows.
+    pub fn act_shows(&mut self, id: &str) {
+        self.acted_on.remove(id);
     }
 
     /// The next chat to open leaves the lists as they are, as one opened from a card atop Active or
@@ -424,7 +420,7 @@ fn is_away(chat: &str, cx: &App) -> bool {
     workspace.row(chat).is_some_and(|row| row.archived)
 }
 
-/// The user does something to these chats or drafts, for which they leave their places in the lists.
+/// The user does something to these, for which they leave their places in the lists.
 pub(super) fn acts_on(ids: &[SharedString], cx: &mut App) {
     let now = cx.background_executor().now();
     lists(cx).update(cx, |lists, _| lists.acts_on(ids, now));

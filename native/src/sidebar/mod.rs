@@ -117,6 +117,16 @@ pub fn snooze(id: &SharedString, cx: &mut App) {
     }
 }
 
+/// The user stops the reply of the chat `id`: what works for it leaves its place under the row for that.
+pub fn stops(id: &SharedString, cx: &mut App) {
+    state::acts_on(&[state::under_key(id)], cx);
+}
+
+/// The user ends these workflows, runs or chats of them, which leave their places in the lists for that.
+pub fn ends(ids: &[SharedString], cx: &mut App) {
+    state::acts_on(ids, cx);
+}
+
 /// Shows where the lists have the chat, and ends a search: for one that was forked or imported.
 pub fn show(chat: &SharedString, cx: &mut App) {
     lists(cx).update(cx, |lists, cx| {

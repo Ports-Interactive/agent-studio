@@ -9,6 +9,7 @@ use crate::{
     model::HasModel,
     sidebar,
     workflows::{
+        self,
         beside::driver_fields,
         changes::StartRun,
         convert, convertible, going,
@@ -93,6 +94,11 @@ impl Ends {
         self.error = None;
         cx.notify();
         let (id, stops) = (self.id.clone(), matches!(self.doomed, Doomed::Stops));
+        // Its chats leave the lists with it.
+        let running = workflows::running(cx).into_iter().find(|run| run.id == id);
+        let mut ends = running.map(|run| run.chats).unwrap_or_default();
+        ends.push(id.clone());
+        sidebar::ends(&ends, cx);
         let flows = cx.model().flows.clone();
         let done = flows.update(cx, |flows, cx| match stops {
             true => flows.command(&id, CommandKind::Stop, None, None, cx),

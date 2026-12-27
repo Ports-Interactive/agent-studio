@@ -212,8 +212,8 @@ const DAYS: f32 = 7.;
 const IN_DAY: f32 = 2.;
 /// The field that finds, with the room above and beneath it.
 const SEEK: [f32; 3] = [2., 30., 8.];
-/// Beneath the chats that are back, within their box and after it.
-const BACKS: [f32; 2] = [6., 10.];
+/// Beneath the chats that are back, and the snoozed ones of History, within their box and after it.
+pub(super) const BACKS: [f32; 2] = [6., 10.];
 /// Between the chats of two projects that stand out of their folders, with the line that parts them.
 const PARTED: f32 = 11.;
 /// The button that makes another, and the room above it.
@@ -444,12 +444,16 @@ impl Laid<'_> {
         }
         laying.put(Line::Snoozed);
         if self.lists.is_folded("snoozed") {
+            laying.margin(BACKS[1]);
             return;
         }
         for (at, project) in group.snoozed.iter().enumerate() {
             laying.margin(if at == 0 { 0. } else { PARTED });
             self.rows(&[], project, laying);
         }
+        // The same box the chats that are back stand in, atop Active.
+        laying.space(BACKS[0]);
+        laying.margin(BACKS[1]);
     }
 
     fn pinned(&self, group: &Group, laying: &mut Laying) {

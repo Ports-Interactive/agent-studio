@@ -242,6 +242,9 @@ user's words on each round decide where the two differ. For the window:
 - Back again and Snoozed stand by project, as the folders do, and the first chat of each alone names it, under a line
   that parts it from those before. The user picked that of four ways drawn for them on 2026-12-26. The page has them as
   they were snoozed.
+- Snoozed stands on the same rounded ground as Back again (asked for on 2026-12-27: "For snoozed chats in the history
+  also show the background like they do on the chats view"): one box from its heading to its last row, however many of
+  them show, and none but its heading while it is folded. The page's copy here does the same (`side.js`, `parts.css`).
 - A workflow's graph is arranged as the page arranges its samples and goes on from there for what those have not:
   branches with room for all they lead to, lines past several rows, loops in loops, and hundreds of steps
   (`native/src/workflows/graph/lay.rs`).

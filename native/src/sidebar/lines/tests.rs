@@ -365,9 +365,9 @@ fn snoozed_chats_stand_atop_history_however_that_is_arranged() {
     let atop = ["seek", "snoozed", "chat:x", "chat:y", "pins", "chat:p"];
     assert_eq!(lines[..6], atop);
     assert_eq!(lines[6], "section:history/today");
-    // Right beneath the field, ten above what follows it, and seven between two days.
-    let beneath = [213., 250., 280., 318.];
-    let expected = [&[0., 40., 70., 101., 142., 172.][..], &beneath].concat();
+    // Right beneath the field, in a box six higher and ten above what follows it, and seven between two days.
+    let beneath = [219., 256., 286., 324.];
+    let expected = [&[0., 40., 70., 101., 148., 178.][..], &beneath].concat();
     assert_eq!(at[..10], expected);
     for past in [Past::Sessions, Past::Folders] {
         own.side.past = past;
@@ -473,8 +473,9 @@ fn snoozed_chats_of_two_projects_stand_apart() {
     let (lines, at) = shown(&lists);
     let atop = ["seek", "snoozed", "chat:x", "chat:y", "chat:z"];
     assert_eq!(lines[..5], atop);
-    // Eleven between the two, and no more than before beneath the heading and after the last.
-    assert_eq!(at[..6], [0., 40., 70., 101., 143., 184.]);
+    // Eleven between the two, no more than before beneath the heading, and six more after the last, the
+    // box they stand in.
+    assert_eq!(at[..6], [0., 40., 70., 101., 143., 190.]);
     lists.fold_silently("snoozed");
     let (lines, at) = shown(&lists);
     assert_eq!(lines[..3], ["seek", "snoozed", "section:history/today"]);

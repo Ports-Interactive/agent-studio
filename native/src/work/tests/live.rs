@@ -263,6 +263,23 @@ fn the_line_beside_the_work_runs_down_to_its_last_entry(cx: &mut TestAppContext)
     assert!(line[0][1] > last + 20., "{line:?} to {last}");
 }
 
+/// What a turn ended with is whole, however long the reply waits then: for hours the window left out its last
+/// sentence, or all of it where that was the only one, as if that were still being written.
+#[gpui_kit::test]
+fn a_reply_that_waits_shows_all_that_it_said(cx: &mut TestAppContext) {
+    let mut shown = begun(cx);
+    let texts = [
+        "The checks are running.",
+        "The first of them passed. When the others do, I put the films on the page.",
+    ];
+    for (at, text) in texts.into_iter().enumerate() {
+        shown.waits_with(at as u64 + 1, text);
+        let lines = shown.lines();
+        let said = lines.iter().filter(|line| line.contains(text)).count();
+        assert_eq!(said, 1, "{lines:#?}");
+    }
+}
+
 #[gpui_kit::test]
 fn what_is_new_comes_every_few_seconds_at_most(cx: &mut TestAppContext) {
     let mut shown = begun(cx);

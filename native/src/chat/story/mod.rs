@@ -315,13 +315,11 @@ fn trail(
     let reads = own.chat.work == Shows::Read;
     let stretches = stretch::stretches(lane, part, cx);
     let (stretches, waits) = fold::paced(of, stretches, cx);
-    // What is still being written shows up to where its last sentence ends, so that no half of one is
-    // read.
+    // An agent gives its answer whole, as a turn ends, and may go on after that or wait for hours: what it
+    // is still writing are comments.
     let runs = of.read(cx).is_some_and(|message| message.is_running());
-    let answer = match runs {
-        true if waits => SharedString::default(),
-        true => whole_words(answer),
-        // It says no more.
+    let answer = match runs && waits {
+        true => SharedString::default(),
         false => answer.clone(),
     };
     let said = answer::pieces(of, &answer, shown, cx);
@@ -340,17 +338,6 @@ fn trail(
     own_trail.extend(stopped.map(|own| entry::placed(own, false)));
     own_trail.extend(head);
     story.push(own_trail);
-}
-
-/// `text` up to where its last sentence or line ends.
-fn whole_words(text: &SharedString) -> SharedString {
-    let ends = [". ", "? ", "! ", ": ", "\n"];
-    let end = ends.iter().filter_map(|end| text.rfind(end)).max();
-    match end {
-        Some(end) if end + 1 < text.len() => text[..=end].to_owned().into(),
-        Some(_) => text.clone(),
-        None => SharedString::default(),
-    }
 }
 
 /// The work of a part that is over, folded under its heading.
@@ -571,19 +558,4 @@ pub fn took(message: &Message, now: format::Millis) -> f64 {
 /// A time as the design writes it.
 pub fn told_time(seconds: f64) -> String {
     time(seconds.max(1.))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_text_still_written_shows_up_to_its_last_sentence() {
-        let whole = |text: &str| whole_words(&text.to_owned().into()).to_string();
-        assert_eq!(whole("It rains. The harb"), "It rains.");
-        assert_eq!(whole("It rai"), "");
-        assert_eq!(whole("- one\n- tw"), "- one\n");
-        assert_eq!(whole("Done.\n"), "Done.\n");
-        assert_eq!(whole("Is it? Yes! It is: th"), "Is it? Yes! It is:");
-    }
 }

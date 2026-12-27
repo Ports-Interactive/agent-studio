@@ -441,10 +441,6 @@ fn what_a_reply_writes_draws_its_message_alone(cx: &mut TestAppContext) {
     says("So far, so good. One");
     frames(cx);
     parts();
-    // It is read by the sentence: half of one draws nothing of it.
-    says("So far, so good. One more");
-    cx.run_until_parked();
-    assert_eq!(parts(), are(&["messages", "strip"]));
     says("So far, so good. One more sentence. And");
     cx.run_until_parked();
     let counts = counts();

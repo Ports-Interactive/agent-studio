@@ -52,7 +52,7 @@ pub use opening::begin;
 pub use peek::peeks;
 pub use rows::used;
 pub use shutdown::shutdown;
-pub use watch::look_again;
+pub use watch::{look_again, reads};
 
 use crate::{
     composer, customize,
@@ -70,7 +70,7 @@ use gpui_kit::{
 use list::List;
 use state::{Scope, lists};
 use std::{cell::RefCell, rc::Rc};
-pub use top::{brand, list_of, lit, runs};
+pub use top::{brand, list_of, runs, standings};
 
 /// Has the list `list` stand in the sidebar.
 pub fn show_list(list: crate::look::arranged::List, cx: &mut App) {
@@ -91,12 +91,12 @@ pub fn started(chat: &str, cx: &mut App) -> usize {
     state::board(cx).borrow().starters.count(chat)
 }
 
-/// Moves the open chat `id` to History, as its toolbar's button does, and answers whether it moved
+/// Moves the chat `id` to History, as its toolbar's button does, and answers whether it moved
 /// (`actions::archive`). The button leaves with the chat, so the keyboard goes on in the composer of
-/// what shows then.
+/// what shows then: a page has none.
 pub fn archive(id: &SharedString, cx: &mut App) -> bool {
     let moved = actions::archive(id, cx);
-    if moved {
+    if moved && cx.model().nav.read(cx).shows_chat() {
         composer::focus(cx);
     }
     moved

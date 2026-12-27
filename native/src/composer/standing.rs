@@ -268,6 +268,11 @@ pub fn answers(
 
 /// Whether the chat `chat` can take a message now (`canSendQueued`).
 pub fn can_send(chat: &str, cx: &App) -> bool {
+    !history::is_changing(chat, cx) && takes(chat, cx)
+}
+
+/// The same of the message its history changes for.
+pub(super) fn takes(chat: &str, cx: &App) -> bool {
     let model = cx.model();
     let Some(row) = model.workspace.read(cx).row(chat) else {
         return false;
@@ -275,7 +280,6 @@ pub fn can_send(chat: &str, cx: &App) -> bool {
     row.running().is_none()
         && !model.replies.read(cx).is_stopping(chat, cx)
         && !workflows::read_only(chat, cx)
-        && !history::is_changing(chat, cx)
         && answers(&row.settings, row.location.as_ref(), true, cx)
 }
 

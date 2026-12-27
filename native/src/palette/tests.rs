@@ -27,8 +27,8 @@ fn look_for(words: &str, cx: &mut VisualTestContext) -> Vec<String> {
 
 fn three() -> Value {
     let away = json!({ "archived": true,
-        "location": { "computerId": "pc", "environmentId": "win", "path": "C:\\Projects\\harbour" },
-        "worktree": { "id": "w", "folder": "C:\\Trees\\blue-heron", "branch": "x" } });
+        "location": { "computerId": "pc", "environmentId": "win", "path": "C:\\Trees\\blue-heron" },
+        "worktree": { "id": "w", "folder": "C:\\Projects\\harbour", "branch": "x" } });
     let codex = json!({ "settings": { "provider": "codex", "model": "gpt-6.3-astra" } });
     let chats = vec![
         chat("tide", "14:00", json!({ "title": "The tide of the week" })),
@@ -44,7 +44,7 @@ fn a_chat_is_found_by_its_agent_its_account_and_where_it_is(cx: &mut TestAppCont
     cx.update(super::toggle);
     settle(cx);
     let titles = |found: Vec<String>, titles: &[&str]| assert_eq!(found, titles);
-    // Its folder, its worktree, its agent and its account.
+    // Its project, which it is told by, its worktree, its agent and its account.
     titles(look_for("harbour", cx), &["Old harbour"]);
     titles(look_for("blue-heron", cx), &["Old harbour"]);
     titles(look_for("codex astra", cx), &["Other atlas"]);

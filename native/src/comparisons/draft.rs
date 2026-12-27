@@ -8,6 +8,7 @@ use crate::{
         ChatSettings, HasModel, Location, Place, accounts::ModelInfo, new_id,
         next::ScratchesChanged,
     },
+    sidebar,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString};
 use std::collections::HashMap;
@@ -283,6 +284,8 @@ impl Comparing {
         model
             .nav
             .update(cx, |nav, cx| nav.go(Place::Chat(chat.clone()), cx));
+        // The window goes nowhere where that run stood for all of them.
+        sidebar::reads(cx);
     }
 
     /// Shows the comparison `chat` is the first run of whole again, as going to it does.
@@ -299,6 +302,7 @@ impl Comparing {
                 cx.notify();
             }
         });
+        sidebar::reads(cx);
     }
 
     /// The comparison the chat `chat` stands for in the window: the one it is the first run of,

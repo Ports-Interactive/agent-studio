@@ -13,6 +13,8 @@ use std::collections::{HashMap, HashSet};
 pub struct Starters {
     by: HashMap<SharedString, SharedString>,
     order: Vec<SharedString>,
+    /// The chats that started one, which few did.
+    began: HashSet<SharedString>,
 }
 
 impl Starters {
@@ -31,6 +33,7 @@ impl Starters {
             if known.contains(by.as_ref()) {
                 starters.by.insert(chat.id.clone(), by.clone());
                 starters.order.push(chat.id.clone());
+                starters.began.insert(by.clone());
             }
         }
         starters
@@ -58,6 +61,9 @@ impl Starters {
 
     /// The chats `id` started, and those they started.
     pub fn from(&self, id: &str) -> Vec<SharedString> {
+        if !self.began.contains(id) {
+            return Vec::new();
+        }
         let below = |chat: &&SharedString| self.above(chat).iter().any(|above| *above == id);
         self.order.iter().filter(below).cloned().collect()
     }

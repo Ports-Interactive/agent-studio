@@ -14,7 +14,7 @@ use crate::{
     format::{self, Millis},
     kit,
     look::{self, arranged::Away},
-    model::{HasModel, Location, Model, Place, Start, limits},
+    model::{HasModel, Location, Model, Place, Start, Ways, limits},
 };
 use gpui_kit::{App, AppContext as _, SharedString, Window};
 use serde_json::{Map, Value, json};
@@ -122,6 +122,8 @@ struct Moved {
     /// Those that were to go on by themselves after a usage limit.
     went_on: Vec<SharedString>,
     open: Option<SharedString>,
+    /// Where what is open led back to before they went, and since.
+    ways: [Ways; 2],
 }
 
 impl Moved {
@@ -141,6 +143,10 @@ impl Moved {
         for chat in &self.went_on {
             change_plan(chat, |plan| _ = plan.remove("held"), cx);
         }
+        // A page they were put away from stays.
+        let [before, after] = &self.ways;
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, _| nav.take_back(before, after));
         if let Some(open) = &self.open {
             self::open(open, cx);
         }
@@ -165,7 +171,10 @@ fn put_away(id: &SharedString, cx: &mut App) -> Option<Moved> {
         .find(|chat| model.nav.read(cx).leads_to(&Place::Chat((*chat).clone())))
         .cloned();
     let next = open.is_some().then(|| next_of(id, &moved, cx));
-    let before = {
+    let shows = |chat: &SharedString| model.nav.read(cx).chat() == Some(chat);
+    let shown = open.clone().filter(shows);
+    let ways = model.nav.read(cx).ways_back();
+    let mut before = {
         let workspace = model.workspace.read(cx);
         let rows = || moved.iter().filter_map(|chat| workspace.row(chat));
         Moved {
@@ -176,7 +185,8 @@ fn put_away(id: &SharedString, cx: &mut App) -> Option<Moved> {
                 .filter(|row| limits::goes_on(row))
                 .map(|row| row.id.clone())
                 .collect(),
-            open: open.clone(),
+            open: shown,
+            ways: [ways.clone(), ways],
         }
     };
     let now = format::iso(cx.now());
@@ -204,6 +214,7 @@ fn put_away(id: &SharedString, cx: &mut App) -> Option<Moved> {
     let gone: Vec<Place> = moved.into_iter().map(Place::Chat).collect();
     let nav = model.nav.clone();
     nav.update(cx, |nav, cx| nav.forget(|place| gone.contains(place), cx));
+    before.ways[1] = nav.read(cx).ways_back();
     Some(before)
 }
 

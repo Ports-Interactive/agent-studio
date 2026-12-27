@@ -21,33 +21,58 @@ use std::collections::{HashMap, HashSet};
 enum Doing {
     Changes,
     Copies,
+    /// Its last message is answered again: the reply that failed goes, and another comes.
+    Answers,
 }
 
-/// The chats whose history changes now, and those being copied.
+/// The chats whose history changes now, and those being copied: one may be both, each for itself.
 #[derive(Default)]
-struct Busy(HashMap<SharedString, Doing>);
+struct Busy(HashMap<SharedString, Vec<Doing>>);
 
 impl Global for Busy {}
 
-fn doing(chat: &str, cx: &App) -> Option<Doing> {
-    cx.try_global::<Busy>()?.0.get(chat).copied()
+fn doing<'a>(chat: &str, cx: &'a App) -> &'a [Doing] {
+    let busy = cx.try_global::<Busy>().and_then(|busy| busy.0.get(chat));
+    busy.map_or(&[], Vec::as_slice)
 }
 
 pub fn is_busy(chat: &str, cx: &App) -> bool {
-    doing(chat, cx).is_some()
+    !doing(chat, cx).is_empty()
 }
 
 pub fn is_changing(chat: &str, cx: &App) -> bool {
-    doing(chat, cx) == Some(Doing::Changes)
+    let mut doing = doing(chat, cx).iter();
+    doing.any(|own| matches!(own, Doing::Changes | Doing::Answers))
+}
+
+pub fn is_answering(chat: &str, cx: &App) -> bool {
+    doing(chat, cx).contains(&Doing::Answers)
+}
+
+pub fn answers(chat: &SharedString, cx: &mut App) {
+    begin(chat, Doing::Answers, cx);
+}
+
+pub fn answered(chat: &SharedString, cx: &mut App) {
+    end(chat, Doing::Answers, cx);
 }
 
 fn begin(chat: &SharedString, doing: Doing, cx: &mut App) {
-    cx.default_global::<Busy>().0.insert(chat.clone(), doing);
+    let busy = &mut cx.default_global::<Busy>().0;
+    busy.entry(chat.clone()).or_default().push(doing);
     changed(cx);
 }
 
-fn end(chat: &str, cx: &mut App) {
-    cx.default_global::<Busy>().0.remove(chat);
+fn end(chat: &str, doing: Doing, cx: &mut App) {
+    let busy = &mut cx.default_global::<Busy>().0;
+    if let Some(own) = busy.get_mut(chat) {
+        if let Some(at) = own.iter().position(|own| *own == doing) {
+            own.swap_remove(at);
+        }
+        if own.is_empty() {
+            busy.remove(chat);
+        }
+    }
     changed(cx);
 }
 
@@ -151,7 +176,7 @@ pub fn rewind(chat: &SharedString, message: &SharedString, cx: &mut App) -> Done
         let edit = move |saved: &mut Value, now: &str| rewinds::rewind(saved, &message, now);
         let returned = edited(&workspace, &chat, edit, cx).await;
         cx.update(|cx| {
-            end(&chat, cx);
+            end(&chat, Doing::Changes, cx);
             let returned = returned?;
             went_back(&chat, cx);
             let mut message = returned.message;
@@ -184,7 +209,7 @@ pub fn undo_rewind(chat: &SharedString, cx: &mut App) -> Done {
     cx.spawn(async move |cx| {
         let undone = edited(&workspace, &chat, rewinds::undo, cx).await;
         cx.update(|cx| {
-            end(&chat, cx);
+            end(&chat, Doing::Changes, cx);
             let rewind = undone?;
             went_back(&chat, cx);
             composer::take_back(&chat, &rewind, cx);
@@ -245,7 +270,7 @@ pub fn fork(chat: &SharedString, message: Option<&SharedString>, cx: &mut App) {
         }
         .await;
         cx.update(|cx| {
-            end(&chat, cx);
+            end(&chat, Doing::Copies, cx);
             match copied {
                 Ok((id, title)) => {
                     sidebar::show(&id, cx);

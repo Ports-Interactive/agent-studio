@@ -1746,6 +1746,8 @@ pub struct Window {
     pub(crate) button_layout_observers: SingleSubscriberSet<AnyObserver>,
     active: Rc<Cell<bool>>,
     visibility: WindowVisibility,
+    /// Nobody could see the window at some time since the last frame it was asked for.
+    was_unseen: bool,
     pub(crate) visibility_observers:
         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
     hovered: Rc<Cell<bool>>,
@@ -2429,7 +2431,10 @@ impl Window {
                     mem::take(&mut deferred_force_render) || request_frame_options.force_render;
 
                 let power_state = handle
-                    .update(&mut cx, |_, _, cx| (cx.thermal_state(), cx.power_mode()))
+                    .update(&mut cx, |_, window, cx| {
+                        window.look_whether_unseen();
+                        (cx.thermal_state(), cx.power_mode())
+                    })
                     .with_context(|| {
                         format!(
                             "reading power state for frame request for window {:?}",
@@ -2608,6 +2613,7 @@ impl Window {
 
                 handle
                     .update(&mut cx, |_, window, _| {
+                        window.frame_passed();
                         if window.invalidator.is_dirty()
                             || !window.next_frame_callbacks.borrow().is_empty()
                             || window.scene_animation_interval.get().is_some()
@@ -2998,6 +3004,7 @@ impl Window {
             button_layout_observers: SingleSubscriberSet::new(),
             active,
             visibility,
+            was_unseen: !visibility.is_visible(),
             visibility_observers: SingleSubscriberSet::new(),
             hovered,
             needs_present,
@@ -3103,6 +3110,7 @@ impl Window {
 
     pub(crate) fn refresh_visibility(&mut self, cx: &mut App) {
         let visibility = self.platform_window.visibility();
+        self.was_unseen |= !visibility.is_visible();
         if self.visibility != visibility {
             self.visibility = visibility;
             #[cfg(feature = "profiler")]
@@ -3189,6 +3197,28 @@ impl Window {
     /// visible here.
     pub fn is_visible(&self) -> bool {
         self.visibility.is_visible()
+    }
+
+    /// Whether nobody could see the window for a while until the frame drawn now, for which it was asked for
+    /// none: it was hidden, minimized or covered by other windows. What changed meanwhile nobody saw begin,
+    /// so that there is no use in showing how it came. All of the window is drawn for that frame, so that no
+    /// view that is kept misses it.
+    pub fn was_unseen(&self) -> bool {
+        self.was_unseen
+    }
+
+    /// Asks the platform whether that was so since the last frame. What an event has drawn before it is
+    /// handled comes before the frame the platform asks for.
+    fn look_whether_unseen(&mut self) {
+        self.was_unseen |= self.platform_window.was_unseen();
+        if self.was_unseen && self.is_visible() {
+            self.refresh();
+        }
+    }
+
+    /// A frame of the window was drawn, or there was nothing to draw for it.
+    fn frame_passed(&mut self) {
+        self.was_unseen = !self.visibility.is_visible();
     }
 
     /// Registers a callback to be invoked when the window's visibility changes.
@@ -3707,6 +3737,7 @@ impl Window {
         for callback in callbacks {
             callback(self, cx);
         }
+        self.frame_passed();
         count
     }
 
@@ -4595,6 +4626,7 @@ impl Window {
             self.is_tiles_stale = true;
             self.refresh();
         }
+        self.look_whether_unseen();
         self.invalidate_entities();
         self.frame_number += 1;
         cx.entities.clear_accessed();
@@ -10300,6 +10332,80 @@ mod tests {
             .update(cx, |_, window, _| assert!(window.is_visible()))
             .unwrap();
         assert_eq!(test_window.frame_wake_count(), frame_wake_count);
+    }
+
+    /// What changed while nobody could see the window is told apart in the first frame they see again, which
+    /// draws all of it whether or not anything did, and in none after it.
+    #[gpui::test]
+    fn test_window_was_unseen(cx: &mut TestAppContext) {
+        use crate::WindowVisibility;
+
+        struct Notes(Rc<RefCell<Vec<bool>>>);
+
+        impl Render for Notes {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.0.borrow_mut().push(window.was_unseen());
+                div()
+            }
+        }
+
+        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+        let notes = Rc::new(RefCell::new(Vec::new()));
+        let own = notes.clone();
+        // A window that is not the active one is asked for a frame as soon as any other.
+        let options = WindowOptions {
+            inactive_frame_interval: None,
+            ..Default::default()
+        };
+        let window = cx
+            .app
+            .borrow_mut()
+            .open_window_sync(options, |_, cx| cx.new(|_| Notes(own)))
+            .unwrap();
+        let platform_window = cx.test_window(window.into());
+        let changes = |cx: &mut TestAppContext| {
+            window.update(cx, |_, _, cx| cx.notify()).unwrap();
+        };
+        let frame = || platform_window.simulate_frame_request(RequestFrameOptions::default());
+        frame();
+        notes.take();
+
+        changes(cx);
+        frame();
+        assert_eq!(notes.take(), [false]);
+
+        platform_window.simulate_visibility_change(WindowVisibility::Hidden);
+        changes(cx);
+        platform_window.simulate_visibility_change(WindowVisibility::Visible);
+        frame();
+        changes(cx);
+        frame();
+        assert_eq!(notes.take(), [true, false]);
+
+        platform_window.simulate_visibility_change(WindowVisibility::Hidden);
+        platform_window.simulate_visibility_change(WindowVisibility::Visible);
+        frame();
+        changes(cx);
+        frame();
+        assert_eq!(notes.take(), [true, false]);
+
+        // One that others covered hears of it as it is drawn, for a frame or before an event is handled.
+        platform_window.simulate_covered();
+        changes(cx);
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        changes(cx);
+        frame();
+        changes(cx);
+        frame();
+        assert_eq!(notes.take(), [true, true, false]);
+        platform_window.simulate_covered();
+        frame();
+        changes(cx);
+        frame();
+        assert_eq!(notes.take(), [true, false]);
+        frame();
+        assert!(notes.take().is_empty());
     }
 
     /// App learns display state from the platform's display notifications,

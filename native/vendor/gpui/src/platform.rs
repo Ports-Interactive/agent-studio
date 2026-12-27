@@ -1341,6 +1341,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// The current [`WindowVisibility`]. Read once when the window is created;
     /// afterwards changes arrive through [`Self::on_visibility_change`].
     fn visibility(&self) -> WindowVisibility;
+    /// Whether nobody could see the window at some time since this was last asked, on a platform that
+    /// asks it for no frame meanwhile though [`Self::visibility`] does not tell: a covered one on Windows.
+    fn was_unseen(&self) -> bool {
+        false
+    }
     fn is_hovered(&self) -> bool;
     fn background_appearance(&self) -> WindowBackgroundAppearance;
     fn set_title(&mut self, title: &str);

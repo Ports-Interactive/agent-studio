@@ -339,13 +339,9 @@ pub async fn shut_down_computer(app: App) -> Result<Outcome, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio_util::sync::CancellationToken;
 
     fn run(conversation: Option<&str>) -> crate::runner::Run {
-        crate::runner::Run {
-            conversation: conversation.map(Into::into),
-            cancel: CancellationToken::new(),
-        }
+        crate::runner::Run::new(conversation, Default::default())
     }
 
     #[test]

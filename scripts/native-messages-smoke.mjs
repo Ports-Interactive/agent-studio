@@ -1,13 +1,13 @@
 // Opt-in check of what chats write to each other with Claude Code's own SendMessage
 // (docs/RESERVATIONS.md, Claude Code's own messages) in the 2.0 window with real agents: in a QA build
 // on a Windows desktop nobody sees (native-app.mjs), one Claude chat answers and rests, and another
-// writes to it by the name its CLI lists it under, and once that is answered by its pipe. Both are
-// saved with their words and the chat they went to, both chats list them, and the one that rested
-// answers each by itself.
+// writes to it by the name its CLI lists it under, once that is answered by its pipe, and then twice
+// at once. All are saved with their words and the chat they went to, both chats list them, and the one
+// that rested answers each by itself, the last too, whose turn begins as the one before it ends.
 //
 //   node scripts/native-messages-smoke.mjs [--built] [--keep]
 //
-// It runs five short real Claude replies (Haiku) with the CLI's own login, which
+// It runs eight short real Claude replies (Haiku) with the CLI's own login, which
 // CLAUDE_CONFIG_DIR names where it is set, as native-reply-smoke.mjs does. All else is the check's own.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -139,36 +139,65 @@ try {
   assert(its.name && its.messagingSocketPath, JSON.stringify(Object.keys(its)));
   pass(`a chat answered, and its CLI rests as ${its.name.slice(-3)} of its folder`);
 
-  const ways = [
-    {
-      to: its.name,
-      summary: 'By its name',
-      text: 'From the other chat: the first word is Kiwi.',
-    },
-    { to: `uds:${its.messagingSocketPath}`, text: 'The second word is Lime.' },
+  const pipe = `uds:${its.messagingSocketPath}`;
+  // What each of its messages asks for.
+  const asks = [
+    [
+      {
+        to: its.name,
+        summary: 'By its name',
+        text: 'From the other chat: the first word is Kiwi.',
+      },
+    ],
+    [{ to: pipe, text: 'The second word is Lime.' }],
+    [
+      { to: pipe, text: 'The third word is Plum.' },
+      { to: pipe, text: 'The fourth word is Fig.' },
+    ],
   ];
+  const ways = asks.flat();
   await window.key(0x4e, [0x11]);
-  for (const [nth, { to, summary, text }] of ways.entries()) {
+  let sentSoFar = 0;
+  let came = [];
+  let turns = 0;
+  for (const [nth, sends] of asks.entries()) {
+    const each = sends.map(
+      ({ to, summary, text }) =>
+        `to "${to}", ${summary ? `summary "${summary}"` : 'without a summary'}, message "${text}"`,
+    );
     await write(
-      `Use only Claude Code's own SendMessage tool, once, and never chat_message; load it with ToolSearch first if you have to. ` +
-        `Send it to "${to}", ${summary ? `summary "${summary}"` : 'without a summary'}, message "${text}" ` +
-        `Then answer with exactly the word Sent.`,
+      `Use only Claude Code's own SendMessage tool, ${sends.length > 1 ? 'both calls in one and the same message of yours' : 'once'}, and never chat_message; load it with ToolSearch first if you have to. ` +
+        `Send ${each.join(' and ')} Then answer with exactly the word Sent.`,
     );
     assert.match(said(await ended(1, nth)), /Sent/i);
-    // The chat that rested reads it at once, as a message of that chat's, and answers.
-    assert.match(said(await ended(0, nth + 1)), /Papaya/i);
-    const [chat, { id }] = await all(2);
-    const came = chat.messages.filter(({ fromChat }) => fromChat?.chatId === id).map(said);
-    assert.deepEqual(
-      came,
-      ways.slice(0, nth + 1).map((way) => way.text),
+    sentSoFar += sends.length;
+    // The chat that rested reads each at once, as a message of that chat's, and answers it. Two that
+    // come within the same moment it may read as one.
+    const texts = ways.slice(0, sentSoFar).map((way) => way.text);
+    came = await until(
+      'Its answer to each',
+      () => {
+        const [chat, other] = saved();
+        if (!other) return undefined;
+        const from = chat.messages.filter(({ fromChat }) => fromChat);
+        const replies = chat.messages.filter(({ role }) => role === 'assistant');
+        const answered = replies.every(
+          (reply) => reply.status === 'complete' && /Papaya/i.test(said(reply)),
+        );
+        if (!answered || replies.length !== from.length + 1) return undefined;
+        assert(from.every(({ fromChat }) => fromChat.chatId === other.id));
+        const heard = from.map(said);
+        return heard.join('\n\n') === texts.join('\n\n') && heard;
+      },
+      60_000,
     );
-    pass(
-      `the chat that rested read what went to it ${summary ? 'by name' : 'by pipe'}, and answered`,
-    );
+    const how = ['by name', 'by pipe', 'twice at once'][nth];
+    pass(`the chat that rested read what went to it ${how}, and answered`);
+    if (came.length - turns < sends.length)
+      console.log('note - it read both in one turn, so none began as a reply ended');
+    turns = came.length;
   }
   const [{ title }, writer] = await all(2);
-  // One went by each of the two ways.
   assert.deepEqual(
     wroteTo(session(writer)),
     ways.map(({ to }) => to),
@@ -184,7 +213,7 @@ try {
       Message: text,
     })),
   );
-  pass('what it wrote is saved with its words and the chat it went to, by name and by pipe');
+  pass('what it wrote is saved with its words and the chat it went to');
 
   /** The rows that list a message with the chat `at` whose first line, or summary, is `says`. */
   const rows = async (at, says) => {
@@ -198,15 +227,15 @@ try {
       return true;
     });
   const says = ways.map(({ summary, text }) => summary ?? text);
-  await lists('Both in the list of the chat that wrote', 0, says);
+  await lists('All in the list of the chat that wrote', 0, says);
   await picture('sent');
-  pass('the chat that wrote lists both');
+  pass('the chat that wrote lists them');
 
   await window.press((await rows(0, says[0]))[0]);
   await lists(
-    'Both in the list of the chat that read them',
+    'All in the list of the chat that read them',
     1,
-    ways.map(({ text }) => text),
+    came.map((text) => text.split('\n')[0]),
   );
   await picture('received');
   pass('a row leads to the chat its message went to, which lists what came');

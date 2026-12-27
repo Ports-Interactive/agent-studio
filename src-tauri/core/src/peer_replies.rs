@@ -235,10 +235,10 @@ fn now_ms() -> u64 {
 }
 
 /// Takes over the turn the parked process numbered `serial` began by itself, when nothing else
-/// runs for the conversation: for another session's message, or for its background work. Its
-/// reply's run is the id of the line that showed what began it, which the CLI's transcript keeps
-/// too, so a rewind or a fork finds where it began: the message's, or for a report, which comes
-/// with no line of its own, the turn's first message of the model's own.
+/// runs for the conversation but a reply that is over: for another session's message, or for its
+/// background work. Its reply's run is the id of the line that showed what began it, which the CLI's
+/// transcript keeps too, so a rewind or a fork finds where it began: the message's, or for a report,
+/// which comes with no line of its own, the turn's first message of the model's own.
 fn begin(
     app: &crate::App,
     conversation: &str,
@@ -268,11 +268,15 @@ fn begin(
     {
         return false;
     }
-    let runs = app.state::<crate::runner::Runs>();
-    let cancel = CancellationToken::new();
-    if !runs.adopt(&run_id, conversation, cancel.clone()) {
+    // The app that quits begins nothing it would have to stop.
+    if crate::sends::paused(app) {
         return false;
     }
+    let runs = app.state::<crate::runner::Runs>();
+    let cancel = CancellationToken::new();
+    let Some(before) = runs.adopt(&run_id, conversation, cancel.clone()) else {
+        return false;
+    };
     let Some(process) = app
         .state::<crate::pool::Pool>()
         .take_serving(conversation, serial)
@@ -303,39 +307,17 @@ fn begin(
     let feed = runs
         .2
         .open_unfollowed(&run_id, conversation.to_string(), begun.clone());
-    let _ = app.emit(
-        "studio-peer-reply",
-        Taken {
-            run_id: &run_id,
-            conversation_id: conversation,
-            peer: begun.peer(),
-            report: begun.report(),
-        },
-    );
     let mut request = template.clone();
     request.run_id = run_id.clone();
     let account = crate::sends::Account::of(&request, connection_id.clone());
     let (app, profile) = (app.clone(), profile.clone());
     let chat = conversation.to_string();
-    let (conversation, text) = (conversation.to_string(), begun.text().to_owned());
-    let report = begun.report().map(|_| run_id.clone());
     crate::runtime::spawn(async move {
-        // The app adds the turn's message and reply to the chat itself, so the reply is recorded
-        // with no window, which adds the same two as it hears of it (reply_record.rs).
-        crate::reply_record::add_turn(&app, &chat, &run_id, &begun).await;
-        // The chat's session received the message, however the chat's copies keep it, and a
-        // report's turn begins a reply of the chat's in its transcript.
-        if let Ok(root) = app.path().app_local_data_dir() {
-            let _ = crate::panics::spawn_blocking(move || {
-                crate::providers::sessions::note_own_turn(
-                    &root,
-                    &conversation,
-                    &text,
-                    report.as_deref(),
-                )
-            })
-            .await;
-        }
+        // The reply reads its CLI's lines at once, however long its chat takes to take it in: a hook
+        // waits for its answer, and the turn may be over within a second, after which the CLI begins
+        // the next.
+        let joins = joins(app.clone(), chat, begun, feed.clone(), before);
+        let joining = crate::runtime::spawn(crate::panics::caught(joins));
         let result = crate::profiles::scope(
             profile,
             crate::runner::run_adopted(
@@ -348,9 +330,53 @@ fn begin(
             ),
         )
         .await;
+        let _ = joining.await;
         crate::sends::finish(&app, &account, &feed, result);
     });
     true
+}
+
+/// Adds the message of such a turn and the reply `feed` tells of to their chat once the replies
+/// `before` it are let go (`Runs::adopt`), and then tells the windows. The app adds both itself, so the
+/// reply is recorded with no window, which adds the same two as it hears of it (reply_record.rs).
+async fn joins(
+    app: crate::App,
+    chat: String,
+    begun: Begun,
+    feed: Arc<crate::reply_feed::Feed>,
+    before: Vec<CancellationToken>,
+) -> Result<(), String> {
+    for reply in before {
+        reply.cancelled().await;
+    }
+    // A window that loads again from here on finds it, whether or not the chat it reads has it yet.
+    app.state::<crate::runner::Runs>().2.list(&feed);
+    let run_id = feed.run_id();
+    crate::reply_record::add_turn(&app, &chat, run_id, &begun).await;
+    // Its record has what the reply reported meanwhile.
+    if let Some(record) = feed.recorded() {
+        record.save().await;
+    }
+    // The chat's session received the message, however the chat's copies keep it, and a
+    // report's turn begins a reply of the chat's in its transcript.
+    if let Ok(root) = app.path().app_local_data_dir() {
+        let (chat, text) = (chat.clone(), begun.text().to_owned());
+        let report = begun.report().map(|_| run_id.to_owned());
+        let _ = crate::panics::spawn_blocking(move || {
+            crate::providers::sessions::note_own_turn(&root, &chat, &text, report.as_deref())
+        })
+        .await;
+    }
+    let _ = app.emit(
+        "studio-peer-reply",
+        Taken {
+            run_id,
+            conversation_id: &chat,
+            peer: begun.peer(),
+            report: begun.report(),
+        },
+    );
+    Ok(())
 }
 
 #[cfg(test)]

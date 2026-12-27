@@ -670,7 +670,7 @@ fn reply_at(messages: &[&RawValue], run: &str) -> Option<usize> {
 }
 
 /// The reply of `run` in a chat's text.
-fn reply_in(chat: &str, run: &str) -> Option<Map<String, Value>> {
+pub(crate) fn reply_in(chat: &str, run: &str) -> Option<Map<String, Value>> {
     let fields = light::fields(chat)?;
     let messages = light::list(light::field(&fields, "messages")?.get())?;
     let index = reply_at(&messages, run)?;

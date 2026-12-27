@@ -34,6 +34,24 @@ const STOPPING_WAIT: Duration = Duration::from_secs(20);
 pub struct Run {
     pub conversation: Option<String>,
     pub cancel: CancellationToken,
+    /// The reply is over and its CLI's process back with the conversation: the app only reads its
+    /// account's usage once more, for which a CLI starts and takes seconds, and saves it.
+    over: bool,
+    /// Ends that reading, as the reply's Stop does and another turn that follows (`Runs::adopt`).
+    reads: CancellationToken,
+    /// Cancelled as the run is let go.
+    gone: CancellationToken,
+}
+impl Run {
+    pub fn new(conversation: Option<&str>, cancel: CancellationToken) -> Self {
+        Self {
+            conversation: conversation.map(Into::into),
+            over: false,
+            reads: cancel.child_token(),
+            gone: CancellationToken::new(),
+            cancel,
+        }
+    }
 }
 /// The replies and file Undos this app runs, the reloads of each interface's page counted, and what
 /// each reply reported, for a reloaded page to follow (reply_feed.rs).
@@ -148,13 +166,7 @@ impl Runs {
                     if !waiting {
                         return Err(crate::providers::take_over::ENDED.into());
                     }
-                    active.insert(
-                        id.into(),
-                        Run {
-                            conversation: conversation.map(Into::into),
-                            cancel,
-                        },
-                    );
+                    active.insert(id.into(), Run::new(conversation, cancel));
                     return Ok(());
                 }
                 if active
@@ -164,13 +176,7 @@ impl Runs {
                     return Err(BUSY.into());
                 }
                 if !active.values().any(same) {
-                    active.insert(
-                        id.into(),
-                        Run {
-                            conversation: conversation.map(Into::into),
-                            cancel,
-                        },
-                    );
+                    active.insert(id.into(), Run::new(conversation, cancel));
                     return Ok(());
                 }
             }
@@ -197,13 +203,7 @@ impl Runs {
         if active.contains_key(id) || active.values().any(runs) {
             return Err(BUSY.into());
         }
-        active.insert(
-            id.into(),
-            Run {
-                conversation: Some(conversation.into()),
-                cancel,
-            },
-        );
+        active.insert(id.into(), Run::new(Some(conversation), cancel));
         Ok(())
     }
 
@@ -257,32 +257,54 @@ impl Runs {
 
     /// Admits the reply `id` that takes over a turn the conversation's parked CLI began by itself
     /// (`peer_replies`), only while nothing else runs for the conversation: a reply the window
-    /// asked for meanwhile takes the process as it is, and the turn goes on unseen as before.
-    pub fn adopt(&self, id: &str, conversation: &str, cancel: CancellationToken) -> bool {
-        let Ok(mut active) = self.0.lock() else {
-            return false;
-        };
-        if active.contains_key(id)
-            || active
-                .values()
-                .any(|run| run.conversation.as_deref() == Some(conversation))
-        {
-            return false;
+    /// asked for meanwhile takes the process as it is, and the turn goes on unseen as before. It runs
+    /// beside those that are over: Claude Code begins such a turn 7 ms after the one before (2.1.358,
+    /// probed 2026-12-27), and until then none was taken while the app saved that reply. They read
+    /// their account's usage no more, since this one does as it ends. The answer is what tells that
+    /// they are let go (`Run::gone`), after which the chat takes the turn in, for it holds one reply
+    /// that runs: one a later reply follows reads as interrupted at the next sync (`followed_past` in
+    /// relay_sync/chats.rs).
+    pub fn adopt(
+        &self,
+        id: &str,
+        conversation: &str,
+        cancel: CancellationToken,
+    ) -> Option<Vec<CancellationToken>> {
+        let mut active = self.0.lock().ok()?;
+        let beside: Vec<&Run> = active
+            .values()
+            .filter(|run| run.conversation.as_deref() == Some(conversation))
+            .collect();
+        if active.contains_key(id) || beside.iter().any(|run| !run.over) {
+            return None;
         }
-        active.insert(
-            id.into(),
-            Run {
-                conversation: Some(conversation.into()),
-                cancel,
-            },
-        );
-        true
+        beside.iter().for_each(|run| run.reads.cancel());
+        let gone = beside.iter().map(|run| run.gone.clone()).collect();
+        active.insert(id.into(), Run::new(Some(conversation), cancel));
+        Some(gone)
+    }
+
+    /// The reply `id` is over but for what the app does to save it (`Run::over`).
+    fn over(&self, id: &str) {
+        if let Ok(mut active) = self.0.lock() {
+            if let Some(run) = active.get_mut(id) {
+                run.over = true;
+            }
+        }
+    }
+
+    /// What ends the reading of its account's usage the reply `id` takes as it ends (`Run::reads`).
+    fn reads(&self, id: &str) -> Option<CancellationToken> {
+        let active = self.0.lock().ok()?;
+        active.get(id).map(|run| run.reads.clone())
     }
 
     /// The reply or file Undo `id` ended.
     pub fn forget(&self, id: &str) {
         if let Ok(mut active) = self.0.lock() {
-            active.remove(id);
+            if let Some(run) = active.remove(id) {
+                run.gone.cancel();
+            }
         }
     }
 }
@@ -475,6 +497,21 @@ pub async fn run_adopted(
     connection_id: Option<String>,
     process: crate::pool::Process,
 ) -> Result<String, String> {
+    #[cfg(test)]
+    if let Some(stage) = app.try_state::<crate::sends::tests::Stage>() {
+        // On a test's stage its CLI is done once the turn's message was read, and the reply once the
+        // test ends it.
+        let (mut request, mut process) = (request, process);
+        process.adopted().await;
+        while let Some(line) = process.lines.recv().await {
+            if matches!(&line, crate::pool::Line::Out(line) if line.contains("\"peer\"")) {
+                break;
+            }
+        }
+        let done = Ok(("complete".into(), String::new()));
+        let _ = settle(&app, &mut request, process, done, true).await;
+        return stage.run(&app, request, &feed, cancel).await;
+    }
     let record = crate::reply_record::start(&app, &request, &feed);
     let result = crate::panics::caught(run_reply(
         app,
@@ -565,9 +602,10 @@ async fn run_reply(
             if let (Some(process), Some(conversation)) =
                 (adopted, request.conversation_id.as_deref())
             {
-                app.state::<crate::pool::Pool>()
-                    .park(conversation, process)
-                    .await;
+                if let Some(watch) = &process.background {
+                    watch.detach(&request.run_id);
+                }
+                parks(&app, &request.run_id, conversation, process).await;
             }
             return Err(error);
         }
@@ -708,6 +746,9 @@ async fn run_reply(
     }
     if tracking {
         observation.run_duration_ms = Some(run_duration_ms);
+        // A turn that follows ends this reading too, and reads it as it ends itself.
+        let ends = app.state::<Runs>().reads(&undo_request.run_id);
+        let cancel = ends.unwrap_or(cancel);
         if !cancel.is_cancelled() {
             observation.after = crate::usage::read_cancellable(
                 app.clone(),
@@ -869,7 +910,7 @@ pub(crate) async fn execute(
                 // A process handed over as this reply stopped stays with its conversation.
                 offer.close();
                 if let Ok(Ok(process)) = offer.try_recv() {
-                    pool.park(&conversation, process).await;
+                    parks(&app, &request.run_id, &conversation, process).await;
                 }
                 return Ok(("cancelled".into(), String::new()));
             }
@@ -898,7 +939,7 @@ pub(crate) async fn execute(
         Err(error) => {
             // The work a handed-over process carries runs on for the conversation.
             if let (Some(process), Some(conversation)) = (handed, &request.conversation_id) {
-                pool.park(conversation, process).await;
+                parks(&app, &request.run_id, conversation, process).await;
             }
             return Err(error);
         }
@@ -908,7 +949,7 @@ pub(crate) async fn execute(
         let session = request.native_session.as_ref().expect("parkable session");
         if let Some(mut process) = handed.take() {
             if !process.serves(&fingerprint, session) {
-                pool.park(conversation, process).await;
+                parks(&app, &request.run_id, conversation, process).await;
                 return Err("The reply could not continue this conversation's native session. Send the message again once the reply finishes.".into());
             }
             // Its output was never parked: what the work it carries reports is this reply's
@@ -931,7 +972,7 @@ pub(crate) async fn execute(
         }
     }
     if let (Some(process), Some(conversation)) = (handed, &request.conversation_id) {
-        pool.park(conversation, process).await;
+        parks(&app, &request.run_id, conversation, process).await;
         return Err(take_over::ENDED.into());
     }
     let mut config_cwd = None;
@@ -1139,7 +1180,7 @@ pub(crate) async fn execute(
                 match request.conversation_id.as_deref() {
                     // Work an earlier reply handed over with this process runs on.
                     Some(conversation) if process.carried.is_some() => {
-                        pool.park(conversation, process).await
+                        parks(&app, &request.run_id, conversation, process).await
                     }
                     _ => process.finish().await,
                 }
@@ -1195,7 +1236,7 @@ pub(crate) async fn execute(
         )
         .await
     };
-    settle(&pool, &mut request, process, result, parkable).await
+    settle(&app, &mut request, process, result, parkable).await
 }
 
 /// The plans the replies before this one made, as its chat is saved. The session a new process goes on with keeps
@@ -1229,7 +1270,6 @@ async fn execute_adopted(
     mut questions: crate::providers::questions::Session,
     mut process: crate::pool::Process,
 ) -> Result<(String, String), String> {
-    let pool = app.state::<crate::pool::Pool>();
     if let Some(conversation) = &request.conversation_id {
         let distribution = process.exe.wsl.as_ref().map(|w| w.distribution.clone());
         channel.outputs = crate::tool_output::Recorder::new(&app, conversation, &request.run_id);
@@ -1251,18 +1291,28 @@ async fn execute_adopted(
         Turn::Adopted,
     )
     .await;
-    settle(&pool, &mut request, process, result, true).await
+    settle(&app, &mut request, process, result, true).await
+}
+
+/// Leaves the process of the reply `run`, which is over, with its conversation.
+async fn parks(app: &crate::App, run: &str, conversation: &str, process: crate::pool::Process) {
+    app.state::<Runs>().over(run);
+    let pool = app.state::<crate::pool::Pool>();
+    pool.park(conversation, process).await;
 }
 
 /// Where a reply's process goes once its turn ended: to the conversation's next reply that took it
 /// over, back to the pool for the next reply, or ended.
-async fn settle(
-    pool: &crate::pool::Pool,
+pub(crate) async fn settle(
+    app: &crate::App,
     request: &mut RunRequest,
     mut process: crate::pool::Process,
     result: Result<(String, String), String>,
     parkable: bool,
 ) -> Result<(String, String), String> {
+    // A turn its process begins by itself from now on becomes the next reply (`Runs::adopt`).
+    app.state::<Runs>().over(&request.run_id);
+    let pool = app.state::<crate::pool::Pool>();
     process.turns += 1;
     // It describes only the turn that just ended, never one this process serves later.
     let limited = std::mem::take(&mut process.limited);
@@ -2272,6 +2322,54 @@ mod tests {
             )
             .await
         ));
+    }
+
+    #[tokio::test]
+    async fn a_turn_the_cli_begins_runs_beside_a_reply_that_is_over() {
+        let (runs, token) = (Runs::default(), CancellationToken::new);
+        runs.begin(WINDOW, "last", Some("a"), token(), None)
+            .await
+            .unwrap();
+        assert!(runs.adopt("turn", "a", token()).is_none(), "one works on");
+        runs.over("last");
+        let beside = runs.adopt("turn", "a", token()).unwrap();
+        // One at a time, whatever else the conversation has.
+        assert!(runs.adopt("another", "a", token()).is_none());
+        let busy = Err(BUSY.into());
+        assert_eq!(runs.reserve("message", "a", token()), busy);
+        let next = runs.begin(WINDOW, "next", Some("a"), token(), None);
+        assert_eq!(next.await, busy);
+        assert!(runs.adopt("elsewhere", "b", token()).unwrap().is_empty());
+        // The chat takes each in once those before it are saved, however soon they are over.
+        runs.over("turn");
+        let third = runs.adopt("third", "a", token()).unwrap();
+        let left = |of: &[CancellationToken]| of.iter().filter(|run| !run.is_cancelled()).count();
+        assert_eq!((left(&beside), left(&third)), (1, 2));
+        runs.forget("last");
+        assert_eq!((left(&beside), left(&third)), (0, 1));
+        runs.forget("turn");
+        assert_eq!(left(&third), 0);
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_is_over_reads_its_account_s_usage_until_a_turn_follows_or_it_is_stopped()
+    {
+        let (runs, token) = (Runs::default(), CancellationToken::new);
+        for (chat, stop) in [("followed", token()), ("stopped", token())] {
+            runs.begin(WINDOW, chat, Some(chat), stop.clone(), None)
+                .await
+                .unwrap();
+            runs.over(chat);
+            let reads = runs.reads(chat).unwrap();
+            assert!(!reads.is_cancelled());
+            match chat {
+                "followed" => drop(runs.adopt("turn", chat, token()).unwrap()),
+                _ => stop.cancel(),
+            }
+            assert!(reads.is_cancelled());
+            // That is no Stop: whoever sends a message now is told that the chat replies.
+            assert_eq!(stop.is_cancelled(), chat == "stopped");
+        }
     }
 
     #[tokio::test]

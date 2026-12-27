@@ -10115,6 +10115,8 @@
    * reply the reload left running, and a reply whose chat is gone stops.
    */
   function takePeerReply(taken: PeerReply) {
+    // A Stop was for the reply before it, whose end may come to this window after this.
+    if (runs[taken.conversationId] !== taken.runId) delete stopping[taken.conversationId];
     const conversation = workspace.conversations.find((c) => c.id === taken.conversationId);
     if (!conversation || holdsRun(conversation, taken.runId)) {
       if (runs[taken.conversationId] !== taken.runId) followLiveReply(taken.runId);

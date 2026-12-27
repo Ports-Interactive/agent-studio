@@ -196,7 +196,9 @@ impl Feeds {
     /// Starts keeping what the reply `run_id` reports, which the app sent itself (sends.rs): a window
     /// follows it once it holds the chat's message and its reply.
     pub fn open_sent(&self, run_id: &str, conversation: String) -> Arc<Feed> {
-        self.unfollowed(run_id, Some(conversation), None, None)
+        let feed = Self::unfollowed(run_id, Some(conversation), None, None);
+        self.list(&feed);
+        feed
     }
 
     /// Starts keeping what the reply `run_id` reports, which another device asked for: its request
@@ -207,29 +209,36 @@ impl Feeds {
         conversation: Option<String>,
         heard: Heard,
     ) -> Arc<Feed> {
-        self.unfollowed(run_id, conversation, None, Some(heard))
+        let feed = Self::unfollowed(run_id, conversation, None, Some(heard));
+        self.list(&feed);
+        feed
     }
 
     /// Starts keeping what the reply `run_id` reports before any window follows it: a reply
     /// that took over a turn its chat's parked CLI began by itself for what `begun` names, which
-    /// the window adds to the chat and follows as it hears of it (peer_replies.rs).
+    /// the window adds to the chat and follows as it hears of it (peer_replies.rs). None finds it before
+    /// it is listed (`list`), once the chat is about to take it in.
     pub fn open_unfollowed(
         &self,
         run_id: &str,
         conversation: String,
         begun: crate::peer_replies::Begun,
     ) -> Arc<Feed> {
-        self.unfollowed(run_id, Some(conversation), Some(begun), None)
+        Self::unfollowed(run_id, Some(conversation), Some(begun), None)
+    }
+
+    /// Has windows find the reply of `feed`.
+    pub fn list(&self, feed: &Arc<Feed>) {
+        lock(&self.0).insert(feed.run_id.clone(), feed.clone());
     }
 
     fn unfollowed(
-        &self,
         run_id: &str,
         conversation: Option<String>,
         begun: Option<crate::peer_replies::Begun>,
         heard: Option<Heard>,
     ) -> Arc<Feed> {
-        let feed = Arc::new(Feed {
+        Arc::new(Feed {
             run_id: run_id.into(),
             conversation,
             job: heard.is_some(),
@@ -239,9 +248,7 @@ impl Feeds {
             end: watch::Sender::new(None),
             record: std::sync::OnceLock::new(),
             joins: Mutex::default(),
-        });
-        lock(&self.0).insert(run_id.into(), feed.clone());
-        feed
+        })
     }
 
     /// The interface `follower` reloaded: its new document cannot receive what the old one
@@ -703,6 +710,8 @@ mod tests {
             crate::peer_replies::Begun::Peer(peer.clone()),
         );
         feed.send(text("Thanks")).unwrap();
+        assert!(feeds.live().is_empty(), "its chat has yet to take it in");
+        feeds.list(&feed);
         let live = feeds.live();
         assert_eq!(live[0].conversation_id.as_deref(), Some("chat"));
         assert_eq!(live[0].peer.as_ref(), Some(&peer));
@@ -729,11 +738,12 @@ mod tests {
             at: 2,
             ids: crate::peer_replies::TurnIds::default(),
         };
-        feeds.open_unfollowed(
+        let feed = feeds.open_unfollowed(
             "reported",
             "chat".into(),
             crate::peer_replies::Begun::Report(report.clone()),
         );
+        feeds.list(&feed);
         let listed = serde_json::to_value(&feeds.live()[0]).unwrap();
         assert_eq!(
             listed["report"],

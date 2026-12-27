@@ -123,24 +123,33 @@ impl Watch {
     pub fn wake(&self) {
         self.woken.notify_one();
     }
+    /// The reply `run` ended. A look finds that once its place is free (`step`).
     pub fn ended(&self, chat: &str, run: &str) {
+        let mut state = self.lock();
+        if state
+            .waiting
+            .get(chat)
+            .is_some_and(|(waiting, _)| waiting == run)
         {
-            let mut state = self.lock();
-            if state
-                .waiting
-                .get(chat)
-                .is_some_and(|(waiting, _)| waiting == run)
-            {
-                state.waiting.remove(chat);
-            }
-            state.refused.remove(run);
-            state
-                .ended
-                .entry(chat.to_owned())
-                .or_default()
-                .push(run.to_owned());
+            state.waiting.remove(chat);
         }
-        self.wake();
+        state.refused.remove(run);
+        state
+            .ended
+            .entry(chat.to_owned())
+            .or_default()
+            .push(run.to_owned());
+    }
+    /// Takes the replies of a chat that ended, but for those it still counts as `running`.
+    fn take_ended(&self, chat: &str, running: &[(String, bool)]) -> Vec<String> {
+        let mut state = self.lock();
+        let all = state.ended.remove(chat).unwrap_or_default();
+        let runs = |ended: &String| running.iter().any(|(run, _)| run == ended);
+        let (later, ended): (Vec<_>, Vec<_>) = all.into_iter().partition(runs);
+        if !later.is_empty() {
+            state.ended.insert(chat.to_owned(), later);
+        }
+        ended
     }
     pub fn waits(&self, chat: &str, run: &str, wait: Option<u64>) {
         {
@@ -345,46 +354,32 @@ pub(super) async fn look(app: &App, timed: bool) {
         read_ends(app, root);
     }
     let now = now();
-    let mut due: HashMap<String, Vec<String>> = {
-        let mut state = sends.watch.lock();
-        let mut due = std::mem::take(&mut state.ended);
+    let mut due: HashSet<String> = {
+        let state = sends.watch.lock();
         let late = state.plans.iter().filter(|(_, at)| **at <= now);
-        for (chat, _) in late {
-            due.entry(chat.clone()).or_default();
-        }
-        due
+        let late = late.map(|(chat, _)| chat);
+        state.ended.keys().chain(late).cloned().collect()
     };
     for (chat, messages) in queue::by_chat(&index) {
         if messages.iter().any(|message| !queue::is_held(message)) {
-            due.entry(chat).or_default();
+            due.insert(chat);
         }
     }
-    for chat in compacting(app, &index, now) {
-        due.entry(chat).or_default();
-    }
-    for (chat, ended) in due {
+    due.extend(compacting(app, &index, now));
+    for chat in due {
         let panicked = sends.watch.lock().panicked.get(&chat).copied();
         if panicked.is_some_and(|at| at.elapsed() < AFTER_PANIC) {
             continue;
         }
+        // Whoever decides about it now looks again for what came meanwhile.
         let Some(turn) = sends.watch.take(app, &chat) else {
-            // Whoever decides about it now looks again for the replies that ended meanwhile.
-            if !ended.is_empty() {
-                sends
-                    .watch
-                    .lock()
-                    .ended
-                    .entry(chat)
-                    .or_default()
-                    .extend(ended);
-            }
             continue;
         };
         let (app, index) = (app.clone(), index.clone());
         crate::runtime::spawn(async move {
             // A panic ends this step alone, and leaves its report (panics.rs).
             let step = async {
-                step(&app, &turn.chat, &ended, &index).await;
+                step(&app, &turn.chat, &index).await;
                 Ok::<(), String>(())
             };
             if crate::panics::caught(step).await.is_err() {
@@ -537,15 +532,28 @@ fn idle_plan(app: &App, chat: &str, standing: &Standing, tokens: f64) -> Option<
     )
 }
 
-/// Takes the next step of a chat: what its ended replies (`ended`) leave to do, and what it waited
-/// to send.
-async fn step(app: &App, chat: &str, ended: &[String], index: &Map<String, Value>) {
+/// Takes the next step of a chat: what its replies that ended leave to do, and what it waited to send,
+/// with the workspace's settings as the look `read` them.
+pub(super) async fn step(app: &App, chat: &str, read: &Map<String, Value>) {
     #[cfg(test)]
     super::tests::fall(app, chat);
     let running = app.state::<Runs>().of(chat);
     let sends = app.state::<Sends>();
+    // Every reply that ended before that, and then what was queued behind them until they did.
+    let ended = sends.watch.take_ended(chat, &running);
+    let mut again = None;
+    if !ended.is_empty() {
+        again = index(app).await.map(|(_, index)| index);
+        if again.is_none() {
+            let mut state = sends.watch.lock();
+            state.ended.entry(chat.into()).or_default().extend(ended);
+            return;
+        }
+    }
+    let index = again.as_ref().unwrap_or(read);
     // A chat that replies sends nothing, unless its reply only waits for background work.
-    if !running.is_empty() && !sends.watch.lock().waiting.contains_key(chat) {
+    let replies = !running.is_empty() && !sends.watch.lock().waiting.contains_key(chat);
+    if replies && ended.is_empty() {
         return;
     }
     let Some((mut standing, body)) = saved(app, chat).await else {
@@ -560,19 +568,34 @@ async fn step(app: &App, chat: &str, ended: &[String], index: &Map<String, Value
     let here = host == Some(computer.id.as_str());
     let queued: Vec<Value> = queue::by_chat(index).remove(chat).unwrap_or_default();
     // A device also sends what it queued for a chat no computer is known to run.
-    let mine: Vec<Value> = queued
+    let mut mine: Vec<Value> = queued
         .iter()
         .filter(|message| {
             here || host.is_none() && text(message, "from") == Some(computer.id.as_str())
         })
         .cloned()
         .collect();
+    // A turn its CLI began by itself may follow a reply that ended (`Runs::adopt`), and be over too by
+    // now. What was queued behind that reply waits for its writer all the same where it was stopped or
+    // failed.
+    let last = text(&standing.last, "runId").filter(|_| running.is_empty());
+    let passed = ended.iter().filter(|run| last != Some(run.as_str()));
+    for reply in passed.filter_map(|run| crate::reply_record::reply_in(&body, run)) {
+        let reply = Value::Object(reply);
+        if let Next::Hold(ids) = queue::step(Some(&reply), standing.connection(), &mine, false) {
+            mine.retain(|message| !text(message, "id").is_some_and(|id| ids.contains(id)));
+            hold(app, ids).await;
+        }
+    }
+    if replies {
+        return;
+    }
     if !running.is_empty() {
         take_over(app, chat, &standing, &mine, &running).await;
         return;
     }
     if here {
-        if let Some(stopped) = plan_to_go_on(app, chat, &standing, ended).await {
+        if let Some(stopped) = plan_to_go_on(app, chat, &standing, &ended).await {
             standing.last = stopped;
         }
     }

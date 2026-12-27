@@ -13,7 +13,10 @@ use crate::{
 };
 use serde_json::{json, value::RawValue};
 use std::{sync::Mutex, time::Duration};
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    io::AsyncWriteExt,
+    sync::{mpsc, oneshot},
+};
 
 pub(crate) const CHAT: &str = "a0000000-0000-4000-8000-00000000000a";
 pub(crate) const OTHER: &str = "a0000000-0000-4000-8000-00000000000b";
@@ -691,6 +694,202 @@ async fn a_reply_waiting_for_background_work_hands_the_next_message_its_process(
     let last = theater.messages(CHAT).pop().unwrap();
     assert_eq!(message_text(&last), "Documented.");
     theater.nothing().await;
+}
+
+/// A chat whose reply is over and has yet to be saved, with its CLI, which echoes what it is told here,
+/// back with it, and which of the app's processes that is.
+async fn resting(theater: &mut Theater) -> (Played, u64) {
+    theater.save(&[chat(CHAT, &[])], |_| {});
+    watch::keep_sending(&theater.app);
+    let asked = ask(CHAT, Some(said("Rest")));
+    send(&theater.app, theater.window(), asked).await.unwrap();
+    let playing = theater.next().await;
+    playing.says("Resting.");
+    // On the app's runtime, where nobody waits for it: a test that fails would wait for good for what a
+    // program it left behind prints.
+    let mut process = {
+        let _runtime = crate::runtime::handle().enter();
+        crate::pool::tests::process("cli")
+    };
+    // It takes its time to start on a busy computer, which no step of the test waits for.
+    process.stdin.write_all(b"Ready\n").await.unwrap();
+    assert!(process.lines.recv().await.is_some());
+    let account = Some(ACCOUNT.to_string());
+    let adopter = crate::peer_replies::adopter(&theater.app, &playing.request, account);
+    process.adopt_turns(adopter);
+    let (serial, mut request) = (process.serial, playing.request.clone());
+    let over = Ok(("complete".to_string(), String::new()));
+    let settled = crate::runner::settle(&theater.app, &mut request, process, over, true);
+    settled.await.unwrap();
+    (playing, serial)
+}
+
+/// The line of a CLI with a message of another chat that begins a turn.
+fn reads(message: &str, says: &str) -> Value {
+    json!({"type":"user","uuid":message,"parent_tool_use_id":null,"isReplay":true,
+        "origin":{"kind":"peer","from":"uds:x","msg_id":message,"name":"Builder","body":says},
+        "message":{"role":"user","content":says}})
+}
+
+/// The chat's CLI begins a turn by itself for another chat's message, in the lines of Claude Code 2.1.358
+/// (probed 2026-12-27).
+async fn begins(theater: &mut Theater, message: &str, says: &str) -> Played {
+    let lines = [
+        json!({"type":"command_lifecycle","command_uuid":message,"state":"started"}),
+        json!({"type":"system","subtype":"init","session_id":"s","parent_tool_use_id":null}),
+        reads(message, says),
+    ];
+    let lines: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    let pool = theater.app.state::<crate::pool::Pool>();
+    assert!(pool.tell(CHAT, &lines).await);
+    let played = theater.next().await;
+    assert_eq!(played.request.run_id, message);
+    played
+}
+
+/// Of messages that reach a resting chat at once, its CLI begins the turn for the second right after the
+/// one for the first, while the app still saves that reply. Nobody took it, so that the chat had answered
+/// both and showed one (2026-12-27).
+#[tokio::test]
+async fn turns_the_cli_begins_as_replies_end_join_their_chat_one_by_one() {
+    let mut theater = Theater::open();
+    let (last, _) = resting(&mut theater).await;
+    theater.queue(vec![queued(CHAT, "Then ship it", 1)]).await;
+    let first = begins(&mut theater, &id(), "First: kiwi?").await;
+    first.says("Yes.");
+    // The next begins too, and is over before the replies ahead of it are saved.
+    let second = begins(&mut theater, &id(), "Second: lime?").await;
+    second.says("Lime too.");
+    let runs = [first.request.run_id.clone(), second.request.run_id.clone()];
+    second.completes();
+    theater.nothing().await;
+    // Until those are, the chat holds the one that runs, as a sync takes it to, and no window hears of
+    // more or finds them, as one that loads again looks.
+    let stands = |theater: &Theater| {
+        let messages = theater.messages(CHAT);
+        let one = |message: &Value| format!("{}: {}", message["status"], message_text(message));
+        messages.iter().map(one).collect::<Vec<_>>().join(", ")
+    };
+    let rests = "\"complete\": Rest, \"running\": Resting.";
+    assert_eq!(stands(&theater), rests);
+    let told = |theater: &Theater| theater.heard("studio-peer-reply");
+    assert!(told(&theater).is_empty());
+    assert_eq!(theater.app.state::<Runs>().2.live().len(), 1);
+    last.completes();
+    theater
+        .until("told", |theater| told(theater).len() == 1)
+        .await;
+    let one =
+        "\"complete\": Rest, \"complete\": Resting., \"complete\": First: kiwi?, \"running\": Yes.";
+    assert_eq!(stands(&theater), one);
+    assert_eq!(theater.messages(CHAT)[2]["fromChat"]["name"], "Builder");
+    let found = theater.app.state::<Runs>().2.live();
+    let found: Vec<bool> = runs
+        .iter()
+        .map(|own| found.iter().any(|run| &run.run_id == own))
+        .collect();
+    assert_eq!(found, [true, false]);
+    // What was queued behind the reply that ended waits for them all.
+    theater.nothing().await;
+    first.completes();
+    let next = theater.next().await;
+    assert_eq!(next.texts().last(), Some(&"Then ship it"));
+    let all = format!(
+        "{}, \"complete\": Second: lime?, \"complete\": Lime too., \"complete\": Then ship it, \"running\": ",
+        one.replace("running", "complete")
+    );
+    assert_eq!(stands(&theater), all);
+    let heard = told(&theater);
+    let heard: Vec<&Value> = heard.iter().map(|turn| &turn["runId"]).collect();
+    assert_eq!(heard, [&json!(runs[0]), &json!(runs[1])]);
+    next.completes();
+    theater.ends(CHAT, "complete").await;
+    theater.app.state::<crate::pool::Pool>().shutdown().await;
+}
+
+/// What the user queued behind a reply that was stopped waits for them, whether the turn its CLI began
+/// since runs on or is over as well by the time the app looks.
+#[tokio::test]
+async fn a_stop_holds_what_was_queued_whatever_a_turn_the_cli_began_does() {
+    for over in [false, true] {
+        let mut theater = Theater::open();
+        let (stopped, _) = resting(&mut theater).await;
+        let before = theater.saved().as_object().unwrap().clone();
+        theater.queue(vec![queued(CHAT, "Then ship it", 1)]).await;
+        let turn = begins(&mut theater, &id(), "First: kiwi?").await;
+        let looks_later = over.then(|| pause(&theater.app));
+        stopped.end.send(Ok("cancelled".into())).unwrap();
+        let held = |theater: &Theater| theater.saved()["queuedMessages"][0]["held"] == true;
+        if !over {
+            theater.until("held", held).await;
+        }
+        turn.completes();
+        theater.ends(CHAT, "complete").await;
+        if over {
+            // As a look that had read the queue before any of this goes on.
+            watch::step(&theater.app, CHAT, &before).await;
+        }
+        assert!(held(&theater));
+        drop(looks_later);
+        theater.nothing().await;
+        theater.app.state::<crate::pool::Pool>().shutdown().await;
+    }
+}
+
+/// The app notes that a reply ended before its place is free. A look in between decides nothing by it.
+#[tokio::test]
+async fn an_end_is_for_the_look_that_finds_its_place_free() {
+    let mut theater = Theater::open();
+    theater.save(&[chat(CHAT, &[])], |_| {});
+    let asked = ask(CHAT, Some(said("Go")));
+    send(&theater.app, theater.window(), asked).await.unwrap();
+    let playing = theater.next().await;
+    theater.queue(vec![queued(CHAT, "Then ship it", 1)]).await;
+    let index = theater.saved().as_object().unwrap().clone();
+    let sends = theater.app.state::<Sends>();
+    sends.watch.ended(CHAT, &playing.request.run_id);
+    watch::step(&theater.app, CHAT, &index).await;
+    let held = |theater: &Theater| theater.saved()["queuedMessages"][0]["held"] == true;
+    assert!(!held(&theater) && theater.stage.try_recv().is_err());
+    playing.fails("The CLI stopped.");
+    theater.ends(CHAT, "error").await;
+    watch::step(&theater.app, CHAT, &index).await;
+    assert!(held(&theater));
+}
+
+#[tokio::test]
+async fn an_app_that_quits_takes_no_turn_its_clis_begin() {
+    let mut theater = Theater::open();
+    let (last, serial) = resting(&mut theater).await;
+    let account = Some(ACCOUNT.to_string());
+    let adopter = crate::peer_replies::adopter(&theater.app, &last.request, account).unwrap();
+    let line = reads(&id(), "First: kiwi?");
+    let quits = pause(&theater.app);
+    assert!(!adopter(serial, crate::pool::OwnTurn::Peer(&line)));
+    assert_eq!(theater.app.state::<Runs>().of(CHAT).len(), 1);
+    drop(quits);
+    let next = begins(&mut theater, &id(), "Second: lime?").await;
+    next.completes();
+    last.completes();
+    theater.ends(CHAT, "complete").await;
+    theater.app.state::<crate::pool::Pool>().shutdown().await;
+}
+
+/// One that slips in all the same ends with the rest, or the app would wait for it.
+#[tokio::test]
+async fn a_turn_that_begins_as_the_app_ends_its_replies_ends_with_them() {
+    let theater = Theater::open();
+    let app = theater.app.clone();
+    let begins = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (runs, stop) = (app.state::<Runs>(), CancellationToken::new());
+        runs.adopt("turn", CHAT, stop.clone()).unwrap();
+        stop.cancelled().await;
+        runs.forget("turn");
+    };
+    let ends = async { tokio::join!(crate::release_owned_work(&app), begins) };
+    let ended = tokio::time::timeout(Duration::from_secs(20), ends).await;
+    ended.expect("the app waits for it");
 }
 
 #[tokio::test]

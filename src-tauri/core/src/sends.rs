@@ -453,27 +453,31 @@ impl Account {
 /// A reply of this computer's ended, whoever asked for it: its place is free, the window that
 /// follows it hears its end, and what its chat waited to send goes.
 pub fn finish(app: &App, account: &Account, feed: &Arc<Feed>, result: Result<String, String>) {
-    let runs = app.state::<Runs>();
+    let (runs, sends) = (app.state::<Runs>(), app.try_state::<Sends>());
+    // Noted first, so that whoever finds its place free finds how it ended.
+    if let Some(sends) = &sends {
+        let connection = account.connection.as_deref();
+        sends.accounts.replied(connection, &result);
+        match &result {
+            Ok(status) if status == "complete" => {
+                sends.accounts.found(&account.provider, connection, true)
+            }
+            Err(error) if error.contains("login needs attention") => {
+                sends.accounts.found(&account.provider, connection, false)
+            }
+            _ => {}
+        }
+        if let Some(chat) = feed.conversation() {
+            sends.watch.ended(chat, feed.run_id());
+        }
+    }
     runs.forget(feed.run_id());
-    runs.2.finish(feed, result.clone());
+    runs.2.finish(feed, result);
     crate::prune_chat_images(app);
-    let Some(sends) = app.try_state::<Sends>() else {
+    let Some(sends) = sends else {
         return;
     };
-    let connection = account.connection.as_deref();
-    sends.accounts.replied(connection, &result);
-    match &result {
-        Ok(status) if status == "complete" => {
-            sends.accounts.found(&account.provider, connection, true)
-        }
-        Err(error) if error.contains("login needs attention") => {
-            sends.accounts.found(&account.provider, connection, false)
-        }
-        _ => {}
-    }
-    if let Some(chat) = feed.conversation() {
-        sends.watch.ended(chat, feed.run_id());
-    }
+    sends.wake();
     // A workflow waiting for this reply goes on at once, and so does a chat's starter.
     if let Some(flows) = app.try_state::<crate::workflows::Workflows>() {
         flows.wake();

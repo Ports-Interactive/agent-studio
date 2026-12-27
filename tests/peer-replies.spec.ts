@@ -109,6 +109,31 @@ test('a message another chat sent shows in the chat with the reply that answers 
     ]);
 });
 
+// The app tells of the turn for a second message once the reply to the first is saved, whose end may
+// come to the window after that (2026-12-27).
+test('a turn that begins as the reply before it is stopped runs on', async ({ page }) => {
+  await mockDesktop(page);
+  await page.goto('/');
+  const chat = await answeredChat(page, 'Rest');
+  const first = await peerReply(page, chat.id, 'Builder', 'First: kiwi?');
+  const stop = page.getByRole('button', { name: 'Stop response' });
+  await stop.click();
+  const second = await peerReply(page, chat.id, 'Builder', 'Second: lime?');
+  await expect.poll(() => page.evaluate(() => (window as any).followed)).toEqual([first, second]);
+  await page.evaluate((run) => (window as any).endFollowed(run, 'cancelled'), first);
+  await expect
+    .poll(async () => (await saved(page)).conversations[0].messages.map((m: any) => m.status))
+    .toEqual(['complete', 'complete', 'complete', 'cancelled', 'complete', 'running']);
+  await expect(stop).toBeVisible();
+  await finish(page, second, 'Yes, lime too.');
+  await expect(page.locator('.message:not(.user)').last()).toContainText('Yes, lime too.');
+  await expect
+    .poll(async () => (await saved(page)).conversations[0].messages.at(-1).status)
+    .toBe('complete');
+  const stopped = await page.evaluate(() => (window as any).cancelCalls);
+  expect(stopped.map(({ runId }: { runId: string }) => runId)).toEqual([first]);
+});
+
 test('a chat in History that another chat writes to comes back to Active', async ({ page }) => {
   await mockDesktop(page);
   await page.goto('/');

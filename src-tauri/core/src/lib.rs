@@ -365,9 +365,12 @@ pub async fn release_owned_work(app: &App) {
     app.state::<pool::Pool>().shutdown().await;
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-        if owned_tokens(app).is_empty() && !providers::ending() {
+        let left = owned_tokens(app);
+        if left.is_empty() && !providers::ending() {
             break;
         }
+        // What began in the moment before, such as a turn a chat's CLI began by itself, ends too.
+        left.iter().for_each(CancellationToken::cancel);
     }
     // The devices whose replies these were hear that they stopped.
     devices::settle(app, std::time::Duration::from_secs(5)).await;

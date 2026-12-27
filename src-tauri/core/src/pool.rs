@@ -643,9 +643,12 @@ impl Pool {
     /// Keep the process for the conversation's next reply, replacing any previous process of
     /// the same conversation. Every conversation keeps its own, however many are parked.
     pub async fn park(&self, conversation: &str, mut process: Process) {
-        process.park();
         let replaced = match self.0.lock() {
-            Ok(mut parked) => parked.insert(conversation.into(), process),
+            Ok(mut parked) => {
+                // In one step: a turn it begins at once is taken over from here (`take_serving`).
+                process.park();
+                parked.insert(conversation.into(), process)
+            }
             Err(_) => Some(process),
         };
         if let Some(replaced) = replaced {
@@ -698,7 +701,7 @@ impl Pool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::process::Stdio;
 
@@ -733,7 +736,7 @@ mod tests {
             .stderr(Stdio::piped());
         command.spawn().unwrap()
     }
-    fn process(id: &str) -> Process {
+    pub(crate) fn process(id: &str) -> Process {
         Process::new(exe(), idle_child(), format!("fingerprint-{id}"), id.into()).unwrap()
     }
 

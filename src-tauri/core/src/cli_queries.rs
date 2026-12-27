@@ -145,7 +145,11 @@ pub async fn claude_usage(
     directory: &Path,
     cancel: CancellationToken,
 ) -> Result<(Value, Option<Value>), String> {
-    let exe = resolve("claude").await?;
+    let exe = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err("Usage query cancelled".into()),
+        exe = resolve("claude") => exe?,
+    };
     let mut command = exe.command();
     command
         .current_dir(directory)

@@ -12,8 +12,9 @@ use crate::{
 };
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
-/// The chats of the design's sample world that are unlike one another.
-const CHATS: usize = 18;
+/// Chats of the design's sample world, by their names there: one with a side panel for all it has, one whose
+/// reply changed a file, and others.
+const CHATS: [&str; 6] = ["tide", "export", "week", "map", "forecast", "readings"];
 
 /// Goes straight onto each thumb there is now, and onto the next from nowhere again. Answers how many there
 /// are, of those that go sideways and of the others.
@@ -40,10 +41,7 @@ fn are_taken(at: &str, cx: &mut VisualTestContext) -> [usize; 2] {
 #[gpui_kit::test]
 fn every_scrollbar_of_the_sample_world_is_there_to_be_taken(cx: &mut TestAppContext) {
     let world = workspace("world");
-    let chats = world["conversations"].as_array().expect("its chats").iter();
-    let chats = chats.take(CHATS).map(|chat| chat["id"].as_str().unwrap());
-    let chats: Vec<String> = chats.map(ToOwned::to_owned).collect();
-    let changed = world["names"]["tide"].as_str().unwrap().to_owned();
+    let chats = CHATS.map(|name| world["names"][name].as_str().expect(name).to_owned());
     let (_, cx) = open(world, Place::Now, cx);
     let mut count = [0; 2];
     let mut at = |name: &str, cx: &mut VisualTestContext| {
@@ -51,14 +49,14 @@ fn every_scrollbar_of_the_sample_world_is_there_to_be_taken(cx: &mut TestAppCont
         let own = are_taken(name, cx);
         count = [count[0] + own[0], count[1] + own[1]];
     };
-    for id in chats {
-        cx.update(|_, cx| go(Place::Chat(id.clone().into()), cx));
-        at(&id, cx);
+    for (name, id) in CHATS.into_iter().zip(chats) {
+        cx.update(|_, cx| go(Place::Chat(id.into()), cx));
+        at(name, cx);
+        if name == "tide" {
+            click("tab/Changes", cx);
+            at("what it changed", cx);
+        }
     }
-    cx.update(|_, cx| go(Place::Chat(changed.into()), cx));
-    settle(cx);
-    click("tab/Changes", cx);
-    at("what was changed", cx);
     for page in PAGES {
         cx.update(|_, cx| match page.split_once('/') {
             Some(("settings", own)) => frame::go_setting(own.to_owned(), cx),

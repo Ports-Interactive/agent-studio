@@ -126,6 +126,13 @@ others.waiting = shows('waiting', 'one', [], { createdAt: world.now, backgroundW
   { type: 'activity', text: '', tool: { id: 'claude:awaits', revision: 1, category: 'tool', name: 'Wait for background tasks', status: 'complete', startMs: 20_000, elapsedMs: 400, facts: [{ label: 'Tasks', value: 'b1' }], sources: [], agents: [] } },
   { type: 'markdown', text: 'The wind stands under the tide at every station now, by the hour. Where a reading is missing its bar stays out, and the line above goes on without it.\n\nThe first version drew them side by side, which a phone had no room for:\n\n- the hours were cut at the right\n- two bars shared a line\n\nThe checks are running.' },
 ]);
+/** What a command left running tells, in lines wider than their box: its bar comes with the pointer. */
+others.wide = shows('wide', 'one', [], { status: 'complete', durationMs: 64_000, blocks: [
+  { type: 'activity', text: '', tool: { id: 'wide-1', revision: 1, category: 'tool', name: 'Bash', operation: 'command', commandRun: true, shell: 'bash', status: 'complete', detail: 'Build the page for each station', command: 'npm run build -- --stations all', startMs: 4000, elapsedMs: 900, output: { lines: 2, bytes: 260 }, facts: [], sources: [], agents: [] } },
+  { type: 'markdown', text: 'The build runs in the background.' },
+] });
+const told = 'Command running in background with ID: b7k2m. Output is being written to: C:\\Projects\\tidepool\\logs\\build-of-every-station.output\nThe session stays in C:\\Projects\\tidepool; what the command does to its folder is none of the next ones’, whichever they are.';
+const wideBar = 'thumb/across/wide reply/work//came/wide-1/printed';
 /** What an agent looked at on its way, whose reply runs. */
 const looked = shows('saw', 'one', [], { createdAt: world.now }, saw.calls);
 const opened = (id, list) => ['click', saw.lineOf(looked.messages[1].id, id, list)];
@@ -162,6 +169,8 @@ const printing = replies.at(-1).id;
 MORE.prints = MORE.printed = prints.inWindow(world, printing);
 MORE.reads = { ...kinds([others.reads]), answers: { ...world.answers, read_tool_output: { $by: [[{ toolId: 'read-4' }, printed(found.join('\n'))], [{ toolId: 'read-9' }, printed(found.join('\n'))], [{}, printed(lines.join('\n'))]] } } };
 MORE.read = MORE.readall = MORE.readtime = MORE.reads;
+MORE.wide = { ...kinds([others.wide]), answers: { ...world.answers, read_tool_output: { $by: [[{}, printed(told)]] } } };
+MORE.widebar = MORE.wideheld = MORE.wide;
 MORE.saw = { ...kinds([looked]), answers: saw.answers(world, (index) => picture(five.toolId, index)) };
 MORE.sawone = MORE.sawlist = MORE.sawlook = MORE.saw;
 /** The chat whose replies used skills and memories. */
@@ -223,6 +232,9 @@ const PLACES = {
   mails: ['mails', ['click', 'mails reply/work//history'], ['away']],
   readtime: ['reads', ['click', 'tile/time'], ['click', 'time/more/reply'], ['wheel', 'time/copy-reply', 8], ['away']],
   chat: [chat('tide')],
+  wide: ['wide', ['click', 'wide reply/work//history'], ['away']],
+  widebar: ['wide', ['click', 'wide reply/work//history'], ['hover', wideBar]],
+  wideheld: ['wide', ['click', 'wide reply/work//history'], ['press', wideBar]],
   saw: ['saw'],
   sawone: ['saw', opened('before'), ['away']],
   sawlist: ['saw', opened('after', true), opened('porto-novo'), ['away']],

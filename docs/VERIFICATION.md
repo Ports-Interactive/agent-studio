@@ -1,5 +1,18 @@
 # Verification — 2026-09-08
 
+## An artifact has a size of its own beside its chat, on 2.0 — 2026-12-26
+
+The user, on 2.0.2: "Can you separate the width of the artifact and the details panel on the right rather than them having shared width".
+
+- Cause: 1.x had a width for artifacts, one for sub-agents and one beside a workflow. The design of 2.0 made one of the three, and every edge at the right changed that one.
+- Change (`native/src/look`, `frame`, `panel`, `panels`): the side panel has two sizes, each with an edge of its own. One is of what a reply made: an artifact, a visual or a file. The other is of its tabs and all they tell, a sub-agent and a pull request too, and the settings beside a workflow's graph share it as before. Below the page the same holds for the heights. A look that an earlier build kept has both as large as its one, and so have the looks its reader kept. The design's page here has both as well (`side.js`).
+- Found on the way, and mended with it: what was there before stands until the next chat is read, but only in a box of the size it was drawn in. Where one chat had its panel open and the other had none, that box changed at once: the messages were gone until the next chat was there. 2.0.2 did that already, and two widths would have done it between most chats. The panel stands with its chat now, as wide as it was and as it was drawn, takes no press meanwhile, and both give way in the same frame (`Shown::turn`, `Nav::chat_on_screen`).
+- Tests: the two edges, what Undo takes back, another chat, below the page, one panel for all chats, and an artifact that opens by itself while the other edge is held; a look kept before; a workflow's chat that has an artifact; three chats, with an artifact, with its tabs and with no panel, each gone to from each other while it is still read; a panel whose chat is deleted meanwhile, and a press on one that stands. The film of every frame (`shell_tests/swaps.rs`) holds what stands to its place in each of its tours now. With each of the twelve parts of the change taken out alone, a test fails.
+- All 1,832 of `native` pass on the merged code, 22 opt-in ones ignored. Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; the unit tests that read the documents, the rules and the native sources. Beside the design, `results` and `page` of `dump.mjs` and `window.mjs`: at the first look the panel and the chat lie where they did.
+- In a real window with a real WebView2 (on a desktop nobody sees), `native-web-smoke whole`: the edge of a page is dragged 180 pixels with the mouse, the page fills its new room, the tabs are as wide as before, theirs is dragged, and the page is as it was made once it opens again. `native-window-smoke` passes with the app itself.
+- Mine to choose, and not confirmed: visuals and files go with artifacts, and sub-agents, pull requests and a workflow's steps with the tabs; the two begin as wide as the panel was, and not by the width 1.x still keeps for artifacts.
+- 1.x and the Viewer have a width for artifacts and one for sub-agents all along, and stay as they are.
+
 ## A chat opens in the tab that shows — 2026-12-26
 
 The user, on 2.0.2: "Instead of opening many tabs by default everytime I create or open a new chat, can you "resuse"/swap in place the tab by default?"

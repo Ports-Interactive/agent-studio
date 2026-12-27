@@ -168,6 +168,18 @@ const signedOut = (name) => {
   return { accounts: { ...world.accounts, statuses: { ...statuses, [connectionId]: { ...statuses[connectionId], auth: 'login' } } } };
 };
 MORE.out = signedOut('forecast');
+/** A chat the app compacted while it was at rest, an hour after its last reply. */
+MORE.compacted = {
+  conversations: world.conversations.map((one) => {
+    if (one.id !== chat('forecast')) return one;
+    const { settings, modelName, usage } = one.messages.at(-1), own = { idleCompact: true, status: 'complete', createdAt: world.now };
+    const compactions = [{ id: 'k', revision: 2, status: 'complete', trigger: 'manual', preTokens: 312_400, usageRevision: 1 }];
+    const asked = { id: 'compacts', role: 'user', blocks: [{ type: 'markdown', text: '/compact' }], ...own };
+    const reply = { id: 'compacted', role: 'assistant', compact: true, runId: 'compacted run', settings, modelName, blocks: [], durationMs: 76_000, compactions, ...own };
+    return { ...one, messages: [...one.messages, asked, { ...reply, usage: { ...usage, revision: 2, contextInput: 59_300, costUsd: 0.21 } }] };
+  }),
+};
+MORE.compactedtime = MORE.compacted;
 /** Chats put away, five of them of two projects and of none, snoozed since the app started last, the first of those
     last. */
 const snoozed = ['forecast', 'radio', 'neap', 'photo', 'left'].map(chat), putAway = [...snoozed, chat('names')];
@@ -292,6 +304,8 @@ const PLACES = {
   palette: [chat('tide'), ['click', 'search']],
   menu: [chat('tide'), ['click', 'more']],
   ended: [chat('forecast')],
+  compacted: [chat('forecast')],
+  compactedtime: [chat('forecast'), ['click', 'strip/total'], ['away']],
   changes: [chat('tide'), ['click', 'tab/Changes']],
   results: [chat('tide'), ['click', 'tab/Results']],
   details: [chat('tide'), ['click', 'tab/Details']],

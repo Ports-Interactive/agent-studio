@@ -1,5 +1,34 @@
 # Verification — 2026-09-08
 
+## A compaction leaves the last reply its time, on 2.0 — 2026-12-27
+
+The user, on 2.0.3, with a picture of "Compacted while idle, 906.4K → 59.3K tokens" above a line of 1m 16s in grey: "I noticed that after the agent automatically compacts it "loses" the time usage of the last round, can you fix that?"
+
+- Cause: the line over the message box told of the chat's last reply, and a compaction is saved as one. The time of the reply before it was there all along, under that reply. Of the user's 2,526 chats 103 ended in a compaction the app had made while they were at rest; the newest showed 77 seconds in place of 4 h 38 min. Time and cost in the side panel opened at the compaction too, and "3 new" on the way to the end went with it.
+- Change: all three go by the last reply that is no compaction (`Chat::latest_work`), the app's own or one the user asked for, while it runs and after it. So the line keeps that reply's time and bar, the files it changed and its plan. The compaction stands one step after it in Time and cost, with its own time, and counts in the chat's as before.
+- Looked for elsewhere, and found right: a chat compacted in the middle of a reply loses nothing (of 936 saved replies that recorded their time and their length, all but one, which was stopped, have the two within 5 seconds); the marks and times of the sidebar and of Now left the app's own compactions out already; and the page the phone uses shows a reply's time beneath that reply alone.
+- Tests: four of the window's, each of which fails without its part of the change. The app saves the chat with a compaction that runs and one that is done, its own and the user's, and the line stays as it was, until the next reply.
+- Checks of the merged code on Windows 11, beside other chats' builds:
+  - `native`: all 1,956 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and, before what came to 2.0 meanwhile, for `aarch64-apple-darwin`; `cargo fmt --check`; the page's unit tests that read documents, rules or the window's sources, one of which failed once while two builds began, most likely by its limit of 5 seconds, and passed the four times after.
+  - Pictured before that merge (`window.mjs`, with two new places, `compacted` and `compactedtime`): the line of the design's sample is the same to the pixel with a compaction after its reply and without. Copies of three of the user's own chats that end in one show 23m 14s, 1h 58m and 2h 28m, as their last replies took, and no longer the 1m 09s, 42s and 57s of the compactions.
+- Choice of mine, not confirmed: a `/compact` the user asks for leaves the line alone as well. Its row says how long it runs.
+- Not exercised: a compaction by the app itself in a build of this, which takes an hour at rest, and a Mac.
+
+## Snoozed chats of History stand on the same ground as Back again, on 2.0 — 2026-12-27
+
+The user: "For snoozed chats in the history also show the background like they do on the chats view."
+
+- Reading: Chats lists snoozed chats that are back under **Back again**, a rounded box on the ground of a row under the pointer; History's **Snoozed** (from 2026-12-26) had the same heading but its rows lay bare on the list, one line of the engine each, while Back again's are one line together, the whole box.
+- Change (`native/src/sidebar/lines.rs`, `native/src/sidebar/list/near.rs`): beneath the snoozed rows of History, in the order they show, one box lies behind them as they are drawn, from the heading to 6 px under the last, the room `BACKS` gives Back again too. It is drawn once from where its first and last lines lie, whichever of them are on their way, and so slides and fades with them. Folded, only the heading stands in it, with no room beneath. The page of the design does the same (`side.js`, `parts.css`).
+- Tests: the room beneath the group in the layout, for one project and for two, folded and not (`lines/tests.rs`); the box itself, from its heading to 6 px beneath its last row, the color of Back again's, folded away with none beneath, and none of the pinned chats or of another row alone (`sidebar/tests/chats.rs`); the random lists of `list/changes.rs` and `list/places.rs`, tens of thousands of changes, have the room beneath the snoozed ones too.
+- Reviewed by GPT-6.3 Astra at max reasoning before the push, over four rounds, each finding real and mended, with a test that fails without it (`sidebar/list/near.rs`, `sidebar/list/keeping.rs`, `sidebar/tests/places.rs`):
+  - The box crashed the window (`must call prepaint before paint`) as its heading came in on its own fade, since it was wrapped to fade after it was already placed, not before, as every other row is.
+  - As another device adds a snoozed chat of a project not there before, last of them, the box covered the chats pinned beneath them for the time those took to clear its place, since its own last row, new, is there at once while what gives way below it still slides.
+  - Its end now stops where what follows has cleared, but the first try at that took blank room left by something else for room it had to leave between them, and so could cut the box short of its own last row while that still slides into its place. Where it ends is now one function (`box_end`), of three numbers, tested by itself against what both of these found.
+  - As a chat is snoozed and another is pinned in the same sync, the box ended at the new pinned heading, itself just come and so already in its place, rather than at the folder still on its way beneath that: it now looks past what is itself still coming in for the first time (`Sliding::is_new`), to the first line that is not. A first try at this measured the room between them from however far it had to look, which left the box too short to cover a row already beneath its heading, and once looked for "not yet fully showing" rather than "new", which passed over a line still finishing an earlier fade while it also moves: both are mended too.
+- Checks on the merged code, on Windows 11, beside other chats' builds: all of `native` passes with the fix, 22 opt-in ones ignored, `web::files`'s included once `native-web.mjs` had made what it needs; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+- Beside the design (`dump.mjs` and `window.mjs`, `snoozed` and `back`): the box is on the same ground, color and corner as Back again's in Chats, looked at in the first look.
+
 ## An artifact its reader closed opens again, on 2.0 — 2026-12-27
 
 The user, on 2.0.3: "I noticed artifacts don't reopen automatically if I close them previously, but the agent updates or create a new one, can you fix that?"

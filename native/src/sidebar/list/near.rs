@@ -8,7 +8,7 @@ use crate::{
     sidebar::{
         flights::{Laid, Shared},
         headings::{self, Heading},
-        lines::{Empty, Line},
+        lines::{BACKS, Empty, Line},
         rows::{self, Drawing},
         state::{folder_key, lists, section_key},
     },
@@ -24,6 +24,16 @@ use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
 };
+
+/// Where a group's box ends by now, given where its own last line ends, with what it still has to move,
+/// and what (if anything) follows it: its top, how far that still has to move, and the gap the two were
+/// given. It never goes past what has yet to clear, however much blank room lies beyond that gap.
+fn box_end(own_end: f32, following: Option<(f32, f32, f32)>) -> f32 {
+    match following {
+        Some((top, by, gap)) => own_end.min(top + by - gap),
+        None => own_end,
+    }
+}
 
 /// The lines, of which only those near the screen are drawn.
 pub(super) struct Lines {
@@ -323,6 +333,57 @@ impl Element for Lines {
             element
         };
         let (mut drawn, mut lifted) = (Vec::new(), Vec::new());
+        // The snoozed chats of History stand in a box, as those that are back atop Active do, however
+        // many lines of theirs show and wherever some of them are on their way: one picture behind them
+        // all, since each line is drawn by itself.
+        if let Some(start) = (self.shown.lines.get(1))
+            .filter(|placed| placed.line == Line::Snoozed)
+            .map(|_| 1_usize)
+        {
+            let lines = &self.shown.lines;
+            let end = lines[start + 1..]
+                .iter()
+                .position(|placed| placed.line.is_heading())
+                .map_or(lines.len(), |at| start + 1 + at);
+            let by = |at: usize, cx: &App| match &sliding {
+                Some(sliding) => sliding.by(at, now, &look),
+                None => slide(at, cx).unwrap_or(0.),
+            };
+            let shows = |at: usize| {
+                sliding
+                    .as_ref()
+                    .map_or(1., |sliding| sliding.shows(at, now, &look))
+            };
+            let (top_by, bottom_by) = (by(start, cx), by(end - 1, cx));
+            // Folded away, only its heading stands in the box.
+            let extra = if end > start + 1 { BACKS[0] } else { 0. };
+            let box_top = lines[start].top;
+            let settled_bottom = lines[end - 1].bottom() + extra;
+            // One that is new to the list is already where it belongs, whatever still keeps it from
+            // showing whole, so it says nothing of what has yet to clear: what does is the first after
+            // it that is not, on its way or not.
+            let is_new = |at: usize| sliding.as_ref().is_some_and(|sliding| sliding.is_new(at));
+            let following = (end..lines.len()).find(|at| !is_new(*at)).map(|at| {
+                // The gap the group was given after it, as though neither had any blank room left
+                // beside it: a hole under this group, left as something else went by itself, is room
+                // its box may still take, and never what it has to leave between them.
+                let gap = self.shown.flow[end].top - self.shown.flow[end - 1].bottom() - extra;
+                (lines[at].top, by(at, cx), gap)
+            });
+            let box_bottom = box_end(settled_bottom + bottom_by, following);
+            let height = (box_bottom - box_top - top_by).max(0.);
+            if box_top + top_by < bottom + aside && box_bottom > top - aside {
+                let shade = el("div.backs").style("width:100%;height:100%;margin:0;padding:0");
+                // Faded first: what `place` was given is already laid out and drawn, so that nothing
+                // may wrap it again after.
+                let shade = match shows(start) < 1. {
+                    true => faded(shade.into_any_element(), shows(start)).into_any_element(),
+                    false => shade.into_any_element(),
+                };
+                let shade = place(shade, (0., box_top, height), top_by, window, cx);
+                drawn.push(shade);
+            }
+        }
         if let Some(item) = &held {
             let first = &self.shown.lines[item.lines.start];
             let ring = gpui_kit::BoxShadow {
@@ -435,5 +496,32 @@ impl Element for Lines {
                 });
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::box_end;
+
+    #[test]
+    fn a_box_never_passes_what_has_yet_to_clear() {
+        // A new last row, at once where it belongs; what follows still has 42 to go, from 117 to 159,
+        // ten beyond where the box will end once it gets there.
+        assert_eq!(box_end(149., Some((159., -42., 10.))), 107.);
+        assert_eq!(box_end(149., Some((159., 0., 10.))), 149.);
+    }
+
+    #[test]
+    fn a_hole_beneath_it_is_room_it_may_take() {
+        // The last row slides up 28 to close up beneath its own row, while what follows stays, since
+        // the room the row between them left is kept there rather than closed up: that is room the box
+        // may still reach into, down to where its own row is by now.
+        assert_eq!(box_end(135. + 28., Some((173., 0., 10.))), 163.);
+        assert_eq!(box_end(135., Some((173., 0., 10.))), 135.);
+    }
+
+    #[test]
+    fn with_nothing_after_it_goes_where_its_own_row_does() {
+        assert_eq!(box_end(200. + 15., None), 215.);
     }
 }

@@ -413,6 +413,41 @@ fn the_time_of_a_reply_leads_to_the_ones_beside_it(cx: &mut TestAppContext) {
     assert_eq!(place, Place::Usage);
 }
 
+/// It opens at the last reply, which one that only compacted the chat is not. That stands after it, with its own time.
+#[gpui_kit::test]
+fn the_time_of_a_compacted_chat_opens_at_the_reply_before_that(cx: &mut TestAppContext) {
+    let compacts = |id: &str| {
+        let compaction =
+            json!({ "id": "k", "revision": 1, "status": "complete", "trigger": "manual" });
+        let more = json!({ "compact": true, "idleCompact": true, "durationMs": 76_000,
+            "blocks": [], "compactions": [compaction] });
+        reply(id, more)
+    };
+    let mut messages = worked();
+    messages.as_array_mut().unwrap().push(compacts("compacts"));
+    let mut desk = open(messages, cx);
+    desk.click("tile/time");
+    desk.is_seen("Reply 2 of 3");
+    desk.is_seen("1m 00s in all");
+    desk.click("time/Next");
+    desk.is_seen("Reply 3 of 3");
+    desk.is_seen("1m 16s in all");
+    desk.click("time/Before");
+    desk.is_seen("Reply 2 of 3");
+    // One that is asked for shows.
+    desk.cx.update(|_, cx| {
+        let at = At::of("time", "compacts");
+        crate::frame::show_in_panel(Tab::Work, Some(at), cx);
+    });
+    settle(desk.cx);
+    desk.is_seen("Reply 3 of 3");
+    // Where there is no other, its is what there is.
+    let mut desk = open(json!([compacts("alone")]), cx);
+    desk.click("tile/time");
+    desk.is_seen("Reply 1 of 1");
+    desk.is_seen("1m 16s in all");
+}
+
 /// What Codex's replies cost is worked out from their credits, as the report of costs has it, and a chat
 /// that nothing is known of says nothing.
 #[gpui_kit::test]

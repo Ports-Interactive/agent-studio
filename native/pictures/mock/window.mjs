@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import * as knew from './knew.mjs';
+import * as long from './long.mjs';
 import * as prints from './prints.mjs';
 import * as saw from './saw.mjs';
 
@@ -126,6 +127,12 @@ others.waiting = shows('waiting', 'one', [], { createdAt: world.now, backgroundW
   { type: 'activity', text: '', tool: { id: 'claude:awaits', revision: 1, category: 'tool', name: 'Wait for background tasks', status: 'complete', startMs: 20_000, elapsedMs: 400, facts: [{ label: 'Tasks', value: 'b1' }], sources: [], agents: [] } },
   { type: 'markdown', text: 'The wind stands under the tide at every station now, by the hour. Where a reading is missing its bar stays out, and the line above goes on without it.\n\nThe first version drew them side by side, which a phone had no room for:\n\n- the hours were cut at the right\n- two bars shared a line\n\nThe checks are running.' },
 ]);
+/** A reply of hours whose words are longer than their lines, and the same while it runs. */
+others.long = shows('long', 'one', [], long.ended);
+{
+  const [calls, own] = long.runs(world.now);
+  others.longruns = shows('longruns', 'one', [], own, calls);
+}
 /** What an agent looked at on its way, whose reply runs. */
 const looked = shows('saw', 'one', [], { createdAt: world.now }, saw.calls);
 const opened = (id, list) => ['click', saw.lineOf(looked.messages[1].id, id, list)];
@@ -221,6 +228,7 @@ const PLACES = {
   read: ['reads', ['click', 'reads reply/work//history'], ['click', 'reads reply/work//tool:read-2'], ['away']],
   readall: ['reads', ['click', 'reads reply/work//history'], ['click', 'reads reply/work//looks:read-5'], ['away']],
   mails: ['mails', ['click', 'mails reply/work//history'], ['away']],
+  long: ['long', ['click', 'long reply/work//history'], ['away']],
   readtime: ['reads', ['click', 'tile/time'], ['click', 'time/more/reply'], ['wheel', 'time/copy-reply', 8], ['away']],
   chat: [chat('tide')],
   saw: ['saw'],

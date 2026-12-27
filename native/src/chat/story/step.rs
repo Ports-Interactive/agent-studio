@@ -196,7 +196,7 @@ impl Told {
         let own = el("code.st-path");
         let own = match self.path {
             true => code::path(own, &what).says(what),
-            false => own.child(what),
+            false => own.child(el("span").child(what)),
         };
         match &self.hint {
             Some(hint) => own.title(hint.clone()),

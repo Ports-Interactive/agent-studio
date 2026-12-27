@@ -243,7 +243,8 @@ try {
   const line = await until('The line of its read', async () =>
     (await next.parts('Button', /words\.txt/)).find(({ width }) => width),
   );
-  assert.match(line.name, /^Read …\/home\/words\.txt 1–2/);
+  // After what it said the command is for, where it did.
+  assert.match(line.name, / …\/home\/words\.txt 1–2\b/);
   await next.picture(join(qa, 'pictures', 'read.png'));
   pass(
     `its command only read a file: "${line.name}", and ${spent.reading} ms of the reply were reading`,

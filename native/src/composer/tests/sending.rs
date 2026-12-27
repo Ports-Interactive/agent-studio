@@ -678,43 +678,38 @@ fn a_chat_that_goes_while_it_is_read_is_waited_for_no_more(cx: &mut TestAppConte
     for way in ["here", "elsewhere", "unread"] {
         let mut stand = failed(cx);
         stand.app.holds("adopt_chats");
-        // Another is read first, for which this one waits.
-        assert!(tries(&mut stand, "one") && tries(&mut stand, "two"));
-        let answers = |stand: &mut Stand| {
-            let one = stand.app.chat("one").unwrap();
-            stand.app.release("adopt_chats", Ok(hands("one", one)));
-            settle(stand.cx);
-        };
-        match way {
-            "here" => stand.cx.update(|_, cx| {
+        // Another is read first, for which all that follows waits.
+        assert!(tries(&mut stand, "one"));
+        if way == "here" {
+            stand.cx.update(|_, cx| {
                 let workspace = cx.model().workspace.clone();
                 workspace.update(cx, |workspace, cx| {
-                    workspace.remove_chats(&["two".into()], cx)
+                    workspace.remove_chats(&["two".into()], cx);
                 });
-            }),
-            _ => {
-                stand.cx.update(|_, cx| {
-                    let client = cx.model().client.clone();
-                    client.tell(
-                        "studio-sync",
-                        &json!({ "chats": [], "removed": ["two"] }),
-                        cx,
-                    );
-                });
-                answers(&mut stand);
-                assert!(stand.cx.update(|_, cx| history::is_answering("two", cx)));
-                let came = match way {
-                    "elsewhere" => Ok(hands("two", Value::Null)),
-                    _ => Err("The disk is gone.".into()),
-                };
-                stand.app.release("adopt_chats", came);
-            }
+            });
         }
+        assert!(tries(&mut stand, "two"));
+        if way != "here" {
+            stand.cx.update(|_, cx| {
+                let client = cx.model().client.clone();
+                let gone = json!({ "chats": [], "removed": ["two"] });
+                client.tell("studio-sync", &gone, cx);
+            });
+        }
+        let one = stand.app.chat("one").unwrap();
+        stand.app.release("adopt_chats", Ok(hands("one", one)));
         settle(stand.cx);
-        assert!(
-            !stand.cx.update(|_, cx| history::is_busy("two", cx)),
-            "{way}"
-        );
+        let is_busy = |stand: &mut Stand| stand.cx.update(|_, cx| history::is_busy("two", cx));
+        if way != "here" {
+            assert!(is_busy(&mut stand), "it is asked about still");
+            let came = match way {
+                "elsewhere" => Ok(hands("two", Value::Null)),
+                _ => Err("The disk is gone.".into()),
+            };
+            stand.app.release("adopt_chats", came);
+            settle(stand.cx);
+        }
+        assert!(!is_busy(&mut stand), "{way}");
         let sent = stand.sent();
         assert!(
             sent.iter().all(|ask| ask["conversationId"] != "two"),
@@ -727,22 +722,17 @@ fn a_chat_that_goes_while_it_is_read_is_waited_for_no_more(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn a_chat_that_changed_while_it_was_read_is_not_compacted(cx: &mut TestAppContext) {
     let mut stand = failed(cx);
-    stand.cx.update(|_, cx| {
-        let workspace = cx.model().workspace.clone();
-        workspace.update(cx, |workspace, _| workspace.read_again(&"one".into()));
-    });
-    settle(stand.cx);
+    // Its context could not be compacted.
     let mut compacts = stand.app.chat("one").unwrap();
     compacts["messages"][1]["compact"] = true.into();
-    stand.app.holds("adopt_chats");
+    let taken = hands("one", compacts.clone());
+    stand.app.answers("adopt_chats", move |_| Ok(taken.clone()));
     stand.cx.update(|_, cx| {
         let client = cx.model().client.clone();
         client.tell("studio-sync", &json!({ "chats": ["one"] }), cx);
     });
-    stand
-        .app
-        .release("adopt_chats", Ok(hands("one", compacts.clone())));
     settle(stand.cx);
+    stand.app.holds("adopt_chats");
     assert!(tries(&mut stand, "one"));
     // Another account is chosen for it meanwhile.
     stand.cx.update(|_, cx| {
@@ -754,7 +744,8 @@ fn a_chat_that_changed_while_it_was_read_is_not_compacted(cx: &mut TestAppContex
             workspace.change_chat("one", another, cx);
         });
     });
-    stand.app.goes_on("adopt_chats");
+    compacts["settings"]["connectionId"] = "another".into();
+    stand.app.release("adopt_chats", Ok(hands("one", compacts)));
     settle(stand.cx);
     assert!(stand.sent().is_empty());
     assert!(!stand.cx.update(|_, cx| history::is_busy("one", cx)));

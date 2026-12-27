@@ -607,6 +607,7 @@
     followPage,
     leaveChats,
     newestPage,
+    renewElsewhere,
     panelRoom,
     shownId,
     showOpened,
@@ -1472,6 +1473,8 @@
     const held = reply.publishedArtifacts?.find((card) => card.id === id)?.revision ?? 0;
     const before = event.live ? newestPage(conversation.messages, id)?.version : undefined;
     applyRunEvent(reply, event);
+    const isNews = replyOpens.isNews(chat, reply.id, id, revision, here ? held : 0);
+    if (isNews && !event.live) renewElsewhere(artifactViews, chat, id);
     const newest = newestPage(conversation.messages, id);
     if (!newest) return;
     // A page that follows what is written to it stays loaded, if it showed all there was before.
@@ -1487,7 +1490,7 @@
       shown.page = { ...newest.page };
       shown.version = newest.version;
     }
-    if (!event.open || !replyOpens.opens(chat, reply.id, id, revision, here ? held : 0)) return;
+    if (!event.open || !isNews || !replyOpens.mayOpen(chat, reply.id, id)) return;
     const account = pageAccount((reply.settings ?? conversation.settings).connectionId);
     if (account)
       openReported(chat, {

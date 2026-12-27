@@ -570,6 +570,66 @@ test('an artifact that follows what is written to it stays loaded, until it is p
   await finish(page, run, 'The tracker is up to date.');
 });
 
+// Reported 2026-12-27: "if I have the artifact opened and then the agent updates it, it keeps
+// showing the older version (doesn't refresh)". An artifact is private to the account that published
+// it, so an agent on another account has a chat it starts publish it, and several chats work on one.
+test('an artifact another chat publishes loads again where it is open @webkit', async ({
+  page,
+}) => {
+  await open(page);
+  const panel = claudeViewer(page);
+  const load = async () => (await lastPageRequest(page))?.load;
+  const theirs = { ...report, title: 'Quarterly report, with figures' };
+  // One chat has it beside it, and another works on the same one.
+  await newChat(page);
+  const helper = await ask(page, 'Put the figures into the report');
+  await newChat(page);
+  const run = await ask(page, 'Publish the quarterly report');
+  await emit(page, run, publish(report, 1));
+  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  await expect.poll(async () => (await lastPageRequest(page))?.bounds ?? null).not.toBeNull();
+  await finish(page, run, 'It is published.');
+  // The reader is writing the next message.
+  await input(page).fill('Then compare it');
+  let last = await load();
+  const again = async () => {
+    await expect.poll(load).not.toBe(last);
+    last = await load();
+    expect((await lastPageRequest(page)).url).toBe(report.url);
+  };
+  // Heard again, or written to a page that shows such writes by itself, it stays loaded.
+  const stays = async () => {
+    await expect.poll(async () => (await lastPageRequest(page))?.bounds ?? null).not.toBeNull();
+    await page.waitForTimeout(300);
+    expect(await load()).toBe(last);
+  };
+  await emit(page, helper, publish(theirs, 1));
+  await again();
+  await emit(page, helper, publish(theirs, 1));
+  await stays();
+  await emit(page, helper, publish(notes, 1));
+  await stays();
+  await emit(page, helper, publish(theirs, 2, { live: true }));
+  await stays();
+  // What it may use, declared after it was published, is a version of it too, which opens nothing.
+  await emit(page, helper, publish(theirs, 3, { open: undefined }));
+  await again();
+  // It keeps the name its own chat's card has, and leaves the keyboard to who writes.
+  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  await expect(panel).toHaveClass(/docked/);
+  await expect(input(page)).toBeFocused();
+  await expect(input(page)).toHaveValue('Then compare it');
+
+  // Published while its reader is elsewhere, it loads again as they come back.
+  await newChat(page);
+  await expect(panel).toHaveCount(0);
+  await emit(page, helper, publish(theirs, 4));
+  await choose(page, 'Publish the quarterly report');
+  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  await again();
+  await finish(page, helper, 'The figures are in.');
+});
+
 test('a reloaded window opens only what its reply does from then on', async ({ page }) => {
   await open(page);
   const run = await ask(page, 'Publish the quarterly report');

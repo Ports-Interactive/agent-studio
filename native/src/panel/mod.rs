@@ -367,8 +367,8 @@ fn but_words(id: &SharedString, cx: &mut App) -> Option<(EntityId, u64)> {
     Some((chat.entity_id(), made_of((own.but_words(), does))))
 }
 
-/// The side panel in its box, with its edge, where the window shows it.
-pub fn side_box(window: &mut Window, cx: &mut App) -> Option<El> {
+/// The side panel in its box, with its edge, where the window shows it, and whether it lies over the page.
+pub fn side_box(window: &mut Window, cx: &mut App) -> Option<(El, bool)> {
     let lay = frame::lay(window, cx);
     let held = grip_held(edge_of(lay.made), window, cx);
     let (seen, stays) = {
@@ -380,7 +380,7 @@ pub fn side_box(window: &mut Window, cx: &mut App) -> Option<El> {
         // Pulled until it closed, it comes back as it is pulled out again before one lets go.
         let chat = seen.filter(|_| held)?;
         let edge = edge(&chat, lay, window, cx);
-        return Some(el("div.panel-box").key("panel-box").child(edge));
+        return Some((el("div.panel-box").key("panel-box").child(edge), false));
     };
     SidePanels::of(cx).update(cx, |sides, _| sides.lay_out(window));
     // They are read from now on, for its tabs and the head's chip.
@@ -424,11 +424,12 @@ pub fn side_box(window: &mut Window, cx: &mut App) -> Option<El> {
         false => place,
     };
     let place = place.children(edge).put(panel);
-    Some(match stays {
+    let place = match stays {
         // What only stands takes no press, which could be done to the next chat.
         true => place.put(div().absolute().inset_0().occlude()),
         false => place,
-    })
+    };
+    Some((place, over))
 }
 
 /// What stands in the panel in place of a tab: what it is called, and what is in it.

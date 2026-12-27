@@ -270,18 +270,19 @@ pub fn lay(window: &Window, cx: &App) -> Lay {
         true => STUDIO,
         false => 0.,
     };
-    let least = panel_least(window, cx);
-    let most_right = (fit.wide - side - studio - PAGE).max(least);
-    let made = shows_made(cx);
-    let right = own.panel.size(made).width;
-    let right = right.clamp(least, most_right).round();
     let inset = !fit.phone() && own.frame == look::arranged::Frame::Inset;
     let around = match (inset, side > 0.) {
         (false, _) => 0.,
         (true, true) => 7.,
         (true, false) => 14.,
     };
-    let page = fit.wide - side - studio - around;
+    let page = (fit.wide - side - studio - around).max(0.);
+    let least = panel_least(window, cx);
+    let most_right = (fit.wide - side - studio - PAGE).max(least);
+    let made = shows_made(cx);
+    let right = own.panel.size(made).width.clamp(least, most_right);
+    // With Customize open beside a wide sidebar there can be less than that for all of the page.
+    let right = right.min(page).round();
     let below = own.panel.at == PanelAt::Bottom;
     Lay {
         side,

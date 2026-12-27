@@ -155,8 +155,8 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 - `frame::keys`: what each key does and how it is written (`keys::of(Does::New, cx)`).
 - `frame::window_keys(window)` are the window's own buttons, at the end of whatever is topmost: the tabs, or without
   those the head of the page or of the side panel. Each is as wide as Windows has it and the last ends in the very corner
-  of what they stand in, so what stands beside them in a head gives way. What lies over a head they end has its own, and
-  those beneath are out of sight (`.covered` of the sheet).
+  of what they stand in, so what stands beside them in a head gives way, and what has no room there goes out at the other
+  side. What lies over a head they end has its own, and those beneath are out of sight (`.covered` of the sheet).
 - `sidebar::light_of(id, cx)` is a chat's one light, `sidebar::used(&row, &row, cx)` its print and account.
 - A page draws `el("div.view")` with its `header.head` and what is under it.
 
@@ -232,7 +232,7 @@ user's words on each round decide where the two differ. For the window:
 - The window's own buttons are 46 pixels wide each, as Windows has them and 1.x had (asked for on 2026-12-27: "Can you
   give a proper width to the top window buttons?"), and reach the corner of what they stand in. The design had drawn
   their icons 27 apart, and the window took that for the width of what one presses. The page's copy here has them as far
-  apart (`app.css`). Without tabs above they stand in the head of the side panel, where its own tabs draw together, leave
+  apart (`app.css`), and none in a window under 640 pixels, where it stands for a phone. Without tabs above they stand in the head of the side panel, where its own tabs draw together, leave
   out how much each holds and then scroll.
 - Artifacts, visuals and screens stay web content in the sandboxed views, drawn with the kit of the
   page (`made.js`, `made.css`).

@@ -62,20 +62,22 @@ fn near(one: Pixels, other: Pixels) -> bool {
 
 /// Each is as wide as the system's, from the upper edge of what they stand in down, and the last of them ends
 /// where that does: in its very corner a press closes the window. Nothing pushes them out of a window that is
-/// as narrow as can be, beside a sidebar as wide as it can be made.
+/// narrower than any, as one is that is zoomed in, beside a sidebar as wide as it can be made.
 #[gpui_kit::test]
 fn they_are_as_wide_as_the_systems_in_every_arrangement(cx: &mut TestAppContext) {
     if cfg!(target_os = "macos") {
         return;
     }
     let world = workspace("world");
-    let (chat, flow) = (name(&world, "/tide"), name(&world, "/flows/ship"));
+    let chat = name(&world, "/tide");
+    let [flow, run] = ["/flows/ship", "/flows/ship~1r9"].map(|path| name(&world, path));
     let (_, cx) = open(world, Place::Chat(chat.clone()), cx);
-    let places: [(&str, Place); 4] = [
+    let places: [(&str, Place); 5] = [
         ("a chat", Place::Chat(chat)),
         ("a page", Place::Now),
         ("a page with tabs", Place::Usage),
         ("a workflow", Place::Workflow(flow)),
+        ("a run", Place::Workflow(run)),
     ];
     for (tabs, frame, side, panel, [wide, high, sidebar]) in [
         (true, "inset", "left", "right", [1294., 860., 284.]),
@@ -85,7 +87,7 @@ fn they_are_as_wide_as_the_systems_in_every_arrangement(cx: &mut TestAppContext)
         (false, "full", "left", "right", [1294., 860., 284.]),
         (false, "inset", "right", "right", [1294., 860., 284.]),
         (false, "inset", "left", "bottom", [1294., 860., 284.]),
-        (false, "inset", "left", "right", [840., 640., 420.]),
+        (false, "inset", "left", "right", [640., 480., 320.]),
     ] {
         cx.simulate_resize(size(px(wide), px(high)));
         cx.update(|_, cx| {
@@ -96,7 +98,8 @@ fn they_are_as_wide_as_the_systems_in_every_arrangement(cx: &mut TestAppContext)
             look::set("panel.at", panel, cx);
             // As many buttons as the head of a chat can have.
             let head = ["archive", "snooze", "pin", "flow", "fork", "time"];
-            let head = head.into_iter().chain(["context", "more", "panel"]);
+            let more = ["context", "instructions", "find", "more", "panel"];
+            let head = head.into_iter().chain(more);
             look::set("head", json!(head.collect::<Vec<_>>()), cx);
         });
         for (called, to) in &places {
@@ -129,7 +132,8 @@ fn they_are_as_wide_as_the_systems_in_every_arrangement(cx: &mut TestAppContext)
     }
 }
 
-/// Customize stands at the end of the window, and what it lies beside keeps them.
+/// Customize stands at the end of the window, and what it lies beside keeps them, also where the sidebar leaves
+/// that less room than they take.
 #[gpui_kit::test]
 fn they_stay_while_the_window_is_customized(cx: &mut TestAppContext) {
     if cfg!(target_os = "macos") {
@@ -138,21 +142,24 @@ fn they_stay_while_the_window_is_customized(cx: &mut TestAppContext) {
     let world = workspace("world");
     let chat = name(&world, "/tide");
     let (_, cx) = open(world, Place::Chat(chat), cx);
-    cx.simulate_resize(size(px(1900.), px(900.)));
     cx.update(|_, cx| frame::customize("", cx));
-    for tabs in [true, false] {
-        cx.update(|_, cx| look::set("top.tabs", tabs, cx));
-        settle(cx);
-        assert!(place("panel/close", cx).is_some(), "the panel gave way");
-        let ends = place(if tabs { "tabs" } else { "sheet" }, cx).expect("the top");
-        assert!(ends.right() < px(1600.), "Customize is not there: {ends:?}");
-        let own = buttons(cx);
-        assert!(
-            near(own[0].left(), ends.right() - WIDE * 3.),
-            "{own:?} in {ends:?}"
-        );
-        assert_eq!(area(own[2].center(), cx), Some(WindowControlArea::Close));
-        are_told_once("customized", cx);
+    for (wide, sidebar, with_panel) in [(1900., 284., true), (900., 440., false)] {
+        cx.simulate_resize(size(px(wide), px(900.)));
+        cx.update(|_, cx| look::set("side.width", sidebar, cx));
+        for tabs in [true, false] {
+            cx.update(|_, cx| look::set("top.tabs", tabs, cx));
+            settle(cx);
+            let has_panel = place("panel/close", cx).is_some();
+            assert_eq!(has_panel, with_panel, "{wide} wide");
+            let ends = place(if tabs { "tabs" } else { "sheet" }, cx).expect("the top");
+            let studio = px(wide) - ends.right();
+            assert!(studio > px(300.), "Customize is not there: {ends:?}");
+            let own = buttons(cx);
+            let first = ends.right() - WIDE * 3.;
+            assert!(near(own[0].left(), first), "{own:?} in {ends:?}");
+            assert_eq!(area(own[2].center(), cx), Some(WindowControlArea::Close));
+            are_told_once("customized", cx);
+        }
     }
 }
 

@@ -58,8 +58,8 @@
 .as .winkeys i:nth-child(2) { background: none; box-shadow: inset 0 0 0 1.2px currentColor; border-radius: 1.5px; }
 .as .winkeys i:nth-child(3) { background: linear-gradient(45deg, transparent 46%, currentColor 46% 54%, transparent 54%), linear-gradient(-45deg, transparent 46%, currentColor 46% 54%, transparent 54%); }
 .as:not([data-panel='bottom']) .with-panel .main .winkeys, .as .covered .main .winkeys { display: none; }
-/* However much stands before them, they stay in the window: what cannot get narrower goes over the name. */
-.as .main .head:has(> .winkeys) > :is(.bar, .w-bars) { flex: 0 1 auto; justify-content: flex-end; }
+/* However much stands before them, they stay in the window: what has no room goes out at the other side. */
+.as .head:has(> .winkeys), .as .toptabs { justify-content: flex-end; }
 .as .panel .tabs { gap: 0; }
 
 /* One kind of tabs, everywhere. */

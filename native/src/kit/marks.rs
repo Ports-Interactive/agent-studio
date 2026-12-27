@@ -159,16 +159,18 @@ pub fn tabs_within<T: Clone + PartialEq + 'static>(
     let Shown { row, last } = kept.read(cx).clone();
     let handle = row.clone();
     let shows = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-        // Where the row lies is known before what is in it, and how far that is scrolled is no change.
+        // Where the row lies is known before what is in it, and how far that is scrolled, which is drawn by
+        // whole pixels of the display, is no change.
         let within = row.bounds();
-        let from = bounds.left() - within.left() - row.offset().x;
+        let scrolled = window.pixel_snap_point(row.offset());
+        let from = bounds.left() - within.left() - scrolled.x;
         let now = [from, bounds.size.width, within.size.width];
-        let is_as_it_was = last.get().is_some_and(|(before, lay)| {
+        let is_as_it_was = last.get().is_some_and(|before| {
             let near = |(was, is): (&Pixels, &Pixels)| (*was - *is).abs() < px(1.);
-            before == at && lay.iter().zip(&now).all(near)
+            before.at == at && before.lay.iter().zip(&now).all(near)
         });
         if !is_as_it_was {
-            last.set(Some((at, now)));
+            last.set(Some(Came { at, lay: now }));
             window.defer(cx, move |_, cx| ui::bring_into_view(bounds, within, cx));
         }
     };
@@ -176,12 +178,18 @@ pub fn tabs_within<T: Clone + PartialEq + 'static>(
     sideways_by(id, &handle, own, window, cx)
 }
 
-/// What a row of tabs is scrolled by. And which of them came into view last, with where it began in the row, how
-/// wide it was and how wide the row.
+/// What a row of tabs is scrolled by, and the one that came into view last.
 #[derive(Clone, Default)]
 struct Shown {
     row: ScrollHandle,
-    last: Rc<Cell<Option<(Option<usize>, [Pixels; 3])>>>,
+    last: Rc<Cell<Option<Came>>>,
+}
+
+/// Which tab came into view, where it began in the row, how wide it was and how wide the row.
+#[derive(Clone, Copy)]
+struct Came {
+    at: Option<usize>,
+    lay: [Pixels; 3],
 }
 
 /// Told where something lies.

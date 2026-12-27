@@ -489,7 +489,8 @@ impl El {
     }
 
     /// More of it is drawn above, and below, by others: here it has neither its room nor what stands
-    /// before or after its children on that side. It is not for one with a ground or an edge.
+    /// before or after its children on that side, but for what runs along all of it. It is not for one
+    /// with a ground or an edge.
     pub fn goes_on(mut self, above: bool, below: bool) -> Self {
         self.goes_on = [above, below];
         self
@@ -1091,6 +1092,14 @@ impl Sorting<'_> {
     }
 }
 
+/// Whether what the sheet has stand before or after an element's children runs along all of it, from its
+/// top to its foot, as a line down its side: each part that is drawn of one has as much of that.
+fn runs_along(own: &Computed) -> bool {
+    let is_set = |side| matches!(side, Some(gpui_kit::Length::Definite(_)));
+    let inset = &own.style.inset;
+    own.absolute && is_set(inset.top) && is_set(inset.bottom)
+}
+
 /// How far `translate` moves a box.
 fn moved(computed: &Computed, bounds: Bounds<Pixels>) -> Point<Pixels> {
     point(
@@ -1239,7 +1248,7 @@ impl Element for El {
             if computed.kind != Kind::None {
                 let [above, below] = self.goes_on;
                 let before = placed.worked.before.as_ref();
-                sorting.put_beside(before.filter(|_| !above));
+                sorting.put_beside(before.filter(|own| !above || runs_along(own)));
                 for child in children {
                     sorting.put(child, window, cx);
                 }
@@ -1254,7 +1263,7 @@ impl Element for El {
                     sorting.line.push(Piece::Text(hint, letters, 0.));
                 }
                 let after = placed.worked.after.as_ref();
-                sorting.put_beside(after.filter(|_| !below));
+                sorting.put_beside(after.filter(|own| !below || runs_along(own)));
                 sorting.end_line();
                 if let (Some(share), Some(thumb)) = (self.thumb, &placed.worked.thumb) {
                     sorting.put_thumb(thumb, share);

@@ -118,6 +118,13 @@ others.mails = (() => {
     { type: 'markdown', text: 'The chart is 260 pixels high now, with the wind below it.' },
   ] });
 })();
+/** An answer of several paragraphs in a reply that still runs and waits for its work in the background: what runs down
+    the side of its work goes on beside all of them. */
+others.waiting = shows('waiting', 'one', [], { createdAt: world.now, backgroundWait: 1 }, [
+  { type: 'activity', text: 'The chart is wider now. I build the page and wait for its checks.', progress: { id: 'said', revision: 1 } },
+  { type: 'activity', text: '', tool: { id: 'claude:awaits', revision: 1, category: 'tool', name: 'Wait for background tasks', status: 'complete', startMs: 20_000, elapsedMs: 400, facts: [{ label: 'Tasks', value: 'b1' }], sources: [], agents: [] } },
+  { type: 'markdown', text: 'The wind stands under the tide at every station now, by the hour. Where a reading is missing its bar stays out, and the line above goes on without it.\n\nThe first version drew them side by side, which a phone had no room for:\n\n- the hours were cut at the right\n- two bars shared a line\n\nThe checks are running.' },
+]);
 /** What an agent looked at on its way, whose reply runs. */
 const looked = shows('saw', 'one', [], { createdAt: world.now }, saw.calls);
 const opened = (id, list) => ['click', saw.lineOf(looked.messages[1].id, id, list)];

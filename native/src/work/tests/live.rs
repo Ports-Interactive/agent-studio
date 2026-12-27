@@ -2,7 +2,7 @@
 //! wrong, and how what is done folds.
 use super::*;
 use crate::{
-    look,
+    look::{self, HasLook},
     testing::{focused, keys},
     work,
 };
@@ -207,6 +207,60 @@ fn the_last_line_says_what_no_step_does(cx: &mut TestAppContext) {
     assert!(shown.has("reply/now"));
     shown.ends("complete");
     assert!(!shown.has("reply/now"));
+}
+
+impl Shown<'_> {
+    /// Its turn ended with `text`, and what it left in the background goes on.
+    fn waits_with(&mut self, revision: u64, text: &str) {
+        self.says(vec![
+            json!({ "kind": "progress", "id": "last", "revision": revision, "text": text }),
+            json!({ "kind": "text", "text": text }),
+            json!({ "kind": "backgroundwait", "wait": revision }),
+        ]);
+        self.is_read("Waiting for background work");
+    }
+
+    /// Where the line down the side of the work runs, from its top to its foot, in as many stretches as it has.
+    fn line(&mut self) -> Vec<[f32; 2]> {
+        let mut parts = self.cx.update(|window, cx| {
+            let (color, scale) = (cx.look().border_strong, window.scale_factor());
+            let quads = window.rendered_scene().quads.iter();
+            let quads = quads.filter(|quad| quad.background.as_solid() == Some(color));
+            let bounds = quads.map(|quad| quad.bounds.map(|side| side.as_f32() / scale));
+            let upright = bounds.filter(|at| at.size.width < 2. && at.size.height > 2.);
+            let sides = upright.map(|at| [at.origin.y, at.origin.y + at.size.height]);
+            sides.collect::<Vec<_>>()
+        });
+        parts.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        parts.dedup_by(|next, own| {
+            let meets = next[0] <= own[1] + 0.1;
+            if meets {
+                own[1] = own[1].max(next[1]);
+            }
+            meets
+        });
+        parts
+    }
+}
+
+/// Reported on 2026-12-27: "the left line was cut (didn't reached the "waiting for background work")". It ran beside
+/// the first paragraph of an answer and no other, each of which is a piece of the chat by itself.
+#[gpui_kit::test]
+fn the_line_beside_the_work_runs_down_to_its_last_entry(cx: &mut TestAppContext) {
+    let mut shown = begun(cx);
+    shown.says(vec![tool(command("git", "git fetch", done(1)))]);
+    let text =
+        "The first of it.\n\nThe second.\n\n- one\n- two\n\n```text\ncode\n```\n\nThe checks run.";
+    shown.waits_with(1, text);
+    let line = shown.line();
+    let top = |name: &str, shown: &mut Shown| place(name, shown.cx).unwrap().top().as_f32();
+    let (first, last) = (
+        top(&part("call:git"), &mut shown),
+        top("reply/now", &mut shown),
+    );
+    assert_eq!(line.len(), 1, "it is cut: {line:?}");
+    assert!((line[0][0] - first).abs() < 1., "{line:?} from {first}");
+    assert!(line[0][1] > last + 20., "{line:?} to {last}");
 }
 
 #[gpui_kit::test]

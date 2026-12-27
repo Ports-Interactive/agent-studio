@@ -604,6 +604,9 @@ pub(crate) mod tests {
         @container (max-width: 100px) { .room i { height: 30px } }
         .ringed { display: grid; place-items: center; width: 46px; height: 40px }
         .ringed::before { content: ''; width: 30px; height: 30px; outline: 2px solid #ff0000; outline-offset: 1px }
+        .lined { position: relative; padding: 5px 0 }
+        .lined::before { content: ''; position: absolute; left: 10px; top: 0; bottom: 0; width: 1px; background: #ff0000 }
+        .lined::after { content: ''; position: absolute; left: 0; bottom: 0; width: 3px; height: 2px; background: #0000ff }
         .lists b:first-child { width: 7px }
         .lists:has(> i:first-child) { height: 40px }
     ";

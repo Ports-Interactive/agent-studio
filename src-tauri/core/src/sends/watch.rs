@@ -141,7 +141,7 @@ impl Watch {
             .push(run.to_owned());
     }
     /// Takes the replies of a chat that ended, but for those it still counts as `running`.
-    fn take_ended(&self, chat: &str, running: &[(String, bool)]) -> Vec<String> {
+    pub(super) fn take_ended(&self, chat: &str, running: &[(String, bool)]) -> Vec<String> {
         let mut state = self.lock();
         let all = state.ended.remove(chat).unwrap_or_default();
         let runs = |ended: &String| running.iter().any(|(run, _)| run == ended);

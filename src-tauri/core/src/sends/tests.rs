@@ -846,11 +846,13 @@ async fn an_end_is_for_the_look_that_finds_its_place_free() {
     let playing = theater.next().await;
     theater.queue(vec![queued(CHAT, "Then ship it", 1)]).await;
     let index = theater.saved().as_object().unwrap().clone();
-    let sends = theater.app.state::<Sends>();
-    sends.watch.ended(CHAT, &playing.request.run_id);
-    watch::step(&theater.app, CHAT, &index).await;
+    let (app, run) = (theater.app.clone(), playing.request.run_id.clone());
+    app.state::<Sends>().watch.ended(CHAT, &run);
+    watch::step(&app, CHAT, &index).await;
     let held = |theater: &Theater| theater.saved()["queuedMessages"][0]["held"] == true;
     assert!(!held(&theater) && theater.stage.try_recv().is_err());
+    // It is there for the next one.
+    assert_eq!(app.state::<Sends>().watch.take_ended(CHAT, &[]), [run]);
     playing.fails("The CLI stopped.");
     theater.ends(CHAT, "error").await;
     watch::step(&theater.app, CHAT, &index).await;

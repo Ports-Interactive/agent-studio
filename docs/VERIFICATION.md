@@ -1,5 +1,29 @@
 # Verification — 2026-09-08
 
+## An artifact its reader closed opens again, on 2.0 — 2026-12-27
+
+The user, on 2.0.3: "I noticed artifacts don't reopen automatically if I close them previously, but the agent updates or create a new one, can you fix that?"
+
+- Cause: two rules of mine that nobody had asked for. A side panel closed once opened for no reply of its chat any more, which came with the design's page (`Panel::shut`), and what a reply had made and its reader put away that reply opened no more until they wrote, which came from 1.x (`ReplyOpens`). Of the 859 replies in the user's chats that made or changed a page, 544 changed one of an earlier reply: after one press on the ×, none of those showed.
+- Found on the way: what hears of a reply's artifacts was made only as the first side panel or card was drawn. In a window that had shown neither, as with the panel turned off in Customize, the first artifact opened nowhere.
+- Change (`native/src/panels`, `frame/mod.rs`): a closed panel is only closed. An artifact opens each time its reply makes it, changes it or makes another, whichever way the last was put away, for a chat on screen or not. What a reply tells of a version once more, after a reload, a sync or a rewind, opens nothing, as before. What its reader opened in the panel themselves still stays, for as long as the panel is open. Where all chats have the one panel, what a reply opens stands beside its own chat alone: a chat out of sight would otherwise have opened the panel beside the one being read. `development` has the page's part: there what stood in an artifact's place leaves it away until that goes, or its reader writes.
+- Reviewed by GPT-6.3-Astra at max reasoning, three times, the second and third time what the look before had changed. Mended, each with a test:
+  - A page of Codex's closed at an earlier version came back at that one. It comes back at the last, unless the earlier one is still read as large as the window or in a tab.
+  - In 1.x's page, closing something else that lay over the chat let an artifact push out a sub-agent its reader had opened in its place.
+  - A fork of a chat opened what its original's reply had made; "New pages open by themselves" did not hold for one that goes to the browser; and a plan whose reply a rewind took back still kept the next artifact away.
+  - A mend for windows made narrower or wider after the panel was closed cost more than it gave, since with it Ctrl+B no longer brought back the panel over a workflow's graph. It was taken out again.
+- Left as it is:
+  - A reply that runs on another computer brings its chat alone, which says neither which publishes asked to be opened nor their order across artifacts. That takes a field in what both computers keep.
+  - The panel over a page narrower than 900 px and the one beside a wider one are closed each for itself, so one closed in one of them shows in the other once the window has that width.
+  - Where all chats have the one panel, a pull request or a file of the project opened beside one chat still keeps an artifact of another from opening.
+- Tests: seven of the window's fail on the code before, each for its own reason. Five ways to close an artifact (the ×, its key, its edge, the arrow back, back and then the ×), after each of which the same version again opens nothing, and the next one, another artifact and the first one again do; one closed on something its reader had opened; a narrow window; one panel for all chats; a reply that runs on another computer; the first artifact of a window that has shown no panel; and somebody who writes as it opens again, whose message has every letter.
+- Checks on Windows 11 beside other chats' builds, which kept the processor full most of the time:
+  - `native`, merged with what landed meanwhile: all 1,944 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and, before the last small mend, for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - Real windows on a desktop nobody sees, with a real WebView2, before that merge: `native-web-smoke opens`, which is new, closes a page by its × four times and has the reply change it or make another while a sentence is typed; each time the page is back in its new colors, though it asks for the keyboard as it loads, and the message has every letter. `native-web-smoke whole`, and `native-window-smoke` with the app itself.
+  - The page the phone uses: `npm run check`, the unit tests and 76 browser tests in Edge and WebKit, and in 1.x's own window the check of its artifacts (`development` records it).
+- Choices of mine, not confirmed: the tabs of the panel give way to a new version too, as they did to a new artifact; what its reader opened in the panel stays, so that a new artifact is then a card alone; and a page that shows what is written to it, such as a document of Claude Docs, opens once a reply as before, since agents write to those many times a minute. 12 of the user's 259 chats with pages have one.
+- Not exercised: a Mac, and a page on claude.ai itself in 2.0's window, which needs a login. There a page of Codex's kind stood for it, and in 1.x's window a claude.ai of the check's own.
+
 ## A message that was sent and one that came have a mark each, on 2.0 — 2026-12-27
 
 The user, with a picture of the side panel in which Messages with other chats held one row, an arrow and "From the chat about the waiting steps in the inbox (fadacd92): thanks, no collision…": "Is send and receive messages using the same icon, if so can you fix that?"

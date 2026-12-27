@@ -34,10 +34,15 @@ fn looks(command: &str, shell: Option<&str>) -> Option<Vec<String>> {
 fn otherwise(case: &Value) -> Option<String> {
     let command = case["command"].as_str()?;
     let told = reads(command, case["shell"].as_str());
-    let looks = told.as_ref().map(|reads| reads.looks.iter().map(self::told));
+    let looks = told
+        .as_ref()
+        .map(|reads| reads.looks.iter().map(self::told));
     let looks: Value = looks.map(Iterator::collect::<Vec<_>>).into();
     if looks != case["looks"] {
-        return Some(format!("{command}\n  told {looks}\n  not  {}", case["looks"]));
+        return Some(format!(
+            "{command}\n  told {looks}\n  not  {}",
+            case["looks"]
+        ));
     }
     let told = told?;
     if told.plain != case["plain"].as_bool().unwrap_or(false) {
@@ -71,7 +76,11 @@ fn every_command_of_a_copy_is_told_as_the_page_tells_it() {
         count += 1;
     }
     println!("{count} commands, {} told otherwise", wrong.len());
-    assert!(wrong.is_empty(), "{}", wrong[..wrong.len().min(20)].join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "{}",
+        wrong[..wrong.len().min(20)].join("\n")
+    );
 }
 
 #[test]

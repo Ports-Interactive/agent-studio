@@ -121,6 +121,7 @@ pub fn finds(tool: &Tool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_studio_core::command_reads::Lines;
     use serde_json::{Value, json};
 
     fn call(more: Value) -> Tool {
@@ -131,7 +132,7 @@ mod tests {
         serde_json::from_value(call).unwrap()
     }
 
-    fn told(tool: &Tool) -> Option<Vec<(Option<String>, Vec<(i64, i64)>)>> {
+    fn told(tool: &Tool) -> Option<Vec<(Option<String>, Vec<Lines>)>> {
         let looks = looks(tool)?.looks.into_iter();
         Some(looks.map(|look| (look.path, look.lines)).collect())
     }

@@ -6,6 +6,7 @@ import {
   followPage,
   leaveChats,
   newestPage,
+  renewElsewhere,
   showOpened,
   type ArtifactView,
   type PageView,
@@ -186,8 +187,11 @@ describe('an artifact its reply opens', () => {
     expect(opens.opens('chat', 'reply', 'held', 3, 3)).toBe(false);
     expect(opens.opens('chat', 'reply', 'held', 4, 3)).toBe(true);
 
+    // What the reader has put away is news all the same, once: another chat may show it.
     opens.putAway('chat', 'reply', 'page');
-    expect(opens.opens('chat', 'reply', 'page', 3)).toBe(false);
+    expect(opens.isNews('chat', 'reply', 'page', 3)).toBe(true);
+    expect(opens.isNews('chat', 'reply', 'page', 3)).toBe(false);
+    expect(opens.mayOpen('chat', 'reply', 'page')).toBe(false);
     expect(opens.opens('chat', 'reply', 'another', 1)).toBe(true);
     // They closed that, or wrote to the reply.
     opens.letBack('chat');
@@ -208,6 +212,44 @@ describe('an artifact its reply opens', () => {
     opens.forget('chat');
     expect(opens.opens('chat', 'later', 'page', 2)).toBe(true);
   });
+});
+
+it('loads a claude.ai artifact again in the other chats that show it, as one of them publishes it', () => {
+  const page = (id: string, mode: PageView['mode'] = 'panel'): PageView => ({
+    page: { id, revision: 1, title: id, url: 'https://claude.ai/artifact/D6UUK2MDNtEQ65Mn61b3ax' },
+    version: 'reply:1',
+    account: 'work',
+    load: 'once',
+    mode,
+    focus: false,
+  });
+  const artifacts: Record<string, ShownArtifact> = {
+    publisher: page('report'),
+    beside: page('report'),
+    over: { ...page('report', 'modal'), behind: page('notes') },
+    behind: { ...artifact('read', 'modal'), behind: page('report') },
+    other: page('notes'),
+    own: artifact('report', 'panel'),
+  };
+  renewElsewhere(artifacts, 'publisher', 'report');
+  const loads = Object.entries(artifacts).flatMap(([chat, shown]) =>
+    [shown, shown.behind].flatMap((view) =>
+      view && 'page' in view
+        ? [`${chat} ${view.page.id} ${view.load === 'once' ? 'stays' : 'again'}`]
+        : [],
+    ),
+  );
+  expect(loads).toEqual([
+    // Its own goes on to the newest card of its chat (`followPage`).
+    'publisher report stays',
+    'beside report again',
+    'over report again',
+    'over notes stays',
+    'behind report again',
+    'other notes stays',
+  ]);
+  // It is the newest card of its own chat still, and only loads again.
+  expect({ ...artifacts.beside, load: 'once' }).toEqual(page('report'));
 });
 
 it('docks a panel only with room for it and the chat', () => {

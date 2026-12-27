@@ -550,6 +550,9 @@ fn a_snoozed_chat_waits_atop_active_once_the_app_started_again(cx: &mut TestAppC
         .iter()
         .find(|snooze| snooze["conversationId"] == "two");
     assert_eq!(again.unwrap()["at"], NOW);
+    // Taken back, it is back in its place.
+    undo(cx);
+    assert_eq!(of_kind("card:", cx), ["one", "two", "three"]);
 }
 
 #[gpui_kit::test]

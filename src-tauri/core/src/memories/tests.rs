@@ -256,6 +256,32 @@ async fn a_reply_records_the_memories_its_commands_wrote() {
 }
 
 #[tokio::test]
+async fn what_a_command_read_is_known_to_the_next_that_deletes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join(PROJECT);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("old.md"), "bye\n").unwrap();
+    // As of Codex, which tells of no folder of its own.
+    let (reply, told) = follows("run");
+    let mut decoder = ToolDecoder::default();
+    let named = folder.to_string_lossy().replace('\\', "/");
+    let reads = format!("cat \"{named}/old.md\"");
+    tells(&reply, ran(&mut decoder, "r", Some(&reads)));
+    tells(&reply, ran(&mut decoder, "r", None));
+    looked(&reply).await;
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    // It is gone before anybody looks at it.
+    let begins = ran(&mut decoder, "w", Some(&format!("rm \"{named}/old.md\"")));
+    std::fs::remove_file(folder.join("old.md")).unwrap();
+    tells(&reply, begins);
+    tells(&reply, ran(&mut decoder, "w", None));
+    reply.ends().await;
+    let wrote = lock(&told).last().cloned().unwrap().wrote;
+    assert_eq!((wrote.len(), wrote[0].file.kind.as_str()), (1, "deleted"));
+    assert_eq!(wrote[0].file.hunks.as_ref().unwrap()[0].lines, ["-bye"]);
+}
+
+#[tokio::test]
 async fn what_is_found_once_the_reply_ended_changes_it_no_more() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join(PROJECT);

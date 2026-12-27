@@ -223,6 +223,7 @@ fn a_command_reads_the_files_of_skills() {
             "cat .claude/skills/draw/SKILL.md ~/.codex/skills/build/SKILL.md",
         ),
         ran("b", 20, "ls .claude/skills/other"),
+        ran("d", 25, "cat .claude/skills/*/SKILL.md"),
         with_status(ran("c", 30, "cat .claude/skills/gone/SKILL.md"), "error"),
     ];
     let known = known(&reply("claude", blocks, json!({})));
@@ -243,6 +244,37 @@ fn a_command_reads_the_files_of_skills() {
     );
     // They are no memories.
     assert!(known.read.is_empty());
+}
+
+#[test]
+fn a_file_is_one_by_whichever_of_its_names() {
+    let place = within(None);
+    for alike in [
+        [
+            "~/.codex/memories/a.md",
+            "$HOME/.codex/memories/a.md",
+            "C:\\Users\\me\\.codex\\memories\\A.md",
+        ],
+        [
+            ".claude/agent-memory/reviewer/a.md",
+            "./.claude/agent-memory/reviewer/a.md",
+            "C:\\work\\app\\.claude\\agent-memory\\reviewer\\a.md",
+        ],
+        [
+            "~/.claude/CLAUDE.md",
+            "c:/users/me/.claude/claude.md",
+            "C:\\Users\\me\\.claude\\CLAUDE.md",
+        ],
+    ] {
+        let keys = alike.map(|path| place.key(path));
+        assert!(keys.iter().all(|key| *key == keys[0]), "{keys:?}");
+    }
+    // What a sub-agent keeps in the project is there for every account, and what Claude keeps of one not.
+    let [one, other] = ["a", "b"].map(|root| within(Some(root)));
+    let project = "C:\\work\\app\\.claude\\agent-memory\\reviewer\\a.md";
+    assert_eq!(one.key(project), other.key(project));
+    let kept = format!("{KEPT}\\a.md");
+    assert_ne!(one.key(&kept), other.key(&kept));
 }
 
 #[test]

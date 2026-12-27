@@ -154,10 +154,23 @@ impl Place {
 
     /// What tells a memory from the others. A project's own instructions go by their place in it.
     fn key(&self, path: &str) -> String {
-        match (is_kept(path), &self.root) {
-            (true, None) => memories::key_of(path),
-            (true, Some(root)) => format!("{root}/{}", memories::key_of(path)),
-            (false, _) => command_reads::path_key(path, self.folder.as_deref()),
+        let path = at_home(&self.whole(path));
+        let of = memories::folder_of(&path);
+        let key = match of {
+            Some(_) => memories::key_of(&path),
+            None => command_reads::path_key(&path, None),
+        };
+        let is_drive = |path: &str| path.get(1..2) == Some(":");
+        // Windows names a file alike in any case.
+        let key = match self.folder.as_deref().is_some_and(is_drive) {
+            true => key.to_lowercase(),
+            false => key,
+        };
+        // What Claude keeps of a project lies with the account, and what a sub-agent does in the project.
+        let own = of.is_some_and(|of| of.ends_with("/memory"));
+        match self.root.as_deref().filter(|_| own) {
+            Some(root) => format!("{root}/{key}"),
+            None => key,
         }
     }
 
@@ -165,6 +178,32 @@ impl Place {
     fn whole(&self, path: &str) -> SharedString {
         whole_path(path, self.folder.as_deref())
     }
+}
+
+/// `path` with slashes and its home folder as `~`: a shell calls so what a CLI names whole. All that a reply
+/// names is of one environment, so that there is one home for all of it.
+fn at_home(path: &str) -> String {
+    let path = memories::watch::from_git_bash(&path.replace('\\', "/"));
+    let shells = [
+        "$HOME/",
+        "${HOME}/",
+        "$env:USERPROFILE/",
+        "%USERPROFILE%/",
+        "/root/",
+    ];
+    if let Some(rest) = shells.iter().find_map(|home| path.strip_prefix(home)) {
+        return format!("~/{rest}");
+    }
+    let drive = path.get(2..).filter(|_| path.get(1..2) == Some(":"));
+    let users = ["/home/", "/Users/", "/users/"];
+    let users = users
+        .iter()
+        .find_map(|users| drive.unwrap_or(&path).strip_prefix(users));
+    // The name of whoever it is.
+    let rest = users
+        .and_then(|rest| rest.split_once('/'))
+        .map(|(_, rest)| rest);
+    rest.map_or(path.clone(), |rest| format!("~/{rest}"))
 }
 
 /// The account whose memories the one that ran a reply has, none where they are the computer's.
@@ -179,7 +218,7 @@ fn root_of(message: &Message, cx: &App) -> Option<SharedString> {
 /// `path` whole, for one a command named from the chat's folder.
 fn whole_path(path: &str, folder: Option<&str>) -> SharedString {
     let slashed = path.replace('\\', "/");
-    let whole = slashed.starts_with(['/', '~']) || slashed.get(1..2) == Some(":");
+    let whole = slashed.starts_with(['/', '~', '$', '%']) || slashed.get(1..2) == Some(":");
     let folder = folder.filter(|folder| !whole && !folder.is_empty());
     match folder {
         Some(folder) => {
@@ -288,7 +327,10 @@ fn skills(message: &Message, place: &Place) -> Vec<Skill> {
     let of = |path: &str| {
         let mut parts = path.rsplit(['/', '\\']).filter(|part| !part.is_empty());
         let is_one = parts.next()?.eq_ignore_ascii_case("skill.md");
-        parts.next().filter(|_| is_one).map(str::to_owned)
+        // Which ones a wildcard is, or a variable, only the shell knew.
+        let is_name = |name: &&str| !name.contains(['*', '?', '$', '{', '[', '<', '%']);
+        let name = parts.next().filter(|_| is_one).filter(is_name)?;
+        Some(name.to_owned())
     };
     for tool in message.tools().filter(|tool| is_done(tool)) {
         if tool.category == Category::Skill {

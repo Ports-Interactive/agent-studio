@@ -320,6 +320,8 @@ fn name(value: &Value) -> Option<String> {
 enum Told {
     /// The session keeps its memories in this folder, as its CLI names it.
     Folder(String),
+    /// A command that only reads names these memories, which another may change as quickly.
+    Reads(String),
     Begins {
         id: String,
         at: Option<u64>,
@@ -345,6 +347,26 @@ pub struct Reply {
     /// The reply ended: what is found from then on, as on a disk that took too long to answer, would
     /// change a message its reader may have changed since.
     over: Arc<AtomicBool>,
+}
+
+/// The folders of memories these texts name that are yet to be looked at, each with where this
+/// computer reads it.
+async fn new_folders(
+    watch: &mut watch::Watch,
+    wsl: Option<&str>,
+    texts: &[String],
+) -> Vec<(String, Option<std::path::PathBuf>)> {
+    if watch.wants_home(texts) {
+        watch.home(files::home(wsl).await.unwrap_or_default());
+    }
+    let mut folders = Vec::new();
+    for folder in watch.folders_in(texts) {
+        if !watch.knows(&folder) {
+            let here = files::here(wsl, &folder).await;
+            folders.push((folder, here));
+        }
+    }
+    folders
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -391,6 +413,17 @@ impl Reply {
                         }
                         crate::panics::spawn_blocking(move || {
                             own.folder(&folder, here);
+                            own.look_around();
+                            (own, vec![])
+                        })
+                    }
+                    Told::Reads(command) => {
+                        let folders = new_folders(&mut own, wsl.as_deref(), &[command]).await;
+                        crate::panics::spawn_blocking(move || {
+                            for (folder, here) in folders {
+                                own.folder(&folder, here);
+                            }
+                            own.look_around();
                             (own, vec![])
                         })
                     }
@@ -407,18 +440,7 @@ impl Reply {
                         let Ok((mut own, texts)) = read.await else {
                             break;
                         };
-                        if own.wants_home(&texts) {
-                            let home = files::home(wsl.as_deref()).await;
-                            own.home(home.unwrap_or_default());
-                        }
-                        // A folder named by a path of its own is found as one is looked for.
-                        let mut folders = Vec::new();
-                        for folder in own.folders_in(&texts) {
-                            if !own.knows(&folder) {
-                                let here = files::here(wsl.as_deref(), &folder).await;
-                                folders.push((folder, here));
-                            }
-                        }
+                        let folders = new_folders(&mut own, wsl.as_deref(), &texts).await;
                         crate::panics::spawn_blocking(move || {
                             for (folder, here) in folders {
                                 own.folder(&folder, here);
@@ -553,9 +575,16 @@ impl Reply {
         match (tool.status == "running", followed) {
             (true, None) => {
                 let command = tool.command().filter(|_| tool.runs_command());
-                let Some(command) = command.filter(|_| !tool.only_reads() && !tool.waiting) else {
+                let Some(command) = command.filter(|_| !tool.waiting) else {
                     return;
                 };
+                if tool.only_reads() {
+                    // Every folder of memories has that in its name.
+                    if command.contains("memor") {
+                        let _ = self.looks.send(Told::Reads(command.to_owned()));
+                    }
+                    return;
+                }
                 running.push(tool.id.clone());
                 let _ = self.looks.send(Told::Begins {
                     id: tool.id.clone(),

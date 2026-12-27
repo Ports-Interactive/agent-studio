@@ -563,6 +563,32 @@ fn a_reply_names_the_files_of_the_account_that_ran_it(cx: &mut TestAppContext) {
     assert_eq!(last, ("ubuntu".to_owned(), vec![linux.to_owned()]));
 }
 
+/// Where all chats have the one panel, what is open of one is not looked for on the computer of another.
+#[gpui_kit::test]
+fn a_memory_of_one_chat_is_not_opened_in_another(cx: &mut TestAppContext) {
+    let disk = disk();
+    let mut elsewhere = chat("second", "Second", json!([reply("far", json!({}))]));
+    elsewhere["location"]["environmentId"] = "away".into();
+    let chats = vec![chat("first", "First", chat_that_knew()), elsewhere];
+    let nothing: Rc<Main> = Rc::new(|_, _, _| Vec::new());
+    let kept = disk.clone();
+    let answers = move |staged: &Staged| staged.answers("manage_memories", answers(kept));
+    let mut desk = open_with(workspace(chats, json!({})), "first", answers, nothing, cx);
+    desk.arranges(|own| own.acts.panel = crate::look::arranged::PanelOf::All);
+    desk.click("tab/Memory");
+    desk.click("knew/wind");
+    desk.is_seen("Where it blows");
+    let before = desk.staged.asked("manage_memories").len();
+    desk.goes_to("second");
+    desk.is_seen("No skill or memory was used.");
+    assert!(!desk.is_shown("memory/edit") && !desk.is_shown("memory/forget"));
+    assert_eq!(desk.staged.asked("manage_memories").len(), before);
+    let mut asked = desk.staged.asked("ask_computer").into_iter();
+    assert!(!asked.any(|asked| asked["method"] == "memories"));
+    desk.goes_to("first");
+    desk.is_seen("Where it blows");
+}
+
 /// The last reply shows, whether it used something or not: what it was given is there too.
 #[gpui_kit::test]
 fn a_last_reply_that_used_nothing_says_so(cx: &mut TestAppContext) {
@@ -601,6 +627,15 @@ fn all_of_a_chat_leads_back_to_the_reply_that_was_chosen(cx: &mut TestAppContext
     desk.click("tab/Whole chat");
     desk.click("tab/This reply");
     assert_eq!(desk.at(), (Tab::Memory, Some(At::of("reply", "one"))));
+    // One goes back to where one was, whatever showed before: from a reply to that one.
+    desk.click("tab/Whole chat");
+    desk.cx.update(|_, cx| {
+        crate::frame::show_in_panel(Tab::Memory, Some(At::of("reply", "two")), cx);
+    });
+    settle(desk.cx);
+    desk.click("knew/harbours");
+    desk.click("panel/back");
+    assert_eq!(desk.at().1, Some(At::of("reply", "two")));
     // With none chosen it is the last.
     desk.click("tab/Work");
     desk.click("tab/Memory");

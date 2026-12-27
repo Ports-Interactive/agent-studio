@@ -158,35 +158,54 @@ impl Place {
         };
         let name = path[root.len() + 1..].to_owned();
         let own = Self { file, list, name };
-        // A distribution followed the links itself.
-        let (place, followed) = (own.clone(), wsl.is_some());
-        let stays = crate::panics::spawn_blocking(move || place.stays(followed)).await;
+        let place = own.clone();
+        let stays = crate::panics::spawn_blocking(move || place.stays()).await;
         stays.map_err(|error| error.to_string())??;
         Ok(own)
     }
 
     /// Fails for one that lies out of its folder: a link within that may lead anywhere.
-    fn stays(&self, followed: bool) -> Result<(), String> {
-        let real = |path: &Path| match followed {
-            true => Some(path.to_owned()),
-            false => std::fs::canonicalize(path).ok(),
-        };
+    fn stays(&self) -> Result<(), String> {
         let root = self.list.parent().and_then(real).ok_or(GONE)?;
-        let stays = match followed {
-            true => self.file.starts_with(root),
-            false => lies_in(&self.file, &root),
-        };
-        stays.then_some(()).ok_or(NO_MEMORY.into())
+        match stays(&self.file, &root) {
+            true => Ok(()),
+            false => Err(NO_MEMORY.into()),
+        }
+    }
+}
+
+/// Whether a folder lies in a WSL distribution, which followed the links on the way to it itself.
+fn is_shared(folder: &Path) -> bool {
+    folder.starts_with("\\\\wsl.localhost\\")
+}
+
+/// Where a folder really lies.
+fn real(folder: &Path) -> Option<PathBuf> {
+    match is_shared(folder) {
+        true => Some(folder.to_owned()),
+        false => std::fs::canonicalize(folder).ok(),
+    }
+}
+
+/// Whether a file lies in the folder that is really `root`.
+fn stays(file: &Path, root: &Path) -> bool {
+    match is_shared(root) {
+        true => file.starts_with(root),
+        false => lies_in(file, root),
     }
 }
 
 /// Whether a file lies in the folder `root`, which names no link, once every link on the way to it is
-/// followed. One that is not there is told by where it would come to lie.
+/// followed. One that is not there, or whose folder is not, is told by where it would come to lie.
 pub(super) fn lies_in(file: &Path, root: &Path) -> bool {
-    let real = |path: &Path| std::fs::canonicalize(path).ok();
-    let beside = || Some(real(file.parent()?)?.join(file.file_name()?));
-    let file = real(file).or_else(beside);
-    file.is_some_and(|file| file.starts_with(root))
+    let mut there = file
+        .ancestors()
+        .map(|own| (own, std::fs::canonicalize(own)));
+    let found = there.find_map(|(own, real)| Some((own, real.ok()?)));
+    found.is_some_and(|(own, real)| {
+        let rest = file.strip_prefix(own).unwrap_or(Path::new(""));
+        real.join(rest).starts_with(root)
+    })
 }
 
 /// One change of a memory at a time: two windows may ask for the same.
@@ -400,27 +419,20 @@ fn read(path: String, place: Option<PathBuf>, whole: bool) -> File {
 }
 
 /// Reads each of `files` where it lies, with where the list of its folder does for a memory: one a
-/// link in its folder leads out to is none. A distribution `followed` the links itself.
-fn read_each(
-    files: Vec<(String, Option<PathBuf>, Option<PathBuf>)>,
-    whole: bool,
-    followed: bool,
-) -> Vec<File> {
+/// link in its folder leads out to is none.
+fn read_each(files: Vec<(String, Option<PathBuf>, Option<PathBuf>)>, whole: bool) -> Vec<File> {
     let mut roots: std::collections::HashMap<PathBuf, Option<PathBuf>> = Default::default();
-    let mut stays = |file: &Path, list: &Path| {
+    let mut is_in = |file: &Path, list: &Path| {
         let Some(folder) = list.parent() else {
             return true;
         };
-        if followed {
-            return file.starts_with(folder);
-        }
         let root = roots.entry(folder.to_owned());
-        let root = root.or_insert_with(|| std::fs::canonicalize(folder).ok());
-        root.as_deref().is_none_or(|root| lies_in(file, root))
+        let root = root.or_insert_with(|| real(folder));
+        root.as_deref().is_none_or(|root| stays(file, root))
     };
     let files = files.into_iter().map(|(path, place, list)| {
         let both = place.as_deref().zip(list.as_deref());
-        match both.is_none_or(|(place, list)| stays(place, list)) {
+        match both.is_none_or(|(place, list)| is_in(place, list)) {
             true => read(path, place, whole),
             false => File::fails(path, NO_MEMORY),
         }
@@ -565,7 +577,12 @@ fn put_on(list: &Path, name: &str, listed: &[Listed]) -> Result<(), ()> {
         }
         for own in listed {
             let left = own.now.as_ref();
-            let at = lines.iter().position(|line| Some(line) == left);
+            // Two may read alike under two headings: the nearer to where it was is the one.
+            let alike = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| Some(*line) == left);
+            let at = alike.map(|(at, _)| at).min_by_key(|at| at.abs_diff(own.at));
             let back = match (left, at) {
                 (Some(_), Some(at)) => {
                     lines[at] = own.was.clone();
@@ -694,8 +711,7 @@ pub(super) async fn answer(wsl: Option<&str>, request: Request) -> Result<Value,
                 (path, place, list)
             });
             let files: Vec<_> = files.collect();
-            let followed = wsl.is_some();
-            let files = crate::panics::spawn_blocking(move || read_each(files, whole, followed));
+            let files = crate::panics::spawn_blocking(move || read_each(files, whole));
             Ok(json!(files.await.map_err(ran)?))
         }
         Request::Skills { names, folder } => Ok(json!(skills(wsl, names, folder).await?)),
@@ -795,6 +811,14 @@ mod tests {
         assert_eq!(text(), "- Top\n- [B](b.md) — both\n");
         put_on(&list, "a.md", &listed).unwrap();
         assert_eq!(text(), was);
+
+        // Two lines that read alike once it is off them: it comes back to its own.
+        let alike = "## One\n- [B](b.md)\n## Two\n- [A](a.md), [B](b.md)\n";
+        std::fs::write(&list, alike).unwrap();
+        let listed = take_off(&list, "a.md").unwrap();
+        put_on(&list, "a.md", &listed).unwrap();
+        assert_eq!(text(), alike);
+        std::fs::write(&list, was).unwrap();
 
         // The other was forgotten too, and must not come back with it.
         let listed = take_off(&list, "a.md").unwrap();

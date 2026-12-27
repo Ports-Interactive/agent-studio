@@ -42,6 +42,7 @@ pub(crate) struct TestWindowState {
     input_callback: Option<Box<dyn FnMut(PlatformInput) -> DispatchEventResult>>,
     active_status_change_callback: Option<Box<dyn FnMut(bool)>>,
     visibility: WindowVisibility,
+    was_unseen: bool,
     visibility_callback: Option<Box<dyn FnMut(WindowVisibility)>>,
     hover_status_change_callback: Option<Box<dyn FnMut(bool)>>,
     resize_callback: Option<Box<dyn FnMut(Size<Pixels>, f32)>>,
@@ -146,6 +147,7 @@ impl TestWindow {
             input_callback: None,
             active_status_change_callback: None,
             visibility: WindowVisibility::Visible,
+            was_unseen: false,
             visibility_callback: None,
             hover_status_change_callback: None,
             resize_callback: None,
@@ -219,6 +221,11 @@ impl TestWindow {
             callback(visibility);
             self.0.lock().visibility_callback = Some(callback);
         }
+    }
+
+    /// Other windows covered this one for a while, of which its next frame alone is told.
+    pub fn simulate_covered(&self) {
+        self.0.lock().was_unseen = true;
     }
 
     /// Moves the window to the display with the given ID.
@@ -533,6 +540,10 @@ impl PlatformWindow for TestWindow {
 
     fn visibility(&self) -> WindowVisibility {
         self.0.lock().visibility
+    }
+
+    fn was_unseen(&self) -> bool {
+        std::mem::take(&mut self.0.lock().was_unseen)
     }
 
     fn is_hovered(&self) -> bool {

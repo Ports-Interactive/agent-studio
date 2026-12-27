@@ -723,10 +723,7 @@ fn a_chat_that_goes_while_it_is_read_is_waited_for_no_more(cx: &mut TestAppConte
 fn a_chat_that_changed_while_it_was_read_is_not_compacted(cx: &mut TestAppContext) {
     let mut stand = failed(cx);
     // Its context could not be compacted.
-    let mut compacts = stand.app.chat("one").unwrap();
-    compacts["messages"][1]["compact"] = true.into();
-    let taken = hands("one", compacts.clone());
-    stand.app.answers("adopt_chats", move |_| Ok(taken.clone()));
+    stand.app.records("run-one", json!({ "compact": true }));
     stand.cx.update(|_, cx| {
         let client = cx.model().client.clone();
         client.tell("studio-sync", &json!({ "chats": ["one"] }), cx);
@@ -744,8 +741,7 @@ fn a_chat_that_changed_while_it_was_read_is_not_compacted(cx: &mut TestAppContex
             workspace.change_chat("one", another, cx);
         });
     });
-    compacts["settings"] = codex();
-    stand.app.release("adopt_chats", Ok(hands("one", compacts)));
+    stand.app.goes_on("adopt_chats");
     settle(stand.cx);
     assert!(stand.told().unwrap().starts_with("Compaction needs"));
     assert!(stand.sent().is_empty());

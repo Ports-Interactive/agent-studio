@@ -1,5 +1,27 @@
 # Verification — 2026-09-08
 
+## Commands that only read are reads, with what they read and a time of their own, on 2.0 — 2026-12-26
+
+The user: "I noticed many chats are actually read but show as command, could you handle and consider these as read action (and have a time category just for them), with that can you also summarize what was read (with the file, it's lines, etc), and instead of showing the full path show only the last part (or with the start ellipsed)".
+
+- Seen in their own chats: of 557,562 different commands their agents ran, 272,050 do nothing but look. 152,627 read files, 96,223 search, 11,578 list folders and 11,622 ask Git. Each stood as a command, two in three by the path of the folder it went into first.
+- Change, in 2.0's window and on the page a phone has ([CAPABILITIES.md](CAPABILITIES.md#commands-that-only-read), [USAGE.md](USAGE.md#reading)):
+  - A command is a read where every program in it only looks, as its own text tells. Its row says the files with their lines, what was searched for and where, the folders, and what Git was asked, and groups count by that.
+  - Paths in every row show their last folder and their name, whole on hover, and any other command is named past the folder it goes into.
+  - Reading is a part of a reply's time beside Commands and tools, with a colour of its own: in the ledger of the computer that runs it, in the report of a reply, of a chat and of all chats, and in what an agent reads of it.
+  - Replies from before are told from the times of their own calls, and nothing saved changes.
+- The page and the app each read commands by the same rules, and tell all 557,562 alike, with the words of each row. Both sides keep that comparison as an opt-in test. Their time reports agree over the recorded cases and over 6,000 chats made at random, and so does the window's.
+- 409 commands were made up to deceive the reader, each of which writes, runs or waits. Four passed for a read, which are closed: `rg --pre`, `git grep -O`, `file -C` and `less +F`. No command of the user's is told otherwise for it.
+- Speed: 13.5 µs a command, told as a chat is read and off the window's thread. 350 real chats opened as fast as in a build from before, taken in turns on a busy computer: the first frame in 4.3 ms against 4.5, and all of the chat in 18.3 against 19.9.
+- Looked at: over the sample world at four new places (`reads`, `read`, `readall` and `readtime` of `native/pictures/mock/window.mjs`), in the first look and the light one, and in the window over six of the user's real chats of Claude, Codex and WSL, kept on the computer.
+- Checks on the merged code, on Windows 11, beside other chats' builds:
+  - `native`: 1,829 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - The core: 1,490 tests, as it is and with `preserve_order`, as the window has it, where one ran out of its time beside the builds and passed three times of three by itself; Clippy and `cargo fmt --check`.
+  - A real Claude (Haiku) and a real Codex read their time report. In a real window on a desktop nobody sees (`native-reply-smoke`, which has a new step), the line of a real Claude's `cat` of a file says what it was for, "…/home/words.txt 1–2", and its time counts as reading. `native-window-smoke` too.
+  - The page: `npm run check`, the unit tests that reach what changed or read the sources, and 297 browser tests, in Edge and the tagged ones in WebKit, of calls, their results, Work history, sub-agents, the time report, chats that follow their end and the Viewer.
+- Not exercised: a real phone, and a reply of another computer.
+- Choices of mine, not confirmed: that Git's questions count as reads; that a read its agent described keeps a row of its own, while others share one; that what a read, a list or a question to Git printed shows once it is opened and no longer by itself; that the page of all chats counts the reading of older replies as Commands. The branch `development`, 1.x's, does not have the change.
+
 ## A chat opens in the tab that shows — 2026-12-26
 
 The user, on 2.0.2: "Instead of opening many tabs by default everytime I create or open a new chat, can you "resuse"/swap in place the tab by default?"

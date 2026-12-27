@@ -5,7 +5,10 @@ use crate::{
     sidebar::state::Scope,
     testing::{click, focused, keys, places},
 };
-use gpui_kit::{App, Bounds, MouseExitEvent, ScrollDelta, ScrollEvent, accesskit, point};
+use gpui_kit::{
+    App, Bounds, MouseDownEvent, MouseExitEvent, MouseUpEvent, ScrollDelta, ScrollEvent, accesskit,
+    point,
+};
 use serde_json::Map;
 use std::{collections::BTreeMap, time::Duration};
 
@@ -402,6 +405,44 @@ fn a_card_its_user_puts_away_leaves_no_room(cx: &mut TestAppContext) {
     assert_eq!(chats(cx), now);
 }
 
+/// Clicks where `name` names something, so many times one right after another.
+fn clicks(name: &str, times: usize, cx: &mut VisualTestContext) {
+    let position = place(name, cx).unwrap().center();
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(position, None, modifiers);
+    for click_count in 1..=times {
+        cx.simulate_event(MouseDownEvent {
+            position,
+            button,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            position,
+            button,
+            modifiers,
+            click_count,
+        });
+        settle(cx);
+    }
+}
+
+#[gpui_kit::test]
+fn one_click_too_many_puts_away_nothing_else(cx: &mut TestAppContext) {
+    let (_, cx) = with_cards(cx);
+    // All four cards as fast as one can, and two clicks more, which are on a chat's button by then.
+    clicks("card:s1/close", 6, cx);
+    assert!(!has("backs", cx));
+    assert_eq!(rows(cx), ["c1", "c2", "c3", "c4", "c5", "c6"]);
+    assert_eq!(shown(cx).as_deref(), Some("c1"));
+    // One by itself does what it says, and so do those of a series on what is alike.
+    clicks("chat:c2/archive", 1, cx);
+    assert_eq!(rows(cx), ["c1", "c3", "c4", "c5", "c6"]);
+    clicks("chat:c3/archive", 2, cx);
+    assert_eq!(rows(cx), ["c1", "c5", "c6"]);
+}
+
 #[gpui_kit::test]
 fn a_card_leaves_no_room_whatever_puts_it_away(cx: &mut TestAppContext) {
     let (_, cx) = with_cards(cx);
@@ -509,7 +550,7 @@ fn the_chats_of_a_run_its_user_ends_leave_no_room(cx: &mut TestAppContext) {
     cx.update(|window, cx| crate::workflows::ask_to_stop(&"run".into(), &"Art".into(), window, cx));
     settle(cx);
     click("ends/yes", cx);
-    assert_eq!(tells(4, "run", "cancelled", cx), ROW);
+    assert_eq!(tells(4, "run", "stopped", cx), ROW);
 }
 
 /// Lets so many seconds pass in which nothing happens.

@@ -23,12 +23,13 @@ use crate::{
     },
 };
 use gpui_kit::{
-    App, Context, Hitbox, HitboxBehavior, IntoElement, MouseExitEvent, MouseMoveEvent, Pixels,
-    Point, SharedString, Styled, Task, Window, canvas, point, px,
+    App, Context, Hitbox, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, Pixels, Point, SharedString, Styled, Task, Window, canvas, point, px,
 };
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
+    mem::discriminant,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -419,6 +420,27 @@ impl List {
         self.looks_again(cx);
     }
 
+    /// Whether the press goes on with clicks that put something away where it is, and what came under the
+    /// pointer by now is of another kind: one click too many on the cross of the cards puts away no chat,
+    /// whose own button is there then, and discards no draft.
+    fn is_too_many(&mut self, press: &MouseDownEvent, window: &Window, cx: &Context<Self>) -> bool {
+        if press.click_count < 2 {
+            self.puts_away = None;
+        }
+        let Some(kind) = self.puts_away.filter(|_| self.is_over(window)) else {
+            return false;
+        };
+        let seen = self.shown.tops();
+        let seen = in_sight(
+            self.shown.flow(),
+            &seen,
+            self.past(window),
+            self.view(window),
+        );
+        let (line, _) = self.reader(&seen, window, cx).unwrap_or_default();
+        line.is_none_or(|line| discriminant(&self.shown.lines[line].line) != kind)
+    }
+
     /// Whether the last press was where the pointer had moved to.
     pub(super) fn is_pointed(&self, window: &Window) -> bool {
         self.keeps.pointer == window.mouse_position()
@@ -471,7 +493,7 @@ impl List {
         }
     }
 
-    /// Hears the pointer come over what shows of the list and leave it.
+    /// Hears the pointer come over what shows of the list and leave it, and each of its presses first.
     pub(super) fn hears_pointer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (area, list) = (self.keeps.area.clone(), cx.weak_entity());
         canvas(
@@ -480,7 +502,17 @@ impl List {
                 area.replace(Some(hitbox));
             },
             move |_, _, window, _| {
-                let left = list.clone();
+                let (left, pressed) = (list.clone(), list.clone());
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if !phase.capture() || event.button != MouseButton::Left {
+                        return;
+                    }
+                    let is = pressed.update(cx, |list, cx| list.is_too_many(event, window, cx));
+                    if is.unwrap_or(false) {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase.capture() {
                         let at = Some(event.position);

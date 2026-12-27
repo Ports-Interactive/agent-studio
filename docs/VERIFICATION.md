@@ -1,5 +1,23 @@
 # Verification — 2026-09-08
 
+## 2.0.3, the fourth beta of 2.0 — 2026-12-27
+
+The user: "Make a new beta release". `f7b7383d`, with all that landed on `2.0` since 2.0.2 (the entries below, down to that one), was pushed to `2.0` and to `beta`. `development` was merged first: its one commit, the rewind that closes nothing, was in `2.0` already, so that the merge changed no file.
+
+- Checks on that commit, on Windows 11 at 150% on a 240 Hz 4K display, beside other chats' work, which kept the processor at 100% most of the time:
+  - `native`: 1,840 tests, 22 opt-in ones ignored, and the engine's 26; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; GPUI's own suite over the fork, 612 tests and the other renderer's 69.
+  - `src-tauri`: 1,560 tests of the core, the server and 1.x's window, Clippy, `cargo fmt --check`, and the core's 1,490 again as the window has it.
+  - The page: `npm run check`, 1,941 unit tests, the build and 887 browser tests in Edge and WebKit. Two of the unit tests and nine in WebKit ran out of their time, and passed by themselves.
+  - On Linux, since the VPS follows the betas: the build and all 1,941 unit tests as its updater runs them, with its Node and no network, and the server, which answers `--server-check`.
+  - Real windows on a desktop nobody sees: `native-window-smoke` and `native-reply-smoke` (a real Claude, Haiku) over the release build, as it ships; the same two with `native-composer-smoke`, `native-drafts-smoke`, `native-follow-smoke`, `native-started-chats-smoke` and `native-web-smoke` but for `pace` over the development build. `native-updates-smoke`, with signed QA packages: an installed 1.x updates itself to this window, this window to the next version, an idle close installs the one after, and 1.x over it opens on the same chats.
+  - The window over the sample world at 129 places. Those the design has too were set beside it, and the ones that differ most looked at, with what is new since 2.0.2 in the first look and the light one.
+- What failed at first:
+  - `native-drafts-smoke`, in two runs of six. It pressed the message box as "Claude is not set up here." came above it, which moves the box 50 px down, and so typed into nothing: 2 of 16 starts of an app that gets hardly any time did the same. Only a computer without an agent shows that notice. The check and `native-composer-smoke` wait for it now, and passed three times each.
+  - `native-web-smoke files`, which allows 250 ms from a press on a video's picture to its first movement: 255 to 604 ms in six runs, and 262 to 598 in five of 2.0.2's own build, taken in turns, while another chat's program held the graphics card at 99%. With that limit at 1.2 s, in a build of the check made for this, the second of two runs passed every step; the first had a video pressed before it was there move after 1.97 s, where 1.5 are allowed. The step of the photo passes as it is.
+- Found on the way, and left as it is, since 2.0.2 has it too: what is typed in the message box before the app has read its chats is lost as it has (`Composer::keep` has no chat to keep it with yet, and `switch` then shows that chat's own draft). The user's chats are read about a quarter of a second after the window shows, and later on a busy computer. A test that held the reading back typed "An idea", after which the box was empty and nothing saved.
+- Published at 04:19 UTC, 27 minutes after the push (run 52053160464): `v2.0.3` is a pre-release at that commit with the NSIS and the MSI installer and the server the VPS runs, each signed for 2.0.3 by the app's key. The Beta feed announces it, for Windows alone. The latest release and the Stable feed with its 8 targets are still those of 1.5.11. The VPS found it at once and began to build it.
+- Not exercised: the MSI of 2.0 over an installed 1.x MSI, and what the entries below list.
+
 ## An artifact has a size of its own beside its chat, on 2.0 — 2026-12-26
 
 The user, on 2.0.2: "Can you separate the width of the artifact and the details panel on the right rather than them having shared width".

@@ -11,7 +11,6 @@ use crate::{
     sidebar::{
         actions, lights,
         lines::Standing,
-        marks::Progress,
         menus::Of,
         peek,
         state::{Scope, is_open, lists, under_key},
@@ -109,10 +108,6 @@ pub(in crate::sidebar) fn chat(
     if of.stage.borrow().travels.arriving(&mail, now) {
         light.mail = None;
     }
-    let plan = match light.waits() {
-        true => Progress::of_waiting(&voice),
-        false => Progress::of(&voice),
-    };
     let current = is_open(&row, cx);
     let two = own.row.lines == 2;
     let used = used(&row, &voice, cx);
@@ -137,7 +132,7 @@ pub(in crate::sidebar) fn chat(
     let told = folder.as_ref().filter(|_| is_apart);
     notes.extend(told.map(ToString::to_string));
     notes.extend(compared.map(|runs| format!("comparison of {runs} runs")));
-    notes.extend(plan.map(|plan| plan.text().to_lowercase()));
+    notes.extend(light.plan.map(|plan| plan.text().to_lowercase()));
     notes.extend((!light.why.is_empty()).then(|| light.told()));
     notes.extend(light.mail.as_ref().map(ToString::to_string));
     let below = folded(id, &voice, of, cx);

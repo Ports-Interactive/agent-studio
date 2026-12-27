@@ -9,8 +9,9 @@
 //! four times over before its CLI started (docs/PERFORMANCE.md).
 use crate::chat_files::{Found, WORKSPACE};
 use crate::parts::Split;
+use crate::protocol::plan::{self, Plans, Step};
 use serde::{de::DeserializeOwned, Deserialize};
-use serde_json::{Map, Value};
+use serde_json::{value::RawValue, Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -124,6 +125,65 @@ pub fn conversation(root: &Path, id: &str) -> Option<Conversation> {
             .find(|conversation| conversation.id == id);
     }
     serde_json::from_str(&WORKSPACE.find(root, id).ok()??).ok()
+}
+/// The plans the replies of a saved conversation made. A reply is passed over but for its plan. Until 2.0.3 one whose
+/// agent changed tasks of an earlier reply told of none: after it nobody knows how those before it stand.
+pub fn plans(root: &Path, id: &str) -> Option<Plans> {
+    #[derive(Deserialize)]
+    struct Planned<'a> {
+        #[serde(borrow, default)]
+        messages: Vec<&'a RawValue>,
+    }
+    #[derive(Deserialize)]
+    struct Reply {
+        plan: Option<Plan>,
+    }
+    #[derive(Deserialize)]
+    struct Plan {
+        steps: Vec<Step>,
+    }
+    #[derive(Deserialize)]
+    struct Work {
+        #[serde(default)]
+        blocks: Vec<Block>,
+    }
+    #[derive(Deserialize)]
+    struct Block {
+        tool: Option<Call>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Call {
+        name: String,
+        status: String,
+        parent_id: Option<String>,
+    }
+    /// Whether its own agent changed a task, rather than one that helps it, or in vain.
+    fn changed_tasks(reply: &str) -> bool {
+        let is_named = reply.contains(r#""name":"TaskUpdate""#);
+        let work = is_named.then(|| serde_json::from_str::<Work>(reply).ok());
+        let blocks = work.flatten().map(|work| work.blocks).unwrap_or_default();
+        let mut calls = blocks.into_iter().filter_map(|block| block.tool);
+        calls.any(|call| {
+            call.name == "TaskUpdate" && call.status == "complete" && call.parent_id.is_none()
+        })
+    }
+    let text = WORKSPACE.find(root, id).ok()??;
+    let chat: Planned = serde_json::from_str(&text).ok()?;
+    let mut plans = Plans::new();
+    for message in chat.messages {
+        let reply = serde_json::from_str::<Reply>(message.get()).ok();
+        match reply.and_then(|reply| reply.plan) {
+            Some(plan) if plan.steps.is_empty() => {}
+            Some(own) => {
+                plan::replace(&mut plans, &own.steps);
+                plans.push(own.steps.into());
+            }
+            None if changed_tasks(message.get()) => plans.clear(),
+            None => {}
+        }
+    }
+    Some(plans)
 }
 /// The title of a saved conversation.
 pub fn title(root: &Path, id: &str) -> Option<String> {
@@ -370,6 +430,40 @@ mod tests {
         assert!(conversations(br#"{"conversations":null}"#)
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn finds_the_plans_the_replies_of_a_conversation_made() {
+        let steps = |id: &str, status: &str| json!([{"id": id, "title": "Read", "status": status, "activeForm": "Reading"}]);
+        let mut workspace = workspace();
+        workspace["conversations"][0]["messages"] = json!([
+            {"id": "u", "role": "user", "blocks": []},
+            {"id": "x", "role": "assistant", "plan": {"revision": 1, "steps": steps("1", "pending")}},
+            // What this one made of that, 2.0.3 did not tell.
+            {"id": "y", "role": "assistant", "blocks": [{"type": "markdown", "text": "Done"},
+                {"type": "activity", "text": "", "tool": {"id": "claude:1", "name": "TaskUpdate", "status": "complete"}}]},
+            {"id": "a", "role": "assistant", "plan": {"revision": 3, "steps": steps("2", "running")}},
+            // One that failed changed nothing, and one of an agent that helps is no task of its own.
+            {"id": "z", "role": "assistant", "blocks": [
+                {"type": "activity", "text": "", "tool": {"id": "claude:2", "name": "TaskUpdate", "status": "error"}},
+                {"type": "activity", "text": "", "tool": {"id": "claude:3", "name": "TaskUpdate", "status": "complete",
+                    "parentId": "claude:4"}}]},
+            {"id": "b", "role": "assistant", "plan": {"revision": 1, "steps": []}},
+            {"id": "c", "role": "assistant", "plan": "another version's"},
+            {"id": "d", "role": "assistant", "plan": {"revision": 1, "explanation": "x", "steps": steps("3", "running")}},
+            // The later of two that have a task in common stands for both.
+            {"id": "f", "role": "assistant", "plan": {"revision": 1, "steps": steps("3", "complete")}},
+            {"id": "e", "role": "assistant", "status": "running", "blocks": []}
+        ]);
+        let root = tempfile::tempdir().unwrap();
+        let mut held = Default::default();
+        crate::workspace_file::save_whole(root.path(), &mut held, workspace).unwrap();
+        let found = plans(root.path(), "chat").unwrap();
+        let told: Vec<&str> = found.iter().map(|plan| plan[0].status.as_str()).collect();
+        assert_eq!(told, ["running", "complete"]);
+        assert_eq!(found[0][0].active_form.as_deref(), Some("Reading"));
+        assert_eq!(plans(root.path(), "standalone"), Some(vec![]));
+        assert_eq!(plans(root.path(), "other"), None);
     }
 
     #[test]

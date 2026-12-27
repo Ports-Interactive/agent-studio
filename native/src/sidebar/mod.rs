@@ -43,8 +43,8 @@ pub use actions::{
 };
 pub use deletion::{ask_to_delete, delete_chats};
 pub use lights::{
-    Light, State as LightState, active_chats, finished, next_that_needs, of as light_of,
-    of_flow as flow_light_of, step, waiting,
+    Light, State as LightState, active_chats, alone as light_alone, finished, next_that_needs,
+    of as light_of, of_flow as flow_light_of, step, waiting,
 };
 pub use lines::Standing;
 pub use menus::of_chat as chat_menu;

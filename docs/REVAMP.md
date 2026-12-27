@@ -186,7 +186,9 @@ user's words on each round decide where the two differ. For the window:
   when the steps grows and when the steps proceed". The page's copy here has them since, and the light and the time of a
   chat under another in its chat's columns, where it had them one and four pixels further right. A wait whose end is
   known, as a usage limit's, keeps the slice they chose earlier. What waits in the middle of its plan has the ring of its
-  steps as well, in grey (asked for later that day), and so has its tile in Now the bar.
+  steps as well, in grey (asked for later that day), and so has its tile in Now the bar. The steps are the chat's, as in
+  the design, and not its last reply's: a turn its agent begins by itself, or after a limit, goes on with those before it
+  (asked for on 2026-12-27: "Can you keep showing the current steps of the tasks on the inbox while they're waiting?").
 - A chat that works steps back, and one whose turn is its reader's stands out (asked for on 2026-12-27: "simply the running
   chats becoming gray while the finished ones turn white (text)"), picked from a page that drew several ways over their own
   list: grey names with faded icons while chats work, white ones until they run again, and rows in the color of their light

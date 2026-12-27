@@ -4,7 +4,8 @@
 // the app saved it. A window built again meanwhile shows the reply go on, and its command, opened, what
 // that prints as it prints it. Then the app starts again on that chat as 2.0.0 left the ones of 1.x it
 // refused, and the next message goes on in its session. The command that one runs only reads a file, which
-// the window and the time of the reply tell as a read.
+// the window and the time of the reply tell as a read, and the task it ends was made before, so that its
+// reply has the whole plan.
 //
 //   node scripts/native-reply-smoke.mjs [--built] [--keep]
 //
@@ -71,7 +72,12 @@ const said = (message) =>
 
 const PINGS = 25;
 const first = `Run the shell command \`ping -n ${PINGS} 127.0.0.1\` once in the foreground, which takes about ${PINGS} seconds, then answer with exactly the word Marimba.`;
-const second = 'Which word did I ask you to answer with? Answer with that word alone, in capitals.';
+const second =
+  'Make two tasks with TaskCreate, the first with the subject Alpha and the second with the subject Beta, ' +
+  'and set Alpha to in_progress with TaskUpdate. Leave both as they are then. ' +
+  'Which word did I ask you to answer with? Answer with that word alone, in capitals.';
+/** How far a reply says its agent is. */
+const steps = (reply) => reply.plan?.steps.map(({ title, status }) => `${title} ${status}`);
 const config = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
 const { desktop, start, close } = stage(home, {
   PATH: [join(process.env.SystemRoot, 'System32'), process.env.SystemRoot, dirname(claude)].join(
@@ -162,7 +168,8 @@ try {
     ['complete'],
     'its command was recorded',
   );
-  pass('the app recorded both replies, the second sent by itself');
+  assert.deepEqual(steps(messages[3]), ['Alpha running', 'Beta pending']);
+  pass('the app recorded both replies, the second sent by itself, with the plan it made');
 
   await shows('The second answer in the window', /MARIMBA/, 15_000);
   await until('A title', () => saved().title && saved().title !== first.slice(0, 80), 60_000).catch(
@@ -218,7 +225,8 @@ try {
   const file = join(home, 'words.txt').replaceAll('\\', '/');
   writeFileSync(file, 'Third word:\nHarmattan\n');
   await next.type(
-    `Run the shell command \`cat "${file}"\` once. Then answer with the two words I gave you in this chat ` +
+    'Set the task Alpha, whose id is 1, to completed with TaskUpdate alone, and leave Beta. ' +
+      `Run the shell command \`cat "${file}"\` once. Then answer with the two words I gave you in this chat ` +
       'and the third one, which that file holds, and nothing else.',
   );
   await next.click('Button', 'Send');
@@ -231,6 +239,11 @@ try {
   assert.equal(now.id, bound.id, 'it went on in its own session');
   for (const [part, fields] of Object.entries(identity)) assert.equal(now[part], asSaved(fields));
   pass('a chat 2.0.0 refused goes on in its session, which hears of the message it missed');
+  // Claude Code keeps its tasks for the session, and that call named Alpha alone: a list would tell of both.
+  const asked = reply.blocks.map(({ tool }) => tool?.name).filter((name) => /^Task/.test(name));
+  assert.deepEqual(asked, ['TaskUpdate']);
+  assert.deepEqual(steps(reply), ['Alpha complete', 'Beta pending']);
+  pass('a task made before the app started again is ended, and its reply has the whole plan');
 
   const read = reply.blocks.find(({ tool }) => tool?.commandRun)?.tool.command;
   assert.equal(read, `cat "${file}"`);

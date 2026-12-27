@@ -213,6 +213,9 @@ pub struct Process {
     /// its own from (`codex_usage`).
     pub codex_tokens: Option<crate::providers::codex_usage::Totals>,
     pub codex_credits: Option<f64>,
+    /// Claude: the plans the conversation's replies made so far, whose tasks its session keeps
+    /// (`PlanDecoder`).
+    pub plans: crate::protocol::plan::Plans,
     /// Claude background work this process keeps running after the replies that started it.
     pub background: Option<Arc<crate::background_work::Watch>>,
     /// Background work an earlier reply still waited for when it handed this process to the
@@ -336,6 +339,7 @@ impl Process {
             next_id: 1,
             turns: 0,
             cost_total: None,
+            plans: Vec::new(),
             codex_tokens: None,
             codex_credits: None,
             background: None,

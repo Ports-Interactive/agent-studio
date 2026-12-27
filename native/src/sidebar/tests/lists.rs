@@ -501,7 +501,7 @@ fn the_light_of_a_chat_goes_along_with_its_plan(cx: &mut TestAppContext) {
     };
     let shows = |cx: &mut VisualTestContext| {
         let light = cx.update(|_, cx| crate::sidebar::light_of(&"plan".into(), cx));
-        light.plan.map(|plan| (plan.count, plan.total))
+        light.ring().map(|plan| (plan.count, plan.total))
     };
     moves(cx);
     assert_eq!((moves(cx), shows(cx)), (0, None), "a dot alone");

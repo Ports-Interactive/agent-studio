@@ -368,6 +368,20 @@ fn a_chat_compacted_while_it_is_idle_stays_its_reader_s_turn(cx: &mut TestAppCon
         (None, 0.),
         "it does not step back"
     );
+    // Beside a Monitor that keeps the chat at work it does.
+    let keeps = |on: bool, cx: &mut VisualTestContext| {
+        let run = json!({ "id": "m", "runId": "first-run", "kind": "monitor", "label": "Watch it",
+            "elapsedMs": 1 });
+        let runs = if on { json!([run]) } else { json!([]) };
+        let told = json!({ "kind": "snapshot", "conversationId": "first", "runs": runs,
+            "monitored": on });
+        tell(agent_studio_core::background_work::EVENT, told, cx);
+        settle(cx);
+        stands_out("chat:first", cx).1
+    };
+    assert!(keeps(true, cx) > 0.5);
+    assert_eq!(label("chat:first", cx), "First task, compacting");
+    assert!(keeps(false, cx) < 0.01);
     becomes("error", cx);
     assert_eq!(label("chat:first", cx), "First task, new reply");
     let blue = cx.update(|_, cx| cx.look()).info_soft;

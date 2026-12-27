@@ -253,7 +253,7 @@ function doing(c) {
 }
 const lastLine = (c) => c.last || replyOf(c)?.parts.findLast?.((p) => p.k === 'say')?.full || '';
 const stepAt = (c) => { const s = c.steps; if (!s) return null; const i = s.findIndex((x) => x[1] === 'now'); return [i < 0 ? s.length : i + 1, s.length, s[i]?.[0] || '']; };
-/** A page that was just made opens beside its own chat, unless the reader closed the panel, looks at something there, or turned that off. */
-function opensBy(c, id) { if (muted || !cfg.do.pages || RESULTS[id].kind !== 'page') return; const p = panelOf(c); if (p.shutBy || (p.at && !p.at.itself)) return; Object.assign(p, { open: true, tab: 'results', at: { kind: 'result', id, itself: true } }); }
+/** A page that was just made opens beside its own chat, also once the reader closed the panel, unless they look at something there or turned that off. */
+function opensBy(c, id) { if (muted || !cfg.do.pages || RESULTS[id].kind !== 'page') return; const p = panelOf(c); if (p.open && p.at && !p.at.itself) return; Object.assign(p, { open: true, tab: 'results', at: { kind: 'result', id, itself: true } }); }
 /** What stands beside a chat: each chat keeps its own, or all share one. */
 const panelOf = (c = chatOf()) => (S.panels[cfg.do.panel === 'each' ? c.id : 'all'] ||= { open: cfg.panel.open, tab: cfg.tabs[0] || 'work', at: null });

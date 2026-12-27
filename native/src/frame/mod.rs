@@ -99,8 +99,6 @@ impl At {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Panel {
     pub open: bool,
-    /// Its reader closed it: nothing opens it by itself then.
-    pub shut: bool,
     pub tab: Tab,
     pub at: Option<At>,
 }
@@ -178,13 +176,15 @@ impl Frame {
         }
     }
 
-    /// What the side panel of `chat` shows.
+    /// What the side panel of `chat` shows. Where all chats have the one, what a reply opened there stands
+    /// beside its own chat alone, until its reader does something with the panel there.
     pub fn panel(&self, chat: &str, cx: &App) -> Panel {
         let own = cx.own();
-        let known = self.panels.get(&Self::key(chat, cx)).cloned();
-        let mut panel = known.unwrap_or(Panel {
+        let itself = |panel: &&Panel| panel.open && panel.at.as_ref().is_some_and(|at| at.itself);
+        let opened = self.panels.get(chat).filter(itself);
+        let known = opened.or_else(|| self.panels.get(&Self::key(chat, cx)));
+        let mut panel = known.cloned().unwrap_or(Panel {
             open: own.panel.open,
-            shut: false,
             tab: Tab::Work,
             at: None,
         });
@@ -204,7 +204,24 @@ impl Frame {
     ) {
         let mut panel = self.panel(chat, cx);
         change(&mut panel);
+        self.panels.remove(chat);
         self.panels.insert(Self::key(chat, cx), panel);
+        cx.notify();
+    }
+
+    /// Lets go of what the panel of a chat that is gone showed.
+    pub fn forget(&mut self, chat: &str) {
+        self.panels.remove(chat);
+    }
+
+    /// Opens `at` beside `chat` for a reply of that, whether its reader had closed the panel or not.
+    pub fn opens_by_itself(&mut self, chat: &SharedString, at: At, cx: &mut Context<Self>) {
+        let panel = Panel {
+            open: true,
+            tab: Tab::Results,
+            at: Some(at.by_itself()),
+        };
+        self.panels.insert(chat.clone(), panel);
         cx.notify();
     }
 
@@ -335,7 +352,6 @@ pub fn show_in_panel(tab: Tab, at: Option<At>, cx: &mut App) {
             |panel| {
                 *panel = Panel {
                     open: true,
-                    shut: false,
                     tab,
                     at,
                 };
@@ -362,14 +378,7 @@ pub fn toggle_panel(window: &Window, cx: &mut App) {
             return cx.notify();
         }
         let on = frame.shows_panel(&chat, fit, cx);
-        frame.change_panel(
-            &chat,
-            |panel| {
-                panel.open = !on;
-                panel.shut = on;
-            },
-            cx,
-        );
+        frame.change_panel(&chat, |panel| panel.open = !on, cx);
         if let Some(edit) = &mut frame.edit {
             edit.beside = !on;
         }

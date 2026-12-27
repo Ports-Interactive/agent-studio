@@ -97,7 +97,7 @@ pub fn choose(id: &str, cx: &mut App) {
     model.frame.update(cx, |frame, cx| {
         let of_list = matches!(id, "sidebar" | "row" | "footer");
         if let Some(chat) = chat.filter(|_| id == "panel" && !fit.slim()) {
-            frame.change_panel(&chat, |panel| (panel.open, panel.shut) = (true, false), cx);
+            frame.change_panel(&chat, |panel| panel.open = true, cx);
         }
         if of_list && hidden {
             frame.drawer = true;

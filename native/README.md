@@ -120,7 +120,7 @@ cargo test --manifest-path src-tauri/Cargo.toml -p agent-studio-core --features 
 REAL_CHATS=<copy of the app's data> node scripts/native-speed.mjs [part …]   # frames, thread, memory
 node scripts/native-speed.mjs --pages <workspace, or an app's data> [part …] # the pages, and swaps
 REAL_CHATS=<copy of the app's data> node scripts/native-start.mjs            # the app's start
-node scripts/native-web-smoke.mjs [check …]       # frame whole colors pages made chat files photo pace
+node scripts/native-web-smoke.mjs [check …]       # frame whole colors pages made chat opens files photo pace
 node scripts/native-window-smoke.mjs              # the app: chats, tray, second launch, Ctrl+R
 node scripts/native-composer-smoke.mjs            # writing with real keys, kept through the app's end
 node scripts/native-drafts-smoke.mjs              # drafts shared with 1.x's page over the relay (npm run build first)

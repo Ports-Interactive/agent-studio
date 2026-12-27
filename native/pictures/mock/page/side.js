@@ -67,8 +67,8 @@ const STUDIO_W = 333, leftWide = () => (S.w < 640 || own.side.kind === 'hidden' 
 const rightFits = () => !S.edit || S.w > 1480 || S.edit.beside || (S.edit.tab === 'parts' && S.edit.part === 'panel');
 const RightGrip = ({ shut }) => html`<${Grip} of=${hasMade() ? 'artifact' : 'side panel'} flip at=${rightWide} low=${leastRight()} high=${mostRight} first=${DEFAULT.panel.width} shut=${shut} put=${(v) => drift((o) => { sizeIn(o).width = v; })} />`;
 /** Opens the side panel of the open chat on one of its tabs, or on something inside one. */
-function showTab(tab, at = null) { if (S.page !== 'chat') openChat(S.chat); const p = panelOf(); Object.assign(p, { open: true, shutBy: false, tab, at }); if (S.edit) S.edit.beside = true; set({ sheet: true, menu: null }); }
-const togglePanel = () => { const p = panelOf(); if (S.w < 900) return set({ sheet: !S.sheet }); const on = p.open && rightFits(); p.open = !on; p.shutBy = on; if (S.edit) S.edit.beside = !on; draw(); };
+function showTab(tab, at = null) { if (S.page !== 'chat') openChat(S.chat); const p = panelOf(); Object.assign(p, { open: true, tab, at }); if (S.edit) S.edit.beside = true; set({ sheet: true, menu: null }); }
+const togglePanel = () => { const p = panelOf(); if (S.w < 900) return set({ sheet: !S.sheet }); const on = p.open && rightFits(); p.open = !on; if (S.edit) S.edit.beside = !on; draw(); };
 
 // ---------- what presses do ----------
 Object.assign(PRESS, {

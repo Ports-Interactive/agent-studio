@@ -218,6 +218,11 @@ user's words on each round decide where the two differ. For the window:
   tell, a sub-agent's work and a pull request among it, and the settings of a workflow's step keep the other. Below the
   page the same holds for their heights. Both begin with what the panel had. The page's copy here does the same
   (`side.js`).
+- An artifact opens beside its chat each time its agent makes or changes one, also once its reader closed the side
+  panel (reported on 2026-12-27: "I noticed artifacts don't reopen automatically if I close them previously, but the
+  agent updates or create a new one"), where the design left a panel closed once closed for good. What its reader opened
+  in the panel themselves stays as in the design, for as long as it is open. The page's copy here does the same
+  (`sim.js`).
 - A reply that ended shows no cards of the chats it started (asked for on 2026-12-26: "Can you stop showing the spawned
   subchats cards at the bottom of the agent reply (on the finished)?"), where the design had them below the answer with
   what the reply made. Its Work history says that it started them, and the side panel's Work lists them. The page's copy

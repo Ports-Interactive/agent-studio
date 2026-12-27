@@ -132,6 +132,14 @@ impl ArtifactViewer {
         }
     }
 
+    /// Shows the last version again, where its reader looks back at an earlier one.
+    pub fn look_ahead(&mut self, chat: &Entity<Chat>, cx: &mut Context<Self>) {
+        let last = self.versions(chat.read(cx)).pop();
+        if let Some(last) = last.filter(|_| self.back.is_some()) {
+            self.look_at(chat, &last, cx);
+        }
+    }
+
     /// Goes on to what its chat has of it now, where that is newer: the last version, unless its
     /// reader looks at an earlier one. One the chat has had before is no news: a rewind, or its taking
     /// back, makes that the last again, and what shows stays.

@@ -217,7 +217,7 @@ impl Link {
             let connection = row.settings.connection_id.as_deref();
             // It follows none of those: they come here as the relay syncs them.
             let run = row.running().and_then(|reply| reply.run_id.as_ref());
-            run.is_some_and(|run| replies.was_sent_here(run))
+            run.is_some_and(|run| replies.was_sent_here(run, &row.id))
                 && workspace.host_of(connection) != Host::Here
         });
         let work = self.client.call::<Vec<Work>>("work_for_devices", json!({}));

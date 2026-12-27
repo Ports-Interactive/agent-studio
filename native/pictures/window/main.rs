@@ -12,6 +12,8 @@ mod files;
 #[cfg(windows)]
 mod made;
 #[cfg(windows)]
+mod opens;
+#[cfg(windows)]
 mod pace;
 #[cfg(windows)]
 mod photo;

@@ -16,6 +16,7 @@ use crate::{
     },
     model::HasModel,
     now, panel,
+    panels::SidePanels,
     sidebar::{self, Sidebar},
     usage, window as app_window,
 };
@@ -49,6 +50,8 @@ impl Shell {
         usage::start(cx);
         keys::follow(cx);
         now::feed(cx);
+        // What a reply makes opens beside its chat, whether the window has shown a panel by then or not.
+        SidePanels::of(cx);
         let frame = cx.model().frame.clone();
         cx.observe(&frame, |_, _, cx| {
             customize::follow(cx);

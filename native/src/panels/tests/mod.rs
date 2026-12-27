@@ -8,6 +8,7 @@ mod sizes;
 use super::*;
 use crate::{
     chat::Of,
+    look::arranged::PanelOf,
     model::{HasModel, Place},
     panel::tests::{Desk, chat, open_with, workspace},
     testing::{keys, settle},
@@ -181,31 +182,70 @@ fn an_artifact_opens_as_its_reply_makes_it_changes_it_or_makes_another(cx: &mut 
     assert_eq!(window.cx.opened_url(), None, "nothing went to the browser");
 }
 
-/// A panel its reader closed stays closed, whatever its replies make.
+/// Opens the side panel of the chat that shows, or closes it, as its key and the button in the chat's head do.
+fn toggles(window: &mut Desk) {
+    window
+        .cx
+        .update(|window, cx| crate::frame::toggle_panel(window, cx));
+    settle(window.cx);
+}
+
+/// One its reader closed opens again as its reply changes it or makes another, whichever way they closed
+/// it. A version it had already is no news.
 #[gpui_kit::test]
-fn a_panel_the_reader_closed_stays_closed(cx: &mut TestAppContext) {
+fn one_the_reader_closed_opens_again(cx: &mut TestAppContext) {
     let mut window = open(json!([]), cx);
     let run = window.ask("first");
-    window.says(&run, vec![publish(REPORT, 1, "Report 1")]);
+    let report = |version: u64| publish(REPORT, version, &format!("Report {version}"));
+    window.says(&run, vec![report(1)]);
     window.shows("Report 1");
+    let web = window.browsing.of(&address(REPORT));
+    web.say(Told::Shown, window.cx);
     window.click("panel/close");
-    window.says(&run, vec![publish(REPORT, 2, "Report 2")]);
-    window.says(&run, vec![publish(NOTES, 1, "Release notes")]);
-    assert!(!window.is_shown("panel"));
-    // Its card says it is there all the same.
-    window.is_read("Report 2 Page");
-    // What they open themselves is theirs, and nothing takes its place.
-    let message = message_of(&mut window);
-    window.opens(Beside::Page {
-        message,
-        id: REPORT.into(),
-    });
+    window.says(&run, vec![report(2)]);
     window.shows("Report 2");
-    window.says(&run, vec![publish(NOTES, 2, "Release notes")]);
-    window.shows("Report 2");
-    window.click("panel/back");
-    window.says(&run, vec![publish(NOTES, 3, "Release notes 3")]);
-    window.shows("Release notes 3");
+    assert_eq!(web.heard("load again").len(), 1, "it shows as it is now");
+    type Closes = fn(&mut Desk);
+    let ways: [(&str, Closes); 5] = [
+        ("its x", |window| window.click("panel/close")),
+        ("its key", toggles),
+        ("its edge", |window| {
+            window.drags("grip/artifact", [900., 0.])
+        }),
+        ("the arrow back", |window| window.click("panel/back")),
+        ("back and then its x", |window| {
+            window.click("panel/back");
+            window.click("panel/close");
+        }),
+    ];
+    let mut version = 2;
+    for (way, closes) in ways {
+        closes(&mut window);
+        assert_eq!(window.page(), None, "{way} closes it");
+        window.says(&run, vec![report(version)]);
+        assert_eq!(window.page(), None, "{way}: that is no news");
+        version += 1;
+        window.says(&run, vec![report(version)]);
+        assert_eq!(window.page(), Some(format!("Report {version}")), "{way}");
+        // Another opens in its place, and so does the first again.
+        closes(&mut window);
+        window.says(&run, vec![publish(NOTES, version, "Release notes")]);
+        window.shows("Release notes");
+        closes(&mut window);
+        version += 1;
+        window.says(&run, vec![report(version)]);
+        assert_eq!(window.page(), Some(format!("Report {version}")), "{way}");
+    }
+    // The next reply counts its versions from one.
+    window.ends(&run, "complete");
+    window.click("panel/close");
+    let run = window.ask("first");
+    assert!(
+        !window.is_shown("panel"),
+        "a message of theirs opens nothing"
+    );
+    window.says(&run, vec![publish(REPORT, 1, "Report, checked")]);
+    window.shows("Report, checked");
 }
 
 /// The last reply of the first chat.
@@ -236,7 +276,8 @@ fn pages_open_by_themselves_only_where_one_wants_it(cx: &mut TestAppContext) {
     window.shows("Report 2");
 }
 
-/// What the reader has open inside the panel stays while a reply makes something else.
+/// What the reader has open inside the panel stays while a reply makes something else, and holds nothing
+/// back once they closed it.
 #[gpui_kit::test]
 fn what_the_reader_opened_stays(cx: &mut TestAppContext) {
     let mut window = open(json!([]), cx);
@@ -247,6 +288,135 @@ fn what_the_reader_opened_stays(cx: &mut TestAppContext) {
     window.click("panel/back");
     window.says(&run, vec![show_("counter", 2, "Counter")]);
     window.shows("Counter");
+    // So does a page they opened from its card, at its newest version.
+    let (message, id) = (message_of(&mut window), "counter".into());
+    window.opens(Beside::Artifact { message, id });
+    window.says(&run, vec![show_("clock", 1, "Clock")]);
+    window.says(&run, vec![show_("counter", 3, "Counter 3")]);
+    window.shows("Counter 3");
+    window.click("panel/close");
+    window.says(&run, vec![show_("clock", 2, "Clock 2")]);
+    window.shows("Clock 2");
+    // And one closed on something that tells of the chat.
+    window.click("panel/back");
+    window.click("tab/Work");
+    window.click("tile/time");
+    toggles(&mut window);
+    window.says(&run, vec![show_("counter", 4, "Counter 4")]);
+    window.shows("Counter 4");
+}
+
+/// Where all chats have the one panel, what a reply opens stands beside its own chat alone. The panel of
+/// the one that shows stays as its reader has it, closed or on something of theirs.
+#[gpui_kit::test]
+fn one_panel_for_all_chats_opens_beside_the_chat_of_its_reply(cx: &mut TestAppContext) {
+    let said = json!([crate::panel::tests::reply("said", json!({}))]);
+    let chats = vec![
+        chat("first", "First", json!([])),
+        chat("second", "Second", said),
+    ];
+    let chats = workspace(chats, json!({}));
+    let mut window = open_with(chats, "first", |_| {}, Rc::new(cards), cx);
+    window.arranges(|own| own.acts.panel = PanelOf::All);
+    let run = window.ask("first");
+    window.goes_to("second");
+    window.click("panel/close");
+    window.says(&run, vec![show_("counter", 1, "Counter")]);
+    assert!(!window.is_shown("panel"), "it stays closed beside another");
+    window.goes_to("first");
+    window.shows("Counter");
+    window.goes_to("second");
+    assert!(!window.is_shown("panel"), "it is as it was left there");
+    // Closed beside its own chat it is closed for all, until the next one.
+    window.goes_to("first");
+    window.click("panel/close");
+    window.goes_to("second");
+    assert!(!window.is_shown("panel"));
+    window.goes_to("first");
+    window.says(&run, vec![show_("map", 1, "Map")]);
+    window.shows("Map");
+    window.click("panel/back");
+    // What a reply of the other did stays beside that, and holds nothing back beside this one.
+    window.goes_to("second");
+    let did = At::of("reply", "said");
+    window
+        .cx
+        .update(|_, cx| show(&"second".into(), Tab::Changes, Some(did), cx));
+    settle(window.cx);
+    window.says(&run, vec![show_("clock", 1, "Clock")]);
+    assert_eq!(window.at().1.map(|at| at.kind), Some("reply"));
+    window.goes_to("first");
+    window.shows("Clock");
+    // What every chat has stays, whichever they opened it beside, until they close it.
+    window.click("panel/back");
+    window.goes_to("second");
+    window.click("panel/close");
+    toggles(&mut window);
+    window.click("tab/Work");
+    window.click("tile/time");
+    window.goes_to("first");
+    window.says(&run, vec![show_("chart", 1, "Chart")]);
+    assert_eq!(window.at().1.map(|at| at.kind), Some("time"));
+    window.click("panel/close");
+    window.says(&run, vec![show_("chart", 2, "Chart")]);
+    window.shows("Chart");
+}
+
+/// Two replies that made the page "notes", the second of which goes on and has it beside the chat.
+fn twice_noted(cx: &mut TestAppContext) -> (Desk<'_>, SharedString) {
+    let mut window = open(json!([]), cx);
+    let (run, first) = (window.ask("first"), show_("notes", 1, "Notes, first reply"));
+    let saved = json!({ "artifacts": [first["artifact"]] });
+    window.says(&run, vec![first]);
+    window.staged.records(&run, saved);
+    window.ends(&run, "complete");
+    let run = window.ask("first");
+    window.says(&run, vec![show_("notes", 1, "Notes")]);
+    window.shows("Notes");
+    (window, run)
+}
+
+/// Looks back at the version of the first reply.
+fn looks_back(window: &mut Desk) {
+    window.click("page/version");
+    keys("end enter", window.cx);
+}
+
+/// One that comes back shows as it is now, though its reader had looked at an earlier version as they closed
+/// it. While they look at that, it stays.
+#[gpui_kit::test]
+fn one_closed_at_an_earlier_version_comes_back_at_the_last(cx: &mut TestAppContext) {
+    let (mut window, run) = twice_noted(cx);
+    looks_back(&mut window);
+    window.says(&run, vec![show_("notes", 2, "Notes 2")]);
+    window.shows("Notes, first reply");
+    window.click("panel/close");
+    window.says(&run, vec![show_("notes", 3, "Notes 3")]);
+    window.shows("Notes 3");
+    window.browsing.load(window.cx);
+    window.browsing.of(&page_of("notes", 3));
+}
+
+/// An earlier version read as large as the window stays there, whatever comes and goes beside the chat.
+#[gpui_kit::test]
+fn an_earlier_version_read_large_stays(cx: &mut TestAppContext) {
+    let (mut window, run) = twice_noted(cx);
+    window.browsing.load(window.cx);
+    window.click("page/large");
+    looks_back(&mut window);
+    window.says(&run, vec![show_("clock", 1, "Clock")]);
+    window.shows("Clock");
+    window.says(&run, vec![show_("notes", 2, "Notes 2")]);
+    assert!(window.is_shown("page-viewer"));
+    window.shows("Notes, first reply");
+    // Another read so leaves the first as it is now.
+    keys("escape", window.cx);
+    window.says(&run, vec![show_("clock", 2, "Clock")]);
+    window.browsing.load(window.cx);
+    window.click("page/large");
+    window.says(&run, vec![show_("notes", 3, "Notes 3")]);
+    assert!(window.is_shown("page-viewer"));
+    window.shows("Notes 3");
 }
 
 #[gpui_kit::test]
@@ -290,10 +460,19 @@ fn a_window_without_room_is_left_alone(cx: &mut TestAppContext) {
     let run = window.ask("first");
     window.says(&run, vec![show_("counter", 1, "Counter")]);
     assert!(!window.is_shown("panel"));
-    window
-        .cx
-        .update(|window, cx| crate::frame::toggle_panel(window, cx));
-    settle(window.cx);
+    toggles(&mut window);
+    window.shows("Counter");
+    // What they closed there gives way to the next, which waits as well, and what they have open stays.
+    let (message, id) = (message_of(&mut window), "counter".into());
+    window.opens(Beside::Artifact { message, id });
+    window.click("panel/close");
+    window.says(&run, vec![show_("clock", 1, "Clock")]);
+    assert!(!window.is_shown("panel"));
+    toggles(&mut window);
+    window.shows("Clock");
+    let (message, id) = (message_of(&mut window), "counter".into());
+    window.opens(Beside::Artifact { message, id });
+    window.says(&run, vec![show_("clock", 2, "Clock")]);
     window.shows("Counter");
     window.is_wide(1400.);
     window.shows("Counter");
@@ -387,6 +566,14 @@ fn a_page_goes_to_the_browser_where_the_window_shows_none(cx: &mut TestAppContex
     window.says(&run, vec![publish(REPORT, 2, "Report")]);
     assert_eq!(window.cx.opened_url(), Some(address(NOTES)));
     window.shows(None);
+    // None goes there where one wants none to open by itself.
+    window.arranges(|own| own.acts.pages = false);
+    let plan = "00000000-0000-4000-8000-000000000003";
+    window.says(&run, vec![publish(plan, 1, "Plan")]);
+    assert_eq!(window.cx.opened_url(), Some(address(NOTES)));
+    window.arranges(|own| own.acts.pages = true);
+    window.says(&run, vec![publish(plan, 2, "Plan")]);
+    assert_eq!(window.cx.opened_url(), Some(address(plan)));
 }
 
 /// A page that could not open says why where it would be, and is asked for again.
@@ -427,11 +614,42 @@ fn what_a_reply_makes_on_another_computer_opens_too(cx: &mut TestAppContext) {
     };
     comes(&mut window, "running", 1, "Report");
     window.shows("Report");
-    // A panel the reader closed stays closed, and what came before is no news.
+    // Closed, it opens again as it is changed there, and what came before is no news.
     window.click("panel/close");
+    comes(&mut window, "running", 1, "Report");
+    assert!(!window.is_shown("panel"));
     comes(&mut window, "running", 2, "Annual report");
+    window.shows("Annual report");
+    window.click("panel/close");
     comes(&mut window, "complete", 2, "Annual report");
     assert!(!window.is_shown("panel"));
+}
+
+/// A fork copies the replies of its chat under their own runs, and what those had made is no news beside it.
+#[gpui_kit::test]
+fn nothing_opens_beside_a_fork_that_its_chat_had_closed(cx: &mut TestAppContext) {
+    let mut window = open(json!([]), cx);
+    let run = window.ask("first");
+    window.says(&run, vec![publish(REPORT, 1, "Report")]);
+    window.shows("Report");
+    window.ends(&run, "complete");
+    window.click("panel/back");
+    let card = publish(REPORT, 1, "Report")["publishedArtifact"].clone();
+    let copied = json!([{ "id": "copied", "role": "assistant", "status": "complete", "runId": run,
+        "createdAt": "", "blocks": [], "publishedArtifacts": [card] }]);
+    let fork = chat("second", "Second", copied);
+    let taken = json!({ "chats": [{ "id": "second", "file": "fork", "chat": fork }] });
+    window
+        .staged
+        .answers("adopt_chats", move |_| Ok(taken.clone()));
+    window.goes_to("second");
+    window.cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |workspace, _| workspace.read_again(&"second".into()));
+    });
+    settle(window.cx);
+    window.is_read("Report Page");
+    window.shows(None);
 }
 
 /// A file is read beside its chat, opened as large as the window from there, and saved.

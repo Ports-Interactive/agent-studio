@@ -18,6 +18,8 @@ struct Window_<'a> {
     staged: Staged,
     /// Whether the window shows the chat, rather than another or a page.
     shows: Rc<Cell<bool>>,
+    /// How wide the reply stands in it.
+    wide: Rc<Cell<f32>>,
     cx: &'a mut VisualTestContext,
 }
 
@@ -50,8 +52,8 @@ fn open(more: Value, cx: &mut TestAppContext) -> Window_<'_> {
     });
     let staged = cx.update(|cx| Model::stage(workspace, 1_797_951_600_000, cx));
     staged.answers("answer_question", |_| Ok(Value::Null));
-    let shows = Rc::new(Cell::new(true));
-    let shown = shows.clone();
+    let (shows, wide) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(600.)));
+    let (shown, room) = (shows.clone(), wide.clone());
     let (_, cx) = stage(cx, move |window, cx| {
         if !shown.get() {
             return div().into_any_element();
@@ -70,10 +72,15 @@ fn open(more: Value, cx: &mut TestAppContext) -> Window_<'_> {
         let drawn = pieces.iter().map(|piece| (piece.draw)(window, cx));
         let drawn: Vec<_> = drawn.collect();
         let page = crate::kit::page(cx);
-        page.put(div().w(px(600.)).children(drawn))
+        page.put(div().w(px(room.get())).children(drawn))
             .into_any_element()
     });
-    Window_ { staged, shows, cx }
+    Window_ {
+        staged,
+        shows,
+        wide,
+        cx,
+    }
 }
 
 impl Window_<'_> {
@@ -254,6 +261,27 @@ fn questions_are_answered_together_and_nothing_goes_before_send(cx: &mut TestApp
         }
         assert!(!window.has("send"));
         window.is_read("Intro, Examples, Closing thoughts");
+    }
+}
+
+/// Send stands at the end of the card, how far it is beside it, and what leaves it to the agent at the beginning,
+/// also where they take a line each.
+#[gpui_kit::test]
+fn send_stands_at_the_end_of_the_card(cx: &mut TestAppContext) {
+    let mut window = open(json!({}), cx);
+    window.asks(three_questions());
+    window.click("option-0");
+    window.is_read("1 of 3 answered");
+    window.is_read("Decide the rest yourself");
+    for (wide, together) in [(600., true), (220., false)] {
+        window.wide.set(wide);
+        let [option, leave, send] = ["option-0", "leave", "send"].map(|part| {
+            let part = format!("question/{ASKED}/{part}");
+            place(&part, window.cx).expect("it shows")
+        });
+        assert_eq!(leave.left(), option.left(), "{wide} wide");
+        assert_eq!(send.right(), option.right(), "{wide} wide");
+        assert_eq!(leave.bottom() > send.top(), together, "{wide} wide");
     }
 }
 

@@ -13,8 +13,8 @@ use crate::{
     value::{self, filled},
 };
 use gpui_kit::{
-    App, Bounds, Corners, Hsla, Pixels, RenderImage, Rgba, SharedString, Size, TimedTransformation,
-    TransformationMatrix, Window, point, px, radians, size,
+    App, Bounds, Corners, Edges, Hsla, Pixels, RenderImage, Rgba, SharedString, Size,
+    TimedTransformation, TransformationMatrix, Window, point, px, radians, size,
 };
 use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
@@ -25,8 +25,8 @@ use std::{
     sync::Arc,
 };
 use tiny_skia::{
-    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, Path, PathBuilder,
-    Pixmap, Point, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
+    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint, Path,
+    PathBuilder, Pixmap, Point, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
 /// How many pixels of a raster stand side by side in one of the display.
@@ -961,6 +961,70 @@ pub(crate) fn round_within(
     let _ = window.paint_mask(bounds, key, still, moves, color, &mut draw);
 }
 
+/// The line of a box of `laid` turned by so many degrees, from the box's own corner on, all in pixels of
+/// the display. As a browser has it, the box is as large as whole ones and the line as wide, and both turn
+/// around the middle of what was laid out.
+fn turned_sides(laid: Size<f32>, widths: Edges<f32>, turned: f32) -> Option<Path> {
+    let [wide, high] = [laid.width, laid.height].map(|side| (side + 0.5 + 1. / 256.).floor());
+    let whole = widths.map(|width| match *width > 0. {
+        true => width.floor().max(1.),
+        false => 0.,
+    });
+    let mut path = PathBuilder::new();
+    for (width, [left, top, right, bottom]) in [
+        (whole.top, [0., 0., wide, whole.top]),
+        (whole.right, [wide - whole.right, 0., wide, high]),
+        (whole.bottom, [0., high - whole.bottom, wide, high]),
+        (whole.left, [0., 0., whole.left, high]),
+    ] {
+        if width > 0. {
+            path.push_rect(Rect::from_ltrb(left, top, right, bottom)?);
+        }
+    }
+    let turn = Transform::from_rotate_at(turned, laid.width / 2., laid.height / 2.);
+    path.finish()?.transform(turn)
+}
+
+/// Draws the line of a box that is turned, as a check mark is two sides of one. The box begins at a whole pixel
+/// of the display.
+pub(crate) fn turned_line(
+    bounds: Bounds<Pixels>,
+    widths: Edges<Pixels>,
+    turned: f32,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let scale = window.scale_factor();
+    // One size wherever it stands, as a drawing's.
+    let laid = bounds
+        .size
+        .map(|side| (side.as_f32() * 64.).round() / 64. * scale);
+    let widths = widths.map(|width| width.as_f32() * scale);
+    let Some(path) = turned_sides(laid, widths, turned) else {
+        return;
+    };
+    let reach = path.bounds();
+    let (left, top) = (reach.left().floor(), reach.top().floor());
+    let (right, bottom) = (reach.right().ceil(), reach.bottom().ceil());
+    let own = |length: f32| px(length / scale);
+    let area = Bounds::new(
+        bounds.origin + point(own(left), own(top)),
+        size(own(right - left), own(bottom - top)),
+    );
+    let key = format!("turned-{turned}-{laid:?}-{widths:?}");
+    let still = TransformationMatrix::unit();
+    let mut draw = |size: Size<gpui_kit::DevicePixels>, _: Size<f32>| {
+        let size = size.map(|side| i32::from(side) as u32);
+        let Some(mut mask) = Mask::new(size.width, size.height) else {
+            return vec![0; (size.width * size.height) as usize];
+        };
+        let to = Transform::from_translate(-left, -top).post_scale(FINE, FINE);
+        mask.fill_path(&path, FillRule::Winding, true, to);
+        mask.take()
+    };
+    let _ = window.paint_mask(area, key.into(), still, pulsing(), color, &mut draw);
+}
+
 /// Draws a dot of `radius` in the middle of every `piece` of a grid that covers `area` and has one begin
 /// at `first`: a row of them is one mask, which a grid that is moved keeps.
 pub(crate) fn dots(
@@ -1086,13 +1150,14 @@ pub(crate) fn sized(drawing: &Drawing, style: &mut gpui_kit::StyleRefinement) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::{
         el,
         motion::tests::{passes, window},
         svg,
     };
     use gpui_kit::TestAppContext;
-    use std::{cell::RefCell, rc::Rc};
+    use std::cell::Cell;
 
     /// The same picture in the same size is one mask, in whatever color and wherever it stands: one that
     /// is rasterized for each place would flicker in as that comes into view.
@@ -1125,5 +1190,90 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), 2, "{names:?}");
+    }
+
+    /// Two sides of a box are a check mark once it is turned: the short one goes down to the right, and the long
+    /// one from there up.
+    #[test]
+    fn two_sides_of_a_turned_box_are_a_check_mark() {
+        let two = Edges {
+            right: 3.,
+            bottom: 3.,
+            ..Edges::default()
+        };
+        let path = turned_sides(size(7.5, 11.25), two, 42.).expect("it has sides");
+        let mut mask = Mask::new(14, 11).unwrap();
+        let from = Transform::from_translate(3., -2.);
+        mask.fill_path(&path, FillRule::Winding, true, from);
+        let signs = mask.data().iter().map(|covered| match covered {
+            217.. => '#',
+            128.. => '+',
+            39.. => '-',
+            _ => '.',
+        });
+        let signs: String = signs.collect();
+        let rows: Vec<&str> = (0..11).map(|row| &signs[row * 14..][..14]).collect();
+        assert_eq!(
+            rows,
+            [
+                "...........-..",
+                "..........+#+.",
+                ".........+###-",
+                ".-#-....-###+.",
+                "-###-..-###+..",
+                "-####--###+...",
+                ".-#######+....",
+                "...######.....",
+                "....+###-.....",
+                ".....+#-......",
+                "......-.......",
+            ],
+            "{rows:#?}"
+        );
+    }
+
+    /// Its line stands from a whole pixel of the display on, wherever the box is, and is one mask.
+    #[gpui_kit::test]
+    fn a_turned_line_is_the_same_wherever_it_stands(cx: &mut TestAppContext) {
+        const MARK: &str = "display: block; width: 5px; height: 7.5px; border: solid #ff0000; \
+            border-width: 0 2px 2px 0; rotate: 42deg";
+        let place = Rc::new(Cell::new(0.));
+        let own = place.clone();
+        let cx = window(
+            move || {
+                let aside = format!("padding: {0}px 0 0 {0}px", own.get());
+                el("div").style(aside).child(el("b").style(MARK))
+            },
+            cx,
+        );
+        gpui_kit::use_browser_layout();
+        cx.update(|window, _| window.set_scale_factor(1.5));
+        let mut tile = None;
+        for (aside, corner) in [
+            (20., 30.),
+            (20.25, 30.),
+            (20.4, 31.),
+            (21., 32.),
+            (113.7, 171.),
+        ] {
+            place.set(aside);
+            passes(cx, 0);
+            cx.update(|window, _| {
+                let scene = window.rendered_scene();
+                assert!(scene.quads.is_empty(), "it stands upright too");
+                let marks = &scene.monochrome_sprites;
+                assert_eq!(marks.len(), 1);
+                let lies = marks[0].bounds.map(|side| side.as_f32());
+                let lies = [
+                    lies.origin.x,
+                    lies.origin.y,
+                    lies.size.width,
+                    lies.size.height,
+                ];
+                assert_eq!(lies, [corner - 3., corner + 2., 14., 11.], "at {aside}");
+                assert_eq!(marks[0].color, gpui_kit::red());
+                assert_eq!(*tile.get_or_insert(marks[0].tile), marks[0].tile);
+            });
+        }
     }
 }

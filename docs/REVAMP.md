@@ -51,6 +51,8 @@ native/pictures/mock/all-looks.sh                        # every look that was d
   pixels as boxes do: so both are sharp and have one middle at any scale, wherever a line of the list begins. Colors that
   go around (`conic-gradient`) glide to their places with `transition: background`, for which a page needs an
   `@property`. In the look drawn in pixels a ring is whole pixels.
+- `rotate` turns a drawing, and of a box its line alone, as the check mark of a ticked option is two sides of one. What
+  fills a turned box, its shadows and what is in it stay upright.
 - With `transition: opacity` what stops pulsing goes on from what shows of it by then, as in a browser, and so does what
   begins to, which a page has leap to its animation.
 - `sheet.unread` names what it does not know, and a test holds it to nothing.

@@ -196,10 +196,10 @@ fn open(request: &Question, live: Option<&Live>, window: &mut Window, cx: &mut A
         }))
         .child(
             el("div.acts")
-                .child(send)
-                .children(told.map(|told| el("small").child(told)))
+                .child(leave)
                 .child(el("span.gap"))
-                .child(leave),
+                .children(told.map(|told| el("small").child(told)))
+                .child(send),
         )
 }
 

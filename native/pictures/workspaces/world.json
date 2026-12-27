@@ -89595,7 +89595,8 @@
    "tables": "00000000-0000-4000-8000-000000002195",
    "files": "00000000-0000-4000-8000-000000002202",
    "mine": "00000000-0000-4000-8000-000000002206",
-   "making": "00000000-0000-4000-8000-000000002213"
+   "making": "00000000-0000-4000-8000-000000002213",
+   "several": "00000000-0000-4000-8000-000000002220"
   }
  },
  "kinds": [
@@ -90407,6 +90408,209 @@
       "compactWindow": 400000,
       "compactAt": 368000,
       "costUsd": 0.016499999999999997,
+      "costFrom": 0,
+      "cache": {
+       "at": "2026-12-24T14:58:00.000Z",
+       "ttl": 3600
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000002220",
+   "title": "Several answers",
+   "titleStatus": "generated",
+   "settings": {
+    "provider": "claude",
+    "model": "opus",
+    "reasoning": "max",
+    "instructions": "",
+    "connectionId": "00000000-0000-4000-8000-000000000011"
+   },
+   "location": {
+    "computerId": "00000000-0000-4000-8000-000000000006",
+    "environmentId": "00000000-0000-4000-8000-000000000007",
+    "path": "C:\\Projects\\tidepool"
+   },
+   "createdAt": "2026-12-24T14:56:59.000Z",
+   "updatedAt": "2026-12-24T14:57:59.000Z",
+   "messages": [
+    {
+     "id": "00000000-0000-4000-8000-000000002214",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Is the wind there?"
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T14:30:00.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000002215",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Not yet."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T14:30:00.000Z",
+     "runId": "00000000-0000-4000-8000-000000002216",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000011"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Desktop / Windows",
+     "durationMs": 41000,
+     "usage": {
+      "revision": 1,
+      "scope": "reply",
+      "model": "opus",
+      "input": 360000,
+      "cachedInput": 328000,
+      "output": 2460,
+      "contextInput": 40000,
+      "contextWindow": 1000000,
+      "compactWindow": 400000,
+      "compactAt": 368000,
+      "costUsd": 0.2,
+      "costFrom": 0
+     },
+     "timeSpent": {
+      "version": 1,
+      "revision": 1,
+      "runId": "00000000-0000-4000-8000-000000002216",
+      "spent": {
+       "thinking": 22821,
+       "commands": 13448,
+       "held": 2853,
+       "compaction": 1879
+      },
+      "timeline": {
+       "kinds": [
+        "thinking"
+       ],
+       "runs": [
+        0,
+        41000
+       ]
+      },
+      "steps": []
+     }
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000002217",
+     "role": "user",
+     "blocks": [
+      {
+       "type": "markdown",
+       "text": "Then put it on the page."
+      }
+     ],
+     "status": "complete",
+     "createdAt": "2026-12-24T14:57:59.000Z"
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000002218",
+     "role": "assistant",
+     "blocks": [
+      {
+       "type": "activity",
+       "text": "AskUserQuestion",
+       "tool": {
+        "id": "claude:q415",
+        "revision": 1,
+        "category": "tool",
+        "name": "AskUserQuestion",
+        "status": "running",
+        "facts": [],
+        "sources": [],
+        "agents": []
+       }
+      }
+     ],
+     "status": "running",
+     "createdAt": "2026-12-24T14:57:59.000Z",
+     "runId": "00000000-0000-4000-8000-000000002219",
+     "settings": {
+      "provider": "claude",
+      "model": "opus",
+      "reasoning": "max",
+      "instructions": "",
+      "connectionId": "00000000-0000-4000-8000-000000000011"
+     },
+     "modelName": "Opus 5.6",
+     "executionLabel": "Desktop / Windows",
+     "questions": [
+      {
+       "id": "q415",
+       "revision": 1,
+       "status": "pending",
+       "questions": [
+        {
+         "id": "Where should the wind stand?",
+         "header": "Where should",
+         "question": "Where should the wind stand?",
+         "multiSelect": true,
+         "options": [
+          {
+           "label": "Below the chart",
+           "description": "An arrow for each hour"
+          },
+          {
+           "label": "On the map",
+           "description": "One for each harbour"
+          },
+          {
+           "label": "In the table",
+           "description": "A column of its own"
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "timeSpent": {
+      "version": 1,
+      "revision": 1,
+      "runId": "00000000-0000-4000-8000-000000002219",
+      "spent": {
+       "thinking": 139,
+       "commands": 82,
+       "held": 17,
+       "compaction": 11
+      },
+      "timeline": {
+       "kinds": [
+        "compaction"
+       ],
+       "runs": [
+        0,
+        250
+       ]
+      },
+      "steps": []
+     },
+     "usage": {
+      "revision": 1,
+      "scope": "reply",
+      "model": "opus",
+      "input": 180495,
+      "cachedInput": 164451,
+      "output": 15,
+      "contextInput": 20055,
+      "contextWindow": 400000,
+      "compactWindow": 400000,
+      "compactAt": 368000,
+      "costUsd": 0.00275,
       "costFrom": 0,
       "cache": {
        "at": "2026-12-24T14:58:00.000Z",

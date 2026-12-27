@@ -315,8 +315,8 @@ fn trail(
     let reads = own.chat.work == Shows::Read;
     let stretches = stretch::stretches(lane, part, cx);
     let (stretches, waits) = fold::paced(of, stretches, cx);
-    // An agent gives its answer whole, as a turn ends, and may go on after that or wait for hours: what it
-    // is still writing are comments.
+    // An answer comes whole, once its agent wrote it, and the reply may go on or wait for hours after that:
+    // what comes a few words at a time are comments.
     let runs = of.read(cx).is_some_and(|message| message.is_running());
     let answer = match runs && waits {
         true => SharedString::default(),

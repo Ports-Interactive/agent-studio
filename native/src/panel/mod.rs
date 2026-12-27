@@ -1,5 +1,5 @@
-//! Beside the chat (docs/REVAMP.md): its work with four small instruments, what it changed, what it made
-//! with its pull requests, and what its model is given. Something of any of these opens inside it, one
+//! Beside the chat (docs/REVAMP.md): its work with four small instruments, what it changed, the skills and
+//! memories it used, what it made with its pull requests, and what its model is given. Something of any of these opens inside it, one
 //! thing at a time, until one goes back. It stands beside the page, over it in a narrow window, or below
 //! it, as wide as its reader made whatever stands there.
 //!
@@ -12,6 +12,7 @@ mod details;
 mod diff;
 mod file;
 mod map;
+mod memory;
 mod native;
 mod page;
 mod pull;
@@ -22,6 +23,7 @@ pub(crate) mod tests;
 mod time;
 mod work;
 
+pub use memory::{ago as moment_name, at_memory, at_skill};
 pub use page::{Where as PageWhere, result_name, result_page, view as page_view};
 pub use pulls::{Pull, Pulls, State as PullState};
 pub use time::{Line, bar as time_bar, scale_of};
@@ -59,6 +61,7 @@ pub struct Side {
     scrolls: HashMap<SharedString, ScrollHandle>,
     crew: crew::Shows,
     changes: changes::Shows,
+    memory: memory::Shows,
     time: time::Shows,
     details: details::Shows,
     map: map::Shows,
@@ -123,6 +126,7 @@ impl Side {
             scrolls: HashMap::new(),
             crew: crew::Shows::default(),
             changes: changes::Shows::default(),
+            memory: memory::Shows::default(),
             time: time::Shows::default(),
             details: details::Shows::default(),
             map: map::Shows::default(),
@@ -267,6 +271,7 @@ pub fn name(tab: Tab) -> &'static str {
     match tab {
         Tab::Work => "Work",
         Tab::Changes => "Changes",
+        Tab::Memory => "Memory",
         Tab::Results => "Results",
         Tab::Details => "Details",
     }
@@ -487,6 +492,7 @@ impl Side {
             }
             "reads" => return details::inside(of, at, window, cx),
             "file" => return file::inside(of, at, window, cx),
+            "memory" | "skill" => return memory::inside(of, at, window, cx),
             "pr" => {
                 let pull = Pulls::of(cx).read(cx).pull(&of.id, &at.id).cloned()?;
                 Inside {
@@ -509,6 +515,7 @@ impl Side {
         match tab {
             Tab::Work => work::draw(of, window, cx),
             Tab::Changes => changes::draw(of, at, window, cx),
+            Tab::Memory => memory::draw(of, at, window, cx),
             Tab::Results => results::draw(of, window, cx),
             Tab::Details => details::draw(of, window, cx),
         }
@@ -518,6 +525,7 @@ impl Side {
     fn tabs(of: &Of, now: Tab, window: &mut Window, cx: &mut App) -> El {
         let counts = [
             (Tab::Changes, changes::count(of, cx)),
+            (Tab::Memory, memory::count(of, cx)),
             (Tab::Results, results::count(of, cx)),
         ];
         let count = |tab: Tab| {
@@ -570,14 +578,15 @@ impl Render for View {
         let inside = panel.at.clone();
         let inside = inside.and_then(|at| Some((Side::inside(&of, &at, window, cx)?, at)));
         let whole = of.chat.read(cx).reading == Reading::Whole;
-        let own = id.clone();
+        let (own, sides) = (id.clone(), side.clone());
         let head = match &inside {
-            Some((inside, _)) => vec![
-                Child::from(
+            Some((inside, at)) => vec![
+                Child::from({
+                    let at = at.clone();
                     ib("arrow-left", "Back")
                         .key("panel/back")
-                        .press(move |_, _, cx| panels::close(&own, cx)),
-                ),
+                        .press(move |_, _, cx| memory::goes_back(&sides, &own, &at, cx))
+                }),
                 el("div.title")
                     .child(el("b.named").role("heading").child(inside.name.clone()))
                     .into(),
@@ -617,7 +626,7 @@ impl Render for View {
                 vec![scrolled_by(SharedString::from(key), &handle, scroll, window, cx).into()]
             }
         };
-        let back = at.is_some().then(|| id.clone());
+        let back = at.map(|at| (side.clone(), id.clone(), at));
         empty()
             .class_if(over, "over")
             .role("complementary")
@@ -637,9 +646,9 @@ impl Render for View {
                 let types = crate::ui::typing(window);
                 if event.keystroke.key == "escape"
                     && !types
-                    && let Some(chat) = &back
+                    && let Some((side, chat, at)) = &back
                 {
-                    panels::close(chat, cx);
+                    memory::goes_back(side, chat, at, cx);
                     cx.stop_propagation();
                 }
             })

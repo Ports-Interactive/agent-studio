@@ -87,6 +87,28 @@ const projectRequest = z.discriminatedUnion('op', [
   z.object({ op: z.literal('list'), path }).strict(),
   z.object({ op: z.literal('read'), path, file: path }).strict(),
 ]);
+/** What memories, instructions and skills say, and a memory's new text or its end (memories/files.rs). */
+const memoriesRequest = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('read'), paths: z.array(path), whole: z.boolean().optional() }).strict(),
+  z
+    .object({ op: z.literal('skills'), names: z.array(z.string().min(1)), folder: path.optional() })
+    .strict(),
+  z
+    .object({ op: z.literal('write'), path, text: z.string(), was: z.string().min(1) })
+    .strict(),
+  z.object({ op: z.literal('forget'), path, was: z.string().min(1) }).strict(),
+  z
+    .object({
+      op: z.literal('restore'),
+      path,
+      text: z.string(),
+      listed: z
+        .object({ at: z.number().int().nonnegative(), was: z.string(), now: z.string().optional() })
+        .strict()
+        .optional(),
+    })
+    .strict(),
+]);
 const jobInput = z
   .object({
     id: uuid,
@@ -123,6 +145,7 @@ const jobInput = z
       'repository',
       'pulls',
       'project',
+      'memories',
       'signIn',
       'signInCode',
     ]),
@@ -156,6 +179,12 @@ const jobInput = z
         .success
     )
       ctx.addIssue({ code: 'custom', message: 'Invalid project request' });
+    if (
+      job.method === 'memories' &&
+      !z.object({ environmentId: uuid, request: memoriesRequest }).strict().safeParse(job.args)
+        .success
+    )
+      ctx.addIssue({ code: 'custom', message: 'Invalid memories request' });
     // `closed`: the chat was moved to History, so what its work held goes too (leases).
     if (
       job.method === 'release' &&
@@ -406,6 +435,7 @@ const resultRead = (method: string) =>
   method === 'repository' ||
   method === 'pulls' ||
   method === 'project' ||
+  method === 'memories' ||
   // A sign-in's page and codes leave the relay once the device that opened it has them.
   method === 'signIn' ||
   method === 'signInCode' ||

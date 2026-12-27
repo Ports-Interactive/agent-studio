@@ -131,6 +131,7 @@ impl RenderOnce for Selectable {
             plain: style.color,
             inert: false,
             fails: None,
+            leads: None,
             notes: kept.notes.clone(),
         };
         Flow {

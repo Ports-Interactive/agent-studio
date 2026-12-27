@@ -96,15 +96,14 @@ fn hunk(hunk: &Value) -> bool {
 /// A reply's file changes: each edit once, each path without control characters, each hunk whole.
 fn file_changes(changes: &Value) -> bool {
     let edits = list(changes, "edits");
-    unique(edits)
-        && edits
-            .iter()
-            .flat_map(|edit| list(edit, "files"))
-            .all(|file| {
-                field_keeps(file, "path", |s| !controls(s))
-                    && field_keeps(file, "previousPath", |s| !controls(s))
-                    && list(file, "hunks").iter().all(hunk)
-            })
+    unique(edits) && edits.iter().flat_map(|edit| list(edit, "files")).all(patch)
+}
+
+/// What became of one file: its paths without control characters, each hunk whole.
+fn patch(file: &Value) -> bool {
+    field_keeps(file, "path", |s| !controls(s))
+        && field_keeps(file, "previousPath", |s| !controls(s))
+        && list(file, "hunks").iter().all(hunk)
 }
 
 /// A question the reply asked (`questionRequestSchema`).
@@ -205,6 +204,9 @@ pub fn kept(field: &str, part: &Value) -> bool {
             _ => true,
         },
         "fileChanges" => file_changes(part),
+        "memory" => list(part, "wrote")
+            .iter()
+            .all(|own| own.get("file").is_none_or(patch)),
         "questions" => question(part),
         "visualizations" | "artifacts" => {
             field_keeps(part, "source", written) && field_keeps(part, "title", one_line)
@@ -249,6 +251,9 @@ pub const FOLLOWED: &[&str] = &[
     "message.laterSentFiles[].caption :: (s) => !!s.trim() && !/[\\u0000-\\u001f\\u007f]/.test(s)",
     "message.laterSentFiles[].files :: (files) => { const known = files.filter((file) => numbering(file) !== \"unknown\"); return new Set(known.map((file) => `${numbering(file)}:${file.index}`)).size === known.length; }",
     "message.laterSentFiles[].files[].label :: (s) => !!s.trim() && !/[\\u0000-\\u001f\\u007f]/.test(s)",
+    "message.memory.wrote[].file.hunks[] :: (h) => { let old = 0, next = 0; for (const [i, line] of h.lines.entries()) { if (line === \"\\\\ No newline at end of file\") { if (!i || !/^[ +\\-]/.test(h.lines[i - 1])) return false; } else if (line.startsWith(\" \")) { old++; next++; } else if (line.startsWith(\"-\")) old++; else if (line.startsWith(\"+\")) next++; else return false; }; return old === h.oldLines && next === h.newLines; }",
+    "message.memory.wrote[].file.path :: (s) => !/[\\u0000-\\u001f\\u007f]/.test(s)",
+    "message.memory.wrote[].file.previousPath :: (s) => !/[\\u0000-\\u001f\\u007f]/.test(s)",
     "message.proposedPlans :: (items) => new Set(items.map((p) => p.id)).size === items.length",
     "message.publishedArtifacts :: (items) => new Set(items.map((item) => item.id)).size === items.length",
     "message.publishedArtifacts[].title :: (s) => !!s.trim() && !/[\\u0000-\\u001f\\u007f]/.test(s)",

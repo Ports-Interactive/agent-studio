@@ -251,6 +251,12 @@ user's words on each round decide where the two differ. For the window:
   icon, red for the last (asked for on 2026-12-27: "Can you make the hover effect in a "squared" shape, centered and
   rounded?"), where Windows and 1.x light all of it. A press still counts on the whole button, to its corner, and the
   ring of the keyboard goes around the square.
+- The skills a reply used and the memories it wrote stand by name on a line of their own under the reply, and the side
+  panel has a tab for them, Memory (asked for on 2026-12-27; "1B, 2C, 3B" of the ways drawn over the user's own replies
+  with this page's window, https://claude.ai/artifact/S1iDmu9k99SCtKSgUjuYSX, private). The page's copy here has the tab,
+  and their rules in `parts.css` as the window has them, but no reply of its world used any:
+  `node native/pictures/mock/window.mjs <out> knew,knewread,knewall,knewlines,knewmemory,knewskill,knewedit` pictures the
+  window's own (`knew.mjs`).
 - Artifacts, visuals and screens stay web content in the sandboxed views, drawn with the kit of the
   page (`made.js`, `made.css`).
 

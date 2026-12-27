@@ -36,6 +36,13 @@ pub fn site(href: &str) -> Option<Site> {
     })
 }
 
+/// The memory `href` names, as `memory:its-name`: a link that leads somewhere only in a text that is told
+/// where (`Markdown::leads`).
+pub fn memory(href: &str) -> Option<SharedString> {
+    let name = href.strip_prefix("memory:")?;
+    (!name.is_empty()).then(|| name.to_owned().into())
+}
+
 #[cfg(any(test, feature = "pictures", feature = "checks"))]
 type Opens = dyn Fn(&str) -> Result<(), String>;
 

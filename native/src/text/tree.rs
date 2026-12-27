@@ -191,6 +191,8 @@ pub struct Link {
     pub title: Option<SharedString>,
     /// The site whose icon stands before it.
     pub site: Option<SharedString>,
+    /// What it names within the app, for a text that leads there (`links::memory`).
+    pub within: Option<SharedString>,
 }
 
 /// How a text shows its artifacts (`ArtifactCards` in markdown.ts).
@@ -525,6 +527,7 @@ fn pieces(spans: &[Piece], style: Style, lines: &mut Lines) {
                     address: site.as_ref().map(|site| site.address.clone()),
                     title,
                     site: site.map(|site| site.origin),
+                    within: links::memory(href),
                 };
                 let style = lines.link(link, style);
                 pieces(spans, style, lines);

@@ -105,6 +105,7 @@ impl LinkSpot {
         cx: &mut App,
     ) {
         let link = &lines.shaped.text.links[self.link];
+        let leads = link.within.clone().zip(manner.leads.clone());
         let look = cx.look();
         let scale = manner.sheet.scale;
         let whole = part(id, format!("link {}", self.link));
@@ -139,8 +140,8 @@ impl LinkSpot {
                 Some(title) => own.hint(title.clone()),
                 None => own,
             };
-            let own = match link.address.clone() {
-                Some(address) => {
+            let own = match (link.address.clone(), leads.clone()) {
+                (Some(address), _) => {
                     let fails = manner.fails.clone();
                     let (copied, pressed) = (address.clone(), (address.clone(), fails.clone()));
                     own.cursor_pointer()
@@ -168,7 +169,20 @@ impl LinkSpot {
                         })
                         .into_any_element()
                 }
-                None => own.into_any_element(),
+                (None, Some((name_of, leads))) => own
+                    .cursor_pointer()
+                    .when(is_first, |this| {
+                        this.track_focus(&held.focus.clone().tab_stop(true))
+                            .role(Role::Link)
+                            .aria_label(name.clone())
+                    })
+                    .on_click(move |event, window, cx| {
+                        if is_click(event) {
+                            leads(name_of.clone(), window, cx);
+                        }
+                    })
+                    .into_any_element(),
+                (None, None) => own.into_any_element(),
             };
             let mut element = match is_first {
                 true => {

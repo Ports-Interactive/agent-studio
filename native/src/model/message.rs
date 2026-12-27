@@ -310,6 +310,27 @@ impl fmt::Debug for Looked {
     }
 }
 
+/// A command nobody told yet what it looks at. Told away from the window's thread, every copy of its call
+/// has that then.
+pub struct Unlooked {
+    command: SharedString,
+    shell: Option<SharedString>,
+    looked: Looked,
+}
+
+impl Unlooked {
+    /// How much text that is.
+    pub fn len(&self) -> usize {
+        self.command.len()
+    }
+
+    pub fn look(self) {
+        let shell = self.shell.as_deref();
+        let told = || command_reads::reads(&self.command, shell);
+        self.looked.0.get_or_init(told);
+    }
+}
+
 /// It goes by the command alone.
 impl PartialEq for Looked {
     fn eq(&self, _: &Self) -> bool {
@@ -621,6 +642,62 @@ pub struct TimedStep {
 pub struct TimedNote {
     pub at: u64,
     pub id: SharedString,
+}
+
+/// What a reply's computer recorded of the memories and instructions in it (`memoryUseSchema`): what
+/// its agent opened and edited itself is told by its calls and its edits.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryUse {
+    pub version: u64,
+    pub revision: u64,
+    pub run_id: SharedString,
+    /// The files its model was given without its agent asking.
+    #[serde(default, deserialize_with = "each")]
+    pub given: Vec<GivenFile>,
+    /// The memories its commands changed.
+    #[serde(default, deserialize_with = "each")]
+    pub wrote: Vec<WroteMemory>,
+    /// The skills its user named, which load without a call.
+    #[serde(
+        default,
+        deserialize_with = "each",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub named: Vec<NamedSkill>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NamedSkill {
+    pub name: SharedString,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<SharedString>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GivenFile {
+    pub path: SharedString,
+    /// Whose it is, as its CLI says it: `User`, `Project`, `Local`, `Managed`, `AutoMem`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<SharedString>,
+    /// How much of the context it takes, by the CLI's own count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+    /// The file that had it load, for one that came while the reply ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<SharedString>,
+    /// How far into the reply that was, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WroteMemory {
+    /// The call whose command wrote it.
+    pub id: SharedString,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
+    pub file: FilePatch,
 }
 
 /// The plan a reply works by.
@@ -1117,6 +1194,12 @@ pub struct Message {
         deserialize_with = "maybe",
         skip_serializing_if = "Option::is_none"
     )]
+    pub memory: Option<Box<MemoryUse>>,
+    #[serde(
+        default,
+        deserialize_with = "maybe",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub settings: Option<Box<ChatSettings>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_name: Option<SharedString>,
@@ -1475,11 +1558,26 @@ impl Tool {
     /// What its command looks at, where all it does is look (`toolReads`). A Monitor's is what it waits
     /// for, and so is one left in the background.
     pub fn looks(&self) -> Option<&Reads> {
-        let command = self.command.as_deref().filter(|own| !own.is_empty())?;
-        let waits = self.background == Some(true) || self.operation.as_deref() == Some("monitor");
+        let command = self.looking()?;
         let told = || command_reads::reads(command, self.shell.as_deref());
-        let looked = (!waits).then(|| self.looked.0.get_or_init(told))?;
-        looked.as_ref()
+        self.looked.0.get_or_init(told).as_ref()
+    }
+
+    /// Its command, unless that is one that waits.
+    fn looking(&self) -> Option<&SharedString> {
+        let waits = self.background == Some(true) || self.operation.as_deref() == Some("monitor");
+        let command = self.command.as_ref().filter(|own| !own.is_empty());
+        command.filter(|_| !waits)
+    }
+
+    /// Its command where `looks` has yet to be told of it.
+    pub fn unlooked(&self) -> Option<Unlooked> {
+        let command = self.looking().filter(|_| self.looked.0.get().is_none())?;
+        Some(Unlooked {
+            command: command.clone(),
+            shell: self.shell.clone(),
+            looked: self.looked.clone(),
+        })
     }
 
     /// What it looked at, by its command or by what its tool does; none where it did more (`toolAct`).

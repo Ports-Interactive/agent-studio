@@ -234,6 +234,13 @@ fn merged_step(a: &Value, b: &Value, left_later: bool, selected: Value) -> Value
             reply::later_record(get(a, "timeSpent"), get(b, "timeSpent")).cloned(),
         );
     }
+    if reply::holds(a, b, "memory") {
+        put(
+            &mut merged,
+            "memory",
+            reply::later_record(get(a, "memory"), get(b, "memory")).cloned(),
+        );
+    }
     if reply::holds(a, b, "autoContinue") {
         put(
             &mut merged,
@@ -516,6 +523,7 @@ fn retain(selected: Cow<'_, Value>, other: Option<&Value>) -> Value {
                 && !keeps("rerouted")
                 && !keeps("goal")
                 && !keeps("timeSpent")
+                && !keeps("memory")
                 && !keeps("autoContinue")
                 && !keeps("tookOver")
                 && list(previous, "interim").is_empty()
@@ -651,6 +659,13 @@ fn retained(message: &Value, previous: &Value) -> Value {
             &mut merged,
             "timeSpent",
             reply::later_record(get(a, "timeSpent"), get(b, "timeSpent")).cloned(),
+        );
+    }
+    if reply::holds(a, b, "memory") {
+        put(
+            &mut merged,
+            "memory",
+            reply::later_record(get(a, "memory"), get(b, "memory")).cloned(),
         );
     }
     if reply::holds(a, b, "autoContinue") {

@@ -1234,10 +1234,10 @@ async fn a_compaction_hears_again_the_guidance_and_instructions_its_summary_repl
         .into_iter()
         .find(|line| line["request"]["subtype"] == "initialize")
         .unwrap();
-    assert_eq!(
-        init["request"]["hooks"],
-        crate::providers::after_compaction::hooks()
-    );
+    // Beside the one that names the instruction files it loads as it goes.
+    let mut hooks = crate::providers::after_compaction::hooks();
+    hooks["InstructionsLoaded"] = crate::memories::hooks()["InstructionsLoaded"].clone();
+    assert_eq!(init["request"]["hooks"], hooks);
     let context = compaction_answer(root.path()).expect("the hook was answered");
     for expected in [
         "Agent Studio",

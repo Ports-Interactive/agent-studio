@@ -15,6 +15,7 @@ mod doing;
 mod ends;
 mod footer;
 mod kept;
+pub mod known;
 pub mod lane;
 mod links;
 pub mod looks;

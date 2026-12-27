@@ -208,11 +208,11 @@ pub fn retain(events: &mut Vec<Value>, event: &Value) {
                 None => {}
             }
         }
-        "timespent" | "accountusage" => {
-            let (key, later): (_, fn(_, _) -> _) = if kind(event) == "timespent" {
-                ("timeSpent", reply::later_record)
-            } else {
-                ("accountUsage", reply::account_usage)
+        "timespent" | "memory" | "accountusage" => {
+            let (key, later): (_, fn(_, _) -> _) = match kind(event) {
+                "timespent" => ("timeSpent", reply::later_record),
+                "memory" => ("memory", reply::later_record),
+                _ => ("accountUsage", reply::account_usage),
             };
             let Some(record) = field(event, key, key) else {
                 return;

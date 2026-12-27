@@ -297,6 +297,8 @@ pub struct EventSink {
     screens: Option<Arc<crate::screens::tools::Context>>,
     /// Where this run's time goes, which the provider's own lines tell most of.
     time: Option<Arc<Mutex<crate::protocol::time_spent::Ledger>>>,
+    /// What its model is given of instructions and memories, and which of these its commands write.
+    memories: Option<crate::memories::Reply>,
 }
 impl EventSink {
     pub fn new(f: impl Fn(RunEvent) -> Result<(), String> + Send + Sync + 'static) -> Self {
@@ -306,6 +308,7 @@ impl EventSink {
             printing: None,
             screens: None,
             time: None,
+            memories: None,
         }
     }
     /// When the run's reply began, for a run that keeps its time.
@@ -319,9 +322,20 @@ impl EventSink {
             observe(&mut ledger.lock().unwrap_or_else(|e| e.into_inner()));
         }
     }
+    /// Tells the run's record of memories something of its provider, when the run keeps one.
+    pub fn memories(&self, tell: impl FnOnce(&crate::memories::Reply)) {
+        if let Some(memories) = &self.memories {
+            tell(memories);
+        }
+    }
     pub fn send(&self, event: RunEvent) -> Result<(), String> {
-        if let (Some(printing), RunEvent::Tool { tool }) = (&self.printing, &event) {
-            printing.tool(tool);
+        if let RunEvent::Tool { tool } = &event {
+            if let Some(printing) = &self.printing {
+                printing.tool(tool);
+            }
+            if let Some(memories) = &self.memories {
+                memories.tool(tool);
+            }
         }
         (self.send)(event)
     }
@@ -538,6 +552,25 @@ async fn run_reply(
     });
     output.screens = screens;
     output.time = timed.then(|| ledger.clone());
+    if request.conversation_id.is_some() {
+        // Without the record itself, which would keep the run for as long as it is kept.
+        let told = output.clone();
+        let memories = crate::memories::Reply::new(
+            &request.run_id,
+            crate::profiles::current().distribution,
+            std::time::Instant::now(),
+            move |event| {
+                let _ = told.send(event);
+            },
+        );
+        if let Some(asked) = request.messages.last().filter(|own| own.role == "user") {
+            match request.agent.provider.as_str() {
+                "claude" => memories.asked(&asked.text),
+                _ => memories.skills(&asked.skills),
+            }
+        }
+        output.memories = Some(memories);
+    }
     let workflow = crate::providers::workflow_calls::context(&app, &request, connection_id.clone());
     // What turns its parked process begins by itself for other sessions' messages become, once
     // this reply has parked it. A reply that took over such a turn keeps the process's.
@@ -690,6 +723,9 @@ async fn run_reply(
         live.reply_ended(&undo_request.run_id);
     }
     let run_duration_ms = run_started.elapsed().as_millis().min(9_007_199_254_740_991) as u64;
+    if let Some(memories) = &output.memories {
+        memories.ends().await;
+    }
     let spent = ledger.lock().unwrap_or_else(|e| e.into_inner()).end();
     if let Some(time_spent) = spent {
         let _ = output.send(RunEvent::TimeSpent { time_spent });
@@ -1399,6 +1435,11 @@ async fn take_turn(
         // compactions, and in a chat that can reserve this computer, its gate before commands
         // and the messages other chats send it after each call.
         let mut hooks = crate::providers::after_compaction::hooks();
+        if let (Some(all), serde_json::Value::Object(loaded)) =
+            (hooks.as_object_mut(), crate::memories::hooks())
+        {
+            all.extend(loaded);
+        }
         if questions.as_ref().is_some_and(|q| q.pc.is_some()) {
             if let (Some(all), serde_json::Value::Object(gate)) =
                 (hooks.as_object_mut(), crate::reservations::tools::hooks())
@@ -1675,7 +1716,7 @@ async fn take_turn(
                             // Lines about the sub-agents of a reply that handed this process over
                             // belong to that reply, apart from file edits, which are this reply's.
                             routed = process.background.as_ref().is_some_and(|watch| watch.route(&value));
-                            if let Some(channel) = channel { channel.time(|ledger| ledger.claude(&value)); }
+                            if let Some(channel) = channel { channel.time(|ledger| ledger.claude(&value)); channel.memories(|own| own.claude(&value)); }
                             if routed {
                                 for event in decoder.decode_file_changes(&request.agent.provider, &value) {
                                     if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }

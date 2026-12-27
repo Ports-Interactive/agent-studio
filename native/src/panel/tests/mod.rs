@@ -1,6 +1,7 @@
 //! The side panel as its reader uses it, in a window that is never shown: what its tabs hold, what opens
 //! inside them, and what is asked of the app.
 mod details;
+mod memory;
 mod pulls;
 mod work;
 

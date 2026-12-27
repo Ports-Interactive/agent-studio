@@ -9,7 +9,7 @@
 //! it asked, and a window follows it, so it ends here whatever becomes of the device or the relay.
 use super::{checks, events, presence, Devices, Work, SOURCES};
 use crate::{
-    folders, live_output, live_usage, mcp, native_instructions, panics, plugins,
+    folders, live_output, live_usage, mcp, memories, native_instructions, panics, plugins,
     protocol::RunEvent,
     providers::{self, RunRequest},
     relay_sync::{
@@ -67,6 +67,7 @@ fn holds(asked: &Asked) -> bool {
         "screens" | "signIn" | "signInCode" => true,
         "repository" => of("request", "op") == Some("branches"),
         "project" => true,
+        "memories" => matches!(of("request", "op"), Some("read" | "skills")),
         "pulls" => matches!(of("request", "op"), Some("list" | "files")),
         "account" => of("input", "action") == Some("workspaceMessages"),
         method => method == "liveOutput" || method.starts_with("toolOutput"),
@@ -358,7 +359,7 @@ fn written<T: Serialize>(answer: T) -> Result<Value, String> {
 async fn owned(app: &App, asked: &Asked) -> Result<(), String> {
     let by_environment = matches!(
         asked.method.as_str(),
-        "folders" | "screens" | "repository" | "pulls" | "project"
+        "folders" | "screens" | "repository" | "pulls" | "project" | "memories"
     );
     let (key, kind) = if by_environment {
         ("environmentId", "environments")
@@ -743,6 +744,10 @@ async fn answer(app: &App, request: &Arc<Request>, asked: Asked) -> Result<Value
         "project" => {
             let at: At<worktrees::files::Request> = read(args)?;
             worktrees::files::manage(app.clone(), at.environment_id, at.request).await
+        }
+        "memories" => {
+            let at: At<memories::files::Request> = read(args)?;
+            memories::files::manage(app.clone(), at.environment_id, at.request).await
         }
         "signIn" => sign_in(app, request, read(args)?).await,
         "signInCode" => {

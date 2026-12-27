@@ -177,6 +177,7 @@ fn the_keyboard_goes_through_the_window_as_it_reads(cx: &mut TestAppContext) {
         "Splitter Width of the side panel",
         "Tab Work",
         "Tab Changes",
+        "Tab Memory",
         "Tab Results",
         "Tab Details",
         "Button Close",

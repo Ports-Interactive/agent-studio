@@ -399,6 +399,14 @@ pub fn apply(message: &mut Map<String, Value>, places: &mut Places, event: &Valu
             // A running reply's reading, which nobody waits for; its last arrives with its end.
             Clock
         }
+        "memory" => {
+            let Some(memory) = field("memory", "memory").filter(|m| assistant && own(m)) else {
+                return Nothing;
+            };
+            let kept = reply::later_record(message.get("memory"), Some(&memory)).cloned();
+            crate::relay_sync::json::put(message, "memory", kept);
+            Streamed
+        }
         "reasoning" => {
             if !assistant {
                 return Nothing;

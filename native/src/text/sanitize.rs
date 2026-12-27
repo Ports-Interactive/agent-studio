@@ -189,6 +189,7 @@ impl<'a> Reading<'a> {
                         .filter(|title| !title.is_empty())
                         .map(Into::into),
                     site: site.filter(|_| marked).map(|site| site.origin),
+                    within: links::memory(&href),
                 };
                 self.links.push(link);
                 let style = style.link(self.links.len() as u32 - 1);

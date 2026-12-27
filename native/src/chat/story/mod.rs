@@ -191,6 +191,7 @@ pub fn reply(of: &Of, at: usize, cx: &mut App) -> Option<Around> {
     }
     if !open {
         story.extend(after::after(of, cx));
+        story.extend(after::knew(of, cx));
     }
     Some(article.child(story))
 }

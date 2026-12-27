@@ -64,7 +64,7 @@ choices! {
     Limits { Line = "line", Bars = "bars", Ring = "ring", Off = "off" }
     Fable { Always = "always", Own = "own" }
     PanelAt { Right = "right", Bottom = "bottom" }
-    Tab { Work = "work", Changes = "changes", Results = "results", Details = "details" }
+    Tab { Work = "work", Changes = "changes", Memory = "memory", Results = "results", Details = "details" }
     Tile { Context = "context", Limits = "limits", Time = "time", Changes = "changes" }
     NowKind { Columns = "columns", List = "list" }
     /// The computer's meters at the foot of the sidebar: small among its buttons, or in full, among them or above.
@@ -339,7 +339,13 @@ impl Default for Arranged {
                     high: 320.,
                 },
             },
-            tabs: vec![Tab::Work, Tab::Changes, Tab::Results, Tab::Details],
+            tabs: vec![
+                Tab::Work,
+                Tab::Changes,
+                Tab::Memory,
+                Tab::Results,
+                Tab::Details,
+            ],
             tiles: vec![Tile::Context, Tile::Limits, Tile::Time, Tile::Changes],
             now: Now {
                 kind: NowKind::Columns,

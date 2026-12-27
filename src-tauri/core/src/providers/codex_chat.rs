@@ -699,6 +699,7 @@ pub async fn run(
             Some(delivery) = questions.steering.rx.recv(), if !cancelling => {
                 let id = process.next_id;
                 let result = steer(process, &mut pending, Kind::Steer, (&thread, &turn), &delivery.input.text, &delivery.carried).await;
+                if let (Ok(()), Some(channel)) = (&result, channel) { channel.memories(|own| own.skills(&delivery.carried.skills)); }
                 if result.is_ok() { steering.insert(id, delivery); }
                 else { questions.steering.delivered(delivery, result); process.healthy = false; return Err("Could not send steering to Codex.".into()); }
             },
@@ -837,6 +838,7 @@ pub async fn run(
                             }
                             decoder.reported_model(value["result"]["model"].as_str());
                             process.reported_model = value["result"]["model"].as_str().map(String::from);
+                            if let Some(channel) = channel { channel.memories(|own| own.codex(&value["result"]["instructionSources"])); }
                             thread = value["result"]["thread"]["id"].as_str().ok_or("Codex did not return a thread identity")?.into();
                             process.thread = thread.clone();
                             if let Some(pc) = &questions.pc { pc.thread(&thread); }

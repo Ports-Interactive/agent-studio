@@ -1,6 +1,7 @@
-//! The line under a reply: how long it took and what it changed, which open the side panel, and what can
-//! be done with it.
+//! The lines under a reply: how long it took and what it changed, which open the side panel, what can be
+//! done with it, and the skills and memories it used by name.
 use super::*;
+use crate::{frame, look::arranged::Tab};
 
 fn edit(id: &str, path: &str, lines: [&str; 2]) -> Value {
     json!({ "id": id, "files": [{ "path": path, "kind": "modified", "hunks": [{ "oldStart": 1,
@@ -45,15 +46,112 @@ fn the_line_says_what_the_reply_took_and_changed(cx: &mut TestAppContext) {
     shown.is_read("1m 05s");
     shown.is_read("6 files +6 −6");
     assert!(
-        shown.reads("1 memory"),
+        shown.reads("size +1 −1"),
         "a memory is no file of the project"
     );
     shown.is_read("Plan 2/2");
     assert!(shown.reads("1 file +1 −1"), "that of the reply before");
-    for part in ["time", "files", "memories", "plan", "copy", "fork", "undo"] {
+    for part in [
+        "time",
+        "files",
+        "wrote/size",
+        "plan",
+        "copy",
+        "fork",
+        "undo",
+    ] {
         assert!(shown.has(&format!("{REPLY}/after/{part}")), "{part}");
     }
     assert!(!shown.has(&format!("{REPLY}/after/retry")), "it went well");
+}
+
+const MEMORY: &str = "C:\\Users\\me\\.claude\\projects\\C--studio\\memory";
+
+/// Six memories opened, of which the reply wrote none.
+fn opened() -> Vec<Value> {
+    let one = |at: u64| {
+        let more = with(done(1), json!({ "startMs": at * 1000 }));
+        block(read(
+            &format!("r{at}"),
+            &format!("{MEMORY}\\note-{at}.md"),
+            more,
+        ))
+    };
+    (0..6).map(one).chain([answer("Read.")]).collect()
+}
+
+fn memory_at(of: &Value) -> frame::At {
+    frame::At::of(
+        "memory",
+        format!("{REPLY}/{MEMORY}\\{}.md", of.as_str().unwrap()),
+    )
+}
+
+/// What the side panel of the chat has open.
+fn panel(shown: &mut Shown) -> (Tab, Option<frame::At>) {
+    shown.cx.update(|_, cx| {
+        let panel = cx.model().frame.read(cx).panel(CHAT, cx);
+        (panel.tab, panel.at)
+    })
+}
+
+#[gpui_kit::test]
+fn a_reply_that_only_opened_memories_counts_them_in_its_line(cx: &mut TestAppContext) {
+    let took = json!({ "durationMs": 65_000 });
+    let mut shown = open(vec![asked("ask"), reply("complete", opened(), took)], cx);
+    shown.is_read("6 memories read");
+    assert!(!shown.has(&format!("{REPLY}/knew")), "nothing is named");
+    shown.click(&format!("{REPLY}/after/read"));
+    let at = frame::At::of("reply", REPLY);
+    assert_eq!(panel(&mut shown), (Tab::Memory, Some(at)));
+}
+
+#[gpui_kit::test]
+fn the_skills_and_memories_it_used_stand_below_by_name(cx: &mut TestAppContext) {
+    let skill = json!({ "category": "skill", "name": "Skill: draw", "startMs": 6_000 });
+    let mut blocks = vec![block(call("s", with(done(1), skill)))];
+    blocks.extend(opened());
+    let edits = (0..6).map(|at| {
+        let path = format!("{MEMORY}\\kept-{at}.md");
+        edit(&format!("m{at}"), &path, ["-old", "+new"])
+    });
+    let list = edit("list", &format!("{MEMORY}\\MEMORY.md"), ["-a", "+b"]);
+    let edits: Vec<Value> = edits.chain([list]).collect();
+    let changes = json!({ "fileChanges": { "revision": 1, "edits": edits }, "durationMs": 65_000 });
+    let mut shown = open(vec![asked("ask"), reply("complete", blocks, changes)], cx);
+    shown.is_read("draw");
+    for at in 0..4 {
+        shown.is_read(&format!("kept-{at} +1 −1"));
+    }
+    // The line says a few of them by name and how many more there are, and counts what was only read.
+    shown.is_read("2 more");
+    shown.is_read("6 memories read");
+    assert!(!shown.reads("MEMORY.md"), "the list of them is none");
+    // Each name leads to what it is of.
+    let skill = frame::At::of("skill", format!("{REPLY}/draw"));
+    for (part, at) in [
+        ("skill/draw", skill),
+        ("wrote/kept-1", memory_at(&json!("kept-1"))),
+        ("read", frame::At::of("reply", REPLY)),
+        ("wrote", frame::At::of("reply", REPLY)),
+    ] {
+        shown.click(&format!("{REPLY}/after/{part}"));
+        assert_eq!(panel(&mut shown), (Tab::Memory, Some(at)), "{part}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_reply_that_brought_only_the_list_up_to_date_names_that(cx: &mut TestAppContext) {
+    let list = edit("list", &format!("{MEMORY}\\MEMORY.md"), ["-a", "+b"]);
+    let changes = json!({ "fileChanges": { "revision": 1, "edits": [list] } });
+    let mut shown = open(
+        vec![
+            asked("ask"),
+            reply("complete", vec![answer("Done.")], changes),
+        ],
+        cx,
+    );
+    shown.is_read("MEMORY.md +1 −1");
 }
 
 #[gpui_kit::test]

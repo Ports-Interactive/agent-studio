@@ -1,0 +1,32 @@
+---
+paths:
+  - "src-tauri/core/src/memories.rs"
+  - "src-tauri/core/src/memories/**"
+  - "native/src/work/known.rs"
+  - "native/src/work/known/**"
+  - "native/src/panel/memory.rs"
+  - "native/src/panel/tests/memory.rs"
+  - "native/src/chat/story/after.rs"
+  - "native/pictures/mock/knew.mjs"
+  - "scripts/native-memory-smoke.mjs"
+  - "src/lib/memory-use.ts"
+---
+
+# The skills and memories of a reply
+
+- 2.0's window says which skills a reply used and which memories it opened and wrote (asked for on 2026-12-27: "I would like to see when a skill was used and which memories where consulted and written as first-class features which I can see at the end / on the summary of the reply"; docs/CAPABILITIES.md, What a reply knew). The user picked three ways from a page drawn over their own replies, "1B, 2C, 3B":
+  - **1B, names on a line below.** Under the line that ends a reply (`after`) a second one (`knew`, `native/src/chat/story/after.rs`) names the skills it used and the memories it wrote, each with New or its lines, and counts those it only opened, whose names the hint tells. A reply that only opened some has "6 memories read" in the first line and no second one; one that used none has nothing. Four names of written memories show and "2 more" leads to the rest: nothing is left out in silence.
+  - **2C, a tab of its own.** Memory stands beside Changes in the side panel (`native/src/panel/memory.rs`), for the reply or for the whole chat, with how many different memories the chat knew: Skills, Written (as files with their lines), Read (with what each says it is about, and when, said once for those opened in the same second) and Given. A press opens one inside with its text, whose `[[links]]` lead to the others beside it where they are there; Edit and Forget change it on disk.
+  - **3B, what was given stands apart.** Only what the agent opened itself counts. The instructions, rules and lists its model had anyway are named below, under Given, with how much of the context each takes and which file had it come.
+- Tell what an agent did from the calls and edits a reply records, so that older replies tell it too (`native/src/work/known.rs`). A skill is a call of Claude's Skill tool or a read of a SKILL.md, whichever agent's; a memory is a file of a memory folder or a CLAUDE.md (`agent_studio_core::memories::is_memory`, the only place that says which files are memories for the core and the window; `memoryFile` in src/lib/file-changes.ts is the page's). A read is one its tool or a command that only reads made (`command_reads`); a search, a wildcard and a read that failed are none. Each memory counts once in a reply, as written where it was both, however its file was named: accounts that share their projects name one file by paths of their own (`key_of`).
+- What neither a call nor an edit tells the reply's own computer records (`Message::memory`, `src-tauri/core/src/memories.rs`, `memoryUseSchema`), from 2.0.4 on:
+  - **What was given.** Claude Code's answer to `get_context_usage`, which a running reply asks anyway (`protocol/compact_window.rs`), has the files its session began with and their tokens (`memoryFiles`); its `InstructionsLoaded` hook, registered with `initialize` for every chat, is called for each rule or CLAUDE.md that comes on the way, with the file that had it come. The hook is answered at once and never decides anything. What it calls for sub-agents loads into their context, not into the chat's. Codex names its files with the thread (`instructionSources`).
+  - **What a command wrote.** Agents often change a memory with a script, which leaves no edit (231 of a month's replies had, beside 582 that had edited one). The memories a command that may write names are read as it begins and again as it ends (`memories/watch.rs`), in the folder the CLI says is the session's (`memory_paths.auto`) and those the command names itself. One nobody named is not found: a script that finds its files by itself is told of by nothing.
+  - **The skills its user named.** `/review` has Claude Code load the skill without a call; its first line says which names are skills (`skills` of `init`). Codex is given them by their files.
+- What a model had stays in its context until that is compacted, so what is given to a reply is what its session began with, as the last reply that said so has it, and every file that came on the way since the last compaction, in this reply or one before (`given_to`). Another agent begins with its own.
+- A folder's `MEMORY.md` is a list agents keep of their memories: it counts for none, shows in the line only where it is all that was written, and Claude's reading it says nothing, since its model has it from the start. Codex looks its own up, which counts.
+- With the tab, memories are no longer among the Changes; a reader who took the tab away in Customize has them there as before (`has_memories` in `panel/changes.rs`). Undo edits still takes back a reply's edits of memories, and never what a command did.
+- The texts are read, written and deleted on the chat's own computer by one call, `manage_memories` (`memories/files.rs`; `memories` through the relay): what a memory, an instruction file or a skill says, for a window that asks, and only files of a memory folder are ever written or deleted, so a project's CLAUDE.md opens to be read alone. A change goes over a version its writer saw and never over another: an agent may be writing the same memory. The second press of Save after such a refusal puts the reader's in its place. Forget asks first, takes the memory off the folder's list, and Undo brings back both.
+- A command's text is told once for every copy of its call, and the many of a long chat away from the window's thread (`Tool::unlooked`): the tab's count shows as that is done. What stands under a reply is known before it is drawn, since a line that came later would move the chat.
+- `node native/pictures/mock/window.mjs <out> knew,knewread,knewall,knewlines,knewmemory,knewskill,knewedit` pictures all of it over a sample (`knew.mjs`), and `node scripts/native-memory-smoke.mjs` has a real Claude use a skill, write a memory with a command and open another in a real window, which then changes, forgets and brings one back on disk.
+- Mine to choose, not confirmed by the user: that the list counts for none, that a memory both read and written stands under Written alone, that Edit changes the file whole with its head, and that 1.x's window and the Viewer keep their Memories card and show nothing more.

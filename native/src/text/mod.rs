@@ -59,7 +59,7 @@ pub mod choice {
 
 use crate::look::{HasLook, Tokens, fonts};
 use document::{Document, Part};
-use element::{Fails, Flow, Manner, Shows, Told, length};
+use element::{Fails, Flow, Leads, Manner, Shows, Told, length};
 use gpui_kit::{
     App, AppContext as _, ElementId, Entity, Hsla, IntoElement, ParentElement, Pixels, RenderOnce,
     SharedString, Styled, Task, Window, div,
@@ -107,6 +107,7 @@ pub struct Markdown {
     artifacts: Artifacts,
     inert: bool,
     fails: Option<Fails>,
+    leads: Option<Leads>,
 }
 
 pub fn markdown(id: impl Into<ElementId>, source: impl Into<SharedString>) -> Markdown {
@@ -119,6 +120,7 @@ pub fn markdown(id: impl Into<ElementId>, source: impl Into<SharedString>) -> Ma
         artifacts: Artifacts::default(),
         inert: false,
         fails: None,
+        leads: None,
     }
 }
 
@@ -160,6 +162,13 @@ impl Markdown {
         fails: impl Fn(SharedString, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.fails = Some(Rc::new(fails));
+        self
+    }
+
+    /// Who follows its links that name something within the app (`links::memory`), which elsewhere are
+    /// plain text.
+    pub fn leads(mut self, leads: impl Fn(SharedString, &mut Window, &mut App) + 'static) -> Self {
+        self.leads = Some(Rc::new(leads));
         self
     }
 }
@@ -276,6 +285,7 @@ impl RenderOnce for Markdown {
             plain: self.tone.color(&look),
             inert: self.inert,
             fails: self.fails,
+            leads: self.leads,
             notes: kept.notes.clone(),
         };
         div()

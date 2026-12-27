@@ -157,8 +157,7 @@ impl List {
             list.goes_elsewhere(cx);
         })
         .detach();
-        let now = cx.background_executor().now();
-        let keeps = Keeping::new(nav.read(cx).place().clone(), now);
+        let keeps = Keeping::new(nav.read(cx).place().clone());
         let seek = cx.new(|cx| InputState::new(window, cx).placeholder("Find in history"));
         let looks = known.clone();
         cx.observe(&seek, move |_, seek, cx| {
@@ -541,7 +540,7 @@ impl Render for List {
         if focused != self.focused {
             self.focused = focused.clone();
             if let Some(key) = &focused {
-                self.comes_with_keyboard(key, cx);
+                self.comes_with_keyboard(key);
             }
             if let Some(key) = &focused
                 && shows_focus(&self.handles[key], window)

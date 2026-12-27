@@ -122,8 +122,9 @@ pub fn stops(id: &SharedString, cx: &mut App) {
     state::acts_on(&[state::under_key(id)], cx);
 }
 
-/// The user ends these workflows, runs or chats of them, which leave their places in the lists for that.
-pub fn ends(ids: &[SharedString], cx: &mut App) {
+/// The user does something to these chats, drafts, workflows or runs, for which they leave their places in
+/// the lists.
+pub fn acts_on(ids: &[SharedString], cx: &mut App) {
     state::acts_on(ids, cx);
 }
 

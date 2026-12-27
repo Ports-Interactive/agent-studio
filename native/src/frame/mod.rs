@@ -435,9 +435,5 @@ pub fn customize(part: &str, cx: &mut App) {
 /// Goes to `place` from a list: in a tab of its own where one asks for that.
 pub fn go(place: Place, apart: bool, cx: &mut App) {
     let nav = cx.model().nav.clone();
-    let how = How {
-        apart,
-        ..How::default()
-    };
-    nav.update(cx, |nav, cx| nav.go_as(place, how, cx));
+    nav.update(cx, |nav, cx| nav.go_as(place, How { apart }, cx));
 }

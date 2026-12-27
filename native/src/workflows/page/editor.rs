@@ -557,7 +557,7 @@ impl Editor {
             cx.update(|cx| {
                 going::show_run(&id, Some(run.clone()), cx);
                 let nav = cx.model().nav.clone();
-                nav.update(cx, |nav, cx| nav.keep_place(&Workflow(id), cx));
+                nav.update(cx, |nav, cx| nav.used_place(&Workflow(id), cx));
             });
             Ok(run)
         })

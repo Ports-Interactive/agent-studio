@@ -147,6 +147,48 @@ fn a_call_says_what_it_does_did_or_was() {
 }
 
 #[test]
+fn a_command_that_only_looks_says_what_it_looks_at() {
+    let ran = |name: &'static str, operation: &'static str, command: &'static str| Tool {
+        command: Some(command.into()),
+        command_run: Some(true),
+        ..doing(name, operation)
+    };
+    let read = ran(
+        "Run command",
+        "command",
+        "cd /repo && sed -n '95,330p' native/src/chat/items.rs",
+    );
+    says(&read, Running, "Reading", "…/chat/items.rs 95–330");
+    assert_eq!(
+        within(&read, Running).hint.unwrap(),
+        "native/src/chat/items.rs 95–330"
+    );
+    let search = ran(
+        "Run command",
+        "command",
+        "grep -rn \"fn main\" src | head -5",
+    );
+    says(&search, Complete, "Searched for", "\"fn main\" in src");
+    says(
+        &ran("List files", "glob", "ls -la"),
+        Error,
+        "Listing of",
+        "repo",
+    );
+    let git = ran("Run command", "command", "git diff --stat main");
+    says(&git, Running, "Checking", "git diff main");
+    // Codex calls it a list for the last thing of several it does.
+    let both = ran("List files", "glob", "cat a.rs; ls src");
+    says(&both, Complete, "Read", "a.rs, src");
+    let build = ran(
+        "Run command",
+        "command",
+        "cd /repo/native && cargo build | tail -5",
+    );
+    says(&build, Running, "Running", "cargo build | tail -5");
+}
+
+#[test]
 fn a_question_still_written_says_so() {
     let asking = tool("mcp__agent_studio__studio_ask_user");
     let beside = Beside {
@@ -202,6 +244,8 @@ fn a_call_held_back_waits_in_a_form_for_every_running_one() {
         Kind::Read,
         Kind::Edit,
         Kind::Files,
+        Kind::Folder,
+        Kind::Git,
         Kind::Command,
         Kind::Search,
         Kind::Browse,

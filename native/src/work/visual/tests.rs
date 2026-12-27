@@ -36,13 +36,13 @@ fn a_command_shows_under_its_description_or_as_code() {
         ..tool("Run command")
     };
     let described = Tool {
-        detail: Some("Show working tree".into()),
-        ..command("git status")
+        detail: Some("Fetch what is new".into()),
+        ..command("cd /e/work/one && git fetch")
     };
     let visual = seen(&described);
     assert_eq!(
         shown(&visual),
-        (Mark::Git, "Show working tree", "git status")
+        (Mark::Git, "Fetch what is new", "git fetch")
     );
     assert!(!visual.code);
     let visual = seen(&command("npm test\nnpm run build"));
@@ -56,6 +56,60 @@ fn a_command_shows_under_its_description_or_as_code() {
         ..tool("Run command")
     };
     assert_eq!(shown(&seen(&older)), (Mark::Terminal, "Run unit tests", ""));
+}
+
+#[test]
+fn a_command_that_only_looks_shows_what_it_looked_at() {
+    let folder = Some(r"E:\work\one");
+    let ran = |command: &'static str| Tool {
+        command: Some(command.into()),
+        command_run: Some(true),
+        ..doing("Run command", "command")
+    };
+    let read = ran("cd /e/work/one && sed -n '95,330p' native/src/chat/story/items.rs");
+    let told = visual(&read, folder, false);
+    assert_eq!(
+        shown(&told),
+        (Mark::Code, "Read", "…/story/items.rs 95–330")
+    );
+    assert_eq!(told.hint.unwrap(), "native/src/chat/story/items.rs 95–330");
+    let described = Tool {
+        detail: Some("Read how rows are made".into()),
+        ..read
+    };
+    let told = visual(&described, folder, false);
+    assert_eq!(told.title, "Read how rows are made");
+    // Codex names one of the files, and calls a build a read for what it prints last.
+    let named = |command: &'static str| Tool {
+        name: "Read file".into(),
+        operation: Some("read".into()),
+        path: Some(r"E:\work\one\a.md".into()),
+        ..ran(command)
+    };
+    let both = visual(&named("cat a.md b.md"), folder, false);
+    assert_eq!(shown(&both), (Mark::File, "Read", "a.md, b.md"));
+    let build = visual(&named("npm run build; cat a.md"), folder, false);
+    assert_eq!(shown(&build), (Mark::Build, "npm run build; cat a.md", ""));
+    let of = |command| {
+        let visual = visual(&ran(command), folder, false);
+        (visual.mark, visual.title, visual.detail.unwrap_or_default())
+    };
+    let search = of("rg -n foo src");
+    assert_eq!(
+        search,
+        (Mark::Grep, "Search".into(), "\"foo\" in src".into())
+    );
+    let list = of("ls native/src/chat/story");
+    assert_eq!(list, (Mark::List, "List".into(), "…/chat/story".into()));
+    let git = of("git status --short");
+    assert_eq!(git, (Mark::Git, "Check Git".into(), "git status".into()));
+    // Nothing of what this one read is named, so it shows itself.
+    assert_eq!(of("cat $FILE").1, "cat $FILE");
+    let watch = Tool {
+        background: Some(true),
+        ..ran("tail -f out.log")
+    };
+    assert_eq!(visual(&watch, folder, false).title, "tail -f out.log");
 }
 
 #[test]

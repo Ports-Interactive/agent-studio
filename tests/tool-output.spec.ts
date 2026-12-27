@@ -152,12 +152,12 @@ for (const mobile of [false, true]) {
     await emitCalls(page);
     const groups = page.locator('.activity-group');
     await expect(groups).toHaveCount(2);
-    // A run of git commands shares the Git icon; mixed kinds fall back to the command icon.
+    // What asks Git shares its icon; commands of mixed kinds fall back to theirs.
     await expect(groups.nth(0).locator(':scope > summary [data-icon]')).toHaveAttribute(
       'data-icon',
       'git',
     );
-    await expect(groups.nth(0).locator(':scope > summary')).toContainText('Ran 2 commands');
+    await expect(groups.nth(0).locator(':scope > summary')).toContainText('Ran 2 Git checks');
     await expect(groups.nth(1).locator(':scope > summary [data-icon]')).toHaveAttribute(
       'data-icon',
       'terminal',
@@ -166,10 +166,8 @@ for (const mobile of [false, true]) {
     await groups.nth(0).locator(':scope > summary').click();
     const status = card(page, 'Show working tree status');
     await expect(status.locator('summary [data-icon]')).toHaveAttribute('data-icon', 'git');
-    await expect(status.locator('.query-preview')).toHaveText('git status --short');
-    await expect(card(page, 'git diff --stat').locator('.tool-label.code')).toHaveText(
-      'git diff --stat',
-    );
+    await expect(status.locator('.query-preview')).toHaveText('git status');
+    await expect(card(page, 'Check Git').locator('.query-preview')).toHaveText('git diff');
     // Results are read only when a call is opened.
     expect(await outputCalls(page)).toEqual([]);
     await status.locator('summary').click();
@@ -247,6 +245,7 @@ for (const mobile of [false, true]) {
 
     // A long result from such a host shows its ends until the whole of it is asked for.
     const build = card(page, 'npm run build');
+    await expect(build.locator('.tool-label.code')).toHaveText('npm run build');
     await build.locator('summary').click();
     const log = build.getByRole('region', { name: 'Output text', exact: true });
     await expect(log).toContainText('module 2999 built');
@@ -319,7 +318,8 @@ test('a result is loaded once, waits while the host reads it, and missing result
   await startReply(page);
   const slow = { ...calls[0], status: 'running', elapsedMs: 12_000 };
   await emit(page, { kind: 'tool', tool: tool(slow) });
-  const status = row(page, 'git status --short');
+  const status = row(page, 'git status');
+  await expect(status.locator('.live-line')).toHaveText(/^\s*Checking\s*git status\s*$/);
   await status.locator('summary').click();
   // While the command runs there is nothing to read yet, where nobody said after a while what it prints.
   await expect(status.getByTestId('tool-result')).toContainText(
@@ -360,9 +360,57 @@ test('a result is loaded once, waits while the host reads it, and missing result
   });
   // The opened call stays in its row; the new one has a row of its own.
   await expect(page.locator('.live-row')).toHaveCount(2);
-  const pruned = row(page, 'git diff --stat');
+  const pruned = row(page, 'git diff');
   await pruned.locator('summary').click();
   await expect(pruned.getByRole('alert')).toContainText('was not kept on the computer that ran it');
+});
+
+/** Reported on 2026-12-26: "many chats are actually read but show as command". */
+test('a command that only reads is a read that says which lines, and shows them as a file does', async ({
+  page,
+}) => {
+  await startReply(page);
+  const ran = (id: string, command: string, more = {}) => ({
+    ...{ id, name: 'Bash', operation: 'command', commandRun: true, shell: 'bash', command },
+    ...more,
+  });
+  await page.evaluate(
+    (text) => ((window as any).toolOutputs = { 'claude:lines': { stdout: text, exitCode: 0 } }),
+    'const a = 1;\nexport default a;\n',
+  );
+  const lines = ran('claude:lines', "cd /fixture && sed -n '95,96p' src/lib/chart/scale.ts", {
+    detail: 'See how the heights are scaled',
+  });
+  await emit(page, { kind: 'tool', tool: tool({ ...lines, status: 'running' }) });
+  const live = row(page, 'scale.ts');
+  await expect(live.locator('.live-line')).toHaveText(
+    /^\s*Reading\s*…\/chart\/scale\.ts 95–96\s*$/,
+  );
+  const ended = { revision: 2, status: 'complete', output: { lines: 2, bytes: 31, exitCode: 0 } };
+  await emit(page, { kind: 'tool', tool: tool({ ...lines, ...ended }) });
+  for (const [id, command] of [
+    ['more', 'cd /fixture && cat src/lib/chart/scale.ts src/lib/tides.ts'],
+    ['find', 'grep -rn "round(" src/lib | head'],
+    ['build', 'cd /fixture/app && npm run build'],
+  ])
+    await emit(page, { kind: 'tool', tool: tool({ ...ran(`claude:${id}`, command), ...ended }) });
+  await emit(page, { kind: 'progress', id: 'after', revision: 1, text: 'It rounds twice.' });
+  // The file it read twice counts once.
+  const group = page.locator('.activity-group > summary');
+  await expect(group).toContainText('Read 2 files, ran 1 file search, and ran 1 command');
+  await group.click();
+  const read = card(page, 'See how the heights are scaled');
+  await expect(read.locator('.query-preview')).toHaveText('…/chart/scale.ts 95–96');
+  await expect(card(page, 'Search').locator('.query-preview')).toHaveText('"round(" in src/lib');
+  await expect(card(page, 'npm run build').locator('.tool-label.code')).toHaveText('npm run build');
+  await read.locator('summary').click();
+  await expect(read.getByRole('region', { name: 'Command text', exact: true })).toContainText(
+    'cd /fixture && sed',
+  );
+  await expect(read.locator('.result-title').last()).toHaveText('File content');
+  await expect(read.locator('.gutter')).toHaveText('95\n96');
+  await expect(read.locator('.code-view .hljs-keyword').first()).toHaveText('const');
+  await page.screenshot({ path: 'artifacts/tool-output/reads.png' });
 });
 
 test('a running command shows what it prints as it does, at its end, and its result in its place', async ({

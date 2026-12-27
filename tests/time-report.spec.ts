@@ -228,10 +228,13 @@ test('a reply’s time opens as a report of its steps, sub-agents and calls, and
   await expect(report.getByRole('list', { name: 'Sub-agents' }).locator('li')).toHaveText([
     /^\s*Explore the relay\s*· 1\s*call\s*1m 30s\s*15%\s*$/,
   ]);
+  // What only looks is apart from the commands.
+  await expect(report.getByRole('list', { name: 'Reading' }).locator('li')).toHaveText([
+    /^\s*Searching\s*· 1\s*call\s*20\.0s\s*$/,
+  ]);
   await expect(report.getByRole('list', { name: 'Commands' }).locator('li')).toHaveText([
     /^\s*Tests\s*· 2\s*calls\s*4m 50s\s*$/,
     /^\s*Scripts\s*· 6\s*calls\s*39\.0s\s*$/,
-    /^\s*Searching\s*· 1\s*call\s*20\.0s\s*$/,
   ]);
   // Calls that did the same count together, a call's own time apart from writing it.
   const ran = report.getByRole('list', { name: 'Longest calls' }).locator('li');
@@ -255,9 +258,7 @@ test('a reply’s time opens as a report of its steps, sub-agents and calls, and
       '# Time report: Timed chat\n\nThis response, 10m 0s, 42 model requests, 1 retried.',
     );
     expect(copied).toContain('| Find the cause | 3m 30s | 35% | Model 100% |');
-    expect(copied).toContain(
-      '| Explore the relay | 1m 30s | 1 | Model 78%, Commands and tools 22% |',
-    );
+    expect(copied).toContain('| Explore the relay | 1m 30s | 1 | Model 78%, Reading 22% |');
     expect(copied).toContain('| 4m 50s | 2 times, 1 failed | `npm test` |');
   }
 

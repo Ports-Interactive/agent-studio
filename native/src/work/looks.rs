@@ -1,7 +1,7 @@
 //! What a call looked at where that is all it did: by a command that only looks, whatever its CLI calls it
 //! (the core's command_reads.rs), or by a tool that reads, searches or shows a picture. Both say it
 //! alike: the files with their lines, what was searched for and where, the folders and what Git was asked.
-use super::visual::fact;
+use super::{tally::Kind, visual::fact};
 use crate::model::{ActivityStatus, Category, Tool};
 use agent_studio_core::command_reads::{Act, Look, Reads, path_key, path_within, together};
 use gpui_kit::SharedString;
@@ -24,7 +24,12 @@ pub fn looks(tool: &Tool) -> Option<Reads> {
         }
         return Some(reads);
     }
-    let act = tool.act()?;
+    let act = match Kind::of(tool) {
+        _ if tool.command.as_deref().is_some_and(|own| !own.is_empty()) => return None,
+        Kind::Read | Kind::Image => Act::Read,
+        Kind::Files => Act::Search,
+        _ => return None,
+    };
     let number = |label: &str| fact(tool, label).and_then(|own| own.parse::<i64>().ok());
     let from = number("Start line").unwrap_or(1);
     let lines = match (act, came(tool), number("Line limit")) {

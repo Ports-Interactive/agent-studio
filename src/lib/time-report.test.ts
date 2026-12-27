@@ -410,7 +410,13 @@ describe('time report', () => {
       ran('a', 'rg -n foo', 5000, 1000),
       ran('b', 'npm test', 12_000, 6000),
       ran('c', 'cat a.ts', 18_000, 3000),
-      call('d', { name: 'Read', operation: 'read', path: '/a.ts', startMs: 21_000, elapsedMs: 900 }),
+      call('d', {
+        name: 'Read',
+        operation: 'read',
+        path: '/a.ts',
+        startMs: 21_000,
+        elapsedMs: 900,
+      }),
       call('e', { name: 'WebFetch', startMs: 22_000, elapsedMs: 100 }),
       // A sub-agent's are its own.
       { ...ran('f', 'cat b.ts', 0, 50_000), parentId: 'agent' },
@@ -432,9 +438,15 @@ describe('time report', () => {
       ['tools', 200],
     ]);
     expect(makeupText(before.families)).toBe('Model 55%, Reading 23%, Commands and tools 23%');
-    expect(before.timeline!.map((slice) => slice.kind)).toEqual(
-      ['thinking', 'reading', 'thinking', 'commands', 'thinking', 'reading', 'reading'],
-    );
+    expect(before.timeline!.map((slice) => slice.kind)).toEqual([
+      'thinking',
+      'reading',
+      'thinking',
+      'commands',
+      'thinking',
+      'reading',
+      'reading',
+    ]);
     // Its computer tells it by itself now, and what it told stands.
     expect(of(2).parts.map((part) => part.kind)).toEqual(['thinking', 'commands', 'tools']);
     const none = timeReport([

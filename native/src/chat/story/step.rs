@@ -63,7 +63,7 @@ pub fn looked(summary: &Summary) -> El {
         }
     }
     let own = el("code.st-read").children(parts);
-    own.title(summary.whole.clone())
+    own.title(summary.whole.clone()).says(summary.text())
 }
 
 /// What a call of the lane is, as far as its line tells.
@@ -195,7 +195,7 @@ impl Told {
         let what = self.what.clone().unwrap_or_default();
         let own = el("code.st-path");
         let own = match self.path {
-            true => code::path(own, &what),
+            true => code::path(own, &what).says(what),
             false => own.child(what),
         };
         match &self.hint {

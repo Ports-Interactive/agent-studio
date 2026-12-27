@@ -69,6 +69,32 @@ const others = {
     { type: 'activity', text: '', tool: { id: 'codex:t:ig_1', revision: 1, category: 'tool', name: 'Generate image', operation: 'generateImage', status: 'running', facts: [{ label: 'Prompt', value: 'A brass lantern at night with a soft glow, flat colors' }], sources: [], agents: [] } },
   ]),
 };
+/** What commands that only look read, in a reply that ended: with what each is for, together where none is said, and
+    one that does more. */
+const looked = (() => {
+  const folder = kind('one').location.path, own = `cd '${folder.replaceAll('\\', '/')}' && `;
+  let at = 0;
+  const call = (command, detail, lines = 40) => ({ type: 'activity', text: '', tool: { id: `read-${++at}`, revision: 1, category: 'tool', name: 'Bash', operation: 'command', commandRun: true, shell: 'bash', status: 'complete', command: own + command, ...(detail ? { detail } : {}), startMs: at * 9000, elapsedMs: 1400, output: { lines, bytes: 900 }, facts: [], sources: [], agents: [] } });
+  const said = (text) => ({ type: 'activity', text, progress: { id: `says-${++at}`, revision: 1 } });
+  const read = (path, lines) => ({ type: 'activity', text: '', tool: { ...call('').tool, name: 'Read', operation: 'read', command: undefined, commandRun: undefined, path: `${folder}/${path}`, output: { lines, bytes: 900 } } });
+  return [
+    said('I read how the chart is drawn before I change it.'),
+    call("sed -n '95,134p' src/lib/chart/TideChart.svelte | cut -c1-200", 'Read how the chart is drawn'),
+    call('sed -n 1,60p src/lib/chart/scale.ts; sed -n 88,120p src/lib/chart/scale.ts; cat src/lib/index.ts', 'See how the heights are scaled'),
+    call('grep -rn "round(" src/lib/chart | head', 'Find what rounds them', 3),
+    call('head -40 src/lib/tides.ts'),
+    read('src/lib/chart/TideChart.svelte', 210),
+    call('sed -n 40,90p src/lib/tides.ts && tail -20 docs/notes.md'),
+    call('grep -rn "ebb" src docs', undefined, 3),
+    call('ls -la src/lib/chart src/lib'),
+    call('git log --oneline -5 -- src/lib/chart; git status --short'),
+    call('npm test -- --run chart', 'Run the tests of the chart'),
+  ];
+})();
+const found = ['src/lib/chart/scale.ts:12:  return round(height * 10) / 10;', 'src/lib/chart/scale.ts:44:  const top = round(most);', 'src/lib/chart/TideChart.svelte:98:  {round(hour)}'];
+const lines = Array.from({ length: 40 }, (_, line) => (line % 6 === 5 ? '' : `  const y${line} = scale(points[${line}].height); // ${line}`));
+const printed = (text) => ({ truncated: false, images: [], imagesOmitted: 0, stdout: { text, bytes: text.length, complete: true }, stderr: { text: '', bytes: 0, complete: true } });
+others.reads = shows('reads', 'one', [], { status: 'complete', durationMs: 132_000, blocks: [...looked, { type: 'markdown', text: 'The heights are rounded twice.' }] });
 const mine = () => {
   const own = kind('mine'), images = [0, 1].map((at) => ({ id: `own ${at}`, name: `${at}.png`, mediaType: 'image/png', data: picture(five.toolId, at + 2).data }));
   return { conversations: [...world.conversations, { ...own, messages: own.messages.map((one) => (one.role === 'user' ? { ...one, images } : one)) }] };
@@ -100,6 +126,8 @@ const MORE = {
 /** The reply that is at work on a command. */
 const printing = replies.at(-1).id;
 MORE.prints = MORE.printed = prints.inWindow(world, printing);
+MORE.reads = { ...kinds([others.reads]), answers: { ...world.answers, read_tool_output: { $by: [[{ toolId: 'read-4' }, printed(found.join('\n'))], [{ toolId: 'read-9' }, printed(found.join('\n'))], [{}, printed(lines.join('\n'))]] } } };
+MORE.read = MORE.readall = MORE.readtime = MORE.reads;
 /** To the end of the accounts, where the buttons for more of them stand. */
 const toEnd = [['wheel', 'account/' + account('harbor.keeper.dev', 'claude'), 60]];
 /** A new chat, begun as its button does. */
@@ -133,6 +161,10 @@ const PLACES = {
   lights: [world.names.kinds.files, ['click', `model-bar/${kind('files').messages[1].runId}/sent-lantern/1/0/more`]],
   ...Object.fromEntries(Object.entries(world.names.kinds).map(([name, id]) => [name, [id]])),
   ...Object.fromEntries(Object.keys(others).map((name) => [name, [name]])),
+  reads: ['reads', ['click', 'reads reply/work//history'], ['away']],
+  read: ['reads', ['click', 'reads reply/work//history'], ['click', 'reads reply/work//tool:read-2'], ['away']],
+  readall: ['reads', ['click', 'reads reply/work//history'], ['click', 'reads reply/work//looks:read-5'], ['away']],
+  readtime: ['reads', ['click', 'tile/time'], ['click', 'time/more/reply'], ['wheel', 'time/copy-reply', 8], ['away']],
   chat: [chat('tide')],
   prints: [chat('tide')],
   printed: [chat('tide'), ['wait', 3000], ['click', prints.lineOf(printing)], ['away']],

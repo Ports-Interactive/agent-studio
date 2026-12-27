@@ -538,9 +538,38 @@ fn turns(of: &Of, name: &'static str) -> impl Fn(&kit::Press, &mut Window, &mut 
     move |_, _, cx| turn(&side, name, cx)
 }
 
+/// What a call is called among others: with what it was about, where its title is no more than what its
+/// tool does.
+fn called(call: &Call) -> SharedString {
+    const DOES: [&str; 16] = [
+        "Read",
+        "Search",
+        "List",
+        "Check Git",
+        "Read file",
+        "Read skill file",
+        "View image",
+        "Write",
+        "Edit",
+        "MultiEdit",
+        "NotebookEdit",
+        "Edit files",
+        "Find files",
+        "Search file contents",
+        "Web search",
+        "Open web page",
+    ];
+    match &call.detail {
+        Some(detail) if DOES.contains(&call.title.as_ref()) => {
+            format!("{} {detail}", call.title).into()
+        }
+        _ => call.title.clone(),
+    }
+}
+
 fn call_row(call: &Call) -> El {
     let times = words::times(call);
-    let name = el("span").child(call.title.clone());
+    let name = el("span").child(called(call));
     let name = match call.hint.clone().or(call.detail.clone()) {
         Some(hint) => name.title(hint),
         None => name,
@@ -1102,9 +1131,15 @@ mod tests {
     #[test]
     fn its_calls_tell_what_was_not_recorded_yet() {
         let call = |id: &str, from: u64, took: Option<u64>| {
+            // The last one only reads.
+            let command = if took.is_some() {
+                "npm test"
+            } else {
+                "cat a.rs | head"
+            };
             json!({ "type": "activity", "text": "", "tool": { "id": id, "name": "Bash",
                 "category": "tool", "status": if took.is_some() { "complete" } else { "running" },
-                "startMs": from, "elapsedMs": took } })
+                "command": command, "commandRun": true, "startMs": from, "elapsedMs": took } })
         };
         let reply: Message = serde_json::from_value(json!({
             "id": "r", "role": "assistant", "status": "running", "createdAt": "2026-12-22T15:00:00.000Z",
@@ -1122,9 +1157,12 @@ mod tests {
                 (Family::Model, 3_000., 6_000.),
                 (Family::Work, 6_000., 7_000.),
                 (Family::Model, 7_000., 9_000.),
-                (Family::Work, 9_000., 10_000.),
+                (Family::Reading, 9_000., 10_000.),
             ]
         );
+        // What it does now counts as that too, for as long as its computer has not told it.
+        let spent = Spent::of(&[reply], began + 10_000);
+        assert_eq!(spent.0, [0., 10_000., 0., 0., 0.]);
     }
 
     #[test]

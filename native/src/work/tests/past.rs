@@ -15,7 +15,7 @@ fn output(stdout: &str) -> Value {
 fn ran(id: &str, revision: u64) -> Value {
     let kept = json!({ "status": "complete", "revision": revision,
         "output": { "lines": 2, "bytes": 30, "exitCode": 0 } });
-    command(id, "git status --short", kept)
+    command(id, "git fetch", kept)
 }
 
 fn ended(cx: &mut TestAppContext) -> Shown<'_> {

@@ -274,8 +274,9 @@ fn sub_agents_have_their_own_calls_and_commands_are_told_by_what_they_did() {
             agent.outcome(),
         )
     });
-    let half = "Model 50%, Commands and tools 50%".to_owned();
-    let most = "Model 70%, Commands and tools 30%".to_owned();
+    // What it read beside its tests counts as theirs.
+    let half = "Model 50%, Reading 17%, Commands and tools 33%".to_owned();
+    let most = "Model 70%, Reading 30%".to_owned();
     let expected = [
         ("Explore the relay", Some(60_000.), 2, 1, half, None),
         ("Review the diff", Some(5000.), 1, 0, most, Some("Failed")),
@@ -291,16 +292,14 @@ fn sub_agents_have_their_own_calls_and_commands_are_told_by_what_they_did() {
     assert_eq!(agents.collect::<Vec<_>>(), expected);
     let spans = &report.timeline.as_ref().unwrap().agents;
     assert_eq!(spans.len(), 1, "of those whose time is known");
-    let commands = report
-        .commands
-        .iter()
-        .map(|group| (group.name(), group.ms, group.count));
-    let expected = [
-        ("Tests", 140_000., 2),
-        ("Builds and checks", 15_000., 1),
-        ("Git", 1800., 2),
-    ];
-    assert_eq!(commands.collect::<Vec<_>>(), expected);
+    let named = |groups: &[super::report::Group]| -> Vec<_> {
+        let groups = groups.iter();
+        groups.map(|own| (own.name(), own.ms, own.count)).collect()
+    };
+    let expected = [("Tests", 140_000., 2), ("Builds and checks", 15_000., 1)];
+    assert_eq!(named(&report.commands), expected);
+    let expected = [("Searching", 20_000., 1), ("Git", 1800., 2)];
+    assert_eq!(named(&report.reading), expected);
 }
 
 #[test]

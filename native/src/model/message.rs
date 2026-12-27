@@ -294,14 +294,15 @@ pub struct Tool {
     pub sources: Vec<Link>,
     #[serde(default, deserialize_with = "each")]
     pub agents: Vec<Agent>,
+    /// Shared by the copies of this call: one with another command has one of its own.
     #[serde(skip)]
-    looked: Looked,
+    pub looked: Looked,
 }
 
 /// What a call's command only looks at, told once for all copies of the call: every row that is drawn of
 /// it asks.
 #[derive(Clone, Default)]
-struct Looked(Arc<OnceLock<Option<Reads>>>);
+pub struct Looked(Arc<OnceLock<Option<Reads>>>);
 
 impl fmt::Debug for Looked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

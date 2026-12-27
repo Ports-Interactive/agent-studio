@@ -590,42 +590,99 @@ test('the page asks the claude.ai panes one thing at a time, in order', async ({
   await finish(page, run, 'Published.');
 });
 
-// A rewind closed the chat's artifact only once its CLI had let go, seconds later, and so closed an
-// artifact the reader had opened again meanwhile (2026-12-10).
-test('a rewind closes the artifact at once, and one opened again while its process ends stays', async ({
+// A rewind closed the chat's artifact (reported 2026-12-26: "On rewind it seems like it's closing the
+// opened artifact"): it takes messages back, and an artifact is on claude.ai as it was.
+test('a rewind, its undoing and the next message leave a claude.ai artifact as the reader has it', async ({
   page,
 }) => {
   await open(page);
-  // The chat's process takes its time to end.
-  await page.evaluate(() => {
-    const w = window as any,
-      answer = w.__TAURI_INTERNALS__.invoke;
-    w.releases = [];
-    w.__TAURI_INTERNALS__.invoke = (command: string, args: any, options: any) =>
-      command === 'release_conversation'
-        ? new Promise((resolve) => w.releases.push(resolve))
-        : answer(command, args, options);
-  });
+  const version = (n: number) => ({ ...report, title: `Report ${n}` });
   const first = await ask(page, 'Publish the quarterly report');
-  await emit(page, first, publish(report, 1));
-  const panel = claudeViewer(page);
-  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  await emit(page, first, publish(version(1), 1));
   await finish(page, first, 'Published.');
-  const second = await ask(page, 'Go with option D');
-  await finish(page, second, 'Working on option D.', 'cancelled');
-  await page.getByRole('button', { name: 'Rewind here', exact: true }).last().click();
-  await expect.poll(() => page.evaluate(() => (window as any).releases.length)).toBe(1);
-  await expect(panels(page)).toHaveCount(0);
-  await expect.poll(async () => (await lastPageRequest(page)).bounds).toBeNull();
-  await page.getByRole('button', { name: 'Quarterly report claude.ai', exact: true }).click();
-  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  const second = await ask(page, 'Check its totals');
+  await emit(page, second, publish(version(2), 1));
+  await finish(page, second, 'Checked.');
+  const panel = claudeViewer(page);
+  const messages = page.locator('.message');
+  await expect(messages).toHaveCount(4);
+  await expect(named(panel, 'Report 2')).toBeVisible();
   await expect.poll(async () => (await lastPageRequest(page))?.bounds ?? null).not.toBeNull();
+  // Whatever is asked of its pane from now on shows the same loading of it, in its place.
   const shown = await lastPageRequest(page);
-  await page.evaluate(() => (window as any).releases.shift()());
-  // The rewind is over once Undo rewind can be pressed.
-  await expect(page.getByRole('button', { name: 'Undo rewind', exact: true })).toBeEnabled();
-  await expect(named(panel, 'Quarterly report')).toBeVisible();
-  expect(await lastPageRequest(page)).toEqual(shown);
+  const begins = await page.evaluate(() => (window as any).pageRequests.length);
+  const others = () =>
+    page.evaluate(
+      ({ begins, load }) =>
+        (window as any).pageRequests
+          .slice(begins)
+          .filter((request: any) => request.load !== load || !request.bounds),
+      { begins, load: shown.load },
+    );
+  const stays = async (count: number) => {
+    await expect(messages).toHaveCount(count);
+    await expect(named(panel, 'Report 2')).toBeVisible();
+    await expect(panel).toHaveClass(/docked/);
+    // The pane follows its place once a second at the latest.
+    await page.waitForTimeout(1100);
+    expect(await others()).toEqual([]);
+  };
+  const rewind = page.getByRole('button', { name: 'Rewind here', exact: true });
+  const undo = page.getByRole('button', { name: 'Undo rewind', exact: true });
+  await rewind.last().click();
+  await expect(undo).toBeEnabled();
+  await stays(2);
+  await undo.click();
+  await expect(undo).toHaveCount(0);
+  await stays(4);
+  await rewind.last().click();
+  await expect(input(page)).toHaveValue('Check its totals');
+  const third = await ask(page, 'Check its totals twice');
+  await stays(4);
+  // What the reply then publishes is news, and loads it again where it is.
+  await emit(page, third, publish(version(3), 1));
+  await expect(named(panel, 'Report 3')).toBeVisible();
+  await expect.poll(async () => (await lastPageRequest(page)).load).not.toBe(shown.load);
+  await finish(page, third, 'Checked twice.');
+});
+
+test('a page whose reply a rewind takes back runs on beside the chat, until the next reply makes another @webkit', async ({
+  page,
+}) => {
+  await open(page);
+  const first = await ask(page, 'Build the counter');
+  await emit(page, first, show('counter', 1, 'Counter'));
+  await finish(page, first, 'It counts.');
+  const count = preview(page).getByRole('button');
+  await count.click();
+  await count.click();
+  await expect(count).toHaveText('2');
+  const messages = page.locator('.message');
+  await expect(messages).toHaveCount(2);
+  await page.getByRole('button', { name: 'Rewind here', exact: true }).click();
+  await expect(messages).toHaveCount(0);
+  await expect(named(viewer(page), 'Counter')).toBeVisible();
+  await expect(viewer(page)).toHaveClass(/docked/);
+  await expect(count).toHaveText('2');
+  await page.getByRole('button', { name: 'Undo rewind', exact: true }).click();
+  await expect(messages).toHaveCount(2);
+  await expect(count).toHaveText('2');
+  // One closed after a rewind stays closed as that is undone.
+  await page.getByRole('button', { name: 'Rewind here', exact: true }).click();
+  await expect(messages).toHaveCount(0);
+  await expect(count).toHaveText('2');
+  const second = await ask(page, 'Build a clock');
+  await expect(count).toHaveText('2');
+  await emit(page, second, show('clock', 1, 'Clock'));
+  await expect(named(viewer(page), 'Clock')).toBeVisible();
+  await close(viewer(page));
+  await finish(page, second, 'It ticks.');
+  await expect(messages).toHaveCount(2);
+  await page.getByRole('button', { name: 'Rewind here', exact: true }).click();
+  await expect(messages).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo rewind', exact: true }).click();
+  await expect(messages).toHaveCount(2);
+  await expect(panels(page)).toHaveCount(0);
 });
 
 test('the chat stays at the line being read as an artifact opens and closes beside it @webkit', async ({

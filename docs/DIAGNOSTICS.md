@@ -352,8 +352,8 @@ nothing asked for a pane for a minute, and then one was made and loaded within 0
 the user did not see. A build on a desktop that never shows, replaying the same steps with the GPU
 on as in the user's app, closed the artifact and opened it again every time, also within 12 ms of
 a close. It found one fault: a rewind closed the artifact only once the chat's CLI had ended,
-seconds later, so an artifact opened again meanwhile closed by itself. A rewind now closes it as
-it changes the conversation.
+seconds later, so an artifact opened again meanwhile closed by itself. A rewind then closed it as
+it changed the conversation, and since 2026-12-26 leaves it open.
 
 So that the next one can be read, the app keeps a journal of the panes (below).
 

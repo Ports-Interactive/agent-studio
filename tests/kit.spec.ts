@@ -61,6 +61,25 @@ test('a visual made with the kit draws, tells its values and takes the theme @we
   await expect(frame.getByRole('tab', { name: 'At the harbour' })).not.toHaveCSS('color', dark);
 });
 
+test('lights that come at different times breathe together @webkit', async ({ page }) => {
+  const frame = await shown(
+    page,
+    `<main class="kit"><i class="k-led going"></i><p id="later"></p></main><script>
+      setTimeout(() => (document.getElementById('later').innerHTML =
+        '<i class="k-led going"></i><i class="light work"></i>'), 600);
+    </script>`,
+  );
+  await expect(frame.locator('i')).toHaveCount(3);
+  const began = () =>
+    frame.locator('.kit').evaluate((kit) =>
+      [...kit.querySelectorAll('i')].map((light) => {
+        const [moves] = light.getAnimations();
+        return [(moves as CSSAnimation).animationName, moves.startTime];
+      }),
+    );
+  await expect.poll(began).toEqual(Array(3).fill(['k-breathe', 0]));
+});
+
 test("a visual without the kit keeps its own names, and the page's rules win over the kit's", async ({
   page,
 }) => {

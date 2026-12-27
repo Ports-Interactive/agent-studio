@@ -46,6 +46,11 @@ native/pictures/mock/all-looks.sh                        # every look that was d
   shadows, masks in cells, corners in steps, transitions, keyframes, container queries, zoom. What is
   zoomed as a transform would, as a workflow's graph is, also says `--magnified`: its letters then stand
   in their lines as they did before.
+- `clip-path: circle()` is a round in the middle of a box, whose own place stays still while the round grows or
+  shrinks. At rest it leaves whole pixels of the display free at either side, as many at each, and a ring lies on whole
+  pixels as boxes do: so both are sharp and have one middle at any scale, wherever a line of the list begins. Colors that
+  go around (`conic-gradient`) glide to their places with `transition: background`, for which a page needs an
+  `@property`. In the look drawn in pixels a ring is whole pixels.
 - `sheet.unread` names what it does not know, and a test holds it to nothing.
 - `:has()` and `:nth-child()` see elements, not what stands in a view of its own. A state that a parent's
   look goes by is a class of the parent.
@@ -162,9 +167,19 @@ user's words on each round decide where the two differ. For the window:
 - The device keeps the look under `agent-studio.look`, only what differs from the first one, beside the
   user's own looks and themes. The first start takes over what Settings → Appearance kept
   (`agent-studio.theme`, `agent-studio.appearance`), which stay as they are for 1.x.
+- The marks of chats are the user's own choice (2026-12-26: "I don't like the finished/waiting being a white dot"), made on
+  a page that had them all in a live list: "For finished: a blue disc, for the waiting: the grey dot, for the working: I
+  think you can go with the steps one and remove the steps text, make an animation when going from no steps to steps +
+  when the steps grows and when the steps proceed". The page's copy here has them since, and the light and the time of a
+  chat under another in its chat's columns, where it had them one and four pixels further right. A wait whose end is
+  known, as a usage limit's, keeps the slice they chose earlier.
 - The message box is Tall from the start, with room for three lines (asked for on 2026-12-26: "Make the tall chat box the
   default style"), where the design began with Card. The page's copy here begins so too (`look.js`), so that the two are
   still pictured alike. A look that names no shape of its own follows: all but Terminal, which has Line.
+- A reply that ended shows no cards of the chats it started (asked for on 2026-12-26: "Can you stop showing the spawned
+  subchats cards at the bottom of the agent reply (on the finished)?"), where the design had them below the answer with
+  what the reply made. Its Work history says that it started them, and the side panel's Work lists them. The page's copy
+  here has none below the answer either (`chat.js`).
 - A chat whose reply ended while one its agent started works for it waits, on its row and in Now, and says for whom
   ("Waits for Review"), as one that a monitor watches does. The page has no such state: there the agent waits itself.
 - Snoozed, on top of History, holds the chats that are back since the last start of the app beside those that wait for

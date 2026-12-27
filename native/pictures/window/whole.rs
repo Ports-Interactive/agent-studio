@@ -1,16 +1,17 @@
 //! The app's own window over the sample world (../workspaces/world.json), used as its user does: what
 //! moves and sizes it and its own buttons as the system asks for them, the keyboard with an input method,
 //! what opens over the page and gives the keyboard back, a web page beside its chat with something over
-//! it, and the window on displays of other scales.
+//! it and as the chat is rewound, and the window on displays of other scales.
 use crate::{files::differ, shot::Shot, window::Stage};
 use agent_studio_native::{
-    composer,
+    composer, history,
+    model::HasModel,
     web::{self, Phase},
 };
 use anyhow::{Context as _, Result, ensure};
 use gpui_kit::{App, AsyncApp, Window};
 use serde_json::Value;
-use std::path::Path;
+use std::{path::Path, time::Duration};
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
     Graphics::Gdi::ClientToScreen,
@@ -35,17 +36,26 @@ use windows_sys::Win32::{
 
 /// A chat with a page, files and pictures among its results, open at its end.
 const CHAT: &str = "00000000-0000-4000-8000-000000000021";
+/// The message there whose reply made the page.
+const ASKED: &str = "00000000-0000-4000-8000-000000000013";
 const WINDOW: [f32; 2] = [1294., 860.];
 /// Dots of an inch at 100%.
 const DPI: f32 = 96.;
 
-/// The window over the sample world, at its chat.
-pub async fn open(size: [f32; 2], scale: f32, cx: &mut AsyncApp) -> Result<Stage> {
+fn world() -> Result<Value> {
     let file = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/pictures/workspaces/world.json"
     );
-    let world: Value = serde_json::from_slice(&std::fs::read(file)?)?;
+    Ok(serde_json::from_slice(&std::fs::read(file)?)?)
+}
+
+/// The window over the sample world, at its chat.
+pub async fn open(size: [f32; 2], scale: f32, cx: &mut AsyncApp) -> Result<Stage> {
+    open_over(world()?, size, scale, cx).await
+}
+
+async fn open_over(world: Value, size: [f32; 2], scale: f32, cx: &mut AsyncApp) -> Result<Stage> {
     let shot = Shot {
         now: world["now"].as_str().map(str::to_owned),
         workspace: Some(world),
@@ -70,7 +80,7 @@ pub async fn the_window_works(
     a_page_stands_beneath_what_opens(&stage, say, folder, scale, cx).await?;
     it_is_sharp_on_every_display(&mut stage, say, folder, scale, cx).await?;
     stage.close(cx).await;
-    Ok(())
+    a_page_stands_through_a_rewind(say, folder, scale, cx).await
 }
 
 impl Stage {
@@ -371,6 +381,85 @@ async fn what_opens_gives_the_keyboard_back(
     Ok(())
 }
 
+/// Opens the page the chat made beside it. Answers what lists it, and how long it took to show.
+async fn open_page(stage: &Stage, cx: &mut AsyncApp) -> Result<(String, Duration)> {
+    stage.click("tab/Results", cx).await?;
+    stage.rest(300, cx).await;
+    let page = stage.named("made/made/", cx).await?;
+    stage.click(&page, cx).await?;
+    let took = stage.until("the page", cx, |_, cx| page_shows(cx)).await?;
+    stage.rest(900, cx).await;
+    stage.point_at([2., WINDOW[1] - 2.], cx).await;
+    Ok((page, took))
+}
+
+fn page_shows(cx: &App) -> bool {
+    web::on_screen(cx).contains(&Phase::Shown)
+}
+
+/// The page alone: beside it a reply goes on.
+async fn page_pictured(stage: &Stage, scale: f32, cx: &mut AsyncApp) -> Result<image::RgbaImage> {
+    let place = stage.places(cx).await?;
+    let place = *place.get("page/in").context("nothing is beside the chat")?;
+    let size = WINDOW.map(|length| (length * scale) as u32);
+    let whole = stage.picture(size, cx).await?;
+    let [x, y, width, height] = place.map(|length| (length * scale).round() as u32);
+    Ok(image::imageops::crop_imm(&whole, x, y, width, height).to_image())
+}
+
+/// A page shows on beside its chat, as it ran, while that goes back to before the reply that made it, and
+/// forward again.
+async fn a_page_stands_through_a_rewind(
+    say: &impl Fn(&str),
+    folder: &Path,
+    scale: f32,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    // Only a chat that rests is rewound.
+    let mut world = world()?;
+    let mut chats = world["conversations"].as_array_mut().into_iter().flatten();
+    let chat = chats.find(|chat| chat["id"] == CHAT);
+    let messages = chat.and_then(|chat| chat["messages"].as_array_mut());
+    for message in messages.context("the sample has no such chat")? {
+        message["status"] = "complete".into();
+    }
+    let stage = open_over(world, WINDOW, scale, cx).await?;
+    open_page(&stage, cx).await?;
+    let before = page_pictured(&stage, scale, cx).await?;
+    before.save(folder.join("page-of-a-reply.png"))?;
+    let stays = async |name: &str, rewound: bool, cx: &mut AsyncApp| {
+        let mut shows = true;
+        let is_it = |_: &mut Window, cx: &mut App| {
+            shows &= page_shows(cx);
+            let workspace = cx.model().workspace.read(cx);
+            workspace
+                .row(CHAT)
+                .is_some_and(|row| row.rewind.is_some() == rewound)
+        };
+        stage.until(name, cx, is_it).await?;
+        for _ in 0..100 {
+            stage.rest(10, cx).await;
+            shows &= stage.update(cx, |_, cx| page_shows(cx))?;
+        }
+        ensure!(shows, "{name}: the page went, or loaded again");
+        let after = page_pictured(&stage, scale, cx).await?;
+        after.save(folder.join(format!("page-{name}.png")))?;
+        let changed = differ(&before, &after, 24);
+        ensure!(changed == 0, "{name}: {changed} pixels of the page changed");
+        anyhow::Ok(())
+    };
+    cx.update(|cx| history::rewind(&CHAT.into(), None, cx));
+    stage.rest(600, cx).await;
+    stage.click(&format!("rewind/to/{ASKED}"), cx).await?;
+    stage.click("rewind/confirm", cx).await?;
+    stays("rewound", true, cx).await?;
+    stage.click("undo-rewind", cx).await?;
+    stays("taken-back", false, cx).await?;
+    stage.close(cx).await;
+    say("ok - and it shows on as its chat is rewound to before the reply that made it, and back");
+    Ok(())
+}
+
 /// A page of the chat shows beside it, what opens over the window lies over the page too, and the page
 /// shows as before once that is closed.
 async fn a_page_stands_beneath_what_opens(
@@ -380,32 +469,16 @@ async fn a_page_stands_beneath_what_opens(
     scale: f32,
     cx: &mut AsyncApp,
 ) -> Result<()> {
-    stage.click("tab/Results", cx).await?;
-    stage.rest(300, cx).await;
-    let page = stage.named("made/made/", cx).await?;
-    stage.click(&page, cx).await?;
-    let shows = |_: &mut Window, cx: &mut App| web::on_screen(cx).contains(&Phase::Shown);
-    let took = stage.until("the page", cx, shows).await?;
-    stage.rest(900, cx).await;
-    stage.point_at([2., WINDOW[1] - 2.], cx).await;
-    // The page alone: beside it a reply goes on.
-    let place = stage.places(cx).await?;
-    let place = *place.get("page/in").context("nothing is beside the chat")?;
-    let size = WINDOW.map(|length| (length * scale) as u32);
-    let pictured = async |cx: &mut AsyncApp| {
-        let whole = stage.picture(size, cx).await?;
-        let [x, y, width, height] = place.map(|length| (length * scale).round() as u32);
-        anyhow::Ok(image::imageops::crop_imm(&whole, x, y, width, height).to_image())
-    };
-    let before = pictured(cx).await?;
+    let (page, took) = open_page(stage, cx).await?;
+    let before = page_pictured(stage, scale, cx).await?;
     stage.key(u16::from(b'K'), &[VK_CONTROL], cx).await;
     stage.rest(900, cx).await;
-    let over = pictured(cx).await?;
+    let over = page_pictured(stage, scale, cx).await?;
     let changed = differ(&before, &over, 8);
     ensure!(changed > 2_000, "only {changed} pixels of it changed");
     stage.key(VK_ESCAPE, &[], cx).await;
     stage.rest(1500, cx).await;
-    let after = pictured(cx).await?;
+    let after = page_pictured(stage, scale, cx).await?;
     for (name, picture) in [("before", &before), ("over", &over), ("after", &after)] {
         picture.save(folder.join(format!("page-{name}.png")))?;
     }
@@ -416,6 +489,7 @@ async fn a_page_stands_beneath_what_opens(
         took.as_millis()
     ));
     // Back among the results it is listed as it looked.
+    let size = WINDOW.map(|length| (length * scale) as u32);
     let listed = async |cx: &mut AsyncApp| {
         let place = stage.places(cx).await?;
         let place = *place.get(&page).context("it is not listed")?;

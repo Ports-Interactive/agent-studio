@@ -9,7 +9,7 @@ use super::{
     side_panels::{SidePanels, Viewer, whole},
 };
 use crate::{
-    frame::Panel,
+    frame::{At, Panel},
     look::{self, arranged::Tab},
     model::{Event, HasModel, Message, PublishedArtifact, Replies, ReplyTold, Status},
     workflows,
@@ -27,6 +27,13 @@ fn in_reply<R>(
     let mut messages = held.read(cx).messages.iter().rev();
     let own = |message: &&Message| message.is_reply() && message.run_id.as_deref() == Some(run);
     read(messages.find(own)?)
+}
+
+/// Whether the chat still has the message `at` shows something of: a rewind can have taken it back.
+fn is_there(chat: &str, at: &At, cx: &App) -> bool {
+    let held = cx.model().workspace.read(cx).held(chat);
+    let of = held.zip(Beside::of(at));
+    of.is_none_or(|(held, what)| held.read(cx).message(what.message()).is_some())
 }
 
 impl SidePanels {
@@ -176,7 +183,9 @@ impl SidePanels {
                 });
             }
         }
-        if !open || !self.is_news(chat, &reply, &page.id, page.revision) {
+        // Heard of once, it is no news either where the chat is read again.
+        let is_news = self.is_news(chat, &reply, &page.id, page.revision);
+        if !open || !is_news {
             return;
         }
         match self.account(chat, &reply, cx) {
@@ -201,8 +210,8 @@ impl SidePanels {
     }
 
     /// Shows something a chat's reply made, changed or opened in the panel of its own chat, which has it
-    /// there when it is shown again. What its reader has open there stays, and a panel they closed
-    /// stays closed.
+    /// there when it is shown again. What its reader has open there of the chat stays, and a panel they
+    /// closed stays closed.
     fn open_reported(&mut self, chat: &SharedString, what: Beside, cx: &mut Context<Self>) {
         // A workflow's agents open nothing for a reader.
         if workflows::owns(chat, cx) || !look::acts(cx).pages {
@@ -211,7 +220,8 @@ impl SidePanels {
         let (_, at) = what.at();
         let frame = cx.model().frame.clone();
         let shown = frame.read(cx).panel(chat, cx);
-        if shown.shut || shown.at.as_ref().is_some_and(|at| !at.itself) {
+        let is_theirs = |at: &At| !at.itself && is_there(chat, at, cx);
+        if shown.shut || shown.at.as_ref().is_some_and(is_theirs) {
             return;
         }
         // It opens where its last version was read.

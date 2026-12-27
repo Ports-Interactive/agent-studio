@@ -12,6 +12,7 @@ use crate::{
     frame,
     kit::{El, el, soft, time},
     model::{ActivityStatus, HasModel, Message},
+    sidebar,
 };
 use gpui_kit::{App, IntoElement, SharedString};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -132,7 +133,7 @@ fn waits(name: &SharedString, hold: &Hold, own: &SharedString, cx: &mut App) -> 
     let since = hold.since.map(|at| (cx.clock() - at).max(0) as f64 / 1000.);
     let light = match hold.ready {
         true => el("i.light.work"),
-        false => el("i.light.wait"),
+        false => sidebar::waiting(),
     };
     el("div.hold")
         .key(name.clone())

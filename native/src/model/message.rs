@@ -320,7 +320,7 @@ pub struct Unlooked {
 
 impl Unlooked {
     /// How much text that is.
-    pub fn len(&self) -> usize {
+    pub fn long(&self) -> usize {
         self.command.len()
     }
 

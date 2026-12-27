@@ -358,11 +358,10 @@ fn comes_by_itself(path: &str, folder: Option<&str>) -> bool {
                 .is_some_and(|rest| rest.starts_with('/'))
     });
     let mut parts = of.rsplit('/');
-    let users = match (parts.next(), parts.next(), parts.next()) {
-        (Some(".claude"), ..) => true,
-        (_, Some("claude"), Some("profiles")) => true,
-        _ => false,
-    };
+    let users = matches!(
+        (parts.next(), parts.next(), parts.next()),
+        (Some(".claude"), ..) | (_, Some("claude"), Some("profiles"))
+    );
     within || users
 }
 
@@ -471,8 +470,8 @@ fn written(message: &Message) -> Vec<(Changed, Option<u64>)> {
 /// When the last compaction of the reply was done, in milliseconds into it as far as its calls tell:
 /// later than any where none came after it.
 fn compacted(message: &Message) -> Option<u64> {
-    let done = message.compactions.iter().rev();
-    let done = done.filter(|own| own.status == "complete").next()?;
+    let mut done = message.compactions.iter().rev();
+    let done = done.find(|own| own.status == "complete")?;
     let after = done.after.filter(|_| !message.compact);
     let blocks = after.and_then(|after| message.blocks.get(after as usize..));
     let mut calls = blocks
@@ -644,7 +643,7 @@ pub fn of_chat(of: &Of, cx: &mut App) -> Rc<Whole> {
     let calls = messages.iter().flat_map(Message::tools);
     let calls = calls.filter(|tool| names_text(tool));
     let unread: Vec<_> = calls.filter_map(Tool::unlooked).collect();
-    if unread.iter().map(|own| own.len()).sum::<usize>() > FEW {
+    if unread.iter().map(|own| own.long()).sum::<usize>() > FEW {
         let id = of.chat_id.clone();
         kept.update(cx, |kept, _| kept.reading.insert(id.clone()));
         let read = cx.background_spawn(async move {

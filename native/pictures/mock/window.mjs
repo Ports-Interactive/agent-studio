@@ -114,6 +114,8 @@ others.mails = (() => {
     came('m5', 'Agent Studio', 'Your turn has come.', { startMs: 600_000 }),
     came('m6', `the chat "${title}" (id ${id})`, 'Thanks. The map is done, so `src/lib/wind` is yours again.', { startMs: 1_080_000 }),
     ran('m7', 'git push', 'Push the branch', 1_200_000),
+    // With Claude Code's own SendMessage, whose record names the chat as the core does.
+    wrote('m8', `the chat "${title}" (id ${id})`, 'From the chart: the branch is pushed.', { startMs: 1_290_000, elapsedMs: 1_200, facts: [{ label: 'Summary', value: 'The wind under the tide is pushed' }, { label: 'Message', value: 'From the chart: the branch is pushed.' }] }),
     { type: 'markdown', text: 'The chart is 260 pixels high now, with the wind below it.' },
   ] });
 })();

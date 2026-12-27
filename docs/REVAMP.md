@@ -263,7 +263,8 @@ user's words on each round decide where the two differ. For the window:
   `node native/pictures/mock/window.mjs <out> compacted,compactedtime` pictures it.
 - A message of another chat that came while the agent worked is a line of its work, under the envelope the page gives one
   that came, and what the agent sent has the arrow the page gives that, there and in the side panel's Messages with other
-  chats, which holds both as the page's does (2026-12-27). The page's sample hears from others only between replies, so
+  chats, which holds both as the page's does (2026-12-27), those sent with Claude Code's own SendMessage by what their
+  agent summed them up as. The page's sample hears from others only between replies, so
   `node native/pictures/mock/window.mjs <out> mails` pictures them.
 - The window's own buttons are 46 pixels wide each, as Windows has them and 1.x had (asked for on 2026-12-27: "Can you
   give a proper width to the top window buttons?"), and reach the corner of what they stand in. The design had drawn

@@ -725,6 +725,84 @@ fn messages_sent_and_received_are_told_apart(cx: &mut TestAppContext) {
     assert_eq!(place, Place::Chat("reviewer-of-the-wind".into()));
 }
 
+/// What Claude Code's own SendMessage sent another chat is one of them, by the name the core has for that chat and by
+/// what its agent summed it up as.
+#[gpui_kit::test]
+fn what_claude_codes_own_messages_said_is_listed(cx: &mut TestAppContext) {
+    let at = |minute: i64, facts: Value| json!({ "startMs": minute * MINUTE, "facts": facts });
+    let summed = json!([
+        { "label": "Summary", "value": "Take turns on the pipeline" },
+        { "label": "Message", "value": "From the chart: may I go first?\nIt takes ten minutes." }
+    ]);
+    let plain = json!([{ "label": "Message", "value": "\n**Hello** there.\nMore." }]);
+    let review = "the chat \"Review of the wind\" (id reviewer)";
+    let terminal = "the Claude session \"terminal-07\"";
+    let worked = reply(
+        "one",
+        json!({ "createdAt": NOON, "durationMs": 60 * MINUTE, "blocks": [
+            mailed("a", "sendMessage", review, "", at(5, summed)),
+            mailed("b", "sendMessage", terminal, "", at(6, plain)),
+        ] }),
+    );
+    let mut desk = beside_the_review(json!([worked]), cx);
+    let summed = format!(
+        "Review the wind Take turns on the pipeline {}",
+        past_noon(5)
+    );
+    desk.is_read(&summed);
+    desk.is_read(&format!("terminal-07 Hello there. {}", past_noon(6)));
+    desk.is_told("messages of Claude Code's own");
+    desk.click("mail/one/a");
+    let place = desk
+        .cx
+        .update(|_, cx| cx.model().nav.read(cx).place().clone());
+    assert_eq!(place, Place::Chat("reviewer-of-the-wind".into()));
+}
+
+/// Up to 2.0.3 such a record kept whom its call named and what it was about, and it had one as well for what went to the
+/// chat's own sub-agents, or came from one, which is no message to a chat. Since then the record of that says so.
+#[gpui_kit::test]
+fn older_messages_of_claude_codes_own_are_told_from_those_to_its_agents(cx: &mut TestAppContext) {
+    let sent = |id: &str, to: &str, about: Value, more: Value| {
+        let facts = json!([{ "label": "Recipient", "value": to }, { "label": "Message type", "value": "message" }]);
+        let mut own = mailed(
+            id,
+            "sendMessage",
+            "",
+            "",
+            json!({ "facts": facts, "detail": about }),
+        );
+        let more = more.as_object().cloned().unwrap();
+        own["tool"].as_object_mut().unwrap().extend(more);
+        own
+    };
+    let at = |minute: i64| json!({ "startMs": minute * MINUTE });
+    let known =
+        json!({ "startMs": 6 * MINUTE, "facts": [{ "label": "Sub-agent", "value": "models-3e" }] });
+    let helper = json!([{ "id": "h", "agentId": "a4ab9ea1aa0b68462", "name": "models-3d", "status": "complete" }]);
+    let worked = reply(
+        "one",
+        json!({ "createdAt": NOON, "durationMs": 60 * MINUTE, "blocks": [
+            holder(helper, "complete"),
+            sent("pipe", r"uds:\\.\pipe\LOCAL\cc-msg-9004", json!("Agree to take turns"), at(1)),
+            sent("name", "harbour-c8", Value::Null, at(2)),
+            sent("agent", "models-3d", json!("Look again"), at(3)),
+            sent("id", "a4ab9ea1aa0b68462", json!("Go on"), at(4)),
+            sent("child", "harbour-c8", json!("Hello"), json!({ "startMs": 0, "parentId": "h" })),
+            sent("main", "main", json!("Done"), at(5)),
+            sent("new", "models-3e", json!("Look there too"), known),
+        ] }),
+    );
+    let mut desk = open(json!([worked]), cx);
+    assert_eq!(listed(&mut desk), ["mail/one/name", "mail/one/pipe"]);
+    let pipe = format!(
+        "Another Claude session Agree to take turns {}",
+        past_noon(1)
+    );
+    desk.is_read(&pipe);
+    desk.is_read(&format!("harbour-c8 {}", past_noon(2)));
+}
+
 /// One whose record says no time came as its agent went on after it, or as the call before it was done. Of one
 /// without either nothing is said.
 #[gpui_kit::test]

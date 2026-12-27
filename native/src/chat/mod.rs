@@ -102,6 +102,13 @@ pub struct Piece {
     slides: bool,
     /// It grows at its end by itself, which is what its reader has it open for (`goes_on`).
     goes_on: bool,
+    /// The text it is of, and whether that begins with it (`begins`).
+    text: Option<SharedString>,
+    begins: bool,
+    /// What a reply that ended came to begins with it (`answers`).
+    answers: bool,
+    /// It is of the work of a reply that runs, which folds as that ends, unless its reader is there.
+    folds: bool,
 }
 
 /// The message the pointer rests on, of the chat the window shows.
@@ -142,6 +149,10 @@ impl Piece {
             points: None,
             slides: false,
             goes_on: false,
+            text: None,
+            begins: false,
+            answers: false,
+            folds: false,
         }
     }
 
@@ -156,6 +167,20 @@ impl Piece {
     /// of a chat that follows that, the chat goes on with it.
     pub fn goes_on(mut self, goes_on: bool) -> Self {
         self.goes_on = goes_on;
+        self
+    }
+
+    /// It begins the text `name`, which has that name among those of its message whatever pieces it comes to
+    /// be shown as: the answer of a reply is a comment among its work until it is over.
+    pub fn begins(mut self, name: SharedString) -> Self {
+        (self.text, self.begins) = (Some(name), true);
+        self
+    }
+
+    /// What a reply that ended came to begins with it. As the work of the reply gives way to that, a chat that
+    /// follows its end shows it from here, for it is read from its beginning.
+    pub fn answers(mut self) -> Self {
+        self.answers = true;
         self
     }
 

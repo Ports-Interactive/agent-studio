@@ -49,6 +49,7 @@ COPY src/lib/codex-goals.ts ./src/lib/
 COPY src/lib/limit-resets.ts ./src/lib/
 COPY src/lib/claude-costs.ts ./src/lib/
 COPY src/lib/time-spent.ts ./src/lib/
+COPY src/lib/memory-use.ts ./src/lib/
 COPY src/lib/persistent-mode.ts ./src/lib/
 COPY src/lib/question-drafts.ts ./src/lib/
 COPY src/lib/screens.ts ./src/lib/

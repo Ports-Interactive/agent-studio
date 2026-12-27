@@ -7,7 +7,7 @@ use super::{
     column::{Follows, Handle, Lies, Messages, Place, column},
     find::{Ask, Finder},
     message, point_at,
-    recall::{Changes, Recalls},
+    recall::{Changes, Recalls, Seen},
     story,
 };
 use crate::{
@@ -56,6 +56,10 @@ pub struct MessageList {
     lies: Lies,
     /// Where its reader was, until the chat is read.
     begins: Option<Place>,
+    /// What they saw of it last: of it as it was before it showed here, until it is read.
+    seen: Option<Seen>,
+    /// The reply that runs, as far as it was heard of.
+    runs: Option<SharedString>,
     /// The day it is, which the days of the chat are named from.
     today: Millis,
     /// What the rows were measured with.
@@ -81,6 +85,11 @@ pub struct MessageList {
     _days: Task<()>,
 }
 
+/// Whether `message` is a reply that is over.
+fn has_ended(message: &Message) -> bool {
+    message.is_reply() && !message.is_running()
+}
+
 /// About how high a message is, until its pieces are made: the lines of its text, with its room and
 /// what stands around them, a bubble and Rewind or a reply's heading and its footer.
 fn guess(message: &Message) -> f64 {
@@ -97,9 +106,9 @@ impl MessageList {
         let id = chat.read(cx).id.clone();
         let recalls = Recalls::of(cx);
         // The chat before keeps its place, and this one takes over once it is read.
-        let begins = recalls.update(cx, |recalls, _| {
+        let (begins, seen) = recalls.update(cx, |recalls, _| {
             recalls.show(None);
-            recalls.place(&id)
+            (recalls.place(&id), recalls.seen(&id))
         });
         let standing = cx.model().reservations.clone();
         let mut named = standing.read(cx).names(&id);
@@ -159,6 +168,8 @@ impl MessageList {
             handle,
             lies,
             begins,
+            seen,
+            runs: None,
             today: format::start_of_day(cx.now()),
             look: cx.look(),
             slow: false,
@@ -248,6 +259,7 @@ impl MessageList {
     /// Closes the bar of Find.
     pub fn stop_finding(&mut self, cx: &mut Context<Self>) {
         self.finder = None;
+        self.handle.with(|column| column.looks_away());
         cx.notify();
     }
 
@@ -314,7 +326,96 @@ impl MessageList {
         if std::mem::replace(&mut self.offers, offers) != offers {
             cx.emit(Moved);
         }
+        self.see(cx);
         self.fold_behind(cx);
+    }
+
+    /// Notes what its reader sees of it, once it is read.
+    fn see(&mut self, cx: &mut Context<Self>) {
+        if !self.opened {
+            return;
+        }
+        let messages = &self.chat.read(cx).messages;
+        let ended = messages.iter().rposition(has_ended);
+        let id = |at: usize| Some(messages.get(at)?.id.clone());
+        let seen = Seen {
+            ended: ended.and_then(id),
+            asked: ended.and_then(|at| id(at.checked_sub(1)?)),
+        };
+        if self.seen.as_ref() == Some(&seen) {
+            return;
+        }
+        let recalls = Recalls::of(cx);
+        recalls.update(cx, |recalls, _| recalls.sees(&self.id, seen.clone()));
+        self.seen = Some(seen);
+    }
+
+    /// Its first reply that ended since its reader saw it last, if they did.
+    fn ended_since(&self, cx: &App) -> Option<SharedString> {
+        let seen = self.seen.as_ref()?;
+        let messages = &self.chat.read(cx).messages;
+        let at = |id: &Option<SharedString>| {
+            let id = id.as_ref()?;
+            messages.iter().rposition(|own| own.id == *id)
+        };
+        let from = match &seen.ended {
+            None => 0,
+            // One that was tried again gave way to another answer to the same message. A chat that was rewound past
+            // both shows nothing new.
+            _ => at(&seen.ended).or_else(|| at(&seen.asked))? + 1,
+        };
+        let reply = messages[from..].iter().find(|own| has_ended(own))?;
+        Some(reply.id.clone())
+    }
+
+    /// Its message at `at`, as the story of a reply has it.
+    fn of(&self, at: usize, cx: &App) -> Option<Of> {
+        let messages = &self.chat.read(cx).messages;
+        Some(Of {
+            chat: self.chat.clone(),
+            chat_id: self.id.clone(),
+            message: messages.get(at)?.id.clone(),
+            last: at + 1 == messages.len(),
+            read_only: false,
+        })
+    }
+
+    /// What its reader was at in the work of a reply that ended since shows where that is open alone.
+    fn opens_work(&self, place: &Place, cx: &mut Context<Self>) {
+        let messages = &self.chat.read(cx).messages;
+        let own = |message: &Message| message.id == place.message && has_ended(message);
+        let at = messages.iter().rposition(own).filter(|_| place.folds);
+        if let Some((at, of)) = at.and_then(|at| Some((at, self.of(at, cx)?))) {
+            let text = place.text.as_ref().map(|(text, _)| text.clone());
+            story::keep_open(&of, at, &[(place.row.clone(), text)], cx);
+        }
+    }
+
+    /// The work of a reply that just ended stays open for a reader who went up to it, and folds for any other.
+    fn keep_open(&mut self, cx: &mut Context<Self>) {
+        let runs = self.chat.read(cx).running().map(|reply| reply.id.clone());
+        let before = std::mem::replace(&mut self.runs, runs);
+        let Some(ended) = before.filter(|before| self.runs.as_ref() != Some(before)) else {
+            return;
+        };
+        let messages = &self.chat.read(cx).messages;
+        let at = messages.iter().rposition(|message| message.id == ended);
+        let Some((at, of)) = at.and_then(|at| Some((at, self.of(at, cx)?))) else {
+            return;
+        };
+        let column = &self.handle;
+        let reads = column.with(|column| column.is_looked_at() || column.is_left());
+        if reads || !self.is_at_its_end() {
+            let shown: Vec<_> = self.handle.with(|column| {
+                let shown = column.shown().iter();
+                let own = shown.filter(|(at, _)| *column.id(at.message) == of.message);
+                let pieces = own.map(|(at, _)| column.piece(*at));
+                let work = pieces.filter(|piece| piece.folds);
+                work.map(|piece| (piece.key.clone(), piece.text.clone()))
+                    .collect()
+            });
+            story::keep_open(&of, at, &shown, cx);
+        }
     }
 
     /// Its last reply, while that is read as it runs.
@@ -380,6 +481,7 @@ impl MessageList {
 
     /// Takes the chat's messages as they are now.
     fn follow(&mut self, cx: &mut Context<Self>) {
+        self.keep_open(cx);
         let chat = self.chat.read(cx);
         let messages = &chat.messages;
         self.handle.with(|column| {
@@ -397,8 +499,13 @@ impl MessageList {
         let begins = self.begins.take();
         if !std::mem::replace(&mut self.opened, true) && begins.is_none() {
             self.fold_done(cx);
+            // Left at its end, it shows what a reply came to since from where that begins.
+            if let Some(ended) = self.ended_since(cx) {
+                self.handle.with(|column| column.show_answer(ended));
+            }
         }
         if let Some(place) = begins {
+            self.opens_work(&place, cx);
             self.handle.with(|column| column.go_back(place));
         }
         let (recalls, shown) = (Recalls::of(cx), (self.id.clone(), self.handle.clone()));

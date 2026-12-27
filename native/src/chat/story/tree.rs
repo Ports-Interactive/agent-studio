@@ -39,6 +39,9 @@ pub struct Leaf {
     whole: bool,
     words: bool,
     goes_on: bool,
+    text: Option<SharedString>,
+    answers: bool,
+    folds: bool,
     points: Option<SharedString>,
     /// The piece it holds, which tells what it is drawn from and what it says.
     of: Option<Piece>,
@@ -72,6 +75,9 @@ pub fn leaf(
         whole: false,
         words: false,
         goes_on: false,
+        text: None,
+        answers: false,
+        folds: false,
         points: None,
         of: None,
     }
@@ -109,6 +115,21 @@ impl Around {
         match node.into() {
             Node::Around(around) if around.is_empty() => {}
             node => self.within.push(node),
+        }
+    }
+
+    /// What a reply that ended came to begins with the first of its leaves (`Piece::answers`). Whether it has one.
+    pub fn answers(&mut self) -> bool {
+        self.within.first_mut().is_some_and(Node::answers)
+    }
+
+    /// All that is in it by now is of the work of a reply that runs (`Piece::folds`).
+    pub fn folds(&mut self) {
+        for node in &mut self.within {
+            match node {
+                Node::Around(around) => around.folds(),
+                Node::Leaf(leaf) => leaf.folds = true,
+            }
         }
     }
 
@@ -185,6 +206,18 @@ impl Leaf {
         self
     }
 
+    /// It begins the text `name` (`Piece::begins`), where there is one.
+    pub fn begins(mut self, name: Option<SharedString>) -> Self {
+        self.text = name;
+        self
+    }
+
+    /// What its reply came to begins with it (`Piece::answers`), where `answers`.
+    pub fn answers(mut self, answers: bool) -> Self {
+        self.answers = answers;
+        self
+    }
+
     /// It grows at its end by itself (`Piece::goes_on`), where `goes_on`.
     pub fn goes_on(mut self, goes_on: bool) -> Self {
         self.goes_on = goes_on;
@@ -195,6 +228,19 @@ impl Leaf {
     pub fn told_whole(mut self) -> Self {
         self.whole = true;
         self
+    }
+}
+
+impl Node {
+    /// As `Around::answers`, for one of those in it.
+    pub fn answers(&mut self) -> bool {
+        match self {
+            Self::Around(around) => around.answers(),
+            Self::Leaf(leaf) => {
+                leaf.answers = true;
+                true
+            }
+        }
     }
 }
 
@@ -256,6 +302,11 @@ impl Leaf {
         piece.slides = self.of.as_ref().is_none_or(|of| of.slides);
         piece.words = self.words || self.of.as_ref().is_some_and(|of| of.words);
         piece.goes_on = self.goes_on;
+        (piece.text, piece.begins) = match (self.text, &self.of) {
+            (None, Some(of)) => (of.text.clone(), of.begins),
+            (text, _) => (text.clone(), text.is_some()),
+        };
+        (piece.answers, piece.folds) = (self.answers, self.folds);
         if self.whole || self.of.is_some() {
             piece.made = match &self.of {
                 Some(of) => of.made(),

@@ -1,7 +1,7 @@
 //! What of a running reply's work is folded, and how fast more of it comes: what is done folds once it
 //! has gone out of sight, so that nothing one reads moves by it, and what is new comes every few seconds
 //! at most, so that it can be read.
-use super::{items::Stretch, stops::is_open, stretch::stretches};
+use super::{items::Stretch, reply, stops::is_open, stretch::stretches};
 use crate::{
     chat::{Of, changed, parts::divided},
     look::{
@@ -13,6 +13,7 @@ use crate::{
 use gpui_kit::{App, SharedString, Task};
 use std::{
     collections::HashMap,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -76,6 +77,36 @@ pub fn fold_done(of: &Of, cx: &mut App) {
                 work.borrow_mut().reads.cuts.insert(stretch.key, ALL);
             }
         }
+    }
+}
+
+/// Has the work of the reply `of`, the message at `at`, which just ended, stay open where a reader who went up from
+/// its end would lose what they look at: they read on. `shown` are the pieces of the work on screen, by their names
+/// and those of the texts they begin. The answer, which was among them as it was written, shows without that, and so
+/// does what it sent the user last.
+pub fn keep_open(of: &Of, at: usize, shown: &[(SharedString, Option<SharedString>)], cx: &mut App) {
+    if shown.is_empty() || is_open(of, cx) {
+        return;
+    }
+    let folded = reply(of, at, cx).map(|own| own.pieces([false; 2]));
+    let stays = |(key, text): &(SharedString, Option<SharedString>)| {
+        let mut left = folded.iter().flatten();
+        left.any(|piece| piece.key == *key || text.is_some() && piece.text == *text)
+    };
+    if shown.iter().all(stays) {
+        return;
+    }
+    let Some((work, divided)) = work::worked_out(of, cx).zip(divided(of, cx)) else {
+        return;
+    };
+    // The part of the work that has it, of those its steers and messages divide it into.
+    let lanes = divided.parts.iter();
+    let lanes = lanes.map(|part| Lane::reading(of, &work, part.key.clone(), false));
+    let lanes: Vec<_> = lanes.collect();
+    let holds = |lane: &&Rc<Lane>| shown.iter().any(|(key, _)| key.starts_with(&*lane.key("")));
+    // Each begins as the one before it does.
+    if let Some(lane) = lanes.iter().rev().find(holds).or(lanes.last()) {
+        lane.set_open(&"history".into(), true, cx);
     }
 }
 

@@ -44,6 +44,8 @@ impl Part {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Divided {
     pub answer: SharedString,
+    /// What its text is called: as the comment among its work that it was while it was written.
+    pub name: SharedString,
     pub parts: Vec<Part>,
     /// Where what its agent sent the user on the way shows.
     pub places: Places,
@@ -51,9 +53,10 @@ pub struct Divided {
 
 /// The reply `of` in its parts, or none once it has gone.
 pub fn divided(of: &Of, cx: &mut App) -> Option<Divided> {
-    let (mut parts, places) = work::timeline_of(of, cx, |timeline| {
+    let (mut parts, places, repeats) = work::timeline_of(of, cx, |timeline| {
         let parts = timeline.parts.iter().map(Part::of);
-        (parts.collect::<Vec<_>>(), timeline.places.clone())
+        let parts: Vec<_> = parts.collect();
+        (parts, timeline.places.clone(), timeline.repeats())
     })?;
     let message = of.read(cx)?;
     // A reply that ended with nothing after its last message to the user ends with that message.
@@ -66,8 +69,10 @@ pub fn divided(of: &Of, cx: &mut App) -> Option<Divided> {
         parts.pop();
     }
     let answer = timeline::answer(message).into_owned().into();
+    let name = repeats.and_then(|at| timeline::comment(message.blocks.get(at)?));
     Some(Divided {
         answer,
+        name: name.unwrap_or("answer".into()),
         parts,
         places,
     })

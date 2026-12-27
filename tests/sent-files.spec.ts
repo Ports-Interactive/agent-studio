@@ -124,7 +124,7 @@ test('this computer loads the images a reply sent from their files, each as it n
     });
     w.emitCapability({
       kind: 'text',
-      text: `<!-- files:far -->\n\n${paragraphs}\n\n<!-- files:near -->`,
+      text: `<!-- files:near -->\n\n${paragraphs}\n\n<!-- files:far -->`,
     });
     w.emitCapability(group('far'));
     w.emitCapability(group('near'));
@@ -144,12 +144,13 @@ test('this computer loads the images a reply sent from their files, each as it n
           (call: any) => call.command === 'read_tool_output_image',
         ).length,
     );
-  // Only the image near the end loads, from its file: no read passes its bytes to the page.
+  // The answer shows from where it begins. Only the image there loads, from its file: no read passes
+  // its bytes to the page.
   expect(await loads()).toEqual(['toolu_near']);
   expect(await reads()).toBe(0);
   await expect(reply.getByAltText('Image 1 returned by far.png')).toHaveCount(0);
-  // The one far above loads once the reader scrolls to it.
-  await reply.locator('.result-image').first().scrollIntoViewIfNeeded();
+  // The one far below loads once the reader scrolls to it.
+  await reply.locator('.result-image').last().scrollIntoViewIfNeeded();
   await expect(reply.getByAltText('Image 1 returned by far.png')).toBeVisible();
   expect(await loads()).toEqual(['toolu_near', 'toolu_far']);
   expect(await reads()).toBe(0);

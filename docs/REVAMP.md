@@ -82,7 +82,8 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 
 - **`El`** (`native/markup/src/el.rs`): `.class` `.class_if` `.attr` `.attr_if` `.style("width:12px")` (as a
   page's `style`) `.own("--left", "40%")` `.checked` `.disabled` `.key` (what it is known by from frame to
-  frame, and the name tests find it by) `.child` `.children` `.put(element or entity)` `.press` `.pointed` (a
+  frame, and the name tests find it by) `.comes_out(wide)` (how wide it is laid out, where a rule of `@container` goes by
+  that and it is known) `.child` `.children` `.put(element or entity)` `.press` `.pointed` (a
   press of the pointer alone) `.tab(false)` `.role` `.says` `.title` (the tooltip) `.pressed` `.selected`
   `.ticked` `.expanded` `.lies(|bounds, window, cx|)` `.still` `.beneath` `.rows` `.thumb` `.hint`, and every
   method of GPUI's interactive elements (`.on_mouse_down`, `.on_key_down`, `.occlude`, `.track_focus`, …).
@@ -98,6 +99,8 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
   `scrolled_by` with a handle of one's own; `sideways`.
 - `kit::field(&InputState, label)`, `kit::area(&TextareaState, label, rows)`, and `typed`/`typed_area` for a
   box of one's own.
+- `kit::tabs(label, &chosen, list, press)` are names of which one is chosen. In a head they are
+  `tabs_within(id, …)`, since that can be too narrow for them: they scroll there, and the one chosen comes into view.
 - `kit::menu(kind, press).label(…).open(|window, cx| vec![item("Rename").icon("pencil").press(…).into(), …])`,
   `menu_here(kind, position)` for a right click. `kind` is the class `m-kind`.
 - `kit::dialog(id, title).size("small").on_close(…).child(…).foot(cancel(…)).foot(go("Save").press(…))`,
@@ -150,7 +153,10 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
   only in the room it was drawn in, so what takes room beside a place goes by `nav.on_screen()` and not by
   `nav.place()`, as the side panel does.
 - `frame::keys`: what each key does and how it is written (`keys::of(Does::New, cx)`).
-- `frame::window_keys(window)` are the window's own buttons, at the end of whatever is topmost.
+- `frame::window_keys(window)` are the window's own buttons, at the end of whatever is topmost: the tabs, or without
+  those the head of the page or of the side panel. Each is as wide as Windows has it and the last ends in the very corner
+  of what they stand in, so what stands beside them in a head gives way, and what has no room there goes out at the other
+  side. What lies over a head they end has its own, and those beneath are out of sight (`.covered` of the sheet).
 - `sidebar::light_of(id, cx)` is a chat's one light, `sidebar::used(&row, &row, cx)` its print and account.
 - A page draws `el("div.view")` with its `header.head` and what is under it.
 
@@ -229,6 +235,11 @@ user's words on each round decide where the two differ. For the window:
   sample has only reads by a tool, whose row this follows; what it had not is in `window.css`: the names of files among
   their lines and folders (`.st-read`), and a fifth part of a reply's time (`.t5`, `--time-reading`), beside the four of
   its bars. `node native/pictures/mock/window.mjs <out> reads,read,readall,readtime` pictures them.
+- The window's own buttons are 46 pixels wide each, as Windows has them and 1.x had (asked for on 2026-12-27: "Can you
+  give a proper width to the top window buttons?"), and reach the corner of what they stand in. The design had drawn
+  their icons 27 apart, and the window took that for the width of what one presses. The page's copy here has them as far
+  apart (`app.css`), and none in a window under 640 pixels, where it stands for a phone. Without tabs above they stand in the head of the side panel, where its own tabs draw together, leave
+  out how much each holds and then scroll.
 - Artifacts, visuals and screens stay web content in the sandboxed views, drawn with the kit of the
   page (`made.js`, `made.css`).
 

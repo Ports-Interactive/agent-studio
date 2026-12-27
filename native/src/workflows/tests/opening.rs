@@ -92,7 +92,7 @@ fn one_without_a_chat_gets_one_as_that_is_asked_for(cx: &mut TestAppContext) {
 fn the_panel_is_put_away_and_brought_back(cx: &mut TestAppContext) {
     let mut shown = show("Ship a change", cx);
     let wide = shown.place("The graph").unwrap().size.width;
-    shown.click("close");
+    shown.click("side/close");
     assert!(!shown.has("workflow-side"));
     assert!(shown.place("The graph").unwrap().size.width > wide);
     // A step that is chosen brings it.

@@ -171,10 +171,12 @@ impl Render for Shell {
         let side = shows_side.then(|| self.side(fit, window, cx));
         let sheet = (!phone || deep).then(|| {
             let main = el("main.main").key("main").put(self.shown.clone());
-            let beside = panel::side_box(window, cx);
+            let (beside, covers) = panel::side_box(window, cx).unzip();
             el("div.sheet")
                 .key("sheet")
                 .class_if(beside.is_some() && !fit.slim(), "with-panel")
+                // The panel ends the head it lies over, whose own window buttons nobody can see then.
+                .class_if(covers == Some(true), "covered")
                 .child(main)
                 .children(beside)
         });

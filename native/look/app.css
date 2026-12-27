@@ -53,12 +53,13 @@
 .as .ib:hover { background: var(--hover); color: var(--text); }
 .as .ib.is-on { color: var(--accent-text); background: var(--accent-soft); }
 .as .ib.dim { opacity: 0.35; pointer-events: none; }
-.as .winkeys { display: flex; gap: 17px; padding: 0 9px 0 13px; color: var(--text-muted); }
+.as .winkeys { display: flex; flex: none; gap: 36px; padding: 0 18px; color: var(--text-muted); } .as .head .winkeys { margin-right: -8px; }
 .as .winkeys i { width: 10px; height: 10px; display: block; background: linear-gradient(currentColor 0 0) 0 5px / 10px 1.2px no-repeat; }
 .as .winkeys i:nth-child(2) { background: none; box-shadow: inset 0 0 0 1.2px currentColor; border-radius: 1.5px; }
 .as .winkeys i:nth-child(3) { background: linear-gradient(45deg, transparent 46%, currentColor 46% 54%, transparent 54%), linear-gradient(-45deg, transparent 46%, currentColor 46% 54%, transparent 54%); }
-.as .with-panel .main .winkeys { display: none; }
-.as .panel .winkeys { padding-left: 4px; }
+.as:not([data-panel='bottom']) .with-panel .main .winkeys, .as .covered .main .winkeys { display: none; }
+/* However much stands before them, they stay in the window: what has no room goes out at the other side. */
+.as .head:has(> .winkeys), .as .toptabs { justify-content: flex-end; }
 .as .panel .tabs { gap: 0; }
 
 /* One kind of tabs, everywhere. */
@@ -66,6 +67,13 @@
 .as .tabs button { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: var(--r2); color: var(--text-muted); white-space: nowrap; transition: color 0.12s; }
 .as .tabs button:hover { color: var(--text); }
 .as .tabs [aria-selected='true'] { background: var(--selected); color: var(--text); font-weight: 500; }
+/* In a head they scroll before they run into what else stands there or push the window's buttons out of it, with
+   room at the edge for the ring of the keyboard. Those of the side panel draw together first, and then leave out how
+   much each holds. */
+.as :is(.main, .panel) .head > .tabs { flex: 0 1 auto; margin: -3px; padding: 3px; overflow: auto hidden; scrollbar-width: none; } .as :is(.main, .panel) .head > .tabs button { flex: none; }
+.as .panel > .head { container-type: inline-size; } .as :is(.panel, .w-side) > .head:has(> .winkeys) { gap: 4px; }
+@container (max-width: 25em) { .as .panel > .head > .tabs button { padding: 0 4px; } } @container (max-width: 21.5em) { .as .panel > .head > .tabs small { display: none; } }
+@container (max-width: 35em) { .as .panel > .head:has(> .winkeys) > .tabs button { padding: 0 4px; } } @container (max-width: 32em) { .as .panel > .head:has(> .winkeys) > .tabs small { display: none; } }
 
 /* ---------- sidebar ---------- */
 .as .side-top { display: flex; align-items: center; gap: 6px; height: var(--bar); flex: none; padding: 0 8px 0 12px; }
@@ -303,7 +311,6 @@
 .as .panel.over { position: absolute; inset: 0 0 0 auto; z-index: 5; width: min(100%, 420px); box-shadow: var(--shadow-xl), -1px 0 0 var(--line); }
 .as[data-panel='bottom'] .sheet.with-panel { grid-template: minmax(0, 1fr) 42% / minmax(0, 1fr); }
 .as[data-panel='bottom'] .panel:not(.over, .in-flow) { width: auto; box-shadow: 0 -1px 0 var(--line); }
-.as[data-panel='bottom'] .with-panel .main .winkeys { display: flex; } .as[data-panel='bottom'] .panel .winkeys { display: none; }
 .as .panel-in { display: grid; align-content: start; gap: 9px; padding: 14px 16px 20px; }
 .as .panel-in h4, .as .narrow h4 { margin-top: 12px; color: var(--text-muted); font-size: var(--fs-s); font-weight: 500; }
 .as .panel-in > h4:first-child { margin-top: 0; }

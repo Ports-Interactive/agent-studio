@@ -231,12 +231,6 @@ pub fn is_open(chat: &str, what: &Beside, cx: &App) -> bool {
             .is_some_and(|at| (at.kind, &at.id) == (own.kind, &own.id))
 }
 
-/// The chat `chat` was rewound, or its rewind taken back: its pages go as it changes.
-pub fn rewound(chat: &SharedString, cx: &mut App) {
-    let sides = SidePanels::of(cx);
-    sides.update(cx, |sides, cx| sides.rewound(chat, cx));
-}
-
 /// Begins again with nothing open, over the app a picture stages.
 #[cfg(any(test, feature = "pictures", feature = "checks"))]
 pub fn begin(cx: &mut App) {

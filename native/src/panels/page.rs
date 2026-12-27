@@ -2,18 +2,20 @@
 //! account that published it: an artifact is private to that account, so each has a browser profile
 //! of its own, in which the user signs in once. 1.x keeps them in the same folders. What draws it is
 //! `panel/page.rs`.
-use super::opens::Version;
+use super::opens::{Version, newest_page, page_versions};
 use crate::{
-    model::{HasModel, PublishedArtifact},
+    model::{Chat, HasModel, PublishedArtifact},
     web::{Looks, Site, Source, WebPage},
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString};
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
 
 pub struct PageViewer {
     pub page: PublishedArtifact,
     /// Which card of the chat it last loaded.
     pub version: Option<Version>,
+    /// The cards the chat has had of it by then.
+    had: HashSet<Version>,
     /// The Claude account whose session shows it.
     pub account: SharedString,
     pub web: Entity<WebPage>,
@@ -37,28 +39,57 @@ pub fn looks(id: &str, message: &str, revision: u64) -> Looks {
 }
 
 impl PageViewer {
+    /// The artifact `id` of the chat `chat`, whose link shows the latest version, whichever reply's card
+    /// opened it.
     pub fn new(
-        page: PublishedArtifact,
-        version: Option<Version>,
+        chat: &Entity<Chat>,
+        id: &str,
         account: SharedString,
         cx: &mut App,
-    ) -> Entity<Self> {
+    ) -> Option<Entity<Self>> {
+        let messages = &chat.read(cx).messages;
+        let (page, version) = newest_page(messages, id)?;
+        let (page, had) = (page.clone(), page_versions(messages, id));
         let site = Site {
             url: page.url.to_string(),
             profile: profile(&account, cx),
         };
         let web = WebPage::new(Source::Site(site), cx);
-        cx.new(|cx: &mut Context<Self>| {
+        Some(cx.new(|cx: &mut Context<Self>| {
             let own = Self {
                 page,
-                version,
+                version: Some(version),
+                had: had.into_iter().collect(),
                 account,
                 web,
                 stale: false,
             };
             own.is_loaded(cx);
             own
-        })
+        }))
+    }
+
+    /// Goes on to the newest card its chat has of it. One the chat has had before is no news: a rewind,
+    /// or its taking back, makes that the newest again, and leaves the page on claude.ai as it is.
+    pub fn follow(&mut self, chat: &Entity<Chat>, cx: &mut Context<Self>) {
+        let messages = &chat.read(cx).messages;
+        let Some((page, version)) = newest_page(messages, &self.page.id) else {
+            return;
+        };
+        let news = (!self.had.contains(&version)).then(|| page.clone());
+        if news.is_some() {
+            self.had = page_versions(messages, &self.page.id).into_iter().collect();
+        }
+        if self.version.as_ref() == Some(&version) {
+            return;
+        }
+        match news {
+            Some(page) => self.renew(page, version, cx),
+            None => {
+                self.version = Some(version);
+                self.is_loaded(cx);
+            }
+        }
     }
 
     /// What its page shows from now on is the version it is at.
@@ -70,7 +101,7 @@ impl PageViewer {
     }
 
     /// Shows `page` from now on, which is the same one, published again.
-    pub fn renew(&mut self, page: PublishedArtifact, version: Version, cx: &mut Context<Self>) {
+    fn renew(&mut self, page: PublishedArtifact, version: Version, cx: &mut Context<Self>) {
         self.page = page;
         self.version = Some(version);
         self.stale = true;

@@ -10,7 +10,7 @@ use crate::{
     client::Client,
     composer, format,
     model::{HasModel, Message, Place, Workspace},
-    panels, sidebar,
+    sidebar,
 };
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext as _, AsyncApp, Entity, Global, SharedString, Task};
@@ -122,10 +122,9 @@ async fn edited<T: Send + 'static>(
     answer.map_err(|_| "This chat could not be changed.".into())
 }
 
-/// The chat `chat` was changed: what was beside it closes, its CLI is let go, since its session has
-/// another history, and the user goes on writing.
+/// The chat `chat` was changed: its CLI is let go, since its session has another history, and the user
+/// goes on writing. What they have beside it stays as it is.
 fn went_back(chat: &SharedString, cx: &mut App) {
-    panels::rewound(chat, cx);
     let model = cx.model().clone();
     let workspace = model.workspace.read(cx);
     let row = workspace.row(chat);

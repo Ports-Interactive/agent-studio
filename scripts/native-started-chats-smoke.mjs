@@ -1,8 +1,9 @@
 // Opt-in check of the chats agents start (docs/CAPABILITIES.md, Chats agents start) in the 2.0 window
 // with a real agent: in a QA build on a Windows desktop nobody sees (native-app.mjs), a Claude chat
-// starts another and ends its reply. While that one works it lies under the chat's row, which waits
-// for it, and neither has finished. As it ends its row leaves, its chat goes on by itself with what it
-// answered, and the side panel's Work still lists it and opens it.
+// starts another and ends its reply, which then names it in its Work history alone. While that one
+// works it lies under the chat's row, which waits for it, and neither has finished. As it ends its row
+// leaves, its chat goes on by itself with what it answered, and the side panel's Work still lists it
+// and opens it.
 //
 //   node scripts/native-started-chats-smoke.mjs [--built] [--keep]
 //
@@ -91,8 +92,8 @@ const { desktop, start, close } = stage(home, {
 try {
   const window = windowOf(desktop, await start());
   const picture = (name) => window.picture(join(qa, 'pictures', `${name}.png`));
-  /** The row of the chat it started, in the sidebar, where the reply that started it has a card of
-   * that name: what it says after the title tells its state. */
+  /** The row of the chat it started, in the sidebar, where the side panel has one of that name: what
+   * it says after the title tells its state. */
   const row = async () => {
     const { x, width: all } = await window.shown();
     const named = await window.parts('Button', new RegExp(`^${title}(, |$)`));
@@ -128,6 +129,18 @@ try {
   assert.equal(await now(), 'Now, 0 need you, 0 working, 1 waiting, 0 finished');
   await picture('works');
   pass('while it works it lies under the chat’s row, which waits for it');
+
+  // The reply that started it ended, so it has no card of it: a card says its state after a space.
+  assert.deepEqual(await window.parts('Button', new RegExp(`^${title} `)), []);
+  await window.click('Button', 'Work history');
+  await until('What started it', async () => {
+    const lines = await window.parts('Button', new RegExp(`^Started the chat ${title}( |$)`));
+    return lines.length === 1;
+  });
+  await picture('history');
+  assert.deepEqual(await window.parts('Button', new RegExp(`^${title} `)), []);
+  await window.click('Button', 'Work history');
+  pass('the reply that started it shows no card of it once it ended, and its work names it');
 
   const answer = await ended('started', 0);
   assert.match(said(answer), /Mango/i);

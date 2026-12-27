@@ -27,8 +27,9 @@
   import ChatUses from './ChatUses.svelte';
   import LimitMark from './LimitMark.svelte';
 
-  // The chats a reply's agent started (src/lib/started-chats.ts), under the reply that did: each
-  // opens its chat, which the sidebar lists under this one, and says how it stands meanwhile.
+  // The chats a reply's agent started (src/lib/started-chats.ts), under the reply that did while that
+  // runs: each opens its chat, which the sidebar lists under this one, and says how it stands
+  // meanwhile. Once the reply ended the toolbar's Sub-chats alone list them.
   let { chats }: { chats: readonly StartedCard[] } = $props();
   const ended = {
     idle: '',

@@ -2,6 +2,8 @@
 //! those that finished, and shutting down once none is left at work.
 use super::*;
 use crate::{
+    kit::css,
+    look::HasLook,
     sidebar::{pending, shutdown::shutdown, watch::watch},
     testing::{click, keys},
 };
@@ -293,6 +295,97 @@ fn a_chat_a_monitor_keeps_at_work_finishes_as_it_ends(cx: &mut TestAppContext) {
     watches(false, cx);
     assert_eq!(label("chat:first", cx), "First task, new reply");
     assert_eq!(alerts(&staged), [("complete".into(), "first".into())]);
+}
+
+#[gpui_kit::test]
+fn a_failed_reply_needs_its_reader_whatever_its_monitor_does(cx: &mut TestAppContext) {
+    let (staged, cx) = one_at_work(cx);
+    let run = json!({ "id": "m", "runId": "first-run", "kind": "monitor", "label": "Watch it",
+        "elapsedMs": 1 });
+    let told = json!({ "kind": "snapshot", "conversationId": "first", "runs": [run],
+        "monitored": true });
+    tell(agent_studio_core::background_work::EVENT, told, cx);
+    staged.ends("first-run", "error");
+    settle(cx);
+    assert_eq!(label("chat:first", cx), "First task, failed");
+    assert_eq!(count(cx), 1);
+    let red = cx.update(|_, cx| cx.look()).danger_soft;
+    assert_eq!(
+        stands_out("chat:first", cx).0.map(css),
+        Some(css(red)),
+        "and so says all of its row"
+    );
+    // Once that was seen the monitor is what there is to tell.
+    click("chat:first", cx);
+    click("chat:second", cx);
+    assert_eq!(label("chat:first", cx), "First task, a monitor watches");
+}
+
+#[gpui_kit::test]
+fn what_a_chat_did_for_its_starter_is_no_news_where_it_stands_by_itself(cx: &mut TestAppContext) {
+    let first = running("first", "First task", "14:50", json!({}));
+    let mut workspace = with_a_review(first);
+    let pin = json!([{ "conversationId": "review", "at": NOW }]);
+    with(&mut workspace, json!({ "pins": pin }));
+    let (staged, cx) = open(workspace, "second", cx);
+    staged.answers("desktop_notification", |_| Ok(Value::Null));
+    assert_eq!(label("chat:review", cx), "Review, studio, working");
+    staged.ends("review-run", "complete");
+    settle(cx);
+    assert_eq!(label("chat:review", cx), "Review, studio");
+    assert_eq!(stands_out("chat:review", cx), (None, 0.));
+}
+
+/// The app's own compaction of a chat that is idle is no work of its agent's, and no reply that could fail.
+#[gpui_kit::test]
+fn a_chat_compacted_while_it_is_idle_stays_its_reader_s_turn(cx: &mut TestAppContext) {
+    let (staged, cx) = one_at_work(cx);
+    staged.ends("first-run", "complete");
+    settle(cx);
+    let becomes = |status: &str, cx: &mut VisualTestContext| {
+        let mut chat = staged.chat("first").unwrap();
+        let messages = chat["messages"].as_array_mut().unwrap();
+        messages.truncate(2);
+        let mut asked = messages[0].clone();
+        with(
+            &mut asked,
+            json!({ "id": "asks", "idleCompact": true, "createdAt": NOW }),
+        );
+        let mut reply = messages[1].clone();
+        let own = json!({ "id": "compacts", "runId": "compacts-run", "status": status,
+            "idleCompact": true, "compact": true, "createdAt": NOW, "blocks": [] });
+        with(&mut reply, own);
+        messages.extend([asked, reply]);
+        let taken = json!({ "chats": [{ "id": "first", "file": status, "chat": chat }] });
+        staged.answers("adopt_chats", move |_| Ok(taken.clone()));
+        tell("studio-sync", json!({ "chats": ["first"] }), cx);
+        settle(cx);
+    };
+    becomes("running", cx);
+    assert_eq!(label("chat:first", cx), "First task, compacting");
+    assert_eq!(
+        stands_out("chat:first", cx),
+        (None, 0.),
+        "it does not step back"
+    );
+    // Beside a Monitor that keeps the chat at work it does.
+    let keeps = |on: bool, cx: &mut VisualTestContext| {
+        let run = json!({ "id": "m", "runId": "first-run", "kind": "monitor", "label": "Watch it",
+            "elapsedMs": 1 });
+        let runs = if on { json!([run]) } else { json!([]) };
+        let told = json!({ "kind": "snapshot", "conversationId": "first", "runs": runs,
+            "monitored": on });
+        tell(agent_studio_core::background_work::EVENT, told, cx);
+        settle(cx);
+        stands_out("chat:first", cx).1
+    };
+    assert!(keeps(true, cx) > 0.5);
+    assert_eq!(label("chat:first", cx), "First task, compacting");
+    assert!(keeps(false, cx) < 0.01);
+    becomes("error", cx);
+    assert_eq!(label("chat:first", cx), "First task, new reply");
+    let blue = cx.update(|_, cx| cx.look()).info_soft;
+    assert_eq!(stands_out("chat:first", cx).0.map(css), Some(css(blue)));
 }
 
 #[gpui_kit::test]

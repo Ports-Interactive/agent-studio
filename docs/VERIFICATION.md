@@ -2,13 +2,42 @@
 
 ## A rounded square shows under the pointer on the window's buttons, on 2.0 — 2026-12-27
 
-The user, once the buttons were as wide as Windows has them (the entry below): "Can you make the hover effect in a "squared" shape, centered and rounded?"
+The user, once the buttons were as wide as Windows has them (the entry of that is further below): "Can you make the hover effect in a "squared" shape, centered and rounded?"
 
 - Change (`native/look/window.css`): under the pointer a square of 30 px shows around the icon, with the corners of the look, as on every other button which is an icon, and red on the last. It had been all of the button. That still answers a press as a whole, 46 px wide and to its corner, and the square comes wherever on it the pointer is. It fades in and out as theirs do.
 - The ring of the keyboard goes around the square. The engine drew none around what a sheet puts before or after an element, as a browser does (`Beside::paint`, `native/markup`), which only the pictures showed: the ring had gone.
 - Tests: the square's size, place and corners with the pointer in the corner of each of the three, with the tabs above and without, and the ring around it; in the engine a ring around what stands before an element, which fails without the change.
-- Checks on the merged code, on Windows 11, beside other chats' builds: all 1,849 tests of `native`, 22 opt-in ones ignored, and the engine's 28; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; `native-web-smoke whole` in a real window, in which Windows takes each button for its own at 46 px.
+- Checks on the merged code, on Windows 11, beside other chats' builds: all 1,857 tests of `native`, 22 opt-in ones ignored, and the engine's 28; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; `native-web-smoke whole` in a real window, in which Windows takes each button for its own at 46 px.
 - Beside Edge with the same sheet, at 150%: the square lies on the same pixels of the display and has the same colors, dark and light. Looked at in the first look, the light one and in pixels, on a sheet and to the window's edges, with the tabs above and without.
+
+## A chat is grey while it works and white once it is your turn, on 2.0 — 2026-12-27
+
+The user, on 2.0.3: "Can you show some proposals to make the finished chats more visible? The mainly change I would like to see if simply the running chats becoming gray while the finished ones turn white (text)".
+
+- Cause: every name in the list had one grey, whatever its chat did. At 21:17 the evening before, 15 of their chats worked and 8 had finished, and a mark of 14 pixels at the end of the row was all that told them apart.
+- Picked from a page that drew the ways over that very list (https://claude.ai/artifact/UM6a4k4DBEfm8z6FRoLmLR, private): grey names while chats work and white ones once they finished, with "C Faded icons" and "E Blue row", which "also applies to questions"; white until the chat runs again; "A lot by default (but customizable)"; and "The phone's list" as well. Not picked: bold names, a blue mark at the edge, and the tabs above.
+- Change in 2.0's window (`native/src/sidebar`, `native/look/app.css`): what works or waits by itself has a grey name and a faded icon, with the sub-agents and chats under it. A chat whose turn is its reader's has a white one, seen or not. Its row lies on the soft color of its light until they saw what that is about: blue for a reply that finished, amber for a question, red for a failure. The open chat at work, and one under the pointer, is one step brighter, and never white. Names, icons and grounds glide from the one to the other in 0.45 s. History looks as it did. How grey (Off, A little, Medium, A lot), the faded icons and the colors are choices of Customize, Chat in the list.
+- Change in the web app (`src/lib/row-stand.ts`, `styles.css`): the same, with the same three choices in Settings → Appearance → Layout, on that device alone. Its finished dot was green and is blue as its row, or red where the reply failed.
+- The greyest is a token of its own, `--text-quiet`: the greyest that still reads on the sidebar at 4.5:1, worked out for the 28 built-in themes and for those of the user by 1.x's code and by the window's, which agree.
+- Found on the way: an icon that fades by `opacity` is a picture of its own to the engine, drawn apart from the rest in every frame, with 64 pixels around it. A list like theirs has 17 of them, each over its neighbours. The icon lies under a veil of the ground's color now, one more rectangle among the others, and a test holds the list to nothing drawn apart.
+- Reviewed by GPT-6.3 Astra at max reasoning, as asked for the same day, before the push. Of its 12 findings these are mended, each with a test:
+  - 2.0's window told of a chat's Monitor and not of its reply that had failed, which 1.x never did.
+  - A question of a chat folded away under a row left that row grey.
+  - A chat that an agent started told what it did for that agent as news once it had a row of its own, pinned or found.
+  - The app's own compaction of an idle chat made its row step back, and one that failed made it red.
+  - On the phone a sub-chat its Monitor keeps at work was not grey.
+  - In a theme whose muted text is as dark as its sidebar the names of chats at work could not be seen. A muted color of the user's own has to read on the sidebar now, as it had to on the background.
+  - Under the pointer a grey name fell to 4.1:1, icons other than a model's print did not fade, and rows that never change had a glide.
+  - History had the colors too, against the rule written with them.
+  - The test of the phone's list went no further than the moment a chat was opened, and no test had a Viewer.
+- Left as it is, and told to the user: a comparison's row goes by the mark of its first run alone, so that another run that failed unseen does not color it. The mark did so before, and the row says what it says.
+- Checks on the merged code, on Windows 11, beside other chats' builds, which kept the processor at 100% most of the time:
+  - `native`: 1,856 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - The page: `npm run check`, all 1,945 unit tests, and in Edge and WebKit the 30 browser specs in which its lists, chats and looks are, 201 tests, one of them a real relay with a Viewer 390 px wide. Of the unit tests 23 ran out of their time and of the browser tests 7, and each passed when run again with more of it.
+  - Real windows on a desktop nobody sees: `native-started-chats-smoke` with a real Claude (Haiku), and `native-window-smoke`, which needs no agent. The first had taken the row of a chat that Haiku named after the one it started for a card of that one, and tells the two apart now.
+  - Looked at: the window over their list of 21:17, as it was picked, Customize, Back again, the light look, the rail, rows of two lines and pixels, and enlarged a row under the pointer and the edges of a colored one. Beside the design (`dump.mjs`, `again.sh`), at four places of the list, 33 of 3,305 elements lie elsewhere, each the ring around a light, as before.
+- Choices of mine, not confirmed: a failure is red; the open chat at work is a step brighter and not white; the cards of Back again are white; unsent drafts and workflows that do nothing stay as they were; the rail's marks follow the rows.
+- Not exercised: a real phone, and a Mac.
 
 ## A chat keeps its steps while it waits, whichever of its replies made them, on 2.0 — 2026-12-27
 

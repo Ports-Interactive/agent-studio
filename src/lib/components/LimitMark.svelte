@@ -3,7 +3,7 @@
   // card of the reply that stopped (requested 2026-12-16; the user chose it from six, after a battery
   // run low and a pause): a slice of the disc as large as the share of the wait that is left, gone as
   // the chat goes on or its limit resets. The disc stays whole where nothing says when that is. It is
-  // solid as the green dot of a chat that finished, whose place it takes, where the outlined icons
+  // solid as the blue dot of a chat that finished, whose place it takes, where the outlined icons
   // are of chats at work.
   import { clock } from '$lib/clock';
   import { limitLeft, type LimitWait } from '$lib/limit-resets';

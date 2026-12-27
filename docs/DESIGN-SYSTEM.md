@@ -58,7 +58,7 @@ named colors, so every surface follows the selected theme.
 | Surfaces     | `--bg`, `--bg-sidebar`, `--surface-1…3`, `--surface-overlay`, `--surface-sunken`                                                 | Canvas, cards, raised controls, popovers and dialogs, wells |
 | State layers | `--hover`, `--active`, `--selected`, `--input-bg`                                                                                | Translucent overlays that work on any surface               |
 | Lines        | `--border`, `--border-strong`, `--border-hover`                                                                                  | Dividers, control outlines, hover outlines                  |
-| Text         | `--text`, `--text-prose`, `--text-secondary`, `--text-muted`, `--text-faint`                                                     | Headings, chat prose, body, metadata, placeholders          |
+| Text         | `--text`, `--text-prose`, `--text-secondary`, `--text-muted`, `--text-quiet`, `--text-faint`                                     | Headings, chat prose, body, metadata, chats at work, placeholders |
 | Accent       | `--accent`, `--accent-hover`, `--accent-fg`, `--accent-text`, `--accent-soft`, `--accent-border`, `--focus-ring`, `--focus-glow` | Primary buttons, links, selection, focus                    |
 | Find         | `--find-match`, `--find-current`                                                                                                 | What Ctrl+F finds in a chat, and the match its reader is at |
 | Status       | `--success`, `--warning`, `--danger`, `--info` with `-soft`/`-border` variants, `--danger-solid`                                 | Meaningful states and destructive actions                   |
@@ -117,13 +117,20 @@ its gutter: the model's print, or the provider glyph on its tint, framed in the 
 4/3px wide (two whole pixels where the display scales by 150%), with a 1px line of
 `--bg-sidebar` between frame and print so a frame keeps its hue beside a print of the same color.
 Every account is framed there, and a chat whose account is gone keeps its print unframed in the
-same place, so the marks form one column under the folders' icons. The green dot of a reply that
-finished out of sight ends the row.
+same place, so the marks form one column under the folders' icons. The blue dot of a reply that
+finished out of sight, or the red one of a reply that failed, ends the row.
+
+A row stands as its chat does (requested 2026-12-27; `rowStands` in `src/lib/row-stand.ts`): grey, its
+mark faded with it, while the chat works by itself, and in `--text` once it is your turn, on the
+`-soft` color of what that is until you saw it: `--info` for a reply that finished, `--warning` for a
+question, `--danger` for a failure. How grey is chosen in Settings → Appearance → Layout, up to
+`--text-quiet`, the greyest that still reads on the sidebar at 4.5:1, and so are the faded marks and
+the colors.
 
 What the chat does or waits for is one icon at the row's end, before a running reply's plan count and
 time (`rowIcon` in `src/lib/row-icon.ts`, requested 2026-12-16): in `--accent-strong` what is under
 way, a compaction included, in `--warning` what holds the chat up, in `--text-muted` Agent
-Studio's compaction of an idle chat and a landing turn held, and in `--text-faint` a snooze. Two are solid and share a place, the green dot of a chat that finished
+Studio's compaction of an idle chat and a landing turn held, and in `--text-faint` a snooze. Two are solid and share a place, the blue dot of a chat that finished
 and the disc of one at its usage limit, whose slice is the share of its wait left
 (`LimitMark.svelte`); the others are drawn in outline. A new state takes its place in that order
 rather than a place beside the others, and reads in the row's hover as the rest do.
@@ -145,14 +152,15 @@ Settings → Appearance makes the interface the user's own, on each device for i
 2026-12-06: "add full support for interface customization, be it theme (and colors), font, font
 size, etc"): Dark, the default, Light or System, the theme each of them shows, every color of a
 theme, the font and size of interface, chat and code text, line spacing, ligatures in code, how wide
-a chat gets, how round corners are, on the desktop the window's zoom, and whether the sidebar's marks
-and messages move. A sample beside the controls, drawn with a chat's own styles, shows the look as it
+a chat gets, how round corners are, on the desktop the window's zoom, how the sidebar's rows stand while
+their chats work and once it is your turn, and whether its marks and messages move. A sample beside the controls, drawn with a chat's own styles, shows the look as it
 changes.
 
 `theme.css` holds the app's own look whole: Graphite, and Paper under
 `:root[data-theme='light']`. What the user changed is written over it as inline custom properties
-of the root element (`src/lib/appearance.svelte.ts`), and nothing else is but the `sidebar-motion`
-class, there while the sidebar's animations are on. A device left alone
+of the root element (`src/lib/appearance.svelte.ts`), and nothing else is but what the sidebar goes
+by: the `sidebar-motion` class, there while its animations are on, and `data-at-work`,
+`faded-icons` and `coloured-rows`, by which its rows stand. A device left alone
 therefore shows `theme.css` as it is, and a token added there shows in every theme.
 
 ### Themes

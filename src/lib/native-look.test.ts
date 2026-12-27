@@ -41,7 +41,19 @@ test('the native window works out the tokens of the built-in themes alike', () =
     const theme = presets.find((preset) => preset.id === id)!;
     return [-0.6, 0.6].map((contrast) => ({ ...theme, id: `${id} ${contrast}`, contrast }));
   });
-  recorded('looks.json', [...presets, ...pulled].map(look));
+  // Muted text as dark as its sidebar, which has to give way for a chat at work to be read there.
+  const hidden = {
+    ...presets.find((preset) => preset.id === 'black')!,
+    id: 'muted as its sidebar',
+    colors: {
+      accent: '#c4e88c',
+      background: '#000000',
+      text: '#ffffff',
+      sidebar: '#646464',
+      muted: '#646464',
+    },
+  };
+  recorded('looks.json', [...presets, ...pulled, hidden].map(look));
 });
 
 /** A seeded generator, so a run can be made again. */

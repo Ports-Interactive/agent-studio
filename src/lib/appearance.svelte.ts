@@ -60,6 +60,10 @@ function apply({ mode, look } = shown()) {
   dataset.theme = look.base;
   // What moves in the sidebar moves only under it (sidebarMoves in sidebar-motion.ts).
   classList.toggle('sidebar-motion', appearance.settings.sidebarMotion);
+  // How the sidebar's rows stand while their chats work, and once they are done (row-stand.ts).
+  dataset.atWork = appearance.settings.atWork;
+  classList.toggle('faded-icons', appearance.settings.fadedIcons);
+  classList.toggle('coloured-rows', appearance.settings.colouredRows);
   for (const name of Object.keys(written)) if (!(name in look.tokens)) style.removeProperty(name);
   for (const [name, value] of Object.entries(look.tokens))
     if (written[name] !== value) style.setProperty(name, value);

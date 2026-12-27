@@ -243,6 +243,18 @@ pub const PARTS: [Part; 9] = [
             flag("Step of the plan", "row.plan"),
             flag("Running time", "row.time"),
             pick(
+                "Grey at work",
+                "row.fade",
+                &[
+                    (w("off"), "Off"),
+                    (w("little"), "A little"),
+                    (w("medium"), "Medium"),
+                    (w("lot"), "A lot"),
+                ],
+            ),
+            flag("Faded icons at work", "row.dim"),
+            flag("Colored rows", "row.lit"),
+            pick(
                 "Below a chat",
                 "row.subs",
                 &[

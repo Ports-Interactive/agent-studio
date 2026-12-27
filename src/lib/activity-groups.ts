@@ -921,7 +921,8 @@ function liveTarget(
       if (artifactForm(visual)) return { target: tool.detail };
       const connected = connectedTool(tool);
       if (connected) return { target: connected.name, hint: connected.server };
-      if (visual.icon === 'workflow') return { target: tool.detail };
+      // The workflow, or the chat it starts.
+      if (visual.icon === 'workflow' || visual.icon === 'chat') return { target: tool.detail };
       if (visual.icon === 'toolSearch') return { target: tool.query };
       return iconForms[visual.icon] || namedForms[tool.name] ? {} : { target: visual.title };
     }

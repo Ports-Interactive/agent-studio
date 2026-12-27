@@ -41,18 +41,19 @@ export interface VirtualSpace {
  * @param content Its messages. Disclosure controls activated inside it hold their position.
  * @param spacer An empty element after `content` that provides the space.
  * @param moved Called once an expansion or collapse has been laid out and its position
- *   held, like a scroll event.
+ *   held, like a scroll event, with how much longer the content became by it.
  */
 export function createVirtualSpace(
   scroller: HTMLElement,
   content: HTMLElement,
   spacer: HTMLElement,
-  moved: () => void,
+  moved: (grew: number) => void,
 ): VirtualSpace {
   let height = 0;
-  let pending: { anchors: Anchor[]; top: number } | undefined;
+  let pending: { anchors: Anchor[]; top: number; height: number } | undefined;
   let frame = 0;
 
+  const contentHeight = () => content.getBoundingClientRect().height;
   const offset = (element: Element) =>
     element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
   // Blank space shown below the real end; negative while the conversation continues below.
@@ -85,7 +86,7 @@ export function createVirtualSpace(
   }
   function hold(control: Element) {
     // Several activations within one frame are measured against the original layout.
-    pending ??= { anchors: anchors(control), top: scroller.scrollTop };
+    pending ??= { anchors: anchors(control), top: scroller.scrollTop, height: contentHeight() };
     if (!frame) frame = requestAnimationFrame(settle);
   }
   // Visible content stays put. When a collapse removes it, the control stays instead, and a
@@ -114,7 +115,7 @@ export function createVirtualSpace(
     const target = Math.max(0, anchor ? top + offset(anchor.element) - anchor.offset : held.top);
     resize(needed(target));
     scroller.scrollTop = target;
-    moved();
+    moved(contentHeight() - held.height);
   }
   function activate(event: Event) {
     const control = (event.target as Element | null)?.closest?.(disclosures);

@@ -3,8 +3,10 @@
 //! pieces that show it, which are drawn only near the screen, and lives as long as the app, so that
 //! a chat shown again looks as it was left. It goes with its chat and is never saved.
 //!
-//! Whatever opens or closes here, or arrives for something that is open, moves the message's
-//! generation: the chat asks for its pieces again once that or `Message::changes` moved.
+//! Whatever opens or closes here, or arrives for something that shows, moves the message's
+//! generation: the chat asks for its pieces again once that or `Message::changes` moved. What its reader
+//! opened keeps its place there, and what comes by itself is followed (chat/column), so the two are
+//! counted apart.
 use crate::{
     chat::Of,
     model::{Model, Told},
@@ -17,8 +19,10 @@ use std::collections::HashMap;
 struct Left {
     chat: SharedString,
     generation: u64,
-    /// How often what is open in it brought something that had to be read or worked out first.
+    /// How often what its reader opened brought something that had to be read or worked out first, and
+    /// how often what shows by itself did.
     arrived: u64,
+    came: u64,
     /// Whether each thing is open, by the part of the message it is in and its name there. What
     /// was closed stays known: a Work history can begin open.
     open: HashMap<SharedString, HashMap<SharedString, bool>>,
@@ -68,9 +72,21 @@ pub fn generation(id: &str, cx: &App) -> u64 {
     known(id, cx).map_or(0, |left| left.generation)
 }
 
-/// How often what is open in the message `id` brought something that had to be read or worked out first.
+/// How often its reader opened or closed something in the message `id`, or something they opened arrived.
+pub fn opens(id: &str, cx: &App) -> u64 {
+    known(id, cx).map_or(0, |left| left.generation - left.came)
+}
+
+/// How often what its reader opened in the message `id` brought something that had to be read or worked
+/// out first.
 pub fn arrived(id: &str, cx: &App) -> u64 {
     known(id, cx).map_or(0, |left| left.arrived)
+}
+
+/// How often what the message `id` shows by itself brought something that had to be read or worked out
+/// first.
+pub fn came(id: &str, cx: &App) -> u64 {
+    known(id, cx).map_or(0, |left| left.came)
 }
 
 /// Whether the reader left `name` open in the part `part` of a message, if they ever touched it.
@@ -96,9 +112,14 @@ pub fn set_open(of: &Of, part: &SharedString, name: &SharedString, open: bool, c
     });
 }
 
-/// Something that is open in the message changed by itself, such as a result that arrived.
+/// Something its reader opened in the message changed by itself, such as a result that arrived.
 pub fn moved(of: &Of, cx: &mut App) {
     change(of, cx, |left| left.arrived += 1);
+}
+
+/// Something the message shows by itself did: nobody opened that, whatever was pressed before.
+pub fn comes(of: &Of, cx: &mut App) {
+    change(of, cx, |left| left.came += 1);
 }
 
 /// Opens all there is in the work of a message, and its files under it.
@@ -112,7 +133,7 @@ pub fn open_everything(of: &Of, cx: &mut App) {
         timeline.parts.iter().map(part).collect::<Vec<_>>()
     });
     let calls: Vec<SharedString> = of.read(cx).map_or(Vec::new(), |message| {
-        let names = |tool: &crate::model::Tool| format!("tool:{}", tool.id).into();
+        let names = |tool: &crate::model::Tool| super::lane::name_of(&tool.id);
         message.tools().map(names).collect()
     });
     for (part, groups) in shown.unwrap_or_default() {
@@ -154,6 +175,10 @@ mod tests {
             assert_eq!(left("reply", "history", "tools:a", cx), Some(false));
             moved(&of, cx);
             assert_eq!((generation("reply", cx), arrived("reply", cx)), (3, 1));
+            // What comes by itself has its pieces made again too, and is nothing its reader opened.
+            comes(&of, cx);
+            assert_eq!((generation("reply", cx), arrived("reply", cx)), (4, 1));
+            assert_eq!((opens("reply", cx), came("reply", cx)), (3, 1));
             let workspace = cx.model().workspace.clone();
             workspace.update(cx, |workspace, cx| {
                 workspace.remove_chats(&["chat".into()], cx)

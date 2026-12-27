@@ -259,10 +259,21 @@ struct Shown {
     looks: u64,
 }
 
+impl Shown {
+    /// A number for how much was printed.
+    fn count(&self) -> u64 {
+        let last = self.printed.blocks.last().map_or(0, |last| last.text.len());
+        ui::made_of((self.printed.blocks.len(), last))
+    }
+}
+
 impl Messages for Shown {
     fn generation(&self, _: usize, _: &SharedString, _: &mut App) -> u64 {
-        let last = self.printed.blocks.last().map_or(0, |last| last.text.len());
-        ui::made_of((self.printed.blocks.len(), last, self.looks))
+        ui::made_of((self.count(), self.looks))
+    }
+
+    fn changes(&self, _: usize, _: &SharedString, _: &mut App) -> u64 {
+        self.count()
     }
 
     fn pieces(&self, _: usize, _: &SharedString, _: &mut Window, _: &mut App) -> Vec<Piece> {

@@ -690,6 +690,21 @@ describe('activity groups', () => {
     const run = tool('run', { name: 'Run a workflow', operation: 'workflow', status: 'complete' });
     expect(liveAction(run, 'complete').verb).toBe('Started a workflow run');
   });
+  it('names the chat a call starts', () => {
+    const start = tool('start', {
+      name: 'Start a chat',
+      operation: 'chat',
+      detail: 'Review of the diff',
+    });
+    expect(liveAction(start, 'running')).toEqual({
+      icon: 'chat',
+      verb: 'Starting the chat',
+      target: 'Review of the diff',
+    });
+    expect(liveAction(start, 'complete').verb).toBe('Started the chat');
+    const wait = tool('wait', { name: 'Wait for chats', operation: 'chatWait' });
+    expect(liveAction(wait, 'running')).toEqual({ icon: 'chat', verb: 'Waiting for its chats' });
+  });
 
   it('says that an agent reads where time went, with the icon of the report', () => {
     const read = tool('read', { name: 'Read the time report', operation: 'timeReport' });

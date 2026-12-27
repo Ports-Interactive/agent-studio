@@ -35,6 +35,8 @@ type ClaudePage = {
   page: PublishedArtifact;
   /** Which card of the chat it last loaded (`newestPage`). */
   version: string;
+  /** The cards of it the chat has had by then, none of which is news (`followPage`). */
+  had?: string[];
   /** The Claude account whose session shows it. */
   account: string;
   /** Which loading of the artifact it shows: Reload and a newer publish load it again. */
@@ -46,19 +48,41 @@ export type Reported = ReplyPage | ClaudePage;
 export type ArtifactView = Shown & ReplyPage;
 export type PageView = Shown & ClaudePage;
 
+/** A message, by the claude.ai artifacts it published. */
+type Publisher = { id: string; publishedArtifacts?: PublishedArtifact[] };
+
 /**
  * The newest card of a claude.ai artifact in a chat, and what names it. Each reply counts its own
  * revisions from one, so a later reply's card is newer whatever its revision says: a chat that
  * publishes a page and changes it in later replies reads revision 1 again each time.
  */
 export function newestPage(
-  messages: readonly { id: string; publishedArtifacts?: PublishedArtifact[] }[],
+  messages: readonly Publisher[],
   id: string,
 ): { page: PublishedArtifact; version: string } | undefined {
   for (let index = messages.length - 1; index >= 0; index--) {
     const page = messages[index].publishedArtifacts?.find((card) => card.id === id);
     if (page) return { page, version: `${messages[index].id}:${page.revision}` };
   }
+}
+
+/**
+ * Brings the claude.ai artifact a chat shows up to the newest card `messages` have of it: one
+ * published again loads again, by whichever reply and device. A card the chat has had before is no
+ * news. A rewind, or its undoing, makes one of those the newest again and leaves the artifact on
+ * claude.ai as it is, and so it stays here as the reader has it.
+ */
+export function followPage(view: PageView, messages: readonly Publisher[]) {
+  const newest = newestPage(messages, view.page.id);
+  if (!newest) return;
+  const known = view.had?.includes(newest.version);
+  if (!known)
+    view.had = messages.flatMap((message) => newestPage([message], view.page.id)?.version ?? []);
+  if (newest.version === view.version) return;
+  view.version = newest.version;
+  if (known) return;
+  view.page = { ...newest.page };
+  view.load = crypto.randomUUID();
 }
 
 /**

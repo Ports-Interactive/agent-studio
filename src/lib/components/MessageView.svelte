@@ -132,7 +132,7 @@
     startedBy?: string;
     /** It shows before the work it recorded arrived here, as right after its chat opened. */
     awaitsWork?: boolean;
-    /** The chats this reply's agent started (src/lib/started-chats.ts). */
+    /** The chats this reply's agent started, while it runs (src/lib/started-chats.ts). */
     startedChats?: readonly StartedCard[];
     /** Questions Claude is still writing in this reply, which this window heard. */
     questionDrafts?: QuestionDraft[];

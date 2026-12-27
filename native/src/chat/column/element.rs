@@ -14,9 +14,9 @@ use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, EntityId,
     FocusHandle, GlobalElementId, HitboxBehavior, InspectorElementId, InteractiveElement,
     IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent,
-    MouseUpEvent, ParentElement, Pixels, Point, Role, ScrollDelta, ScrollEvent, SharedString, Size,
-    Style, Styled, Window, base::ScrollbarHandle, canvas, div, point, prelude::FluentBuilder as _,
-    px, size,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Role, ScrollDelta, ScrollEvent,
+    SharedString, Size, Style, Styled, Window, base::ScrollbarHandle, canvas, div, point,
+    prelude::FluentBuilder as _, px, size,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -35,12 +35,14 @@ const ID: &str = "column";
 pub trait Messages {
     /// A number that changes with what the message at `at` shows, other than by its own pieces.
     fn generation(&self, at: usize, id: &SharedString, cx: &mut App) -> u64;
-    /// How often the message changed by itself, as a running reply does. While its rows come and go
-    /// for that alone, a chat follows its end, whatever was pressed just before.
+    /// How often the message changed by itself, as a running reply does, or something came and went in it
+    /// that nobody opened.
     fn changes(&self, _at: usize, _id: &SharedString, _: &mut App) -> u64 {
         0
     }
-    /// A number that changes as its reader opens or closes something of the message.
+    /// A number that changes as its reader opens or closes something of the message, and as nothing else
+    /// does: that stays where it is, and a chat stays there with it. Whatever else changes in the message is
+    /// followed, however soon after a press.
     fn opened(&self, _at: usize, _id: &SharedString, _: &mut App) -> u64 {
         0
     }
@@ -220,10 +222,7 @@ impl ScrollbarHandle for Handle {
     }
 
     fn start_drag(&self) {
-        self.with(|column| {
-            column.takes_over();
-            column.start_drag();
-        });
+        self.with(Column::start_drag);
     }
 
     fn end_drag(&self) {
@@ -295,7 +294,7 @@ pub fn column(
     div()
         .size_full()
         .capture_key_down(move |event: &KeyDownEvent, window, cx| {
-            pressed.with(Column::takes_over);
+            pressed.with(Column::waits_no_more);
             pressed.touched_by(&event.keystroke, window, cx);
         })
         // A control is pressed as its key is let go.
@@ -306,7 +305,7 @@ pub fn column(
 }
 
 /// Hears the wheel over the column that nothing within it took, and every press in it before what is
-/// pressed does.
+/// pressed does, until its button comes up wherever that is.
 fn listens(handle: Handle) -> impl IntoElement {
     let measured = handle.clone();
     canvas(
@@ -314,6 +313,7 @@ fn listens(handle: Handle) -> impl IntoElement {
             window.insert_hitbox(measured.viewport_bounds(), HitboxBehavior::Normal)
         },
         move |_, hitbox, window, _| {
+            let view = window.current_view();
             let (wheel, over) = (handle.clone(), hitbox.clone());
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if !phase.bubble() || event.modifiers.control || !over.should_handle_scroll(window)
@@ -328,25 +328,19 @@ fn listens(handle: Handle) -> impl IntoElement {
                 wheel.with(|column| match down {
                     0. => {}
                     down if down > 0. => column.asks_down(now),
-                    _ => {
-                        column.takes_over();
-                        column.turns_up();
-                    }
+                    _ => column.turns_up(),
                 });
             });
-            let touched = |handle: &Handle, at: Point<Pixels>| {
-                let y = f64::from((at.y - handle.viewport_bounds().top()).as_f32());
-                handle.with(|column| {
-                    column.takes_over();
-                    column.touched(Some(y));
-                });
+            let down = |handle: &Handle, at: Point<Pixels>| {
+                f64::from((at.y - handle.viewport_bounds().top()).as_f32())
             };
             let (pressed, over) = (handle.clone(), hitbox.clone());
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 if !phase.capture() || !over.is_hovered(window) {
                     return;
                 }
-                touched(&pressed, event.position);
+                let y = down(&pressed, event.position);
+                pressed.with(|column| column.press(y));
                 // The scrollbar goes a page at a time beside its thumb.
                 let bounds = pressed.viewport_bounds();
                 if event.button == MouseButton::Left && event.position.x >= bounds.right() {
@@ -354,10 +348,26 @@ fn listens(handle: Handle) -> impl IntoElement {
                     pressed.with(|column| column.asks_down(now));
                 }
             });
-            let (released, over) = (handle, hitbox);
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
-                if phase.capture() && over.is_hovered(window) {
-                    touched(&released, event.position);
+            let lets_go = move |handle: &Handle, cx: &mut App| {
+                if handle.with(Column::let_go) {
+                    cx.notify(view);
+                }
+            };
+            let (released, over) = (handle.clone(), hitbox);
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if !phase.capture() {
+                    return;
+                }
+                if over.is_hovered(window) {
+                    let y = down(&released, event.position);
+                    released.with(|column| column.touched(Some(y)));
+                }
+                lets_go(&released, cx);
+            });
+            // One that came up where the window did not hear of it.
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase.capture() && event.pressed_button.is_none() {
+                    lets_go(&handle, cx);
                 }
             });
         },

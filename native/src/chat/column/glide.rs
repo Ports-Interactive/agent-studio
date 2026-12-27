@@ -6,6 +6,9 @@ use std::time::{Duration, Instant};
 /// How firmly it is pulled to its end, and how many pixels a second it goes at most.
 const SOFT: f64 = 2.4;
 const FAST: f64 = 260.;
+/// How much of the way left it goes in a second at most. A way that was long from the first takes less, but
+/// where it goes to can come nearer than it stops from.
+const BRAKES: f64 = 8.;
 /// More than a view of it at once is not ridden through: only the last piece of the way is.
 const LAST: f64 = 420.;
 /// A frame that took longer moves it no further than this long does.
@@ -14,9 +17,11 @@ const FRAME: f64 = 0.04;
 /// On its way to the end.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Glide {
-    /// How fast it goes, and when its last frame was.
+    /// How fast it goes, and when its last frame was, unless it is about to set off.
     speed: f64,
     last: Option<Instant>,
+    /// It set off once.
+    began: bool,
 }
 
 /// Where a frame of a glide goes.
@@ -34,8 +39,8 @@ impl Glide {
             return None;
         }
         // The first frame of a long way passes over all but its last piece.
-        let skips = match self.last {
-            None if left > view => left - LAST.min(left),
+        let skips = match self.began {
+            false if left > view => left - LAST.min(left),
             _ => 0.,
         };
         let left = left - skips;
@@ -46,6 +51,7 @@ impl Glide {
         let most = FAST.max(left.abs() - view * 0.7);
         let pull = SOFT * SOFT * left - 2. * SOFT * self.speed;
         let speed = (self.speed + pull * passed).clamp(-most, most);
+        let speed = speed.min(left.max(0.) * BRAKES);
         Some(Step {
             by: skips + speed * passed,
             speed,
@@ -53,9 +59,15 @@ impl Glide {
     }
 
     /// The frame at `now` was drawn, which went so.
-    pub fn took(&mut self, step: Option<Step>, now: Instant) {
-        self.speed = step.map_or(0., |step| step.speed);
+    pub fn took(&mut self, step: Step, now: Instant) {
+        self.speed = step.speed;
         self.last = Some(now);
+        self.began = true;
+    }
+
+    /// It is held where it is, and sets off softly again from there.
+    pub fn rests(&mut self) {
+        (self.speed, self.last) = (0., None);
     }
 }
 
@@ -105,9 +117,33 @@ mod tests {
             };
             left -= own.by;
             steps.push(own.by);
-            glide.took(step, now);
+            glide.took(own, now);
         }
         panic!("it never comes to its end: {left}");
+    }
+
+    /// As a long text does that begins while the chat is on its way to what came before.
+    #[test]
+    fn it_stops_softly_where_its_end_comes_nearer() {
+        let start = Instant::now();
+        for left in [2., 20., 60.] {
+            let mut glide = Glide::default();
+            let (mut way, mut speeds) = (900., Vec::new());
+            for frame in 0..400 {
+                if frame == 200 {
+                    way = left;
+                }
+                let now = start + Duration::from_millis(frame * 8);
+                let Some(own) = glide.step(way, 1000., now) else {
+                    break;
+                };
+                (way, speeds) = (way - own.by, [speeds, vec![own.speed]].concat());
+                glide.took(own, now);
+            }
+            assert!(speeds[199] > 250., "{}", speeds[199]);
+            assert!((-0.01..0.7).contains(&way), "{way} after {left}");
+            assert!(speeds[200..].is_sorted_by(|a, b| a >= b), "{speeds:?}");
+        }
     }
 
     #[test]
@@ -127,6 +163,30 @@ mod tests {
     fn a_long_way_is_not_ridden_through() {
         let (steps, _) = ride(5000., 800.);
         assert!((steps[0] - 4580.).abs() < 1., "{}", steps[0]);
+    }
+
+    #[test]
+    fn one_that_was_held_sets_off_softly_from_where_it_is() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut glide = Glide::default();
+        let goes = |glide: &mut Glide, ms: u64| {
+            let step = glide.step(5000., 800., at(ms)).unwrap();
+            glide.took(step, at(ms));
+            step.by
+        };
+        assert!(
+            goes(&mut glide, 0) > 4000.,
+            "a long way is not ridden through"
+        );
+        (1..60).for_each(|frame| {
+            goes(&mut glide, frame * 8);
+        });
+        assert!(goes(&mut glide, 480) > 2.);
+        glide.rests();
+        // However long that was, and however far it still is.
+        assert_eq!(goes(&mut glide, 9000), 0.);
+        assert!(goes(&mut glide, 9008) < 2.);
     }
 
     #[test]

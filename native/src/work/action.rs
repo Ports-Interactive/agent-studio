@@ -460,7 +460,8 @@ fn target(tool: &Tool, kind: Kind, visual: &Visual, folder: Option<&str>) -> Tar
                 return (Some(connected.name.to_owned().into()), false, server);
             }
             match visual.mark {
-                Mark::Workflow => (detail(), false, None),
+                // The workflow, or the chat it starts.
+                Mark::Workflow | Mark::Chat => (detail(), false, None),
                 Mark::ToolSearch => (tool.query.clone(), false, None),
                 mark if of_mark(mark).or(of_name(&tool.name)).is_some() => (None, false, None),
                 _ => (Some(visual.title.clone()), false, None),

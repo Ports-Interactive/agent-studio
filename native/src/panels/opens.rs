@@ -4,7 +4,7 @@ use crate::model::{Message, PublishedArtifact};
 use gpui_kit::SharedString;
 use std::collections::{HashMap, HashSet};
 
-/// What a chat's latest reply reported, and what of it the reader put away.
+/// What a reply reported, and what of it the reader put away.
 #[derive(Debug, Default)]
 struct Of {
     reply: SharedString,
@@ -12,20 +12,31 @@ struct Of {
     away: HashSet<SharedString>,
 }
 
+/// The replies of each chat, its latest last.
 #[derive(Debug, Default)]
-pub struct ReplyOpens(HashMap<SharedString, Of>);
+pub struct ReplyOpens(HashMap<SharedString, Vec<Of>>);
 
 impl ReplyOpens {
-    /// Another reply answers another message, and counts its revisions from one.
+    /// What is known of `reply`, the latest of its chat now. Another reply answers another message, and
+    /// counts its revisions from one. An earlier one is the latest again after a rewind, and what it
+    /// reported was news once.
     fn of(&mut self, chat: &SharedString, reply: &SharedString) -> &mut Of {
-        let of = self.0.entry(chat.clone()).or_default();
-        if of.reply != *reply {
-            *of = Of {
+        let all = self.0.entry(chat.clone()).or_default();
+        let known = all.iter().position(|of| of.reply == *reply);
+        let at = known.unwrap_or_else(|| {
+            all.push(Of {
                 reply: reply.clone(),
                 ..Of::default()
-            };
-        }
-        of
+            });
+            all.len() - 1
+        });
+        all[at..].rotate_left(1);
+        let latest = all.len() - 1;
+        &mut all[latest]
+    }
+
+    fn latest(&mut self, chat: &str) -> Option<&mut Of> {
+        self.0.get_mut(chat)?.last_mut()
     }
 
     /// Whether `reply` opens the artifact `id` it reports at `revision`: only as news, since a reply
@@ -54,14 +65,14 @@ impl ReplyOpens {
 
     /// The reader opened it again.
     pub fn reopened(&mut self, chat: &str, id: &str) {
-        if let Some(of) = self.0.get_mut(chat) {
+        if let Some(of) = self.latest(chat) {
             of.away.remove(id);
         }
     }
 
     /// The reader wrote to the running reply, which may then open everything again.
     pub fn wrote(&mut self, chat: &str) {
-        if let Some(of) = self.0.get_mut(chat) {
+        if let Some(of) = self.latest(chat) {
             of.away.clear();
         }
     }
@@ -73,7 +84,7 @@ impl ReplyOpens {
 
 /// Which card of a chat a claude.ai artifact's viewer shows. Each reply counts its own revisions from
 /// one, so a later reply's card is newer whatever its revision says.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Version {
     pub message: SharedString,
     pub revision: u64,
@@ -93,6 +104,15 @@ pub fn newest_page<'a>(
         };
         Some((card, version))
     })
+}
+
+/// What names each card of the artifact `id` among `messages`, the newest last.
+pub fn page_versions(messages: &[Message], id: &str) -> Vec<Version> {
+    let own = messages.iter().filter_map(|message| {
+        let card = newest_page(std::slice::from_ref(message), id);
+        card.map(|(_, version)| version)
+    });
+    own.collect()
 }
 
 /// The newest card there was before `reply` reported this one at `revision`.
@@ -151,6 +171,8 @@ mod tests {
         assert_eq!(newest(&[&first, &later, &none]), Some(version("later", 1)));
         let again = message("later", &[("page", 2)]);
         assert_eq!(newest(&[&first, &again]), Some(version("later", 2)));
+        let all = page_versions(&[first, none, other, again], "page");
+        assert_eq!(all, [version("first", 3), version("later", 2)]);
     }
 
     #[test]
@@ -198,6 +220,22 @@ mod tests {
         assert!(opens.opens(&id("other"), &reply, &page, 1, 0));
         assert!(!opens.opens(&chat, &later, &page, 2, 0));
         opens.forget("chat");
+        assert!(opens.opens(&chat, &later, &page, 2, 0));
+    }
+
+    /// A rewind ends the chat with an earlier reply, and its taking back with the later one again.
+    #[test]
+    fn what_a_reply_reported_is_news_once_whichever_is_the_latest() {
+        let id = |text: &str| SharedString::from(text.to_owned());
+        let mut opens = ReplyOpens::default();
+        let (chat, first, later, page) = (id("chat"), id("first"), id("later"), id("page"));
+        assert!(opens.opens(&chat, &first, &page, 2, 0));
+        assert!(opens.opens(&chat, &later, &page, 1, 0));
+        assert!(!opens.opens(&chat, &first, &page, 2, 0));
+        // What is put away then is so of the reply the chat ends with.
+        opens.put_away(&chat, &first, &page);
+        assert!(!opens.opens(&chat, &first, &page, 3, 0));
+        assert!(!opens.opens(&chat, &later, &page, 1, 0));
         assert!(opens.opens(&chat, &later, &page, 2, 0));
     }
 }

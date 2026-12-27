@@ -7,6 +7,7 @@ mod find;
 mod folders;
 mod offers;
 mod page;
+mod pressed;
 mod who;
 
 use super::{ChatPage, column::Handle};
@@ -541,10 +542,21 @@ impl Shown<'_> {
     }
 }
 
-/// The card of a chat an agent started opens it, and its line over the toolbar leads back.
+/// The reply `run` of the chat `chat` runs, as this app tells it.
+fn live(run: &str, chat: &str) -> Value {
+    json!([{ "runId": run, "conversationId": chat, "job": false, "ended": false, "seq": 0 }])
+}
+
+/// The card of a chat an agent started opens it while the reply that did runs, and its line over the
+/// toolbar leads back.
 #[gpui_kit::test]
 fn a_started_chat_and_the_one_that_started_it_lead_to_each_other(cx: &mut TestAppContext) {
-    let mut shown = open(pictured(), Place::Chat(id(211).into()), cx);
+    let mut workspace = pictured();
+    let chats = workspace["conversations"].as_array_mut().unwrap();
+    let starter = chats.iter_mut().find(|chat| chat["id"] == id(211));
+    starter.unwrap()["messages"][1]["status"] = "running".into();
+    workspace["answers"]["live_runs"] = live(&id(4002), &id(211));
+    let mut shown = open(workspace, Place::Chat(id(211).into()), cx);
     click(&format!("{}/started/{}", id(4001), id(212)), shown.cx);
     fn place(shown: &mut Shown<'_>) -> Place {
         let model = shown.model();
@@ -555,45 +567,63 @@ fn a_started_chat_and_the_one_that_started_it_lead_to_each_other(cx: &mut TestAp
     assert_eq!(place(&mut shown), Place::Chat(id(211).into()));
 }
 
-/// Of many chats that a reply started the first that are done show, and the rest once asked for.
+/// The chats a reply started have their cards while it runs. Once it ended its work alone says that it
+/// started them, one that still works among them.
 #[gpui_kit::test]
-fn many_started_chats_fold_once_they_are_done(cx: &mut TestAppContext) {
-    let reply = json!({ "runId": "asked", "durationMs": 1000 });
-    let one = json!({ "id": "one", "title": "one",
-        "settings": { "provider": "claude", "model": "opus" },
-        "createdAt": "2026-12-22T09:00:00.000Z", "updatedAt": "2026-12-22T09:00:00.000Z",
-        "messages": [message("q", "user", "Look at each", json!({})),
-            message("a", "assistant", "All looked at.", reply)] });
-    let helper = |at: usize| {
+fn a_reply_that_ended_shows_no_cards_of_the_chats_it_started(cx: &mut TestAppContext) {
+    // As the core records the call (`chat_tool` in its activity.rs).
+    let starts = |at: usize| {
+        json!({ "type": "activity", "text": "Start a chat", "tool": {
+            "id": format!("start-{at}"), "revision": 1, "category": "tool", "name": "Start a chat",
+            "operation": "chat", "status": "complete", "detail": format!("helper-{at}"),
+            "facts": [], "sources": [], "agents": [] } })
+    };
+    let mut blocks: Vec<Value> = (0..3).map(starts).collect();
+    blocks.push(json!({ "type": "markdown", "text": "All are looked at." }));
+    let running = json!({ "status": "running", "runId": "asked", "blocks": blocks });
+    let mut one = long("one", 1);
+    one["messages"][1] = message("a", "assistant", "", running);
+    let helper = |(at, status): (usize, &str)| {
         let mut own = long(&format!("helper-{at}"), 1);
         own["createdAt"] = json!(format!("2026-12-22T09:0{at}:00.000Z"));
         own["startedBy"] = json!({ "chatId": "one", "runId": "asked" });
+        own["messages"][1]["status"] = status.into();
         own
     };
-    let chats = std::iter::once(one).chain((0..8).map(helper));
-    let workspace = json!({ "conversations": chats.collect::<Vec<_>>() });
+    let helpers = ["complete", "running", "error"].into_iter().enumerate();
+    let chats = std::iter::once(one).chain(helpers.map(helper));
+    let workspace = json!({ "conversations": chats.collect::<Vec<_>>(),
+        "answers": { "live_runs": live("asked", "one") } });
     let mut shown = open(workspace, Place::Chat("one".into()), cx);
     let cards = |shown: &mut Shown<'_>| {
         let name = |at: usize| format!("a/started/helper-{at}");
-        (0..8)
+        (0..3)
             .filter(|at| shown.place(&name(*at)).is_some())
             .collect::<Vec<_>>()
     };
-    assert_eq!(cards(&mut shown), [0, 1, 2, 3]);
-    let says = |cx: &mut VisualTestContext| {
-        let all = reads(cx);
-        all.into_iter()
-            .find(|line| line.starts_with("Button Show"))
-            .unwrap()
+    let says = |shown: &mut Shown<'_>, words: &str| {
+        let read = reads(shown.cx);
+        read.iter().any(|line| line.contains(words))
     };
-    assert_eq!(says(shown.cx), "Button Show 4 more");
-    click("a/started", shown.cx);
-    assert_eq!(cards(&mut shown), (0..8).collect::<Vec<_>>());
-    assert_eq!(says(shown.cx), "Button Show less");
-    // They came below what was read, which stays where it is.
-    shown.wheel(4000.);
-    click("a/started", shown.cx);
-    assert_eq!(cards(&mut shown), [0, 1, 2, 3]);
+    assert_eq!(cards(&mut shown), [0, 1, 2]);
+    shown.app.ends("asked", "complete");
+    settle(shown.cx);
+    assert!(says(&mut shown, "All are looked at."));
+    assert_eq!(cards(&mut shown), [0; 0]);
+    assert!(!says(&mut shown, "helper-"));
+    // Nor where it had them, once that is opened.
+    click("a/work//history", shown.cx);
+    for at in 0..3 {
+        let line = format!("Started the chat helper-{at}");
+        assert!(says(&mut shown, &line), "{:#?}", reads(shown.cx));
+    }
+    assert_eq!(cards(&mut shown), [0; 0]);
+    // Nor in a chat that shows no work at all.
+    let hide = |cx: &mut gpui_kit::App| crate::look::set("chat.work", "line", cx);
+    shown.cx.update(|_, cx| hide(cx));
+    settle(shown.cx);
+    assert!(says(&mut shown, "All are looked at."));
+    assert_eq!(cards(&mut shown), [0; 0]);
 }
 
 /// A chat the app cannot read says why, and is read again when asked.

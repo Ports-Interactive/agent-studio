@@ -304,6 +304,8 @@ pub fn inside(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<Ins
             place,
         }),
     ) = (&viewer, Beside::of(at))
+        // Both find it by its reply, which a rewind can have taken back.
+        && of.chat.read(cx).message(&message).is_some()
     {
         let id = of.id.clone();
         let saves = {

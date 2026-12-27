@@ -221,6 +221,11 @@ fn agent_studios_own_calls_say_what_they_are_for() {
     says(&wait, Complete, "Waited for a workflow run", "");
     let save = detailed("Quarter logs", doing("Save a workflow", "workflow"));
     says(&save, Complete, "Saved the workflow", "Quarter logs");
+    let start = detailed("Review of the diff", doing("Start a chat", "chat"));
+    says(&start, Running, "Starting the chat", "Review of the diff");
+    says(&start, Complete, "Started the chat", "Review of the diff");
+    let chats = doing("Wait for chats", "chatWait");
+    says(&chats, Running, "Waiting for its chats", "");
     let publish = detailed("Report", doing("Artifact", "artifact:publish"));
     says(&publish, Running, "Publishing", "Report");
     let pin = detailed("Report", doing("Artifact", "artifact:pin"));

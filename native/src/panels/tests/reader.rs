@@ -2,7 +2,7 @@
 //! the cards that open them.
 use super::*;
 
-fn agents() -> Value {
+pub fn agents() -> Value {
     let message = |id: &str, text: &str| json!({ "id": id, "text": text, "complete": true });
     json!([{
         "id": "reply", "role": "assistant", "status": "complete", "createdAt": "",
@@ -22,7 +22,7 @@ fn agents() -> Value {
     }])
 }
 
-fn agent(id: &str) -> Beside {
+pub fn agent(id: &str) -> Beside {
     Beside::Subagent {
         message: "reply".into(),
         agent: id.to_owned().into(),
@@ -194,29 +194,4 @@ fn cards_open_what_they_name(cx: &mut TestAppContext) {
         };
         assert_eq!(place, screen);
     });
-}
-
-/// What a rewind takes back closes: the chat's page, and a sub-agent with the reply that held it.
-#[gpui_kit::test]
-fn what_a_rewind_takes_back_closes(cx: &mut TestAppContext) {
-    let mut window = open(agents(), cx);
-    window.opens(agent("reader"));
-    window.cx.update(|_, cx| {
-        let workspace = cx.model().workspace.clone();
-        let held = workspace.update(cx, |workspace, cx| workspace.hold("first", cx).unwrap());
-        held.update(cx, |chat, cx| {
-            chat.messages.clear();
-            cx.notify();
-        });
-    });
-    settle(window.cx);
-    assert!(!window.reads("Explore the auth flow"));
-    window.is_seen("This agent is gone.");
-    window.click("panel/back");
-    let run = window.ask("first");
-    window.says(&run, vec![show_("counter", 1, "Counter")]);
-    window.shows("Counter");
-    window.cx.update(|_, cx| rewound(&"first".into(), cx));
-    settle(window.cx);
-    window.shows(None);
 }

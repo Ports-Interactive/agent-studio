@@ -149,21 +149,24 @@ impl Column {
     /// Takes the rows `step` asked for, and what they were made of. Those that are the same thing as
     /// before keep their heights, and the view its place among them.
     pub fn made(&mut self, message: usize, pieces: Vec<Piece>, made: Made) {
-        let mean = self.mean.0;
+        let (mean, frame) = (self.mean.0, self.frame);
         let group = &self.groups[message];
         let was_made = !group.rows.is_empty();
         let by_itself = made.is_by_itself(&group.made);
+        let opens = was_made && made.opens(&group.made);
         // What comes into something that was open as the chat was shown is followed, as a picture is
         // that gets its size.
         let waited = was_made && made.arrived != group.made.arrived;
-        if waited && self.pressed.contains(&group.id) {
+        if waited && self.opened_in.contains(&group.id) {
             self.arrives();
         }
+        let pressed = self.pressed().filter(|at| at.message == message);
         let group = &mut self.groups[message];
         // A row never measured is about as high as others are, and the first ones of a message
         // together as high as it was taken to be, so that the column stays as long as it was.
         let share = group.height / pieces.len().max(1) as f64;
         let guess = if was_made { mean } else { mean.max(share) };
+        let high = group.height;
         let old = std::mem::take(&mut group.rows);
         let mut places: HashMap<&SharedString, usize> = HashMap::with_capacity(old.len());
         for (at, row) in old.iter().enumerate() {
@@ -171,6 +174,7 @@ impl Column {
         }
         let mut now = HashMap::with_capacity(pieces.len());
         let mut same = old.len() == pieces.len();
+        let mut theirs = false;
         let mut rows = Vec::with_capacity(pieces.len());
         for (at, piece) in pieces.into_iter().enumerate() {
             let before = places.get(&piece.key).copied();
@@ -178,14 +182,24 @@ impl Column {
             if let Some(before) = before {
                 now.insert(before, at);
             }
+            // What one presses may keep by itself what it opened, and only its row tells of that.
+            let is_pressed = pressed.is_some_and(|pressed| before == Some(pressed.row));
             let before = before.map(|before| &old[before]);
             let known =
                 before.is_some_and(|before| before.known && before.piece.version == piece.version);
-            let asked = before.is_some_and(|before| before.asked || before.known && !by_itself);
+            let asked = match before {
+                Some(before) => {
+                    let opened = opens || is_pressed && !by_itself;
+                    before.asked == frame || before.known && opened
+                }
+                None => opens,
+            };
+            theirs |= asked && !known;
             rows.push(Row {
                 height: before.map_or(guess, |before| before.height),
                 known,
-                asked: asked && !known,
+                guess: before.is_none_or(|before| before.guess),
+                asked: if asked && !known { frame } else { 0 },
                 frame: 0,
                 piece,
             });
@@ -193,7 +207,17 @@ impl Column {
         group.height = rows.iter().map(|row| row.height).sum();
         group.rows = rows;
         (group.made, group.stale) = (made, false);
+        let grew = group.height - high;
         self.brings |= was_made && (by_itself || !same);
+        if let Some(touch) = &mut self.touch {
+            // Rows that came and went for it, whose own heights are yet to be known.
+            if opens && !same {
+                *touch.opened.get_or_insert_default() += grew;
+            }
+            if theirs || opens && !same {
+                self.opened_in.insert(self.groups[message].id.clone());
+            }
+        }
         if same || !was_made {
             return;
         }
@@ -224,7 +248,6 @@ impl Column {
         };
         self.anchor = self.anchor.and_then(nearest);
         if let Some(touch) = &mut self.touch {
-            touch.seen |= !by_itself;
             if let Some((at, y)) = touch.anchors[1]
                 && at.message == message
                 && !now.contains_key(&at.row)
@@ -241,14 +264,20 @@ impl Column {
         }
     }
 
+    /// The row that was pressed, as long as what that opened may still come.
+    fn pressed(&self) -> Option<At> {
+        let [_, pressed] = self.touch.as_ref()?.anchors;
+        Some(pressed?.0)
+    }
+
     /// What something opened waited for is there: it changes heights as the press that opened it did,
     /// and what is read keeps its place.
     fn arrives(&mut self) {
-        if self.touch.is_none() && self.goes.is_none() && self.glide.is_none() {
+        if self.touch.is_none() && self.goes.is_none() {
             self.touch = Some(Touch {
                 anchors: [self.shown.first().copied(), None],
                 instead: None,
-                seen: false,
+                opened: None,
                 left: 1,
             });
         }
@@ -257,14 +286,16 @@ impl Column {
     /// Takes how high a row is.
     pub fn measured(&mut self, at: At, height: f32) {
         let height = f64::from(height);
+        let is_pressed = self.pressed() == Some(at);
         let group = &mut self.groups[at.message];
         let row = &mut group.rows[at.row];
         let grew = height - row.height;
-        if (row.known || row.asked)
+        // Whatever else turns out higher or lower does so by itself, however soon after a press.
+        if (row.asked == self.frame || row.known && is_pressed)
             && grew.abs() > HAIR
             && let Some(touch) = &mut self.touch
         {
-            touch.seen = true;
+            *touch.opened.get_or_insert_default() += grew;
         }
         if !row.known {
             let (mean, count) = &mut self.mean;
@@ -272,7 +303,7 @@ impl Column {
             *mean += (height - *mean) / f64::from(*count);
         }
         row.height = height;
-        (row.known, row.asked) = (true, false);
+        (row.known, row.guess, row.asked) = (true, false, 0);
         row.frame = self.frame;
         group.height += grew;
     }

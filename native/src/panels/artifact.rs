@@ -11,7 +11,7 @@ use crate::{
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString};
 use serde_json::{Value, json};
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shows {
@@ -29,6 +29,8 @@ pub struct ArtifactViewer {
     pub source: ScrollHandle,
     /// An earlier version its reader looks back at, by the message that has it.
     pub back: Option<SharedString>,
+    /// The messages that have had a version of it.
+    had: HashSet<SharedString>,
 }
 
 /// What names the picture of an artifact of `chat`, as the message `message` has it.
@@ -57,15 +59,26 @@ fn page_of(chat: &str, found: &Found, scroll: Vec<Value>, cx: &mut App) -> Entit
 }
 
 impl ArtifactViewer {
-    pub fn new(chat: &SharedString, found: Found, cx: &mut App) -> Entity<Self> {
-        cx.new(|cx: &mut Context<Self>| Self {
-            chat: chat.clone(),
-            shows: Shows::Preview,
-            page: page_of(chat, &found, Vec::new(), cx),
-            found,
-            code: None,
-            source: ScrollHandle::new(),
-            back: None,
+    /// `found` of the chat `chat`, which is `held` whole.
+    pub fn new(
+        chat: &SharedString,
+        held: &Entity<Chat>,
+        found: Found,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        cx.new(|cx: &mut Context<Self>| {
+            let mut own = Self {
+                chat: chat.clone(),
+                shows: Shows::Preview,
+                page: page_of(chat, &found, Vec::new(), cx),
+                found,
+                code: None,
+                source: ScrollHandle::new(),
+                back: None,
+                had: HashSet::new(),
+            };
+            own.had = own.versions(held.read(cx)).into_iter().collect();
+            own
         })
     }
 
@@ -120,13 +133,20 @@ impl ArtifactViewer {
     }
 
     /// Goes on to what its chat has of it now, where that is newer: the last version, unless its
-    /// reader looks at an earlier one.
+    /// reader looks at an earlier one. One the chat has had before is no news: a rewind, or its taking
+    /// back, makes that the last again, and what shows stays.
     pub fn follow(&mut self, chat: &Entity<Chat>, cx: &mut Context<Self>) {
         let chat = chat.read(cx);
-        let last = self.versions(chat).last().cloned();
+        let all = self.versions(chat);
+        let last = all.last().cloned();
+        if last.as_ref() == self.version() {
+            // A rewind took back those after the one its reader looked back at.
+            self.back = None;
+        }
+        let news = last.filter(|last| !self.had.contains(last));
+        self.had.extend(all);
         if self.back.is_none()
-            && let (Some(last), Some(own), Some(id)) = (last, self.version(), self.found.name())
-            && last != *own
+            && let (Some(last), Some(id)) = (news, self.found.name())
         {
             let found = chat
                 .message(&last)

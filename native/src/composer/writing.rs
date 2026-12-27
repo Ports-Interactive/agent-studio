@@ -6,7 +6,10 @@ use super::{
     images::{self, Attached, Images, Source},
     view::Composer,
 };
-use crate::model::{Mention, Provider};
+use crate::{
+    model::{Mention, Provider},
+    sidebar,
+};
 use gpui_kit::{AppContext as _, Context, SharedString, Window};
 
 impl Composer {
@@ -26,6 +29,11 @@ impl Composer {
         }
         let content = std::mem::take(&mut self.content);
         self.content = Content { text, ..content }.kept();
+        let new = self.key.as_ref().and_then(|key| key.scratch_id());
+        if let Some(id) = new.filter(|_| self.content.is_empty()) {
+            // Its row among the chats leaves with the last letter.
+            sidebar::acts_on(&[id.to_owned().into()], cx);
+        }
         self.keep(cx);
         self.look(true, cx);
         self.weigh(cx);

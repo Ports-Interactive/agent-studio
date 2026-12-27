@@ -19,6 +19,7 @@ use crate::{
         HasModel, Letter, Location, Mention, Message, Place, Provider, Scratch, Sent,
         SkillReference, names, naming, new_id, settings::Worktree, settings::list_of, user_message,
     },
+    sidebar,
     workflows::{self, Begun},
 };
 use agent_studio_core::sends::limits::CONTINUE;
@@ -101,6 +102,10 @@ pub(super) fn deliver(
     let model = cx.model().clone();
     let row = model.workspace.read(cx).row(chat);
     let settings = row.map(|row| row.settings.clone()).unwrap_or_default();
+    if row.is_some_and(|row| row.archived) {
+        // Its card among the chats that are back leaves for that.
+        sidebar::acts_on(std::slice::from_ref(chat), cx);
+    }
     letter.model_name = names::sent_model_name(&settings, cx);
     model.workspace.update(cx, |workspace, cx| {
         let goes_on = |raw: &mut Map<String, Value>| {

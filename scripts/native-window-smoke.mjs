@@ -286,8 +286,11 @@ try {
   const came = await beneath();
   assert(stood - came > 2 * card.height, `what is beneath came up by ${stood - came}`);
   await next.picture(join(qa, 'pictures', 'card-put-away.png'));
-  // Room that was left would close as the pointer rests there.
-  await sleep(6000);
+  // Room that was left would close as the pointer leaves the list.
+  const page = await next.shown();
+  const empty = [page.x + page.width * 0.6, page.y + page.height * 0.9].map(Math.round);
+  await desktop.click(...empty);
+  await sleep(1000);
   assert.equal(await beneath(), came, 'room was left where its card stood');
   pass(`the list closes up as a card is put away, by ${stood - came} pixels at once`);
 } finally {

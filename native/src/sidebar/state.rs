@@ -18,9 +18,9 @@ use std::{
 
 /// How many of the last sessions of History stand open by themselves.
 const LATEST: usize = 2;
-/// How long what the user does to a chat may take to show, as a deletion that is saved first: what
-/// becomes of its line later is not for that.
-const ACTS: Duration = Duration::from_secs(10);
+/// How long what the user does to a chat may take to show, as a reply they stop, whose agent has twenty
+/// seconds to end: what becomes of its line later is not for that.
+const ACTS: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {

@@ -244,16 +244,6 @@ impl Flow<'_> {
         first.map_or(Stays::Beginning, |first| Stays::Line(first.line, first.y))
     }
 
-    /// The lines with the room among them closed around `own`, which stays where it is: what is beneath it
-    /// comes up to it, and what is above down to it, as far as the list was scrolled. Where that is less
-    /// than the room above it, that room stays: all of it would go to the top of the view else.
-    pub fn around(&self, seen: &[Seen], own: Seen, view: View) -> Lies {
-        let is_down = own.y > self.lines[own.line].top + HAIR;
-        let above = seen.iter().filter(|seen| is_down && seen.line < own.line);
-        let kept: Vec<Kept> = above.map(|seen| (*seen).into()).collect();
-        self.place(Stays::Line(own.line, own.y), &kept, view)
-    }
-
     /// The lines alone, with no room among them nor at their end, scrolled so that what `stays` is
     /// where it was as far as they reach.
     pub fn alone(&self, stays: Stays, view: View) -> Lies {
@@ -619,45 +609,6 @@ pub(super) mod tests {
             Stays::Beginning,
             "it fits"
         );
-    }
-
-    #[test]
-    fn room_closes_around_the_line_its_reader_is_at() {
-        let (lines, height) = lines(&["a", "b", "c", "d", "e"]);
-        let flow = Flow {
-            lines: &lines,
-            height,
-        };
-        let view = View {
-            height: 200.,
-            ..VIEW
-        };
-        let ys =
-            |lies: &Lies| -> Vec<f32> { lies.tops.iter().map(|top| top - lies.past).collect() };
-        // Room of 20 beneath a, and of 40 beneath c: that beneath c closes up to it, and that above stays,
-        // as the list would begin further down else.
-        let seen: Vec<Seen> = [4., 55., 86., 157., 188.]
-            .into_iter()
-            .enumerate()
-            .map(|(line, y)| seen(line, y))
-            .collect();
-        let around = |line: usize| flow.around(&seen, seen[line], view);
-        assert_eq!(ys(&around(2)), [4., 55., 86., 117., 148.]);
-        assert!(around(2).has_room);
-        assert_eq!(ys(&around(0)), [4., 35., 66., 97., 128.]);
-        assert!(!around(0).has_room);
-        // Scrolled by more than the room above it, what is above comes down.
-        let up: Vec<Seen> = seen
-            .iter()
-            .map(|seen| Seen {
-                y: seen.y - 50.,
-                ..*seen
-            })
-            .collect();
-        let lies = flow.around(&up, up[2], view);
-        assert_eq!(ys(&lies), [-26., 5., 36., 67., 98.]);
-        assert_eq!([lies.past, lies.length], [30., height]);
-        assert!(!lies.has_room && lies.has_end, "it is held for the line");
     }
 
     #[test]

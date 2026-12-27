@@ -103,9 +103,9 @@ function looked() {
   ];
   return { id, title: 'Look at the page', settings, createdAt, updatedAt: createdAt, messages };
 }
-const [first, second, third] = seedChats(data, 60, [worked(), looked()]);
+const [first, ...beside] = seedChats(data, 60, [worked(), looked()]);
 // The tabs of a window of 2.0.2, which kept each for what was done in it.
-const kept = [second, first, third].map(({ id }) => ({
+const kept = [beside[0], first, beside[1]].map(({ id }) => ({
   ...{ place: { page: 'chat', id }, keeps: true, shows: id === first.id },
 }));
 const values = { 'agent-studio.tabs': JSON.stringify({ version: 1, tabs: kept }) };
@@ -211,7 +211,7 @@ try {
     return all.filter((tab) => tab.width && tab.y < y + height).map(({ name }) => name);
   };
   const turns = async (name) => {
-    const open = [second.title, name, third.title];
+    const open = [beside[0].title, name, beside[1].title];
     await until(`${name} alone in its tab`, async () => `${await tabs()}` === `${open}`);
   };
   const ctrl = async (key) => {
@@ -221,7 +221,7 @@ try {
   await turns('Read the menu');
   await ctrl('N');
   await turns('New chat');
-  await window.click('Button', /^Read the menu/);
+  await window.openChat('Read the menu');
   await window.click('Button', 'Settings');
   await turns('Settings');
   await picture('tabs');
@@ -300,7 +300,7 @@ try {
   // The next start brings the snoozed chat back, and History has it atop the others still.
   const next = windowOf(desktop, await start());
   await next.find('Button', `${first.title}, Standalone, snoozed until now`);
-  assert.deepEqual(await tabs(next), [second.title, 'Settings', third.title]);
+  assert.deepEqual(await tabs(next), [beside[0].title, 'Settings', beside[1].title]);
   await next.click('TabItem', /^History/);
   await stands(next);
   await next.picture(join(qa, 'pictures', 'snoozed-before.png'));

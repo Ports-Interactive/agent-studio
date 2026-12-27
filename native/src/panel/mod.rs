@@ -308,7 +308,10 @@ fn edge(chat: &SharedString, lay: Lay, window: &mut Window, cx: &mut App) -> El 
             let at = high.clamp(LEAST_HIGH, most.max(LEAST_HIGH));
             (at, [LEAST_HIGH, most], first.high)
         }
-        false => (lay.right, [frame::PANEL_LEAST, lay.most_right], first.width),
+        false => {
+            let least = frame::panel_least(window, cx);
+            (lay.right, [least, lay.most_right], first.width)
+        }
     };
     grip(edge_of(made), at, bounds, first, move |to, cx| {
         look::drift(cx, |own: &mut Arranged| {
@@ -531,8 +534,7 @@ impl Side {
         let list = list.collect();
         let id = of.id.clone();
         let show = move |tab, _: &mut Window, cx: &mut App| panels::show(&id, tab, None, cx);
-        let place = ("panel/tabs", of.wide);
-        tabs_within(place, "Side panel", &now, list, show, window, cx)
+        tabs_within("panel/tabs", "Side panel", &now, list, show, window, cx)
     }
 }
 

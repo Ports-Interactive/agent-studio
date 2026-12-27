@@ -263,17 +263,17 @@ pub fn draw(
             .child(edge(lay.right, lay.most_right, window, cx)),
         false => whole.class("over").occlude(),
     };
-    let width = match stands.wide {
-        true => lay.right,
-        false if frame::Fit::of(window).phone() => lay.page,
-        false => 380.,
-    };
-    let head = head(side, stands, px(width), window, cx);
+    let head = head(side, stands, window, cx);
     if let Some(chat) = chat {
         return whole
             .child(head)
             .child(el("div.w-chat-in").key("chat").child(Child::Any(chat)));
     }
+    let width = match stands.wide {
+        true => lay.right,
+        false if frame::Fit::of(window).phone() => lay.page,
+        false => 380.,
+    };
     let width = px(width - 2. * SIDES);
     let own = side.read(cx);
     let step = own
@@ -314,15 +314,10 @@ pub fn draw(
 /// Its edge, which makes it wider and shuts it.
 fn edge(at: f32, most: f32, window: &mut Window, cx: &mut App) -> El {
     let first = look::arranged::Arranged::default().panel.width;
-    grip(
-        "side panel",
-        at,
-        [frame::PANEL_LEAST, most],
-        first,
-        |width, cx| {
-            look::drift(cx, |own| own.panel.width = width);
-        },
-    )
+    let bounds = [frame::panel_least(window, cx), most];
+    grip("side panel", at, bounds, first, |width, cx| {
+        look::drift(cx, |own| own.panel.width = width);
+    })
     .flip(true)
     .shut(|width, cx| {
         let out = width < 190.;
@@ -332,13 +327,7 @@ fn edge(at: f32, most: f32, window: &mut Window, cx: &mut App) -> El {
     .draw(window, cx)
 }
 
-fn head(
-    side: &Entity<Side>,
-    stands: Stands,
-    width: Pixels,
-    window: &mut Window,
-    cx: &mut App,
-) -> El {
+fn head(side: &Entity<Side>, stands: Stands, window: &mut Window, cx: &mut App) -> El {
     let keys = stands.wide && !frame::tabbed(window, cx);
     let whole = el("header.head").key("side-head");
     let whole = match keys {
@@ -378,19 +367,15 @@ fn head(
     if stands.chat {
         list.push((Tab::Chat, "Chat".into(), None));
     }
-    let list = list.into_iter().map(|(of, name, more)| kit::Tab {
-        of,
-        name,
-        more,
-        mark: None,
-    });
-    let of = id.clone();
+    let list = list.into_iter().map(kit::Tab::from).collect();
+    let (of, now) = (id.clone(), stands.tab);
+    let show = move |tab, _: &mut Window, cx: &mut App| going::show_tab(&of, tab, cx);
     let list = tabs_within(
-        ("side/tabs", width),
+        "side/tabs",
         "Beside the graph",
-        &stands.tab,
-        list.collect(),
-        move |tab, _, cx| going::show_tab(&of, tab, cx),
+        &now,
+        list,
+        show,
         window,
         cx,
     );

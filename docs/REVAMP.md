@@ -99,8 +99,8 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
   `scrolled_by` with a handle of one's own; `sideways`.
 - `kit::field(&InputState, label)`, `kit::area(&TextareaState, label, rows)`, and `typed`/`typed_area` for a
   box of one's own.
-- `kit::tabs(label, &chosen, list, press)` are names of which one is chosen. In a head that can be too narrow for them
-  they are `tabs_within((id, wide), …)`: they scroll there, and the one chosen comes into view.
+- `kit::tabs(label, &chosen, list, press)` are names of which one is chosen. In a head they are
+  `tabs_within(id, …)`, since that can be too narrow for them: they scroll there, and the one chosen comes into view.
 - `kit::menu(kind, press).label(…).open(|window, cx| vec![item("Rename").icon("pencil").press(…).into(), …])`,
   `menu_here(kind, position)` for a right click. `kind` is the class `m-kind`.
 - `kit::dialog(id, title).size("small").on_close(…).child(…).foot(cancel(…)).foot(go("Save").press(…))`,
@@ -155,7 +155,8 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 - `frame::keys`: what each key does and how it is written (`keys::of(Does::New, cx)`).
 - `frame::window_keys(window)` are the window's own buttons, at the end of whatever is topmost: the tabs, or without
   those the head of the page or of the side panel. Each is as wide as Windows has it and the last ends in the very corner
-  of what they stand in, so what stands beside them in a head gives way.
+  of what they stand in, so what stands beside them in a head gives way. What lies over a head they end has its own, and
+  those beneath are out of sight (`.covered` of the sheet).
 - `sidebar::light_of(id, cx)` is a chat's one light, `sidebar::used(&row, &row, cx)` its print and account.
 - A page draws `el("div.view")` with its `header.head` and what is under it.
 

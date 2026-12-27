@@ -1,8 +1,8 @@
 //! The small controls: buttons with an icon, bars, tabs, switches and what stands beside them.
 use super::{Child, El, Press, el, icon, minus, sideways_by};
 use crate::ui;
-use gpui_kit::{App, Bounds, Hsla, Pixels, Rgba, ScrollHandle, SharedString, Window};
-use std::rc::Rc;
+use gpui_kit::{App, Bounds, Hsla, Pixels, Rgba, ScrollHandle, SharedString, Window, px};
+use std::{cell::Cell, rc::Rc};
 
 /// A color as the sheets write one.
 pub fn css(color: Hsla) -> String {
@@ -96,13 +96,12 @@ pub fn tabs<T: Clone + PartialEq + 'static>(
     list: Vec<(T, SharedString, Option<SharedString>)>,
     choose: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> El {
-    let list = list.into_iter().map(|(of, name, more)| Tab {
-        of,
-        name,
-        more,
-        mark: None,
-    });
-    tabs_marked(label, value, list.collect(), choose)
+    tabs_marked(
+        label,
+        value,
+        list.into_iter().map(Tab::from).collect(),
+        choose,
+    )
 }
 
 /// One of the names of `tabs_marked`.
@@ -112,6 +111,17 @@ pub struct Tab<T> {
     pub more: Option<SharedString>,
     /// A dot after it, by its color, and what that says.
     pub mark: Option<(&'static str, &'static str)>,
+}
+
+impl<T> From<(T, SharedString, Option<SharedString>)> for Tab<T> {
+    fn from((of, name, more): (T, SharedString, Option<SharedString>)) -> Self {
+        Self {
+            of,
+            name,
+            more,
+            mark: None,
+        }
+    }
 }
 
 /// A small dot of `color` that says something.
@@ -132,10 +142,11 @@ pub fn tabs_marked<T: Clone + PartialEq + 'static>(
     row_of(label, value, list, choose, None)
 }
 
-/// As `tabs_marked`, in a head `wide`, which can be too little for them: they scroll sideways then, and the
-/// one chosen comes into view as it is chosen and as the head gets another width.
+/// As `tabs_marked`, in a head that can have too little room for them: they scroll sideways then. The one
+/// chosen comes into view as it is chosen, and as it lies elsewhere among them or the head leaves them more or
+/// less room. Where its reader scrolls them otherwise they stay.
 pub fn tabs_within<T: Clone + PartialEq + 'static>(
-    (id, wide): (&'static str, Pixels),
+    id: &'static str,
     label: &'static str,
     value: &T,
     list: Vec<Tab<T>>,
@@ -144,22 +155,33 @@ pub fn tabs_within<T: Clone + PartialEq + 'static>(
     cx: &mut App,
 ) -> El {
     let at = list.iter().position(|own| own.of == *value);
-    let now = Some((at, list.len(), wide));
-    let room = window.use_keyed_state(id, cx, |_, _| (ScrollHandle::new(), None));
-    let (handle, comes) = room.update(cx, |(handle, seen), _| {
-        (handle.clone(), std::mem::replace(seen, now) != now)
-    });
-    let shows = comes.then(|| {
-        let view = handle.clone();
-        let shows = move |bounds, window: &mut Window, cx: &mut App| {
-            // Where the row lies is told before what is in it.
-            let view = view.bounds();
-            window.defer(cx, move |_, cx| ui::bring_into_view(bounds, view, cx));
-        };
-        Box::new(shows) as Lies
-    });
-    let own = row_of(label, value, list, choose, shows).key(id);
+    let kept = window.use_keyed_state(id, cx, |_, _| Shown::default());
+    let Shown { row, last } = kept.read(cx).clone();
+    let handle = row.clone();
+    let shows = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        // Where the row lies is known before what is in it, and how far that is scrolled is no change.
+        let within = row.bounds();
+        let from = bounds.left() - within.left() - row.offset().x;
+        let now = [from, bounds.size.width, within.size.width];
+        let is_as_it_was = last.get().is_some_and(|(before, lay)| {
+            let near = |(was, is): (&Pixels, &Pixels)| (*was - *is).abs() < px(1.);
+            before == at && lay.iter().zip(&now).all(near)
+        });
+        if !is_as_it_was {
+            last.set(Some((at, now)));
+            window.defer(cx, move |_, cx| ui::bring_into_view(bounds, within, cx));
+        }
+    };
+    let own = row_of(label, value, list, choose, Some(Box::new(shows))).key(id);
     sideways_by(id, &handle, own, window, cx)
+}
+
+/// What a row of tabs is scrolled by. And which of them came into view last, with where it began in the row, how
+/// wide it was and how wide the row.
+#[derive(Clone, Default)]
+struct Shown {
+    row: ScrollHandle,
+    last: Rc<Cell<Option<(Option<usize>, [Pixels; 3])>>>,
 }
 
 /// Told where something lies.

@@ -1,19 +1,20 @@
 //! The window's own buttons (`frame/window_keys.rs`) at the end of whatever is at its top: how wide each is,
-//! what the system takes it for, and that what stands beside them gives way to them.
+//! what the system takes it for, and that what stands beside them gives way to them. macOS draws its own, at
+//! the other end.
 use super::{go, open, workspace};
 use crate::{
     frame,
     look::{self, arranged::Tab},
     model::Place,
     panels,
-    testing::{click, place, places, settle},
+    testing::{click, place, places, reads, settle},
     workflows,
 };
 use gpui_kit::{
     Bounds, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, SharedString, TestAppContext,
     VisualTestContext, WindowControlArea, point, px, size,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// As wide as Windows has those of its own captions, which 1.x's are too.
 const WIDE: Pixels = px(46.);
@@ -21,6 +22,8 @@ const WIDE: Pixels = px(46.);
 const HAIR: Pixels = px(0.05);
 /// As wide as each letter is in a test, at the size of the window's own.
 const LETTER: f32 = 13. * 0.6;
+/// The room a row of tabs has around them for the ring of the keyboard.
+const EDGE: Pixels = px(3.);
 
 const BUTTONS: [(&str, WindowControlArea); 3] = [
     ("minimize", WindowControlArea::Min),
@@ -43,40 +46,63 @@ fn area(at: Point<Pixels>, cx: &mut VisualTestContext) -> Option<WindowControlAr
     cx.update(|window, _| window.hovered_window_control())
 }
 
+/// Assistive technology is told of them once, and the keyboard comes to no others that nobody sees.
+#[track_caller]
+fn are_told_once(says: &str, cx: &mut VisualTestContext) {
+    let all = reads(cx);
+    for name in ["Window controls", "Minimize window", "Close window"] {
+        let own: Vec<_> = all.iter().filter(|line| line.contains(name)).collect();
+        assert_eq!(own.len(), 1, "{says}: {own:?}");
+    }
+}
+
 fn near(one: Pixels, other: Pixels) -> bool {
     (one - other).abs() <= HAIR
 }
 
 /// Each is as wide as the system's, from the upper edge of what they stand in down, and the last of them ends
-/// where that does: in its very corner a press closes the window.
+/// where that does: in its very corner a press closes the window. Nothing pushes them out of a window that is
+/// as narrow as can be, beside a sidebar as wide as it can be made.
 #[gpui_kit::test]
 fn they_are_as_wide_as_the_systems_in_every_arrangement(cx: &mut TestAppContext) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
     let world = workspace("world");
     let (chat, flow) = (name(&world, "/tide"), name(&world, "/flows/ship"));
     let (_, cx) = open(world, Place::Chat(chat.clone()), cx);
-    cx.simulate_resize(size(px(1294.), px(860.)));
-    let places: [(&str, Place); 3] = [
+    let places: [(&str, Place); 4] = [
         ("a chat", Place::Chat(chat)),
         ("a page", Place::Now),
+        ("a page with tabs", Place::Usage),
         ("a workflow", Place::Workflow(flow)),
     ];
-    for (tabs, frame, side, panel) in [
-        (true, "inset", "left", "right"),
-        (true, "full", "left", "right"),
-        (true, "inset", "right", "right"),
-        (false, "inset", "left", "right"),
-        (false, "full", "left", "right"),
-        (false, "inset", "right", "right"),
-        (false, "inset", "left", "bottom"),
+    for (tabs, frame, side, panel, [wide, high, sidebar]) in [
+        (true, "inset", "left", "right", [1294., 860., 284.]),
+        (true, "full", "left", "right", [1294., 860., 284.]),
+        (true, "inset", "right", "right", [1294., 860., 284.]),
+        (false, "inset", "left", "right", [1294., 860., 284.]),
+        (false, "full", "left", "right", [1294., 860., 284.]),
+        (false, "inset", "right", "right", [1294., 860., 284.]),
+        (false, "inset", "left", "bottom", [1294., 860., 284.]),
+        (false, "inset", "left", "right", [840., 640., 420.]),
     ] {
+        cx.simulate_resize(size(px(wide), px(high)));
         cx.update(|_, cx| {
             look::set("top.tabs", tabs, cx);
             look::set("frame", frame, cx);
             look::set("side.at", side, cx);
+            look::set("side.width", sidebar, cx);
             look::set("panel.at", panel, cx);
+            // As many buttons as the head of a chat can have.
+            let head = ["archive", "snooze", "pin", "flow", "fork", "time"];
+            let head = head.into_iter().chain(["context", "more", "panel"]);
+            look::set("head", json!(head.collect::<Vec<_>>()), cx);
         });
         for (called, to) in &places {
-            let says = format!("{called}, tabs: {tabs}, {frame}, side: {side}, panel: {panel}");
+            let says = format!(
+                "{called}, {wide} wide, tabs: {tabs}, {frame}, side: {side}, panel: {panel}"
+            );
             cx.update(|_, cx| go(to.clone(), cx));
             settle(cx);
             let ends = place(if tabs { "tabs" } else { "sheet" }, cx).expect("the top");
@@ -86,8 +112,9 @@ fn they_are_as_wide_as_the_systems_in_every_arrangement(cx: &mut TestAppContext)
                 assert!(near(own.size.width, WIDE), "{says}: {own:?}");
                 assert!(near(own.top(), ends.top()), "{says}: {own:?} in {ends:?}");
                 assert!(near(own.size.height, head), "{says}: {own:?} in {ends:?}");
-                let before = own.left() - WIDE * at as f32;
-                assert!(near(before, ends.right() - WIDE * 3.), "{says}: {own:?}");
+                let first = own.left() - WIDE * at as f32;
+                let ends = ends.right() - WIDE * 3.;
+                assert!(near(first, ends), "{says}: {own:?}, not from {ends:?}");
             }
             // To its first and its last pixel, but where the edge of a sidebar beside it is dragged.
             let edge = px(if side == "right" { 6. } else { 1. });
@@ -97,6 +124,7 @@ fn they_are_as_wide_as_the_systems_in_every_arrangement(cx: &mut TestAppContext)
                     assert_eq!(now, Some(is), "{says}: at {x} of {own:?}");
                 }
             }
+            are_told_once(&says, cx);
         }
     }
 }
@@ -104,6 +132,9 @@ fn they_are_as_wide_as_the_systems_in_every_arrangement(cx: &mut TestAppContext)
 /// Customize stands at the end of the window, and what it lies beside keeps them.
 #[gpui_kit::test]
 fn they_stay_while_the_window_is_customized(cx: &mut TestAppContext) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
     let world = workspace("world");
     let chat = name(&world, "/tide");
     let (_, cx) = open(world, Place::Chat(chat), cx);
@@ -121,20 +152,43 @@ fn they_stay_while_the_window_is_customized(cx: &mut TestAppContext) {
             "{own:?} in {ends:?}"
         );
         assert_eq!(area(own[2].center(), cx), Some(WindowControlArea::Close));
+        are_told_once("customized", cx);
     }
 }
 
-/// The tabs `names` of the head that holds the row `row`, in the order they stand.
-fn tabs(row: &str, names: &[&str], cx: &mut VisualTestContext) -> Vec<(String, Bounds<Pixels>)> {
-    let within = place(row, cx).unwrap_or_else(|| panic!("there is no {row}"));
-    let all = places("tab/", cx).into_iter().filter(|(name, own)| {
-        names.contains(&&name["tab/".len()..]) && near(own.center().y, within.center().y)
-    });
-    let mut all: Vec<_> = all.collect();
-    all.sort_by_key(|(_, own)| own.left());
-    let own: Vec<&str> = all.iter().map(|(name, _)| &name["tab/".len()..]).collect();
-    assert_eq!(own, names);
-    all
+/// In a window too narrow for both the panel lies over the page, whose head ends with them: they end its own
+/// then, and what closes it is none of them.
+#[gpui_kit::test]
+fn a_side_panel_over_the_page_ends_with_them(cx: &mut TestAppContext) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let world = workspace("world");
+    let chat = name(&world, "/tide");
+    let (_, cx) = open(world, Place::Chat(chat.clone()), cx);
+    cx.simulate_resize(size(px(840.), px(640.)));
+    for at in ["right", "bottom"] {
+        cx.update(|_, cx| {
+            look::set("top.tabs", false, cx);
+            look::set("panel.at", at, cx);
+            panels::show(&chat, Tab::Work, None, cx);
+        });
+        settle(cx);
+        let [panel, sheet] = ["panel", "sheet"].map(|name| place(name, cx).expect(name));
+        assert!(near(panel.right(), sheet.right()), "{panel:?} in {sheet:?}");
+        for (own, (_, is)) in buttons(cx).iter().zip(BUTTONS) {
+            let within = own.left() > panel.left() && near(own.top(), panel.top());
+            assert!(within, "{own:?} in {panel:?}");
+            assert_eq!(area(own.center(), cx), Some(is));
+        }
+        are_told_once(at, cx);
+        let closes = place("panel/close", cx).unwrap().center();
+        assert_eq!(area(closes, cx), None, "a press there is the window's");
+        click("panel/close", cx);
+        assert_eq!(place("panel/close", cx), None);
+        assert!(near(buttons(cx)[2].right(), sheet.right()));
+        are_told_once(at, cx);
+    }
 }
 
 /// A head that has a row of tabs beside the window's buttons, with what closes what it is of.
@@ -146,53 +200,69 @@ struct Head {
     closes: &'static str,
 }
 
-/// Whether the tab `chosen` shows whole in its row, each has room for its name, and none runs into another,
-/// into what closes them or into the window's buttons.
-#[track_caller]
-fn give_way(head: &Head, chosen: &str, cx: &mut VisualTestContext) {
-    let &Head {
-        row,
-        names,
-        around,
-        closes,
-    } = head;
-    let all = tabs(row, names, cx);
-    for (name, own) in &all {
-        let least = px(LETTER * (name.len() - "tab/".len()) as f32 + around);
-        assert!(own.size.width >= least - HAIR, "{name} is cut: {own:?}");
+impl Head {
+    /// Its tabs, in the order they stand.
+    #[track_caller]
+    fn tabs(&self, cx: &mut VisualTestContext) -> Vec<(String, Bounds<Pixels>)> {
+        let row = place(self.row, cx).unwrap_or_else(|| panic!("there is no {}", self.row));
+        let all = places("tab/", cx).into_iter();
+        let all = all.map(|(name, own)| (name["tab/".len()..].to_owned(), own));
+        let mut all: Vec<_> = all
+            .filter(|(name, own)| {
+                self.names.contains(&&**name) && near(own.center().y, row.center().y)
+            })
+            .collect();
+        all.sort_by_key(|(_, own)| own.left());
+        let own: Vec<&str> = all.iter().map(|(name, _)| &**name).collect();
+        assert_eq!(own, self.names);
+        all
     }
-    for pair in all.windows(2) {
-        let [(one, left), (other, right)] = pair else {
-            unreachable!()
-        };
+
+    /// Each tab has room for its name, `chosen` is in sight, whole or from where it begins, and nothing runs into
+    /// another tab, into what closes them, into the window's buttons or out of the window.
+    #[track_caller]
+    fn gives_way(&self, chosen: &str, cx: &mut VisualTestContext) {
+        let all = self.tabs(cx);
+        for (name, own) in &all {
+            let least = px(LETTER * name.len() as f32 + self.around);
+            assert!(own.size.width >= least - HAIR, "{name} is cut: {own:?}");
+        }
+        for pair in all.windows(2) {
+            let meets = pair[0].1.right() <= pair[1].1.left() + HAIR;
+            assert!(meets, "one runs into the next: {pair:?}");
+        }
+        let [row, closes] = [self.row, self.closes].map(|name| place(name, cx).expect(name));
         assert!(
-            left.right() <= right.left() + HAIR,
-            "{one} {left:?} runs into {other} {right:?}"
+            row.right() <= closes.left() + HAIR,
+            "{row:?} runs into {closes:?}"
         );
+        let end = place("sheet", cx).unwrap().right();
+        let end = match cfg!(target_os = "macos") {
+            true => end,
+            false => {
+                let [first, .., last] = buttons(cx);
+                assert!(
+                    near(last.right(), end),
+                    "{last:?} ends elsewhere than {end:?}"
+                );
+                first.left()
+            }
+        };
+        assert!(closes.right() <= end + HAIR, "{closes:?} runs into {end:?}");
+        let (_, own) = all.iter().find(|(name, _)| name == chosen).expect(chosen);
+        let begins = own.left() >= row.left() - HAIR;
+        let shows = match own.size.width > row.size.width {
+            true => near(own.left(), row.left()),
+            false => begins && own.right() <= row.right() + HAIR,
+        };
+        assert!(shows, "{chosen} is out of sight: {own:?} in {row:?}");
     }
-    let (within, closes) = (place(row, cx).unwrap(), place(closes, cx).unwrap());
-    let [first, .., last] = buttons(cx);
-    let window = cx.update(|window, _| window.viewport_size());
-    assert!(
-        within.right() <= closes.left() + HAIR,
-        "{within:?} runs into {closes:?}"
-    );
-    assert!(
-        closes.right() <= first.left() + HAIR,
-        "{closes:?} runs into {first:?}"
-    );
-    assert!(
-        last.right() <= window.width,
-        "{last:?} is out of the window"
-    );
-    let (_, own) = all
-        .iter()
-        .find(|(name, _)| name[4..] == *chosen)
-        .expect(chosen);
-    // One longer than the row begins there.
-    let ends = own.right() <= within.right() + HAIR || own.size.width > within.size.width;
-    let shows = own.left() >= within.left() - HAIR && ends;
-    assert!(shows, "{chosen} is out of sight: {own:?} in {within:?}");
+}
+
+/// Makes what stands at the right `wide`, as dragging its edge does.
+fn makes(wide: f32, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| look::change(cx, |own| own.panel.width = wide));
+    settle(cx);
 }
 
 /// Without tabs above, the buttons end the head of the side panel, whose tabs draw together there and then
@@ -215,83 +285,50 @@ fn the_tabs_of_the_side_panel_give_way_to_them(cx: &mut TestAppContext) {
     };
     cx.update(|_, cx| look::set("top.tabs", false, cx));
     for wide in [230., 300., 400., 480., 650.] {
-        cx.update(|_, cx| look::set("panel.width", wide, cx));
+        makes(wide, cx);
         for (tab, name) in [
             (Tab::Details, "Details"),
             (Tab::Work, "Work"),
             (Tab::Results, "Results"),
         ] {
             shows(tab, cx);
-            give_way(&head, name, cx);
+            head.gives_way(name, cx);
         }
     }
-    // Made narrower, the one that shows stays in view.
+    // Made narrower, the one that shows stays in view, and as the buttons come beside it.
     shows(Tab::Details, cx);
-    for wide in [400., 320., 250.] {
-        cx.update(|_, cx| look::set("panel.width", wide, cx));
+    for wide in [400., 320., 230.] {
+        makes(wide, cx);
+        head.gives_way("Details", cx);
+    }
+    makes(300., cx);
+    for tabs in [true, false] {
+        cx.update(|_, cx| look::set("top.tabs", tabs, cx));
         settle(cx);
-        give_way(&head, "Details", cx);
+        if !tabs {
+            head.gives_way("Details", cx);
+        }
     }
     // Where its reader has them, whatever is drawn anew.
-    let within = place("panel/tabs", cx).unwrap();
-    cx.simulate_mouse_move(within.center(), None, Modifiers::default());
+    let row = place(head.row, cx).unwrap();
+    cx.simulate_mouse_move(row.center(), None, Modifiers::default());
     cx.simulate_event(ScrollEvent {
-        position: within.center(),
+        position: row.center(),
         delta: ScrollDelta::Pixels(point(px(400.), px(0.))),
         ..ScrollEvent::default()
     });
     settle(cx);
-    let there = tabs(head.row, head.names, cx);
-    assert!(
-        near(there[0].1.left(), within.left()),
-        "{there:?} in {within:?}"
-    );
+    let there = head.tabs(cx);
+    let first = there[0].1.left();
+    assert!(near(first, row.left() + EDGE), "{there:?} in {row:?}");
     cx.update(|window, _| window.refresh());
     settle(cx);
-    assert_eq!(tabs(head.row, head.names, cx), there);
+    assert_eq!(head.tabs(cx), there);
 }
 
-/// In a window too narrow for both the panel lies over the page, whose head ends with them: they end its own
-/// then, and what closes it is none of them.
-#[gpui_kit::test]
-fn a_side_panel_over_the_page_ends_with_them(cx: &mut TestAppContext) {
-    let world = workspace("world");
-    let chat = name(&world, "/tide");
-    let (_, cx) = open(world, Place::Chat(chat.clone()), cx);
-    cx.simulate_resize(size(px(840.), px(640.)));
-    for at in ["right", "bottom"] {
-        cx.update(|_, cx| {
-            look::set("top.tabs", false, cx);
-            look::set("panel.at", at, cx);
-            panels::show(&chat, Tab::Work, None, cx);
-        });
-        settle(cx);
-        let [panel, sheet] = ["panel", "sheet"].map(|name| place(name, cx).expect(name));
-        assert!(near(panel.right(), sheet.right()), "{panel:?} in {sheet:?}");
-        for (own, (_, is)) in buttons(cx).iter().zip(BUTTONS) {
-            assert!(
-                own.left() > panel.left() && near(own.top(), panel.top()),
-                "{own:?}"
-            );
-            assert_eq!(area(own.center(), cx), Some(is));
-        }
-        let closes = place("panel/close", cx).unwrap().center();
-        assert_eq!(area(closes, cx), None, "a press there is the window's");
-        click("panel/close", cx);
-        assert_eq!(place("panel/close", cx), None);
-        assert!(near(buttons(cx)[2].right(), sheet.right()));
-    }
-}
-
-/// As those beside a workflow's graph do.
+/// As those beside a workflow's graph do, also with the way back from a step before them.
 #[gpui_kit::test]
 fn the_tabs_beside_a_workflow_give_way_to_them(cx: &mut TestAppContext) {
-    let head = Head {
-        row: "side/tabs",
-        names: &["Workflow", "Runs", "Chat"],
-        around: 18.,
-        closes: "side/close",
-    };
     let world = workspace("world");
     let flow = name(&world, "/flows/ship");
     let (_, cx) = open(world, Place::NewChat, cx);
@@ -301,9 +338,22 @@ fn the_tabs_beside_a_workflow_give_way_to_them(cx: &mut TestAppContext) {
         workflows::open(&flow, cx);
     });
     settle(cx);
-    for wide in [230., 300., 400., 480.] {
-        cx.update(|_, cx| look::set("panel.width", wide, cx));
-        settle(cx);
-        give_way(&head, "Workflow", cx);
+    for (chosen, names) in [
+        ("Workflow", &["Workflow", "Runs", "Chat"]),
+        ("Agent", &["Agent", "Runs", "Chat"]),
+    ] {
+        if chosen == "Agent" {
+            click("card/n2", cx);
+        }
+        let head = Head {
+            row: "side/tabs",
+            names,
+            around: 18.,
+            closes: "side/close",
+        };
+        for wide in [480., 400., 300., 230.] {
+            makes(wide, cx);
+            head.gives_way(chosen, cx);
+        }
     }
 }

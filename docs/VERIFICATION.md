@@ -1,5 +1,33 @@
 # Verification — 2026-09-08
 
+## Now keeps the chats that were read, on 2.0 — 2026-12-27
+
+The user, on 2.0.3: "I noticed that chats that I had read but still active doesn't show up on the inbox anymore, can you fix that?" The inbox is Now, whose icon that is.
+
+- Cause: a chat stood on Now by its light alone. One that finished has a light until it is opened and none after, so reading it took it off the page, though it stays in Chats until it is moved to History. The design has it so, and nobody had asked for it.
+- Change (`native/src/now`, `standings` in `native/src/sidebar/top.rs`): every chat of Chats that has nothing new stands under **Read**, beneath Finished in the same column, or after it as a list. Each is a card of its name and project with Move to history at its end, smaller than what is new, in the order the list has them. What is new and the count on the app's icon are as they were. The design's page here has the group too (`pages.js`).
+- Found on the way, and mended with it:
+  - Undo of a move to History left the page it was done from and opened the chat, where that was the one the page leads back to: with this change the usual case, a chat that was just read. It did so before from the list as well, while Settings or Usage showed.
+  - A chat in a worktree was named by the worktree's folder on Now's cards, on the look at a chat in the list and in the search ("i-don-t-like-the-finished-35b1bd"), where the list has it under its project: 16 of the 27 chats of the user's last day.
+  - Try again on a chat nobody had opened since it failed said that the message to answer was gone (since 2.0.0): the window holds the few chats shown last whole, and went over one it had yet to read. It reads that first now, and says why where it cannot. Two quick presses went twice; the chat is held from the first until its next reply is there.
+  - A comparison counted as read once its first run was, and its card had the steps, the limit and Try again of that run, whatever the others did (since 2.0.0). It goes by the run its light is about and is read with all that show, and a run that shows by itself tells of itself.
+  - To history on a finished card did nothing while a chat its agent started still replied, and is not there then. Whoever puts one away with the keyboard goes on to the next one's button, as in the list, and Ctrl and the middle button open a card's chat in a tab of its own.
+  - A chat left for At work and came back as the app compacted it by itself, an hour after it was used. It stays where it stands, and the numbers of the sidebar's line do not count that as work.
+- What came of a reply that ended is told by the next look at its chat, up to 100 ms later, and of another computer's once that has said whether a Monitor goes on there, up to 15 seconds. The chat had no light meanwhile and would have stood under Read first. It works until then, on its row as well, and whoever read it meanwhile hears of no news after.
+- Reviewed by GPT-6.3-Astra at max reasoning, which had the request and the diffs alone, five times: of its 35 findings 29 are mended here and one by the chat that keeps the steps of a chat that waits. The gravest were in Try again as this change had made it: an answer that came from another computer while the chat was read would have gone for the reply that failed. Left, each as it was before:
+  - the order of the design's page where its list is arranged in other ways;
+  - a folder of chats that all started others is looked through once for each, which takes thousands of them to be felt;
+  - Undo opens a chat that was on screen as it went, though its user went to another page in those six seconds;
+  - a comparison another computer begins is read as it comes to stand where its first run is open, in a hidden window as well;
+  - the alert of another computer's reply may come seconds after that was read here.
+- Tests: what ended, failed and was stopped, each opened from Now and back; one that ended before the app started; one that goes on and ends again; as columns and as a list; moved by the pointer and by the keyboard, one after another, with the page still under the pointer; taken back; a chat whose started chat still replies; tried again, while it is read, twice, deleted, changed and answered elsewhere meanwhile; comparisons. A film of every board drawn holds that no chat stands under Read on its way from Working, nor twice, nor nowhere. With each of 54 parts of the change left out alone, a test fails, or never ends: without one a card reads its chat again with every drawing.
+- In a real window on a desktop nobody sees, `native-window-smoke` has a new step: a chat with nothing new is opened from Now, is there still, is moved to History there, and Undo brings it back while the page stays. All 15 of its steps pass, and the 8 of `native-reply-smoke` with a real Claude (Haiku). Before the reviews one run of the first had lost a Ctrl+N beside 18 chats at work, and the same program passed twice after.
+- Looked at: the window over the sample world beside the design's page in the first look, the light one, Pixels and Terminal, where only the order of two chats and the colors of accounts differ; as a list, 940 and 420 pixels wide, after the new one was opened, after one was moved, and with the pointer and the keyboard on a button. And over the user's own 27 chats of the day before, kept on the computer.
+- Speed, on a processor other chats kept at 100%, before the reviews: a change of any chat draws the whole window with Now in 0.8 ms without a chat, in 7 with 30 that were read, 10 with 100 and 54 with 300, their rows in the list among it. A start of the app moves all of them to History, and the user has 28 a day.
+- Checks on Windows 11, beside other chats' builds, on the code merged with the three changes that landed the same day: `native`: 1,911 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`. The page's 238 unit tests that read the sources or the documents.
+- Mine to choose, not confirmed: the name of the group, that its cards leave out the answer's words, that they stand in the order of the list and not by when they were read, and that the lights of the sidebar's line leave them out.
+- 1.x has no such page.
+
 ## A rounded square shows under the pointer on the window's buttons, on 2.0 — 2026-12-27
 
 The user, once the buttons were as wide as Windows has them (the entry of that is further below): "Can you make the hover effect in a "squared" shape, centered and rounded?"

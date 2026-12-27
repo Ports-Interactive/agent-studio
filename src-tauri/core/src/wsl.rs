@@ -492,7 +492,7 @@ pub async fn claude_sessions(
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         let output = command.output().await.ok()?;
-        String::from_utf8(output.stdout).ok()
+        Some(String::from_utf8_lossy(&output.stdout).into_owned())
     }
     #[cfg(not(windows))]
     {

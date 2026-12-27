@@ -188,7 +188,9 @@ impl Frame {
             tab: Tab::Work,
             at: None,
         });
-        if !own.tabs.contains(&panel.tab)
+        // What something led to shows without its tab, which its reader took away.
+        if panel.at.is_none()
+            && !own.tabs.contains(&panel.tab)
             && let Some(first) = own.tabs.first()
         {
             panel.tab = *first;

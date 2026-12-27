@@ -344,10 +344,12 @@ impl Head {
         };
         assert!(closes.right() <= end + HAIR, "{closes:?} runs into {end:?}");
         let (_, own) = all.iter().find(|(name, _)| name == chosen).expect(chosen);
-        let begins = own.left() >= row.left() - HAIR;
+        // How far the row is scrolled is drawn by whole pixels of the display.
+        let drawn = px(0.5) + HAIR;
+        let begins = own.left() >= row.left() - drawn;
         let shows = match own.size.width > row.size.width {
-            true => near(own.left(), row.left()),
-            false => begins && own.right() <= row.right() + HAIR,
+            true => (own.left() - row.left()).abs() <= drawn,
+            false => begins && own.right() <= row.right() + drawn,
         };
         assert!(shows, "{chosen} is out of sight: {own:?} in {row:?}");
     }

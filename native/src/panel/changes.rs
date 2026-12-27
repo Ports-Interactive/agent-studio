@@ -6,7 +6,7 @@ use crate::{
     frame::At,
     history,
     kit::{Child, El, el, ib_of, icon, nums, tabs},
-    look::arranged::Tab,
+    look::{HasLook, arranged::Tab},
     model::HasModel,
     panels,
     work::{
@@ -74,10 +74,17 @@ fn newest_first(of: &Of, files: &[Changed], cx: &App) -> Vec<Changed> {
     files
 }
 
-/// How many files the chat changed, and the agent's memories.
+/// Whether the memories an agent wrote stand among what it changed: they do for a reader who has no tab
+/// of their own for them.
+fn has_memories(cx: &App) -> bool {
+    !cx.own().tabs.contains(&Tab::Memory)
+}
+
+/// How many files the chat changed, with its agent's memories where those stand among them.
 pub fn count(of: &Of, cx: &mut App) -> usize {
     let own = of_chat(of, cx);
-    own.files.standing().count() + own.memories.standing().count()
+    let memories = own.memories.standing().filter(|_| has_memories(cx));
+    own.files.standing().count() + memories.count()
 }
 
 /// The folder paths show within.
@@ -176,6 +183,8 @@ pub struct Shown<'a> {
     pub first: bool,
     /// What leads to all of it, and whether the project has it.
     pub whole: Option<At>,
+    /// What it is called and what all of it is, for one that is no file of the project.
+    pub called: Option<(SharedString, &'static str)>,
 }
 
 /// One changed file: folded to its name, or with its lines. The whole file is a press away.
@@ -185,9 +194,14 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
         version,
         first,
         whole,
+        called,
     } = shown;
     let undone = file.undone;
     let path = file.path.clone();
+    let (name, leads) = called.unwrap_or_else(|| {
+        let name = file_name(&path).to_owned();
+        (name.into(), "Whole file")
+    });
     // It is known by its place in the folder.
     let own = relative_path(&path, folder(of, cx).as_deref());
     let open = of
@@ -207,7 +221,7 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
         0 => format!("+{added}"),
         _ => format!("+{added} {}", crate::kit::minus(removed as usize)),
     });
-    let mut says = vec![file_name(&path).to_owned()];
+    let mut says = vec![name.to_string()];
     says.extend(words(file).map(str::to_owned));
     says.extend(came);
     let says = says.join(", ");
@@ -225,11 +239,7 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
                 .class("turn")
                 .class_if(open, "down"),
         )
-        .child(
-            el("span")
-                .class_if(undone, "undone")
-                .child(file_name(&path).to_owned()),
-        )
+        .child(el("span").class_if(undone, "undone").child(name))
         .children(small)
         .children(counts)
         .press(move |_, _, cx| {
@@ -239,10 +249,10 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
         });
     let id = of.id.clone();
     let tab = cx.model().frame.read(cx).panel(&id, cx).tab;
-    let leads = whole
+    let whole = whole
         .filter(|_| !undone && file.kind != ChangeKind::Deleted)
         .map(|at| {
-            ib_of("file-text", 14., "Whole file")
+            ib_of("file-text", 14., leads)
                 .key(SharedString::from(format!("file/{own}/whole")))
                 .class("file-whole")
                 .press(move |_, _, cx| panels::show(&id, tab, Some(at.clone()), cx))
@@ -260,7 +270,7 @@ pub fn file(of: &Of, shown: Shown, window: &mut Window, cx: &mut App) -> El {
     el("div.file")
         .class_if(open, "open")
         .child(sum)
-        .children(leads)
+        .children(whole)
         .children(lines)
 }
 
@@ -292,6 +302,7 @@ fn listed(
             version: (Rc::as_ptr(parted).addr(), at),
             first: opens && at == 0,
             whole: whole(of, own, cx),
+            called: None,
         };
         all.push(file(of, shown, window, cx).into());
     }
@@ -299,7 +310,7 @@ fn listed(
 }
 
 /// What the chat changed: all of it, or what one reply did, the last one that changed something where
-/// `at` names none, with its memories first where they were asked for.
+/// `at` names none.
 pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let has_folder = folder(of, cx).is_some();
     if at.is_none() && of.side.read(cx).changes.map && has_folder {
@@ -312,7 +323,6 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
         all.extend(map::draw(of, window, cx));
         return all;
     }
-    let remembers = at.is_some_and(|at| at.kind == "memories");
     let chosen = at.map(|at| at.id.clone());
     let chosen = chosen.filter(|id| of.chat.read(cx).message(id).is_some());
     let reply = chosen.or_else(|| last(of, cx));
@@ -353,34 +363,25 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
         .child(nums(added, removed))
         .children(as_map);
     let mut all: Vec<Child> = vec![top.into()];
-    let remembered = {
-        let mut own: Vec<Child> = Vec::new();
-        if !memories.files.is_empty() {
-            let count = el("small").child(memories.files.len().to_string());
-            own.push(el("h4").child("Memories").child(count).into());
-            own.extend(listed(of, &memories.files, &parted, remembers, window, cx));
-        }
-        own
-    };
     let shown = if whole {
         newest_first(of, &files.files, cx)
     } else {
         files.files.clone()
     };
-    let edited = listed(of, &shown, &parted, !remembers, window, cx);
-    let (first, then) = match remembers {
-        true => (remembered, edited),
-        false => (edited, remembered),
-    };
-    all.extend(first);
-    if files.files.is_empty() && memories.files.is_empty() {
+    all.extend(listed(of, &shown, &parted, true, window, cx));
+    let remembers = has_memories(cx) && !memories.files.is_empty();
+    if files.files.is_empty() && !remembers {
         let says = match files.recorded || reply.is_none() {
             true => "No file has changed.",
             false => "What it changed was not recorded.",
         };
         all.push(el("p.none").child(says).into());
     }
-    all.extend(then);
+    if remembers {
+        let count = el("small").child(memories.files.len().to_string());
+        all.push(el("h4").child("Memories").child(count).into());
+        all.extend(listed(of, &memories.files, &parted, false, window, cx));
+    }
     if files.limited {
         all.push(el("p.none").child("Some changes were not recorded.").into());
     }

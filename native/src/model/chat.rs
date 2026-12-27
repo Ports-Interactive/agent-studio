@@ -529,6 +529,7 @@ fn light(mut message: Message) -> Message {
         .blocks
         .retain(|block| matches!(block, Block::Markdown { .. }));
     message.file_changes = None;
+    message.memory = None;
     message.artifacts = without_pages(message.artifacts);
     message
 }
@@ -976,6 +977,7 @@ fn without_work(message: &Message) -> Message {
         prompt_tokens_estimate: message.prompt_tokens_estimate,
         duration_ms: message.duration_ms,
         time_spent: None,
+        memory: None,
         settings: message.settings.clone(),
         model_name: message.model_name.clone(),
         author_name: message.author_name.clone(),

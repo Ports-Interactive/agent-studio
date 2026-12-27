@@ -43,6 +43,7 @@ import {
   type GoalSnapshot,
   type ReviewRequest,
 } from './codex-goals.ts';
+import { memoryUseSchema, type MemoryUse } from './memory-use.ts';
 import { timeSpentSchema, type TimeSpent } from './time-spent.ts';
 import { interimSchema, interimTexts, restingSchema } from './persistent-mode.ts';
 import { inputTemplatesSchema } from './input-templates.ts';
@@ -292,6 +293,8 @@ export const messageSchema = z
     durationMs: z.number().optional(),
     // Where that time went, as the computer that ran the reply measured it.
     timeSpent: timeSpentSchema.optional(),
+    // What its model was given of instructions and memories, and the memories its commands wrote.
+    memory: memoryUseSchema.optional(),
     settings: chatSettingsSchema.optional(),
     modelName: z.string().optional(),
     authorName: z.string().optional(),
@@ -540,6 +543,7 @@ export type RunEvent = TokenUsage & {
     | 'takeover'
     | 'usagelimit'
     | 'timespent'
+    | 'memory'
     | 'rerouted'
     | 'goal';
   id?: string;
@@ -578,6 +582,7 @@ export type RunEvent = TokenUsage & {
   nativeWorkflows?: NativeWorkflows;
   usageLimit?: UsageLimit;
   timeSpent?: TimeSpent;
+  memory?: MemoryUse;
   rerouted?: Rerouted;
   goal?: GoalSnapshot;
 };

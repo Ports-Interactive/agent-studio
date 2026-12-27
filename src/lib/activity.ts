@@ -19,6 +19,7 @@ import { reasoningBlockSchema, mergeReasoningBlocks } from './reasoning.ts';
 import { usageLimitSchema, latestUsageLimit } from './usage-limits.ts';
 import { reroutedSchema } from './reroutes.ts';
 import { goalSnapshotSchema, latestGoal } from './codex-goals.ts';
+import { memoryUseSchema, latestMemoryUse } from './memory-use.ts';
 import { timeSpentSchema, latestTimeSpent } from './time-spent.ts';
 import { latestResting, mergeInterim, restOf } from './persistent-mode.ts';
 import { mergeImages, storedImageSchema } from './images.ts';
@@ -433,6 +434,12 @@ export function applyRunEvent(message: Message, event: RunEvent): 'clock' | void
     // A running reply's reading, which nobody waits for; its last arrives with the reply's end.
     return 'clock';
   }
+  if (event.kind === 'memory') {
+    const parsed = memoryUseSchema.safeParse(event.memory);
+    if (message.role === 'assistant' && parsed.success && parsed.data.runId === message.runId)
+      message.memory = latestMemoryUse(message.memory, parsed.data);
+    return;
+  }
   if (event.kind === 'reasoning') {
     const parsed = reasoningBlockSchema.safeParse({ ...event, type: 'reasoning' });
     if (message.role !== 'assistant' || !parsed.success) return;
@@ -752,6 +759,18 @@ export function retainRunEvent(events: RunEvent[], event: RunEvent) {
       events[index] = {
         kind: 'timespent',
         timeSpent: latestTimeSpent(events[index].timeSpent, parsed.data),
+      };
+    return;
+  }
+  if (event.kind === 'memory') {
+    const parsed = memoryUseSchema.safeParse(event.memory);
+    if (!parsed.success) return;
+    const index = events.findIndex((e) => e.kind === 'memory');
+    if (index < 0) events.push({ kind: 'memory', memory: parsed.data });
+    else
+      events[index] = {
+        kind: 'memory',
+        memory: latestMemoryUse(events[index].memory, parsed.data),
       };
     return;
   }

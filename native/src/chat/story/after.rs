@@ -1,5 +1,5 @@
 //! What a finished reply took and changed, in one quiet line that opens the side panel, and what can be
-//! done with it.
+//! done with it. Below that stand the skills it used and the memories it wrote, by name.
 use super::{
     told_time, took,
     tree::{Leaf, leaf},
@@ -9,14 +9,25 @@ use crate::{
     composer,
     frame::{self, At},
     history,
-    kit::{El, copy, el, ib, many, minus},
+    kit::{El, copy, el, ib, icon, many, minus, nums},
     look::arranged::Tab,
     model::{HasModel, Message, Status},
+    panel::{at_memory, at_skill, moment_name},
     ui::made_of,
     usage,
-    work::{self, plan::progress, timeline::answer},
+    work::{
+        self,
+        changes::ChangeKind,
+        known::{self, Known, Written},
+        plan::progress,
+        timeline::answer,
+    },
 };
-use gpui_kit::{App, Window};
+use gpui_kit::{App, SharedString, Window};
+
+/// How many names of written memories the line says, and how many its hint tells of any.
+const NAMED: usize = 4;
+const TOLD: usize = 12;
 
 /// What a reply takes from its reader now.
 #[derive(Clone, Copy, Debug, Hash, PartialEq)]
@@ -83,8 +94,115 @@ pub fn after(of: &Of, cx: &mut App) -> Option<Leaf> {
     Some(line.shows_more(of.message.clone()))
 }
 
+/// Some names, one below the other, and how many more there are.
+fn names<'a>(all: impl Iterator<Item = &'a SharedString>) -> String {
+    let all: Vec<&str> = all.map(|name| name.as_ref()).collect();
+    let mut told = all[..all.len().min(TOLD)].join("\n");
+    if all.len() > TOLD {
+        told.push_str(&format!("\nand {} more", all.len() - TOLD));
+    }
+    told
+}
+
+/// Shows what the reply knew in the side panel, or one of these.
+fn shows(at: At) -> impl Fn(&crate::kit::Press, &mut Window, &mut App) + 'static {
+    move |_, _, cx| frame::show_in_panel(Tab::Memory, Some(at.clone()), cx)
+}
+
+/// What leads to the memories the reply only opened, and how many they are in words.
+fn opened(of: &Of, known: &Known) -> (El, String) {
+    let own = el("button")
+        .key(of.key("after/read"))
+        .title(names(known.read.iter().map(|own| &own.name)))
+        .press(shows(At::of("reply", of.message.clone())));
+    (own, many(known.read.len(), "memory read", "memories read"))
+}
+
+/// The line below that, for a reply that used a skill or wrote a memory.
+pub fn knew(of: &Of, cx: &mut App) -> Option<Leaf> {
+    let message = of.read(cx).filter(|message| !message.is_running())?;
+    let version = message.changes;
+    if !known::of_reply(of, cx).is_named() {
+        return None;
+    }
+    let own = of.clone();
+    let draw = move |line: El, _: &mut Window, cx: &mut App| {
+        let known = known::of_reply(&own, cx);
+        line.children(named(&own, &known))
+    };
+    Some(leaf(of.key("knew"), version, || el("div.after.knew"), draw))
+}
+
+/// What became of a memory, after its name.
+fn became(own: &Written) -> Option<El> {
+    match own.file.kind {
+        ChangeKind::Added => Some(el("small").child("New")),
+        ChangeKind::Deleted => Some(el("small.gone").child("Deleted")),
+        _ => {
+            let (added, removed) = own.file.counts?;
+            Some(nums(added as usize, removed as usize))
+        }
+    }
+}
+
+fn named(of: &Of, known: &Known) -> Vec<El> {
+    let mut all: Vec<El> = Vec::new();
+    let when = |what: &str, at: Option<u64>| match at {
+        Some(at) => format!("{what}, {}", moment_name(at)),
+        None => what.to_owned(),
+    };
+    for (at, skill) in known.skills.iter().enumerate() {
+        all.push(
+            el("button")
+                .key(of.key(format_args!("after/skill/{}", skill.name)))
+                .title(when("Skill", skill.at))
+                .children((at == 0).then(|| icon("sparkles", 14.)))
+                .child(el("span").child(skill.name.clone()))
+                .press(shows(at_skill(&of.message, &skill.name))),
+        );
+    }
+    let wrote: Vec<&Written> = known.named().collect();
+    for (at, own) in wrote.iter().take(NAMED).enumerate() {
+        // Of one that is gone only the lines it had are there to show.
+        let leads = match own.file.kind {
+            ChangeKind::Deleted => At::of("reply", of.message.clone()),
+            _ => at_memory(&of.message, &own.memory.path),
+        };
+        all.push(
+            el("button")
+                .key(of.key(format_args!("after/wrote/{}", own.memory.name)))
+                .title(when("Written", own.memory.at))
+                .children((at == 0).then(|| icon("brain", 14.)))
+                .child(el("span").child(own.memory.name.clone()))
+                .children(became(own))
+                .press(shows(leads)),
+        );
+    }
+    if wrote.len() > NAMED {
+        let more = wrote[NAMED..].iter().map(|own| &own.memory.name);
+        all.push(
+            el("button")
+                .key(of.key("after/wrote"))
+                .title(names(more))
+                .child(format!("{} more", wrote.len() - NAMED))
+                .press(shows(At::of("reply", of.message.clone()))),
+        );
+    }
+    if !known.read.is_empty() {
+        let (own, says) = opened(of, known);
+        // The icon tells what is counted where no name beside it does.
+        all.push(
+            own.says(says)
+                .children(wrote.is_empty().then(|| icon("brain", 14.)))
+                .child(format!("{} read", known.read.len())),
+        );
+    }
+    all
+}
+
 fn fill(of: &Of, line: El, cx: &mut App) -> El {
     let edited = work::edited_by(of, cx);
+    let known = known::of_reply(of, cx);
     let Some(message) = of.read(cx) else {
         return line;
     };
@@ -106,8 +224,7 @@ fn fill(of: &Of, line: El, cx: &mut App) -> El {
     };
     let key = |part: &str| of.key(format_args!("after/{part}"));
     let cost = spent.cost();
-    let known = taken.is_some() || cost.is_some();
-    let time = known.then(|| {
+    let time = (taken.is_some() || cost.is_some()).then(|| {
         el("button")
             .key(key("time"))
             .title("Time and cost")
@@ -124,13 +241,10 @@ fn fill(of: &Of, line: El, cx: &mut App) -> El {
             .children((del > 0).then(|| el("b.del").child(minus(del as usize))))
             .press(show(Tab::Changes, Some("reply")))
     });
-    let memories = edited.memories.files.len();
-    let remembered = (memories > 0).then(|| {
-        el("button")
-            .key(key("memories"))
-            .title("What it wrote down for later")
-            .child(many(memories, "memory", "memories"))
-            .press(show(Tab::Changes, Some("memories")))
+    // What it only opened stands here where nothing is named below.
+    let read = (!known.read.is_empty() && !known.is_named()).then(|| {
+        let (own, says) = opened(of, &known);
+        own.child(says)
     });
     let steps = plan.map(|plan| {
         el("button")
@@ -168,8 +282,8 @@ fn fill(of: &Of, line: El, cx: &mut App) -> El {
     line.children(stopped.then(|| el("span.stopped").child("Stopped")))
         .children(time)
         .children(changed)
-        .children(remembered)
         .children(steps)
+        .children(read)
         .children(
             offers
                 .undone

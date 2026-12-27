@@ -40,10 +40,13 @@ pub struct Manner {
     pub inert: bool,
     /// Who is told that a link could not be opened.
     pub fails: Option<Fails>,
+    /// Who follows a link that names something within the app.
+    pub leads: Option<Leads>,
     pub notes: Told,
 }
 
 pub type Fails = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+pub type Leads = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
 /// What went wrong with blocks of code, told beneath each until its next attempt.
 #[derive(Clone)]

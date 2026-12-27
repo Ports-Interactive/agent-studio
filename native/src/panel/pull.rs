@@ -249,6 +249,7 @@ fn files(of: &Of, pull: &Rc<Pull>, window: &mut Window, cx: &mut App) -> Vec<Chi
                     version: (Rc::as_ptr(&files).addr(), at),
                     first: false,
                     whole: None,
+                    called: None,
                 };
                 all.push(changes::file(of, shown, window, cx).into());
             }

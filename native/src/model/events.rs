@@ -84,6 +84,7 @@ pub enum Event {
     TakeOver,
     UsageLimit(UsageLimit),
     TimeSpent(Box<TimeSpent>),
+    Memory(Box<MemoryUse>),
     Rerouted(Rerouted),
     Goal(Goal),
     /// The skills its agent can use changed.
@@ -155,6 +156,8 @@ impl Event {
             #[serde(borrow, default)]
             time_spent: Option<&'a RawValue>,
             #[serde(borrow, default)]
+            memory: Option<&'a RawValue>,
+            #[serde(borrow, default)]
             rerouted: Option<&'a RawValue>,
             #[serde(borrow, default)]
             goal: Option<&'a RawValue>,
@@ -208,6 +211,7 @@ impl Event {
             "takeover" => Self::TakeOver,
             "usagelimit" => Self::UsageLimit(part(read.usage_limit)?),
             "timespent" => Self::TimeSpent(part(read.time_spent)?),
+            "memory" => Self::Memory(part(read.memory)?),
             "rerouted" => Self::Rerouted(part(read.rerouted)?),
             "goal" => Self::Goal(part(read.goal)?),
             "skillschanged" => Self::SkillsChanged,
@@ -518,6 +522,9 @@ fn change(message: &mut Message, places: &mut Places, event: Event) -> Applied {
                     Clock
                 }
             }
+        }
+        Event::Memory(memory) if assistant && own(&memory.run_id) => {
+            latest(&mut message.memory, memory, |memory| memory.revision)
         }
         Event::Reasoning(reasoning) if assistant && !reasoning.text.is_empty() => {
             let key = Key::Reasoning(reasoning.id.clone());

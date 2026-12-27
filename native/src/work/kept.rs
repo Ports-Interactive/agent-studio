@@ -2,7 +2,7 @@
 //! reply reports many times a second and can hold thousands of calls, so each report moves what it
 //! concerns alone (docs/PERFORMANCE.md).
 use super::{
-    footer, outputs, printing,
+    footer, known, outputs, printing,
     timeline::{Followed, Timeline, tool_at},
 };
 use crate::{
@@ -65,6 +65,7 @@ pub fn work(of: &Of, cx: &mut App) -> Option<Rc<RefCell<Work>>> {
 /// chat and what is worked out of it, so that both would stay for as long as the app runs.
 pub fn let_go(chat: &Entity<Chat>, cx: &mut App) {
     footer::let_go(chat, cx);
+    known::let_go(chat, cx);
     let messages = chat.read(cx).messages.iter();
     let runs: HashSet<SharedString> = messages.filter_map(|it| it.run_id.clone()).collect();
     outputs::forget_failed(|asked| runs.contains(&asked.run), cx);

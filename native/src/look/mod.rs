@@ -31,9 +31,9 @@ use std::{
 };
 use themes::Theme;
 
-/// How this release writes what the device keeps. The first one, 2.0.2's, knew the computer's meters small alone, and
-/// until the third the side panel had one size, whatever it showed.
-const VERSION: u64 = 3;
+/// How this release writes what the device keeps. The first one, 2.0.2's, knew the computer's meters small alone,
+/// until the third the side panel had one size, whatever it showed, and until the fourth no tab for memories.
+const VERSION: u64 = 4;
 /// How long changes made one after another, as a drag makes them, wait to be kept together.
 const KEEP_AFTER: Duration = Duration::from_millis(250);
 
@@ -120,9 +120,15 @@ fn read(kept: &BTreeMap<String, String>) -> (Arranged, Vec<Theme>, Vec<Mine>) {
         }
     }
     let version = saved["version"].as_u64().unwrap_or_default();
-    let look_of = |own: &Value| match version < 3 {
-        true => arranged::with_made(own["look"].clone()),
-        false => own["look"].clone(),
+    let look_of = |own: &Value| {
+        let mut look = own["look"].clone();
+        if version < 3 {
+            look = arranged::with_made(look);
+        }
+        if version < 4 {
+            look = arranged::with_memory(look);
+        }
+        look
     };
     let mine = list("mine").into_iter().filter_map(|own| {
         Some(Mine {
@@ -623,6 +629,46 @@ mod tests {
                 assert_eq!(panel.made.high, 500.);
             });
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_look_whose_tabs_were_put_in_order_gets_the_one_for_memories_once(cx: &mut TestAppContext) {
+        let start = |text: &str, cx: &mut App| {
+            let kept = BTreeMap::from([(arranged::KEPT.to_string(), text.to_string())]);
+            init(&kept, None, cx);
+        };
+        let tabs = |cx: &App| -> Vec<&str> {
+            let own = cx.own();
+            own.tabs.iter().map(|tab| tab.word()).collect()
+        };
+        let before = |version: u64, tabs: Value| {
+            let look = json!({"tabs": tabs, "corners": "soft"});
+            let mine = json!([{"id": "own", "name": "Own", "look": look}]);
+            json!({"version": version, "look": look, "mine": mine}).to_string()
+        };
+        cx.update(|cx| {
+            start(&before(3, json!(["results", "changes", "work"])), cx);
+            assert_eq!(tabs(cx), ["results", "changes", "memory", "work"]);
+            wear(&mine(cx)[0].look.clone(), cx);
+            assert_eq!(tabs(cx), ["results", "changes", "memory", "work"]);
+            start(&before(3, json!(["work", "details"])), cx);
+            assert_eq!(tabs(cx), ["work", "details", "memory"]);
+            // Who takes it away from now on has it gone for good.
+            set("tabs", json!(["work", "changes"]), cx);
+            let text = kept(cx.global::<Shown>())[arranged::KEPT].clone().unwrap();
+            start(&text, cx);
+            assert_eq!(tabs(cx), ["work", "changes"]);
+            // A look that never touched them has the design's own.
+            start(r#"{"version":3,"look":{"corners":"soft"}}"#, cx);
+            assert_eq!(
+                tabs(cx),
+                Arranged::default()
+                    .tabs
+                    .iter()
+                    .map(|tab| tab.word())
+                    .collect::<Vec<_>>()
+            );
+        });
     }
 
     #[gpui_kit::test]

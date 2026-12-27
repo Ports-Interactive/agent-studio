@@ -747,7 +747,10 @@ pub async fn run(
                             else { Err("Codex did not accept steering for this reply. It may have ended, or this CLI version may not support steering.".into()) };
                             // The model reads it once the running call returns: a wait for a
                             // workflow run ends.
-                            if result.is_ok() { questions.workflow.end_waits(super::workflow_calls::Writer::User, None); }
+                            if result.is_ok() {
+                                questions.workflow.end_waits(super::workflow_calls::Writer::User, None);
+                                if let Some(channel) = channel { channel.memories(|own| own.skills(&delivery.carried.skills)); }
+                            }
                             questions.steering.delivered(delivery, result);
                         }
                         continue;
@@ -837,6 +840,7 @@ pub async fn run(
                             }
                             decoder.reported_model(value["result"]["model"].as_str());
                             process.reported_model = value["result"]["model"].as_str().map(String::from);
+                            if let Some(channel) = channel { channel.memories(|own| own.codex(&value["result"]["instructionSources"])); }
                             thread = value["result"]["thread"]["id"].as_str().ok_or("Codex did not return a thread identity")?.into();
                             process.thread = thread.clone();
                             if let Some(pc) = &questions.pc { pc.thread(&thread); }

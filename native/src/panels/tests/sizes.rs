@@ -91,7 +91,8 @@ fn the_edge_of_an_artifact_closes_the_panel_too(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn what_tells_of_a_chat_is_as_wide_as_its_tabs(cx: &mut TestAppContext) {
     let mut window = open(made(), cx);
-    window.arranges(|own| (own.panel.width, own.panel.made.width) = (350., 700.));
+    // As wide as all of its tabs show in.
+    window.arranges(|own| (own.panel.width, own.panel.made.width) = (420., 700.));
     let visual = Beside::Visual {
         message: "one".into(),
         id: "chart".into(),
@@ -106,15 +107,15 @@ fn what_tells_of_a_chat_is_as_wide_as_its_tabs(cx: &mut TestAppContext) {
         assert_eq!(wide(&mut window), 700., "{what:?}");
     }
     window.opens(reader::agent("reader"));
-    assert_eq!(wide(&mut window), 350., "a sub-agent");
+    assert_eq!(wide(&mut window), 420., "a sub-agent");
     window.click("panel/back");
-    for tab in ["Work", "Changes", "Results", "Details"] {
+    for tab in ["Work", "Changes", "Memory", "Results", "Details"] {
         window.click(&format!("tab/{tab}"));
-        assert_eq!(wide(&mut window), 350., "{tab}");
+        assert_eq!(wide(&mut window), 420., "{tab}");
     }
     window.click("tab/Work");
     window.click("tile/time");
-    assert_eq!(wide(&mut window), 350., "the time");
+    assert_eq!(wide(&mut window), 420., "the time");
 }
 
 /// Below the page each has a height of its own.

@@ -1,5 +1,62 @@
 # Verification — 2026-09-08
 
+## A reply says which skills it used and which memories it opened and wrote, on 2.0 — 2026-12-27
+
+The user: "I would like to see when a skill was used and which memories where consulted and written as first-class features which I can see at the end / on the summary of the reply". Of eleven ways in three steps, drawn on an artifact over replies of their own chats, they picked "1B, 2C, 3B": names on a line below the one that ends a reply, a tab of its own in the side panel, and what the model was given anyway set apart from what its agent opened itself.
+
+- What there was to tell, counted beforehand in 3,234 replies of three weeks: a quarter used a skill or wrote a memory, and 15% more only opened some. Claude opened memories in 40% of its replies, four in the median and 37 at most. 582 had edited a memory and 231 had changed one by a script alone, which nothing told of.
+- Change in the window (`native/src/work/known.rs`, `chat/story/after.rs`, `panel/memory.rs`): the line, and the tab Memory with Skills, Written, Read and Given, for one reply or the whole chat. A memory opens inside with its text and its links, and is changed, forgotten and brought back where it lies: on this computer, in a WSL distribution or on a paired computer. Replies of before show all their calls and edits tell.
+- Change in the core (`memories.rs`, `memories/`): a reply records what its model was given (Claude Code's `get_context_usage` and its `InstructionsLoaded` hook, Codex's `instructionSources`), the memories its commands changed, and the skills its user named. The record syncs with the reply and is left out of chats held light, as calls and file changes are.
+- Found on the way:
+  - Claude Code keeps the memories of a worktree, or of any folder within a repository, with the main checkout.
+  - In a panel narrower than about 400 px five tabs no longer all fit. They scroll, as four did below about 330.
+  - One question to a WSL distribution took a second on the busy computer, and a skill Claude Code brings itself, which has no file, would have cost fifteen. All paths of a request go in one.
+- Reviewed by GPT-6.3-Astra at max reasoning three times, the second and third time what the look before had changed: 20, 19 and 18 findings, each checked against the code. Mended, most with a test of its own:
+  - A long command, such as a build, was credited with memories another chat wrote in the same project meanwhile. A command counts only for the memories it names, itself or in a script it runs.
+  - A command quicker than the look at it, as most are in WSL, left no trace, and one that replaced a memory made it look new. All memories of a folder are looked through beforehand, and the times of files tell the rest.
+  - Of a memory that was forgotten only the first line of MEMORY.md that names it went, and a list that could not be read was taken for an empty one. Every line goes or loses that link, Undo brings back that link and nothing else the line had said, and the window says when the list could not be changed.
+  - Save and Forget looked at a file and then changed it, with time between for an agent to write it, and what was typed while Save was under way was lost, or went over what an agent wrote right after. Forget deletes the version one was asked about.
+  - A link in a folder of memories led reads and writes out of it.
+  - A chat that had gone on with another account, such as one of WSL, read the memories of its earlier replies from the wrong place; where all chats have the one panel, a memory open in one could be changed on the computer of the next.
+  - An app that does not know of the record took it from the relay's copy with its next upload, and it stood in every chat a phone or a list holds.
+  - A command that failed counted as having read all it named (2 of 1,049 commands of the user's chats that name several memories; none of the 1,012 that came to their end named one that was missing), and so did a skill named in a message that Codex refused.
+  - Whoever had put the tabs of the panel in an order of their own did not get the new one, and whoever took it away was led to another tab by the names under a reply.
+- Left as it is:
+  - Two chats that write the same memory within a minute, the second by a command quicker than the look at it: the lines of both can show under the second.
+  - A reply that used nothing has nothing under it, as the pick was drawn, so what it was given shows only while it is the last.
+  - "Whole chat" lists neither what was given nor the lines that were written, as the pick was drawn; a script that finds its files by itself is told of by nothing; the text of a plugin's skill is not found; a memory changed in more than 3,000 lines is told as one text in place of another; and between the last look at a file and the moment it is replaced lies an instant in which an agent could write it.
+- Checks on Windows 11, beside other chats' builds, which kept the processor full most of the time:
+  - `native`: all 1,992 tests, 23 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and, before the last small mends, for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - The core: all 1,543 tests, as 1.x builds it and with `preserve_order`; Clippy with the server; 8,565 events of replies, 50,223 events of requests and 462 merges, each told alike by the page and the app.
+  - A test in the user's own WSL distribution (`AGENT_STUDIO_TEST_WSL`), in a folder of its own that goes with it: read, changed, forgotten and brought back by three names of one memory, a link that leads out refused, 701 files asked for at once, and a command that writes, changes and deletes.
+  - Real windows on a desktop nobody sees: `native-memory-smoke`, which is new, has a real Claude load a skill its message names, write a memory with a script and open another, reads the line and the tab, and changes, forgets and brings one back on disk; a second reply still counts the rule the first one was given. `native-window-smoke` and `native-reply-smoke` too.
+  - Told of the user's 250 newest chats, which it only read: 139 of 826 replies have the line, 120 more say how many memories they read, and none has a name that is no memory. The heaviest chat, of 7,700 calls, takes 1.3 ms to tell again, which was 18.5 until a call kept whether its command names a text.
+  - The page the phone uses: `npm run check`, the unit tests of what changed with those that read the whole source, and 18 browser tests of chats held light and of syncing.
+  - Pictures of both places in the first look, the light one, the one in pixels and the terminal's.
+- Choices of mine, not confirmed: MEMORY.md counts for none and shows only where nothing else was written; a memory that was opened and written stands under Written alone; four names of written memories, then "2 more"; the tab opens on the last reply, also on one that used nothing; Edit changes the file whole, with its head; a project's CLAUDE.md opens there to be read alone; memories left the Changes, unless the reader takes the tab away; 1.x's window and the Viewer show nothing new.
+- Not exercised: a Mac, a paired computer with a real relay between, and a whole Codex reply or one in WSL in a real window. Their calls are held by tests, those of WSL by one in the user's own distribution.
+
+## The line beside a reply's work, and the last sentence of one that waits, on 2.0 — 2026-12-27
+
+The user, on 2.0.3, with a picture of a reply that waits: "I noticed this case where the left line was cut (didn't reached the "waiting for background work"), can you fix that?"
+
+- Cause of the line: the blocks of an answer are pieces of the chat's column, each drawn by itself within the elements around it. What the sheet puts before an element (`::before`) the engine drew where that begins and in no other piece. That is right for a mark at its top, but the line is one that runs along all of it, so an answer had it beside its first paragraph alone. A comment is one piece, and an answer below its work has no line: it took a running reply with an answer of several paragraphs, or a comment that places something. The design's page has one paragraph in each of its samples, so no picture beside it showed this.
+- Change: what runs along an element, by a `top` and a `bottom`, is in every piece of it (`runs_along` in `native/markup/src/el.rs`). Of all the sheets put before or after an element that is drawn in pieces, that is the line alone.
+- Found in the same picture, where its reader could not see it: the reply had gone on. After "The quick checks are running." it said what it would do once they passed, and the window kept that out of sight for the 11 minutes it waited. The answer of a running reply showed up to where its last sentence ended, so that no half of one was read, and one of a single sentence showed nothing. But no agent writes its answer a few words at a time: that is how comments come, and Claude's, Codex's and Gemini's answers come whole, as a turn ends. Three replies waited on the user's computer just then, and each had its last sentence out of sight. An answer shows whole now, as in 1.x.
+- Reviewed by GPT-6.3-Astra at max reasoning, from the request and the diff. It found the fix of the line right across the sheets and the elements drawn in pieces. Mended: the test of the line took strokes in any column for one, and did not look whether the paragraphs stand beside it; a comment in `tree.rs` still said the old rule; and the tests left out the note the core sends as a turn ends.
+- Left as they are, older than this:
+  - While Codex pursues a goal, what an earlier turn of it said stands below the steps of the next one until that has an answer of its own. The core begins the answer again where Claude goes on after a wait (`Decoder::turn_started`), and not there.
+  - A reply that waits for the first time has a note, "Waiting for background work to finish", above the text it waits with, beside the entry at its end that says the same.
+  - What an agent writes as a comment has the side panel drawn again with every few words, which its answer has not (`Chat::hear` takes comments for no words of the reply's).
+  - The icon for a picture that cannot be read fills all of the small tile beneath a look at pictures, where it is meant to be 16 pixels: `.as .drawn svg` reaches it.
+- Left on purpose: an answer Codex gives as JSON shows for the moment before it is checked, as it does once the reply ended.
+- Tests, new: what runs along an element is in every part of it, from its top to its foot, while what stands at one of its ends is there alone; the line is one stroke in one column from the first entry of a reply's work to its last, past an answer with paragraphs, a list and code; and a reply that waits shows all it said, once. Each failed with its fix switched off, the line's with the gap of the user's picture.
+- Pictured, by the program of the window without a window: the reported reply itself, as it stood then, before and after; and a new place, `waiting`, at 100%, 125%, 150%, 175%, 200% and 225%, and in the looks Paper, Pixels, Terminal and Control at 125% and 150%. Pixel by pixel its line has no break but where the two signs lie on it.
+- Checks on Windows 11, beside other chats' builds:
+  - `native`: all 1,964 tests, 22 opt-in ones ignored, and the 31 of the engine; after what the review had mended in tests and comments alone, the 699 around the change again; Clippy with warnings denied on every target, with the speed check, for the engine alone and for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - The page: 71 unit tests of those that read the documents and the window's sources.
+- Not exercised: an agent that waits in a real window of a build of this, whose saved reply was pictured instead, and a Mac.
+
 ## Send at the end of a question, and a check mark that stood upright, on 2.0 — 2026-12-27
 
 The user, on 2.0.3, with a picture of a question that takes several answers, one of them ticked: "Swap the "send" and the "decide yourself" buttons, also the "check" icon looks weird (seem like wrong rotation)"

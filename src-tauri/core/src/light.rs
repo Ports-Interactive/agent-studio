@@ -5,7 +5,8 @@
 //! held all of it, several times over, and reached the 4 GB a page's JavaScript can hold
 //! (docs/PERFORMANCE.md). So the window reads conversations light, as the Viewer does
 //! (src/lib/light-chats.ts): a message keeps its text and every other field and leaves out its
-//! blocks that are not Markdown and its file changes. The files keep everything. A window reads a
+//! blocks that are not Markdown, its file changes and what it recorded of the memories it knew,
+//! which holds the lines of those a command wrote. The files keep everything. A window reads a
 //! conversation whole when it shows it, and a save that sends a message light names it, so the
 //! work the file holds for it stays (`restore`).
 //!
@@ -18,6 +19,9 @@ use std::{borrow::Cow, collections::HashMap, collections::HashSet, fmt::Write};
 /// Told when a save names work to keep that the file does not hold as the save expects, so the
 /// window sends those conversations whole.
 pub const NEEDS_WORK: &str = "These chats must be saved whole:";
+
+/// The fields of a message that are its reply's recorded work, beside its blocks.
+const WORK: [&str; 2] = ["fileChanges", "memory"];
 
 /// A JSON object's fields, in their order, each value as its text.
 pub(crate) type Fields<'a> = Vec<(String, &'a RawValue)>;
@@ -147,7 +151,7 @@ fn light_message(text: &str, listed: bool) -> Option<(String, bool)> {
         .copied()
         .filter(|text| block(text.get()).is_some_and(|block| markdown(&block)))
         .collect();
-    let works = kept.len() < blocks.len() || field(&message, "fileChanges").is_some();
+    let works = kept.len() < blocks.len() || records(&message);
     let artifacts = field(&message, "artifacts").filter(|_| listed);
     let artifacts = artifacts.and_then(|artifacts| without_pages(artifacts.get()));
     if !works && artifacts.is_none() {
@@ -160,7 +164,7 @@ fn light_message(text: &str, listed: bool) -> Option<(String, bool)> {
         &mut out,
         message
             .iter()
-            .filter(|(name, _)| name != "fileChanges")
+            .filter(|(name, _)| !WORK.contains(&name.as_str()))
             .map(|(name, value)| match name.as_str() {
                 "blocks" => (name.as_str(), written.as_str()),
                 "artifacts" => (name.as_str(), artifacts.as_deref().unwrap_or(value.get())),
@@ -293,10 +297,7 @@ pub(crate) fn restored(sent: &str, saved: &str) -> Option<String> {
     let light = blocks
         .iter()
         .all(|text| block(text.get()).is_some_and(|block| markdown(&block)));
-    if !light
-        || field(&message, "fileChanges").is_some()
-        || texts(&blocks)? != texts(&list(kept.get())?)?
-    {
+    if !light || records(&message) || texts(&blocks)? != texts(&list(kept.get())?)? {
         return None;
     }
     // In the order of the saved copy's fields, so a message sent as it is saved is the same text,
@@ -307,8 +308,8 @@ pub(crate) fn restored(sent: &str, saved: &str) -> Option<String> {
         before
             .iter()
             .filter_map(|(name, value)| match name.as_str() {
-                "blocks" | "fileChanges" => Some((name.as_str(), value.get())),
-                _ => field(&message, name).map(|sent| (name.as_str(), sent.get())),
+                name if name == "blocks" || WORK.contains(&name) => Some((name, value.get())),
+                name => field(&message, name).map(|sent| (name, sent.get())),
             })
             .chain(
                 message
@@ -379,6 +380,11 @@ pub fn restore(sent: &str, saved: &str, ids: &HashSet<&str>) -> Option<String> {
     Some(out)
 }
 
+/// Whether a message records work beside its blocks.
+fn records(message: &Fields) -> bool {
+    WORK.iter().any(|name| field(message, name).is_some())
+}
+
 /// Whether a message records work in its blocks.
 fn works(message: &Fields) -> bool {
     let blocks = field(message, "blocks").and_then(|blocks| list(blocks.get()));
@@ -393,7 +399,7 @@ fn filled(sent: &str, saved: &str) -> Option<String> {
     let own = |name: &str| field(&message, name).map(RawValue::get);
     let kept = |name: &str| field(&before, name).map(RawValue::get);
     let blocks = kept("blocks").filter(|_| works(&before) && !works(&message));
-    let changes = kept("fileChanges").filter(|_| own("fileChanges").is_none());
+    let work = |name: &str| kept(name).filter(|_| WORK.contains(&name) && own(name).is_none());
     let artifacts = kept("artifacts").and_then(list).unwrap_or_default();
     let artifacts: Vec<Fields> = artifacts.iter().filter_map(|a| fields(a.get())).collect();
     let pages = own("artifacts").and_then(|sent| {
@@ -403,16 +409,15 @@ fn filled(sent: &str, saved: &str) -> Option<String> {
             (kept != NO_PAGE).then_some(kept)
         })
     });
-    if blocks.is_none() && changes.is_none() && pages.is_none() {
+    if blocks.is_none() && WORK.iter().all(|name| work(name).is_none()) && pages.is_none() {
         return None;
     }
     // In the order of the saved copy's fields, as `restored` writes one.
     let mut out = String::with_capacity(sent.len() + saved.len());
     let value = |name: &str| match name {
         "blocks" => blocks.or(own(name)),
-        "fileChanges" => changes.or(own(name)),
         "artifacts" => pages.as_deref().or(own(name)),
-        _ => own(name),
+        _ => work(name).or(own(name)),
     };
     let more = message.iter().map(|(name, _)| name.as_str());
     let more = more.filter(|name| field(&before, name).is_none());
@@ -562,6 +567,7 @@ mod tests {
                         {"type": "markdown", "text": "Three"}
                     ],
                     "fileChanges": {"revision": 1, "files": []},
+                    "memory": {"revision": 2, "given": [{"path": "/a/CLAUDE.md"}], "wrote": []},
                     "usage": {"input": 3}
                 }
             ],
@@ -692,9 +698,38 @@ mod tests {
             .unwrap()
             .push(json!({"type": "activity", "tool": {"id": "new"}}));
         assert!(restore(&own.to_string(), &saved, &HashSet::from(["a1"])).is_none());
+        for name in WORK {
+            let mut own = sent.clone();
+            own["messages"][1][name] = json!({"revision": 9});
+            assert!(restore(&own.to_string(), &saved, &HashSet::from(["a1"])).is_none());
+        }
         // A message it does not name stays as it was sent.
         let kept = parsed(&restore(&sent.to_string(), &saved, &HashSet::new()).unwrap());
         assert_eq!(kept, sent);
+    }
+
+    #[test]
+    fn a_reply_that_recorded_nothing_but_what_it_knew_leaves_that_out_too() {
+        let knew = json!({"id": "c", "messages": [{
+            "id": "a", "blocks": [{"type": "markdown", "text": "Hi"}],
+            "memory": {"revision": 1, "given": [], "wrote": []},
+        }]});
+        let light = light(knew.to_string());
+        assert_eq!(light.kept, ["a"]);
+        assert!(!light.text.contains("memory"));
+        let ids = HashSet::from(["a"]);
+        let whole = restore(&light.text, &knew.to_string(), &ids).unwrap();
+        assert_eq!(parsed(&whole), knew);
+        // What a rewind took out never loses it, whatever an interface says of what it sends.
+        let taken = |message: &Value| {
+            json!({"id": "c", "messages": [], "rewind": {"removed": [message]}}).to_string()
+        };
+        let bare = json!({"id": "a", "blocks": [{"type": "markdown", "text": "Hi"}]});
+        let (sent, saved) = (taken(&bare), taken(&knew["messages"][0]));
+        assert_eq!(
+            parsed(&whole_rewind(&sent, &saved).unwrap()),
+            parsed(&saved)
+        );
     }
 
     #[test]

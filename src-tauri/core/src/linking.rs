@@ -456,7 +456,7 @@ fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
     }
 }
 
-fn make_link(target: &Path, link: &Path, dir: bool) -> io::Result<()> {
+pub(crate) fn make_link(target: &Path, link: &Path, dir: bool) -> io::Result<()> {
     #[cfg(windows)]
     {
         if dir {

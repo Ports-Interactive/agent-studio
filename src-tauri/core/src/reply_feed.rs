@@ -133,6 +133,7 @@ fn place(event: &RunEvent) -> Place {
         RunEvent::Activity { text } => format!("activity:{text}"),
         RunEvent::Usage { .. } => "usage".into(),
         RunEvent::TimeSpent { .. } => "timespent".into(),
+        RunEvent::Memory { .. } => "memory".into(),
         RunEvent::AccountUsage { .. } => "accountusage".into(),
         RunEvent::FileChanges { .. } => "filechanges".into(),
         RunEvent::Plan { .. } => "plan".into(),

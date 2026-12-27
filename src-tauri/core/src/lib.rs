@@ -31,6 +31,7 @@ pub mod linking;
 pub mod live_output;
 pub mod live_usage;
 pub mod mcp;
+pub mod memories;
 pub mod memory;
 pub mod mentions;
 pub mod models;

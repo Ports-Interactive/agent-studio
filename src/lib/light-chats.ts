@@ -1,9 +1,11 @@
 import { messageSchema, type ContentBlock, type Conversation, type Message } from './domain.ts';
 import { mergeActivityBlocks } from './activity.ts';
+import { latestMemoryUse } from './memory-use.ts';
 
 /**
  * Light chats for the Viewer (docs/MOBILE.md). Almost all of a workspace is the record of each
- * reply's work: its tool calls, reasoning and file diffs (57 of 59 MB on 2026-10-09). A light
+ * reply's work: its tool calls, reasoning and file diffs (57 of 59 MB on 2026-10-09), and what it
+ * recorded of the memories it knew, with the lines of those a command wrote (`memory`). A light
  * message leaves those out and keeps everything else, including its text (the markdown blocks),
  * so a phone can list, search and sync every chat while holding only the one it shows in full.
  * A recorded reply never loses that work once it has it, which is what lets the relay put it
@@ -42,7 +44,8 @@ export function workSignature(message: Message): string {
           : (block.tool?.revision ?? 0) + (block.progress?.revision ?? 0) + 1;
   let pages = 0;
   for (const artifact of message.artifacts ?? []) pages += artifact.revision + 1;
-  return `${message.blocks.length}:${revisions}:${message.fileChanges?.revision ?? 0}:${pages}`;
+  const beside = (message.fileChanges?.revision ?? 0) + (message.memory?.revision ?? 0);
+  return `${message.blocks.length}:${revisions}:${beside}:${pages}`;
 }
 
 /**
@@ -50,16 +53,19 @@ export function workSignature(message: Message): string {
  * Only `true` counts, so these never take an array's index for it when handed to `every` or `map`.
  */
 export const isLightMessage = (message: Message, pages = false) =>
-  !message.fileChanges && !(pages === true && message.artifacts) && !message.blocks.some(heavy);
+  !message.fileChanges &&
+  !message.memory &&
+  !(pages === true && message.artifacts) &&
+  !message.blocks.some(heavy);
 
 export function lightMessage(message: Message, pages = false): Message {
   if (isLightMessage(message, pages)) return message;
   const blocks = message.blocks.filter((block) => !heavy(block));
   if (pages === true) {
-    const { fileChanges, artifacts, ...rest } = message;
+    const { fileChanges, memory, artifacts, ...rest } = message;
     return { ...rest, blocks };
   }
-  const { fileChanges, ...rest } = message;
+  const { fileChanges, memory, ...rest } = message;
   return { ...rest, blocks };
 }
 
@@ -90,8 +96,8 @@ export function lightChat(
 /**
  * The message with the recorded work another copy of it holds, where it has none of its own: the
  * same blocks when its text is that copy's, and otherwise its own text with that copy's calls and
- * reasoning added, as two copies of a reply merge (`mergeActivityBlocks`). File changes and the
- * source of its pages come back whenever the message has none, and so do the groups of tables,
+ * reasoning added, as two copies of a reply merge (`mergeActivityBlocks`). File changes, what it
+ * knew and the source of its pages come back whenever the message has none, and so do the groups of tables,
  * documents, videos and audio it showed (`extraSentFiles`, `laterSentFiles`) and the messages it
  * sent the user while it went on (`interim`), which an earlier release leaves out of its uploads.
  * Returns the message itself when there is nothing to add.
@@ -105,6 +111,7 @@ export function restoreMessage(message: Message, source: Message | undefined): M
         ? source.blocks
         : mergeActivityBlocks(message.blocks, source.blocks);
   const fileChanges = message.fileChanges ?? source.fileChanges;
+  const memory = latestMemoryUse(message.memory, source.memory);
   const artifacts = message.artifacts ?? source.artifacts;
   // A release before tables, documents and videos drops the field holding the groups that show
   // them, and a release before audio the one holding those, which no later release leaves out
@@ -117,6 +124,7 @@ export function restoreMessage(message: Message, source: Message | undefined): M
   if (
     blocks === message.blocks &&
     fileChanges === message.fileChanges &&
+    memory === message.memory &&
     artifacts === message.artifacts &&
     extraSentFiles === message.extraSentFiles &&
     laterSentFiles === message.laterSentFiles &&
@@ -129,6 +137,7 @@ export function restoreMessage(message: Message, source: Message | undefined): M
     ...message,
     blocks,
     ...(fileChanges ? { fileChanges } : {}),
+    ...(memory ? { memory } : {}),
     ...(artifacts ? { artifacts } : {}),
     ...(extraSentFiles ? { extraSentFiles } : {}),
     ...(laterSentFiles ? { laterSentFiles } : {}),

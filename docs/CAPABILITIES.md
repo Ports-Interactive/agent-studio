@@ -542,6 +542,21 @@ Optional `message.fileChanges` snapshots are revisioned and keep every edit oper
 
 Edits of the agent's own memory leave Files edited for a **Memories** toggle right after it, shown only on replies that changed a memory file, with the number of memory files beside it. Its card works like Files edited: This response and All chat changes, five files before Show all files, Added and Edited labels, and line-numbered diffs, with the full path on hover. A memory file is one in Claude's auto memory, `projects/<project key>/memory/` of a Claude configuration folder (`~/.claude`, `CLAUDE_CONFIG_DIR`, or an account's separate profile on Windows or in WSL), where the key is the project's path with every other character turned into a dash; in a sub-agent's memory, `agent-memory/` or `agent-memory-local/` of `.claude` or a separate Claude profile; or in Codex's `memories/` folder of `~/.codex` or a separate Codex profile. Those show within their memory folder (`MEMORY.md`, `feedback_tests.md`). Every `CLAUDE.md` and `CLAUDE.local.md`, which Claude Code loads as memory, is a memory file too, wherever it is, and shows as Files edited would show it (`CLAUDE.md`, `.claude/CLAUDE.md`): both cards share the selected project, or the folder their other paths share, and memory folders never widen it. The window decides this from the recorded path alone, so replies saved before Memories existed split too, and nothing new is saved or synced. A custom `autoMemoryDirectory` is not recognized and stays in Files edited, as do `AGENTS.md` and every other file. Undo edits still covers memory edits along with the other files of its reply.
 
+### What a reply knew
+
+Requested 2026-12-27: "I would like to see when a skill was used and which memories where consulted and written as first-class features which I can see at the end / on the summary of the reply". In 2.0's window, under the line that says what a reply took and changed:
+
+```text
+3m 12s  $0.20   1 file +2 −1
+✦ svg-art   ◉ chart-edges New   colors-of-the-chart +2 −1   2 read
+```
+
+- The skills it used come first, then the memories it wrote, each with **New** or its lines, and how many it only opened, whose names the pointer tells. A reply that only opened some says **3 memories read** in its first line.
+- A press leads to the **Memory** tab of the side panel, beside Changes: for this reply, or for the whole chat, whose number the tab bears. The tab itself opens on the last reply. **Written** unfolds to the lines as the project's files do, **Read** has what each memory says it is about and how far into the reply it was opened, which leads to that moment of its work, and **Given** names what its model had without its agent asking: CLAUDE.md, the rules that came with the files it touched, the list of memories. The pointer tells how many tokens each takes, as Claude Code counts them.
+- A memory opens there with its text, whose links lead to the memories they name. **Edit** and **Forget** change the file on the computer the chat runs on, WSL and paired computers included: never one that was changed since it was read, and Undo brings a forgotten one back, on the folder's list too. A skill opens with its text.
+- Replies of before show their skills and the memories their agents opened or edited. What was given, what a command wrote and the skills a message named are told of replies made from this version on, by the computer that ran them ([.claude/rules/memories.md](../.claude/rules/memories.md) has how).
+- 1.x's window and the Viewer keep the Memories card.
+
 ## Day divisions
 
 A chat that continues on another day shows where each day begins. Above the first message of a day, the day's name sits between two hairlines across the conversation, named as History names its days: **Today**, **Yesterday**, a weekday within the last week, then the date, with its year when that differs from this one. Hovering the name shows the full date. The first message is compared with today, so a chat written today has no division, a chat from another day opens with its day, and continuing it puts **Today** above the new message. An open chat gains its divisions when midnight passes.

@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'n
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
+import * as knew from './knew.mjs';
 import * as prints from './prints.mjs';
 import * as saw from './saw.mjs';
 
@@ -118,6 +119,13 @@ others.mails = (() => {
     { type: 'markdown', text: 'The chart is 260 pixels high now, with the wind below it.' },
   ] });
 })();
+/** An answer of several paragraphs in a reply that still runs and waits for its work in the background: what runs down
+    the side of its work goes on beside all of them. */
+others.waiting = shows('waiting', 'one', [], { createdAt: world.now, backgroundWait: 1 }, [
+  { type: 'activity', text: 'The chart is wider now. I build the page and wait for its checks.', progress: { id: 'said', revision: 1 } },
+  { type: 'activity', text: '', tool: { id: 'claude:awaits', revision: 1, category: 'tool', name: 'Wait for background tasks', status: 'complete', startMs: 20_000, elapsedMs: 400, facts: [{ label: 'Tasks', value: 'b1' }], sources: [], agents: [] } },
+  { type: 'markdown', text: 'The wind stands under the tide at every station now, by the hour. Where a reading is missing its bar stays out, and the line above goes on without it.\n\nThe first version drew them side by side, which a phone had no room for:\n\n- the hours were cut at the right\n- two bars shared a line\n\nThe checks are running.' },
+]);
 /** What an agent looked at on its way, whose reply runs. */
 const looked = shows('saw', 'one', [], { createdAt: world.now }, saw.calls);
 const opened = (id, list) => ['click', saw.lineOf(looked.messages[1].id, id, list)];
@@ -156,6 +164,10 @@ MORE.reads = { ...kinds([others.reads]), answers: { ...world.answers, read_tool_
 MORE.read = MORE.readall = MORE.readtime = MORE.reads;
 MORE.saw = { ...kinds([looked]), answers: saw.answers(world, (index) => picture(five.toolId, index)) };
 MORE.sawone = MORE.sawlist = MORE.sawlook = MORE.saw;
+/** The chat whose replies used skills and memories. */
+MORE.knew = { ...kinds([knew.chat(kind('one'))]), answers: knew.answers(world) };
+for (const name of ['knewread', 'knewall', 'knewmemory', 'knewskill', 'knewedit', 'knewlines']) MORE[name] = MORE.knew;
+const knows = (...steps) => ['knew', ['click', 'knew reply 2/after/wrote/chart-edges'], ['click', 'panel/back'], ...steps, ['away']];
 /** To the end of the accounts, where the buttons for more of them stand. */
 const toEnd = [['wheel', 'account/' + account('harbor.keeper.dev', 'claude'), 60]];
 /** A new chat, begun as its button does. */
@@ -215,6 +227,13 @@ const PLACES = {
   sawone: ['saw', opened('before'), ['away']],
   sawlist: ['saw', opened('after', true), opened('porto-novo'), ['away']],
   sawlook: ['saw', ['away']],
+  knew: knows(),
+  knewread: ['knew', ['click', 'knew reply 1/after/read'], ['away']],
+  knewall: knows(['click', 'tab/Whole chat']),
+  knewlines: knows(['click', 'file/C:/Users/keeper/.claude/projects/C--Projects-tidepool/memory/chart-edges.md']),
+  knewmemory: ['knew', ['click', 'knew reply 2/after/wrote/chart-edges'], ['away']],
+  knewskill: ['knew', ['click', 'knew reply 2/after/skill/svg-art'], ['away']],
+  knewedit: ['knew', ['click', 'knew reply 2/after/wrote/chart-edges'], ['click', 'memory/edit'], ['away']],
   prints: [chat('tide')],
   printed: [chat('tide'), ['wait', 3000], ['click', prints.lineOf(printing)], ['away']],
   history: [chat('tide'), ['click', 'list/history']],

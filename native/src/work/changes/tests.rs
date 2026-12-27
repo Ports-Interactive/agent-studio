@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{Activity, Block, Fact, FileEdit, Role, Tool};
+use agent_studio_core::memories::folder_of;
 
 fn text(lines: &[&str], sign: char) -> impl Iterator<Item = SharedString> {
     let lines: Vec<_> = lines.iter().map(|line| format!("{sign}{line}")).collect();
@@ -405,10 +406,10 @@ fn the_agents_memory_stands_apart() {
         "C:/repo/memories/MEMORY.md",
     ];
     for path in &memory {
-        assert!(memory_folder(&slashed(path)).is_some(), "{path}");
+        assert!(folder_of(&slashed(path)).is_some(), "{path}");
     }
     for path in instructions.iter().chain(&other) {
-        assert!(memory_folder(&slashed(path)).is_none(), "{path}");
+        assert!(folder_of(&slashed(path)).is_none(), "{path}");
     }
     assert!(memory.iter().all(|path| is_memory(path)));
     assert!(instructions.iter().all(|path| is_memory(path)));

@@ -533,7 +533,7 @@ fn parts(command: &str) -> Vec<Vec<String>> {
 /// until 2026-12-24 one in a loop, in parentheses or behind `timeout` started without asking for a
 /// slot, 2,738 in a month. A variable stands for the path or name it was given, and a text the
 /// command writes (a heredoc) is no command of its own unless a shell runs it.
-pub(super) fn statements(command: &str) -> Vec<Vec<String>> {
+pub(crate) fn statements(command: &str) -> Vec<Vec<String>> {
     let mut texts = std::collections::VecDeque::from([command.to_string()]);
     let mut named: Vec<(String, String)> = vec![];
     let mut found = vec![];
@@ -929,7 +929,7 @@ fn assignment(word: &str) -> bool {
 }
 
 /// The program a word names: its file name without folders or `.exe`, in lower case.
-pub(super) fn program_name(word: &str) -> String {
+pub(crate) fn program_name(word: &str) -> String {
     let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
     let name = name.to_ascii_lowercase();
     name.strip_suffix(".exe").map(String::from).unwrap_or(name)

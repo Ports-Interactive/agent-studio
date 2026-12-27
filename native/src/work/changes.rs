@@ -8,6 +8,7 @@ use crate::{
     format::name_order,
     model::{ActivityStatus, FileChanges, FilePatch, Hunk, Message},
 };
+use agent_studio_core::memories::{is_memory, key_of};
 use gpui_kit::SharedString;
 use std::{collections::HashMap, sync::Arc};
 
@@ -120,67 +121,6 @@ pub fn path_key(path: &str) -> String {
     } else {
         path
     }
-}
-
-/// The folder of a slashed path in which an agent keeps its memory, if it lies in one: Claude's
-/// auto memory in `projects/<project>/memory/` of its configuration, its sub-agents'
-/// `agent-memory/` and `agent-memory-local/`, and Codex's `memories/`, in the CLIs' own folders
-/// and in Agent Studio's separate profiles.
-fn memory_folder(path: &str) -> Option<&str> {
-    let parts: Vec<&str> = path.split('/').collect();
-    let is = |at: usize, name: &str| {
-        let part = parts.get(at);
-        part.is_some_and(|part| part.eq_ignore_ascii_case(name))
-    };
-    // A project's key is its path with every other character a dash.
-    let is_project = |at: usize| {
-        let key = parts
-            .get(at)
-            .map(|part| part.as_bytes())
-            .unwrap_or_default();
-        let drive =
-            key.first().is_some_and(u8::is_ascii_alphabetic) && key.get(1..3) == Some(b"--");
-        (key.first() == Some(&b'-') || drive)
-            && key
-                .iter()
-                .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
-    };
-    let is_profile = |at: usize, provider: &str| {
-        is(at, "profiles")
-            && is(at + 1, provider)
-            && parts.get(at + 2).is_some_and(|id| !id.is_empty())
-    };
-    let is_agents = |at: usize| is(at, "agent-memory") || is(at, "agent-memory-local");
-    let ends = (0..parts.len()).find_map(|at| {
-        if is(at, "projects") && is_project(at + 1) && is(at + 2, "memory") {
-            Some(at + 3)
-        } else if is(at, ".claude") && is_agents(at + 1)
-            || is(at, ".codex") && is(at + 1, "memories")
-        {
-            Some(at + 2)
-        } else if is_profile(at, "claude") && is_agents(at + 3)
-            || is_profile(at, "codex") && is(at + 3, "memories")
-        {
-            Some(at + 4)
-        } else {
-            None
-        }
-    })?;
-    // The folder itself is no file in it.
-    (ends < parts.len()).then(|| {
-        let length: usize = parts[..ends].iter().map(|part| part.len() + 1).sum();
-        &path[..length - 1]
-    })
-}
-
-/// Whether a file is the agent's memory (`memoryFile`): one of a memory folder, or a CLAUDE.md or
-/// CLAUDE.local.md, which Claude Code loads as memory wherever it is.
-pub fn is_memory(path: &str) -> bool {
-    let path = slashed(path);
-    let name = path.rsplit('/').next().unwrap_or(&path);
-    memory_folder(&path).is_some()
-        || name.eq_ignore_ascii_case("claude.md")
-        || name.eq_ignore_ascii_case("claude.local.md")
 }
 
 // ── What edits come to ──────────────────────────────────────────────────
@@ -550,6 +490,66 @@ impl Edits {
             recorded,
             undone: Undone::of(message),
         }
+    }
+
+    /// The steps by which a reply changed the agents' own memory, in their order: its edits, and what its
+    /// commands wrote where its computer saw that. Each comes with its file and when it began.
+    pub fn of_memories(message: &Message) -> Vec<(Self, SharedString, Option<u64>)> {
+        let undone = Undone::of(message);
+        let own = |patch: &&FilePatch| is_memory(&patch.path);
+        let recorded = message.file_changes.iter();
+        let edits = recorded
+            .flat_map(|changes| &changes.edits)
+            .flat_map(|edit| {
+                let files = edit.files.iter().filter(own);
+                files.map(move |patch| (Some(&edit.id), patch.clone()))
+            });
+        let mut steps: Vec<_> = edits.collect();
+        if message.file_changes.is_none() {
+            let older = unrecorded(message).into_iter();
+            steps.extend(older.filter(|patch| own(&patch)).map(|patch| (None, patch)));
+        }
+        let began: HashMap<&SharedString, u64> = match steps.is_empty() {
+            true => HashMap::new(),
+            false => {
+                let calls = message.tools();
+                calls
+                    .filter_map(|tool| Some((&tool.id, tool.start_ms?)))
+                    .collect()
+            }
+        };
+        let mut steps: Vec<(FilePatch, Option<u64>, bool)> = steps
+            .into_iter()
+            .map(|(id, patch)| {
+                let at = id.and_then(|id| began.get(id).copied());
+                let undone = undone.holds(&patch.path);
+                (patch, at, undone)
+            })
+            .collect();
+        // Undoing the reply's edits leaves what its commands did.
+        for wrote in message.memory.iter().flat_map(|own| &own.wrote) {
+            let later = |(_, at, _): &(FilePatch, Option<u64>, bool)| *at > wrote.at;
+            let place = steps.iter().position(later).filter(|_| wrote.at.is_some());
+            let place = place.unwrap_or(steps.len());
+            steps.insert(place, (wrote.file.clone(), wrote.at, false));
+        }
+        // One file goes by one name: a command may write it as another path than an edit does.
+        let mut names: HashMap<String, SharedString> = HashMap::new();
+        let steps = steps.into_iter().map(|(mut patch, at, undone)| {
+            let name = names.entry(key_of(&patch.path));
+            patch.path = name.or_insert_with(|| patch.path.clone()).clone();
+            let path = patch.path.clone();
+            let own = Self {
+                older: vec![patch],
+                recorded: None,
+                undone: Undone {
+                    all: undone,
+                    files: Vec::new(),
+                },
+            };
+            (own, path, at)
+        });
+        steps.collect()
     }
 
     /// How many lines they tell of.

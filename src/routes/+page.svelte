@@ -1220,6 +1220,8 @@
       message.blocks = source.blocks;
       if (source.fileChanges) message.fileChanges = source.fileChanges;
       else delete message.fileChanges;
+      if (source.memory) message.memory = source.memory;
+      else delete message.memory;
       // The source of the pages its reply showed, which a light Viewer holds only for this chat.
       if (pages && source.artifacts) message.artifacts = source.artifacts;
       shownWork.set(message.id, signature);
@@ -1245,6 +1247,7 @@
       }
       message.blocks = message.blocks.filter((block) => block.type === 'markdown');
       delete message.fileChanges;
+      delete message.memory;
       if (pages) delete message.artifacts;
       shownWork.delete(message.id);
     }

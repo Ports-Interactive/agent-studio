@@ -530,6 +530,28 @@ impl Model {
                 });
                 continue;
             }
+            // Files are answered one by one, whichever are asked for, by their paths or their names.
+            if let Some(files) = answer["$files"].as_object() {
+                let slashed = |path: &str| path.replace('\\', "/");
+                let files = files
+                    .iter()
+                    .map(|(path, file)| (slashed(path), file.clone()));
+                let files: HashMap<String, Value> = files.collect();
+                staged.answers(name, move |asked| {
+                    let request = &asked["request"];
+                    let named = ["paths", "names"]
+                        .iter()
+                        .find_map(|own| request[own].as_array());
+                    let own = |name: &Value| {
+                        let own = name.as_str().and_then(|name| files.get(&slashed(name)));
+                        let gone =
+                            || json!({ "path": name, "error": "This file is not there any more." });
+                        own.cloned().unwrap_or_else(gone)
+                    };
+                    Ok(named.into_iter().flatten().map(own).collect())
+                });
+                continue;
+            }
             let answer = match answer["$fails"].as_str() {
                 Some(why) => Err(why.to_owned()),
                 None => Ok(answer.clone()),

@@ -48,6 +48,7 @@
     "manage_account",
     "manage_elicitation",
     "manage_mcp",
+    "manage_memories",
     "manage_plugins",
     "manage_pulls",
     "manage_repository",

@@ -25,6 +25,7 @@ import { mergeProposedPlans } from './proposed-plans.ts';
 import { latestFileChanges } from './file-changes.ts';
 import { latestAccountUsage, latestTokenUsage } from './spend.ts';
 import { latestUsageLimit, mergeAutoContinue } from './usage-limits.ts';
+import { latestMemoryUse } from './memory-use.ts';
 import { latestTimeSpent } from './time-spent.ts';
 import { latestResting, mergeInterim, samePersistence } from './persistent-mode.ts';
 import { mergeClaudeInstructions } from './claude-instructions.ts';
@@ -238,6 +239,7 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
         !previous.rerouted &&
         !previous.goal &&
         !previous.timeSpent &&
+        !previous.memory &&
         !previous.autoContinue &&
         !previous.tookOver &&
         !previous.interim?.length &&
@@ -296,6 +298,9 @@ function retainQuestions(selected: Conversation, other?: Conversation): Conversa
         : {}),
       ...(message.timeSpent || previous.timeSpent
         ? { timeSpent: latestTimeSpent(message.timeSpent, previous.timeSpent) }
+        : {}),
+      ...(message.memory || previous.memory
+        ? { memory: latestMemoryUse(message.memory, previous.memory) }
         : {}),
       ...(message.autoContinue || previous.autoContinue
         ? { autoContinue: mergeAutoContinue(message.autoContinue, previous.autoContinue) }
@@ -502,6 +507,7 @@ function sameRun(
       ...(a.timeSpent || b.timeSpent
         ? { timeSpent: latestTimeSpent(a.timeSpent, b.timeSpent) }
         : {}),
+      ...(a.memory || b.memory ? { memory: latestMemoryUse(a.memory, b.memory) } : {}),
       ...(a.autoContinue || b.autoContinue
         ? { autoContinue: mergeAutoContinue(a.autoContinue, b.autoContinue) }
         : {}),
@@ -968,6 +974,7 @@ export type RelayJob = {
     | 'pulls'
     | 'stopWork'
     | 'project'
+    | 'memories'
     | 'signIn'
     | 'signInCode';
   args: Record<string, unknown>;

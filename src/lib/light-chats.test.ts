@@ -92,6 +92,35 @@ it('keeps a message’s text and settings and leaves out its recorded work', () 
   expect(lightMessage(plain)).toBe(plain);
 });
 
+it('counts what a reply knew among its recorded work', () => {
+  const memory: Message['memory'] = {
+    version: 1,
+    revision: 3,
+    runId: '3a1f3a5c-0f53-4f39-9c7e-6c0a2f6a8e0a',
+    given: [{ path: '/home/me/app/CLAUDE.md', tokens: 5600 }],
+    wrote: [],
+  };
+  const { fileChanges: _, ...rest } = reply(ids.reply, 'Fixed it.');
+  const knew: Message = { ...rest, memory, blocks: [{ type: 'markdown', text: 'Fixed it.' }] };
+  expect(isLightMessage(knew)).toBe(false);
+  const light = lightMessage(knew);
+  expect(light).not.toHaveProperty('memory');
+  expect(lightMessage(knew, true)).not.toHaveProperty('memory');
+  expect(workIds(chat([knew]))).toEqual(new Set([ids.reply]));
+  // It comes back, also to a message of a release that did not know of it, which has its calls.
+  expect(restoreMessage(light, knew)).toEqual(knew);
+  const full: Message = { ...reply(ids.reply, 'Fixed it.'), memory };
+  const { memory: __, ...before } = full;
+  const restored = restoreMessage(before, full);
+  expect(restored).toEqual(full);
+  expect(Object.keys(restored)).toEqual(Object.keys(sharedChatSchema.parse(chat([full])).messages[0]));
+  expect(workSignature(full)).not.toBe(workSignature(before));
+  // The later of two stands, whichever of them has it.
+  const older = { ...full, memory: { ...memory, revision: 2, given: [] } };
+  expect(restoreMessage(older, full).memory).toEqual(memory);
+  expect(restoreMessage(full, older)).toBe(full);
+});
+
 it('makes every message of a chat light, those a rewind removed included, unless kept', () => {
   const conversation = chat(
     [user(ids.user, 'Fix the build'), reply(ids.reply, 'Fixed it.')],

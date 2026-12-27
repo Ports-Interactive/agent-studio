@@ -228,6 +228,10 @@ pub enum RunEvent {
     Tool {
         tool: Box<activity::ToolActivity>,
     },
+    /// The instructions and memories its model was given, and the memories its commands wrote.
+    Memory {
+        memory: crate::memories::Record,
+    },
     /// Where the reply's time went so far, or once it ended.
     TimeSpent {
         #[serde(rename = "timeSpent")]

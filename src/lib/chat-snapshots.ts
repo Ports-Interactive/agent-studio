@@ -17,7 +17,8 @@
  * - a block of a message that was read, when each of its fields is the value it held when its
  *   copy was made. A reply replaces a call's record or a comment's text; it never edits inside
  *   one.
- * - a message's file changes and visuals on the same terms, since those run to megabytes too.
+ * - a message's file changes, what it knew and its visuals on the same terms, since those run to
+ *   megabytes too.
  *
  * So parts are replaced, never edited in place: `message.usage = { ...message.usage, … }`, not
  * `message.usage.contextInput = …`. `verify` checks every copy against a full parse, which the
@@ -40,7 +41,7 @@ import {
 import { jsonEqual } from './json-equal';
 
 /** Message fields that can hold megabytes and are replaced whole. */
-const heavy = ['fileChanges', 'visualizations', 'artifacts'] as const;
+const heavy = ['fileChanges', 'memory', 'visualizations', 'artifacts'] as const;
 const messageFields = Object.keys(messageSchema.shape);
 // The fields of each kind of block, by its `type`.
 const blockFields = new Map<unknown, string[]>(

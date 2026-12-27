@@ -7,7 +7,7 @@ use crate::{
     look::{self, arranged::Tab},
     model::Place,
     panels,
-    testing::{click, place, places, reads, settle},
+    testing::{click, focused, keys, place, places, reads, settle},
     workflows,
 };
 use gpui_kit::{
@@ -15,6 +15,7 @@ use gpui_kit::{
     VisualTestContext, WindowControlArea, point, px, size,
 };
 use serde_json::{Value, json};
+use std::time::Duration;
 
 /// As wide as Windows has those of its own captions, which 1.x's are too.
 const WIDE: Pixels = px(46.);
@@ -75,8 +76,8 @@ fn they_are_as_wide_as_the_systems_in_every_arrangement(cx: &mut TestAppContext)
     let places: [(&str, Place); 5] = [
         ("a chat", Place::Chat(chat)),
         ("a page", Place::Now),
-        ("a page with tabs", Place::Usage),
         ("a workflow", Place::Workflow(flow)),
+        ("a page with tabs", Place::Usage),
         ("a run", Place::Workflow(run)),
     ];
     for (tabs, frame, side, panel, [wide, high, sidebar]) in [
@@ -102,7 +103,13 @@ fn they_are_as_wide_as_the_systems_in_every_arrangement(cx: &mut TestAppContext)
             let head = head.into_iter().chain(more);
             look::set("head", json!(head.collect::<Vec<_>>()), cx);
         });
-        for (called, to) in &places {
+        // Each kind of head once, and all of them in the narrow window.
+        let places = if wide > 1000. {
+            &places[..3]
+        } else {
+            &places[..]
+        };
+        for (called, to) in places {
             let says = format!(
                 "{called}, {wide} wide, tabs: {tabs}, {frame}, side: {side}, panel: {panel}"
             );
@@ -130,6 +137,83 @@ fn they_are_as_wide_as_the_systems_in_every_arrangement(cx: &mut TestAppContext)
             are_told_once(&says, cx);
         }
     }
+}
+
+/// The boxes that are drawn: where each lies, how round it is, and whether it is a line around something.
+fn boxes(cx: &mut VisualTestContext) -> Vec<(Bounds<Pixels>, Pixels, bool)> {
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let own = |side: gpui_kit::ScaledPixels| px(side.as_f32() / scale);
+        let all = window.rendered_scene().quads.iter();
+        all.map(|quad| {
+            let bounds = quad.bounds.map(own);
+            let is_line = quad.border_widths.top.as_f32() > 0.;
+            (bounds, own(quad.corner_radii.top_left), is_line)
+        })
+        .collect()
+    })
+}
+
+/// What shows under the pointer is a rounded square around the icon, as large as that of any button which is an
+/// icon, wherever on the button the pointer is. The ring of the keyboard goes around the same.
+#[gpui_kit::test]
+fn a_rounded_square_shows_in_the_middle_of_each(cx: &mut TestAppContext) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    const SQUARE: Pixels = px(30.);
+    let (_, cx) = open(workspace("world"), Place::Now, cx);
+    cx.simulate_resize(size(px(1294.), px(860.)));
+    let away = point(px(700.), px(700.));
+    for tabs in [true, false] {
+        cx.update(|_, cx| look::set("top.tabs", tabs, cx));
+        settle(cx);
+        area(away, cx);
+        settle(cx);
+        let ends = place(if tabs { "tabs" } else { "sheet" }, cx).expect("the top");
+        // The tabs stand below the edge of the window, where the buttons begin.
+        let middle = ends.top() + if tabs { px(23.5) } else { px(23.) };
+        for (own, (name, _)) in buttons(cx).into_iter().zip(BUTTONS) {
+            let before = boxes(cx);
+            area(own.origin + point(px(1.), px(1.)), cx);
+            // It has come by then, and what the button is called has not.
+            for _ in 0..4 {
+                cx.executor().advance_clock(Duration::from_millis(50));
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+            let mut shows = boxes(cx);
+            shows.retain(|one| !before.contains(one));
+            let is_round = shows.iter().any(|(_, round, _)| *round > px(4.));
+            assert!(is_round, "{name}, tabs: {tabs}: {shows:?}");
+            for (square, _, _) in shows {
+                let says = format!("{name}, tabs: {tabs}: {square:?} in {own:?}");
+                assert!(near(square.size.width, SQUARE), "{says}");
+                assert!(near(square.size.height, SQUARE), "{says}");
+                let [is, of] = [square.center(), own.center()];
+                assert!((is.x - of.x).abs() < px(1.), "{says}");
+                assert!((is.y - middle).abs() < px(1.), "{says}");
+            }
+            area(away, cx);
+            settle(cx);
+        }
+    }
+    cx.update(|_, cx| look::set("top.tabs", true, cx));
+    settle(cx);
+    click("tab-1", cx);
+    for _ in 0..8 {
+        keys("tab", cx);
+        if focused(cx).as_deref() == Some("minimize") {
+            break;
+        }
+    }
+    assert_eq!(focused(cx).as_deref(), Some("minimize"));
+    let own = buttons(cx)[0];
+    let rings = boxes(cx).into_iter().filter(|(ring, _, is_line)| {
+        let is_around = (ring.center().x - own.center().x).abs() < px(1.);
+        *is_line && is_around && near(ring.size.width, SQUARE + px(6.))
+    });
+    assert_eq!(rings.count(), 1);
 }
 
 /// Customize stands at the end of the window, and what it lies beside keeps them, also where the sidebar leaves

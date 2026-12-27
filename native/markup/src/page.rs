@@ -862,6 +862,25 @@ mod tests {
         }
     }
 
+    /// What the sheet puts before an element has a ring of its own, as an element has.
+    #[gpui_kit::test]
+    fn what_stands_before_an_element_has_its_ring(cx: &mut TestAppContext) {
+        let cx = window(|| el("div.ringed"), cx);
+        cx.update(|window, _| window.set_scale_factor(1.));
+        passes(cx, 0);
+        let rings: Vec<[f32; 4]> = cx.update(|window, _| {
+            let all = window.rendered_scene().quads.iter();
+            let rings = all.filter(|quad| quad.border_widths.top.as_f32() > 0.);
+            let lies = |of: gpui_kit::Bounds<_>| (of.origin, of.size);
+            let rings = rings.map(|quad| lies(quad.bounds));
+            rings
+                .map(|(at, size)| [at.x, at.y, size.width, size.height].map(|side| side.as_f32()))
+                .collect()
+        });
+        // Around the 30 pixels in the middle, one pixel off and two wide.
+        assert_eq!(rings, [[5., 2., 36., 36.]]);
+    }
+
     /// What is kept as it was drawn goes by the room it is in as anything else does.
     #[gpui_kit::test]
     fn what_is_kept_is_drawn_again_as_its_room_changes(cx: &mut TestAppContext) {

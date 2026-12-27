@@ -602,6 +602,8 @@ pub(crate) mod tests {
         .room { container-type: inline-size }
         .room i { display: block; height: 10px }
         @container (max-width: 100px) { .room i { height: 30px } }
+        .ringed { display: grid; place-items: center; width: 46px; height: 40px }
+        .ringed::before { content: ''; width: 30px; height: 30px; outline: 2px solid #ff0000; outline-offset: 1px }
         .lists b:first-child { width: 7px }
         .lists:has(> i:first-child) { height: 40px }
     ";

@@ -50,21 +50,21 @@ or for a computer whose app does not answer about repositories.
 
 A new chat begins with the branch last chosen for one in its folder, as it does with the model last
 chosen (requested 2026-12-26: "Save/keep the latest branch I selected when creating a new
-chat/session"). Until then each began on the folder's own, so whoever starts one worktree after
+chat/session"), with Worktree on or off (the same day: "I would like to change the branch even with
+worktree off"). Until then each began on the folder's own, so whoever starts one worktree after
 another from a branch the folder is not on had to choose it every time. Each device remembers it for
 each folder (`preferences.branchByFolder`), as it is chosen and whether or not that chat is ever
-sent, by its name: worktrees go on being made from it wherever the folder goes. One the repository
-has no more gives way to the folder's own until it comes back.
+sent, by its name. One the repository has no more gives way to the folder's own until it comes back.
 
-Without a worktree the chat's branch is where its folder is put, so there a remembered one holds for
-less, and a chat for which none was chosen never takes the folder from where its reader, or an agent,
-has put it since:
+- **In a worktree** it holds wherever the folder goes.
+- **Without one** the chat's first message puts the folder on it, as on a branch chosen for that very
+  chat, and asks first where that does ([below](#starting-on-a-branch)). It holds while the folder is
+  still where it was as the branch was chosen (`on`, its branch or commit): no new chat takes the
+  folder from where its reader, or an agent, has put it since. Once a chat has put the folder there,
+  the folder's own branch says where the chats without a worktree start.
 
-- One chosen for a worktree is for worktrees alone. Turning Worktree off shows the folder's own
-  branch, and turning it on again the one last chosen.
-- One chosen without a worktree is the next chat's too while the folder is still where it was then
-  (`on`, its branch or commit), and no longer once a chat has put it there: from then on the folder's
-  own branch says where chats in it start.
+A message sent before the folder's repository was read waits for the reading, which alone tells where
+the folder is.
 
 A draft goes on from the branch it began with (`lastBranch` of its scratch chat), whatever is chosen
 for others meanwhile, through a restart and on other devices too.

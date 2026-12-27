@@ -473,6 +473,112 @@ test('the Viewer opens a chat again where the reader left it, once it has read i
   }
 });
 
+// The last comment of a reply stands for an answer it lacks, which comes with its work alone.
+test('the Viewer reads on in the words of a reply that ended meanwhile, once it has them @webkit', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const directory = mkdtempSync(join(tmpdir(), 'studio-light-words-'));
+  const token = 'synthetic-viewer-light-words-owner-key';
+  const server = createRelay({ token, directory, webDirectory: resolve('build') });
+  let arrival: Promise<void> | undefined;
+  const handleRequest = server.listeners('request')[0];
+  server.removeAllListeners('request');
+  server.on('request', (request, response) => {
+    const handle = () => handleRequest.call(server, request, response);
+    if (arrival && request.url === '/v1/state/chats') void arrival.then(handle);
+    else handle();
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const headers = {
+    authorization: `Bearer ${token}`,
+    'x-environment-id': crypto.randomUUID(),
+    'content-type': 'application/json',
+  };
+  try {
+    const seeded = workspace();
+    const chat = seeded.conversations[0];
+    const reply = chat.messages[1];
+    reply.status = 'running';
+    reply.blocks = [
+      ...Array.from({ length: 12 }, (_, i) => ({
+        type: 'activity' as const,
+        text: `Ran ${command} ${i}`,
+        tool: {
+          id: `call-${i}`,
+          revision: 1,
+          category: 'tool' as const,
+          name: 'Bash',
+          status: 'complete' as const,
+          command: `${command} ${i}`,
+          facts: [],
+          sources: [],
+          agents: [],
+        },
+      })),
+      {
+        type: 'activity' as const,
+        text: Array.from({ length: 60 }, (_, i) => `Told paragraph ${i + 1}.`).join('\n\n'),
+        progress: { id: 'last', revision: 1 },
+      },
+    ];
+    const seed = await fetch(`${url}/v1/state`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ revision: 0, workspace: seeded }),
+    });
+    expect(seed.status).toBe(200);
+    await page.goto(url);
+    await signInPwa(page, token);
+    await page.getByRole('tab', { name: /^Active/ }).click();
+    const open = (title: string) => page.getByRole('button', { name: title, exact: true }).click();
+    const read = page.getByText('Told paragraph 30.', { exact: true });
+    const below = () =>
+      read.evaluate(
+        (el) =>
+          el.getBoundingClientRect().top -
+          document.querySelector('.chat-scroll')!.getBoundingClientRect().top,
+      );
+    await open('Fix the build');
+    await expect(read).toBeAttached();
+    await read.evaluate((el) => {
+      const scroll = document.querySelector('.chat-scroll')!;
+      scroll.scrollTop += el.getBoundingClientRect().top - scroll.getBoundingClientRect().top + 7;
+    });
+    await page.waitForTimeout(600);
+    const place = await below();
+    await open('Still running elsewhere');
+    await expect(read).toHaveCount(0);
+    // It ends as the reader is elsewhere, and what it said comes a while after they are back.
+    const state = await (await fetch(`${url}/v1/state`, { headers })).json();
+    const ended = state.workspace.conversations.find((own: Conversation) => own.id === chat.id);
+    ended.messages[1].status = 'complete';
+    ended.updatedAt = new Date().toISOString();
+    const patch = await fetch(`${url}/v1/state/patch`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ revision: state.revision, upsert: [ended] }),
+    });
+    expect(patch.status).toBe(200);
+    let arrive = () => {};
+    arrival = new Promise<void>((done) => (arrive = done));
+    await page.waitForTimeout(4000);
+    await open('Fix the build');
+    await page.waitForTimeout(500);
+    arrive();
+    await expect(read).toBeAttached({ timeout: 15_000 });
+    // The same line, though not to the pixel: words that are written come up by 6 of them as they are drawn.
+    await expect.poll(async () => Math.abs((await below()) - place)).toBeLessThan(8);
+    await page.waitForTimeout(500);
+    expect(Math.abs((await below()) - place)).toBeLessThan(8);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('what a reply showed on the way waits for the work that tells where it stands', async ({
   page,
 }) => {

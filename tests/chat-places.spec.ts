@@ -81,6 +81,8 @@ test('each chat opens where the reader left it, and at its end when they followe
 
   await newChat(page);
   await reply(page, 'Write the short notes', [{ kind: 'text', text: paragraphs('Short', 60) }]);
+  // It shows its answer from where that begins (chat-answer.spec.ts).
+  await jump(page).click();
   await expect.poll(() => fromEnd(page)).toBeLessThan(2);
 
   // Before, every chat opened at its end.
@@ -127,6 +129,7 @@ test('a chat left as it was scrolled comes back where the reader scrolled to @we
   await reply(page, 'Write the long notes', [{ kind: 'text', text: paragraphs('Long', 90) }]);
   await newChat(page);
   await reply(page, 'Write the short notes', [{ kind: 'text', text: paragraphs('Short', 60) }]);
+  await jump(page).click();
   await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   // Scrolls the open chat and opens the other before the browser reports the scroll.
   const leave = (to: string, top?: number) =>

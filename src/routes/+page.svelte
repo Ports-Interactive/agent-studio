@@ -698,6 +698,16 @@
   import { mergeLiveUsage, type AccountUpdate } from '$lib/live-usage';
   import { createVirtualSpace, type VirtualSpace } from '$lib/virtual-space';
   import { atEnd, createSeenEnd, scrollsBy, watchReader } from '$lib/seen-end';
+  import {
+    answerPlace,
+    endedSince,
+    lastSeen,
+    readWords,
+    sameWords,
+    showsAnswer,
+    type LastSeen,
+    type ReadWords,
+  } from '$lib/answer-top';
   import '$lib/styles.css';
   import { appearance, initAppearance } from '$lib/appearance.svelte';
 
@@ -1620,10 +1630,10 @@
   // The conversation's height when the chat last followed its end or the reader moved.
   let followedHeight = 0;
   // What the reader was reading when their chat came back above its end. Content that sizes
-  // itself later grows around it without moving it, until the reader moves; `place` waits for
+  // itself later grows around it without moving it, until the reader moves; `place` and `words` wait for
   // the rest of a place that was not all there yet. Meanwhile the browser's own scroll anchoring
   // is off, since its adjustments arrive as scrolls the reader did not make.
-  let heldPlace: { anchor: Anchor; place?: ChatPlace } | undefined;
+  let heldPlace: { anchor: Anchor; place?: ChatPlace; words?: ReadWords } | undefined;
   function holdPlace(held: typeof heldPlace) {
     if (!held !== !heldPlace) chatScroll?.style.setProperty('overflow-anchor', held ? 'none' : '');
     heldPlace = held;
@@ -1695,6 +1705,9 @@
     }
     const scroll = chatScroll;
     const down = !!from && !!scroll && scroll.scrollTop > from.top;
+    // A chat that became shorter was brought up to its end by the browser.
+    const shorter = !!from && !!scroll && scrollRange(scroll) < from.range;
+    if (!shorter) answerGoal = undefined;
     const hold = virtualSpace?.scrolled() ?? 'free';
     // Scrolling up through held space is a deliberate reading position too. While space
     // holds the position, new content fills it before the chat follows.
@@ -1703,7 +1716,7 @@
       if (atEnd(scroll)) {
         // The first steps up from the end are still at it, though the reader is leaving. A chat
         // that became shorter brings them up to its end without a scroll of theirs.
-        if (!from || down || scrollRange(scroll) < from.range) nearBottom = true;
+        if (!from || down || shorter) nearBottom = true;
       } else if (down && seenEnd.reached(scroll.scrollTop)) {
         // The end they were going to, which has moved on meanwhile.
         followEnd(scroll);
@@ -1713,15 +1726,69 @@
       else nearBottom = false;
     }
     if (scroll && !from) positioned(scroll);
+    if (nearBottom) answerShown = undefined;
     followedHeight = chatColumn?.getBoundingClientRect().height ?? 0;
     showJump();
   }
   // Follows the end from here on, held space included, which new content fills first.
   function followEnd(scroll: HTMLElement) {
     nearBottom = true;
+    answerShown = undefined;
     virtualSpace?.trim();
     stickToEnd(scroll);
     followedHeight = chatColumn?.getBoundingClientRect().height ?? 0;
+    showJump();
+  }
+  // The last message of the open chat as it showed last, by which a reply that ended since is told; the
+  // reply whose answer it shows whole at its end, which may yet turn out longer, until its reader goes
+  // on; and the one it showed from where its answer begins by itself, until they reach its end.
+  let shownLast: LastSeen | undefined;
+  let answerGoal: string | undefined;
+  let answerShown: string | undefined;
+  // Shows what a reply came to from where that begins (`src/lib/answer-top.ts`) in a chat that follows
+  // its end, and follows that no more, so that nothing takes it away while it is read. One that shows
+  // whole at the chat's end does so there. The first of two is gone to first.
+  function showAnswer(scroll: HTMLElement) {
+    // What is pressed on the way to a sent message stays where it is until that is let go of.
+    if (glide?.held) return false;
+    const messages = active?.messages ?? [];
+    const ended = endedSince(messages, shownLast);
+    shownLast = lastSeen(messages);
+    const goal = answerGoal;
+    answerGoal = undefined;
+    if (!nearBottom || !chatColumn) return false;
+    for (const id of goal ? [goal, ...ended] : ended) {
+      const place = answerPlace(scroll, chatColumn, id, {
+        last: id === shownLast?.id,
+        kept: id === goal,
+        space: chatSpace?.getBoundingClientRect().height ?? 0,
+      });
+      if (place === 'whole') answerGoal = id;
+      else if (place) {
+        answerGoal = undefined;
+        answerShown = id;
+        stopGlide();
+        virtualSpace?.clear();
+        nearBottom = false;
+        readFrom(scroll, place);
+        return true;
+      }
+    }
+    return false;
+  }
+  // The reader goes to the end, and so past whatever is there by now.
+  function passAnswers() {
+    answerShown = answerGoal = undefined;
+    shownLast = lastSeen(active?.messages ?? []);
+  }
+  // The chat stands with `anchor` in its place from here on, whatever sizes itself around that. The ends
+  // its reader saw until now are none they could be going to.
+  function readFrom(scroll: HTMLElement, anchor: Anchor) {
+    holdAnchor(scroll, anchor);
+    positioned(scroll);
+    holdPlace({ anchor });
+    seenEnd.clear();
+    seenEnd.note(scrollRange(scroll));
     showJump();
   }
   // The end moves on while the reader scrolls to it (`src/lib/seen-end.ts`).
@@ -1729,6 +1796,7 @@
   // Returns to the end and follows it again, as scrolling there does.
   function jumpToEnd(event: MouseEvent) {
     nearBottom = true;
+    passAnswers();
     jumpShown = false;
     virtualSpace?.clear();
     void scrollToEnd();
@@ -1801,6 +1869,8 @@
       current.frame = requestAnimationFrame(glideFrame);
       return;
     }
+    // What a reply came to meanwhile is gone to from here.
+    if (showAnswer(scroll)) return;
     const gap = range - scroll.scrollTop;
     // Output that keeps arriving cannot hold the glide open; following takes over from it.
     if (gap < 1 || now - current.start > 700) {
@@ -1851,6 +1921,7 @@
     void activeId;
     untrack(() => virtualSpace?.clear());
     followedHeight = 0;
+    answerShown = answerGoal = undefined;
     // Another chat opens where the reader left it.
     jumpShown = false;
     if (glide && glide.conversation !== activeId) stopGlide();
@@ -1905,7 +1976,9 @@
     // A wheel turned up inside a long output, or space held below the end, can leave the chat at
     // its end without following it. Asking to go down there follows it again.
     const unwatch = watchReader(scroll, seenEnd, () => {
-      if (!nearBottom && atEnd(scroll)) followEnd(scroll);
+      if (!atEnd(scroll)) return;
+      answerGoal = undefined;
+      if (!nearBottom) followEnd(scroll);
     });
     return () => {
       scroll.removeEventListener('wheel', wheel);
@@ -1957,8 +2030,11 @@
       const grew = next > height;
       height = next;
       if (grew && nearBottom) {
-        virtualSpace?.trim();
-        stickToEnd(scroll);
+        // An answer that showed whole may not any more.
+        if (!answerGoal || !showAnswer(scroll)) {
+          virtualSpace?.trim();
+          stickToEnd(scroll);
+        }
         followedHeight = next;
       } else if (heldPlace && !nearBottom) keepPlace();
       seenEnd.note(scrollRange(scroll));
@@ -1989,27 +2065,46 @@
       // A chat deleted while shown is forgotten.
       if (!workspace.conversations.some((c) => c.id === left)) return;
       const place = nearBottom || atEnd(scroll) ? undefined : readPlace(scroll, column);
-      recalled(recallOf(left), 'chat').set('place', place);
+      const recall = recalled(recallOf(left), 'chat');
+      const words = place && shownLast?.running && readWords(scroll, column, shownLast.id);
+      recall.set('place', place);
+      recall.set('last', shownLast);
+      recall.set('answered', answerShown);
+      recall.set('words', words || undefined);
     });
   });
+  // Shows the words its reader was at where they were. Whether they are there.
+  function readOn(words: ReadWords) {
+    const scroll = chatScroll,
+      column = chatColumn;
+    const anchor = column && sameWords(column, words);
+    if (!scroll || !anchor) return false;
+    nearBottom = false;
+    readFrom(scroll, anchor);
+    return true;
+  }
   // Shows the chat on screen as the reader left it in this window: at the place they were
-  // reading above its end, or else at its end, following it.
+  // reading above its end, or else at its end, following it, where a reply that ended since shows
+  // from where its answer begins.
   function showPlace() {
     const scroll = chatScroll,
       column = chatColumn;
     if (!scroll || !column) return;
     holdPlace(undefined);
     seenEnd.clear();
-    const place =
-      activeId && view === 'chat'
-        ? recalled(recalls.get(activeId), 'chat').get<ChatPlace>('place')
-        : undefined;
+    const recall = recalled((activeId && recalls.get(activeId)) || undefined, 'chat');
+    const place = view === 'chat' ? recall.get<ChatPlace>('place') : undefined;
     const found = place && findPlace(scroll, column, place);
+    shownLast = lastSeen(active?.messages ?? []);
     if (!found) {
       nearBottom = true;
+      shownLast = recall.get<LastSeen>('last') ?? shownLast;
       void scrollToEnd();
       return;
     }
+    answerShown = recall.get<string>('answered');
+    const words = recall.get<ReadWords>('words');
+    if (words && readOn(words)) return;
     holdAnchor(scroll, found.anchor);
     readingPosition();
     if (found.complete) {
@@ -2020,7 +2115,7 @@
     // without it.
     nearBottom = false;
     showJump();
-    holdPlace({ anchor: found.anchor, place });
+    holdPlace({ anchor: found.anchor, place, words });
   }
   // Without scroll anchoring, as in WebKit, content above the place that sizes itself after the
   // chat came back would move the reader. What the place was in can arrive later too, as when
@@ -2029,8 +2124,10 @@
     const scroll = chatScroll,
       column = chatColumn;
     if (!scroll || !column || !heldPlace) return;
-    const found = heldPlace.place && findPlace(scroll, column, heldPlace.place);
-    if (found?.complete) holdPlace({ anchor: found.anchor });
+    const words = heldPlace.words && sameWords(column, heldPlace.words);
+    const found = !words && heldPlace.place && findPlace(scroll, column, heldPlace.place);
+    if (words) holdPlace({ anchor: words });
+    else if (found && found.complete) holdPlace({ anchor: found.anchor });
     if (!heldPlace.anchor.element.isConnected) {
       holdPlace(undefined);
       return;
@@ -2047,6 +2144,30 @@
   });
   let saveQueue = Promise.resolve();
   const active = $derived(workspace.conversations.find((c) => c.id === activeId));
+  // Which message is last, and how far it is: a reply tells its answer, which was the last comment of its
+  // work until then, and ends.
+  const lastStage = $derived.by(() => {
+    const last = active?.messages.at(-1);
+    return `${last?.id} ${last?.status} ${last?.blocks.at(-1)?.type === 'markdown'}`;
+  });
+  // Runs before the page shows that. The reader is where they scrolled to, though the browser has yet to
+  // report it, and whoever reads in the words of the reply reads on in them.
+  $effect.pre(() => {
+    void lastStage;
+    untrack(() => {
+      const scroll = chatScroll;
+      if (!shownLast?.running || !scroll?.isConnected || !chatColumn) return;
+      scrolled();
+      const top = scroll.scrollTop;
+      const words = !nearBottom && readWords(scroll, chatColumn, shownLast.id);
+      void tick().then(() => {
+        // What folds as a reply ends brings the chat up, though as much can come below it in the same go:
+        // on the way to a sent message that is no scroll of the reader's (`scrolledElsewhere`).
+        if (glide) glide.top += scroll.scrollTop - top;
+        if (words) readOn(words);
+      });
+    });
+  });
   // On a phone an open chat's composer rests as one line while nobody writes in it, leaving the
   // conversation the room (pull request #4). The button that sends its draft or stops the reply
   // stays beside the line, and the usage bars below it without their labels (requested 2026-12-08);
@@ -6409,6 +6530,8 @@
       before = detached(active);
       const next = messageId ? rewindConversation(before, messageId) : undoRewind(before);
       workspace.conversations = workspace.conversations.map((c) => (c.id === next.id ? next : c));
+      // Nothing that comes back with that is new.
+      shownLast = undefined;
       restoreComposer = returning
         ? returnToComposer(before, next, returning)
         : takeBackReturned(before);
@@ -8618,6 +8741,7 @@
   /** `live` marks an update of a running reply, whose activity can fold into less space. */
   async function scrollToEnd(live = false) {
     await tick();
+    if (chatScroll && showAnswer(chatScroll)) return;
     if (nearBottom && chatScroll) {
       const height = chatColumn?.getBoundingClientRect().height ?? 0;
       if (height >= followedHeight)
@@ -9746,8 +9870,15 @@
     const shown = !start || (!activeId && scratchId === scratch);
     // A chat at its end, including one that fits in its view, glides to the new message and
     // follows the reply; a reading position above the end stays where it is.
+    // So does one that is in an answer it showed from its beginning, or what was sent would not show.
     const scroll = shown ? chatScroll : undefined;
-    if (scroll && !nearBottom) nearBottom = atEnd(scroll);
+    const reads =
+      !!answerShown && !!scroll && !!chatColumn && showsAnswer(scroll, chatColumn, answerShown);
+    if (scroll && !nearBottom) nearBottom = reads || atEnd(scroll);
+    if (nearBottom) {
+      holdPlace(undefined);
+      passAnswers();
+    }
     const glides = !!scroll && nearBottom && !reducedMotion();
     const now = new Date().toISOString();
     // A workflow chat's first message makes its workflow or mission first; a failure keeps it.

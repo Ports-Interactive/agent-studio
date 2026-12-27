@@ -230,7 +230,14 @@ for (const phone of [false, true])
     await expect(jump).not.toHaveClass(/live/);
   });
 
-// A chat whose first reply has ended, long enough to scroll.
+// A reply that ended shows its answer from where it begins (chat-answer.spec.ts): goes to the end, with no
+// pointer left resting over the chat.
+async function goToEnd(page: Page) {
+  const jump = page.getByRole('button', { name: 'Jump to latest', exact: true });
+  await jump.dispatchEvent('click');
+  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+}
+// A chat at its end, whose first reply has ended, long enough to scroll.
 async function finishedChat(page: Page) {
   await mockDesktop(page, 'capabilities');
   await page.goto('/');
@@ -243,7 +250,7 @@ async function finishedChat(page: Page) {
   await emit(page, first.runId, { kind: 'text', text: paragraphs('Answer', 60) });
   await page.evaluate((id) => (window as any).capabilityRuns[id].finish('complete'), first.runId);
   await expect(page.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
-  await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+  await goToEnd(page);
   const second = async () => {
     await expect.poll(() => heldRuns(page).then((runs) => runs.length)).toBe(2);
     return (await heldRuns(page)).find((run) => run.runId !== first.runId)!;
@@ -673,6 +680,7 @@ test('a chat whose last reply holds a visualization opens at its end once the vi
   });
   await page.evaluate((id) => (window as any).capabilityRuns[id].finish('complete'), run.runId);
   const frame = page.locator('iframe[title="Tall visualization"]');
+  await goToEnd(page);
   await expect.poll(() => frame.evaluate((el) => el.getBoundingClientRect().height)).toBe(700);
 
   // Open another chat, then come back to this one.
@@ -697,35 +705,41 @@ const there = {
   computerId: '44444444-4444-4444-8444-444444444444',
 };
 
+const at = '2026-09-20T09:00:00.000Z';
+const account = {
+  id: '55555555-5555-4555-8555-555555555555',
+  name: 'Claude',
+  provider: 'claude',
+  purpose: 'personal',
+};
+const connection = {
+  id: '66666666-6666-4666-8666-666666666666',
+  environmentId: there.id,
+  accountId: account.id,
+  profile: 'existing',
+};
+const settings = {
+  provider: 'claude',
+  model: 'opus',
+  reasoning: 'high',
+  instructions: '',
+  connectionId: connection.id,
+};
+const remoteMessage = (
+  n: number,
+  role: 'user' | 'assistant',
+  text: string,
+  status = 'complete',
+) => ({
+  id: `77777777-7777-4777-8777-${n.toString(16).padStart(12, '0')}`,
+  role,
+  blocks: [{ type: 'markdown', text }],
+  status,
+  createdAt: at,
+  ...(role === 'assistant' ? { settings, modelName: 'Opus' } : {}),
+});
+
 function remoteWorkspace() {
-  const at = '2026-09-20T09:00:00.000Z';
-  const account = {
-    id: '55555555-5555-4555-8555-555555555555',
-    name: 'Claude',
-    provider: 'claude',
-    purpose: 'personal',
-  };
-  const connection = {
-    id: '66666666-6666-4666-8666-666666666666',
-    environmentId: there.id,
-    accountId: account.id,
-    profile: 'existing',
-  };
-  const settings = {
-    provider: 'claude',
-    model: 'opus',
-    reasoning: 'high',
-    instructions: '',
-    connectionId: connection.id,
-  };
-  const message = (n: number, role: 'user' | 'assistant', text: string, status = 'complete') => ({
-    id: `77777777-7777-4777-8777-${n.toString(16).padStart(12, '0')}`,
-    role,
-    blocks: [{ type: 'markdown', text }],
-    status,
-    createdAt: at,
-    ...(role === 'assistant' ? { settings, modelName: 'Opus' } : {}),
-  });
   return {
     version: 3,
     fleet: {
@@ -756,10 +770,10 @@ function remoteWorkspace() {
         createdAt: at,
         updatedAt: at,
         messages: [
-          message(1, 'user', 'Earlier question'),
-          message(2, 'assistant', paragraphs('Earlier', 60)),
-          message(3, 'user', 'Latest question'),
-          message(4, 'assistant', 'Starting on it.', 'running'),
+          remoteMessage(1, 'user', 'Earlier question'),
+          remoteMessage(2, 'assistant', paragraphs('Earlier', 60)),
+          remoteMessage(3, 'user', 'Latest question'),
+          remoteMessage(4, 'assistant', 'Starting on it.', 'running'),
         ],
       },
     ],
@@ -879,11 +893,17 @@ async function pairedDesktop(page: Page) {
       workspace: { conversations: { title: string; messages: any[] }[] };
     };
   return {
-    /** The other computer publishes more of its running reply, as while streaming. */
-    async publish(text: string) {
+    /**
+     * The other computer publishes more of its running reply, as while streaming, or its end, with the
+     * messages that came `next` by then.
+     */
+    async publish(text: string, status = 'running', next: any[] = []) {
       const state = await read();
       const chat = state.workspace.conversations.find((c) => c.title === 'Remote reply')!;
-      chat.messages.at(-1)!.blocks[0].text += `\n\n${text}`;
+      const reply = chat.messages.at(-1)!;
+      reply.blocks[0].text += `\n\n${text}`;
+      reply.status = status;
+      chat.messages.push(...next);
       const response = await request(there.id, 'POST', 'v1/state/patch', {
         revision: state.revision,
         upsert: [chat],
@@ -916,6 +936,26 @@ test('an open chat follows a reply another computer publishes through the relay'
     });
     await expect.poll(() => fromEnd(page)).toBeLessThan(2);
     await expect(page.getByText('Remote paragraph 50.', { exact: true })).toBeInViewport();
+    // Once that ended its answer is read from where it begins (chat-answer.spec.ts).
+    // The next message and its reply can come with that.
+    await laptop.publish('That is all.', 'complete', [
+      remoteMessage(5, 'user', 'And the rest'),
+      remoteMessage(6, 'assistant', 'On the rest.', 'running'),
+    ]);
+    await expect(page.getByText('On the rest.', { exact: true })).toBeAttached({ timeout: 15_000 });
+    await expect(page.getByText('Starting on it.', { exact: true })).toBeInViewport();
+    expect(await fromEnd(page)).toBeGreaterThan(600);
+    await goToEnd(page);
+    // So can the end of one that shows whole, and the next as a whole with that.
+    await laptop.publish('It is done.', 'complete', [
+      remoteMessage(7, 'user', 'Tell of it'),
+      remoteMessage(8, 'assistant', paragraphs('Told', 50)),
+    ]);
+    await expect(page.getByText('Told paragraph 50.', { exact: true })).toBeAttached({
+      timeout: 15_000,
+    });
+    await expect(page.getByText('Told paragraph 1.', { exact: true })).toBeInViewport();
+    expect(await fromEnd(page)).toBeGreaterThan(600);
   } finally {
     await laptop.close();
   }

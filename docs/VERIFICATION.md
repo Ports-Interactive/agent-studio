@@ -1,5 +1,24 @@
 # Verification — 2026-09-08
 
+## The tabs above are as wide as one another, and scroll once they have no room, on 2.0 — 2026-12-27
+
+The user, on 2.0.3: "Can you make the tabs width fixed so it doesn't grow up while I'm writing a draft (it can reduce in size when creating new tabs, so it can fit (until a limit), passing the limit we have to handle this in some way, give some proposals on an artifact)". Of five ways that worked, drawn for them on an artifact, they picked the first, scrolling, and gave 120 px as the narrowest a tab gets.
+
+- Cause: the names of the tabs said how wide all of them were together. A draft names its tab by its words, so every letter moved the tabs beside it, and a tab alone was as narrow as its name.
+- Change (`native/src/frame/tabs`, `native/look/parts.css`; the design's page has it too): all are 212 px wide whatever they are called, and get narrower together down to 120. Past that the wheel moves them, whichever way it turns, each end counts those out of sight there and lists them by name at a press, and the + stays in sight. The tab that shows comes into sight, clear of the counts, and stays there as the window or the others change, but not for whoever scrolled it away until they ask for it again.
+- A frame of the scrolling strip moves the tabs as they were drawn (`kit::slides_in`). With 40 tabs, on a busy computer, that takes 1.5 to 1.6 ms a frame in the middle, where drawing them all anew took 4.5 to 6.8, and a page that scrolls takes 1.0 to 1.3 (`native-speed.mjs --pages full tabs costs`; the strip is a part of its own there now).
+- Found on the way, and mended with it: the middle button on a chat at the side opened its tab, and where the list was longer than the window that began to scroll by itself as well. 2.0.2 and 2.0.3 do that. The prints of the narrow sidebar and the list of screens had the same.
+- What only a real window showed: with what lets the wheel through a tab, Windows took a press on it for the caption's, and would have moved the window by it. The step for this in `native-web-smoke whole` failed, and a test of the whole window asks for it now too (`Window::hovered_window_control`).
+- Reviewed by Astra 6.3 at max reasoning, from the request and the diff, and twice more after the fixes: 15 findings, then 12, then 7 smaller ones. The worst: the middle button closed whatever came under the pointer by the time it was let go of; the count to the left let a press through to the × beneath it; a tab let go of within a frame was held on; one dragged over several at once stayed where it was; and closing one after another at the end of the strip went backwards.
+- Left of those: a list of tabs out of sight stays as it was opened; a glide goes on as the keyboard moves meanwhile, as in a browser; what lights up under a still pointer follows once the strip rests, as everywhere in the window; a second button of the mouse that is let go of ends a drag; and a window hardly wider than its sidebar and Customize together has no room for tabs, as before.
+- Tests: `shell_tests/tabs.rs` drives the whole window, from a draft that is typed to a strip at eight widths and two scales of the display, `drawn_tests.rs` counts what a frame of the strip draws, and `strip.rs` holds the arithmetic by itself. With each of 36 parts of the change taken out alone, a test fails.
+- Checks on the merged code, on Windows 11, beside other chats' builds:
+  - `native`: 1,929 tests, 22 opt-in ones ignored, and the engine's 28; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; the unit tests of the page that read documents, rules or sources.
+  - In a real window (on a desktop nobody sees), `native-web-smoke whole`: Windows leaves the tabs and what counts them to the window, a turn of the wheel moves them, and each end lists those out of sight. `native-window-smoke`, with the app itself.
+  - Beside the design (`dump.mjs`, `window.mjs`), at 150%: `many` and `manylist`, two new places, and `kept`, `plan` and `chat`. The strip, its counts and its list lie where Edge has them. Looked at in the first look, the light one, in pixels and as a terminal.
+- Mine to choose, and not confirmed: once the pointer closed a tab the others stay as they lie until it leaves them, so that the next has its × there; under 150 px a chat's light lies on its mark, to leave the name the room; a count shows a light only for a chat that needs its reader or has finished; a tab held at an end has the strip go on.
+- Not exercised: a touchpad, a real screen reader and a Mac.
+
 ## Now keeps the chats that were read, on 2.0 — 2026-12-27
 
 The user, on 2.0.3: "I noticed that chats that I had read but still active doesn't show up on the inbox anymore, can you fix that?" The inbox is Now, whose icon that is.

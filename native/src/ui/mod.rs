@@ -65,8 +65,8 @@ pub use model_mark::ModelMark;
 pub use ring::{ringed, shows_focus};
 pub use rows::{Rows, rows};
 pub use scroll::{
-    ScrollBox, Scrolls, ScrollsBy, scroll_area, scroll_box, scroll_column, scroll_list, scrolls,
-    show_within,
+    Mover, ScrollBox, Scrolls, ScrollsBy, scroll_area, scroll_box, scroll_column, scroll_list,
+    scrolls, show_within,
 };
 pub(crate) use scroll::{bring_into_view, of_text as scrolls_text};
 pub use slider::value_slider;

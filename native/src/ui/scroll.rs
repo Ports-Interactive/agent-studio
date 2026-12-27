@@ -115,6 +115,7 @@ impl Lies {
 #[derive(Clone, Copy)]
 enum Way {
     By(Pixels),
+    To(Pixels),
     /// To its beginning or its end, wherever those turn out to be.
     Beginning,
     End,
@@ -136,6 +137,9 @@ struct Scroller {
     grip: Pixels,
     repeats: Option<Task<()>>,
     drifts: Option<Drifts>,
+    /// The wheel moves it sideways whichever way it turns.
+    across: bool,
+    clear: Pixels,
     /// It is a column that finds out as it goes how long it is.
     guesses: bool,
     turns: Option<Turns>,
@@ -193,6 +197,8 @@ impl Scroller {
             grip: px(0.),
             repeats: None,
             drifts: None,
+            across: false,
+            clear: px(0.),
             guesses: false,
             turns: None,
             moves: None,
@@ -268,6 +274,7 @@ impl Scroller {
         let from = glide.as_ref().map_or(past, |glide| px(glide.end() as f32));
         let to = match way {
             Way::By(by) => (from + by).clamp(least, most),
+            Way::To(to) => to.clamp(least, most),
             Way::Beginning => px(0.),
             Way::End => reach(handle, axis).1,
         };
@@ -342,6 +349,10 @@ impl Scroller {
             }
             ScrollDelta::Lines(lines) => (lines.map(|lines| px(lines * LINE)), true),
             ScrollDelta::Pixels(pixels) => (pixels, false),
+        };
+        let by = match self.across && by.y.abs() > by.x.abs() {
+            true => point(by.y, px(0.)),
+            false => by,
         };
         let moves = |axis: Axis| {
             let by = -by.along(axis);
@@ -675,7 +686,8 @@ fn scroll_to(bounds: Bounds<Pixels>, mut around: Vec<Around>, cx: &mut App) -> B
     for (scroller, handle, axes, view) in around {
         for axis in [Axis::Horizontal, Axis::Vertical] {
             let ends = |of: &Bounds<Pixels>| [of.origin.along(axis), of.bottom_right().along(axis)];
-            let by = nearest(ends(&bounds), ends(&view));
+            let ([start, end], clear) = (ends(&bounds), scroller.read(cx).clear);
+            let by = nearest([start - clear, end + clear], ends(&view));
             if !axes[at(axis)] || by == px(0.) {
                 continue;
             }
@@ -807,6 +819,44 @@ pub struct Scrolls {
     pub hears: AnyElement,
     pub bars: Vec<AnyElement>,
     pub keys: OnKey,
+    pub mover: Mover,
+}
+
+/// What moves something that scrolls sideways, for whoever knows what of it is to show.
+#[derive(Clone)]
+pub struct Mover {
+    kept: Entity<Scroller>,
+    handle: Handle,
+}
+
+impl Mover {
+    /// How far it is scrolled now.
+    pub fn past(&self) -> Pixels {
+        -self.handle.offset().x
+    }
+
+    /// How far it is on its way to be.
+    pub fn aims(&self, cx: &App) -> Pixels {
+        let glide = &self.kept.read(cx).glides[at(Axis::Horizontal)];
+        glide
+            .as_ref()
+            .map_or(self.past(), |glide| px(glide.end() as f32))
+    }
+
+    /// Glides there, as far as that is.
+    pub fn glides(&self, to: Pixels, window: &mut Window, cx: &mut App) {
+        self.kept.update(cx, |this, cx| {
+            this.go(Axis::Horizontal, Way::To(to), &self.handle, window, cx);
+        });
+    }
+
+    /// Is there at once, and with what is drawn next.
+    pub fn stands(&self, to: Pixels, cx: &mut App) {
+        self.kept
+            .update(cx, |this, _| this.glides[at(Axis::Horizontal)] = None);
+        let offset = self.handle.offset();
+        self.handle.set_offset(point(-to, offset.y));
+    }
 }
 
 /// What a key does.
@@ -822,6 +872,10 @@ pub struct ScrollsBy {
     pub drifts: Option<Drifts>,
     /// The keyboard's place on all of what it holds, from which Space scrolls it too.
     pub within: Option<FocusHandle>,
+    /// The wheel moves it sideways whichever way it turns, where there is nothing below to turn to.
+    pub across: bool,
+    /// So far from its ends stands what comes into view in it, as long as there is more beyond that.
+    pub clear: Pixels,
 }
 
 /// What scrolls the element `id` along `axes`.
@@ -837,6 +891,8 @@ pub fn scrolls(
     let (own, focus) = kept.update(cx, |this, _| {
         this.within = by.within;
         this.drifts = by.drifts;
+        this.across = by.across;
+        this.clear = by.clear;
         (this.handle.clone(), this.stands(None))
     });
     let tracked = by.handle.unwrap_or(own);
@@ -846,7 +902,12 @@ pub fn scrolls(
     let bars = along.into_iter().filter(|axis| shown[at(*axis)]);
     let bars = bars.map(|axis| thumb(axis, &kept, &handle, cx)).collect();
     let (keyed, pressed) = (kept.clone(), handle.clone());
+    let mover = Mover {
+        kept: kept.clone(),
+        handle: handle.clone(),
+    };
     Scrolls {
+        mover,
         focus,
         hears: wheel(&kept, &handle, axes, Some(shown)).into_any_element(),
         bars,

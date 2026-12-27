@@ -157,6 +157,9 @@ MORE.snoozed = {
 MORE.back = { ...MORE.snoozed, snoozes: MORE.snoozed.snoozes.map((one) => ({ ...one, at: one.at.replace('T21', 'T14') })) };
 /** A file of a chat of kinds, opened large from its card. */
 const large = (name, of, tool, at = 0) => [world.names.kinds[of], ['click', `${name}/${kind(of).messages[1].runId}/${tool}/${kind(of).messages[1].laterSentFiles.find((own) => own.toolId === tool).files.length === 1 && name !== 'model-bar' ? 2 : 1}/${at}${{ 'model-bar': '/expand', sound: '/expand' }[name] ?? ''}`]];
+/** More chats in tabs of their own than have room above the page. */
+const tabs = ['week', 'map', 'forecast', 'icon', 'offline', 'last', 'export', 'readings', 'radio', 'photos'];
+const many = [...tabs.map((name) => ['middle', `chat:${chat(name)}`]), ['click', `chat:${chat('forecast')}`], ['away']];
 /** Where the window opens for a place of the page, and what is done there. */
 const PLACES = {
   document: large('document', 'files', 'sent-plan'),
@@ -224,6 +227,8 @@ const PLACES = {
   behavior: [chat('tide'), ['customize', 'do']],
   messages: [chat('tide'), ['customize', 'messages']],
   tabs: [chat('tide'), ['customize', 'tabs']],
+  many: [chat('tide'), ...many],
+  manylist: [chat('tide'), ...many, ['click', 'tabs-before'], ['away']],
   kept: [chat('tide'), ['menu', 'tab-1'], ['click', 'menu/Keep open'], ['click', `chat:${chat('map')}`], ['away']],
   sidebar: [chat('tide'), ['customize', 'sidebar']],
   box: [chat('tide'), ['customize', 'composer']],

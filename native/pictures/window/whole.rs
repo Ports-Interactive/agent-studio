@@ -1,11 +1,12 @@
 //! The app's own window over the sample world (../workspaces/world.json), used as its user does: what
-//! moves and sizes it and its own buttons as the system asks for them, the keyboard with an input method,
+//! moves and sizes it and its own buttons as the system asks for them, more tabs than have room, the
+//! keyboard with an input method,
 //! what opens over the page and gives the keyboard back, a web page beside its chat with something over
 //! it, made wider, and as the chat is rewound, and the window on displays of other scales.
 use crate::{files::differ, shot::Shot, window::Stage};
 use agent_studio_native::{
     composer, history,
-    model::HasModel,
+    model::{HasModel, How, Place},
     web::{self, Phase},
 };
 use anyhow::{Context as _, Result, ensure};
@@ -75,6 +76,7 @@ pub async fn the_window_works(
 ) -> Result<()> {
     let mut stage = open(WINDOW, scale, cx).await?;
     the_frame_is_the_systems(&stage, say, cx).await?;
+    the_tabs_take_the_wheel(&stage, say, cx).await?;
     an_input_method_writes(&stage, say, cx).await?;
     what_opens_gives_the_keyboard_back(&stage, say, cx).await?;
     a_page_stands_beneath_what_opens(&stage, say, folder, scale, cx).await?;
@@ -248,6 +250,61 @@ async fn the_frame_is_the_systems(
     say(
         "ok - it fills the screen, goes to the taskbar and comes back, and its head follows its size",
     );
+    Ok(())
+}
+
+/// Of more tabs than have room those under the pointer go with the wheel, a press lists the ones out of
+/// sight, and what is free beside them still moves the window.
+async fn the_tabs_take_the_wheel(
+    stage: &Stage,
+    say: &impl Fn(&str),
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let first = stage.update(cx, |_, cx| {
+        let model = cx.model().clone();
+        let chats = model.workspace.read(cx).rows().map(|row| row.id.clone());
+        let chats: Vec<_> = chats.filter(|id| *id != CHAT).take(14).collect();
+        model.nav.update(cx, |nav, cx| {
+            let first = nav.tab();
+            for chat in chats {
+                nav.go_as(Place::Chat(chat), How { apart: true }, cx);
+            }
+            first
+        })
+    })?;
+    stage.rest(900, cx).await;
+    let name = format!("tab-{first}");
+    let strip = stage.middle("tabs-strip", cx).await?;
+    let is = stage.part_at(strip);
+    ensure!(is == HTCLIENT, "the system takes a tab for {is}");
+    let begins = stage.places(cx).await?[&name][0];
+    stage.wheel(strip, -3);
+    stage.rest(700, cx).await;
+    let places = stage.places(cx).await?;
+    let now = places[&name][0];
+    ensure!(
+        (now - begins - 300.).abs() < 2.,
+        "three turns up took them from {begins} to {now}"
+    );
+    for end in ["tabs-before", "tabs-after"] {
+        let is = stage.part_at(stage.middle(end, cx).await?);
+        ensure!(is == HTCLIENT, "the system takes {end} for {is}");
+        stage.click(end, cx).await?;
+        stage.rest(300, cx).await;
+        ensure!(stage.has("menu", cx).await?, "{end} lists nothing");
+        stage.key(VK_ESCAPE, &[], cx).await;
+        stage.rest(200, cx).await;
+        ensure!(!stage.has("menu", cx).await?, "the list of {end} stays");
+    }
+    let [new, keys] = ["new-tab", "minimize"].map(|name| places[name]);
+    let is = stage.part_at([(new[0] + new[2] + keys[0]) / 2., strip[1]]);
+    ensure!(is == HTCAPTION, "beside so many tabs it is {is}");
+    stage.update(cx, |_, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.close_others(first, cx));
+    })?;
+    stage.rest(600, cx).await;
+    say("ok - more tabs than have room go with the wheel, and each end lists those out of sight");
     Ok(())
 }
 

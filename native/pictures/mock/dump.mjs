@@ -15,6 +15,9 @@ import * as prints from './prints.mjs';
 /** Shows a chat of what replies show of each kind. */
 const kind = (id) => `(${kinds})();openChat("${id}",{focus:false})`;
 
+/** More chats in tabs of their own than have room above the page. */
+const MANY = 'for(const id of ["week","map","forecast","icon","offline","last","export","readings","radio","photos"]){openChat(id,{tab:true,focus:false});drawNow()}openChat("forecast",{focus:false})';
+
 /** What the page is told to show, by the name of the place. */
 export const PLACES = {
   chat: '',
@@ -75,7 +78,7 @@ export const PLACES = {
   changes: 'showTab("changes")',
   pr: 'showTab("results",{kind:"pr",id:209})',
   question: 'openChat("map",{focus:false})',
-  plan: 'openChat("offline",{focus:false})',
+  plan: 'openChat("forecast",{focus:false})',
   limit: 'openChat("last",{focus:false})',
   failed: 'openChat("server",{focus:false})',
   map: 'S.changesAs="map";showTab("changes")',
@@ -94,6 +97,8 @@ export const PLACES = {
   messages: 'customize("messages")',
   tabs: 'customize("tabs")',
   kept: 'S.tabs[0].keep=true;openChat("map",{focus:false})',
+  many: MANY,
+  manylist: `${MANY};setTimeout(()=>mount.querySelector(".tt-more").click(),150)`,
   step: 'set({list:"flows"});go("flow",{flow:"ship",run:"",node:"n2"})',
   flowrun: 'set({list:"flows"});go("flow",{flow:"ship",run:"r9",node:""})',
   goal: 'set({list:"flows"});go("flow",{flow:"issues",run:"",node:""})',

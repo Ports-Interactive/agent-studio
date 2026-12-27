@@ -41,7 +41,7 @@ pub use name::name;
 pub use over::{copy, over, tell, tell_with};
 pub use pick::{Choice, pick};
 pub use rich::rich;
-pub use scroll::{ScrollsBy, scrolled, scrolled_by, scrolled_with, sideways};
+pub use scroll::{ScrollsBy, across, scrolled, scrolled_by, scrolled_with, sideways};
 pub use slider::{follows, slider};
 pub use words::{dollars, many, minus, time, tokens};
 

@@ -2,10 +2,10 @@
 //! a thumb that lies over it and takes no room.
 use super::El;
 pub use crate::ui::ScrollsBy;
-use crate::ui::{self, Scrolls};
+use crate::ui::{self, Mover, Scrolls};
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _, ScrollHandle,
-    SharedString, Styled as _, Window, div,
+    App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
+    ScrollHandle, SharedString, Styled as _, Window, div,
 };
 
 fn within(own: El, scrolls: Scrolls) -> El {
@@ -15,6 +15,7 @@ fn within(own: El, scrolls: Scrolls) -> El {
         hears,
         bars,
         keys,
+        ..
     } = scrolls;
     let own = own.scrolls(&handle).beneath(hears);
     let own = own.track_focus(&focus).on_key_down(keys);
@@ -51,6 +52,27 @@ pub fn scrolled_by(
         ..ScrollsBy::default()
     };
     scrolled_with(id, by, own, window, cx)
+}
+
+/// `own` scrolled sideways by `handle`, whichever way the wheel turns, with nothing that shows how far; and what
+/// moves it beside that. What comes into view in it stands `clear` of its ends.
+pub fn across(
+    id: impl Into<ElementId>,
+    handle: &ScrollHandle,
+    clear: Pixels,
+    own: El,
+    window: &mut Window,
+    cx: &mut App,
+) -> (El, Mover) {
+    let by = ScrollsBy {
+        handle: Some(handle.clone()),
+        across: true,
+        clear,
+        ..ScrollsBy::default()
+    };
+    let scrolls = ui::scrolls(id.into(), [true, false], by, window, cx);
+    let own = own.scrolls(&scrolls.handle).beneath(scrolls.hears);
+    (own, scrolls.mover)
 }
 
 /// `own` scrolled sideways alone. Its bar comes with the pointer: one under every wide thing in sight would

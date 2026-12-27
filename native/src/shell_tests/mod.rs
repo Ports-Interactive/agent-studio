@@ -5,6 +5,7 @@ mod real_chats;
 mod seams;
 mod standing;
 mod swaps;
+mod tabs;
 
 use crate::{
     format, frame,

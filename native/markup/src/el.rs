@@ -83,6 +83,8 @@ enum Elsewhere {
 type Adjust = Box<dyn FnOnce(&mut StyleRefinement)>;
 /// Told where an element lies.
 type Told = Box<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
+/// Told where an element shows what it scrolls, and where each of its children lies with nothing scrolled.
+type ToldOfKids = Box<dyn Fn(Bounds<Pixels>, &[Bounds<Pixels>], &mut Window, &mut App)>;
 
 pub struct El {
     sign: Rc<Sign>,
@@ -97,6 +99,7 @@ pub struct El {
     scrolled: Point<Pixels>,
     placed: Option<Rc<Placed>>,
     lies: Option<Told>,
+    laid: Option<ToldOfKids>,
     drawing: Option<Rc<Drawing>>,
     /// Where the thumb of a slider stands, as a share of its way.
     thumb: Option<f32>,
@@ -197,6 +200,7 @@ impl El {
             scrolled: Point::default(),
             placed: None,
             lies: None,
+            laid: None,
             drawing: None,
             thumb: None,
             hint: None,
@@ -394,6 +398,16 @@ impl El {
     pub fn scrolls(mut self, handle: &gpui_kit::ScrollHandle) -> Self {
         self.scrolls = true;
         self.track_scroll(handle)
+    }
+
+    /// Calls `laid` once what it scrolls was laid out, and before that is placed: with where it shows that, and
+    /// where each of its children lies with nothing scrolled. How far it is scrolled can still be changed there.
+    pub fn laid(
+        mut self,
+        laid: impl Fn(Bounds<Pixels>, &[Bounds<Pixels>], &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.laid = Some(Box::new(laid));
+        self
     }
 
     /// Something over what is in it that is not scrolled with that.
@@ -1393,14 +1407,15 @@ impl Element for El {
         // How far what is in it reaches, but for what stands still over it.
         let size = match self.scrolls {
             true => {
-                let mut reach = None::<Bounds<Pixels>>;
-                for (id, kid) in laid.ids.iter().zip(&laid.kids) {
-                    if !kid.still {
-                        let own = window.layout_bounds(*id);
-                        reach = Some(reach.map_or(own, |reach| reach.union(&own)));
-                    }
-                }
+                let kids = laid.ids.iter().zip(&laid.kids);
+                let kids = kids.filter(|(_, kid)| !kid.still);
+                let kids = kids.map(|(id, _)| window.layout_bounds(*id));
+                let kids: SmallVec<[Bounds<Pixels>; 8]> = kids.collect();
+                let reach = kids.iter().copied().reduce(|reach, own| reach.union(&own));
                 let inside = paint::inside(&computed, bounds - by, window);
+                if let Some(told) = &self.laid {
+                    told(inside, &kids, window, cx);
+                }
                 let from = |reach: Bounds<Pixels>| reach.bottom_right() - inside.origin;
                 reach.map_or(bounds.size, |reach| {
                     let far = from(reach);

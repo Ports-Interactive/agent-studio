@@ -1,25 +1,34 @@
 //! The places that are open, as tabs above the page. Whatever is gone to takes the room of the one that
 //! shows, as long as nobody asked for a tab of its own or for that one to stay (`Nav`); the middle
 //! button closes one, and a drag moves it among the others.
+//!
+//! The room and their number alone say how wide they are, and never what goes on in one of them. They get
+//! as narrow as the sheet has it, and past that they scroll (`moves`): each end counts those out of sight
+//! there, and lists them (`out`).
+mod moves;
+mod out;
+mod strip;
+
+use self::moves::{Held, Laid};
 use super::{Fit, window_keys};
 use crate::{
     composer, customize, frame,
-    kit::{Child, El, el, ib, icon, item, menu_here, print, standing},
+    kit::{self, Child, El, el, ib, icon, item, menu_here, print, standing},
     look::{
         self, HasLook,
         arranged::{Row, SideKind},
     },
     model::{HasModel, Place, Start, Tab},
     panel, screens, sidebar,
-    ui::{Drags as _, made_of},
+    ui::{Drags as _, Mover, made_of},
     workflows,
 };
 use gpui_kit::{
-    App, Bounds, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, canvas, px,
+    App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, Window, px,
 };
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 /// How a tab shows its place: a mark, a name and what it does.
 struct Shows {
@@ -84,14 +93,29 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
     }
 }
 
+/// Goes to a place that is open, and has the keyboard in the message of its chat.
+fn open(place: Place, window: &Window, cx: &mut App) {
+    let is_chat = place.is_chat();
+    let nav = cx.model().nav.clone();
+    nav.update(cx, |nav, cx| nav.go(place, cx));
+    if is_chat && look::acts(cx).opened && !Fit::of(window).phone() {
+        composer::focus(cx);
+    }
+}
+
+fn close(id: u64, cx: &mut App) {
+    let nav = cx.model().nav.clone();
+    nav.update(cx, |nav, cx| nav.close_tab(id, cx));
+}
+
 pub struct TopTabs {
     scroll: ScrollHandle,
-    /// Where each tab lies, by its id.
-    lies: Rc<RefCell<HashMap<u64, Bounds<Pixels>>>>,
-    /// The tab that is held, where that began, and whether it moved.
-    held: Option<(u64, Pixels, bool)>,
-    /// The one that was brought into view last.
-    seen: Option<(u64, usize)>,
+    mover: Option<Mover>,
+    laid: Rc<RefCell<Laid>>,
+    held: Option<Held>,
+    /// How wide the others stay once the pointer closed one, until it leaves them: the next has its × there
+    /// then.
+    stays: Option<Pixels>,
 }
 
 impl TopTabs {
@@ -102,30 +126,32 @@ impl TopTabs {
             .detach();
         Self {
             scroll: ScrollHandle::new(),
-            lies: Rc::default(),
+            mover: None,
+            laid: Rc::default(),
             held: None,
-            seen: None,
+            stays: None,
         }
     }
 
-    fn close(id: u64, cx: &mut App) {
-        let nav = cx.model().nav.clone();
-        nav.update(cx, |nav, cx| nav.close_tab(id, cx));
+    /// Closes a tab, with the pointer or without.
+    fn close(&mut self, id: u64, by_pointer: bool, cx: &mut Context<Self>) {
+        if by_pointer {
+            self.stays = Some(self.laid.borrow().strip.wide());
+        }
+        close(id, cx);
     }
 
     fn tab(&self, tab: &Tab, on: bool, cx: &mut Context<Self>) -> El {
         let Shows { mark, name, end } = shows(&tab.place, cx);
         let (id, place) = (tab.id, tab.place.clone());
-        let opens = place.clone();
-        let own = cx.weak_entity();
-        let moving = self
-            .held
-            .is_some_and(|(held, _, moved)| held == id && moved);
+        let (pressed, closed) = (cx.weak_entity(), cx.weak_entity());
+        let held = self.held.as_ref();
+        let moving = held.is_some_and(|held| held.id == id && held.moved);
         // Told apart are those that go the other way than most: one that stays, or one that passes.
         let row = look::acts(cx).row;
         let stays = tab.stays(row);
         let pinned = stays && row == Row::Same;
-        let open = el("button")
+        let own = el("button")
             .role("tab")
             .selected(on)
             .title(name.clone())
@@ -135,14 +161,14 @@ impl TopTabs {
             .children(end)
             .press(move |press, window, cx| {
                 // The press that ends a drag opens nothing.
-                let dragged = own.update(cx, |tabs, _| tabs.held.take().is_some_and(|held| held.2));
-                if dragged.unwrap_or(false) {
+                let held = pressed.update(cx, |tabs, _| tabs.held.take());
+                if held.is_ok_and(|held| held.is_some_and(|held| held.moved)) {
                     return;
                 }
-                let nav = cx.model().nav.clone();
                 if press.event.click_count() == 2 {
+                    let nav = cx.model().nav.clone();
                     nav.update(cx, |nav, cx| nav.used(cx));
-                    if opens.is_chat() && opens != Place::NewChat {
+                    if place.is_chat() && place != Place::NewChat {
                         let frame = cx.model().frame.clone();
                         frame.update(cx, |frame, cx| {
                             frame.naming = true;
@@ -151,32 +177,23 @@ impl TopTabs {
                     }
                     return;
                 }
-                let place = opens.clone();
-                let is_chat = place.is_chat();
-                nav.update(cx, |nav, cx| nav.go(place, cx));
-                if is_chat && look::acts(cx).opened && !Fit::of(window).phone() {
-                    composer::focus(cx);
-                }
+                open(place.clone(), window, cx);
             });
-        let open = match pinned {
-            true => open.aria_description("Kept open"),
-            false => open,
+        let own = match pinned {
+            true => own.aria_description("Kept open"),
+            false => own,
         };
-        let lies = self.lies.clone();
         el("div.tt-tab")
             .key(("tab", id))
             .class_if(on, "on")
             .class_if(!stays && row != Row::Same, "passing")
             .class_if(moving, "moving")
-            .lies(move |bounds, _, _| {
-                lies.borrow_mut().insert(id, bounds);
-            })
-            // What drags the window lies behind it.
-            .occlude()
+            // What drags the window lies behind it, and so does what hears the wheel.
+            .block_mouse_except_scroll()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |tabs, event: &MouseDownEvent, _, cx| {
-                    tabs.held = Some((id, event.position.x, false));
+                    tabs.held = Some(Held::new(id, event.position.x));
                     cx.notify();
                 }),
             )
@@ -185,85 +202,21 @@ impl TopTabs {
                 window.prevent_default();
                 cx.stop_propagation();
             })
-            .on_mouse_up(MouseButton::Middle, move |_, _, cx| Self::close(id, cx))
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(move |tabs, _, _, cx| tabs.close(id, true, cx)),
+            )
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
                 tab_menu(id, event.position, window, cx);
             })
-            .child(open)
-            .child(
-                ib("x", "Close")
-                    .class("tt-x")
-                    .key(("close-tab", id))
-                    .press(move |_, _, cx| {
-                        Self::close(id, cx);
-                    }),
-            )
-    }
-
-    /// Follows the pointer while a tab is held: it changes places with those it passes.
-    fn follows(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (own, lies) = (cx.weak_entity(), self.lies.clone());
-        let held = self.held.is_some();
-        canvas(
-            |_, _, _| {},
-            move |_, _, window, _| {
-                if !held {
-                    return;
-                }
-                let tabs = own.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if !phase.capture() {
-                        return;
-                    }
-                    let at = event.position.x;
-                    let _ = tabs.update(cx, |tabs, cx| {
-                        let Some((id, from, moved)) = tabs.held else {
-                            return;
-                        };
-                        if !moved && (at - from).abs() < px(5.) {
-                            return;
-                        }
-                        tabs.held = Some((id, from, true));
-                        let lies = lies.borrow();
-                        let over = lies.iter().find(|(other, own)| {
-                            **other != id && at >= own.left() && at <= own.right()
-                        });
-                        let Some((over, own)) = over else {
-                            return cx.notify();
-                        };
-                        // Only past the middle of the other, so that the two do not change back and forth.
-                        let after = lies.get(&id).is_some_and(|held| held.left() < own.left());
-                        let past = if after {
-                            at > own.center().x
-                        } else {
-                            at < own.center().x
-                        };
-                        if past {
-                            let nav = cx.model().nav.clone();
-                            nav.update(cx, |nav, cx| nav.move_tab(id, *over, cx));
-                        }
-                        cx.notify();
-                    });
-                });
-                let tabs = own.clone();
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
-                    if !phase.bubble() {
-                        return;
-                    }
-                    // The press that comes of it is heard first.
-                    let tabs = tabs.clone();
-                    window.defer(cx, move |_, cx| {
-                        let _ = tabs.update(cx, |tabs, cx| {
-                            if tabs.held.take().is_some() {
-                                cx.notify();
-                            }
-                        });
-                    });
-                });
-            },
-        )
-        .absolute()
+            .child(own)
+            .child(ib("x", "Close").class("tt-x").key(("close-tab", id)).press(
+                move |press, _, cx| {
+                    let by_pointer = !press.by_keys();
+                    let _ = closed.update(cx, |tabs, cx| tabs.close(id, by_pointer, cx));
+                },
+            ))
     }
 }
 
@@ -363,33 +316,49 @@ impl Render for TopTabs {
         crate::ui::draws("tabs");
         let nav = cx.model().nav.read(cx);
         let (tabs, now) = (nav.tabs().to_vec(), nav.tab());
-        self.lies
-            .borrow_mut()
-            .retain(|id, _| tabs.iter().any(|tab| tab.id == *id));
-        // The one that shows comes into view as it does, or as others come.
-        if self.seen != Some((now, tabs.len())) {
-            self.seen = Some((now, tabs.len()));
-            if let Some(at) = tabs.iter().position(|tab| tab.id == now) {
-                self.scroll.scroll_to_item(at);
-            }
-        }
+        let ids: Vec<u64> = tabs.iter().map(|tab| tab.id).collect();
+        let (out, beside, tight) = {
+            let laid = self.laid.borrow();
+            // Another one is to be seen whole, and takes the room of those that waited for the pointer.
+            self.stays = self.stays.filter(|_| ids.len() <= laid.ids.len());
+            let strip = &laid.strip;
+            (laid.out_of(&ids), strip.beside(), strip.is_tight())
+        };
         let drawn: Vec<El> = tabs
             .iter()
             .map(|tab| self.tab(tab, tab.id == now, cx))
             .collect();
+        let own = el("div.tt").role("tablist").says("Open").children(drawn);
+        let own = match self.stays {
+            Some(wide) => own.own("--tab", format!("{}px", wide.as_f32())),
+            None => own,
+        };
+        let (own, mover) = kit::across("open-tabs", &self.scroll, beside, own, window, cx);
+        let own = own.laid(self.arranges(ids, now, out.clone(), mover.clone(), cx));
+        self.mover = Some(mover);
+        let ends = out::Side::BOTH.into_iter().zip(out);
+        let ends = ends.filter(|(_, out)| !out.is_empty());
+        let ends: Vec<El> = ends
+            .map(|(side, out)| out::counted(side, &tabs[out], tight, cx))
+            .collect();
         let new = ib("plus", "New tab")
+            .class("tt-new")
             .key("new-tab")
             .occlude()
             .press(|_, _, cx| {
                 composer::new_chat_in_tab(Start::default(), cx);
             });
-        let own = el("div.tt")
-            .role("tablist")
-            .says("Open")
-            .scrolls(&self.scroll);
+        let laid = self.laid.clone();
         el("div.toptabs-in")
+            .lies(move |bounds, _, _| laid.borrow_mut().bar = bounds)
             .children(to_list(window, cx))
-            .child(own.children(drawn).child(new))
+            .child(
+                el("div.tt-strip")
+                    .key("tabs-strip")
+                    .child(own)
+                    .children(ends),
+            )
+            .child(new)
             .child(el("span.gap"))
             .children(window_keys(window))
             .put(self.follows(cx))

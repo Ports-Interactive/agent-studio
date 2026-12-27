@@ -4,9 +4,10 @@ use crate::protocol::file_changes::Hunk;
 
 /// How many lines stand around a change.
 const AROUND: usize = 3;
-/// The most lines before times lines after whose common ones are looked for. What is larger is
-/// told as one text in place of another: a memory of two thousand lines rewritten whole.
-const LOOKED: usize = 4_000_000;
+/// How many lines may go and come for the ones in common to be looked for, which takes four times the
+/// square of that in bytes. What differs in more is told as one text in place of another: a
+/// memory of fifteen hundred lines rewritten whole.
+const LOOKED: usize = 3_000;
 const NO_BREAK: &str = "\\ No newline at end of file";
 
 /// A text's lines, each with whether a line break ends it.
@@ -34,38 +35,80 @@ fn steps<T: PartialEq>(a: &[T], b: &[T]) -> Vec<Step> {
     let tail = a.iter().rev().zip(b.iter().rev()).take_while(same).count();
     let (a, b) = (&a[..a.len() - tail], &b[..b.len() - tail]);
     let mut steps = vec![Step::Same; head];
-    if a.len().saturating_mul(b.len()) > LOOKED {
-        steps.extend(a.iter().map(|_| Step::Less));
-        steps.extend(b.iter().map(|_| Step::More));
-    } else {
-        // The longest lines in common of what is left of both from each place on.
-        let wide = b.len() + 1;
-        let mut common = vec![0u32; (a.len() + 1) * wide];
-        for (i, from) in a.iter().enumerate().rev() {
-            for (j, to) in b.iter().enumerate().rev() {
-                common[i * wide + j] = match from == to {
-                    true => common[(i + 1) * wide + j + 1] + 1,
-                    false => common[(i + 1) * wide + j].max(common[i * wide + j + 1]),
-                };
-            }
-        }
-        let (mut i, mut j) = (0, 0);
-        while i < a.len() || j < b.len() {
-            if i < a.len() && j < b.len() && a[i] == b[j] {
-                steps.push(Step::Same);
-                (i, j) = (i + 1, j + 1);
-            } else if j == b.len()
-                || i < a.len() && common[(i + 1) * wide + j] >= common[i * wide + j + 1]
-            {
-                steps.push(Step::Less);
-                i += 1;
-            } else {
-                steps.push(Step::More);
-                j += 1;
-            }
+    match fewest(a, b) {
+        Some(between) => steps.extend(between),
+        None => {
+            steps.extend(a.iter().map(|_| Step::Less));
+            steps.extend(b.iter().map(|_| Step::More));
         }
     }
     steps.extend(std::iter::repeat_n(Step::Same, tail));
+    // Between two lines that stay either may come first.
+    for changed in steps.split_mut(|step| *step == Step::Same) {
+        let less = changed.iter().filter(|step| **step == Step::Less).count();
+        changed[..less].fill(Step::Less);
+        changed[less..].fill(Step::More);
+    }
+    steps
+}
+
+/// The fewest steps from `a` to `b` (Myers, An O(ND) Difference Algorithm, 1986), none where they are
+/// more than are looked for. A large text that changed in a few places takes as little as a small
+/// one.
+fn fewest<T: PartialEq>(a: &[T], b: &[T]) -> Option<Vec<Step>> {
+    let most = (a.len() + b.len()).min(LOOKED);
+    // How far into `a` one comes on each diagonal, from `-most` on, and what that was before each
+    // round: the diagonals that round reached.
+    let mut far = vec![0usize; 2 * most + 3];
+    let on = |diagonal: isize| (diagonal + most as isize + 1) as usize;
+    let mut rounds: Vec<Vec<u32>> = Vec::new();
+    // Whether one comes to a diagonal from the one above, by a line of `b`.
+    let comes = |far: &dyn Fn(isize) -> usize, diagonal: isize, round: isize| {
+        diagonal == -round || diagonal != round && far(diagonal - 1) < far(diagonal + 1)
+    };
+    for round in 0..=most as isize {
+        let reached = &far[on(-round)..=on(round)];
+        rounds.push(reached.iter().map(|at| *at as u32).collect());
+        for diagonal in (-round..=round).step_by(2) {
+            let mut i = match comes(&|own| far[on(own)], diagonal, round) {
+                true => far[on(diagonal + 1)],
+                false => far[on(diagonal - 1)] + 1,
+            };
+            if round == 0 {
+                i = 0;
+            }
+            let mut j = (i as isize - diagonal) as usize;
+            while i < a.len() && j < b.len() && a[i] == b[j] {
+                (i, j) = (i + 1, j + 1);
+            }
+            far[on(diagonal)] = i;
+            if i >= a.len() && j >= b.len() {
+                return Some(back(&rounds, a.len(), b.len()));
+            }
+        }
+    }
+    None
+}
+
+/// The way back through what each round reached, as the steps there.
+fn back(rounds: &[Vec<u32>], mut i: usize, mut j: usize) -> Vec<Step> {
+    let mut steps: Vec<Step> = Vec::new();
+    for (round, reached) in rounds.iter().enumerate().skip(1).rev() {
+        let round = round as isize;
+        let far = |diagonal: isize| reached[(diagonal + round) as usize] as usize;
+        let diagonal = i as isize - j as isize;
+        let came = diagonal == -round || diagonal != round && far(diagonal - 1) < far(diagonal + 1);
+        let before = if came { diagonal + 1 } else { diagonal - 1 };
+        let from = far(before);
+        // Where that one step ended, all the way from there is alike.
+        let start = if came { from } else { from + 1 };
+        steps.extend(std::iter::repeat_n(Step::Same, i - start));
+        steps.push(if came { Step::More } else { Step::Less });
+        i = from;
+        j = (from as isize - before) as usize;
+    }
+    steps.extend(std::iter::repeat_n(Step::Same, i.min(j)));
+    steps.reverse();
     steps
 }
 
@@ -225,6 +268,47 @@ mod tests {
     }
 
     #[test]
+    fn a_few_lines_of_a_long_text() {
+        let text = |first: &str, last: &str| {
+            let between: String = (0..20_000).map(|at| format!("line {at}\n")).collect();
+            format!("{first}\n{between}{last}\n")
+        };
+        let (before, after) = (text("a", "b"), text("c", "d"));
+        let told = hunks(&before, &after);
+        let lines: Vec<_> = told.iter().map(|hunk| hunk.lines.len()).collect();
+        assert_eq!(lines, [5, 5]);
+        assert_eq!(applied(&before, &told), after);
+        // More than are looked for: one text in place of another.
+        let text =
+            |sign: &str| -> String { (0..LOOKED).map(|at| format!("{sign}{at}\n")).collect() };
+        let (before, after) = (
+            text("a") + "same\n" + &text("b"),
+            text("c") + "same\n" + &text("d"),
+        );
+        let told = hunks(&before, &after);
+        assert_eq!((told.len(), told[0].old_lines), (1, 2 * LOOKED as u64 + 1));
+        assert_eq!(applied(&before, &told), after);
+    }
+
+    /// How many lines two texts have in common at most, by the table of all their beginnings.
+    fn common(a: &[(&str, bool)], b: &[(&str, bool)]) -> usize {
+        let mut row = vec![0; b.len() + 1];
+        for own in a {
+            let mut before = 0;
+            for (at, other) in b.iter().enumerate() {
+                let above = row[at + 1];
+                row[at + 1] = if own == other {
+                    before + 1
+                } else {
+                    above.max(row[at])
+                };
+                before = above;
+            }
+        }
+        row[b.len()]
+    }
+
+    #[test]
     fn any_two_texts_are_made_of_each_other() {
         let mut seed = 7u64;
         let mut next = |below: u64| {
@@ -245,6 +329,12 @@ mod tests {
             let (before, after) = (text(&mut next), text(&mut next));
             let told = hunks(&before, &after);
             assert_eq!(applied(&before, &told), after, "{before:?} {told:?}");
+            // By as few lines as can be.
+            let (old, new) = (lines(&before), lines(&after));
+            let changed = steps(&old, &new);
+            let changed = changed.iter().filter(|step| **step != Step::Same);
+            let fewest = old.len() + new.len() - 2 * common(&old, &new);
+            assert_eq!(changed.count(), fewest, "{before:?} {after:?}");
         }
     }
 }

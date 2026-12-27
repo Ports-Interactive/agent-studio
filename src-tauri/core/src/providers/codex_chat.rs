@@ -699,7 +699,6 @@ pub async fn run(
             Some(delivery) = questions.steering.rx.recv(), if !cancelling => {
                 let id = process.next_id;
                 let result = steer(process, &mut pending, Kind::Steer, (&thread, &turn), &delivery.input.text, &delivery.carried).await;
-                if let (Ok(()), Some(channel)) = (&result, channel) { channel.memories(|own| own.skills(&delivery.carried.skills)); }
                 if result.is_ok() { steering.insert(id, delivery); }
                 else { questions.steering.delivered(delivery, result); process.healthy = false; return Err("Could not send steering to Codex.".into()); }
             },
@@ -748,7 +747,10 @@ pub async fn run(
                             else { Err("Codex did not accept steering for this reply. It may have ended, or this CLI version may not support steering.".into()) };
                             // The model reads it once the running call returns: a wait for a
                             // workflow run ends.
-                            if result.is_ok() { questions.workflow.end_waits(super::workflow_calls::Writer::User, None); }
+                            if result.is_ok() {
+                                questions.workflow.end_waits(super::workflow_calls::Writer::User, None);
+                                if let Some(channel) = channel { channel.memories(|own| own.skills(&delivery.carried.skills)); }
+                            }
                             questions.steering.delivered(delivery, result);
                         }
                         continue;

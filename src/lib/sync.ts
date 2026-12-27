@@ -974,6 +974,7 @@ export type RelayJob = {
     | 'pulls'
     | 'stopWork'
     | 'project'
+    | 'memories'
     | 'signIn'
     | 'signInCode';
   args: Record<string, unknown>;

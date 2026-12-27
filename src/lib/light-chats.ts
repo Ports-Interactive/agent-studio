@@ -1,5 +1,6 @@
 import { messageSchema, type ContentBlock, type Conversation, type Message } from './domain.ts';
 import { mergeActivityBlocks } from './activity.ts';
+import { latestMemoryUse } from './memory-use.ts';
 
 /**
  * Light chats for the Viewer (docs/MOBILE.md). Almost all of a workspace is the record of each
@@ -110,7 +111,7 @@ export function restoreMessage(message: Message, source: Message | undefined): M
         ? source.blocks
         : mergeActivityBlocks(message.blocks, source.blocks);
   const fileChanges = message.fileChanges ?? source.fileChanges;
-  const memory = message.memory ?? source.memory;
+  const memory = latestMemoryUse(message.memory, source.memory);
   const artifacts = message.artifacts ?? source.artifacts;
   // A release before tables, documents and videos drops the field holding the groups that show
   // them, and a release before audio the one holding those, which no later release leaves out

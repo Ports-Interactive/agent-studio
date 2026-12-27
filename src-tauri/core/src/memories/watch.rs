@@ -4,20 +4,53 @@
 //! it wrote. Only files of a memory folder are looked at, and only those that very command names:
 //! other chats write memories of the same project all the time, a build of ten minutes among them.
 //!
-//! What nobody can tell is not told: a disk that does not answer deletes nothing, and a command that
-//! was quicker than the look at what it names has written it, without the lines it had before.
+//! A command can be quicker than the look at it, most of all in a WSL distribution. So all memories of
+//! the folders that are known are looked through beforehand, and when a file was written tells
+//! whether that was since the command began. What nobody can tell is not told: a disk that does not
+//! answer deletes nothing, and a memory nobody had seen before was written without the lines it had.
 use super::{diff, files, folder_of, slashed, Wrote};
-use crate::protocol::file_changes::{private_path, FilePatch};
+use crate::{
+    protocol::file_changes::{private_path, FilePatch},
+    reservations::light::{program_name, statements},
+};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Programs whose text tells which files they change, by how their names end.
 const SCRIPTS: [&str; 12] = [
     ".mjs", ".cjs", ".js", ".ts", ".mts", ".py", ".sh", ".bash", ".ps1", ".psm1", ".rb", ".pl",
 ];
+/// What runs a script named after it, and what may stand before one of these.
+const RUNNERS: [&str; 18] = [
+    "node",
+    "deno",
+    "bun",
+    "tsx",
+    "ts-node",
+    "python",
+    "python3",
+    "py",
+    "ruby",
+    "perl",
+    "bash",
+    "sh",
+    "zsh",
+    "dash",
+    "pwsh",
+    "powershell",
+    "source",
+    ".",
+];
+const LAUNCHERS: [&str; 8] = ["npx", "bunx", "pnpm", "yarn", "uv", "env", "sudo", "wsl"];
+
+/// How long a look through all the memories of a reply's folders stands for how they are: other
+/// chats write them too.
+const AROUND: Duration = Duration::from_secs(60);
+/// How far behind the clock the time of a file can be: a disk takes that of the last tick.
+const TICK: Duration = Duration::from_millis(20);
 
 /// A folder of memories, or one within it, as this computer reads it.
 #[derive(Clone)]
@@ -25,6 +58,8 @@ struct Folder {
     /// As the CLI names it, which is what the record says.
     named: String,
     here: PathBuf,
+    /// Where it lies once every link is followed, as far as this computer can tell.
+    real: Option<PathBuf>,
     /// What else it is called: the accounts of a computer may share one by links.
     also: Vec<String>,
 }
@@ -34,6 +69,8 @@ struct Folder {
 struct File {
     named: String,
     here: PathBuf,
+    /// Where its folder of memories really lies.
+    root: Option<PathBuf>,
 }
 
 /// A command that runs, with what the memories it names said as it began.
@@ -54,6 +91,21 @@ enum Text {
     Unknown,
 }
 
+/// How large a file is, and when it was written and made.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Stamp {
+    size: u64,
+    written: Option<SystemTime>,
+    made: Option<SystemTime>,
+}
+
+/// A version of a memory, and when it was read.
+struct Seen {
+    stamp: Stamp,
+    text: Text,
+    at: SystemTime,
+}
+
 #[derive(Default)]
 pub struct Watch {
     /// The distribution the CLI runs in, if in any.
@@ -63,8 +115,10 @@ pub struct Watch {
     /// The home folder of whoever runs them, once that is known.
     home: Option<String>,
     folders: Vec<Folder>,
-    /// What each file said as it was looked at last.
-    known: HashMap<PathBuf, Text>,
+    /// Every memory of these folders as it was looked at last.
+    seen: HashMap<String, Seen>,
+    /// When all of them were looked through last.
+    around: Option<Instant>,
     running: HashMap<String, Began>,
 }
 
@@ -114,12 +168,46 @@ fn key(path: &str) -> String {
     }
 }
 
+/// The same of a file as this computer reads it.
+fn key_of(here: &Path) -> String {
+    let path = slashed(&here.to_string_lossy());
+    match path.get(1..2) == Some(":") {
+        true => path.to_lowercase(),
+        false => path,
+    }
+}
+
 /// The memory folder a whole path lies in, or is, and the rest of it within that.
 fn within(path: &str) -> Option<(String, String)> {
     let probe = format!("{path}/x");
     let root = folder_of(&probe)?;
     let rest = probe[root.len()..].trim_end_matches("/x");
-    Some((root.to_owned(), rest.trim_start_matches('/').to_owned()))
+    let rest = rest.trim_start_matches('/').to_owned();
+    let leaves = rest.split('/').any(|part| part == "..");
+    (!leaves).then(|| (root.to_owned(), rest))
+}
+
+/// The scripts a command runs, as it names them, and the folders it goes to before.
+fn scripts(command: &str) -> (Vec<String>, Vec<String>) {
+    let is_script = |word: &str| {
+        let word = word.to_ascii_lowercase();
+        SCRIPTS.iter().any(|end| word.ends_with(end))
+    };
+    let (mut found, mut goes) = (Vec::new(), Vec::new());
+    for words in statements(command) {
+        let names: Vec<String> = words.iter().map(|word| program_name(word)).collect();
+        let runs = names.iter().position(|own| RUNNERS.contains(&own.as_str()));
+        let runs = runs.filter(|at| *at == 0 || LAUNCHERS.contains(&names[0].as_str()));
+        let own = match runs {
+            Some(at) => &words[at + 1..],
+            None => &words[..usize::from(is_script(&words[0]))],
+        };
+        found.extend(own.iter().filter(|word| is_script(word)).cloned());
+        if matches!(names[0].as_str(), "cd" | "pushd" | "set-location") {
+            goes.extend(words.get(1).cloned());
+        }
+    }
+    (found, goes)
 }
 
 /// The name a word gives a file that lies in a folder named elsewhere, as a variable before it is.
@@ -148,28 +236,44 @@ fn answers(here: &Path) -> bool {
 }
 
 impl File {
-    /// What it says now, and when it was written and made.
-    fn read(&self) -> (Text, [Option<SystemTime>; 2]) {
+    /// What it says now, with its size and its times.
+    fn read(&self) -> (Text, Stamp) {
         let info = match std::fs::metadata(&self.here) {
             Ok(info) => info,
             Err(error) => {
                 let gone = error.kind() == std::io::ErrorKind::NotFound && answers(&self.here);
                 let text = if gone { Text::None } else { Text::Unknown };
-                return (text, [None, None]);
+                return (text, Stamp::default());
             }
         };
-        let times = [info.modified().ok(), info.created().ok()];
-        let other = Text::Other(info.len(), times[0]);
+        let stamp = Stamp::of(&info);
+        let other = Text::Other(stamp.size, stamp.written);
         // What such a file says stays out of the chat, as it does when an edit changes one.
         if !info.is_file() || private_path(&self.named) {
-            return (other, times);
+            return (other, stamp);
         }
         let text = match std::fs::read(&self.here).map(String::from_utf8) {
             Ok(Ok(text)) => Text::Whole(text),
             Ok(Err(_)) => other,
             Err(_) => Text::Unknown,
         };
-        (text, times)
+        (text, stamp)
+    }
+
+    /// Whether it lies in its folder: a link in one may lead anywhere.
+    fn stays(&self) -> bool {
+        let root = self.root.as_deref();
+        root.is_none_or(|root| files::lies_in(&self.here, root))
+    }
+}
+
+impl Stamp {
+    fn of(info: &std::fs::Metadata) -> Self {
+        Self {
+            size: info.len(),
+            written: info.modified().ok(),
+            made: info.created().ok(),
+        }
     }
 }
 
@@ -179,6 +283,7 @@ impl Folder {
         File {
             named: format!("{}/{rest}", self.named),
             here: parts.fold(self.here.clone(), |here, part| here.join(part)),
+            root: self.real.clone(),
         }
     }
 }
@@ -248,25 +353,74 @@ impl Watch {
         self.find(&from_git_bash(&slashed(folder))).is_some()
     }
 
-    /// Takes a folder of memories, which this computer reads at `here`.
+    /// Takes a folder of memories, which this computer reads at `here`, and looks through it.
     pub fn folder(&mut self, named: &str, here: Option<PathBuf>) {
         let named = from_git_bash(&slashed(named));
         let named = named.trim_end_matches('/').to_owned();
         let Some(here) = here else { return };
-        let real = |path: &Path| std::fs::canonicalize(path).ok();
         // A link to one that is known is that one.
-        let own = real(&here);
-        let same = |folder: &&mut Folder| {
-            folder.here == here || own.is_some() && real(&folder.here) == own
-        };
-        match self.folders.iter_mut().find(same) {
-            Some(folder) => folder.also.push(named),
-            None => self.folders.push(Folder {
-                named,
-                here,
-                also: vec![],
-            }),
+        let real = std::fs::canonicalize(&here).ok();
+        let same =
+            |folder: &&mut Folder| folder.here == here || real.is_some() && folder.real == real;
+        if let Some(folder) = self.folders.iter_mut().find(same) {
+            folder.also.push(named);
+            return;
         }
+        let folder = Folder {
+            named,
+            here,
+            real,
+            also: vec![],
+        };
+        self.look_through(&folder);
+        self.folders.push(folder);
+    }
+
+    /// Looks through all folders known, as far as anything in them is another since.
+    fn look_around(&mut self) {
+        for folder in self.folders.clone() {
+            self.look_through(&folder);
+        }
+        self.around = Some(Instant::now());
+    }
+
+    fn look_through(&mut self, folder: &Folder) {
+        let mut there: HashSet<String> = HashSet::new();
+        let mut places = vec![(folder.here.clone(), String::new())];
+        while let Some((place, before)) = places.pop() {
+            // Of one that does not answer nobody knows what became.
+            let Ok(entries) = std::fs::read_dir(&place) else {
+                return;
+            };
+            for own in entries.flatten() {
+                let (Ok(name), Ok(kind)) = (own.file_name().into_string(), own.file_type()) else {
+                    continue;
+                };
+                let rest = format!("{before}{name}");
+                // A link is neither of these.
+                if kind.is_dir() {
+                    places.push((own.path(), format!("{rest}/")));
+                } else if kind.is_file() && is_text(&name) {
+                    let file = folder.join(&rest);
+                    let key = key_of(&file.here);
+                    let stamp = own.metadata().map(|info| Stamp::of(&info));
+                    let known = self.seen.get(&key).map(|seen| seen.stamp);
+                    if known.is_none() || stamp.is_ok_and(|stamp| Some(stamp) != known) {
+                        self.sees(&file, file.read());
+                    }
+                    there.insert(key);
+                }
+            }
+        }
+        let root = format!("{}/", key_of(&folder.here));
+        self.seen
+            .retain(|key, _| !key.starts_with(&root) || there.contains(key));
+    }
+
+    fn sees(&mut self, file: &File, (text, stamp): (Text, Stamp)) {
+        let at = SystemTime::now();
+        let seen = Seen { stamp, text, at };
+        self.seen.insert(key_of(&file.here), seen);
     }
 
     /// Where this computer reads the file a command names so, for the text of a script.
@@ -285,27 +439,26 @@ impl Watch {
 
     /// The command with the texts of the scripts it runs.
     pub fn texts(&self, command: &str) -> Vec<String> {
-        let words = words(command);
-        let scripts = words.iter().filter(|word| {
-            let name = word.to_ascii_lowercase();
-            SCRIPTS.iter().any(|end| name.ends_with(end))
-        });
-        let mut places: Option<Vec<PathBuf>> = None;
+        let (scripts, goes) = scripts(command);
         let mut read: Vec<PathBuf> = Vec::new();
-        for script in scripts {
+        if !scripts.is_empty() {
             // One named from a folder is looked for in the reply's and in those the command names.
-            let places = places.get_or_insert_with(|| {
-                let named = words.iter().copied().chain(self.cwd.as_deref());
-                let named = named.filter_map(|word| self.on_disk(word));
-                named.filter(|place| place.is_dir()).collect()
-            });
-            let own = match self.on_disk(script) {
-                Some(own) => vec![own],
-                None => places.iter().map(|place| place.join(script)).collect(),
-            };
-            read.extend(own.into_iter().find(|path| path.is_file()));
+            let cwd = self.cwd.as_deref().and_then(|cwd| self.on_disk(cwd));
+            let goes = goes.iter().filter_map(|to| Some(cwd.as_ref()?.join(to)));
+            let named = words(command).into_iter();
+            let named = named.filter_map(|word| self.on_disk(word));
+            let places = goes.chain(named).chain(cwd.clone());
+            let places: Vec<PathBuf> = places.filter(|place| place.is_dir()).collect();
+            for script in &scripts {
+                let name = name_in(script);
+                let own = match self.on_disk(script) {
+                    Some(own) => vec![own],
+                    None => places.iter().map(|place| place.join(&name)).collect(),
+                };
+                let own = own.into_iter().find(|path| path.is_file());
+                read.extend(own.filter(|own| !read.contains(own)));
+            }
         }
-        read.dedup();
         let texts = read.iter().filter_map(|path| std::fs::read(path).ok());
         let texts = texts.map(|text| String::from_utf8_lossy(&text).into_owned());
         std::iter::once(command.to_owned()).chain(texts).collect()
@@ -313,10 +466,14 @@ impl Watch {
 
     /// The memories these texts name: by a whole path, or by a name that is one in a folder known.
     fn files(&self, texts: &[String]) -> Vec<File> {
+        // Every folder of memories has that in its name: `cat README.md` alone means none in one.
+        if !texts.iter().any(|text| text.contains("memor")) {
+            return vec![];
+        }
         let mut found: Vec<File> = Vec::new();
         let mut seen: HashSet<PathBuf> = HashSet::new();
         let mut add = |file: File| {
-            if seen.insert(file.here.clone()) {
+            if seen.insert(file.here.clone()) && file.stays() {
                 found.push(file);
             }
         };
@@ -347,6 +504,7 @@ impl Watch {
             places.push(Folder {
                 named: place.named.trim_end_matches('/').to_owned(),
                 here: place.here,
+                real: place.root,
                 also: vec![],
             });
         }
@@ -366,28 +524,43 @@ impl Watch {
         found
     }
 
+    /// What a memory said before a command that began at `since`.
+    fn before(&self, file: &File, since: SystemTime) -> Text {
+        let (now, Stamp { written, made, .. }) = file.read();
+        let is_since = |time: Option<SystemTime>| time.is_some_and(|time| time + TICK >= since);
+        // A version read since then may be the command's own.
+        let seen = self.seen.get(&key_of(&file.here));
+        let seen = seen.filter(|seen| seen.at < since);
+        let seen = seen.map(|seen| seen.text.clone());
+        match now {
+            Text::None => {
+                // It went since then, where its folder is another too.
+                let folder = file
+                    .here
+                    .parent()
+                    .and_then(|own| std::fs::metadata(own).ok());
+                let went = is_since(folder.and_then(|own| own.modified().ok()));
+                seen.filter(|_| went).unwrap_or(Text::None)
+            }
+            now if !is_since(written) => now,
+            // It was quicker than this look.
+            _ => match seen {
+                Some(seen) => seen,
+                None if is_since(made) => Text::None,
+                None => Text::Unknown,
+            },
+        }
+    }
+
     /// A command that may write begins, at `since`: `texts` are its own and those of its scripts.
     pub fn begins(&mut self, id: &str, at: Option<u64>, since: SystemTime, texts: &[String]) {
         let files = self.files(texts).into_iter().map(|file| {
-            let (now, [written, made]) = file.read();
-            // The clock of a distribution is not this computer's.
-            let since = |time: Option<SystemTime>| {
-                self.wsl.is_none() && time.is_some_and(|time| time >= since)
-            };
-            let before = match since(written) {
-                false => now,
-                // It was quicker than this look: a look before may have seen what it said.
-                true => match self.known.get(&file.here) {
-                    Some(known) => known.clone(),
-                    None if since(made) => Text::None,
-                    None => Text::Unknown,
-                },
-            };
+            let before = self.before(&file, since);
             (file, before)
         });
         let files: Vec<(File, Text)> = files.collect();
-        for (file, text) in &files {
-            self.known.insert(file.here.clone(), text.clone());
+        if !files.is_empty() || self.around.is_none_or(|at| at.elapsed() > AROUND) {
+            self.look_around();
         }
         if !files.is_empty() {
             self.running.insert(id.into(), Began { at, since, files });
@@ -401,7 +574,12 @@ impl Watch {
         };
         let mut wrote: Vec<Wrote> = Vec::new();
         for (file, before) in files {
-            let (after, [written, _]) = file.read();
+            let (after, stamp) = file.read();
+            let written = stamp.written;
+            match after {
+                Text::None => drop(self.seen.remove(&key_of(&file.here))),
+                _ => self.sees(&file, (after.clone(), stamp)),
+            }
             let kind = match (&before, &after) {
                 (_, Text::Unknown) | (Text::Unknown, Text::None) => continue,
                 // Nobody saw what it said: that it was written since the command began tells of it.
@@ -411,7 +589,6 @@ impl Watch {
                 (_, Text::None) => "deleted",
                 _ => "modified",
             };
-            self.known.insert(file.here.clone(), after.clone());
             let whole = |text: &Text| match text {
                 Text::None => Some(String::new()),
                 Text::Whole(text) => Some(text.clone()),
@@ -531,7 +708,7 @@ mod tests {
         {
             for command in [
                 format!("M=\"{named}\"; echo {at} > \"{own}\""),
-                format!("writeFileSync(`{own}`, '{at}')"),
+                format!("const memory = 1; writeFileSync(`{own}`, '{at}')"),
             ] {
                 watch.begins("a", None, ahead(), &text(&command));
                 std::fs::write(folder.join("a.md"), &command).unwrap();
@@ -544,7 +721,7 @@ mod tests {
             "b",
             None,
             ahead(),
-            &text("echo > \"$M/$name.md\"; x ${ y\ncat a.md"),
+            &text("M=memory; echo > \"$M/$name.md\"; x ${ y\ncat a.md"),
         );
         std::fs::write(folder.join("a.md"), "three\n").unwrap();
         std::fs::write(folder.join("b.md"), "three\n").unwrap();
@@ -562,11 +739,20 @@ mod tests {
         let script = dir.path().join("s.mjs");
         std::fs::write(
             &script,
-            "edit('kept.md'); add(\"new one.md\"); del('gone.md')",
+            "memory(); edit('kept.md'); add(\"new one.md\"); del('gone.md')",
         )
         .unwrap();
         let texts = watch.texts("node s.mjs");
         assert_eq!(texts.len(), 2);
+        // From wherever the command goes, and where a variable says.
+        std::fs::create_dir_all(dir.path().join("sub")).unwrap();
+        std::fs::copy(&script, dir.path().join("sub/t.mjs")).unwrap();
+        let there = dir.path().to_string_lossy().replace('\\', "/");
+        let at = format!("S=\"{there}/sub\"; node \"$S/t.mjs\"");
+        assert_eq!(watch.texts("cd sub && node t.mjs")[1..], texts[1..]);
+        assert_eq!(watch.texts(&at)[1..], texts[1..]);
+        // One that is only named runs nothing.
+        assert_eq!(watch.texts("git add s.mjs").len(), 1);
         watch.begins("a", Some(9), ahead(), &texts);
         std::fs::write(folder.join("kept.md"), "one\n2\n").unwrap();
         std::fs::write(folder.join("new one.md"), "hello\n").unwrap();
@@ -600,13 +786,50 @@ mod tests {
     #[test]
     fn a_command_that_names_none_wrote_none() {
         let (_dir, folder, mut watch) = stage(&[("kept.md", "one\n")]);
-        watch.begins("a", None, ahead(), &text("echo hi >> kept.md"));
+        watch.begins("a", None, ahead(), &text("cd memory; echo hi >> kept.md"));
         std::fs::write(folder.join("kept.md"), "two\n").unwrap();
         assert_eq!(told(&watch.ended("a")), [("kept.md", "modified")]);
-        // The build after it runs for long, while another chat writes the same memory.
+        // The build after it runs for long, while another chat writes the same memory, and one that is
+        // called as a file the command names.
         watch.begins("b", None, ahead(), &text("cargo build && cat README.md"));
         std::fs::write(folder.join("kept.md"), "three\n").unwrap();
+        std::fs::write(folder.join("README.md"), "three\n").unwrap();
         assert!(watch.ended("b").is_empty());
+    }
+
+    #[test]
+    fn the_scripts_a_command_runs() {
+        let command = "S=/c/x; node $S/edit.mjs $S/pairs.mjs && npx tsx a.ts; npx prettier b.ts; \
+            git add c.mjs; ./f.sh; & 'C:/g h.ps1'; cd sub && node i.mjs; A=1 timeout 60 python j.py";
+        let (found, goes) = scripts(command);
+        let all = [
+            "$S/edit.mjs",
+            "$S/pairs.mjs",
+            "a.ts",
+            "./f.sh",
+            "C:/g h.ps1",
+            "i.mjs",
+            "j.py",
+        ];
+        assert_eq!(
+            (found, goes),
+            (all.map(str::to_owned).to_vec(), vec!["sub".to_owned()])
+        );
+    }
+
+    #[test]
+    fn nothing_out_of_the_folder_is_a_memory() {
+        let (dir, folder, mut watch) = stage(&[("kept.md", "one\n")]);
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("x.md"), "secret\n").unwrap();
+        crate::linking::make_link(&out, &folder.join("linked"), true).unwrap();
+        let named = folder.to_string_lossy().replace('\\', "/");
+        let command = format!("node x \"{named}/linked/x.md\" \"{named}/../../../out/x.md\"");
+        watch.begins("a", None, ahead(), &text(&command));
+        std::fs::write(out.join("x.md"), "other\n").unwrap();
+        assert!(watch.ended("a").is_empty());
+        assert!(!watch.seen.keys().any(|key| key.contains("linked")));
     }
 
     #[test]
@@ -646,43 +869,91 @@ mod tests {
 
     #[test]
     fn a_command_quicker_than_the_look_at_it() {
-        let (_dir, folder, mut watch) = stage(&[("kept.md", "one\n")]);
-        let since = SystemTime::now() - Duration::from_secs(5);
-        // It wrote both before anybody looked: one is new, and what the other said nobody knows.
-        std::fs::write(folder.join("new.md"), "hello\n").unwrap();
-        let old = std::fs::File::options()
-            .write(true)
-            .open(folder.join("kept.md"))
-            .unwrap();
-        old.set_modified(SystemTime::now()).unwrap();
-        drop(old);
-        watch.begins("a", None, since, &text("node x kept.md new.md"));
+        let names = [
+            ("kept.md", "one\n"),
+            ("gone.md", "bye\n"),
+            ("put.md", "a\nb\n"),
+        ];
+        let (dir, folder, mut watch) = stage(&names);
+        let wait = || std::thread::sleep(TICK * 3);
+        // It did all of this before anybody looked: what they said is known from before.
+        let does = |folder: &Path| {
+            std::fs::write(folder.join("kept.md"), "two\n").unwrap();
+            std::fs::write(folder.join("new.md"), "hello\n").unwrap();
+            std::fs::remove_file(folder.join("gone.md")).unwrap();
+            // As an editor puts a file in place of another.
+            std::fs::write(folder.join("put.tmp"), "a\nc\n").unwrap();
+            std::fs::rename(folder.join("put.tmp"), folder.join("put.md")).unwrap();
+        };
+        let command = text("cd memory; node x kept.md new.md gone.md put.md never.md");
+        wait();
+        let since = SystemTime::now();
+        wait();
+        does(&folder);
+        watch.begins("a", None, since, &command);
         let wrote = watch.ended("a");
-        // Both were made in this test, so that both read as new.
-        assert_eq!(told(&wrote), [("kept.md", "added"), ("new.md", "added")]);
+        let lines = |wrote: &[Wrote]| {
+            let own = wrote.iter().map(|own| {
+                let lines = own
+                    .file
+                    .hunks
+                    .as_ref()
+                    .map(|hunks| hunks[0].lines.join(" "));
+                let name = own.file.path.rsplit('/').next().unwrap().to_owned();
+                (name, own.file.kind.clone(), lines)
+            });
+            let mut own: Vec<_> = own.collect();
+            own.sort();
+            own
+        };
+        let of = |name: &str, kind: &str, lines: Option<&str>| {
+            (name.to_owned(), kind.to_owned(), lines.map(str::to_owned))
+        };
+        let all = [
+            of("gone.md", "deleted", Some("-bye")),
+            of("kept.md", "modified", Some("-one +two")),
+            of("new.md", "added", Some("+hello")),
+            of("put.md", "modified", Some(" a -b +c")),
+        ];
+        assert_eq!(lines(&wrote), all);
+        // The next one that names them did nothing of it again.
+        wait();
+        watch.begins("b", None, SystemTime::now(), &command);
+        assert!(watch.ended("b").is_empty());
 
-        // One whose text was seen before is told by its lines.
-        watch.begins("b", None, ahead(), &text("echo two > kept.md"));
-        std::fs::write(folder.join("kept.md"), "two\n").unwrap();
-        assert_eq!(told(&watch.ended("b")), [("kept.md", "modified")]);
-        // Nothing wrote it since.
-        watch.begins(
-            "c",
-            None,
-            SystemTime::now() + Duration::from_secs(5),
-            &text("node x kept.md"),
-        );
-        assert!(watch.ended("c").is_empty());
+        // In a folder it was the first to name one is new by when it was made, what another said
+        // nobody knows, and of one that is gone nobody knows that it was.
+        let other = dir.path().join("projects/C--other/memory");
+        std::fs::create_dir_all(&other).unwrap();
+        for (name, text) in names {
+            std::fs::write(other.join(name), text).unwrap();
+        }
+        wait();
+        let since = SystemTime::now();
+        wait();
+        std::fs::write(other.join("kept.md"), "two\n").unwrap();
+        std::fs::write(other.join("new.md"), "hello\n").unwrap();
+        std::fs::remove_file(other.join("gone.md")).unwrap();
+        watch.folder(&other.to_string_lossy(), Some(other.clone()));
+        let named = other.to_string_lossy().replace('\\', "/");
+        let command = format!("cd \"{named}\"; node x kept.md new.md gone.md put.md");
+        watch.begins("c", None, since, &text(&command));
+        let all = [
+            of("kept.md", "modified", None),
+            of("new.md", "added", Some("+hello")),
+        ];
+        assert_eq!(lines(&watch.ended("c")), all);
     }
 
     #[test]
     fn a_disk_that_does_not_answer_deletes_nothing() {
         let (dir, folder, mut watch) = stage(&[("kept.md", "one\n")]);
-        watch.begins("a", None, ahead(), &text("node x kept.md"));
+        watch.begins("a", None, ahead(), &text("cd memory; node x kept.md"));
         // As a share is that is gone meanwhile: what lies there is another computer's to say.
         let away = Folder {
             named: "/home/me/.codex/memories".into(),
             here: PathBuf::from("\\\\wsl.localhost\\No Such Distribution\\home"),
+            real: None,
             also: vec![],
         };
         if cfg!(windows) {
@@ -716,7 +987,7 @@ mod tests {
     #[test]
     fn what_a_private_file_says_stays_out_of_the_chat() {
         let (_dir, folder, mut watch) = stage(&[(".env.local.md", "KEY=1\n")]);
-        watch.begins("a", None, ahead(), &text("node x .env.local.md"));
+        watch.begins("a", None, ahead(), &text("cd memory; node x .env.local.md"));
         std::fs::write(folder.join(".env.local.md"), "KEY=22\n").unwrap();
         let wrote = watch.ended("a");
         assert_eq!(told(&wrote), [(".env.local.md", "modified")]);

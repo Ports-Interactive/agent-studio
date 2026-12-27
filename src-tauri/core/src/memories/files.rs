@@ -172,13 +172,21 @@ impl Place {
             false => std::fs::canonicalize(path).ok(),
         };
         let root = self.list.parent().and_then(real).ok_or(GONE)?;
-        // One that is not there is told by where it would come to lie.
-        let beside = || Some(real(self.file.parent()?)?.join(self.file.file_name()?));
-        match real(&self.file).or_else(beside) {
-            Some(file) if file.starts_with(root) => Ok(()),
-            _ => Err(NO_MEMORY.into()),
-        }
+        let stays = match followed {
+            true => self.file.starts_with(root),
+            false => lies_in(&self.file, &root),
+        };
+        stays.then_some(()).ok_or(NO_MEMORY.into())
     }
+}
+
+/// Whether a file lies in the folder `root`, which names no link, once every link on the way to it is
+/// followed. One that is not there is told by where it would come to lie.
+pub(super) fn lies_in(file: &Path, root: &Path) -> bool {
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    let beside = || Some(real(file.parent()?)?.join(file.file_name()?));
+    let file = real(file).or_else(beside);
+    file.is_some_and(|file| file.starts_with(root))
 }
 
 /// One change of a memory at a time: two windows may ask for the same.
@@ -192,7 +200,10 @@ fn turn() -> MutexGuard<'static, ()> {
 /// links. A path that does not say where it begins leads nowhere.
 pub async fn here(wsl: Option<&str>, path: &str) -> Option<PathBuf> {
     match wsl {
-        Some(distribution) => followed(distribution, slashed(path).trim_end_matches('/')).await,
+        Some(distribution) => {
+            let own = slashed(path).trim_end_matches('/').to_owned();
+            followed(distribution, &[own]).await.pop().flatten()
+        }
         None => on_this(path),
     }
 }
@@ -202,32 +213,68 @@ fn on_this(path: &str) -> Option<PathBuf> {
     place.is_absolute().then_some(place)
 }
 
-/// A folder inside a distribution, with every link on the way to it followed there: the folders of a
-/// linked account are links, which Windows cannot follow through the distribution's share.
+/// Folders inside a distribution, with every link on the way to each followed there: the folders of a
+/// linked account are links, which Windows cannot follow through the distribution's share. All of
+/// them are asked for at once, since each question to a distribution takes from a tenth of a second
+/// to a whole one on a busy computer.
 #[cfg(windows)]
-async fn followed(distribution: &str, path: &str) -> Option<PathBuf> {
-    crate::folders::validate_path(path, true).ok()?;
-    let mut command = tokio::process::Command::new("wsl.exe");
-    command
-        .args([
-            "--distribution",
-            distribution,
-            "--exec",
-            "readlink",
-            "-f",
-            "--",
-        ])
-        .arg(path)
-        .creation_flags(0x0800_0000)
-        .kill_on_drop(true)
-        .stdin(std::process::Stdio::null());
-    let output = command.output().await.ok()?;
-    let real = String::from_utf8(output.stdout).ok()?;
-    let real = real.trim_end_matches(['\r', '\n']);
-    // These names no Windows program can say.
+async fn followed(distribution: &str, paths: &[String]) -> Vec<Option<PathBuf>> {
+    // One line for each, empty for one that is not there.
+    const FOLLOW: &str = "for own; do readlink -f -- \"$own\" || echo; done";
+    // As much as a command line of Windows holds, with room for the rest of it.
+    const LINE: usize = 24_000;
+    let named = |path: &&String| crate::folders::validate_path(path, true).is_ok();
+    let asked: Vec<&String> = paths.iter().filter(named).collect();
+    let mut found: std::collections::HashMap<&String, PathBuf> = Default::default();
+    let mut from = 0;
+    while from < asked.len() {
+        let mut long = 0;
+        let many = asked[from..].iter().take_while(|path| {
+            long += path.len() + 3;
+            long < LINE
+        });
+        let some = &asked[from..from + many.count().max(1)];
+        from += some.len();
+        let mut command = tokio::process::Command::new("wsl.exe");
+        command
+            .args([
+                "--distribution",
+                distribution,
+                "--exec",
+                "sh",
+                "-c",
+                FOLLOW,
+                "sh",
+            ])
+            .args(some)
+            .creation_flags(0x0800_0000)
+            .kill_on_drop(true)
+            .stdin(std::process::Stdio::null());
+        let Ok(output) = command.output().await else {
+            continue;
+        };
+        let real = String::from_utf8(output.stdout).unwrap_or_default();
+        let real: Vec<&str> = real.lines().collect();
+        if real.len() == some.len() {
+            let real = real.into_iter().map(|real| shared(distribution, real));
+            let own = some.iter().zip(real);
+            found.extend(own.filter_map(|(path, real)| Some((*path, real?))));
+        }
+    }
+    paths.iter().map(|path| found.get(path).cloned()).collect()
+}
+#[cfg(not(windows))]
+async fn followed(_: &str, paths: &[String]) -> Vec<Option<PathBuf>> {
+    vec![None; paths.len()]
+}
+
+/// Where Windows reads what a distribution calls `real`.
+#[cfg(windows)]
+fn shared(distribution: &str, real: &str) -> Option<PathBuf> {
+    // The others no Windows program can say.
     let said = real.starts_with('/')
         && !real.contains(|c: char| c.is_control() || "\\:*?\"<>|".contains(c));
-    if !output.status.success() || !said {
+    if !said {
         return None;
     }
     // A folder of Windows itself, as a distribution mounts its drives.
@@ -243,10 +290,6 @@ async fn followed(distribution: &str, path: &str) -> Option<PathBuf> {
             real.replace('/', "\\")
         )),
     })
-}
-#[cfg(not(windows))]
-async fn followed(_: &str, _: &str) -> Option<PathBuf> {
-    None
 }
 
 /// What follows the home folder in a path that names it as a shell does.
@@ -269,8 +312,7 @@ pub(super) fn home_here() -> Option<String> {
     Some(slashed(&home.to_string_lossy()))
 }
 
-/// The files of `paths` where this computer reads them: a distribution is asked once for each
-/// folder.
+/// The files of `paths` where this computer reads them.
 async fn places(wsl: Option<&str>, paths: &[String]) -> Vec<Option<PathBuf>> {
     let at_home = paths.iter().any(|path| after_home(path).is_some());
     let home = match at_home {
@@ -281,26 +323,28 @@ async fn places(wsl: Option<&str>, paths: &[String]) -> Vec<Option<PathBuf>> {
         Some(rest) => format!("{}{rest}", home.trim_end_matches(['/', '\\'])),
         None => path.clone(),
     };
-    let paths: Vec<String> = paths.iter().map(whole).collect();
-    if wsl.is_none() {
-        return paths.iter().map(|path| on_this(path)).collect();
-    }
-    let mut known: std::collections::HashMap<String, Option<PathBuf>> = Default::default();
-    let mut places = Vec::with_capacity(paths.len());
-    for path in &paths {
-        let path = slashed(path);
-        let Some((folder, name)) = path.rsplit_once('/') else {
-            places.push(None);
-            continue;
-        };
-        if !known.contains_key(folder) {
-            let found = here(wsl, folder).await;
-            known.insert(folder.to_owned(), found);
+    let paths = paths.iter().map(whole);
+    let Some(distribution) = wsl else {
+        return paths.map(|path| on_this(&path)).collect();
+    };
+    let paths: Vec<String> = paths.map(|path| slashed(&path)).collect();
+    let parts = |path: &String| {
+        let (folder, name) = path.rsplit_once('/')?;
+        Some((folder.to_owned(), name.to_owned()))
+    };
+    let mut folders: Vec<String> = Vec::new();
+    for (folder, _) in paths.iter().filter_map(parts) {
+        if !folders.contains(&folder) {
+            folders.push(folder);
         }
-        let place = known.get(folder).cloned().flatten();
-        places.push(place.map(|folder| folder.join(name)));
     }
-    places
+    let real = followed(distribution, &folders).await;
+    let lies = |path: &String| {
+        let (folder, name) = parts(path)?;
+        let at = folders.iter().position(|own| *own == folder)?;
+        Some(real.get(at)?.as_ref()?.join(name))
+    };
+    paths.iter().map(lies).collect()
 }
 
 fn text_of(path: &Path) -> Result<String, String> {
@@ -312,32 +356,76 @@ fn text_of(path: &Path) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "This file is no text.".into())
 }
 
-fn read(path: String, place: Option<PathBuf>, whole: bool) -> File {
-    let mut file = File {
-        path,
-        about: None,
-        text: None,
-        version: None,
-        modified: None,
-        error: None,
-    };
-    let text = match (is_read(&file.path), &place) {
-        (true, Some(place)) => text_of(place),
-        (true, None) => Err(GONE.into()),
-        (false, _) => Err(NO_MEMORY.into()),
-    };
-    match text {
-        Ok(text) => {
-            file.about = told(&text).0;
-            file.version = Some(version(&text));
-            file.text = whole.then_some(text);
-            let modified = place.and_then(|place| std::fs::metadata(place).ok()?.modified().ok());
-            let since = modified.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
-            file.modified = since.map(|since| since.as_millis() as u64);
+impl File {
+    /// One that says `text`, with all of it where that is asked for.
+    fn says(path: String, text: String, whole: bool, place: &Path) -> Self {
+        let modified = std::fs::metadata(place).and_then(|info| info.modified());
+        let since = modified.map(|at| at.duration_since(std::time::UNIX_EPOCH));
+        Self {
+            path,
+            about: told(&text).0,
+            version: Some(version(&text)),
+            text: whole.then_some(text),
+            modified: since
+                .ok()
+                .and_then(Result::ok)
+                .map(|since| since.as_millis() as u64),
+            error: None,
         }
-        Err(error) => file.error = Some(error),
     }
-    file
+
+    fn fails(path: String, error: &str) -> Self {
+        Self {
+            path,
+            about: None,
+            text: None,
+            version: None,
+            modified: None,
+            error: Some(error.into()),
+        }
+    }
+}
+
+fn read(path: String, place: Option<PathBuf>, whole: bool) -> File {
+    if !is_read(&path) {
+        return File::fails(path, NO_MEMORY);
+    }
+    let Some(place) = place else {
+        return File::fails(path, GONE);
+    };
+    match text_of(&place) {
+        Ok(text) => File::says(path, text, whole, &place),
+        Err(error) => File::fails(path, &error),
+    }
+}
+
+/// Reads each of `files` where it lies, with where the list of its folder does for a memory: one a
+/// link in its folder leads out to is none. A distribution `followed` the links itself.
+fn read_each(
+    files: Vec<(String, Option<PathBuf>, Option<PathBuf>)>,
+    whole: bool,
+    followed: bool,
+) -> Vec<File> {
+    let mut roots: std::collections::HashMap<PathBuf, Option<PathBuf>> = Default::default();
+    let mut stays = |file: &Path, list: &Path| {
+        let Some(folder) = list.parent() else {
+            return true;
+        };
+        if followed {
+            return file.starts_with(folder);
+        }
+        let root = roots.entry(folder.to_owned());
+        let root = root.or_insert_with(|| std::fs::canonicalize(folder).ok());
+        root.as_deref().is_none_or(|root| lies_in(file, root))
+    };
+    let files = files.into_iter().map(|(path, place, list)| {
+        let both = place.as_deref().zip(list.as_deref());
+        match both.is_none_or(|(place, list)| stays(place, list)) {
+            true => read(path, place, whole),
+            false => File::fails(path, NO_MEMORY),
+        }
+    });
+    files.collect()
 }
 
 /// `text` in a file beside the one it takes the place of, so that nobody reads half of it.
@@ -393,17 +481,22 @@ fn delete(place: &Path, was: &str) -> Result<String, String> {
     }
 }
 
+/// Where the first link to `name` stands in a line of a list.
+fn link_in(line: &str, name: &str) -> Option<std::ops::Range<usize>> {
+    let target = format!("]({name})");
+    let at = line.find(&target)?;
+    Some(line[..at].rfind('[')?..at + target.len())
+}
+
 /// `line` of a list without its links to `name`: none where it names no other. No answer where it
 /// does not name that one.
 fn unlisted(line: &str, name: &str) -> Option<Option<String>> {
-    let target = format!("]({name})");
     let mut own = line.to_owned();
-    while let Some(at) = own.find(&target) {
+    while let Some(link) = link_in(&own, name) {
         if own.matches("](").count() < 2 {
             return Some(None);
         }
-        let from = own[..at].rfind('[')?;
-        let (mut before, mut after) = (&own[..from], &own[at + target.len()..]);
+        let (mut before, mut after) = (&own[..link.start], &own[link.end..]);
         match after.strip_prefix(", ") {
             Some(rest) => after = rest,
             None => before = before.strip_suffix(", ").unwrap_or(before),
@@ -461,21 +554,33 @@ fn take_off(list: &Path, name: &str) -> Result<Vec<Listed>, ()> {
     Ok(taken.unwrap_or_default())
 }
 
-/// Puts the lines `listed` back on the list, where they were if the list still has its lines.
-fn put_on(list: &Path, listed: &[Listed]) -> Result<(), ()> {
+/// Puts the memory `name` back on the list by the lines that named it, where they were if the list still
+/// has its lines. One that names others too and is another by now stays so: they may have gone
+/// meanwhile, and the link stands on a line of its own.
+fn put_on(list: &Path, name: &str, listed: &[Listed]) -> Result<(), ()> {
     relist(list, |lines| {
-        let before = lines.clone();
-        for own in listed {
-            if lines.contains(&own.was) {
-                continue;
-            }
-            let now = own.now.as_ref();
-            match lines.iter().position(|line| Some(line) == now) {
-                Some(at) => lines[at] = own.was.clone(),
-                None => lines.insert(own.at.min(lines.len()), own.was.clone()),
-            }
+        // Whoever put it there since knows better.
+        if lines.iter().any(|line| link_in(line, name).is_some()) {
+            return None;
         }
-        (*lines != before).then_some(())
+        for own in listed {
+            let left = own.now.as_ref();
+            let at = lines.iter().position(|line| Some(line) == left);
+            let back = match (left, at) {
+                (Some(_), Some(at)) => {
+                    lines[at] = own.was.clone();
+                    continue;
+                }
+                (Some(_), None) => {
+                    let link = link_in(&own.was, name).map(|link| &own.was[link]);
+                    let ends = if own.was.ends_with('\r') { "\r" } else { "" };
+                    format!("- {}{ends}", link.unwrap_or(name))
+                }
+                (None, _) => own.was.clone(),
+            };
+            lines.insert(own.at.min(lines.len()), back);
+        }
+        (!listed.is_empty()).then_some(())
     })?;
     Ok(())
 }
@@ -536,32 +641,28 @@ async fn skills(
     folder: Option<String>,
 ) -> Result<Vec<File>, String> {
     let home = home(wsl).await?;
-    let mut found = Vec::with_capacity(names.len());
-    for name in names {
-        let paths = skill_places(&name, folder.as_deref(), home.trim_end_matches('/'));
-        let mut own = None;
-        // A distribution finds a folder that is there alone.
-        for path in paths {
-            let place = places(wsl, std::slice::from_ref(&path)).await.remove(0);
-            let Some(place) = place else { continue };
-            let read = crate::panics::spawn_blocking(move || read(path, Some(place), true)).await;
-            let read = read.map_err(|error| error.to_string())?;
-            if read.error.is_none() {
-                own = Some(read);
-                break;
-            }
-        }
-        // One that comes with its CLI has no file.
-        found.push(own.unwrap_or(File {
-            path: String::new(),
-            about: None,
-            text: None,
-            version: None,
-            modified: None,
-            error: None,
-        }));
-    }
-    Ok(found)
+    let of = |name: &String| skill_places(name, folder.as_deref(), home.trim_end_matches('/'));
+    let paths: Vec<Vec<String>> = names.iter().map(of).collect();
+    let all = paths.concat();
+    let mut places = places(wsl, &all).await.into_iter();
+    let found = crate::panics::spawn_blocking(move || {
+        let found = paths.into_iter().map(|paths| {
+            let places: Vec<_> = places.by_ref().take(paths.len()).collect();
+            let mut each = paths.into_iter().zip(places);
+            let own = each.find_map(|(path, place)| {
+                let own = read(path, Some(place?), true);
+                own.error.is_none().then_some(own)
+            });
+            // One that comes with its CLI has no file.
+            let none = File::fails(String::new(), "");
+            own.unwrap_or(File {
+                error: None,
+                ..none
+            })
+        });
+        found.collect()
+    });
+    found.await.map_err(|error| error.to_string())
 }
 
 /// Answers a window's request about the memories of one of this computer's environments.
@@ -578,13 +679,23 @@ pub(super) async fn answer(wsl: Option<&str>, request: Request) -> Result<Value,
     let ran = |error: tokio::task::JoinError| error.to_string();
     match request {
         Request::Read { paths, whole } => {
-            let places = places(wsl, &paths).await;
-            let files = crate::panics::spawn_blocking(move || {
-                let files = paths.into_iter().zip(places);
-                files
-                    .map(|(path, place)| read(path, place, whole))
-                    .collect::<Vec<File>>()
+            // Where the folder of each memory lies is asked for with them.
+            let list = |path: &String| {
+                let path = slashed(path);
+                folder_of(&path).map(|root| format!("{root}/MEMORY.md"))
+            };
+            let lists: Vec<Option<String>> = paths.iter().map(list).collect();
+            let asked = paths.iter().chain(lists.iter().flatten()).cloned();
+            let mut places = places(wsl, &asked.collect::<Vec<_>>()).await;
+            let mut found = places.split_off(paths.len()).into_iter();
+            let files = paths.into_iter().zip(places).zip(lists);
+            let files = files.map(|((path, place), list)| {
+                let list = list.and_then(|_| found.next().flatten());
+                (path, place, list)
             });
+            let files: Vec<_> = files.collect();
+            let followed = wsl.is_some();
+            let files = crate::panics::spawn_blocking(move || read_each(files, whole, followed));
             Ok(json!(files.await.map_err(ran)?))
         }
         Request::Skills { names, folder } => Ok(json!(skills(wsl, names, folder).await?)),
@@ -593,7 +704,8 @@ pub(super) async fn answer(wsl: Option<&str>, request: Request) -> Result<Value,
             let saved = crate::panics::spawn_blocking(move || {
                 let _turn = turn();
                 write(&place.file, &text, &was)?;
-                Ok::<File, String>(read(path, Some(place.file), true))
+                // What it says from here on another may have written.
+                Ok::<File, String>(File::says(path, text, true, &place.file))
             });
             Ok(json!(saved.await.map_err(ran)??))
         }
@@ -624,9 +736,11 @@ pub(super) async fn answer(wsl: Option<&str>, request: Request) -> Result<Value,
                     ErrorKind::AlreadyExists => CHANGED.to_string(),
                     _ => unsaved(error.error),
                 })?;
-                let trouble = put_on(&place.list, &listed).err().map(|_| UNLISTED);
-                let file = read(path, Some(place.file), true);
-                Ok::<Back, String>(Back { file, trouble })
+                let back = put_on(&place.list, &place.name, &listed);
+                Ok::<Back, String>(Back {
+                    file: File::says(path, text, true, &place.file),
+                    trouble: back.err().map(|_| UNLISTED),
+                })
             });
             Ok(json!(back.await.map_err(ran)??))
         }
@@ -668,6 +782,29 @@ mod tests {
         assert_eq!(never, Err(()));
         let text = std::fs::read_to_string(&list).unwrap();
         assert_eq!(text, times.get().to_string());
+    }
+
+    #[test]
+    fn a_memory_comes_back_on_a_list_that_went_on_without_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let list = dir.path().join("MEMORY.md");
+        let text = || std::fs::read_to_string(&list).unwrap();
+        let was = "- Top\n- [A](a.md), [B](b.md) — both\n- [A](a.md) — again\n";
+        std::fs::write(&list, was).unwrap();
+        let listed = take_off(&list, "a.md").unwrap();
+        assert_eq!(text(), "- Top\n- [B](b.md) — both\n");
+        put_on(&list, "a.md", &listed).unwrap();
+        assert_eq!(text(), was);
+
+        // The other was forgotten too, and must not come back with it.
+        let listed = take_off(&list, "a.md").unwrap();
+        take_off(&list, "b.md").unwrap();
+        assert_eq!(text(), "- Top\n");
+        put_on(&list, "a.md", &listed).unwrap();
+        assert_eq!(text(), "- Top\n- [A](a.md)\n- [A](a.md) — again\n");
+        // An agent named it anew: that stays as it is.
+        put_on(&list, "a.md", &listed).unwrap();
+        assert_eq!(text(), "- Top\n- [A](a.md)\n- [A](a.md) — again\n");
     }
 
     #[test]

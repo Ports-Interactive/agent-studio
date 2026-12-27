@@ -47,8 +47,15 @@ fn reply(provider: &str, blocks: Vec<Value>, more: Value) -> Message {
     serde_json::from_value(with(reply, more)).unwrap()
 }
 
+fn within(root: Option<&str>) -> Place {
+    Place {
+        folder: Some(FOLDER.into()),
+        root: root.map(|root| root.to_owned().into()),
+    }
+}
+
 fn known(message: &Message) -> Known {
-    Known::of(message, Some(FOLDER), || {
+    Known::of(message, &within(None), || {
         given_to(std::slice::from_ref(message), 0)
     })
 }
@@ -181,6 +188,74 @@ fn all_that_the_replies_of_a_chat_knew() {
     let skills = skills.map(|own| told(&own.own.name, (&own.reply, &own.account, own.replies)));
     assert_eq!(skills.collect::<Vec<_>>(), [by_last("tools:draw", 2)]);
     assert_eq!((whole.wrote.len(), whole.memories()), (0, 2));
+
+    // Two accounts that keep to themselves each have one of that name.
+    let alone = |message: &Message, root: &str| Known::of(message, &within(Some(root)), Vec::new);
+    let (of_last, of_first) = (alone(&last, "a"), alone(&first, "b"));
+    let whole = Whole::of([(&last, &of_last), (&first, &of_first)].into_iter());
+    let read: Vec<_> = whole.read.iter().map(|own| own.replies).collect();
+    assert_eq!(read, [1, 1, 1]);
+    // A reply counts once for a skill, by whichever of its names it is told.
+    let both = |id: &str, names: &[&str]| {
+        let blocks = names.iter().enumerate();
+        let blocks = blocks.map(|(at, name)| skill(&format!("s{at}"), name));
+        by(id, "own", blocks.collect())
+    };
+    let (last, first) = (
+        both("last", &["draw"]),
+        both("first", &["a:draw", "b:draw"]),
+    );
+    let (of_last, of_first) = (known(&last), known(&first));
+    let whole = Whole::of([(&last, &of_last), (&first, &of_first)].into_iter());
+    let skills = whole.skills.iter();
+    let skills: Vec<_> = skills
+        .map(|own| (own.own.name.as_ref(), own.replies))
+        .collect();
+    assert_eq!(skills, [("draw", 2), ("b:draw", 1)]);
+}
+
+#[test]
+fn a_command_reads_the_files_of_skills() {
+    let blocks = vec![
+        ran(
+            "a",
+            10,
+            "cat .claude/skills/draw/SKILL.md ~/.codex/skills/build/SKILL.md",
+        ),
+        ran("b", 20, "ls .claude/skills/other"),
+        with_status(ran("c", 30, "cat .claude/skills/gone/SKILL.md"), "error"),
+    ];
+    let known = known(&reply("claude", blocks, json!({})));
+    let told = known.skills.iter();
+    let told: Vec<_> = told
+        .map(|own| (own.name.as_ref(), own.path.as_deref().unwrap(), own.at))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (
+                "draw",
+                "C:\\work\\app/.claude/skills/draw/SKILL.md",
+                Some(10)
+            ),
+            ("build", "~/.codex/skills/build/SKILL.md", Some(10)),
+        ]
+    );
+    // They are no memories.
+    assert!(known.read.is_empty());
+}
+
+#[test]
+fn what_it_wrote_lies_in_the_chats_folder() {
+    let edits = json!({ "fileChanges": { "revision": 1, "edits": [{ "id": "a", "files": [
+        patch("CLAUDE.md", "modified", ["1", "2"]),
+        patch(".claude/agent-memory/reviewer/note.md", "added", ["", "x"]),
+    ] }] } });
+    let known = known(&reply("claude", vec![], edits));
+    let paths = known.wrote.iter().map(|own| own.memory.path.as_ref());
+    let whole = ["CLAUDE.md", ".claude/agent-memory/reviewer/note.md"];
+    let whole = whole.map(|path| format!("{FOLDER}/{path}"));
+    assert_eq!(paths.collect::<Vec<_>>(), whole);
 }
 
 fn with_status(mut block: Value, status: &str) -> Value {
@@ -370,14 +445,19 @@ fn what_the_replies_of_real_chats_knew() {
         };
         let own = saved.messages.iter();
         let messages: Vec<Message> = own.filter_map(|own| read::json(own.get())).collect();
-        let folder = saved.location["path"].as_str();
+        let place = Place {
+            folder: saved.location["path"]
+                .as_str()
+                .map(|path| path.to_owned().into()),
+            root: None,
+        };
         let tell = || {
             let began = Instant::now();
             let all = messages
                 .iter()
                 .enumerate()
                 .filter(|(_, own)| own.is_reply());
-            let all = all.map(|(at, own)| Known::of(own, folder, || given_to(&messages, at)));
+            let all = all.map(|(at, own)| Known::of(own, &place, || given_to(&messages, at)));
             let all: Vec<Known> = all.collect();
             (began.elapsed().as_secs_f64() * 1000., all)
         };

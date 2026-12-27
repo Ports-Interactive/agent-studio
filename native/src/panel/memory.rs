@@ -9,7 +9,7 @@ use crate::{
     client::Host,
     frame::At,
     kit::{self, Child, El, area, el, field, go, ib_of, icon, many, sure, tabs, time},
-    look::arranged::Tab,
+    look::{HasLook as _, arranged::Tab},
     model::HasModel,
     panels,
     text::markdown,
@@ -26,13 +26,12 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    collections::{HashMap, HashSet},
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// From how many skills and memories on the chat's have a field to find by.
 const LONG: usize = 9;
+/// What stands in the panel for all of a chat.
+const WHOLE: &str = "whole";
 /// How long what was read stands before it is read again as it shows, in milliseconds: another chat may
 /// write the same memory.
 const AGAIN: i64 = 30_000;
@@ -73,6 +72,10 @@ pub struct Shows {
     from: Option<(SharedString, At)>,
     find: Option<Entity<InputState>>,
     files: HashMap<Key, File>,
+    /// How many questions and changes there were, and which of them told of each file last: an answer may
+    /// come after that of a later question.
+    turn: u64,
+    told: HashMap<Key, u64>,
     /// What each place had read last, by what it showed, and when.
     asked: HashMap<SharedString, (u64, i64)>,
     /// What could not be read, by the place that asked.
@@ -80,8 +83,8 @@ pub struct Shows {
     edits: HashMap<Key, Edit>,
     /// The memory that is changed once its text is there.
     next: Option<Key>,
-    /// Those its reader forgot here.
-    forgotten: HashSet<Key>,
+    /// Those its reader forgot here, with the version of each that went.
+    forgotten: HashMap<Key, SharedString>,
     /// What a link led to in a chat, and from where.
     trail: Vec<(SharedString, At, At)>,
 }
@@ -186,10 +189,11 @@ fn read(
     let asked = home.call::<Vec<File>>(request, cx);
     of.side.update(cx, |side, cx| {
         side.memory.asked.insert(shown.clone(), (version, now));
+        let turn = side.memory.next_turn();
         cx.spawn(async move |side, cx| {
             let answer = asked.await.map_err(SharedString::from);
             let _ = side.update(cx, |side, cx| {
-                if side.memory.takes(shown, keys, answer) {
+                if side.memory.takes(turn, shown, keys, answer) {
                     cx.notify();
                 }
             });
@@ -199,9 +203,22 @@ fn read(
 }
 
 impl Shows {
-    /// Takes what was read. Answers whether anything of it is new.
+    fn next_turn(&mut self) -> u64 {
+        self.turn += 1;
+        self.turn
+    }
+
+    /// Takes a file as a change of it left it, which no question asked before that knows.
+    fn is_now(&mut self, own: Key, file: File) {
+        let turn = self.next_turn();
+        self.told.insert(own.clone(), turn);
+        self.files.insert(own, file);
+    }
+
+    /// Takes what the question `turn` read. Answers whether anything of it is new.
     fn takes(
         &mut self,
+        turn: u64,
         shown: SharedString,
         keys: Vec<Key>,
         answer: Result<Vec<File>, SharedString>,
@@ -215,10 +232,24 @@ impl Shows {
         };
         let mut new = self.troubles.remove(&shown).is_some();
         for (key, mut file) in keys.into_iter().zip(files) {
+            if self.told.get(&key).is_some_and(|last| *last > turn) {
+                continue;
+            }
+            self.told.insert(key.clone(), turn);
             let known = self.files.get(&key);
             // What was read without its text keeps that while it is the same version.
             if let Some(known) = known.filter(|own| own.version == file.version) {
                 file.text = file.text.or(known.text.clone());
+            }
+            // An agent may write one anew that was forgotten here.
+            let gone = self.forgotten.get(&key);
+            if file
+                .version
+                .as_ref()
+                .is_some_and(|now| gone.is_some_and(|was| was != now))
+            {
+                self.forgotten.remove(&key);
+                new = true;
             }
             if known != Some(&file) {
                 new = true;
@@ -286,7 +317,10 @@ pub fn before(side: &Entity<Side>, chat: &SharedString, at: &At, cx: &mut App) -
             return Some(shows.trail.remove(place).2);
         }
         let (reply, _) = at.id.split_once('/')?;
-        (!shows.whole).then(|| At::of("reply", reply.to_owned()))
+        Some(match shows.whole {
+            true => At::new(WHOLE),
+            false => At::of("reply", reply.to_owned()),
+        })
     })
 }
 
@@ -297,19 +331,27 @@ fn edit(of: &Of, reply: &SharedString, path: &SharedString, cx: &mut App) {
     show(&of.id, at_memory(reply, path), cx);
 }
 
-/// Asks before the memory is deleted, and offers it back after.
-fn forget(of: &Of, home: &Home, memory: &Memory, window: &mut Window, cx: &mut App) {
+/// Asks before the memory is deleted as it is at the version `was`, and offers it back after.
+fn forget(
+    of: &Of,
+    home: &Home,
+    (memory, was): (&Memory, &SharedString),
+    window: &mut Window,
+    cx: &mut App,
+) {
     let project = memory.path.replace('\\', "/").contains("/projects/");
     let whose = if project { "project" } else { "agent" };
     let text = format!(
         "\u{201c}{}\u{201d} is deleted from the memories of its {whose}.",
         memory.name
     );
-    let (of, home, path) = (of.clone(), home.clone(), memory.path.clone());
+    let (of, home) = (of.clone(), home.clone());
+    let (path, was) = (memory.path.clone(), was.clone());
+    let forgets = move |_: &mut Window, cx: &mut App| forgets(&of, &home, &path, &was, cx);
     sure("Forget this memory?", "Forget")
         .text(text)
         .danger()
-        .ask(move |_, cx| forgets(&of, &home, &path, cx), window, cx);
+        .ask(forgets, window, cx);
 }
 
 #[derive(Deserialize)]
@@ -320,43 +362,28 @@ struct Forgotten {
     listed: Value,
     /// What went otherwise than it should.
     trouble: Option<SharedString>,
+    /// What its reader had typed over it, which comes back with it.
+    #[serde(skip)]
+    edit: RefCell<Option<Edit>>,
 }
 
-fn forgets(of: &Of, home: &Home, path: &SharedString, cx: &mut App) {
+fn forgets(of: &Of, home: &Home, path: &SharedString, was: &SharedString, cx: &mut App) {
     let own = home.key(path);
-    let known = of.side.read(cx).memory.files.get(&own);
-    let was = known.and_then(|file| file.version.clone());
-    let (of, home, path) = (of.clone(), home.clone(), path.clone());
+    let request = json!({ "op": "forget", "path": path, "was": was });
+    let asked = home.call::<Forgotten>(request, cx);
+    let (of, home, path, was) = (of.clone(), home.clone(), path.clone(), was.clone());
     cx.spawn(async move |cx| {
-        let was = match was {
-            Some(was) => Ok(was),
-            None => {
-                let request = json!({ "op": "read", "paths": [path] });
-                let asked = cx.update(|cx| home.call::<Vec<File>>(request, cx));
-                let read = asked.await.map(|files| files.into_iter().next());
-                read.and_then(|file| {
-                    let file = file.unwrap_or_default();
-                    let gone = file.error.unwrap_or_default();
-                    file.version.ok_or(gone.to_string())
-                })
-            }
-        };
-        let answer = match was {
-            Ok(was) => {
-                let request = json!({ "op": "forget", "path": path, "was": was });
-                let asked = cx.update(|cx| home.call::<Forgotten>(request, cx));
-                asked.await
-            }
-            Err(error) => Err(error),
-        };
+        let answer = asked.await;
         cx.update(|cx| match answer {
             Ok(gone) => {
                 Side::change(&of.side, cx, |side| {
                     let shows = &mut side.memory;
+                    let turn = shows.next_turn();
+                    shows.told.insert(own.clone(), turn);
                     shows.files.remove(&own);
-                    shows.edits.remove(&own);
+                    gone.edit.replace(shows.edits.remove(&own));
                     shows.asked.clear();
-                    shows.forgotten.insert(own.clone());
+                    shows.forgotten.insert(own.clone(), was);
                 });
                 let shown = cx.model().frame.read(cx).panel(&of.id, cx).at;
                 let shown = shown.filter(|at| at.kind == "memory" && at.id.ends_with(&*path));
@@ -396,7 +423,7 @@ fn brings_back(
     home: &Home,
     path: &SharedString,
     own: Key,
-    gone: &Forgotten,
+    gone: &Rc<Forgotten>,
     cx: &mut App,
 ) {
     let mut request = json!({ "op": "restore", "path": path, "text": gone.text });
@@ -404,14 +431,18 @@ fn brings_back(
         request["listed"] = gone.listed.clone();
     }
     let asked = home.call::<Back>(request, cx);
-    let side = of.side.clone();
+    let (side, gone) = (of.side.clone(), gone.clone());
     cx.spawn(async move |cx| {
         let answer = asked.await;
         cx.update(|cx| match answer {
             Ok(back) => {
                 Side::change(&side, cx, |side| {
-                    side.memory.forgotten.remove(&own);
-                    side.memory.files.insert(own, back.file);
+                    let shows = &mut side.memory;
+                    if let Some(edit) = gone.edit.take() {
+                        shows.edits.insert(own.clone(), edit);
+                    }
+                    shows.forgotten.remove(&own);
+                    shows.is_now(own, back.file);
                 });
                 if let Some(trouble) = back.trouble {
                     kit::tell(trouble, cx);
@@ -475,11 +506,11 @@ fn saves(of: &Of, home: &Home, own: &Key, cx: &mut App) {
                     (Ok(file), Some(edit)) if went_on => {
                         edit.saving = false;
                         edit.was = file.version.clone().unwrap_or_default();
-                        shows.files.insert(own, file);
+                        shows.is_now(own, file);
                     }
                     (Ok(file), _) => {
                         shows.edits.remove(&own);
-                        shows.files.insert(own, file);
+                        shows.is_now(own, file);
                     }
                     (Err(_), None) => {}
                     (Err(error), Some(edit)) => {
@@ -494,7 +525,7 @@ fn saves(of: &Of, home: &Home, own: &Key, cx: &mut App) {
                             None => error.into(),
                         });
                         if let Some(file) = now {
-                            shows.files.insert(own, file);
+                            shows.is_now(own, file);
                         }
                     }
                 }
@@ -526,6 +557,7 @@ pub fn ago(at: u64) -> String {
 
 /// A skill or a memory: what it is called, what it is about, and what can be done with it.
 struct Line {
+    key: SharedString,
     name: SharedString,
     icon: Option<&'static str>,
     about: Option<SharedString>,
@@ -539,7 +571,7 @@ fn line(own: Line, opens: impl Fn(&mut App) + 'static) -> El {
         None => own.name.clone(),
     };
     let press = el("button.kl")
-        .key(SharedString::from(format!("knew/{}", own.name)))
+        .key(own.key)
         .says(says)
         .children(own.icon.map(|name| icon(name, 15.)))
         .child(
@@ -557,7 +589,7 @@ fn line(own: Line, opens: impl Fn(&mut App) + 'static) -> El {
 /// What a file says it is about, or that it is gone.
 fn about(of: &Of, own: &Key, cx: &App) -> Option<SharedString> {
     let shows = &of.side.read(cx).memory;
-    if shows.forgotten.contains(own) {
+    if shows.forgotten.contains_key(own) {
         return Some("Deleted".into());
     }
     let file = shows.files.get(own)?;
@@ -568,9 +600,9 @@ fn about(of: &Of, own: &Key, cx: &App) -> Option<SharedString> {
 fn acts(of: &Of, home: &Home, reply: &SharedString, memory: &Memory, cx: &App) -> Option<El> {
     let own = home.key(&memory.path);
     let shows = &of.side.read(cx).memory;
-    let gone = shows.forgotten.contains(&own)
-        || (shows.files.get(&own)).is_some_and(|file| file.error.is_some());
-    if gone || !can_forget(&memory.path) {
+    // What goes is the version that is known as its reader is asked.
+    let was = shows.files.get(&own)?.version.clone()?;
+    if shows.forgotten.contains_key(&own) || !can_forget(&memory.path) {
         return None;
     }
     // Which memory each is of only the row beside them shows.
@@ -589,7 +621,7 @@ fn acts(of: &Of, home: &Home, reply: &SharedString, memory: &Memory, cx: &App) -
             )
             .child(
                 act("trash", "Forget", "forget")
-                    .press(move |_, window, cx| forget(&forgets, &home, &own, window, cx)),
+                    .press(move |_, window, cx| forget(&forgets, &home, (&own, &was), window, cx)),
             ),
     )
 }
@@ -606,6 +638,7 @@ fn skill(of: &Of, (home, reply): Whose, own: &Skill, right: Option<El>, cx: &App
     let (id, at) = (of.id.clone(), at_skill(reply, &own.name));
     let folder = changes::folder(of, cx);
     let shown = Line {
+        key: format!("knew/skill/{}", own.name).into(),
         name: own.name.clone(),
         icon: Some("sparkles"),
         about: about(of, &home.key_of_skill(own, folder.as_deref()), cx),
@@ -624,6 +657,7 @@ fn memory(of: &Of, (home, reply): Whose, own: &Memory, right: Option<El>, cx: &A
     };
     let about = about(of, &home.key(&own.path), cx);
     let shown = Line {
+        key: format!("knew/{}", own.name).into(),
         name: own.name.clone(),
         icon: None,
         about: about.or_else(|| (!is_kept(&own.path)).then(lies)),
@@ -655,9 +689,8 @@ fn of_reply(of: &Of, reply: &SharedString, window: &mut Window, cx: &mut App) ->
     let known = known::of_reply(&message, cx);
     let had = known::given(&message, cx);
     let mut all: Vec<Child> = Vec::new();
-    if known.is_empty() && had.is_empty() {
+    if known.is_empty() {
         all.push(el("p.none").child("No skill or memory was used.").into());
-        return all;
     }
     let home = Home::of_reply(of, reply, cx);
     let paths = known.read.iter().map(|own| own.path.clone()).collect();
@@ -667,7 +700,8 @@ fn of_reply(of: &Of, reply: &SharedString, window: &mut Window, cx: &mut App) ->
         read_skills(of, &home, &format!("skills/{reply}"), &skills, cx);
         all.push(heading("Skills", known.skills.len()));
         for own in &known.skills {
-            let right = own.at.map(|at| when(of, reply, &own.name, at));
+            let name = format!("skill/{}", own.name);
+            let right = own.at.map(|at| when(of, reply, &name, at));
             all.push(skill(of, (&home, reply), own, right, cx).into());
         }
     }
@@ -721,17 +755,22 @@ fn written(
     changes::file(of, shown, window, cx)
 }
 
-/// Those of a chat by what has their files.
-fn by_home<'a, T>(of: &Of, all: &'a [Used<T>], cx: &App) -> Vec<(Home, Vec<&'a Used<T>>)> {
-    let mut homes: Vec<(Home, Vec<&'a Used<T>>)> = Vec::new();
-    for own in all {
-        let home = Home::of(of, own.account.as_deref(), cx);
-        match (homes.iter_mut()).find(|(other, _)| other.environment == home.environment) {
-            Some((_, all)) => all.push(own),
-            None => homes.push((home, vec![own])),
+/// Each of these with what has its files, and all that one has together, to be read at once.
+type Homes<'a, T> = (Vec<(Home, &'a Used<T>)>, Vec<(Home, Vec<&'a T>)>);
+
+fn homes<'a, T>(of: &Of, all: &'a [Used<T>], cx: &App) -> Homes<'a, T> {
+    let mut each: Vec<(Home, &'a Used<T>)> = Vec::new();
+    let mut together: Vec<(Home, Vec<&'a T>)> = Vec::new();
+    for used in all {
+        let home = Home::of(of, used.account.as_deref(), cx);
+        let mut known = together.iter_mut();
+        match known.find(|(other, _)| other.environment == home.environment) {
+            Some((_, all)) => all.push(&used.own),
+            None => together.push((home.clone(), vec![&used.own])),
         }
+        each.push((home, used));
     }
-    homes
+    (each, together)
 }
 
 /// What all replies of the chat knew.
@@ -762,15 +801,15 @@ fn of_chat(of: &Of, whole: &Whole, window: &mut Window, cx: &mut App) -> Vec<Chi
     };
     let folder = changes::folder(of, cx);
     let mut rows: Vec<El> = Vec::new();
-    for (home, used) in by_home(of, &whole.skills, cx) {
-        let skills: Vec<&Skill> = used.iter().map(|used| &used.own).collect();
-        read_skills(of, &home, &format!("chat-skills/{}", of.id), &skills, cx);
-        for used in used {
-            let key = home.key_of_skill(&used.own, folder.as_deref());
-            if is_sought(&used.own.name, about(of, &key, cx)) {
-                let right = times(used.replies);
-                rows.push(skill(of, (&home, &used.reply), &used.own, right, cx));
-            }
+    let (each, together) = homes(of, &whole.skills, cx);
+    for (home, skills) in &together {
+        read_skills(of, home, &format!("chat-skills/{}", of.id), skills, cx);
+    }
+    for (home, used) in &each {
+        let key = home.key_of_skill(&used.own, folder.as_deref());
+        if is_sought(&used.own.name, about(of, &key, cx)) {
+            let right = times(used.replies);
+            rows.push(skill(of, (home, &used.reply), &used.own, right, cx));
         }
     }
     if !rows.is_empty() {
@@ -778,16 +817,17 @@ fn of_chat(of: &Of, whole: &Whole, window: &mut Window, cx: &mut App) -> Vec<Chi
         all.extend(rows.drain(..).map(Child::from));
     }
     for (name, used) in [("Written", &whole.wrote), ("Read", &whole.read)] {
-        for (home, used) in by_home(of, used, cx) {
-            let paths = used.iter().map(|used| used.own.path.clone()).collect();
-            read_abouts(of, &home, &format!("chat/{name}/{}", of.id), paths, cx);
-            for used in used {
-                let key = home.key(&used.own.path);
-                let gone = of.side.read(cx).memory.forgotten.contains(&key);
-                if !gone && is_sought(&used.own.name, about(of, &key, cx)) {
-                    let right = times(used.replies);
-                    rows.push(memory(of, (&home, &used.reply), &used.own, right, cx));
-                }
+        let (each, together) = homes(of, used, cx);
+        for (home, own) in &together {
+            let paths = own.iter().map(|own| own.path.clone()).collect();
+            read_abouts(of, home, &format!("chat/{name}/{}", of.id), paths, cx);
+        }
+        for (home, used) in &each {
+            let key = home.key(&used.own.path);
+            let gone = of.side.read(cx).memory.forgotten.contains_key(&key);
+            if !gone && is_sought(&used.own.name, about(of, &key, cx)) {
+                let right = times(used.replies);
+                rows.push(memory(of, (home, &used.reply), &used.own, right, cx));
             }
         }
         if !rows.is_empty() {
@@ -823,26 +863,29 @@ pub fn count(of: &Of, cx: &mut App) -> usize {
     whole_of(of, cx).memories()
 }
 
-/// The last reply of the chat that used something, or its last one.
-fn last(of: &Of, cx: &mut App) -> Option<SharedString> {
-    let messages = of.chat.read(cx).messages.iter().rev();
-    let replies = messages.filter(|message| message.is_reply());
-    let replies: Vec<SharedString> = replies.map(|message| message.id.clone()).collect();
-    let uses = replies
-        .iter()
-        .find(|id| !known::of_reply(&of.message(id), cx).is_empty());
-    uses.or(replies.first()).cloned()
+/// The last reply of the chat.
+fn last(of: &Of, cx: &App) -> Option<SharedString> {
+    let mut messages = of.chat.read(cx).messages.iter().rev();
+    let last = messages.find(|message| message.is_reply())?;
+    Some(last.id.clone())
 }
 
-/// What the reply `at` names knew, the last one that knew something where it names none, or all of the
-/// chat.
+/// What the reply `at` names knew, the last one where it names none, or all of the chat.
 pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let id = of.id.clone();
     of.side.update(cx, |side, _| {
         side.memory.trail.retain(|(chat, ..)| *chat != id);
+        // Its reader went on before its text was there.
+        side.memory.next = None;
     });
-    let whole = at.is_none() && of.side.read(cx).memory.whole;
-    let (side, chosen) = (of.side.clone(), at.cloned());
+    let whole = match at {
+        Some(at) => at.kind == WHOLE,
+        None => of.side.read(cx).memory.whole,
+    };
+    let (side, chosen) = (of.side.clone(), at.filter(|_| !whole).cloned());
+    // Without its tab only what is named shows here.
+    let hidden = !cx.own().tabs.contains(&Tab::Memory);
+    let ends = last(of, cx).filter(|_| hidden);
     let list = vec![
         (false, "This reply".into(), None),
         (true, "Whole chat".into(), None),
@@ -857,8 +900,12 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
             side.memory.whole = to;
             std::mem::replace(&mut side.memory.from, from)
         });
-        let back = from.filter(|(chat, _)| !to && *chat == id);
-        panels::show(&id, Tab::Memory, back.map(|(_, at)| at), cx);
+        let back = from.filter(|(chat, _)| *chat == id).map(|(_, at)| at);
+        let at = match to {
+            true => Some(At::new(WHOLE)),
+            false => back.or_else(|| Some(At::of("reply", ends.clone()?))),
+        };
+        panels::show(&id, Tab::Memory, at, cx);
     });
     let mut all: Vec<Child> = vec![el("div.between").child(scopes).into()];
     if whole {
@@ -961,7 +1008,7 @@ fn linked(of: &Of, home: &Home, path: &str, text: &str, cx: &mut App) -> String 
         let own = home.key(&beside(path, name));
         let shows = &of.side.read(cx).memory;
         let there = shows.files.get(&own).filter(|file| file.error.is_none())?;
-        if shows.forgotten.contains(&own) {
+        if shows.forgotten.contains_key(&own) {
             return None;
         }
         let about = there.about.as_deref().unwrap_or_default();
@@ -1057,8 +1104,12 @@ fn inside_memory(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<
     let own = home.key(&path);
     let shown = SharedString::from(format!("{}/memory/{path}", home.environment));
     let request = json!({ "op": "read", "paths": [path], "whole": true });
+    let known = of.side.read(cx).memory.files.get(&own);
+    // Another version is known of than the text that was read.
+    let lacks = known.filter(|own| own.text.is_none());
+    let lacks = lacks.and_then(|own| own.version.clone());
     // Read again as the chat writes it.
-    let version = made_of(Rc::as_ptr(&whole_of(of, cx)).addr());
+    let version = made_of((Rc::as_ptr(&whole_of(of, cx)).addr(), lacks.as_deref()));
     let asks = (shown.clone(), version);
     read(of, &home, asks, vec![own.clone()], request, cx);
     let file = changes::file_name(&path).to_owned();
@@ -1095,6 +1146,7 @@ fn inside_memory(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<
                 path: path.clone(),
                 at: None,
             };
+            let was = known.version.clone().unwrap_or_default();
             let (edits, forgets, edited) = (of.clone(), of.clone(), path.clone());
             let change = el("button.soft")
                 .key("memory/edit")
@@ -1106,7 +1158,9 @@ fn inside_memory(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<
                     .key("memory/forget")
                     .child(icon("trash", 14.))
                     .child("Forget")
-                    .press(move |_, window, cx| forget(&forgets, &home, &memory, window, cx))
+                    .press(move |_, window, cx| {
+                        forget(&forgets, &home, (&memory, &was), window, cx)
+                    })
             });
             all.push(el("div.acts").child(change).children(forget).into());
         }
@@ -1197,6 +1251,35 @@ pub fn inside(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<Ins
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_that_comes_late_changes_nothing() {
+        let mut shows = Shows::default();
+        let key: Key = ("here".into(), "/m/a.md".into());
+        let file = |version: &'static str, text: Option<&'static str>| File {
+            version: Some(version.into()),
+            text: text.map(Into::into),
+            ..File::default()
+        };
+        let answers = |shows: &mut Shows, turn: u64, file: File| {
+            shows.takes(turn, "tab".into(), vec![key.clone()], Ok(vec![file]))
+        };
+        let (about, whole) = (shows.next_turn(), shows.next_turn());
+        assert!(answers(&mut shows, whole, file("2", Some("Two."))));
+        assert!(!answers(&mut shows, about, file("1", None)));
+        assert_eq!(shows.files[&key], file("2", Some("Two.")));
+        // What was read without its text keeps that while it is the same, and has none once it is not.
+        let about = shows.next_turn();
+        assert!(!answers(&mut shows, about, file("2", None)));
+        let about = shows.next_turn();
+        assert!(answers(&mut shows, about, file("3", None)));
+        assert_eq!(shows.files[&key], file("3", None));
+        // Nor does what was asked before a change of it know that.
+        let about = shows.next_turn();
+        shows.is_now(key.clone(), file("4", Some("Four.")));
+        assert!(!answers(&mut shows, about, file("3", None)));
+        assert_eq!(shows.files[&key], file("4", Some("Four.")));
+    }
 
     #[test]
     fn links_of_a_memory_are_told_from_its_code() {

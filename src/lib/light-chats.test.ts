@@ -115,6 +115,10 @@ it('counts what a reply knew among its recorded work', () => {
   expect(restored).toEqual(full);
   expect(Object.keys(restored)).toEqual(Object.keys(sharedChatSchema.parse(chat([full])).messages[0]));
   expect(workSignature(full)).not.toBe(workSignature(before));
+  // The later of two stands, whichever of them has it.
+  const older = { ...full, memory: { ...memory, revision: 2, given: [] } };
+  expect(restoreMessage(older, full).memory).toEqual(memory);
+  expect(restoreMessage(full, older)).toBe(full);
 });
 
 it('makes every message of a chat light, those a rewind removed included, unless kept', () => {

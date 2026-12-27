@@ -52,7 +52,7 @@ pub mod codex_gate;
 mod fit;
 mod hold;
 pub mod jobs;
-mod light;
+pub(crate) mod light;
 #[cfg(any(windows, test))]
 mod lineage;
 pub mod machine;

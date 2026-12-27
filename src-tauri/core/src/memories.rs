@@ -21,7 +21,10 @@ use crate::{
 use serde::Serialize;
 use serde_json::Value;
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard, PoisonError,
+    },
     time::{Instant, SystemTime},
 };
 use tokio::sync::{mpsc, oneshot};
@@ -278,8 +281,13 @@ impl Record {
     }
 
     fn comes(&mut self, file: Given) -> bool {
-        if self.given.iter().any(|own| own.path == file.path) {
-            return false;
+        let known = self.given.iter().position(|own| own.path == file.path);
+        match known {
+            // What its session began with it has anyway.
+            Some(at) if self.given[at].by.is_none() => return false,
+            // It comes again once a compaction took it.
+            Some(at) => drop(self.given.remove(at)),
+            None => {}
         }
         self.given.push(file);
         true
@@ -334,6 +342,9 @@ pub struct Reply {
     running: Arc<Mutex<Vec<String>>>,
     /// What stood after the slash its message began with, until the CLI says whether that is a skill.
     slashed: Arc<Mutex<Option<String>>>,
+    /// The reply ended: what is found from then on, as on a disk that took too long to answer, would
+    /// change a message its reader may have changed since.
+    over: Arc<AtomicBool>,
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -359,8 +370,10 @@ impl Reply {
             looks,
             running: Arc::default(),
             slashed: Arc::default(),
+            over: Arc::default(),
         };
         let (record, tell) = (own.record.clone(), own.tell.clone());
+        let over = own.over.clone();
         tokio::spawn(async move {
             let mut watch = Some(watch::Watch::new(wsl.clone(), cwd));
             while let Some(told) = told.recv().await {
@@ -372,12 +385,14 @@ impl Reply {
                         continue;
                     }
                     Told::Folder(folder) => {
+                        let mut here = None;
                         if !own.knows(&folder) {
-                            let here = files::here(wsl.as_deref(), &folder).await;
-                            own.folder(&folder, here);
+                            here = files::here(wsl.as_deref(), &folder).await;
                         }
-                        watch = Some(own);
-                        continue;
+                        crate::panics::spawn_blocking(move || {
+                            own.folder(&folder, here);
+                            (own, vec![])
+                        })
                     }
                     Told::Begins {
                         id,
@@ -397,13 +412,17 @@ impl Reply {
                             own.home(home.unwrap_or_default());
                         }
                         // A folder named by a path of its own is found as one is looked for.
+                        let mut folders = Vec::new();
                         for folder in own.folders_in(&texts) {
                             if !own.knows(&folder) {
                                 let here = files::here(wsl.as_deref(), &folder).await;
-                                own.folder(&folder, here);
+                                folders.push((folder, here));
                             }
                         }
                         crate::panics::spawn_blocking(move || {
+                            for (folder, here) in folders {
+                                own.folder(&folder, here);
+                            }
                             own.begins(&id, at, since, &texts);
                             (own, vec![])
                         })
@@ -419,6 +438,9 @@ impl Reply {
                 watch = Some(own);
                 if !wrote.is_empty() {
                     let mut record = lock(&record);
+                    if over.load(Ordering::Relaxed) {
+                        break;
+                    }
                     record.wrote.extend(wrote);
                     record.revision += 1;
                     tell(RunEvent::Memory {
@@ -561,6 +583,9 @@ impl Reply {
         if self.looks.send(Told::Last(heard)).is_ok() {
             let _ = tokio::time::timeout(LAST_LOOK, hears).await;
         }
+        // Held as anything is told: what is on its way is told before this.
+        let _record = lock(&self.record);
+        self.over.store(true, Ordering::Relaxed);
     }
 }
 

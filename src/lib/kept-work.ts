@@ -18,6 +18,7 @@ import { mergeActivityBlocks } from './activity';
 import { detached, liveField } from './detached';
 import { messageSchema, type ContentBlock, type Conversation, type Message } from './domain';
 import { isLightMessage, lightChat, messagesById, sameMarkdown } from './light-chats';
+import { latestMemoryUse } from './memory-use';
 
 const messageFields = Object.keys(messageSchema.shape);
 
@@ -39,7 +40,7 @@ export function withWork(message: Message, source: Message): Message {
     ...message,
     blocks,
     fileChanges: message.fileChanges ?? source.fileChanges,
-    memory: message.memory ?? source.memory,
+    memory: latestMemoryUse(message.memory, source.memory),
   };
   const ordered: Record<string, unknown> = {};
   for (const name of messageFields) if (merged[name] !== undefined) ordered[name] = merged[name];
@@ -156,7 +157,7 @@ export function createKeptWork() {
         const live = message.live();
         live.blocks = whole.blocks;
         if (whole.fileChanges && !own.fileChanges) live.fileChanges = whole.fileChanges;
-        if (whole.memory && !own.memory) live.memory = whole.memory;
+        if (whole.memory && whole.memory !== own.memory) live.memory = whole.memory;
         changed = true;
       }
       return changed;

@@ -114,8 +114,10 @@ async fn a_reply_records_what_its_model_was_given() {
     let last = lock(&told).last().cloned().unwrap();
     assert_eq!(
         (last.version, last.revision, last.run_id.as_str()),
-        (1, 2, "run")
+        (1, 3, "run")
     );
+    // One that came again, as after a compaction, stands where it came last.
+    assert_eq!(last.given[2].by.as_deref(), Some("C:\\code\\src\\b.rs"));
     let given: Vec<_> = last
         .given
         .iter()
@@ -233,12 +235,14 @@ async fn a_reply_records_the_memories_its_commands_wrote() {
     let (reply, told) = follows("run");
     reply.claude(&json!({"type":"system","subtype":"init",
         "memory_paths":{"auto":folder.to_string_lossy()}}));
+    looked(&reply).await;
+    std::thread::sleep(std::time::Duration::from_millis(60));
     let mut decoder = ToolDecoder::default();
     // One that only reads is not looked at.
     tells(&reply, ran(&mut decoder, "r", Some("cat memory/kept.md")));
     assert!(lock(&reply.running).is_empty());
     tells(&reply, ran(&mut decoder, "r", None));
-    let edits = "node -e 'edit(\"kept.md\")'";
+    let edits = "node -e 'edit(memory, \"kept.md\")'";
     tells(&reply, ran(&mut decoder, "w", Some(edits)));
     looked(&reply).await;
     std::fs::write(folder.join("kept.md"), "two\n").unwrap();
@@ -249,6 +253,28 @@ async fn a_reply_records_the_memories_its_commands_wrote() {
     assert_eq!(last.wrote[0].id, "claude:w");
     assert_eq!(last.wrote[0].file.kind, "modified");
     assert!(last.wrote[0].file.path.ends_with("memory/kept.md"));
+}
+
+#[tokio::test]
+async fn what_is_found_once_the_reply_ended_changes_it_no_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join(PROJECT);
+    std::fs::create_dir_all(&folder).unwrap();
+    let (reply, told) = follows("run");
+    reply.claude(&json!({"type":"system","subtype":"init",
+        "memory_paths":{"auto":folder.to_string_lossy()}}));
+    reply.ends().await;
+    // As a look is that took longer than the end of the reply waits.
+    let mut decoder = ToolDecoder::default();
+    let writes = ran(&mut decoder, "w", Some("cd memory; echo hi > new.md"));
+    tells(&reply, writes);
+    looked(&reply).await;
+    std::fs::write(folder.join("new.md"), "hi\n").unwrap();
+    tells(&reply, ran(&mut decoder, "w", None));
+    let (heard, hears) = oneshot::channel();
+    let _ = reply.looks.send(Told::Last(heard));
+    let _ = hears.await;
+    assert!(lock(&told).is_empty());
 }
 
 #[tokio::test]
@@ -367,7 +393,8 @@ mod of_files {
     /// Reads the memory at `path` and has it forgotten.
     async fn forgets(path: &str) -> Result<Value, String> {
         let read = ask(json!({"op":"read","paths":[path]})).await?;
-        ask(json!({"op":"forget","path":path,"was":read[0]["version"]})).await
+        let was = read[0]["version"].as_str().unwrap_or("0");
+        ask(json!({"op":"forget","path":path,"was":was})).await
     }
 
     #[tokio::test]
@@ -418,8 +445,14 @@ mod of_files {
         crate::linking::make_link(&out, &folder.join("linked"), true).unwrap();
         let named = |folder: &std::path::Path| folder.join("a.md").to_string_lossy().into_owned();
         let linked = named(&folder.join("linked"));
-        let read = ask(json!({"op":"read","paths":[linked]})).await.unwrap();
-        let was = read[0]["version"].clone();
+        let read = json!({"op":"read","whole":true,"paths":[linked, named(&folder)]});
+        let read = ask(read).await.unwrap();
+        assert_eq!(
+            read[0],
+            json!({"path": linked, "error": "This file is no memory."})
+        );
+        // The two say the same.
+        let was = read[1]["version"].clone();
         let write = |path: &str| json!({"op":"write","path":path,"text":"other\n","was":was});
         assert!(ask(write(&linked)).await.is_err());
         assert!(forgets(&linked).await.is_err());
@@ -507,6 +540,152 @@ mod of_files {
         let read = ask(json!({"op":"read","paths":[list]})).await.unwrap();
         let forget = json!({"op":"forget","path":list,"was":read[0]["version"]});
         assert!(ask(forget).await.is_err());
+    }
+
+    /// What a window and a reply do with the memories of a WSL distribution, in a folder of the check's
+    /// own among those of its Claude Code, which goes with it.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "needs a WSL distribution named by AGENT_STUDIO_TEST_WSL"]
+    async fn the_memories_of_a_distribution() {
+        let distribution = std::env::var("AGENT_STUDIO_TEST_WSL").unwrap();
+        let named = distribution.clone();
+        let run = move |script: &str| {
+            let mut wsl = std::process::Command::new("wsl.exe");
+            wsl.args(["--distribution", &named, "--exec", "sh", "-c", script]);
+            let output = wsl.output().unwrap();
+            let said = String::from_utf8_lossy(&output.stderr).into_owned();
+            assert!(output.status.success(), "{script}: {said}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        const KEY: &str = "-studio-memory-check";
+        let clean = format!("cd && rm -rf .studio-memory-check .claude/projects/{KEY}");
+        run(&format!(
+            "set -e; cd; test ! -e .studio-memory-check; test ! -e .claude/projects/{KEY}
+             m=.claude/projects/{KEY}/memory; c=.studio-memory-check
+             mkdir -p $m $c/out $c/profiles/claude/one
+             printf -- '---\\ndescription: About a\\n---\\nText\\n' > $m/a.md; echo one > $m/b.md
+             printf -- '- [A](a.md)\\n- [B](b.md), [A](a.md)\\n' > $m/MEMORY.md
+             echo secret > $c/out/x.md; ln -s \"$PWD/$c/out\" $m/out
+             ln -s \"$PWD/.claude/projects\" $c/profiles/claude/one/projects"
+        ));
+        let check = std::panic::AssertUnwindSafe(async {
+            let home = run("cd; pwd").trim().to_owned();
+            let folder = format!("{home}/.claude/projects/{KEY}/memory");
+            let place = distribution.as_str();
+            let ask = |request: Value| async move {
+                let request: Request = serde_json::from_value(request).unwrap();
+                answer(Some(place), request).await
+            };
+            let linked = folder.replace(".claude/", ".studio-memory-check/profiles/claude/one/");
+            let paths = json!([
+                format!("{folder}/a.md"),
+                format!("~/.claude/projects/{KEY}/memory/a.md"),
+                format!("{linked}/a.md"),
+                format!("{folder}/gone.md"),
+            ]);
+            let read = ask(json!({"op":"read","whole":true,"paths":paths}))
+                .await
+                .unwrap();
+            for at in 0..3 {
+                assert_eq!(read[at]["about"], "About a", "{read:#}");
+                assert_eq!(read[at]["version"], read[0]["version"]);
+            }
+            assert!(read[3]["error"].is_string());
+
+            // Changed by the name another account gives it, and never over what is newer.
+            let path = format!("{linked}/a.md");
+            let write = |was: &Value| json!({"op":"write","path":path,"text":"Other\n","was":was});
+            let now = ask(write(&read[0]["version"])).await.unwrap();
+            assert_eq!(run(&format!("cat {folder}/a.md")), "Other\n");
+            assert!(ask(write(&read[0]["version"])).await.is_err());
+            let forget = json!({"op":"forget","path":path,"was":now["version"]});
+            let gone = ask(forget).await.unwrap();
+            assert_eq!(gone["trouble"], Value::Null, "{gone:#}");
+            let names = || {
+                run(&format!(
+                    "cd {folder} && LC_ALL=C ls -A | tr '\\n' ' ' && cat MEMORY.md"
+                ))
+            };
+            assert_eq!(names(), "MEMORY.md b.md out - [B](b.md)\n");
+            let back =
+                json!({"op":"restore","path":path,"text":gone["text"],"listed":gone["listed"]});
+            ask(back.clone()).await.unwrap();
+            let list = "- [A](a.md)\n- [B](b.md), [A](a.md)\n";
+            assert_eq!(names(), format!("MEMORY.md a.md b.md out {list}"));
+            assert!(ask(back).await.is_err(), "it is there already");
+            // What a link in the folder leads out to is no memory, whichever way it is named.
+            for path in [format!("{folder}/out/x.md"), format!("{linked}/out/x.md")] {
+                let read = ask(json!({"op":"read","whole":true,"paths":[path]})).await;
+                assert_eq!(read.unwrap()[0]["error"], "This file is no memory.");
+                let out = json!({"op":"forget","path":path,"was":"0"});
+                assert!(ask(out).await.is_err());
+            }
+            assert_eq!(run("cat ~/.studio-memory-check/out/x.md"), "secret\n");
+
+            // All that is asked for goes there in one question, with what is not there among it.
+            let skills =
+                json!({"op":"skills","names":["no-such-skill","../x"],"folder":"/usr/share/doc"});
+            let skills = ask(skills).await.unwrap();
+            assert_eq!(
+                (&skills[0]["path"], &skills[1]["path"]),
+                (&json!(""), &json!(""))
+            );
+            let many =
+                (0..700).map(|at| format!("/usr/no-such-folder-{at}/.claude/{KEY}/memory/a.md"));
+            let many: Vec<String> = many.chain([format!("{folder}/b.md")]).collect();
+            let read = ask(json!({"op":"read","paths":many})).await.unwrap();
+            let read = read.as_array().unwrap();
+            let there = read.iter().filter(|file| file["error"].is_null()).count();
+            assert_eq!((read.len(), there), (701, 1));
+
+            // What a command there makes of them, which names them as a shell does.
+            let told: Arc<Mutex<Vec<Record>>> = Arc::default();
+            let tell = {
+                let told = told.clone();
+                move |event| {
+                    if let RunEvent::Memory { memory } = event {
+                        lock(&told).push(memory);
+                    }
+                }
+            };
+            let began = Instant::now();
+            let reply = Reply::new("run", Some(distribution.clone()), None, began, tell);
+            let mut decoder = ToolDecoder::default();
+            let command = format!(
+                "M=~/.claude/projects/{KEY}/memory; echo two > \"$M/b.md\"; echo hi > \"$M/new.md\"; rm $M/a.md"
+            );
+            tells(&reply, ran(&mut decoder, "w", Some(&command)));
+            looked(&reply).await;
+            run(&command);
+            tells(&reply, ran(&mut decoder, "w", None));
+            reply.ends().await;
+            let wrote = lock(&told).last().cloned().unwrap().wrote;
+            let wrote = wrote.iter().map(|own| {
+                let lines = own.file.hunks.as_ref().unwrap()[0].lines.join(" ");
+                (own.file.path.clone(), own.file.kind.clone(), lines)
+            });
+            let mut wrote: Vec<_> = wrote.collect();
+            wrote.sort();
+            let of = |name: &str, kind: &str, lines: &str| {
+                (
+                    format!("{folder}/{name}.md"),
+                    kind.to_owned(),
+                    lines.to_owned(),
+                )
+            };
+            let all = [
+                of("a", "deleted", "-Other"),
+                of("b", "modified", "-one +two"),
+                of("new", "added", "+hi"),
+            ];
+            assert_eq!(wrote, all);
+        });
+        let failed = futures_util::FutureExt::catch_unwind(check).await.err();
+        run(&clean);
+        if let Some(failed) = failed {
+            std::panic::resume_unwind(failed);
+        }
     }
 
     #[tokio::test]

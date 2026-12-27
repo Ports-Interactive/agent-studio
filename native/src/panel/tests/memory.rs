@@ -34,8 +34,8 @@ fn writes(name: &str, kind: &str, lines: &[&str]) -> Value {
         "newLines": count('-'), "lines": lines }] })
 }
 
-/// Three replies: one that used a skill and wrote two memories, one that opened four, and one that used
-/// nothing.
+/// Three replies: one that used nothing, one that used a skill and wrote two memories, and one that opened
+/// four.
 fn chat_that_knew() -> Value {
     let done = json!({ "type": "markdown", "text": "Done." });
     let written = json!({ "revision": 1, "edits": [{ "id": "w", "files": [
@@ -49,6 +49,7 @@ fn chat_that_knew() -> Value {
         { "path": "C:\\harbour\\.claude\\rules\\boats.md", "by": "C:\\harbour\\src\\boats.ts", "at": 20 },
     ] });
     json!([
+        reply("none", json!({ "blocks": [done.clone()] })),
         reply(
             "one",
             json!({ "fileChanges": written, "blocks": [
@@ -59,10 +60,9 @@ fn chat_that_knew() -> Value {
             "two",
             json!({ "memory": given, "blocks": [
                 opens("a", 9_100, "wind"), opens("b", 9_400, "tides"), opens("c", 12_000, "harbours"),
-                call("d", 13_000, json!({ "path": "D:\\other\\CLAUDE.md" })), done.clone(),
+                call("d", 13_000, json!({ "path": "D:\\other\\CLAUDE.md" })), done,
             ] })
         ),
-        reply("three", json!({ "blocks": [done] })),
     ])
 }
 
@@ -167,7 +167,6 @@ fn lines(desk: &mut Desk) -> Vec<String> {
 fn a_reply_tells_the_skills_and_memories_it_knew(cx: &mut TestAppContext) {
     let disk = disk();
     let mut desk = open_over(&disk, chat_that_knew(), cx);
-    // The last reply used nothing, so the one before it shows, which wrote nothing.
     for text in [
         "Read",
         "Given",
@@ -254,7 +253,7 @@ fn a_memory_opens_with_its_text_and_leads_to_others(cx: &mut TestAppContext) {
         crate::frame::show_in_panel(Tab::Memory, Some(At::of("reply", "one")), cx);
     });
     settle(desk.cx);
-    desk.click("knew/draw");
+    desk.click("knew/skill/draw");
     for text in ["How to draw", "6s in", "Take a soft one."] {
         desk.is_seen(text);
     }
@@ -347,6 +346,37 @@ fn a_memory_is_forgotten_and_brought_back(cx: &mut TestAppContext) {
     assert_eq!(asked["request"]["listed"][0]["was"], "- [Wind](wind.md)");
     assert!(desk.is_shown("knew/wind/forget"));
 
+    // What was typed over it and not saved comes back with it.
+    desk.click("knew/wind/edit");
+    desk.click("memory/text");
+    crate::testing::choose_all(desk.cx);
+    desk.cx.simulate_input("Mine, unsaved.");
+    settle(desk.cx);
+    desk.click("panel/back");
+    desk.click("knew/wind/forget");
+    desk.click("sure/yes");
+    desk.click("toast-way");
+    desk.click("knew/wind");
+    desk.is_seen("Mine, unsaved.");
+    desk.click("memory/cancel");
+    desk.click("panel/back");
+    assert_eq!(disk.lock().unwrap()[&own], was);
+
+    // An agent may write one anew that was forgotten.
+    desk.click("knew/wind/forget");
+    desk.click("sure/yes");
+    assert!(!desk.is_shown("knew/wind/forget"));
+    let anew = "---\ndescription: Where it blows now\n---\nNorth.\n";
+    disk.lock().unwrap().insert(own.clone(), anew.into());
+    desk.click("tab/Work");
+    desk.cx.update(|_, cx| {
+        let clock = cx.model().clock.clone();
+        clock.update(cx, |clock, cx| clock.put(NOW + 60_000, cx));
+    });
+    desk.click("tab/Memory");
+    desk.is_seen("Where it blows now");
+    assert!(desk.is_shown("knew/wind/forget"));
+
     // A list that could not be changed is told of, with the way back beside it.
     desk.staged.answers("manage_memories", {
         let answers = answers(disk.clone());
@@ -363,6 +393,17 @@ fn a_memory_is_forgotten_and_brought_back(cx: &mut TestAppContext) {
     desk.click("sure/yes");
     desk.is_seen("Forgotten. MEMORY.md still names it.");
     desk.click("toast-way");
+
+    // One that is written anew while its reader is asked stays: they never saw that.
+    desk.click("knew/wind/forget");
+    disk.lock()
+        .unwrap()
+        .insert(own.clone(), "Meanwhile.".into());
+    desk.arranges(|own| own.tabs.reverse());
+    desk.click("sure/yes");
+    desk.is_seen("This memory was changed meanwhile.");
+    assert_eq!(disk.lock().unwrap()[&own], "Meanwhile.");
+    settle(desk.cx);
 
     // One that was changed since it was read stays, and says why.
     disk.lock().unwrap().insert(own.clone(), "Theirs.".into());
@@ -390,7 +431,11 @@ fn all_that_a_chat_knew_is_there_once(cx: &mut TestAppContext) {
     desk.click("knew/harbours");
     desk.is_seen("No head here.");
     desk.click("panel/back");
-    assert_eq!(desk.at(), (Tab::Memory, None));
+    assert_eq!(desk.at(), (Tab::Memory, Some(At::new("whole"))));
+    desk.is_seen("2 replies");
+    // It stays so for whoever comes back to the tab.
+    desk.click("tab/Work");
+    desk.click("tab/Memory");
     desk.is_seen("2 replies");
     // One that is forgotten is gone from here.
     desk.click("knew/harbours/forget");
@@ -422,7 +467,7 @@ fn a_long_list_is_found_through(cx: &mut TestAppContext) {
     desk.cx.simulate_input("anchor");
     settle(desk.cx);
     assert!(desk.is_shown("knew/note-7") && !desk.is_shown("knew/note-6"));
-    assert!(!desk.is_shown("knew/draw"));
+    assert!(!desk.is_shown("knew/skill/draw"));
     desk.cx.simulate_input("s of steel");
     settle(desk.cx);
     desk.is_seen("Nothing found.");
@@ -430,7 +475,7 @@ fn a_long_list_is_found_through(cx: &mut TestAppContext) {
     crate::testing::choose_all(desk.cx);
     desk.cx.simulate_input("how to dr");
     settle(desk.cx);
-    assert!(desk.is_shown("knew/draw") && !desk.is_shown("knew/note-7"));
+    assert!(desk.is_shown("knew/skill/draw") && !desk.is_shown("knew/note-7"));
 }
 
 /// A chat that went on with an account of WSL: each reply's files are those of the environment that ran it.
@@ -518,6 +563,29 @@ fn a_reply_names_the_files_of_the_account_that_ran_it(cx: &mut TestAppContext) {
     assert_eq!(last, ("ubuntu".to_owned(), vec![linux.to_owned()]));
 }
 
+/// The last reply shows, whether it used something or not: what it was given is there too.
+#[gpui_kit::test]
+fn a_last_reply_that_used_nothing_says_so(cx: &mut TestAppContext) {
+    let mut messages = chat_that_knew();
+    let given = json!({ "version": 1, "revision": 1, "runId": "run-four", "wrote": [], "given": [
+        { "path": "C:\\harbour\\.claude\\rules\\ropes.md", "by": "C:\\harbour\\a.ts", "at": 20 },
+    ] });
+    let last = reply("four", json!({ "memory": given }));
+    messages.as_array_mut().unwrap().push(last);
+    let disk = disk();
+    let mut desk = open_over(&disk, messages, cx);
+    for text in [
+        "No skill or memory was used.",
+        "Given",
+        "ropes.md",
+        "boats.md",
+    ] {
+        desk.is_seen(text);
+    }
+    assert!(!desk.is_shown("knew/wind"));
+    desk.is_read("Memory 4");
+}
+
 /// After all of the chat the reply shows again that was chosen before, and not the last one.
 #[gpui_kit::test]
 fn all_of_a_chat_leads_back_to_the_reply_that_was_chosen(cx: &mut TestAppContext) {
@@ -528,12 +596,12 @@ fn all_of_a_chat_leads_back_to_the_reply_that_was_chosen(cx: &mut TestAppContext
     });
     settle(desk.cx);
     desk.click("tab/Whole chat");
-    assert_eq!(desk.at(), (Tab::Memory, None));
+    assert_eq!(desk.at(), (Tab::Memory, Some(At::new("whole"))));
     // Again it changes nothing.
     desk.click("tab/Whole chat");
     desk.click("tab/This reply");
     assert_eq!(desk.at(), (Tab::Memory, Some(At::of("reply", "one"))));
-    // With none chosen it is the last that knew something.
+    // With none chosen it is the last.
     desk.click("tab/Work");
     desk.click("tab/Memory");
     desk.is_seen("harbours");
@@ -560,7 +628,16 @@ fn without_its_tab_memories_stand_among_the_changes(cx: &mut TestAppContext) {
         assert_eq!(desk.at(), (Tab::Memory, Some(at)));
         desk.is_seen("Where it blows");
     }
+    // From there to all of the chat, and to its last reply.
     desk.click("panel/back");
+    assert_eq!(desk.at().1, Some(At::of("reply", "two")));
+    desk.click("tab/Whole chat");
+    desk.is_seen("2 replies");
+    desk.click("knew/harbours");
+    desk.click("panel/back");
+    desk.is_seen("2 replies");
+    desk.click("tab/This reply");
+    assert_eq!(desk.at(), (Tab::Memory, Some(At::of("reply", "two"))));
     desk.click("tab/Work");
     assert_eq!(desk.at(), (Tab::Work, None));
 }

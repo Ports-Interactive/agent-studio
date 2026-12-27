@@ -149,3 +149,147 @@ fn what_is_sent_has_a_card_until_it_is_there(cx: &mut TestAppContext) {
     let sends = told.iter().any(|told| told.contains("Sending"));
     assert!(!sends, "{told:#?}");
 }
+
+/// A call that ran for a second.
+fn ran(at: usize) -> Value {
+    json!({ "type": "activity", "text": "", "tool": { "id": format!("call-{at}"), "revision": 1,
+        "category": "tool", "name": "Bash", "status": "complete", "command": "npm test",
+        "startMs": at * 1000, "elapsedMs": 1000 } })
+}
+
+/// The `/compact` that asks for a compaction and the reply it is, the app's own while the chat was `idle` or its
+/// user's.
+fn compaction(id: &str, idle: bool, status: &str) -> [Value; 2] {
+    let done = status == "complete";
+    let marker = json!({ "id": "k", "revision": 1, "status": status, "trigger": "manual",
+        "preTokens": 906_400 });
+    let own = json!({ "compact": true, "idleCompact": idle, "status": status, "blocks": [],
+        "compactions": [marker], "durationMs": done.then_some(76_000) });
+    [
+        message(
+            &format!("{id}-asked"),
+            "user",
+            "/compact",
+            json!({ "idleCompact": idle }),
+        ),
+        message(id, "assistant", "", own),
+    ]
+}
+
+impl Shown<'_> {
+    /// The app saved the chat `one` with its messages changed so from how it began, and tells the window of it.
+    fn becomes(&mut self, change: impl FnOnce(&mut Vec<Value>)) {
+        let mut chat = self.app.chat("one").expect("the app has the chat");
+        change(chat["messages"].as_array_mut().unwrap());
+        let file = self.app.asked("adopt_chats").len().to_string();
+        let taken = json!({ "chats": [{ "id": "one", "file": file, "chat": chat }] });
+        self.app.answers("adopt_chats", move |_| Ok(taken.clone()));
+        self.cx.update(|_, cx| {
+            let client = cx.model().client.clone();
+            client.tell("studio-sync", &json!({ "chats": ["one"] }), cx);
+        });
+        settle(self.cx);
+    }
+
+    /// The texts within what is called `name`, from its left to its right, but those of more than one kind.
+    fn texts(&mut self, name: &str) -> Vec<String> {
+        let within = self
+            .place(name)
+            .unwrap_or_else(|| panic!("there is no {name}"));
+        let texts = self.cx.update(|window, _| window.drawn_texts()).into_iter();
+        let mut texts: Vec<_> = texts
+            .filter(|(_, at)| within.contains(&at.center()))
+            .collect();
+        texts.sort_by_key(|(_, at)| at.left());
+        texts.into_iter().map(|(text, _)| text).collect()
+    }
+}
+
+/// A compaction is a row that tells of itself. What the line over the message box says stays that of the reply before
+/// it, the time that took, what it changed and its plan, while one runs and once it is done: the app's own, which
+/// comes to a chat at rest, and one its user asked for.
+#[gpui_kit::test]
+fn the_line_of_the_last_reply_stays_through_a_compaction(cx: &mut TestAppContext) {
+    let mut chat = long("one", 1);
+    let step = |id: &str| json!({ "id": id, "title": id, "status": "complete" });
+    let hunk = json!({ "oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": 2,
+        "lines": ["+one", "+two"] });
+    let worked = json!({
+        "durationMs": 754_000,
+        "plan": { "revision": 1, "steps": [step("Read it"), step("Mend it")] },
+        "fileChanges": { "revision": 1, "edits": [{ "id": "e", "files": [
+            { "path": "C:/studio/tide.ts", "kind": "modified", "hunks": [hunk] }] }] },
+        "timeSpent": { "version": 2, "revision": 1, "runId": "run-one-a0",
+            "spent": { "thinking": 500_000, "commands": 254_000 },
+            "timeline": { "kinds": ["thinking", "commands"], "runs": [0, 500_000, 1, 254_000] } },
+    });
+    let reply = chat["messages"][1].as_object_mut().unwrap();
+    reply.extend(worked.as_object().cloned().unwrap());
+    let mut shown = open(
+        json!({ "conversations": [chat] }),
+        Place::Chat("one".into()),
+        cx,
+    );
+    // What the side panel tells is not said twice.
+    shown
+        .cx
+        .update(|_, cx| look::change(cx, |own| own.panel.open = false));
+    settle(shown.cx);
+    // Its time, the file it changed and the steps of its plan.
+    let line = shown.texts("strip");
+    assert_eq!(line, ["12m 34s", "1", "2/2"]);
+    for idle in [true, false] {
+        for status in ["running", "complete"] {
+            shown.becomes(|messages| messages.extend(compaction("compacts", idle, status)));
+            // Its own row is there.
+            assert!(shown.place("compacts/compaction").is_some());
+            assert_eq!(shown.texts("strip"), line, "{status}, idle: {idle}");
+        }
+    }
+    // The next reply has it.
+    shown.becomes(|messages| {
+        messages.extend(compaction("compacts", true, "complete"));
+        let took = json!({ "durationMs": 5_000 });
+        messages.push(message("next", "assistant", "Done.", took));
+    });
+    assert_eq!(shown.texts("strip"), ["5s"]);
+}
+
+/// A chat of which nothing but a compaction is known has no such line.
+#[gpui_kit::test]
+fn a_compaction_has_no_line_of_its_own(cx: &mut TestAppContext) {
+    let mut chat = long("one", 0);
+    chat["messages"] = compaction("compacts", false, "complete")
+        .into_iter()
+        .collect();
+    let workspace = json!({ "conversations": [chat] });
+    let mut shown = open(workspace, Place::Chat("one".into()), cx);
+    assert!(shown.place("compacts/compaction").is_some());
+    assert!(shown.place("strip").is_none());
+}
+
+/// Who read further up as a reply worked is told how much came since, whatever compacts the chat then.
+#[gpui_kit::test]
+fn what_came_meanwhile_is_still_new_after_a_compaction(cx: &mut TestAppContext) {
+    let mut chat = long("one", 30);
+    let reply = &mut chat["messages"][59];
+    reply["status"] = "running".into();
+    reply["blocks"] = json!([ran(0)]);
+    let workspace = json!({ "conversations": [chat] });
+    let mut shown = open(workspace, Place::Chat("one".into()), cx);
+    shown.wheel(-900.);
+    let ends = |messages: &mut Vec<Value>| {
+        let reply = messages.last_mut().unwrap();
+        reply["blocks"] = (0..4).map(ran).collect();
+        reply["status"] = "complete".into();
+    };
+    shown.becomes(ends);
+    // The chat's own words lie beneath it.
+    let news = |shown: &mut Shown| shown.texts("jump-to-latest").pop();
+    assert_eq!(news(&mut shown).as_deref(), Some("3 new"));
+    shown.becomes(|messages| {
+        ends(messages);
+        messages.extend(compaction("compacts", true, "complete"));
+    });
+    assert_eq!(news(&mut shown).as_deref(), Some("3 new"));
+}

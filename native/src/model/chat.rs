@@ -661,6 +661,14 @@ impl Chat {
             .find(|message| message.is_reply())
     }
 
+    /// Its latest reply that did something for whoever asked. A compaction, its user's or the app's own, only made
+    /// room: that is a row of the chat, which tells of itself, and what the last reply took, changed and planned is
+    /// still that of the one before it.
+    pub fn latest_work(&self) -> Option<&Message> {
+        let mut messages = self.messages.iter().rev();
+        messages.find(|message| message.is_reply() && !message.compact)
+    }
+
     /// The reply that made the plan its agent goes through at the message `id`: that one, or the last before it
     /// that tells of a plan, as long as nobody asked for something new since.
     pub fn planned(&self, id: &str) -> Option<&Message> {

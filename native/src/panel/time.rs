@@ -846,14 +846,15 @@ fn replies(of: &Of, first: &SharedString, chosen: &SharedString, now: Millis, cx
 }
 
 /// Where the time of the chat went and what it cost, then that of the reply `first`, of its last one
-/// where that is none.
+/// where that is none. A compaction is the last one only where there is no other.
 pub fn draw(of: &Of, first: &SharedString, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let runs = of.runs(cx);
     let now = if runs { cx.clock() } else { format::now() };
     let reads = reads(of, cx);
-    let (spent, total, cost, shares, title, ids) = {
+    let (spent, total, cost, shares, title, ids, last) = {
         let chat = of.chat.read(cx);
         let replies = chat.messages.iter().filter(|message| message.is_reply());
+        let last = chat.latest_work().or_else(|| chat.latest_reply());
         (
             Spent::of(&chat.messages, now),
             usage::chat_total(chat.settings.provider, &chat.messages),
@@ -863,6 +864,7 @@ pub fn draw(of: &Of, first: &SharedString, window: &mut Window, cx: &mut App) ->
             replies
                 .map(|message| message.id.clone())
                 .collect::<Vec<_>>(),
+            last.map(|message| message.id.clone()),
         )
     };
     let figure = |name: &'static str, value: String| {
@@ -903,8 +905,8 @@ pub fn draw(of: &Of, first: &SharedString, window: &mut Window, cx: &mut App) ->
     let chosen = of.side.read(cx).time.reply.clone();
     let chosen = chosen.filter(|[from, _]| from == first).map(|[_, to]| to);
     let chosen = chosen.unwrap_or_else(|| first.clone());
-    let at = ids.iter().position(|id| *id == chosen);
-    let at = at.or(ids.len().checked_sub(1));
+    let place = |wanted: &SharedString| ids.iter().position(|id| id == wanted);
+    let at = place(&chosen).or_else(|| place(last.as_ref()?));
     if let Some(at) = at {
         all.push(heading(of, first, at, &ids, &reads, cx).into());
         if ids.len() > 1 && of.side.read(cx).time.open.contains(REPLIES) {

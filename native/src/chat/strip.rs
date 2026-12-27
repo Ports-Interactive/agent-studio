@@ -74,14 +74,10 @@ fn view(
     (!whole).then(|| (began[first], began.get(last + 1).copied()))
 }
 
-/// The last reply of `chat`, and whether it runs.
+/// The last reply of `chat`, and whether it runs. One that only compacted the chat leaves the line to the one before.
 fn last_of(chat: &Entity<Chat>, cx: &App) -> Option<(Of, bool)> {
     let own = chat.read(cx);
-    let reply = own
-        .messages
-        .iter()
-        .rev()
-        .find(|message| message.is_reply())?;
+    let reply = own.latest_work()?;
     let last = own.messages.last().is_some_and(|last| last.id == reply.id);
     let of = Of {
         chat: chat.clone(),

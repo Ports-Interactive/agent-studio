@@ -254,6 +254,10 @@ user's words on each round decide where the two differ. For the window:
   sample has only reads by a tool, whose row this follows; what it had not is in `window.css`: the names of files among
   their lines and folders (`.st-read`), and a fifth part of a reply's time (`.t5`, `--time-reading`), beside the four of
   its bars. `node native/pictures/mock/window.mjs <out> reads,read,readall,readtime` pictures them.
+- A compaction of a chat at rest is a row of its own beneath the last reply, and the line over the message box, with the
+  reply Time and cost opens at, stays that reply's (reported on 2026-12-27: "after the agent automatically compacts it
+  "loses" the time usage of the last round"). In the page's sample a chat is compacted within a reply alone, so
+  `node native/pictures/mock/window.mjs <out> compacted,compactedtime` pictures it.
 - A message of another chat that came while the agent worked is a line of its work, under the envelope the page gives one
   that came, and what the agent sent has the arrow the page gives that, there and in the side panel's Messages with other
   chats, which holds both as the page's does (2026-12-27). The page's sample hears from others only between replies, so

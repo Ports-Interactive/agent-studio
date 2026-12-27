@@ -288,8 +288,7 @@ impl MessageList {
 
     /// The chat's last reply, and how many steps it took so far.
     fn steps(&self, cx: &App) -> (SharedString, usize) {
-        let messages = &self.chat.read(cx).messages;
-        let reply = messages.iter().rev().find(|message| message.is_reply());
+        let reply = self.chat.read(cx).latest_work();
         reply.map_or(Default::default(), |reply| {
             (reply.id.clone(), reply.tools().count())
         })

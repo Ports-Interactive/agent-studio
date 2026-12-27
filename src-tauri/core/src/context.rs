@@ -1776,10 +1776,13 @@ mod tests {
             &mut scan,
             &json!({"memoryFiles":[{"path":folder.join("CLAUDE.md"), "type":"Project"}, {"path":folder.join("import.md"), "type":"Project"}, {"path":memory.join("MEMORY.md"), "type":"AutoMem"}]}),
         );
+        // The folders above the project are the computer's own, and can have instructions as well.
+        let own = |e: &&ContextEntry| Path::new(&e.path).starts_with(&folder);
         assert_eq!(
             scan.snapshot
                 .entries
                 .iter()
+                .filter(own)
                 .filter(|e| e.name == "CLAUDE.md")
                 .count(),
             1

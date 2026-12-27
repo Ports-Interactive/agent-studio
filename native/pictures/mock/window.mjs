@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import * as prints from './prints.mjs';
+import * as saw from './saw.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const world = JSON.parse(readFileSync(join(here, '../workspaces/world.json'), 'utf8'));
@@ -71,7 +72,7 @@ const others = {
 };
 /** What commands that only look read, in a reply that ended: with what each is for, together where none is said, and
     one that does more. */
-const looked = (() => {
+const readings = (() => {
   const folder = kind('one').location.path, own = `cd '${folder.replaceAll('\\', '/')}' && `;
   let at = 0;
   const call = (command, detail, lines = 40) => ({ type: 'activity', text: '', tool: { id: `read-${++at}`, revision: 1, category: 'tool', name: 'Bash', operation: 'command', commandRun: true, shell: 'bash', status: 'complete', command: own + command, ...(detail ? { detail } : {}), startMs: at * 9000, elapsedMs: 1400, output: { lines, bytes: 900 }, facts: [], sources: [], agents: [] } });
@@ -94,7 +95,10 @@ const looked = (() => {
 const found = ['src/lib/chart/scale.ts:12:  return round(height * 10) / 10;', 'src/lib/chart/scale.ts:44:  const top = round(most);', 'src/lib/chart/TideChart.svelte:98:  {round(hour)}'];
 const lines = Array.from({ length: 40 }, (_, line) => (line % 6 === 5 ? '' : `  const y${line} = scale(points[${line}].height); // ${line}`));
 const printed = (text) => ({ truncated: false, images: [], imagesOmitted: 0, stdout: { text, bytes: text.length, complete: true }, stderr: { text: '', bytes: 0, complete: true } });
-others.reads = shows('reads', 'one', [], { status: 'complete', durationMs: 132_000, blocks: [...looked, { type: 'markdown', text: 'The heights are rounded twice.' }] });
+others.reads = shows('reads', 'one', [], { status: 'complete', durationMs: 132_000, blocks: [...readings, { type: 'markdown', text: 'The heights are rounded twice.' }] });
+/** What an agent looked at on its way, whose reply runs. */
+const looked = shows('saw', 'one', [], { createdAt: world.now }, saw.calls);
+const opened = (id, list) => ['click', saw.lineOf(looked.messages[1].id, id, list)];
 const mine = () => {
   const own = kind('mine'), images = [0, 1].map((at) => ({ id: `own ${at}`, name: `${at}.png`, mediaType: 'image/png', data: picture(five.toolId, at + 2).data }));
   return { conversations: [...world.conversations, { ...own, messages: own.messages.map((one) => (one.role === 'user' ? { ...one, images } : one)) }] };
@@ -128,6 +132,8 @@ const printing = replies.at(-1).id;
 MORE.prints = MORE.printed = prints.inWindow(world, printing);
 MORE.reads = { ...kinds([others.reads]), answers: { ...world.answers, read_tool_output: { $by: [[{ toolId: 'read-4' }, printed(found.join('\n'))], [{ toolId: 'read-9' }, printed(found.join('\n'))], [{}, printed(lines.join('\n'))]] } } };
 MORE.read = MORE.readall = MORE.readtime = MORE.reads;
+MORE.saw = { ...kinds([looked]), answers: saw.answers(world, (index) => picture(five.toolId, index)) };
+MORE.sawone = MORE.sawlist = MORE.sawlook = MORE.saw;
 /** To the end of the accounts, where the buttons for more of them stand. */
 const toEnd = [['wheel', 'account/' + account('harbor.keeper.dev', 'claude'), 60]];
 /** A new chat, begun as its button does. */
@@ -166,6 +172,10 @@ const PLACES = {
   readall: ['reads', ['click', 'reads reply/work//history'], ['click', 'reads reply/work//looks:read-5'], ['away']],
   readtime: ['reads', ['click', 'tile/time'], ['click', 'time/more/reply'], ['wheel', 'time/copy-reply', 8], ['away']],
   chat: [chat('tide')],
+  saw: ['saw'],
+  sawone: ['saw', opened('before'), ['away']],
+  sawlist: ['saw', opened('after', true), opened('porto-novo'), ['away']],
+  sawlook: ['saw', ['away']],
   prints: [chat('tide')],
   printed: [chat('tide'), ['wait', 3000], ['click', prints.lineOf(printing)], ['away']],
   history: [chat('tide'), ['click', 'list/history']],
@@ -275,12 +285,14 @@ const looks = JSON.parse(readFileSync(join(here, 'looks.json'), 'utf8'));
 const worn = look ? (looks[look] ?? JSON.parse(look)) : {};
 /** The page stands with steps that come as they happen, which is when what a command prints shows unopened. */
 const live = { ...worn, do: { ...worn.do, pace: 'live' } };
+const summed = { ...worn, chat: { ...worn.chat, work: 'steps' } };
+const wears = { prints: live, printed: live, sawlook: summed };
 const [width, height] = size.split('x').map(Number);
 const named = places === 'all' ? Object.keys(PLACES) : places.split(',');
 const { names: _, now, ...workspace } = world;
 const shots = named.map((name) => {
   const [place, ...steps] = PLACES[name];
-  return { file: name, scene: 'window', size: [width, height], window: [width, height], scale: 1.5, theme: 'dark', look: null, own: name.startsWith('print') ? live : worn, steps, workspace: { ...workspace, ...MORE[name] }, place, now };
+  return { file: name, scene: 'window', size: [width, height], window: [width, height], scale: 1.5, theme: 'dark', look: null, own: wears[name] ?? worn, steps, workspace: { ...workspace, ...MORE[name] }, place, now };
 });
 mkdirSync(out, { recursive: true });
 const list = resolve(out, 'shots.json');

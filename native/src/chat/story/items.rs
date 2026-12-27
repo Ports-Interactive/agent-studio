@@ -368,9 +368,11 @@ pub fn summed(
         .map(|tool| (Sort::of(tool), tool))
         .collect();
     let of = |sorts: &'static [Sort]| tools.iter().filter(|(sort, _)| sorts.contains(sort));
+    let is_image = |tool: &Tool| Kind::of(tool) == Kind::Image;
     let looked = |sort: &'static [Sort], act: Act| {
-        let own = of(sort).map(|(_, tool)| looks::looks(tool));
-        let own: Vec<Reads> = own.map(Option::unwrap_or_default).collect();
+        let own = of(sort).filter(|(_, tool)| !is_image(tool));
+        let own = own.map(|(_, tool)| looks::looks(tool).unwrap_or_default());
+        let own: Vec<Reads> = own.collect();
         looks::count(own.iter(), act, folder)
     };
     let edited = || {
@@ -386,6 +388,11 @@ pub fn summed(
     match looked(&[Sort::Read], Act::Read) {
         0 => {}
         count => said.push(format!("read {}", many(count, "file"))),
+    }
+    let images = of(&[Sort::Read]).filter(|(_, tool)| is_image(tool));
+    match images.count() {
+        0 => {}
+        count => said.push(format!("viewed {}", many(count, "image"))),
     }
     match of(&[Sort::Find]).count() {
         0 => {}
@@ -551,6 +558,28 @@ mod tests {
             "Read 2 files, edited 2 files, ran 1 command and tested"
         );
         assert_eq!(summed(&message, &[], None, |_| None), "Thought");
+    }
+
+    #[test]
+    fn pictures_it_looked_at_count_apart_from_files() {
+        let views = |path: &str| json!({ "path": path, "operation": "viewImage" });
+        let message = reply(
+            vec![
+                call("a", "View image", 1_000, views("before.png")),
+                call("b", "View image", 2_000, views("after.png")),
+                call(
+                    "c",
+                    "Read",
+                    3_000,
+                    json!({ "path": "a.rs", "operation": "read" }),
+                ),
+            ],
+            json!({}),
+        );
+        let calls = Timeline::of(&message).calls;
+        let says = |calls: &[usize]| summed(&message, calls, None, |_| None);
+        assert_eq!(says(&calls[..2]), "Viewed 2 images");
+        assert_eq!(says(&calls), "Read 1 file and viewed 2 images");
     }
 
     #[test]

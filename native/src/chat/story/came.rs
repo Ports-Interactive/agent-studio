@@ -1,12 +1,13 @@
 //! What came of a step, beneath its line: the lines it changed, how tests went, what a command printed
-//! last, what a search found, who it started. What was printed is kept by the computer that ran it and
-//! read from there as the step comes on screen; its lines have their room until then, so that nothing
-//! moves as they come.
+//! last, what a search found, the pictures it saw, who it started. What was printed is kept by the
+//! computer that ran it and read from there as the step comes on screen; its lines have their room until
+//! then, so that nothing moves as they come.
 use super::{
     code::{self, Changed, Printed},
     found::{self, Place, Score},
     glance,
     items::Sort,
+    saw,
     step::{Told, flips, opened},
 };
 use crate::{
@@ -221,6 +222,10 @@ pub fn came(
         if !lines.is_empty() {
             parts.push(printed(id("why"), lines, window, cx));
         }
+    }
+    // What it opens to shows them whole.
+    if !open {
+        parts.extend(saw::beneath(lane, &[tool], false, &opened(tool), cx));
     }
     parts
 }

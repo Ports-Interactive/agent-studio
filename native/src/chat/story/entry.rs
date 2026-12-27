@@ -3,6 +3,7 @@
 use super::{
     came, inside,
     items::{Item, Sort, What, summed, words},
+    saw,
     step::{self, Told, flips, looked, opened, sign},
     tree::{Around, Leaf, around, leaf},
 };
@@ -21,6 +22,7 @@ use crate::{
         lane::Lane,
         looks,
         outcome::{self, Outcome},
+        tally::Kind,
     },
 };
 use agent_studio_core::command_reads::{Act, summary};
@@ -247,14 +249,25 @@ fn files(
     let name = SharedString::from(format!("looks:{}", first.tool.id));
     let open = lane.is_open(&name, cx);
     let folder = lane.folder(cx);
-    let reads = || told.iter().filter_map(|own| own.reads.as_ref());
-    let files = looks::count(reads(), Act::Read, folder.as_deref());
-    let names = summary(&looks::all(reads(), folder.as_deref()), folder.as_deref());
+    let folder = folder.as_deref();
+    // A picture says below which file it is.
+    let unseen = told.iter().filter(|own| saw::count(&own.tool) == 0);
+    let unseen = looks::all(unseen.filter_map(|own| own.reads.as_ref()), folder);
+    let names = summary(&unseen, folder);
     let took: u64 = told.iter().filter_map(|own| own.tool.own_elapsed()).sum();
     let took = took as f64 / 1000.;
-    let verb = if runs { "Reading" } else { "Read" };
+    let images = told.iter().all(|own| Kind::of(&own.tool) == Kind::Image);
+    let (now, done, count) = match images {
+        true => ("Viewing", "Viewed", many(told.len(), "image", "images")),
+        false => {
+            let reads = told.iter().filter_map(|own| own.reads.as_ref());
+            let files = looks::count(reads, Act::Read, folder);
+            ("Reading", "Read", many(files, "file", "files"))
+        }
+    };
+    let verb = if runs { now } else { done };
     let what = el("span.st-what")
-        .child(el("span").child(format!("{verb} {}", many(files, "file", "files"))))
+        .child(el("span").child(format!("{verb} {count}")))
         .children(names.filter(|_| !open).map(|names| looked(&names)));
     let head = el("button.st-head")
         .key(lane.key(&name))
@@ -263,6 +276,8 @@ fn files(
         .child(el("span.st-meta").children((took >= 1.).then(|| el("time").child(time(took)))))
         .press(flips(lane, &name));
     let bad = told.iter().any(|own| own.is_bad());
+    let tools: Vec<&Tool> = told.iter().map(|own| &own.tool).collect();
+    let pictures = saw::beneath(lane, &tools, open, &name, cx);
     let mut rows: Vec<El> = Vec::new();
     for own in told.iter().filter(|_| open) {
         let name = opened(&own.tool);
@@ -283,7 +298,7 @@ fn files(
     }
     section
         .child(sign(
-            if told.len() > 1 { "files" } else { "file-text" },
+            if images { "images" } else { "files" },
             false,
             runs,
             bad,
@@ -291,6 +306,7 @@ fn files(
         .child(
             el("div")
                 .child(head)
+                .children(pictures)
                 .children((!rows.is_empty()).then(|| el("ul.looked").children(rows))),
         )
 }

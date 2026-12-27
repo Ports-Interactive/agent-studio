@@ -119,7 +119,14 @@
 .as .in-says { padding: 3px 0; color: var(--text-secondary); font-size: var(--fs); }
 .as .in-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; margin: 0; padding: 4px 0; font-size: var(--fs-s); } .as .in-facts dt { color: var(--text-faint); } .as .in-facts dd { margin: 0; min-width: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
 .as .printed-box { position: relative; } .as .printed.held { position: relative; padding: 7px 0 7px 12px; overflow: hidden; } .as .in-copy { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; background: var(--code-bg); opacity: 0; } .as :is(.printed-box, .printed):hover > .in-copy, .as .in-copy:focus-visible { opacity: 1; } .as .printed-box > .dl-more { padding-left: 12px !important; }
-.as .looked li > :is(.printed-box, .in-facts, .aside, .printed) { margin-left: 21px; }
+.as .looked li > :is(.printed-box, .in-facts, .aside, .printed, .pics-whole) { margin-left: 21px; }
+/* The pictures an agent looked at, for its reader as well: small beneath the line that says so, whole in what it opens
+   to, and as high as the look inside a step. One that is there at once shows nothing before. */
+.as .pics-row.saw { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; padding: 5px 0 4px; } .as .saw .drawn { border-radius: var(--r1); } .as .saw small { color: var(--text-faint); font-size: var(--fs-xs); }
+.as .saw-more { justify-self: start; padding: 1px 0; border-radius: var(--r1); color: var(--text-muted); font: 400 var(--fs-s) / 1.4 var(--ui); } .as .saw-more:hover { color: var(--text); }
+.as .pics-whole { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; padding: 5px 0 4px; } .as .pics-whole > * { display: block; flex: none; max-width: 100%; min-height: 0; border-radius: var(--r2); } .as .pics-whole .drawn { width: 100%; height: 100%; border-radius: var(--r2); } .as .pics-whole > button:hover .drawn { box-shadow: 0 0 0 2px var(--border-hover); }
+.as .look-saw { display: flex; gap: 6px; height: 100%; } .as .look-saw .drawn { flex: none; height: 100%; border-radius: var(--r2); }
+.as .saw .none { position: absolute; inset: 0; display: grid; place-items: center; background: var(--surface-2); color: var(--text-muted); } .as :is(.saw, .pics-whole) .drawn:has(> .waits) { background: var(--surface-2); } .as :is(.saw, .pics-whole) .drawn > .waits { background: none; animation: fade 0.24s 0.4s both; }
 /* What a reply read, in the colors of its time, which the page has no color for. */
 .as .t5 { background: var(--time-reading); }
 /* What the page's short sample never shows: long names give way before their word, a path before its end, and a step's

@@ -476,6 +476,8 @@ In 2.0's window reads that follow one another without a word between them share 
 
 ### What a running command prints
 
+2.0's window shows the pictures an agent looked at without opening anything: small beneath the line that names them, side by side where it looked at several one after another, eight at most until you ask for the others. A press opens one large, and the arrows step through those beside it. Opening the line has each whole, in its own shape. The same holds for the screenshots of connected tools.
+
 On 2.0, a command that still runs shows what it prints as it prints it, once you open it (asked for on 2026-12-26). The lines grow in the place the result then takes, and stay at their end until you scroll up in them; the line it is at, such as a progress bar, is drawn again in its place. This changes nothing for the agent, which is sent none of it and spends no tokens on it, or for the command, which prints to its CLI in any case: a flood of 400,000 lines, a command that prints as it works on one core, and one that keeps every core busy each took as long with a reader as without ([PERFORMANCE.md](PERFORMANCE.md#what-a-running-command-prints)). What each agent gives:
 
 - **Claude** writes what each shell command prints into a file of its own as it runs, and says which about three seconds after it began, so shorter commands show their result alone, as before. Commands in the background are known at once and can be read for as long as they run, also after their reply. Those of sub-agents show in the sub-agent's panel.

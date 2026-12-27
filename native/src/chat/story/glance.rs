@@ -1,9 +1,10 @@
 //! A look inside the step a running reply is at, in a frame that keeps its height: the lines it writes,
-//! reads or gets back, how its tests went, the pages it found, and who helps it.
+//! reads or gets back, the pictures it sees, how its tests went, the pages it found, and who helps it.
 use super::{
     came::{against, helper_now, returned},
     found,
     items::Sort,
+    saw,
     step::Told,
 };
 use crate::{
@@ -11,6 +12,7 @@ use crate::{
     model::{Agent, Message, StepStatus, Tool, names},
     text::links,
     ui::{Code, Lines as _, ModelMark},
+    viewers,
     work::{lane::Lane, looks, plan::Step, printing},
 };
 use gpui_kit::{App, Window};
@@ -24,6 +26,9 @@ const TESTS: usize = 64;
 /// What there is to see of a call, or nothing yet.
 pub fn glance(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> Option<El> {
     let tool = &told.tool;
+    if saw::count(tool) > 0 {
+        return pictures(lane, tool, cx);
+    }
     match told.sort {
         Sort::Edit => written(lane, tool, cx),
         Sort::Read | Sort::List | Sort::Git => read(lane, tool, cx),
@@ -79,6 +84,13 @@ fn numbered(rows: impl Iterator<Item = (Option<u64>, String)>) -> Option<El> {
     });
     let rows: Vec<El> = rows.collect();
     (!rows.is_empty()).then(|| el("pre.look-code").children(rows))
+}
+
+/// The pictures it looked at.
+fn pictures(lane: &Rc<Lane>, tool: &Tool, cx: &mut App) -> Option<El> {
+    let mut images = saw::pictures(lane, tool, None, "glance", cx);
+    images.truncate(ROWS);
+    (!images.is_empty()).then(|| viewers::seen_images(images, cx))
 }
 
 /// The beginning of what it read, with the numbers of the lines where they are those of one file.

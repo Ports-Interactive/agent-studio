@@ -249,6 +249,12 @@ impl Pages {
         });
         self.stage.rest(900, cx).await;
         let at = self.stage.middle("tabs-strip", cx).await?;
+        let own = format!("tab-{first}");
+        let before = self.stage.places(cx).await?[&own][0];
+        self.stage.wheel(at, 1);
+        self.stage.rest(500, cx).await;
+        let after = self.stage.places(cx).await?[&own][0];
+        ensure!(after < before, "the wheel does not move the tabs");
         let told = self.wheel_at(at, part, cx).await;
         cx.update(|cx| {
             let nav = cx.model().nav.clone();

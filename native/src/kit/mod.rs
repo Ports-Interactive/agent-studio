@@ -31,7 +31,7 @@ pub use dialog::{Dialog, cancel, dialog, go, goes_on, holds_tab, open_dialog, sh
 pub use drawings::{folder_icon, has_icon, icon, print};
 pub use field::{area, field, typed, typed_area};
 pub use grip::{grip, grip_held};
-pub use kept::{keeps, kept, slides, slides_but_for, sliding};
+pub use kept::{keeps, kept, slides, slides_but_for, slides_in, sliding};
 pub use marks::{
     Tab, Tone, css, danger, dot, error, figure, ib, ib_of, meter, nums, opt, soft, state_dot,
     switch, tabs, tabs_marked, tabs_within, tone,

@@ -270,33 +270,26 @@ async fn the_tabs_take_the_wheel(
     say: &impl Fn(&str),
     cx: &mut AsyncApp,
 ) -> Result<()> {
-    let first = stage.update(cx, |_, cx| {
+    let (first, shown) = stage.update(cx, |_, cx| {
         let model = cx.model().clone();
         let chats = model.workspace.read(cx).rows().map(|row| row.id.clone());
         let chats: Vec<_> = chats.filter(|id| *id != CHAT).take(14).collect();
         model.nav.update(cx, |nav, cx| {
             let first = nav.tab();
+            let middle = chats[chats.len() / 2].clone();
             for chat in chats {
                 nav.go_as(Place::Chat(chat), How { apart: true }, cx);
             }
-            first
+            nav.go(Place::Chat(middle), cx);
+            (first, nav.tab())
         })
     })?;
     stage.rest(900, cx).await;
-    let name = format!("tab-{first}");
+    // A press on one would move the window where the system took it for the bar beneath.
     let strip = stage.middle("tabs-strip", cx).await?;
-    let is = stage.part_at(strip);
+    let is = stage.part_at(stage.middle(&format!("tab-{shown}"), cx).await?);
     ensure!(is == HTCLIENT, "the system takes a tab for {is}");
-    let begins = stage.places(cx).await?[&name][0];
-    stage.wheel(strip, -3);
-    stage.rest(700, cx).await;
-    let places = stage.places(cx).await?;
-    let now = places[&name][0];
-    // By how much a turn takes it is the system's to say.
-    ensure!(
-        now > begins + 30.,
-        "three turns up took them from {begins} to {now}"
-    );
+    let name = format!("tab-{first}");
     for end in ["tabs-before", "tabs-after"] {
         let is = stage.part_at(stage.middle(end, cx).await?);
         ensure!(is == HTCLIENT, "the system takes {end} for {is}");
@@ -307,6 +300,16 @@ async fn the_tabs_take_the_wheel(
         stage.rest(200, cx).await;
         ensure!(!stage.has("menu", cx).await?, "the list of {end} stays");
     }
+    let begins = stage.places(cx).await?[&name][0];
+    stage.wheel(strip, -1);
+    stage.rest(700, cx).await;
+    let places = stage.places(cx).await?;
+    let now = places[&name][0];
+    // By how much a turn takes it is the system's to say.
+    ensure!(
+        now > begins + 20.,
+        "a turn up took them from {begins} to {now}"
+    );
     let [new, keys] = ["new-tab", "minimize"].map(|name| places[name]);
     let is = stage.part_at([(new[0] + new[2] + keys[0]) / 2., strip[1]]);
     ensure!(is == HTCAPTION, "beside so many tabs it is {is}");

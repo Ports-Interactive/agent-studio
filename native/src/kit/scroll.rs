@@ -4,8 +4,9 @@ use super::El;
 pub use crate::ui::ScrollsBy;
 use crate::ui::{self, Mover, Scrolls};
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _,
-    Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, MouseButton,
+    ParentElement as _, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div,
 };
 
 fn within(own: El, scrolls: Scrolls) -> El {
@@ -54,8 +55,9 @@ pub fn scrolled_by(
     scrolled_with(id, by, own, window, cx)
 }
 
-/// `own` scrolled sideways by `handle`, whichever way the wheel turns, with nothing that shows how far; and what
-/// moves it beside that. What comes into view in it stands `clear` of its ends.
+/// `own` scrolled sideways by `handle`, whichever way the wheel turns, with nothing that shows how far; what
+/// hears the wheel, to be laid over all that keeps the pointer from what is beneath; and what moves it beside
+/// that. What comes into view in it stands `clear` of its ends.
 pub fn across(
     id: impl Into<ElementId>,
     handle: &ScrollHandle,
@@ -63,7 +65,7 @@ pub fn across(
     own: El,
     window: &mut Window,
     cx: &mut App,
-) -> (El, Mover) {
+) -> (El, AnyElement, Mover) {
     let by = ScrollsBy {
         handle: Some(handle.clone()),
         across: true,
@@ -71,8 +73,7 @@ pub fn across(
         ..ScrollsBy::default()
     };
     let scrolls = ui::scrolls(id.into(), [true, false], by, window, cx);
-    let own = own.scrolls(&scrolls.handle).beneath(scrolls.hears);
-    (own, scrolls.mover)
+    (own.scrolls(&scrolls.handle), scrolls.hears, scrolls.mover)
 }
 
 /// `own` does `pressed` at a click of the middle button, by which nothing around it begins to scroll.

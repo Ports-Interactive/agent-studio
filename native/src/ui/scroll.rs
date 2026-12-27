@@ -792,7 +792,8 @@ fn wheel(
             let (pressed, panned, over) = (kept.clone(), scrolled.clone(), hitbox.clone());
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 let is_own = event.button == MouseButton::Middle && over.is_hovered(window);
-                if phase.bubble() && is_own {
+                // What goes with the wheel whichever way it turns lies over what hears that button.
+                if phase.bubble() && is_own && !pressed.read(cx).across {
                     pan::press(&pressed, &panned, axes, event, window, cx);
                 }
             });
@@ -898,7 +899,8 @@ pub struct ScrollsBy {
     pub drifts: Option<Drifts>,
     /// The keyboard's place on all of what it holds, from which Space scrolls it too.
     pub within: Option<FocusHandle>,
-    /// The wheel moves it sideways whichever way it turns, where there is nothing below to turn to.
+    /// The wheel moves it sideways whichever way it turns, where there is nothing below to turn to, and the
+    /// middle button does not.
     pub across: bool,
     /// So far from its ends stands what comes into view in it, as long as there is more beyond that.
     pub clear: Pixels,

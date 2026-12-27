@@ -10,6 +10,8 @@ const BESIDE: f32 = 0.6;
 const COVERED: f32 = 0.5;
 /// So near its end, as a part of a tab, one that is held has the strip go on.
 const PULLS: f32 = 0.4;
+/// So much is between two tabs, as the sheet has it.
+const GAP: Pixels = px(2.);
 /// Less than so many pixels of the display is no way to go: what scrolls ends with whole ones of its content
 /// and of what shows it, each to the nearest.
 const HAIR: f32 = 1.5;
@@ -21,6 +23,8 @@ pub struct Strip {
     view: [Pixels; 2],
     /// Each tab, in their order.
     tabs: Vec<[Pixels; 2]>,
+    /// So much room follows them, for those that closed under the pointer.
+    after: Pixels,
     /// So much is no way to go.
     hair: Pixels,
 }
@@ -37,12 +41,23 @@ pub struct Drawn {
 }
 
 impl Strip {
-    /// On a display with `scale` pixels to one.
-    pub fn new(view: Bounds<Pixels>, tabs: &[Bounds<Pixels>], scale: f32) -> Self {
-        let sides = |bounds: &Bounds<Pixels>| [bounds.left(), bounds.right()];
+    /// Of `count` tabs, which lie in `row` with `after` left at its end, on a display with `scale` pixels to one.
+    pub fn new(
+        view: Bounds<Pixels>,
+        row: Bounds<Pixels>,
+        count: usize,
+        after: Pixels,
+        scale: f32,
+    ) -> Self {
+        let each = (row.size.width - after + GAP) / count.max(1) as f32;
+        let tab = |at: usize| {
+            let left = row.left() + each * at as f32;
+            [left, left + each - GAP]
+        };
         Self {
-            view: sides(&view),
-            tabs: tabs.iter().map(sides).collect(),
+            view: [view.left(), view.right()],
+            tabs: (0..count).map(tab).collect(),
+            after,
             hair: px(HAIR / scale),
         }
     }
@@ -54,10 +69,24 @@ impl Strip {
             .map_or(px(0.), |[left, right]| *right - *left)
     }
 
+    /// How far it is scrolled as the tab `at` closes for the next to lie there then, or the one before the last.
+    pub fn closes(&self, at: usize, past: Pixels) -> Pixels {
+        match at + 1 == self.tabs.len() {
+            true => (past - self.wide() - GAP).max(px(0.)),
+            false => past,
+        }
+    }
+
+    /// How much room has to follow `count` tabs, each `wide`, for the strip to stay scrolled so far.
+    pub fn follows(&self, count: usize, wide: Pixels, past: Pixels) -> Pixels {
+        let long = (wide + GAP) * count as f32 - GAP;
+        (past + self.view[1] - self.view[0] - long).max(px(0.))
+    }
+
     /// How far it can be scrolled.
     pub fn most(&self) -> Pixels {
         let end = self.tabs.last().map_or(self.view[1], |tab| tab[1]);
-        (end - self.view[1]).max(px(0.))
+        (end + self.after - self.view[1]).max(px(0.))
     }
 
     /// How far it is scrolled for the tab `at` to show, clear of what counts the others: no further from
@@ -104,6 +133,10 @@ impl Strip {
         let count = self.tabs.len();
         let is_before = |tab: &&[Pixels; 2]| tab[1] - past - left < enough;
         let is_after = |tab: &&[Pixels; 2]| right - (tab[0] - past) < enough;
+        // No more than a part of one shows: what counts the others would lie over all of it.
+        if self.view[1] - self.view[0] < self.wide() / 2. {
+            return [0..0, count..count];
+        }
         let before = match past > self.hair {
             true => self.tabs.iter().take_while(is_before).count(),
             false => 0,
@@ -116,20 +149,13 @@ impl Strip {
         [0..before, count - after..count]
     }
 
-    /// The tab beside `held` that lies at `x`, which that changes places with once it is past its middle:
-    /// so the two do not change back and forth.
+    /// Where `held` stands as the pointer that holds it is at `x`: at the place of the last one whose middle that
+    /// passed. So two do not change back and forth.
     pub fn passes(&self, held: usize, x: Pixels, past: Pixels) -> Option<usize> {
         let x = x.clamp(self.view[0], self.view[1]) + past;
-        let over = self
-            .tabs
-            .iter()
-            .position(|tab| x >= tab[0] && x <= tab[1])?;
-        let middle = (self.tabs[over][0] + self.tabs[over][1]) / 2.;
-        match over.cmp(&held) {
-            std::cmp::Ordering::Less => (x < middle).then_some(over),
-            std::cmp::Ordering::Equal => None,
-            std::cmp::Ordering::Greater => (x > middle).then_some(over),
-        }
+        let middle = |at: usize| (self.tabs[at][0] + self.tabs[at][1]) / 2.;
+        let after = (held + 1..self.tabs.len()).rfind(|at| x > middle(*at));
+        after.or_else(|| (0..held).find(|at| x < middle(*at)))
     }
 
     /// Which way, and how much of its full speed, a tab that is held at `x` has the strip go: to the left
@@ -154,12 +180,14 @@ mod tests {
 
     /// `count` tabs of 100 pixels, 2 apart, of which the strip shows `view` pixels from 50 on.
     fn strip(count: usize, view: f32) -> Strip {
-        let at =
-            |left: f32, wide: f32| Bounds::new(point(px(left), px(7.)), size(px(wide), px(30.)));
-        let tabs: Vec<_> = (0..count)
-            .map(|tab| at(50. + 102. * tab as f32, 100.))
-            .collect();
-        Strip::new(at(50., view), &tabs, 1.)
+        let wide = |wide: f32| Bounds::new(point(px(50.), px(7.)), size(px(wide), px(30.)));
+        Strip::new(
+            wide(view),
+            wide(102. * count as f32 - 2.),
+            count,
+            px(0.),
+            1.,
+        )
     }
 
     #[test]
@@ -258,11 +286,16 @@ mod tests {
         let passes = |held: usize, x: f32, past: f32| strip.passes(held, px(x), px(past));
         assert_eq!(passes(1, 300., 0.), None);
         assert_eq!(passes(1, 306., 0.), Some(2));
-        assert_eq!(passes(4, 306., 0.), None);
         assert_eq!(passes(4, 300., 0.), Some(2));
         assert_eq!(passes(2, 306., 0.), None);
-        assert_eq!(passes(1, 300., 102.), None);
         assert_eq!(passes(1, 306., 102.), Some(3));
+        // One that goes several at once stands where the last of those did, also with the pointer between two or
+        // short of the middle of the next.
+        assert_eq!(passes(0, 306., 0.), Some(2));
+        assert_eq!(passes(0, 355., 0.), Some(2));
+        assert_eq!(passes(0, 400., 0.), Some(2));
+        assert_eq!(passes(4, 306., 0.), Some(3));
+        assert_eq!(passes(1, 300., 102.), Some(2));
         // Past the end of the strip it is at the one there, and not at those out of sight beyond that.
         assert_eq!(passes(1, 900., 0.), Some(4));
         assert_eq!(passes(4, 0., 204.), Some(2));
@@ -279,6 +312,26 @@ mod tests {
         assert_eq!(pull(530., 100.), 0.5);
         assert_eq!(pull(700., 100.), 1.);
         assert_eq!(pull(700., 518.), 0.);
+    }
+
+    /// One place under the pointer closes one after another, at the end of the strip as well.
+    #[test]
+    fn the_next_lies_where_one_closed() {
+        let (mut past, mut count) = (strip(10, 500.).most(), 10);
+        let left = |at: usize, past: Pixels| px(102. * at as f32) - past;
+        let there = left(7, past);
+        // Those that follow, and once the last closed the one before.
+        for next in [7, 7, 6] {
+            let of = strip(count, 500.);
+            past = of.closes(7, past);
+            count -= 1;
+            let after = of.follows(count, of.wide(), past);
+            let long = px(102. * count as f32 - 2.) + after;
+            assert!(past <= long - px(500.), "{count} left it no room");
+            assert_eq!(left(next, past), there);
+        }
+        // Where there is room for all of them nothing has to follow.
+        assert_eq!(strip(4, 406.).follows(4, px(100.), px(0.)), px(0.));
     }
 
     /// Or it would go back and forth under one that is held still.

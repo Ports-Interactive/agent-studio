@@ -57,7 +57,9 @@ pub use hint::{Hinted, hint_view};
 pub use icon::icon;
 #[cfg(any(test, feature = "checks"))]
 pub use kept::drawn;
-pub use kept::{counts_on_the_model, draws, kept, kept_but_for, made_of, sliding_but_for};
+pub use kept::{
+    counts_on_the_model, draws, kept, kept_but_for, made_of, sliding_but_for, sliding_in,
+};
 pub use layer::layered;
 pub use marks::{account_color, glyph_font, provider_glyph};
 pub use menu::{Item, Menu, asks_menu, menu, pointed};

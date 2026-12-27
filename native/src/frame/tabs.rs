@@ -9,7 +9,7 @@ mod moves;
 mod out;
 mod strip;
 
-use self::moves::{Held, Laid};
+use self::moves::{Held, Laid, Stays};
 use super::{Fit, window_keys};
 use crate::{
     composer, customize, frame,
@@ -18,7 +18,7 @@ use crate::{
         self, HasLook,
         arranged::{Row, SideKind},
     },
-    model::{HasModel, Place, Start, Tab},
+    model::{HasModel, Place, Start, Tab, Went},
     panel, screens,
     sidebar::{self, Light},
     ui::{Drags as _, Mover, made_of},
@@ -27,7 +27,7 @@ use crate::{
 use gpui_kit::{
     AccessibleAction, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled as _, WeakEntity, Window, px,
+    StyleRefinement, Styled as _, Window, px,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -102,10 +102,8 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
     }
 }
 
-/// Goes to a place that is open, whose tab comes into sight in the strip `own`, and has the keyboard in the
-/// message of its chat.
-fn open(own: &WeakEntity<TopTabs>, place: Place, window: &Window, cx: &mut App) {
-    let _ = own.update(cx, |tabs, cx| tabs.seeks(cx));
+/// Goes to a place that is open, and has the keyboard in the message of its chat.
+fn open(place: Place, window: &Window, cx: &mut App) {
     let is_chat = place.is_chat();
     let nav = cx.model().nav.clone();
     nav.update(cx, |nav, cx| nav.go(place, cx));
@@ -123,10 +121,12 @@ pub struct TopTabs {
     scroll: ScrollHandle,
     mover: Option<Mover>,
     laid: Rc<RefCell<Laid>>,
+    /// The light of each as they were drawn last.
+    lights: Vec<Option<Light>>,
     held: Option<Held>,
-    /// How wide the others stay once the pointer closed one, until it leaves them: the next has its × there
-    /// then.
-    stays: Option<Pixels>,
+    /// The strip goes on under the one that is held with the next frame.
+    pulls: bool,
+    stays: Option<Stays>,
 }
 
 impl TopTabs {
@@ -135,11 +135,16 @@ impl TopTabs {
         cx.observe(&model.nav, |_, _, cx| cx.notify()).detach();
         cx.observe(&model.workspace, |_, _, cx| cx.notify())
             .detach();
+        // Whoever goes to a place sees its tab, also where that is the one that shows and was scrolled away.
+        cx.subscribe(&model.nav, |tabs, _, _: &Went, cx| tabs.seeks(cx))
+            .detach();
         Self {
             scroll: ScrollHandle::new(),
             mover: None,
             laid: Rc::default(),
+            lights: Vec::new(),
             held: None,
+            pulls: false,
             stays: None,
         }
     }
@@ -152,9 +157,26 @@ impl TopTabs {
             return;
         }
         if by_pointer {
-            self.stays = Some(self.laid.borrow().strip.wide());
+            self.stay(id);
         }
         close(id, cx);
+    }
+
+    /// All of them, which are moved as they were drawn while they scroll.
+    fn all(&mut self, window: &mut Window, cx: &mut Context<Self>) -> El {
+        let nav = cx.model().nav.read(cx);
+        let (tabs, now) = (nav.tabs().to_vec(), nav.tab());
+        let shown: Vec<Shows> = tabs.iter().map(|tab| shows(&tab.place, cx)).collect();
+        let lights: Vec<_> = shown.iter().map(|own| own.light.clone()).collect();
+        if lights != self.lights {
+            self.lights = lights;
+            // What counts those out of sight was drawn with the ones before.
+            let own = cx.entity_id();
+            window.defer(cx, move |_, cx| cx.notify(own));
+        }
+        let own = tabs.iter().zip(shown);
+        let own = own.map(|(tab, shown)| self.tab(tab, shown, tab.id == now, cx));
+        el("div.tt-all").children(own.collect::<Vec<_>>())
     }
 
     fn tab(&self, tab: &Tab, shown: Shows, on: bool, cx: &mut Context<Self>) -> El {
@@ -169,8 +191,8 @@ impl TopTabs {
         let row = look::acts(cx).row;
         let stays = tab.stays(row);
         let pinned = stays && row == Row::Same;
-        let (pressed, goes) = (strip.clone(), place.clone());
-        let (told, tells) = (strip.clone(), place.clone());
+        let (pressed, goes, told) = (strip.clone(), place.clone(), place.clone());
+        let says = format!("Close {name}");
         let own = el("button")
             .role("tab")
             .selected(on)
@@ -197,11 +219,11 @@ impl TopTabs {
                     }
                     return;
                 }
-                open(&pressed, goes.clone(), window, cx);
+                open(goes.clone(), window, cx);
             })
             // Done to the tab itself, over the middle of which may lie what counts the others.
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-                open(&told, tells.clone(), window, cx);
+                open(told.clone(), window, cx);
             });
         let own = match pinned {
             true => own.aria_description("Kept open"),
@@ -216,8 +238,8 @@ impl TopTabs {
             .class_if(on, "on")
             .class_if(!stays && row != Row::Same, "passing")
             .class_if(moving, "moving")
-            // What drags the window lies behind it, and so does what hears the wheel.
-            .block_mouse_except_scroll()
+            // What drags the window lies behind it, and what hears the wheel over it.
+            .occlude()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |tabs, event: &MouseDownEvent, _, _| {
@@ -231,8 +253,11 @@ impl TopTabs {
             .child(own)
             .child(
                 ib("x", "Close")
+                    .says(says)
                     .class("tt-x")
                     .key(("close-tab", id))
+                    // It is no part of the tab to drag that by.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .press(move |press, _, cx| pressed(!press.by_keys(), cx))
                     .on_a11y_action(AccessibleAction::Click, move |_, _, cx| told(false, cx)),
             );
@@ -335,34 +360,44 @@ impl Render for TopTabs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::ui::draws("tabs");
         let nav = cx.model().nav.read(cx);
-        let (tabs, now) = (nav.tabs().to_vec(), nav.tab());
-        let ids: Vec<u64> = tabs.iter().map(|tab| tab.id).collect();
-        let drawn = {
+        let now = nav.tab();
+        let ids: Vec<u64> = nav.tabs().iter().map(|tab| tab.id).collect();
+        let (after, drawn) = {
             let laid = self.laid.borrow();
             // Another one is to be seen whole, and takes the room of those that waited for the pointer.
             self.stays = self.stays.filter(|_| ids.len() <= laid.ids.len());
-            laid.draws(ids.len())
+            let after = |own: Stays| laid.strip.follows(ids.len(), own.wide, own.past);
+            (self.stays.map_or(px(0.), after), laid.draws(ids.len()))
         };
-        let shown: Vec<Shows> = tabs.iter().map(|tab| shows(&tab.place, cx)).collect();
         let ends = out::Side::BOTH.into_iter().zip(drawn.out.clone());
         let ends = ends.filter(|(_, out)| !out.is_empty());
         let ends: Vec<El> = ends
             .map(|(side, out)| {
-                let (ids, own) = (ids[out.clone()].to_vec(), cx.weak_entity());
-                out::counted(side, ids, &shown[out], drawn.tight, own, cx)
+                let lights = self.lights.get(out.clone()).unwrap_or_default();
+                out::counted(side, ids[out].to_vec(), lights, drawn.tight, cx)
             })
             .collect();
-        let own = tabs.iter().zip(shown);
-        let own: Vec<El> = own
-            .map(|(tab, shown)| self.tab(tab, shown, tab.id == now, cx))
-            .collect();
-        let own = el("div.tt").role("tablist").says("Open").children(own);
-        let own = match self.stays {
-            Some(wide) => own.own("--tab", format!("{}px", wide.as_f32())),
-            None => own,
+        let moving = self.held.as_ref().filter(|held| held.moved);
+        let moving = moving.map(|held| held.id);
+        let row = el("div.tt-row")
+            .own("--count", ids.len().to_string())
+            .child(kit::slides_in(
+                "tabs/all",
+                "tabs-all",
+                moving,
+                Self::all,
+                cx,
+            ));
+        let row = match self.stays {
+            Some(own) => row
+                .own("--tab", format!("{}px", own.wide.as_f32()))
+                .own("--after", format!("{}px", after.as_f32())),
+            None => row,
         };
-        let (own, mover) = kit::across("open-tabs", &self.scroll, drawn.beside, own, window, cx);
-        let own = own.laid(self.arranges(ids, now, drawn, mover.clone(), cx));
+        let own = el("div.tt").role("tablist").says("Open").child(row);
+        let (own, hears, mover) =
+            kit::across("open-tabs", &self.scroll, drawn.beside, own, window, cx);
+        let own = own.laid(self.arranges(ids, now, (after, drawn), mover.clone(), cx));
         self.mover = Some(mover);
         let new = ib("plus", "New tab")
             .class("tt-new")
@@ -379,7 +414,8 @@ impl Render for TopTabs {
                 el("div.tt-strip")
                     .key("tabs-strip")
                     .child(own)
-                    .children(ends),
+                    .children(ends)
+                    .still(hears),
             )
             .child(new)
             .child(el("span.gap"))

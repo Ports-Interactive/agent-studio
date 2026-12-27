@@ -143,6 +143,7 @@ impl Tree {
             });
         let tree = cx.entity();
         let row = customize::part(el("div.row"), "row", customize::of(&key), current)
+            .key(SharedString::from(format!("row/{key}")))
             .class_if(current, "on")
             .child(face);
         let row = kit::middle(row, move |_, cx| {

@@ -127,6 +127,11 @@ pub struct Came;
 
 impl EventEmitter<Came> for Nav {}
 
+/// Somebody went to a place, which may be the one that shows.
+pub struct Went;
+
+impl EventEmitter<Went> for Nav {}
+
 #[derive(Default)]
 pub struct Nav {
     /// The places that are open, in their order, the one of them that shows, the one that did before
@@ -419,6 +424,7 @@ impl Nav {
     }
 
     pub fn go_as(&mut self, place: Place, how: How, cx: &mut Context<Self>) {
+        cx.emit(Went);
         let row = look::acts(cx).row;
         let apart = how.apart || row == Row::Own && place != Place::NewChat;
         let are_others = self.show_in_tab(&place, How { apart }, row);

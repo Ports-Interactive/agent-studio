@@ -6,16 +6,16 @@ use crate::{
     identity::VERSION,
     kit::el,
     look::{self, HasLook},
-    model::{HasModel, Model, Place, Reading, staged::Staged},
+    model::{HasModel, How, Model, Place, Reading, staged::Staged},
     settings::Played,
     shell::Shell,
     testing::{button, place, settle, shapes, stage},
     ui::{self, Measures, drawn, icon, kept, made_of, measured, scroll_box, sliding_but_for},
 };
 use gpui_kit::{
-    App, AppContext as _, IntoElement as _, Modifiers, ParentElement as _, PathBuilder,
-    ScrollDelta, ScrollEvent, ScrollHandle, Styled as _, TestAppContext, VisualTestContext, Window,
-    WindowControlArea, base::Root, black, canvas, div, point, px, size,
+    App, AppContext as _, IntoElement as _, Modifiers, ParentElement as _, PathBuilder, Pixels,
+    Point, ScrollDelta, ScrollEvent, ScrollHandle, Styled as _, TestAppContext, VisualTestContext,
+    Window, WindowControlArea, base::Root, black, canvas, div, point, px, size,
 };
 use serde_json::{Value, json};
 use std::{
@@ -133,9 +133,14 @@ fn scrolled(by: f32, cx: &mut VisualTestContext) -> BTreeMap<String, usize> {
     cx.simulate_mouse_move(beside, None, Modifiers::default());
     frames(cx);
     drawn();
+    turned(beside, by, cx)
+}
+
+/// The same with the pointer `at` that place already.
+fn turned(at: Point<Pixels>, by: f32, cx: &mut VisualTestContext) -> BTreeMap<String, usize> {
     for _ in 0..12 {
         cx.simulate_event(ScrollEvent {
-            position: beside,
+            position: at,
             delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
             ..ScrollEvent::default()
         });
@@ -181,6 +186,35 @@ fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
                 .collect();
             assert!(parts.is_empty(), "{page} by {by}: {drew:?}");
         }
+    }
+}
+
+/// So do the tabs above, of which only what counts those out of sight is drawn as that goes by.
+#[gpui_kit::test]
+fn scrolling_the_tabs_draws_none_of_them(cx: &mut TestAppContext) {
+    let (_, cx) = over(sample("world"), Place::Now, cx);
+    cx.update(|_, cx| {
+        let model = cx.model().clone();
+        let chats = model.workspace.read(cx).rows().map(|row| row.id.clone());
+        let chats: Vec<_> = chats.take(24).collect();
+        model.nav.update(cx, |nav, cx| {
+            for chat in chats {
+                nav.go_as(Place::Chat(chat), How { apart: true }, cx);
+            }
+            nav.go(Place::Now, cx);
+        });
+    });
+    settle(cx);
+    // On what counts them the pointer comes to none of them, which would light up.
+    let over = place("tabs-after", cx).expect("a count").center();
+    for by in [31., -29., 23.] {
+        cx.simulate_mouse_move(over, None, Modifiers::default());
+        frames(cx);
+        drawn();
+        let drew = turned(over, by, cx);
+        assert!(drew["tabs"] >= 10, "by {by}: {drew:?}");
+        let parts = drew.iter().filter(|own| own.0.contains('/') && *own.1 > 2);
+        assert_eq!(parts.count(), 0, "by {by}: {drew:?}");
     }
 }
 

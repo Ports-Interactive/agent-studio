@@ -29,8 +29,6 @@ pub struct Held {
     from: Pixels,
     at: Pixels,
     pub moved: bool,
-    /// The strip goes on under it with the next frame.
-    pulls: bool,
 }
 
 impl Held {
@@ -40,9 +38,17 @@ impl Held {
             from: at,
             at,
             moved: false,
-            pulls: false,
         }
     }
+}
+
+/// How the others stay once the pointer closed one, until it leaves them: the next has its × there then.
+#[derive(Clone, Copy)]
+pub struct Stays {
+    /// How wide each is.
+    pub wide: Pixels,
+    /// How far the strip is scrolled, though there may be too few for that.
+    pub past: Pixels,
 }
 
 /// The tabs as they were laid out last.
@@ -105,30 +111,42 @@ impl TopTabs {
         -self.scroll.offset().x
     }
 
+    /// The others stay as they lie as the pointer closes the tab `id`.
+    pub(super) fn stay(&mut self, id: u64) {
+        let laid = self.laid.borrow();
+        if let Some(at) = laid.ids.iter().position(|own| *own == id) {
+            self.stays = Some(Stays {
+                wide: laid.strip.wide(),
+                past: laid.strip.closes(at, self.past()),
+            });
+        }
+    }
+
     /// Has the tab that is gone to come into sight, though it may be the one that shows.
     pub(super) fn seeks(&mut self, cx: &mut Context<Self>) {
         self.laid.borrow_mut().shows = None;
         cx.notify();
     }
 
-    /// What there is to do once the tabs `ids`, of which `now` shows, were laid out, and before they are
-    /// placed. They were `drawn` as they lay before: where that is another now, they are drawn again before
-    /// they show.
+    /// What there is to do once the row of the tabs `ids`, of which `now` shows, was laid out, and before it is
+    /// placed. What lies over them was `drawn` as they lay before: where that is another now, it is drawn again
+    /// before it shows.
     pub(super) fn arranges(
         &self,
         ids: Vec<u64>,
         now: u64,
-        drawn: Drawn,
+        (after, drawn): (Pixels, Drawn),
         mover: Mover,
         cx: &App,
     ) -> impl Fn(Bounds<Pixels>, &[Bounds<Pixels>], &mut Window, &mut App) + use<> {
         let at = ids.iter().position(|id| *id == now).unwrap_or_default();
         let place = cx.model().nav.read(cx).place().clone();
         let laid = self.laid.clone();
-        move |view, tabs, window, cx| {
+        move |view, row, window, cx| {
+            let [row] = row else { return };
             let mut laid = laid.borrow_mut();
             let mut own = Laid {
-                strip: Strip::new(view, tabs, window.scale_factor()),
+                strip: Strip::new(view, *row, ids.len(), after, window.scale_factor()),
                 ids: ids.clone(),
                 at,
                 shows: Some((now, place.clone())),
@@ -172,8 +190,9 @@ impl TopTabs {
                         let _ = tabs.update(cx, |tabs, cx| tabs.leaves(None, cx));
                     }
                 });
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if phase.capture() {
+                        let _ = own.update(cx, |tabs, cx| tabs.drags(event.position.x, window, cx));
                         // The press that comes of it is heard first.
                         let tabs = own.clone();
                         window.defer(cx, move |_, cx| {
@@ -216,11 +235,18 @@ impl TopTabs {
 
     /// The pointer is at `at` with a tab held.
     fn drags(&mut self, at: Pixels, window: &mut Window, cx: &mut Context<Self>) {
+        let past = self.past();
         let Some(held) = &mut self.held else {
             return;
         };
-        if !held.moved && (at - held.from).abs() < DRAGS {
-            return;
+        if !held.moved {
+            if (at - held.from).abs() < DRAGS {
+                return;
+            }
+            // What the wheel began would go on under the hand.
+            if let Some(mover) = &self.mover {
+                mover.stands(past, cx);
+            }
         }
         (held.at, held.moved) = (at, true);
         self.passes(cx);
@@ -252,11 +278,13 @@ impl TopTabs {
     /// beyond it.
     fn pulls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let past = self.past();
-        let Some(held) = &mut self.held else {
+        let Some(held) = self.held.as_ref().filter(|held| held.moved) else {
             return;
         };
         let is_pulled = self.laid.borrow().strip.pull(held.at, past) != 0.;
-        if !is_pulled || std::mem::replace(&mut held.pulls, true) {
+        let mut tabs = cx.model().nav.read(cx).tabs().iter();
+        let is_there = tabs.any(|tab| tab.id == held.id);
+        if !is_pulled || !is_there || std::mem::replace(&mut self.pulls, true) {
             return;
         }
         let (own, last) = (cx.weak_entity(), cx.background_executor().now());
@@ -267,10 +295,10 @@ impl TopTabs {
 
     fn pulled(&mut self, last: Instant, window: &mut Window, cx: &mut Context<Self>) {
         let (past, now) = (self.past(), cx.background_executor().now());
-        let Some(held) = &mut self.held else {
+        self.pulls = false;
+        let Some(held) = self.held.as_ref().filter(|held| held.moved) else {
             return;
         };
-        held.pulls = false;
         let (by, most) = {
             let strip = &self.laid.borrow().strip;
             let passed = now.saturating_duration_since(last).min(LONGEST);

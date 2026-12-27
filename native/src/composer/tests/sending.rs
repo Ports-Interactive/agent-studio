@@ -587,13 +587,20 @@ fn a_chat_nobody_opened_is_tried_again_once_it_is_read(cx: &mut TestAppContext) 
     let kept = stand.app.chat("one").unwrap();
     assert_eq!(kept["messages"][0]["id"], "one-u");
     assert_ne!(kept["messages"][1]["id"], "one-a");
+    // Its next reply is there, and may fail as well: nothing holds the chat then.
+    let run = sent[0]["runId"].as_str().unwrap();
+    stand.app.ends(run, "error");
+    settle(stand.cx);
+    assert!(!stand.cx.update(|_, cx| history::is_busy("one", cx)));
+    tries(&mut stand, "one");
+    assert_eq!(stand.sent().len(), 2);
     // Whose is read already goes at once, and twice no more than the other.
     stand.cx.update(|_, cx| {
         composer::retry(&"c1".into(), cx);
         composer::retry(&"c1".into(), cx);
     });
     settle(stand.cx);
-    assert_eq!(stand.sent().len(), 2);
+    assert_eq!(stand.sent().len(), 3);
 }
 
 /// Why a chat cannot be read is told, and the next press reads it again, also while something still holds the chat
@@ -605,9 +612,8 @@ fn a_chat_that_cannot_be_read_is_tried_again_later(cx: &mut TestAppContext) {
         let workspace = cx.model().workspace.clone();
         workspace.update(cx, |workspace, cx| workspace.hold("one", cx))
     });
-    let why = "The disk is gone.";
-    stand.app.answers("adopt_chats", move |_| Err(why.into()));
-    for _ in 0..2 {
+    for why in ["The disk is gone.", "The disk is full."] {
+        stand.app.answers("adopt_chats", move |_| Err(why.into()));
         assert!(!tries(&mut stand, "one"));
         assert_eq!(stand.told().as_deref(), Some(why));
     }
@@ -619,42 +625,161 @@ fn a_chat_that_cannot_be_read_is_tried_again_later(cx: &mut TestAppContext) {
 }
 
 /// What another computer made of the chat while it was read stands: the answer that came is not taken for the reply
-/// that failed. And one that was deleted meanwhile is waited for no more.
+/// that failed, whether it has a name of its own or is that reply, which came to its end there.
 #[gpui_kit::test]
 fn what_a_chat_went_on_to_while_it_was_read_stays(cx: &mut TestAppContext) {
     let mut stand = failed(cx);
     stand.app.holds("adopt_chats");
-    assert!(tries(&mut stand, "one"));
-    let mut newer = stand.app.chat("one").unwrap();
     let answer = json!({ "id": "answer", "role": "assistant", "status": "complete", "runId": "theirs",
         "createdAt": "2026-12-22T09:05:00.000Z", "blocks": [{ "type": "markdown", "text": "Done." }] });
-    newer["messages"][1] = answer;
-    stand.app.release("adopt_chats", Ok(hands("one", newer)));
-    settle(stand.cx);
-    assert!(stand.sent().is_empty());
-    let saves = stand.app.asked("change_workspace");
-    let changes = saves.iter().filter_map(|asked| asked["changes"].as_array());
-    let changed: Vec<&Value> = changes.flatten().map(|change| &change["id"]).collect();
-    assert!(!changed.contains(&&json!("one")), "{changed:?}");
-    let (last, answers) = stand.cx.update(|_, cx| {
-        let row = cx.model().workspace.read(cx).row("one").unwrap();
-        (
-            row.last().unwrap().id.clone(),
-            history::is_answering("one", cx),
-        )
-    });
-    assert!(last == "answer" && !answers);
-
-    assert!(tries(&mut stand, "two"));
+    let mut same = answer.clone();
+    same["id"] = "two-a".into();
+    for (id, answer) in [("one", answer), ("two", same)] {
+        assert!(tries(&mut stand, id));
+        let mut newer = stand.app.chat(id).unwrap();
+        newer["messages"][1] = answer.clone();
+        stand.app.release("adopt_chats", Ok(hands(id, newer)));
+        settle(stand.cx);
+        assert!(stand.sent().is_empty());
+        let saves = stand.app.asked("change_workspace").into_iter();
+        let changes =
+            saves.flat_map(|asked| asked["changes"].as_array().cloned().unwrap_or_default());
+        assert!(
+            !changes
+                .map(|change| change["id"].clone())
+                .any(|changed| changed == id)
+        );
+        stand.cx.update(|_, cx| {
+            let row = cx.model().workspace.read(cx).row(id).unwrap();
+            assert_eq!(answer["id"], *row.last().unwrap().id);
+            assert!(!history::is_busy(id, cx));
+        });
+    }
+    // The window has yet to hear of it, and the app has it already.
     stand
         .app
-        .release("adopt_chats", Ok(hands("two", Value::Null)));
-    settle(stand.cx);
-    stand.cx.update(|_, cx| {
-        assert!(cx.model().workspace.read(cx).row("two").is_none());
-        assert!(!history::is_answering("two", cx));
-    });
+        .records("run-c1", json!({ "status": "complete", "error": null }));
+    assert!(!tries(&mut stand, "c1"));
+    assert_eq!(
+        stand.told().as_deref(),
+        Some("This chat went on meanwhile.")
+    );
     assert!(stand.sent().is_empty());
+    assert_eq!(
+        stand.app.chat("c1").unwrap()["messages"][1]["status"],
+        "complete"
+    );
+}
+
+/// One that is deleted while it is read is waited for no more: here, elsewhere, and where the app cannot say what became
+/// of it.
+#[gpui_kit::test]
+fn a_chat_that_goes_while_it_is_read_is_waited_for_no_more(cx: &mut TestAppContext) {
+    for way in ["here", "elsewhere", "unread"] {
+        let mut stand = failed(cx);
+        stand.app.holds("adopt_chats");
+        // Another is read first, for which this one waits.
+        assert!(tries(&mut stand, "one") && tries(&mut stand, "two"));
+        let answers = |stand: &mut Stand| {
+            let one = stand.app.chat("one").unwrap();
+            stand.app.release("adopt_chats", Ok(hands("one", one)));
+            settle(stand.cx);
+        };
+        match way {
+            "here" => stand.cx.update(|_, cx| {
+                let workspace = cx.model().workspace.clone();
+                workspace.update(cx, |workspace, cx| {
+                    workspace.remove_chats(&["two".into()], cx)
+                });
+            }),
+            _ => {
+                stand.cx.update(|_, cx| {
+                    let client = cx.model().client.clone();
+                    client.tell(
+                        "studio-sync",
+                        &json!({ "chats": [], "removed": ["two"] }),
+                        cx,
+                    );
+                });
+                answers(&mut stand);
+                assert!(stand.cx.update(|_, cx| history::is_answering("two", cx)));
+                let came = match way {
+                    "elsewhere" => Ok(hands("two", Value::Null)),
+                    _ => Err("The disk is gone.".into()),
+                };
+                stand.app.release("adopt_chats", came);
+            }
+        }
+        settle(stand.cx);
+        assert!(
+            !stand.cx.update(|_, cx| history::is_busy("two", cx)),
+            "{way}"
+        );
+        let sent = stand.sent();
+        assert!(
+            sent.iter().all(|ask| ask["conversationId"] != "two"),
+            "{way}"
+        );
+    }
+}
+
+/// What has to be so for a reply to be tried again has to be so once its chat was read too.
+#[gpui_kit::test]
+fn a_chat_that_changed_while_it_was_read_is_not_compacted(cx: &mut TestAppContext) {
+    let mut stand = failed(cx);
+    stand.cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |workspace, _| workspace.read_again(&"one".into()));
+    });
+    settle(stand.cx);
+    let mut compacts = stand.app.chat("one").unwrap();
+    compacts["messages"][1]["compact"] = true.into();
+    stand.app.holds("adopt_chats");
+    stand.cx.update(|_, cx| {
+        let client = cx.model().client.clone();
+        client.tell("studio-sync", &json!({ "chats": ["one"] }), cx);
+    });
+    stand
+        .app
+        .release("adopt_chats", Ok(hands("one", compacts.clone())));
+    settle(stand.cx);
+    assert!(tries(&mut stand, "one"));
+    // Another account is chosen for it meanwhile.
+    stand.cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |workspace, cx| {
+            let another = |raw: &mut serde_json::Map<String, Value>| {
+                raw["settings"]["connectionId"] = "another".into();
+            };
+            workspace.change_chat("one", another, cx);
+        });
+    });
+    stand.app.goes_on("adopt_chats");
+    settle(stand.cx);
+    assert!(stand.sent().is_empty());
+    assert!(!stand.cx.update(|_, cx| history::is_busy("one", cx)));
+}
+
+/// A copy of a chat that is being made and another answer in it hold the chat each for itself.
+#[gpui_kit::test]
+fn a_chat_is_held_by_its_copy_and_by_its_next_answer(cx: &mut TestAppContext) {
+    let mut stand = failed(cx);
+    stand.app.holds("change_workspace");
+    stand
+        .cx
+        .update(|_, cx| history::fork(&"c1".into(), None, cx));
+    settle(stand.cx);
+    let is_busy = |stand: &mut Stand| stand.cx.update(|_, cx| history::is_busy("c1", cx));
+    assert!(is_busy(&mut stand));
+    assert!(tries(&mut stand, "c1"));
+    // The copy is saved, and what failed is still to go.
+    stand.app.release("change_workspace", Ok(json!(0)));
+    settle(stand.cx);
+    assert!(stand.cx.update(|_, cx| history::is_answering("c1", cx)));
+    stand.app.goes_on("change_workspace");
+    settle(stand.cx);
+    assert!(!is_busy(&mut stand));
+    assert_eq!(stand.sent().len(), 1);
 }
 
 #[gpui_kit::test]

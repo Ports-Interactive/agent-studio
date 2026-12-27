@@ -1282,7 +1282,12 @@ async fn take(workspace: &WeakEntity<Workspace>, cx: &mut AsyncApp) -> Option<()
         .update(cx, |workspace, cx| match taken {
             Ok(taken) => workspace.take(taken, cx),
             Err(error) => {
-                for id in &whole {
+                // One that was deleted since someone asked for it is taken as the lists have it, unlike one they
+                // ask for since, which is read next.
+                let waiting = &workspace.waiting.chats;
+                let gone = light.iter().filter(|id| !waiting.contains(*id));
+                let unread: Vec<SharedString> = whole.iter().chain(gone).cloned().collect();
+                for id in &unread {
                     // Whoever shows it says why it cannot be read.
                     if let Some(chat) = workspace.held(id) {
                         chat.update(cx, |chat, cx| {

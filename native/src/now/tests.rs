@@ -700,13 +700,31 @@ fn a_comparison_is_read_once_all_of_its_runs_were(cx: &mut TestAppContext) {
     staged.ends("b1-run", "error");
     settle(cx);
     assert_eq!(column("needs", cx), ["a1"], "its last run failed unseen");
+    // Another of its runs that works tells of it still, though this one is tried again.
+    let by = |cx: &mut VisualTestContext| {
+        let light = cx.update(|_, cx| sidebar::light_of(&"a1".into(), cx));
+        light.by.unwrap()
+    };
+    cx.update(|_, cx| crate::composer::say(&"a1".into(), "Go on", cx));
+    settle(cx);
+    staged.holds("change_workspace");
+    cx.update(|_, cx| crate::composer::retry(&"b1".into(), cx));
+    settle(cx);
+    assert_eq!(by(cx), "a1");
+    staged.release("change_workspace", Err("The disk is full.".into()));
+    settle(cx);
+    staged.goes_on("change_workspace");
+    let run = staged.asked("send_message")[0]["ask"]["runId"].clone();
+    staged.ends(run.as_str().unwrap(), "complete");
+    settle(cx);
+    assert_eq!(by(cx), "b1");
     click("now/again/b1", cx);
     let sent = staged.asked("send_message");
     assert_eq!(
-        sent[0]["ask"]["conversationId"], "b1",
+        sent[1]["ask"]["conversationId"], "b1",
         "the one that failed"
     );
-    let run = sent[0]["ask"]["runId"].as_str().unwrap().to_owned();
+    let run = sent[1]["ask"]["runId"].as_str().unwrap().to_owned();
     staged.ends(&run, "complete");
     settle(cx);
     assert_eq!(column("done", cx), ["a1"]);

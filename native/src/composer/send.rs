@@ -16,8 +16,8 @@ use super::{
 use crate::{
     format, history,
     model::{
-        Chat, HasModel, Letter, Location, Mention, Message, Place, Provider, Reading, Scratch,
-        Sent, SkillReference, names, naming, new_id, settings::Worktree, settings::list_of,
+        Chat, HasModel, Letter, Location, Mention, Message, Place, Provider, Reading, Row, Scratch,
+        Sent, SkillReference, Status, names, naming, new_id, settings::Worktree, settings::list_of,
         user_message,
     },
     sidebar,
@@ -35,6 +35,7 @@ const RESPONDING: &str =
 /// Why nothing can wait in a queue, whose messages name the device they come back to.
 const UNKNOWN: &str = "This computer is not known yet.";
 const NOTHING_TO_ANSWER: &str = "The message to answer is no longer in this chat. Send it again.";
+const WENT_ON: &str = "This chat went on meanwhile.";
 const NO_COMPACTION: &str = "Compaction needs an idle chat without attachments, and a reply since \
     any account switch or rewind.";
 /// How much of a first message names its chat until a model does.
@@ -572,7 +573,7 @@ async fn again(
     cx: &mut AsyncApp,
 ) -> Result<Option<Letter>, SharedString> {
     once_read(held, cx).await?;
-    let goes = cx.update(|cx| goes_again(chat, held, last, cx));
+    let goes = cx.update(|cx| goes_again(chat, held, last, cx))?;
     let Some((letter, edited)) = goes else {
         return Ok(None);
     };
@@ -582,20 +583,26 @@ async fn again(
     Ok(Some(letter))
 }
 
-/// The letter of `again`, and the change that takes `last` out of its chat where that goes.
+/// The letter of `again`, and the change that takes `last` out of its chat where that goes. What the press asked for has
+/// to be so still.
 fn goes_again(
     chat: &SharedString,
     held: &Entity<Chat>,
     last: Option<Message>,
     cx: &mut App,
-) -> Option<(Letter, Option<Saving>)> {
+) -> Result<Option<(Letter, Option<Saving>)>, SharedString> {
     let workspace = cx.model().workspace.clone();
-    let ends = workspace.read(cx).row(chat)?.last();
-    if ends.map(|ends| &ends.id) != last.as_ref().map(|last| &last.id) {
-        return None;
+    let ends = workspace.read(cx).row(chat).and_then(Row::last);
+    // A reply that failed here may have come to its end where it ran, by the same name.
+    let stands = |last: &Message| (last.id.clone(), last.status);
+    if ends.map(stands) != last.as_ref().map(stands) || !standing::takes(chat, cx) {
+        return Ok(None);
     }
     let last = last.filter(Message::is_reply);
     let compact = last.as_ref().is_some_and(|last| last.compact);
+    if compact && !compacts(chat, cx) {
+        return Err(NO_COMPACTION.into());
+    }
     let whole = held.read(cx);
     let attempt = last.as_ref().and_then(|last| whole.message(&last.id));
     let again = attempt.and_then(|attempt| {
@@ -627,13 +634,22 @@ fn goes_again(
         compact,
         ..Letter::default()
     };
-    let gone = last.filter(|_| again.is_none()).map(|last| last.id);
+    let gone = last.filter(|_| again.is_none());
     let edited = again.is_none().then(|| {
         workspace.update(cx, |workspace, _| {
             workspace.edit_chat(chat, move |chat| {
                 let messages = chat["messages"].as_array_mut();
                 let messages = messages.ok_or("This chat could not be read.")?;
-                messages.retain(|message| gone.as_ref().is_none_or(|gone| message["id"] != **gone));
+                if let Some(gone) = &gone {
+                    let is_it = |message: &Value| message["id"] == *gone.id;
+                    let mut found = messages.iter().filter(|message| is_it(message));
+                    // An answer that came there meanwhile stays, though the window has yet to hear of it.
+                    let came = found.any(|message| message["status"] == "complete");
+                    if came && gone.status != Status::Complete {
+                        return Err(WENT_ON.into());
+                    }
+                    messages.retain(|message| !is_it(message));
+                }
                 // The app answers what its chat ends in, which is to be what the window shows.
                 let ends = messages.last().and_then(|last| last["id"].as_str());
                 let there = ends.is_some() && ends == answers.as_deref();
@@ -641,7 +657,7 @@ fn goes_again(
             })
         })
     });
-    Some((letter, edited))
+    Ok(Some((letter, edited)))
 }
 
 /// Sends a chat a usage limit stopped on, as its plan would once the limit resets. What its user queued
@@ -705,6 +721,12 @@ pub fn act_on_goal(chat: &SharedString, action: &'static str, cx: &mut App) {
 
 /// Whether the chat's context can be compacted now.
 pub fn can_compact(chat: &str, cx: &App) -> bool {
+    can_send(chat, cx) && compacts(chat, cx)
+}
+
+/// Whether its agent compacts what it holds of a chat, and holds this one: its account answered last, and nothing was
+/// rewound since.
+fn compacts(chat: &str, cx: &App) -> bool {
     let Some(row) = cx.model().workspace.read(cx).row(chat) else {
         return false;
     };
@@ -712,8 +734,7 @@ pub fn can_compact(chat: &str, cx: &App) -> bool {
         .latest_reply()
         .and_then(|reply| reply.settings.as_ref())
         .map(|settings| settings.connection_id.clone());
-    can_send(chat, cx)
-        && row.rewind.is_none()
+    row.rewind.is_none()
         && matches!(row.settings.provider, Provider::Claude | Provider::Codex)
         && answered == Some(row.settings.connection_id.clone())
 }

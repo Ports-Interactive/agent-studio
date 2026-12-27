@@ -316,7 +316,8 @@ fn told(id: &SharedString, compared: bool, cx: &mut App) -> Light {
         return amid(&voice, State::Asks, "Waits for you".into());
     }
     // What failed is gone from it before its next reply is there: it works from the press that asked for that.
-    if let Some(run) = runs.iter().find(|run| history::is_answering(run, cx)) {
+    let again = runs.iter().find(|run| history::is_answering(run, cx));
+    if let Some(run) = again.filter(|_| reply.is_none()) {
         return Light {
             by: Some(run.clone()),
             ..lit(State::Works, "Working".into())

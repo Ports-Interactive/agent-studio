@@ -181,6 +181,8 @@ const PLACES = {
   shape: [chat('tide'), ['customize', ''], ['click', 'tab/Shape']],
   behavior: [chat('tide'), ['customize', 'do']],
   messages: [chat('tide'), ['customize', 'messages']],
+  tabs: [chat('tide'), ['customize', 'tabs']],
+  kept: [chat('tide'), ['menu', 'tab-1'], ['click', 'menu/Keep open'], ['click', `chat:${chat('map')}`], ['away']],
   sidebar: [chat('tide'), ['customize', 'sidebar']],
   box: [chat('tide'), ['customize', 'composer']],
   pick: [chat('tide'), ['customize', ''], ['click', 'customize/pick'], ['hover', 'message']],

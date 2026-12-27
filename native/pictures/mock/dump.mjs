@@ -92,6 +92,8 @@ export const PLACES = {
   servers: 'showTab("details",{kind:"reads",id:"Servers"})',
   skills: 'showTab("details",{kind:"reads",id:"Skills"})',
   messages: 'customize("messages")',
+  tabs: 'customize("tabs")',
+  kept: 'S.tabs[0].keep=true;openChat("map",{focus:false})',
   step: 'set({list:"flows"});go("flow",{flow:"ship",run:"",node:"n2"})',
   flowrun: 'set({list:"flows"});go("flow",{flow:"ship",run:"r9",node:""})',
   goal: 'set({list:"flows"});go("flow",{flow:"issues",run:"",node:""})',

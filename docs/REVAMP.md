@@ -249,6 +249,10 @@ user's words on each round decide where the two differ. For the window:
   their icons 27 apart, and the window took that for the width of what one presses. The page's copy here has them as far
   apart (`app.css`), and none in a window under 640 pixels, where it stands for a phone. Without tabs above they stand in the head of the side panel, where its own tabs draw together, leave
   out how much each holds and then scroll.
+- Under the pointer a rounded square shows in the middle of each of them, 30 pixels as that of every button which is an
+  icon, red for the last (asked for on 2026-12-27: "Can you make the hover effect in a "squared" shape, centered and
+  rounded?"), where Windows and 1.x light all of it. A press still counts on the whole button, to its corner, and the
+  ring of the keyboard goes around the square.
 - Artifacts, visuals and screens stay web content in the sandboxed views, drawn with the kit of the
   page (`made.js`, `made.css`).
 

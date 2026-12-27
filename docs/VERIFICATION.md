@@ -1,5 +1,15 @@
 # Verification — 2026-09-08
 
+## A rounded square shows under the pointer on the window's buttons, on 2.0 — 2026-12-27
+
+The user, once the buttons were as wide as Windows has them (the entry of that is further below): "Can you make the hover effect in a "squared" shape, centered and rounded?"
+
+- Change (`native/look/window.css`): under the pointer a square of 30 px shows around the icon, with the corners of the look, as on every other button which is an icon, and red on the last. It had been all of the button. That still answers a press as a whole, 46 px wide and to its corner, and the square comes wherever on it the pointer is. It fades in and out as theirs do.
+- The ring of the keyboard goes around the square. The engine drew none around what a sheet puts before or after an element, as a browser does (`Beside::paint`, `native/markup`), which only the pictures showed: the ring had gone.
+- Tests: the square's size, place and corners with the pointer in the corner of each of the three, with the tabs above and without, and the ring around it; in the engine a ring around what stands before an element, which fails without the change.
+- Checks on the merged code, on Windows 11, beside other chats' builds: all 1,857 tests of `native`, 22 opt-in ones ignored, and the engine's 28; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; `native-web-smoke whole` in a real window, in which Windows takes each button for its own at 46 px.
+- Beside Edge with the same sheet, at 150%: the square lies on the same pixels of the display and has the same colors, dark and light. Looked at in the first look, the light one and in pixels, on a sheet and to the window's edges, with the tabs above and without.
+
 ## A chat is grey while it works and white once it is your turn, on 2.0 — 2026-12-27
 
 The user, on 2.0.3: "Can you show some proposals to make the finished chats more visible? The mainly change I would like to see if simply the running chats becoming gray while the finished ones turn white (text)".

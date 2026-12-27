@@ -6,26 +6,30 @@ const PLACE = ['page', 'chat', 'flow', 'screen', 'draft', 'result'];
 const placeOf = (o) => ({ page: o.page, chat: o.page === 'chat' ? o.chat : undefined, flow: o.page === 'flow' ? o.flow : undefined, screen: o.page === 'screen' ? o.screen : undefined, draft: undefined, result: o.page === 'result' ? o.result : undefined });
 const samePlace = (a, b) => PLACE.every((k) => a[k] === b[k]);
 const tabbed = () => cfg.top.tabs && S.w >= 640;
-/** Shows a place. With tabs, a press in a list looks into one passing tab until something is done in it. */
+/** Whether a tab stays as another place is gone to: one that is kept open, and one that was used where places are looked into in passing. */
+const stays = (t) => t.keep || (t.used && own.do.row !== 'same');
+/** Shows a place, in the room of the one that shows, or in a tab of its own where that is asked for or that one stays. */
 function place(to, how = {}) {
   const at = placeOf(to);
   if (S.page === 'start' && to.page !== 'start') keepDraft();
   let t = S.tabs.find((x) => samePlace(x, at));
   if (!t) {
-    const cur = S.tabs.find((x) => x.id === S.tab), solo = how.tab || own.do.row === 'own', passing = !solo && (cur && !cur.keep ? cur : S.tabs.find((x) => !x.keep));
-    if (passing) t = Object.assign(passing, at);
-    else { t = { id: uid('t'), ...at, keep: !!solo }; S.tabs.splice(cur ? S.tabs.indexOf(cur) + 1 : S.tabs.length, 0, t); }
+    const cur = S.tabs.find((x) => x.id === S.tab), solo = how.tab || own.do.row === 'own', room = !solo && [cur, S.tabs.find((x) => x.id === S.tabLast), ...S.tabs].find((x) => x && !stays(x));
+    // A page gives a chat its room back as it closes.
+    if (room) t = Object.assign(room, at, { used: false, back: at.page === 'chat' || at.page === 'start' ? null : ['chat', 'start'].includes(room.page) ? placeOf(room) : room.back });
+    else { t = { id: uid('t'), ...at, used: !!solo }; S.tabs.splice(cur ? S.tabs.indexOf(cur) + 1 : S.tabs.length, 0, t); }
   }
-  if (how.keep) t.keep = true;
+  if (how.used) t.used = true;
+  if (S.tab !== t.id) S.tabLast = S.tab;
   S.tab = t.id;
   set({ deep: true, menu: null, palette: null, drawer: false, find: null, naming: false, peek: null, sheet: false, ...to });
 }
 const go = (page, more = {}, how) => place({ page, ...more }, how);
-const keepTab = () => { const t = S.tabs.find((x) => x.id === S.tab); if (t) t.keep = true; };
-function openTab(t) { S.tab = t.id; const { id, keep, ...to } = t; if (to.page === 'chat') return openChat(to.chat, { focus: own.do.opened }); place(Object.fromEntries(Object.entries(to).filter(([, v]) => v !== undefined))); }
+const usedTab = () => { const t = S.tabs.find((x) => x.id === S.tab); if (t) t.used = true; };
+function openTab(t) { if (S.tab !== t.id) S.tabLast = S.tab; S.tab = t.id; const { id, keep, used, back, ...to } = t; if (to.page === 'chat') return openChat(to.chat, { focus: own.do.opened }); place(Object.fromEntries(Object.entries(to).filter(([, v]) => v !== undefined))); }
 function closeTab(t) {
   const i = S.tabs.indexOf(t); if (i < 0) return; if (t.page === 'start') keepDraft(); S.tabs.splice(i, 1);
-  if (S.tab !== t.id) return draw(); const next = S.tabs[Math.min(i, S.tabs.length - 1)]; if (next) openTab(next); else { S.tab = ''; go('now'); }
+  if (S.tab !== t.id) return draw(); if (t.back && !S.tabs.some((x) => samePlace(x, t.back))) S.tabs.splice(i, 0, { id: t.id, ...t.back }); const next = (t.back && S.tabs.find((x) => samePlace(x, t.back))) || S.tabs[Math.min(i, S.tabs.length - 1)]; if (next) openTab(next); else { S.tab = ''; go('now'); }
 }
 const typing = () => S.w >= 640;
 function openChat(id, how = {}) {
@@ -46,12 +50,12 @@ function archive(id) {
   const c = chatOf(id), near = chats().filter((x) => x.id !== id && x.under !== id && !x.under), after = near.find((x) => x.p === c.p) || near[0], was = S.page === 'chat' && S.chat === id;
   const all = CHATS.filter((x) => x.id === id || x.under === id); for (const x of all) { x.in = 'history'; x.when = 'Today'; }
   S.tabs = S.tabs.filter((t) => t.chat !== id || (was && t.id === S.tab));
-  if (was) { const cur = S.tabs.find((t) => t.id === S.tab); if (cur) cur.keep = false; if (own.do.away === 'new') newStart(); else if (own.do.away === 'now') go('now'); else if (after) openChat(after.id, { focus: false }); else go('now'); }
+  if (was) { const cur = S.tabs.find((t) => t.id === S.tab); if (cur) cur.keep = cur.used = false; if (own.do.away === 'new') newStart(); else if (own.do.away === 'now') go('now'); else if (after) openChat(after.id, { focus: false }); else go('now'); }
   tell('Moved to History.', { name: 'Undo', run: () => { for (const x of all) x.in = 'chats'; was ? openChat(id) : draw(); } });
 }
 const bringBack = (c) => { c.in = 'chats'; for (const x of CHATS) if (x.under === c.id) x.in = 'chats'; S.list = 'chats'; tell('Back in Chats.'); };
 function snooze(id) { const c = chatOf(id); c.asleep = true; archive(id); c.in = 'history'; tell('Put away until the app starts again.', { name: 'Undo', run: () => { c.asleep = false; c.in = 'chats'; openChat(id); } }); }
-function fork(c) { const x = newChat({ ...clone({ ...c, run: null, ask: null }), id: uid('fork'), title: `${c.title} (copy)`, pin: false, under: '', in: 'chats', state: '', watch: '', back: [], queue: [], run: null }); x.log = c.log.filter((l) => l.k !== 'reply' || l.end); CHATS.splice(CHATS.indexOf(c) + 1, 0, x); openChat(x.id, { keep: true }); tell('This is the copy. The other chat goes on by itself.'); }
+function fork(c) { const x = newChat({ ...clone({ ...c, run: null, ask: null }), id: uid('fork'), title: `${c.title} (copy)`, pin: false, under: '', in: 'chats', state: '', watch: '', back: [], queue: [], run: null }); x.log = c.log.filter((l) => l.k !== 'reply' || l.end); CHATS.splice(CHATS.indexOf(c) + 1, 0, x); openChat(x.id, { used: true }); tell('This is the copy. The other chat goes on by itself.'); }
 function remove(c) { const go_ = () => { if (S.page === 'chat' && S.chat === c.id) { const next_ = chats().find((x) => x.id !== c.id && !x.under); next_ ? openChat(next_.id, { focus: false }) : go('now'); } for (const x of [...CHATS]) if (x.id === c.id || x.under === c.id) CHATS.splice(CHATS.indexOf(x), 1); S.tabs = S.tabs.filter((t) => t.chat !== c.id); GONE.add(c.id); draw(); }; const subs = CHATS.filter((x) => x.under === c.id).length; if (!own.do.ask) return go_(); sure({ title: 'Delete this chat?', text: `“${c.title}” goes from every device. This cannot be undone.`, list: [subs && `${many(subs, 'chat')} it started ${subs === 1 ? 'goes' : 'go'} with it.`, c.run && 'Its reply is stopped first.', c.worktree && 'Its worktree is removed. The branch stays.'].filter(Boolean), yes: 'Delete', danger: true, run: go_ }); }
 const GONE = new Set();
 
@@ -169,7 +173,7 @@ const peekOff = () => { clearTimeout(peeking); peeking = setTimeout(() => S.peek
 const Row = ({ c, sub, among }) => {
   const on = S.page === 'chat' && S.chat === c.id, two = cfg.row.lines === 2 && !sub, r = cfg.row, running = c.run && !c.run.still && c.state === 'work', d = running ? doing(c) : null;
   return html`<div class=${cx('row', sub && 'sub', on && 'on', two && 'two', S.moving === c.id && 'moving')} data-part="row" data-chat=${c.id} data-key=${c.id} onPointerEnter=${(e) => peekOn(e, c.id)} onPointerLeave=${peekOff} onContextMenu=${(e) => menuHere('chat', e, { c: c.id })}>
-    <button type="button" onPointerDown=${(e) => { clearTimeout(peeking); among && dragAmong(e, '.row:not(.sub)', c.id, () => CHATS, () => {}, 'y'); }} onClick=${(e) => { if (!justDropped()) openChat(c.id, { tab: e.ctrlKey || e.metaKey }); }} onMouseDown=${calmMiddle} onPointerUp=${(e) => e.button === 1 && openChat(c.id, { tab: true })} onDblClick=${keepTab} aria-current=${on ? 'page' : undefined}>
+    <button type="button" onPointerDown=${(e) => { clearTimeout(peeking); among && dragAmong(e, '.row:not(.sub)', c.id, () => CHATS, () => {}, 'y'); }} onClick=${(e) => { if (!justDropped()) openChat(c.id, { tab: e.ctrlKey || e.metaKey }); }} onMouseDown=${calmMiddle} onPointerUp=${(e) => e.button === 1 && openChat(c.id, { tab: true })} onDblClick=${usedTab} aria-current=${on ? 'page' : undefined}>
     ${c.runs ? html`<${Icon} n="columns-3" s=${16} />` : r.print && html`<${Print} m=${c.m} a=${r.account ? c.a : undefined} s=${sub ? 15 : 17} />`}<span class="name"><span>${c.title}</span>${two && html`<small>${d ? `${d.verb} ${d.what}` : c.why || projectOf(c.p).name}</small>`}</span>
     <span class="end">${r.time && running && html`<time>${time(c.since)}</time>`}<${Light} c=${c} /></span></button>
     ${!c.run && html`<${IB} n="archive" s=${14} t="Move to history" c="act" click=${() => archive(c.id)} />`}</div>`;
@@ -265,7 +269,7 @@ function tabView(t) {
 const WinKeys = () => S.w >= 900 && html`<span class="winkeys" aria-hidden="true"><i /><i /><i /></span>`;
 function TopTabs() {
   const el = useRef(); useLayoutEffect(() => { const all = el.current, on = all.querySelector('.tt-tab.on'); if (!on) return; const from = on.offsetLeft - all.offsetLeft; if (from < all.scrollLeft) all.scrollLeft = from; else if (from + on.offsetWidth > all.scrollLeft + all.clientWidth) all.scrollLeft = from + on.offsetWidth - all.clientWidth; }, [S.tab, S.tabs.length]);
-  return html`<div class="toptabs" data-part="tabs">${cfg.side.kind === 'hidden' && html`<${ToList} />`}<div class="tt" role="tablist" aria-label="Open" ref=${el}>${S.tabs.map((t) => { const v = tabView(t), on = t.id === S.tab; return html`<div class=${cx('tt-tab', on && 'on', !t.keep && 'passing', S.moving === t.id && 'moving')} key=${t.id} data-key=${t.id} onContextMenu=${(e) => menuHere('tab', e, { t: t.id })}><button type="button" role="tab" aria-selected=${on} title=${v.name} onPointerDown=${(e) => dragAmong(e, '.tt-tab', t.id, () => S.tabs, () => {})} onClick=${() => !justDropped() && openTab(t)} onDblClick=${() => { t.keep = true; if (t.page === 'chat') set({ naming: true }); else draw(); }} onMouseDown=${calmMiddle} onPointerUp=${(e) => e.button === 1 && closeTab(t)}>${v.mark}<span>${v.name}</span>${v.end}</button><${IB} n="x" s=${13} t="Close" c="tt-x" click=${() => closeTab(t)} /></div>`; })}<${IB} n="plus" s=${15} t=${`New chat (${keyOf('new')})`} click=${() => newStart(undefined, { tab: true })} /></div><span class="gap" /><${WinKeys} /></div>`;
+  return html`<div class="toptabs" data-part="tabs">${cfg.side.kind === 'hidden' && html`<${ToList} />`}<div class="tt" role="tablist" aria-label="Open" ref=${el}>${S.tabs.map((t) => { const v = tabView(t), on = t.id === S.tab; return html`<div class=${cx('tt-tab', on && 'on', !stays(t) && own.do.row !== 'same' && 'passing', S.moving === t.id && 'moving')} key=${t.id} data-key=${t.id} onContextMenu=${(e) => menuHere('tab', e, { t: t.id })}><button type="button" role="tab" aria-selected=${on} title=${v.name} onPointerDown=${(e) => dragAmong(e, '.tt-tab', t.id, () => S.tabs, () => {})} onClick=${() => !justDropped() && openTab(t)} onDblClick=${() => { t.used = true; if (t.page === 'chat') set({ naming: true }); else draw(); }} onMouseDown=${calmMiddle} onPointerUp=${(e) => e.button === 1 && closeTab(t)}>${v.mark}<span>${v.name}</span>${stays(t) && own.do.row === 'same' && html`<${Icon} n="pin" s=${13} c="tt-pin" />`}${v.end}</button><${IB} n="x" s=${13} t="Close" c="tt-x" click=${() => closeTab(t)} /></div>`; })}<${IB} n="plus" s=${15} t="New tab" click=${() => newStart(undefined, { tab: true })} /></div><span class="gap" /><${WinKeys} /></div>`;
 }
 
 // ---------- the head of a page ----------
@@ -299,7 +303,7 @@ MENUS.chat = ({ m }) => {
 };
 MENUS.project = ({ m }) => { const c = chatOf(m.c), p = projectOf(c.p); return html`${p.path && html`<div class="menu-note"><code>${p.path}</code></div>`}<${Item} icon="plus" name=${p.id ? `New chat in ${p.name}` : 'New chat'} click=${() => newStart(p.id)} />${p.path && html`<${Item} icon="copy" name="Copy the path" click=${() => copyText(p.path)} /><${Item} icon="folder" name="Show in Explorer" click=${() => tell('Explorer opens at the folder.')} />`}`; };
 MENUS.makeflow = () => html`<${Item} icon="workflow" name="Static" note="The same steps each time" click=${() => dialog('newflow', { from: S.chat })} /><${Item} icon="target" name="Dynamic" note="A goal, worked out as it goes" click=${() => dialog('newflow', { from: S.chat, dynamic: true })} />`;
-MENUS.tab = ({ m }) => { const t = S.tabs.find((x) => x.id === m.t); return html`<${Item} icon="pin" name=${t.keep ? 'Kept open' : 'Keep open'} on=${t.keep || undefined} click=${() => { t.keep = true; draw(); }} /><${Item} icon="x" name="Close" keys=${keyOf('close')} click=${() => closeTab(t)} /><${Item} icon="layers" name="Close the others" off=${S.tabs.length < 2} click=${() => { S.tabs = [t]; openTab(t); }} /><hr /><${Item} icon="eye" name="No tabs above" click=${() => change((c) => { c.top.tabs = false; })} />`; };
+MENUS.tab = ({ m }) => { const t = S.tabs.find((x) => x.id === m.t); return html`<${Item} icon="pin" name=${stays(t) ? 'Kept open' : 'Keep open'} on=${stays(t) || undefined} click=${() => { const on = !stays(t); t.keep = on; t.used &&= on; draw(); }} /><${Item} icon="x" name="Close" keys=${keyOf('close')} click=${() => closeTab(t)} /><${Item} icon="layers" name="Close the others" off=${S.tabs.length < 2} click=${() => { S.tabs = [t]; openTab(t); }} /><hr /><${Item} icon="eye" name="No tabs above" click=${() => change((c) => { c.top.tabs = false; })} />`; };
 MENUS.part = ({ m }) => html`<${Item} icon="paintbrush" name="Customize this" click=${() => customize(m.part)} />`;
 MENUS.raillist = () => html`<div class="menu-list wide">${SESSIONS.slice(0, 3).flatMap((d) => [html`<h5>${d.day}</h5>`, ...d.list.map((h) => html`<${Item} key=${h.id} name=${h.title} note=${projectOf(h.p).name} click=${() => seeOld(h)}><${Print} m=${h.m} a=${h.a} s=${16} /></${Item}>`)])}</div>`;
 async function copyText(text) { try { await navigator.clipboard.writeText(text); tell('Copied.'); } catch { tell('This page may not use the clipboard.'); } }

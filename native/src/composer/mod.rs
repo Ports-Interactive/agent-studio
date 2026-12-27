@@ -161,11 +161,9 @@ pub fn new_chat(start: Start, cx: &mut App) {
 /// Opens a new chat in a tab of its own, beside the one that shows.
 pub fn new_chat_in_tab(start: Start, cx: &mut App) {
     let nav = cx.model().nav.clone();
-    let apart = How {
-        apart: true,
-        ..How::default()
-    };
-    nav.update(cx, |nav, cx| nav.go_as(Place::NewChat, apart, cx));
+    nav.update(cx, |nav, cx| {
+        nav.go_as(Place::NewChat, How { apart: true }, cx);
+    });
     new_chat(start, cx);
 }
 

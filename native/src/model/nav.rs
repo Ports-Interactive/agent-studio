@@ -1,6 +1,6 @@
 //! Where the window is: the chat or page it shows, the tabs that are open above it, and what lies over
 //! it. Any screen goes elsewhere through it, so none needs to know which other shows what.
-use crate::look;
+use crate::look::{self, arranged::Row};
 use gpui_kit::{AnyView, App, AppContext as _, Context, Entity, EventEmitter, SharedString};
 use serde_json::{Value, json};
 
@@ -82,9 +82,30 @@ impl Place {
 pub struct Tab {
     pub id: u64,
     pub place: Place,
-    /// Whether it stays as another place is gone to. One that does not is looked into in passing: the
-    /// next takes its place, until something is done there.
-    pub keeps: bool,
+    /// Its reader has it stay as another place is gone to.
+    pub kept: bool,
+    /// It was more than looked into: something was done there, or it was opened in a tab of its own.
+    pub used: bool,
+    /// The chat whose room the page that shows in it took, which has it back as that closes.
+    behind: Option<Place>,
+}
+
+impl Tab {
+    fn new(id: u64, place: Place) -> Self {
+        Self {
+            id,
+            place,
+            kept: false,
+            used: false,
+            behind: None,
+        }
+    }
+
+    /// Whether it stays as another place is gone to, or gives its room to that. Where places are looked
+    /// into in passing, one that was used stays by itself.
+    pub fn stays(&self, row: Row) -> bool {
+        self.kept || self.used && row != Row::Same
+    }
 }
 
 /// How a place is gone to.
@@ -92,8 +113,6 @@ pub struct Tab {
 pub struct How {
     /// In a tab of its own, beside the one that is open.
     pub apart: bool,
-    /// Its tab stays.
-    pub keep: bool,
 }
 
 /// Something that lies over the window, such as a dialog: the last one is in front.
@@ -110,10 +129,11 @@ impl EventEmitter<Came> for Nav {}
 
 #[derive(Default)]
 pub struct Nav {
-    /// The places that are open, in their order, the one of them that shows, and how many there ever
-    /// were.
+    /// The places that are open, in their order, the one of them that shows, the one that did before
+    /// it, and how many there ever were.
     tabs: Vec<Tab>,
     tab: u64,
+    last: u64,
     made: u64,
     place: Place,
     /// What can be seen: until what the place shows was read, the one before it (`shell/shown.rs`).
@@ -141,7 +161,7 @@ impl Nav {
                 place: place.clone(),
                 ..Self::default()
             };
-            nav.show_in_tab(&place, How::default());
+            nav.show_in_tab(&place, How::default(), Row::Same);
             nav
         })
     }
@@ -156,69 +176,96 @@ impl Nav {
         self.tab
     }
 
-    /// Shows `place` in its tab: the one it is open in, else the one that is looked into in passing,
-    /// else one of its own after the one that shows.
-    fn show_in_tab(&mut self, place: &Place, how: How) {
+    /// Shows `place` in its tab: the one it is open in, else the one that shows, whose room it takes.
+    /// Where that one stays it takes the room of the one that showed before it, or of any other that does
+    /// not, and where all stay it has a tab of its own after the one that shows. Answers whether the tabs
+    /// are others now.
+    fn show_in_tab(&mut self, place: &Place, how: How, row: Row) -> bool {
+        let at = |id: u64| self.tabs.iter().position(|tab| tab.id == id);
+        let (now, last) = (at(self.tab), at(self.last));
         let known = self.tabs.iter().position(|tab| tab.place == *place);
-        let at = known.unwrap_or_else(|| {
-            let now = self.tabs.iter().position(|tab| tab.id == self.tab);
-            let passing = |at: &usize| !self.tabs[*at].keeps;
-            let passes = now
-                .filter(passing)
-                .or_else(|| (0..self.tabs.len()).find(passing));
-            match passes.filter(|_| !how.apart) {
-                Some(at) => {
-                    self.tabs[at].place = place.clone();
-                    at
-                }
-                None => {
-                    let at = now.map_or(self.tabs.len(), |at| at + 1);
-                    self.made += 1;
-                    let tab = Tab {
-                        id: self.made,
-                        place: place.clone(),
-                        keeps: how.apart,
-                    };
-                    self.tabs.insert(at, tab);
-                    at
-                }
-            }
+        let gives = |at: &usize| !how.apart && !self.tabs[*at].stays(row);
+        let mut rooms = now.into_iter().chain(last).chain(0..self.tabs.len());
+        let at = known.or_else(|| rooms.find(gives)).unwrap_or_else(|| {
+            let at = now.map_or(self.tabs.len(), |at| at + 1);
+            self.made += 1;
+            let tab = Tab {
+                used: how.apart,
+                ..Tab::new(self.made, place.clone())
+            };
+            self.tabs.insert(at, tab);
+            at
         });
-        self.tabs[at].keeps |= how.keep;
-        self.tab = self.tabs[at].id;
+        let id = self.tabs[at].id;
+        if self.tabs[at].place != *place {
+            let mut tab = Tab::new(id, place.clone());
+            std::mem::swap(&mut tab, &mut self.tabs[at]);
+            if !place.is_chat() {
+                let chat = Some(tab.place).filter(Place::is_chat);
+                self.tabs[at].behind = chat.or(tab.behind);
+            }
+        }
+        if id != self.tab {
+            self.last = std::mem::replace(&mut self.tab, id);
+            return true;
+        }
+        known.is_none()
     }
 
-    /// Something was done in the place that shows, or it was asked to stay: its tab does.
-    pub fn keep(&mut self, cx: &mut Context<Self>) {
-        self.keep_tab(self.tab, cx);
+    /// Something was done in the place that shows, or it was pressed twice: its tab stays where places
+    /// are looked into in passing.
+    pub fn used(&mut self, cx: &mut Context<Self>) {
+        self.used_tab(self.tab, cx);
     }
 
     /// The same in `place`, which its reader may have left meanwhile.
-    pub fn keep_place(&mut self, place: &Place, cx: &mut Context<Self>) {
+    pub fn used_place(&mut self, place: &Place, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.iter().find(|tab| tab.place == *place) {
-            self.keep_tab(tab.id, cx);
+            self.used_tab(tab.id, cx);
         }
     }
 
-    pub fn keep_tab(&mut self, id: u64, cx: &mut Context<Self>) {
-        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id && !tab.keeps) {
-            tab.keeps = true;
+    fn used_tab(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id && !tab.used) {
+            tab.used = true;
             cx.notify();
         }
     }
 
-    /// Closes a tab. The one beside it shows where it did, and Now once none is open.
+    /// Has the tab `id` stay whatever is gone to, or give its room again: what its menu does.
+    pub fn toggle_kept(&mut self, id: u64, cx: &mut Context<Self>) {
+        let row = look::acts(cx).row;
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+            let stays = tab.stays(row);
+            tab.kept = !stays;
+            tab.used &= !stays;
+            cx.notify();
+        }
+    }
+
+    /// Closes a tab. The chat whose room its page took shows again, else the one beside it where it did,
+    /// and Now once none is open.
     pub fn close_tab(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(at) = self.tabs.iter().position(|tab| tab.id == id) else {
             return;
         };
-        self.tabs.remove(at);
+        let closed = self.tabs.remove(at);
         cx.notify();
         if self.tab != id {
             return;
         }
-        let next = self.tabs.get(at.min(self.tabs.len().saturating_sub(1)));
-        let next = next.map_or(Place::Now, |tab| tab.place.clone());
+        let next = match closed.behind {
+            Some(chat) => {
+                if self.tabs.iter().all(|tab| tab.place != chat) {
+                    self.tabs.insert(at, Tab::new(id, chat.clone()));
+                }
+                chat
+            }
+            None => {
+                let next = self.tabs.get(at.min(self.tabs.len().saturating_sub(1)));
+                next.map_or(Place::Now, |tab| tab.place.clone())
+            }
+        };
         self.go(next, cx);
     }
 
@@ -245,11 +292,9 @@ impl Nav {
     }
 
     /// The place that shows is another now, as a new chat is with its first message: its tab is that
-    /// one's, and stays.
+    /// one's, and used.
     pub fn becomes(&mut self, place: Place, cx: &mut Context<Self>) {
-        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.tab) {
-            tab.keeps = true;
-        }
+        self.used(cx);
         self.turns(place, cx);
     }
 
@@ -268,6 +313,9 @@ impl Nav {
     pub fn forget(&mut self, gone: impl Fn(&Place) -> bool, cx: &mut Context<Self>) {
         let (before, shows) = (self.tabs.len(), self.tab);
         self.tabs.retain(|tab| tab.id == shows || !gone(&tab.place));
+        for tab in &mut self.tabs {
+            tab.behind = tab.behind.take().filter(|chat| !gone(chat));
+        }
         if self.tabs.len() != before {
             cx.notify();
         }
@@ -276,9 +324,10 @@ impl Nav {
     /// What this device keeps of the tabs, for the next start.
     pub fn write_tabs(&self) -> String {
         let tabs = self.tabs.iter().map(|tab| {
-            json!({"place": tab.place.write(), "keeps": tab.keeps, "shows": tab.id == self.tab})
+            let shows = tab.id == self.tab;
+            json!({"place": tab.place.write(), "keeps": tab.kept, "used": tab.used, "shows": shows})
         });
-        json!({"version": 1, "tabs": tabs.collect::<Vec<_>>()}).to_string()
+        json!({"version": 2, "tabs": tabs.collect::<Vec<_>>()}).to_string()
     }
 
     /// Opens the tabs of the last time again, those whose place is still `there`, and answers the one
@@ -290,29 +339,31 @@ impl Nav {
         cx: &mut Context<Self>,
     ) -> Option<Place> {
         let saved: Value = serde_json::from_str(text).ok()?;
+        // Until 2.0.2 one was kept for what was done in it, and nothing told those apart that were asked to
+        // stay.
+        let told_apart = saved["version"].as_u64() > Some(1);
         let mut shown = None;
         let mut tabs = Vec::new();
         for own in saved["tabs"].as_array()? {
             let Some(place) = Place::read(&own["place"]).filter(|place| there(place)) else {
                 continue;
             };
-            if own["shows"] == true {
-                shown = Some(place.clone());
-            }
             self.made += 1;
+            if own["shows"] == true {
+                shown = Some((self.made, place.clone()));
+            }
+            let keeps = own["keeps"] == true;
             tabs.push(Tab {
-                id: self.made,
-                place,
-                keeps: own["keeps"] == true,
+                kept: keeps && told_apart,
+                used: own["used"] == true || keeps && !told_apart,
+                ..Tab::new(self.made, place)
             });
         }
-        if tabs.is_empty() {
-            return None;
-        }
-        self.tab = tabs[0].id;
+        let first = tabs.first()?.id;
+        self.tab = shown.as_ref().map_or(first, |(id, _)| *id);
         self.tabs = tabs;
         cx.notify();
-        shown
+        shown.map(|(_, place)| place)
     }
 
     pub fn place(&self) -> &Place {
@@ -360,24 +411,11 @@ impl Nav {
     }
 
     pub fn go_as(&mut self, place: Place, how: How, cx: &mut Context<Self>) {
-        let own = look::acts(cx).row == look::arranged::Row::Own && place != Place::NewChat;
-        let how = How {
-            apart: how.apart || own,
-            ..how
-        };
-        let before = (
-            self.tab,
-            self.tabs.len(),
-            self.tabs.iter().filter(|tab| tab.keeps).count(),
-        );
-        self.show_in_tab(&place, how);
-        let now = (
-            self.tab,
-            self.tabs.len(),
-            self.tabs.iter().filter(|tab| tab.keeps).count(),
-        );
+        let row = look::acts(cx).row;
+        let apart = how.apart || row == Row::Own && place != Place::NewChat;
+        let are_others = self.show_in_tab(&place, How { apart }, row);
         if place == self.place {
-            if before != now {
+            if are_others {
                 cx.notify();
             }
             return;
@@ -435,13 +473,20 @@ impl Nav {
         if self.back == *gone {
             self.back = by.clone();
         }
+        for tab in &mut self.tabs {
+            if tab.behind.as_ref() == Some(gone) {
+                tab.behind = Some(by.clone());
+            }
+        }
         self.forget(|place| place == gone, cx);
         if self.place == *gone {
-            // It is looked into, whatever was done in the one that is gone.
+            // It is looked into, whatever was done in the one that is gone and whoever kept that.
             if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == self.tab) {
-                tab.keeps = false;
+                (tab.kept, tab.used) = (false, false);
             }
-            self.show_in_tab(&by, How::default());
+            self.show_in_tab(&by, How::default(), look::acts(cx).row);
+            // Its tab goes where the other is open in one of its own.
+            self.tabs.retain(|tab| tab.place != *gone);
             self.place = by;
             cx.notify();
         }
@@ -502,50 +547,238 @@ mod tests {
     use super::*;
     use gpui_kit::TestAppContext;
 
-    #[gpui_kit::test]
-    fn a_place_is_looked_into_in_one_tab_until_something_is_done_in_it(cx: &mut TestAppContext) {
-        let chat = |id: &str| Place::Chat(id.to_owned().into());
-        let nav = cx.update(|cx| Nav::new(chat("a"), cx));
-        let tabs = |cx: &mut TestAppContext| -> Vec<Place> {
-            nav.read_with(cx, |nav, _| {
-                nav.tabs().iter().map(|tab| tab.place.clone()).collect()
-            })
-        };
-        nav.update(cx, |nav, cx| nav.go(chat("b"), cx));
-        assert_eq!(tabs(cx), [chat("b")]);
-        nav.update(cx, |nav, cx| nav.keep(cx));
-        nav.update(cx, |nav, cx| nav.go(chat("c"), cx));
-        nav.update(cx, |nav, cx| nav.go(Place::Settings, cx));
-        assert_eq!(tabs(cx), [chat("b"), Place::Settings]);
-        // One in a tab of its own stands beside the one that shows.
-        nav.update(cx, |nav, cx| nav.go(chat("b"), cx));
-        let apart = How {
-            apart: true,
-            ..How::default()
-        };
-        nav.update(cx, |nav, cx| nav.go_as(Place::NewChat, apart, cx));
-        assert_eq!(tabs(cx), [chat("b"), Place::NewChat, Place::Settings]);
-        // A new chat becomes the one its first message makes.
-        nav.update(cx, |nav, cx| nav.becomes(chat("d"), cx));
-        assert_eq!(tabs(cx), [chat("b"), chat("d"), Place::Settings]);
-        let kept = nav.read_with(cx, |nav, _| nav.write_tabs());
-        let ids: Vec<u64> =
-            nav.read_with(cx, |nav, _| nav.tabs().iter().map(|tab| tab.id).collect());
-        nav.update(cx, |nav, cx| nav.move_tab(ids[0], ids[1], cx));
-        assert_eq!(tabs(cx), [chat("d"), chat("b"), Place::Settings]);
-        // The one beside a tab that closes shows where it did, and Now once none is open.
-        nav.update(cx, |nav, cx| nav.close_tab(ids[1], cx));
-        assert_eq!(nav.read_with(cx, |nav, _| nav.place().clone()), chat("b"));
-        for id in [ids[0], ids[2]] {
-            nav.update(cx, |nav, cx| nav.close_tab(id, cx));
+    fn chat(id: &str) -> Place {
+        Place::Chat(id.to_owned().into())
+    }
+
+    /// The tabs of a window that shows the chat `a`, which opens places as `row` has it.
+    struct Shown<'a> {
+        nav: Entity<Nav>,
+        cx: &'a mut TestAppContext,
+    }
+
+    impl<'a> Shown<'a> {
+        fn new(row: &str, cx: &'a mut TestAppContext) -> Self {
+            let nav = cx.update(|cx| {
+                look::init(&Default::default(), None, cx);
+                look::set("do.row", row, cx);
+                Nav::new(chat("a"), cx)
+            });
+            Self { nav, cx }
         }
-        assert_eq!(tabs(cx), [Place::Now]);
-        // The next start opens them again, but for those whose chat is gone.
-        let next = cx.update(|cx| Nav::new(Place::NewChat, cx));
-        let there = |place: &Place| *place != Place::Chat("b".into());
-        let shown = next.update(cx, |nav, cx| nav.read_tabs(&kept, there, cx));
-        assert_eq!(shown, Some(chat("d")));
-        assert_eq!(next.read_with(cx, |nav, _| nav.tabs().len()), 2);
+
+        fn does<T>(&mut self, what: impl FnOnce(&mut Nav, &mut Context<Nav>) -> T) -> T {
+            self.nav.update(self.cx, what)
+        }
+
+        fn goes(&mut self, to: Place) {
+            self.does(|nav, cx| nav.go(to, cx));
+        }
+
+        fn goes_apart(&mut self, to: Place) {
+            self.does(|nav, cx| nav.go_as(to, How { apart: true }, cx));
+        }
+
+        /// What the menu of the tab of `place` does with it.
+        fn keeps(&mut self, place: Place) {
+            let id = self.id(&place);
+            self.does(|nav, cx| nav.toggle_kept(id, cx));
+        }
+
+        fn closes(&mut self, place: Place) {
+            let id = self.id(&place);
+            self.does(|nav, cx| nav.close_tab(id, cx));
+        }
+
+        fn id(&mut self, place: &Place) -> u64 {
+            let read = |nav: &Nav, _: &App| {
+                let tab = nav.tabs().iter().find(|tab| tab.place == *place);
+                tab.expect("it is open").id
+            };
+            self.nav.read_with(self.cx, read)
+        }
+
+        /// The places that are open, and which of them shows.
+        fn tabs(&mut self) -> (Vec<Place>, usize) {
+            self.nav.read_with(self.cx, |nav, _| {
+                let at = nav.tabs().iter().position(|tab| tab.id == nav.tab());
+                let at = at.expect("one shows");
+                assert_eq!(nav.tabs()[at].place, *nav.place());
+                let places = nav.tabs().iter().map(|tab| tab.place.clone());
+                (places.collect(), at)
+            })
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_place_takes_the_room_of_the_one_that_shows(cx: &mut TestAppContext) {
+        let mut shown = Shown::new("same", cx);
+        shown.goes(chat("b"));
+        assert_eq!(shown.tabs(), (vec![chat("b")], 0));
+        // Whatever was done there, and a new chat as well, which goes on as the one its first message makes.
+        shown.does(Nav::used);
+        shown.goes(Place::NewChat);
+        shown.does(|nav, cx| nav.becomes(chat("c"), cx));
+        assert_eq!(shown.tabs(), (vec![chat("c")], 0));
+        shown.goes(chat("d"));
+        assert_eq!(shown.tabs(), (vec![chat("d")], 0));
+        // One that was asked for in a tab of its own gives that its room too, once it shows.
+        shown.goes_apart(chat("e"));
+        shown.goes(chat("f"));
+        assert_eq!(shown.tabs(), (vec![chat("d"), chat("f")], 1));
+        // One that is open shows where it is.
+        shown.goes(chat("d"));
+        assert_eq!(shown.tabs(), (vec![chat("d"), chat("f")], 0));
+        shown.goes(Place::Usage);
+        assert_eq!(shown.tabs(), (vec![Place::Usage, chat("f")], 0));
+    }
+
+    #[gpui_kit::test]
+    fn a_tab_that_is_kept_open_gives_its_room_to_none(cx: &mut TestAppContext) {
+        let mut shown = Shown::new("same", cx);
+        shown.keeps(chat("a"));
+        shown.goes(chat("b"));
+        assert_eq!(shown.tabs(), (vec![chat("a"), chat("b")], 1));
+        shown.goes(chat("c"));
+        assert_eq!(shown.tabs(), (vec![chat("a"), chat("c")], 1));
+        // From it the next goes where its reader was last, not into any other.
+        shown.goes_apart(chat("d"));
+        shown.goes_apart(chat("e"));
+        shown.goes(chat("d"));
+        shown.goes(chat("a"));
+        shown.goes(chat("f"));
+        let open = vec![chat("a"), chat("c"), chat("f"), chat("e")];
+        assert_eq!(shown.tabs(), (open, 2));
+        // Until it is let go of.
+        shown.goes(chat("a"));
+        shown.keeps(chat("a"));
+        shown.goes(chat("g"));
+        let open = vec![chat("g"), chat("c"), chat("f"), chat("e")];
+        assert_eq!(shown.tabs(), (open, 0));
+    }
+
+    #[gpui_kit::test]
+    fn a_page_that_closes_gives_a_chat_its_room_back(cx: &mut TestAppContext) {
+        let mut shown = Shown::new("same", cx);
+        shown.goes_apart(chat("b"));
+        shown.goes(Place::Settings);
+        shown.goes(Place::Usage);
+        assert_eq!(shown.tabs(), (vec![chat("a"), Place::Usage], 1));
+        shown.closes(Place::Usage);
+        assert_eq!(shown.tabs(), (vec![chat("a"), chat("b")], 1));
+        // It is a tab like any other then: the one beside it shows as it closes, and Now after the last.
+        shown.closes(chat("b"));
+        assert_eq!(shown.tabs(), (vec![chat("a")], 0));
+        shown.closes(chat("a"));
+        assert_eq!(shown.tabs(), (vec![Place::Now], 0));
+        shown.closes(Place::Now);
+        assert_eq!(shown.tabs(), (vec![Place::Now], 0));
+        // The chat is open in another by then.
+        shown.goes(chat("a"));
+        shown.goes(Place::Settings);
+        shown.goes_apart(chat("a"));
+        shown.goes(Place::Settings);
+        shown.closes(Place::Settings);
+        assert_eq!(shown.tabs(), (vec![chat("a")], 0));
+        // Out of sight a page only goes.
+        shown.goes(Place::Settings);
+        shown.goes_apart(chat("b"));
+        shown.closes(Place::Settings);
+        assert_eq!(shown.tabs(), (vec![chat("b")], 0));
+    }
+
+    #[gpui_kit::test]
+    fn what_is_gone_leaves_no_tab(cx: &mut TestAppContext) {
+        let mut shown = Shown::new("same", cx);
+        // The chat behind a page is another then.
+        shown.goes(Place::Settings);
+        shown.does(|nav, cx| nav.replace(&chat("a"), chat("b"), cx));
+        assert_eq!(shown.tabs(), (vec![Place::Settings], 0));
+        shown.closes(Place::Settings);
+        assert_eq!(shown.tabs(), (vec![chat("b")], 0));
+        // What takes its place is open in another tab, and shows there.
+        shown.goes_apart(chat("c"));
+        shown.keeps(chat("c"));
+        shown.does(|nav, cx| nav.replace(&chat("c"), chat("b"), cx));
+        assert_eq!(shown.tabs(), (vec![chat("b")], 0));
+        // Or it has its room, where whoever kept that open kept the other.
+        shown.keeps(chat("b"));
+        shown.does(|nav, cx| nav.replace(&chat("b"), chat("d"), cx));
+        shown.goes(chat("e"));
+        assert_eq!(shown.tabs(), (vec![chat("e")], 0));
+        // One nothing takes the place of is not gone back to.
+        shown.goes(Place::Settings);
+        shown.does(|nav, cx| nav.forget(|place| *place == chat("e"), cx));
+        shown.closes(Place::Settings);
+        assert_eq!(shown.tabs(), (vec![Place::Now], 0));
+    }
+
+    #[gpui_kit::test]
+    fn a_place_is_looked_into_in_passing_until_something_is_done_in_it(cx: &mut TestAppContext) {
+        let mut shown = Shown::new("passing", cx);
+        shown.goes(chat("b"));
+        assert_eq!(shown.tabs(), (vec![chat("b")], 0));
+        shown.does(Nav::used);
+        shown.goes(chat("c"));
+        shown.goes(Place::Settings);
+        assert_eq!(shown.tabs(), (vec![chat("b"), Place::Settings], 1));
+        // One in a tab of its own stands beside the one that shows.
+        shown.goes(chat("b"));
+        shown.goes_apart(Place::NewChat);
+        let open = vec![chat("b"), Place::NewChat, Place::Settings];
+        assert_eq!(shown.tabs(), (open, 1));
+        // A new chat becomes the one its first message makes.
+        shown.does(|nav, cx| nav.becomes(chat("d"), cx));
+        let open = vec![chat("b"), chat("d"), Place::Settings];
+        assert_eq!(shown.tabs(), (open, 1));
+        let [b, d] = [chat("b"), chat("d")].map(|place| shown.id(&place));
+        shown.does(|nav, cx| nav.move_tab(b, d, cx));
+        let open = vec![chat("d"), chat("b"), Place::Settings];
+        assert_eq!(shown.tabs(), (open, 0));
+        // One that is let go of passes again.
+        shown.keeps(chat("d"));
+        shown.goes(chat("e"));
+        let open = vec![chat("e"), chat("b"), Place::Settings];
+        assert_eq!(shown.tabs(), (open, 0));
+        // The one beside a tab that closes shows where it did.
+        shown.closes(chat("e"));
+        assert_eq!(shown.tabs(), (vec![chat("b"), Place::Settings], 0));
+    }
+
+    #[gpui_kit::test]
+    fn the_next_start_opens_the_tabs_again(cx: &mut TestAppContext) {
+        let mut shown = Shown::new("same", cx);
+        shown.keeps(chat("a"));
+        shown.goes(chat("b"));
+        shown.does(Nav::used);
+        shown.goes_apart(chat("c"));
+        shown.goes(chat("b"));
+        let kept = shown.does(|nav, _| nav.write_tabs());
+        let mut starts = |kept: &str, row: &str| {
+            let mut shown = Shown::new(row, shown.cx);
+            let there = |place: &Place| *place != chat("c");
+            let shows = shown.does(|nav, cx| nav.read_tabs(kept, there, cx));
+            // On something else than the last time.
+            shown.goes(Place::Now);
+            (shows, shown.tabs())
+        };
+        // But for those whose chat is gone. It opens in the room of the one that showed, unless that stays.
+        let open = (vec![chat("a"), Place::Now], 1);
+        assert_eq!(starts(&kept, "same"), (Some(chat("b")), open));
+        let open = (vec![chat("a"), chat("b"), Place::Now], 2);
+        assert_eq!(starts(&kept, "passing"), (Some(chat("b")), open));
+        // 2.0.2 kept them for what was done in them, which nobody had asked for.
+        let before = json!({"version": 1, "tabs": [
+            {"place": {"page": "chat", "id": "a"}, "keeps": true, "shows": false},
+            {"place": {"page": "chat", "id": "b"}, "keeps": true, "shows": true},
+        ]});
+        let open = (vec![chat("a"), Place::Now], 1);
+        assert_eq!(starts(&before.to_string(), "same"), (Some(chat("b")), open));
+        let open = (vec![chat("a"), chat("b"), Place::Now], 2);
+        assert_eq!(
+            starts(&before.to_string(), "passing"),
+            (Some(chat("b")), open)
+        );
     }
 
     #[gpui_kit::test]

@@ -72,7 +72,9 @@ choices! {
     Working { After = "after", Steer = "steer" }
     Start { Last = "last", Now = "now", New = "new" }
     Away { Next = "next", New = "new", Now = "now" }
-    Row { Same = "same", Own = "own" }
+    /// Where a press in a list opens what it is of: in the tab that shows, in one that passes until
+    /// something is done in it, or in one for each.
+    Row { Same = "same", Passing = "passing", Own = "own" }
     Follow { End = "end", Page = "page", Off = "off" }
     Pace { Calm = "calm", Live = "live" }
     Answers { Send = "send", Once = "once" }

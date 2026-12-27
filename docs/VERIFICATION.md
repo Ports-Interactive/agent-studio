@@ -1,5 +1,44 @@
 # Verification — 2026-09-08
 
+## A chat opens in the tab that shows — 2026-12-26
+
+The user, on 2.0.2: "Instead of opening many tabs by default everytime I create or open a new chat, can you "resuse"/swap in place the tab by default?"
+
+- Cause: the design looked into chats in one passing tab, which stayed for good once something was sent in it. So each chat they worked in left a tab, and the next one opened another. Their own window had 17 of them, all kept that way.
+- Change: whatever is gone to takes the room of the tab that shows, whatever was done there: a chat pressed in a list, found, told of by an alert or stepped to by a key, a new one by + or Ctrl+N, the chat its first message makes, and a page (`Nav::show_in_tab`, `native/src/model/nav.rs`). A chat that is open in another tab shows there.
+- A tab of its own is asked for, as before: Ctrl or the middle button on a chat, "Open in a tab", or the + beside the tabs, which is called New tab now, since it is not what Ctrl+N does.
+- Keep open, in a tab's menu, still holds one: it gives its room to none, shows a pin, and the same entry lets go of it, which nothing did. What is gone to from there takes the room of the tab that showed last.
+- A page that took a chat's room gives it back as it closes. Without that the × of Settings, or Ctrl+W there, would have ended at Now, where it led back to the chat until today.
+- The passing tab of before is a choice still (Customize, "A press in the list": The same tab, One passing tab, A tab each), and the device keeps of each tab both that it was kept and that it was used, so that the choice can be changed either way. Tabs saved by 2.0.2 count as used, since nothing told apart which of them were asked to stay.
+- Mended on the way: a chat, screen or workflow that was deleted while what took its place was open in another tab left its own tab behind, called Gone.
+- The design's page has the same tabs, menu and choices (`side.js`, `studio.js`), so that the two are still pictured alike, and two places more to compare: `kept`, a tab that is kept open, and `tabs`, their part of Customize.
+- Tests: in `Nav`, a place that takes the room of the one that shows, a tab that is kept open, a page that gives a chat its room back, what is gone, places looked into in passing, and the tabs of the last start, of 2.0.2 too; in the whole window, a chat that is opened, a new one by its button and by Ctrl+N and the chat its first message makes, all in the one tab after something was queued and sent in it, tabs asked for with the middle button and the +, Keep open and back from the menu, and the three choices one after another. All 1,821 tests of `native` pass on the merged code, 22 opt-in ones ignored.
+- Lint and format: Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; the unit tests that read the documents, the rules and the native sources.
+- Beside the design, `chat`, `kept`, `tabs` and `behavior` of `dump.mjs` and `window.mjs`: 0.3% of the pixels of the tabs differ and 1.0% of Customize's. Looked at as well, in the window: a kept tab under the pointer, its menu, and the same in Paper and in pixels.
+- The real app on a desktop nobody sees: `native-window-smoke` starts now with the three tabs of a window of 2.0.2, each kept. A chat, Ctrl+N and Settings took turns in the one that showed, Ctrl+W gave the chat its room back, and the next start had the same three. `native-reply-smoke`, in which a real Claude answered the first message of a new chat, and `native-composer-smoke` pass too. The last did not come to the message box within its 20 seconds the first time, beside five builds, where its picture shows the window as it should be, and passed on the same build right after.
+- Mine to choose, and not confirmed: pages take a chat's room too, and not only chats; a tab asked for by itself is one like any other and gives its room once it shows; a press twice on a row or a tab keeps nothing any more, but where places are looked into in passing; tabs that are open stay open with the update, where "Close the others" in a tab's menu puts them away.
+- 1.x and the phone's Viewer have no tabs.
+
+## What its user puts away leaves no room in the sidebar of 2.0 — 2026-12-26
+
+The user: "I noticed that dismissing and closing chats, etc keeps the layout for a long time rather than reducing in size immediatelly, which is related to the virtual space I asked in the past, can you investigate and fix that?"
+
+- Looked for with a sidebar of cards, pinned chats, drafts, sub-agents and sub-chats in three folders, in the whole window: 40 things a user does or that happen by themselves, each followed by what was left blank. Moving a chat to History, snoozing, pinning, deleting and discarding left nothing. What did:
+  - **Each card under Back again** that was put away left its own height blank beneath the box, whichever of its buttons did it: 31 px, 46 with a second line, 242 for five one after another, for as long as the pointer stayed in the list. The box is one line of the list for all its cards, which was known by no chat, so the list took it for something that went by itself.
+  - The sub-agents of a reply its user stops, 84 px for three.
+  - What left by itself while the pointer was elsewhere had nothing to close it: the pointer had to come to the list and leave it, or another chat to show. So did room at the end of a scrolled list, which stayed until that was scrolled.
+- Now (`native/src/sidebar/list`; the rules are in `.claude/rules/sidebar.md`):
+  - What the user does closes up at once: a card with the next one under the pointer, a reply they stop, a run they stop or delete.
+  - What leaves by itself holds its place as before, but not for long: until 0.3 s after the pointer left the list, for a second of calm where it was elsewhere, or for five in which it rests in the list, around the row it is on, which never moves. The room at the end closes with the rest.
+- Why a second: of the 633 sub-agents and sub-chats that ended in the user's chats in two weeks, the next took the room of 0.5% within ten seconds and of 3.8% within a minute, and of 35% never. A list that waits longer moves hardly less: 45 times a day at once, 44 after a second, 42 after ten, 33 after a minute.
+- Seen in the real window's picture of it, and mended before it went out: as the last card goes, the first row comes up with its own button where the card's cross was, so one click too many put a chat away, or would have discarded a draft. Clicks that go on right after ones that put something away act on what is alike alone now.
+- Found on the way, and mended: Undo of Snooze again ended the snooze, so that the card did not come back.
+- Tests: 14 new ones, of the list's own logic, whose random lists now hold cards too and are rested at (2.4 million changes in the long run), and in the whole window: each button of a card, the keyboard and a card's own chat; a reply and a run that are stopped; the calm, the rest, an open menu, the scrolled list, the keyboard's way and its end. Two that held the end of the list to stay after the pointer left say the opposite now. Each of 20 parts of the change switched off by itself fails one, four of which nothing had noticed at first.
+- Checks on the merged code, on Windows 11, beside other chats' builds: all 1,814 of `native`, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; `native-window-smoke`.
+- In the real window, on a desktop nobody sees (`native-window-smoke`, a new step): with the pointer on the cross of the only card, what is beneath came up by 116 pixels of the display at once, and nothing moved in the six seconds after.
+- Choices of mine, not confirmed: the second and the five; that a row under a resting pointer stays, and with it room above it where the list begins; that the end of the list comes down once the pointer left.
+- Not exercised: a Mac, and a day of real work with it. 1.x's page and the phone have none of this room.
+
 ## A chat that waits keeps the steps of its plan, on 2.0 — 2026-12-26
 
 The user, once the marks below were in: "Could you also update the waiting icon with the steps as well?"

@@ -51,7 +51,7 @@ be lost on the way: a part is done once each of its lines works.
 | Lines above a workflow’s, a started or a compared chat | Before the chat’s name, where the project stands |
 | New: the pull request of a chat and its checks | Beside the name of the chat, on the Work tab, and in the side panel, Results |
 | New: what a search found | Its lines below it, with the word marked |
-| New: tabs above | An experiment: a passing tab for the list, kept ones by a double click |
+| New: tabs above | One, in which chats and pages take turns. More of them with Ctrl, the middle button or the + beside them; one can be kept open |
 | Find words, Ctrl F; the way to the end; days | Stay |
 | Model tile beside each reply | A small print on the line of its name; the tile if you prefer |
 | Work history and its groups | To read, step by step under the headings of the plan, and folded under Work history once the reply ends; or summed up, every step, or hidden |

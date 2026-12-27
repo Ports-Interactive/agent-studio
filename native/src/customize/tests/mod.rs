@@ -544,10 +544,10 @@ fn the_window_opens_on_what_was_chosen_for_that(cx: &mut TestAppContext) {
         chat("second", "14:00", json!({})),
     ];
     let (_, cx) = open(chats_of(chats, json!({})), Place::NewChat, cx);
-    let tabs = json!({ "version": 1, "tabs": [
-        { "place": { "page": "chat", "id": "first" }, "keeps": true, "shows": true },
-        { "place": { "page": "chat", "id": "gone" }, "keeps": true, "shows": false },
-        { "place": { "page": "usage" }, "keeps": true, "shows": false },
+    let tabs = json!({ "version": 2, "tabs": [
+        { "place": { "page": "usage" }, "keeps": false, "used": false, "shows": false },
+        { "place": { "page": "chat", "id": "gone" }, "keeps": true, "used": true, "shows": false },
+        { "place": { "page": "chat", "id": "first" }, "keeps": false, "used": true, "shows": true },
     ] });
     let starts = |on: &str, cx: &mut VisualTestContext| {
         does("do.start", on, cx);
@@ -557,17 +557,23 @@ fn the_window_opens_on_what_was_chosen_for_that(cx: &mut TestAppContext) {
             frame::open_again(cx);
         });
         settle(cx);
-        let count = cx.update(|_, cx| cx.model().nav.read(cx).tabs().len());
-        (at(cx), count)
+        let tabs = |cx: &App| -> Vec<Place> {
+            let tabs = cx.model().nav.read(cx).tabs().iter();
+            tabs.map(|tab| tab.place.clone()).collect()
+        };
+        (at(cx), cx.update(|_, cx| tabs(cx)))
     };
-    // One that has written something already is left where they are, with the tabs of the last time.
+    let first = Place::Chat("first".into());
+    // One that has written something already is left where they are, among the tabs of the last time: what
+    // it opens on has the room of the one that showed.
     click("message", cx);
     cx.simulate_input("Look");
     settle(cx);
-    assert_eq!(starts("last", cx), (Place::NewChat, 3));
+    let on = |place: &Place| (place.clone(), vec![Place::Usage, place.clone()]);
+    assert_eq!(starts("last", cx), on(&Place::NewChat));
     keys("ctrl-a backspace", cx);
-    assert_eq!(starts("new", cx), (Place::NewChat, 3));
-    assert_eq!(starts("last", cx), (Place::Chat("first".into()), 2));
+    assert_eq!(starts("new", cx), on(&Place::NewChat));
+    assert_eq!(starts("last", cx), on(&first));
     // It went somewhere now.
-    assert_eq!(starts("now", cx).0, Place::Chat("first".into()));
+    assert_eq!(starts("now", cx).0, first);
 }

@@ -2,7 +2,7 @@
 //! names: the design's own (native/pictures/mock/page/studio.js), whose colors its sheets give them, and those of
 //! what the window alone has.
 
-pub const PICTURES: [(&str, &str); 93] = [
+pub const PICTURES: [(&str, &str); 94] = [
     (
         "chat.folds/end",
         r#"<rect class="f" x="2" y="2" width="60" height="40" rx="4"/><path class="o" d="M9 10l3 2.6-3 2.6"/><rect class="l" x="16" y="11.5" width="22" height="2" rx="1"/><rect class="t" x="9" y="22" width="46" height="2" rx="1"/><rect class="t" x="9" y="29" width="36.800000000000004" height="2" rx="1"/>"#,
@@ -187,6 +187,10 @@ pub const PICTURES: [(&str, &str); 93] = [
     (
         "do.row/own",
         r#"<rect class="f" x="2" y="2" width="60" height="40" rx="4"/><rect class="s" x="2" y="2" width="60" height="9" rx="4"/><rect class="b" x="6" y="5" width="12" height="6" rx="2"/><rect class="b" x="20" y="5" width="12" height="6" rx="2"/><rect class="a" x="34" y="5" width="12" height="6" rx="2"/><rect class="l" x="8" y="18" width="40" height="2" rx="1"/><rect class="l" x="8" y="25" width="32" height="2" rx="1"/><rect class="l" x="8" y="32" width="36.800000000000004" height="2" rx="1"/>"#,
+    ),
+    (
+        "do.row/passing",
+        r#"<rect class="f" x="2" y="2" width="60" height="40" rx="4"/><rect class="s" x="2" y="2" width="60" height="9" rx="4"/><rect class="b" x="6" y="5" width="12" height="6" rx="2"/><rect class="oa" x="21" y="6.5" width="13" height="3" rx="1"/><rect class="l" x="8" y="18" width="40" height="2" rx="1"/><rect class="l" x="8" y="25" width="32" height="2" rx="1"/><rect class="l" x="8" y="32" width="36.800000000000004" height="2" rx="1"/>"#,
     ),
     (
         "do.row/same",

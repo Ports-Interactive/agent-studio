@@ -1,11 +1,14 @@
-//! The places that are open, as tabs above the page. A press in a list looks into one tab in passing,
-//! until something is done there or it is pressed twice; the middle button closes one, and a drag
-//! moves it among the others.
+//! The places that are open, as tabs above the page. Whatever is gone to takes the room of the one that
+//! shows, as long as nobody asked for a tab of its own or for that one to stay (`Nav`); the middle
+//! button closes one, and a drag moves it among the others.
 use super::{Fit, window_keys};
 use crate::{
     composer, customize, frame,
     kit::{Child, El, el, ib, icon, item, menu_here, print, standing},
-    look::{self, HasLook, arranged::SideKind},
+    look::{
+        self, HasLook,
+        arranged::{Row, SideKind},
+    },
     model::{HasModel, Place, Start, Tab},
     panel, screens, sidebar,
     ui::{Drags as _, made_of},
@@ -14,7 +17,7 @@ use crate::{
 use gpui_kit::{
     App, Bounds, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollHandle, SharedString,
-    StyleRefinement, Styled as _, Window, canvas, px,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, canvas, px,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -118,12 +121,17 @@ impl TopTabs {
         let moving = self
             .held
             .is_some_and(|(held, _, moved)| held == id && moved);
+        // Told apart are those that go the other way than most: one that stays, or one that passes.
+        let row = look::acts(cx).row;
+        let stays = tab.stays(row);
+        let pinned = stays && row == Row::Same;
         let open = el("button")
             .role("tab")
             .selected(on)
             .title(name.clone())
             .child(mark)
             .child(el("span").child(name.clone()))
+            .children(pinned.then(|| icon("pin", 13.).class("tt-pin")))
             .children(end)
             .press(move |press, window, cx| {
                 // The press that ends a drag opens nothing.
@@ -133,7 +141,7 @@ impl TopTabs {
                 }
                 let nav = cx.model().nav.clone();
                 if press.event.click_count() == 2 {
-                    nav.update(cx, |nav, cx| nav.keep_tab(id, cx));
+                    nav.update(cx, |nav, cx| nav.used(cx));
                     if opens.is_chat() && opens != Place::NewChat {
                         let frame = cx.model().frame.clone();
                         frame.update(cx, |frame, cx| {
@@ -150,11 +158,15 @@ impl TopTabs {
                     composer::focus(cx);
                 }
             });
+        let open = match pinned {
+            true => open.aria_description("Kept open"),
+            false => open,
+        };
         let lies = self.lies.clone();
         el("div.tt-tab")
             .key(("tab", id))
             .class_if(on, "on")
-            .class_if(!tab.keeps, "passing")
+            .class_if(!stays && row != Row::Same, "passing")
             .class_if(moving, "moving")
             .lies(move |bounds, _, _| {
                 lies.borrow_mut().insert(id, bounds);
@@ -259,21 +271,22 @@ impl TopTabs {
 fn tab_menu(id: u64, at: gpui_kit::Point<Pixels>, window: &mut Window, cx: &mut App) {
     menu_here("tab", at).label("Tab").open(
         move |_, cx| {
+            let row = look::acts(cx).row;
             let nav = cx.model().nav.read(cx);
             let Some(tab) = nav.tabs().iter().find(|tab| tab.id == id) else {
                 return Vec::new();
             };
-            let (keeps, alone) = (tab.keeps, nav.tabs().len() < 2);
+            let (stays, alone) = (tab.stays(row), nav.tabs().len() < 2);
             let does = |act: fn(&mut crate::model::Nav, u64, &mut Context<crate::model::Nav>)| {
                 move |_: &mut Window, cx: &mut App| {
                     let nav = cx.model().nav.clone();
                     nav.update(cx, |nav, cx| act(nav, id, cx));
                 }
             };
-            let keep = item(if keeps { "Kept open" } else { "Keep open" }).icon("pin");
-            let keep = if keeps { keep.on(true) } else { keep };
+            let keep = item(if stays { "Kept open" } else { "Keep open" }).icon("pin");
+            let keep = if stays { keep.on(true) } else { keep };
             vec![
-                keep.press(does(crate::model::Nav::keep_tab)).into(),
+                keep.press(does(crate::model::Nav::toggle_kept)).into(),
                 item("Close")
                     .icon("x")
                     .keys(frame::keys::of(frame::keys::Does::Close, cx))
@@ -364,15 +377,12 @@ impl Render for TopTabs {
             .iter()
             .map(|tab| self.tab(tab, tab.id == now, cx))
             .collect();
-        let new = ib(
-            "plus",
-            format!("New chat ({})", frame::keys::of(frame::keys::Does::New, cx)),
-        )
-        .key("new-tab")
-        .occlude()
-        .press(|_, _, cx| {
-            composer::new_chat_in_tab(Start::default(), cx);
-        });
+        let new = ib("plus", "New tab")
+            .key("new-tab")
+            .occlude()
+            .press(|_, _, cx| {
+                composer::new_chat_in_tab(Start::default(), cx);
+            });
         let own = el("div.tt")
             .role("tablist")
             .says("Open")

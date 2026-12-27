@@ -148,66 +148,157 @@ fn enter_waits_for_the_end_or_steers(cx: &mut TestAppContext) {
     assert_eq!(went(&staged), (2, 1));
 }
 
+/// The places that are open as tabs, each with whether it stays as another is gone to.
+fn tabs(cx: &mut VisualTestContext) -> Vec<(Place, bool)> {
+    cx.update(|_, cx| {
+        let row = look::acts(cx).row;
+        let tabs = cx.model().nav.read(cx).tabs().iter();
+        tabs.map(|tab| (tab.place.clone(), tab.stays(row)))
+            .collect()
+    })
+}
+
+/// Writes `text` in the message box and presses Enter.
+fn send(text: &str, cx: &mut VisualTestContext) {
+    click("message", cx);
+    cx.simulate_input(text);
+    keys("enter", cx);
+}
+
+/// Asked for on 2026-12-26: "Instead of opening many tabs by default everytime I create or open a new chat,
+/// can you "resuse"/swap in place the tab by default?"
+#[gpui_kit::test]
+fn a_chat_opens_in_the_tab_that_shows(cx: &mut TestAppContext) {
+    let (staged, cx) = working(cx);
+    // Whatever was written, queued and sent in the one before.
+    send("Then this", cx);
+    click("chat:first", cx);
+    assert_eq!(tabs(cx), [(on("first"), false)]);
+    send("Look", cx);
+    assert_eq!(staged.asked("send_message").len(), 1);
+    // A new chat too, by its button and by its key, and the chat its first message makes.
+    click("new-chat", cx);
+    assert_eq!(tabs(cx), [(Place::NewChat, false)]);
+    click("chat:second", cx);
+    keys("ctrl-n", cx);
+    assert_eq!(tabs(cx), [(Place::NewChat, false)]);
+    send("Another one", cx);
+    let made = at(cx);
+    assert!(matches!(&made, Place::Chat(id) if !["first", "second", "busy"].contains(&&**id)));
+    assert_eq!(tabs(cx), [(made, false)]);
+    // And a page, which gives it back as it closes.
+    click("chat:second", cx);
+    click("settings", cx);
+    assert_eq!(tabs(cx), [(Place::Settings, false)]);
+    keys("ctrl-w", cx);
+    assert_eq!(tabs(cx), [(on("second"), false)]);
+    // Pressed twice it is no other.
+    let row = place("chat:first", cx).unwrap().center();
+    for count in [1, 2] {
+        let none = Modifiers::default();
+        cx.simulate_event(gpui_kit::MouseDownEvent {
+            position: row,
+            button: MouseButton::Left,
+            modifiers: none,
+            click_count: count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui_kit::MouseUpEvent {
+            position: row,
+            button: MouseButton::Left,
+            modifiers: none,
+            click_count: count,
+        });
+        settle(cx);
+    }
+    assert_eq!(tabs(cx), [(on("first"), false)]);
+}
+
+#[gpui_kit::test]
+fn a_tab_of_its_own_is_asked_for(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    let middle = |name: &str, cx: &mut VisualTestContext| {
+        let at = place(name, cx).unwrap().center();
+        let none = Modifiers::default();
+        cx.simulate_mouse_down(at, MouseButton::Middle, none);
+        cx.simulate_mouse_up(at, MouseButton::Middle, none);
+        settle(cx);
+    };
+    middle("chat:first", cx);
+    assert_eq!(tabs(cx), [(on("second"), false), (on("first"), false)]);
+    click("new-tab", cx);
+    let open = [on("second"), on("first"), Place::NewChat];
+    assert_eq!(tabs(cx), open.map(|place| (place, false)));
+    // One that is open shows in its own.
+    click("chat:second", cx);
+    assert_eq!((tabs(cx).len(), at(cx)), (3, on("second")));
+}
+
+#[gpui_kit::test]
+fn a_tab_is_kept_open_from_its_menu(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    let menu = |name: &str, cx: &mut VisualTestContext| {
+        let tab = cx.update(|_, cx| cx.model().nav.read(cx).tab());
+        let at = place(&format!("tab-{tab}"), cx).unwrap().center();
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        settle(cx);
+        click(&format!("menu/{name}"), cx);
+    };
+    menu("Keep open", cx);
+    assert_eq!(tabs(cx), [(on("second"), true)]);
+    click("chat:first", cx);
+    assert_eq!(tabs(cx), [(on("second"), true), (on("first"), false)]);
+    // The next goes there, and so does one from the tab that stays.
+    keys("ctrl-n", cx);
+    click("chat:second", cx);
+    click("chat:first", cx);
+    assert_eq!(tabs(cx), [(on("second"), true), (on("first"), false)]);
+    click("chat:second", cx);
+    menu("Kept open", cx);
+    keys("ctrl-n", cx);
+    assert_eq!(tabs(cx), [(Place::NewChat, false), (on("first"), false)]);
+}
+
 #[gpui_kit::test]
 fn a_press_in_the_list_has_a_tab_that_passes_or_one_of_its_own(cx: &mut TestAppContext) {
-    let cx = window(cx);
-    let tabs = |cx: &mut VisualTestContext| -> Vec<Place> {
-        cx.update(|_, cx| {
-            cx.model()
-                .nav
-                .read(cx)
-                .tabs()
-                .iter()
-                .map(|tab| tab.place.clone())
-                .collect()
-        })
-    };
-    click("chat:first", cx);
-    assert_eq!(tabs(cx), [on("first")]);
-    does("do.row", "own", cx);
-    click("chat:second", cx);
-    assert_eq!(tabs(cx), [on("first"), on("second")]);
-    click("chat:first", cx);
-    assert_eq!(tabs(cx).len(), 2, "one that has its tab goes there");
-}
-
-#[gpui_kit::test]
-fn a_tab_stays_once_something_was_sent_in_it(cx: &mut TestAppContext) {
     let (staged, cx) = working(cx);
-    let keeps = |cx: &mut VisualTestContext| -> Vec<(Place, bool)> {
-        let tabs = |cx: &mut App| -> Vec<(Place, bool)> {
-            let nav = cx.model().nav.read(cx);
-            nav.tabs()
-                .iter()
-                .map(|tab| (tab.place.clone(), tab.keeps))
-                .collect()
-        };
-        cx.update(|_, cx| tabs(cx))
-    };
-    assert_eq!(keeps(cx), [(on("busy"), false)]);
+    does("do.row", "passing", cx);
+    click("chat:first", cx);
+    assert_eq!(tabs(cx), [(on("first"), false)]);
+    click("chat:busy", cx);
     // Queued behind the reply that runs.
-    click("message", cx);
-    cx.simulate_input("Then this");
-    keys("enter", cx);
-    assert_eq!(keeps(cx), [(on("busy"), true)]);
+    send("Then this", cx);
+    assert_eq!(tabs(cx), [(on("busy"), true)]);
     // Sent.
     click("chat:first", cx);
-    assert_eq!(keeps(cx)[1], (on("first"), false));
-    click("message", cx);
-    cx.simulate_input("Look");
-    keys("enter", cx);
+    assert_eq!(tabs(cx)[1], (on("first"), false));
+    send("Look", cx);
     assert_eq!(staged.asked("send_message").len(), 1);
-    assert_eq!(keeps(cx)[1], (on("first"), true));
+    assert_eq!(tabs(cx)[1], (on("first"), true));
+    // A tab for each.
+    does("do.row", "own", cx);
+    click("chat:second", cx);
+    let open = [on("busy"), on("first"), on("second")];
+    assert_eq!(tabs(cx), open.map(|place| (place, true)));
+    click("chat:first", cx);
+    assert_eq!(tabs(cx).len(), 3, "one that has its tab goes there");
+    // Back to one, and none of them was asked to stay.
+    does("do.row", "same", cx);
+    keys("ctrl-n", cx);
+    let open = [on("busy"), Place::NewChat, on("second")];
+    assert_eq!(tabs(cx), open.map(|place| (place, false)));
 }
 
 #[gpui_kit::test]
-fn a_tab_stays_once_its_reply_was_steered(cx: &mut TestAppContext) {
+fn a_tab_that_passes_stays_once_its_reply_was_steered(cx: &mut TestAppContext) {
     let (staged, cx) = working(cx);
+    does("do.row", "passing", cx);
     click("message", cx);
     cx.simulate_input("This too");
     keys("ctrl-enter", cx);
     assert_eq!(staged.asked("steer_run").len(), 1);
-    assert!(cx.update(|_, cx| cx.model().nav.read(cx).tabs()[0].keeps));
+    assert_eq!(tabs(cx), [(on("busy"), true)]);
 }
 
 #[gpui_kit::test]

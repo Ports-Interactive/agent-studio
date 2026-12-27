@@ -391,18 +391,36 @@ pub fn snooze(id: &SharedString, cx: &mut App) -> bool {
     };
     // One snoozed where it is, in History, is put away as much as one moved there.
     hold(id, cx);
-    acts_on(std::slice::from_ref(id), cx);
-    let now = cx.now();
-    change_snoozes(id, |raw, last| snoozes::put(raw, id, now, last), cx);
+    let before = snoozed_at(id, cx);
+    snooze_from(id, cx.now(), cx);
     let own = id.clone();
     let undo = move |_: &mut Window, cx: &mut App| {
-        end_snooze(&own, cx);
+        match before {
+            // One that was back is so again.
+            Some(at) => snooze_from(&own, at, cx),
+            None => end_snooze(&own, cx),
+        }
         if let Some(moved) = &moved {
             moved.take_back(cx);
         }
     };
     kit::tell_with("Put away until the app starts again.", "Undo", undo, cx);
     !away
+}
+
+/// Since when the chat is snoozed, if it is.
+fn snoozed_at(id: &str, cx: &App) -> Option<Millis> {
+    snoozed(id, cx)?;
+    let settings = cx.model().workspace.read(cx).settings();
+    let mut snoozes = settings.snoozes.iter();
+    let snooze = snoozes.find(|snooze| snooze.conversation_id == id)?;
+    format::parse(&snooze.at)
+}
+
+/// Snoozes the chat where it is, as it was used last, since `at`.
+fn snooze_from(id: &SharedString, at: Millis, cx: &mut App) {
+    acts_on(std::slice::from_ref(id), cx);
+    change_snoozes(id, |raw, last| snoozes::put(raw, id, at, last), cx);
 }
 
 /// Ends the snooze of the chat, which stays where it is.
@@ -483,6 +501,7 @@ pub fn go_on(id: &SharedString, cx: &mut App) {
 /// Keeps the chat from going on by itself after the limit that stopped its last reply
 /// (`cancelContinue`).
 pub fn stay(id: &SharedString, cx: &mut App) {
+    acts_on(std::slice::from_ref(id), cx);
     let now = format::iso(cx.now());
     let off = move |plan: &mut Map<String, Value>| {
         if plan.get("off") != Some(&true.into()) {
@@ -495,7 +514,6 @@ pub fn stay(id: &SharedString, cx: &mut App) {
 
 /// Leaves a chat held for its user where it is, which goes on no more (`dismissHeld`).
 pub fn dismiss(id: &SharedString, cx: &mut App) {
-    acts_on(std::slice::from_ref(id), cx);
     stay(id, cx);
     // Its card took the place of the snooze that brought it back.
     if snoozed(id, cx) == Some(Standing::Due) {

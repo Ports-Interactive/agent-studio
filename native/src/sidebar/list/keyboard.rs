@@ -6,7 +6,7 @@ use crate::sidebar::{
 };
 use agent_studio_markup::stays_out_of_view;
 use gpui_kit::{App, Context, SharedString, Window};
-use std::rc::Rc;
+use std::{mem::discriminant, rc::Rc};
 
 /// Where the keyboard goes once the lines are laid out again.
 pub(super) enum Wanted {
@@ -118,6 +118,7 @@ impl List {
             _ => false,
         };
         if let Some(at) = self.shown.lines.iter().position(|placed| own(&placed.line)) {
+            self.puts_away = Some(discriminant(&self.shown.lines[at].line));
             self.wanted = Some(Wanted::Row {
                 key: self.shown.key(at),
                 before: self.shown.clone(),
@@ -139,8 +140,9 @@ impl List {
         act: fn(&SharedString, &mut App),
         cx: &mut Context<Self>,
     ) {
-        let cards = self.shown.cards().unwrap_or_default().1;
+        let (line, cards) = self.shown.cards().unwrap_or_default();
         if let Some(at) = cards.iter().position(|own| own == id) {
+            self.puts_away = Some(discriminant(&self.shown.lines[line].line));
             let chat = id.clone();
             self.wanted = Some(Wanted::Card { chat, at });
         }

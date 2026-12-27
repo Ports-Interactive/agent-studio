@@ -11,7 +11,7 @@ use super::{
     actions,
     board::Board,
     flights::Shared,
-    lines::{self, Placed, chat_key},
+    lines::{self, Line, Placed, chat_key},
     menus::{self, Of},
     reorder::{Drag, Press, Settled},
     state::{Mode, Scope, lists},
@@ -37,6 +37,7 @@ use places::Flow;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
+    mem::Discriminant,
     rc::Rc,
 };
 
@@ -105,6 +106,8 @@ pub struct List {
     seek: Entity<InputState>,
     press: Option<Press>,
     drag: Option<Drag>,
+    /// What the clicks of the pointer that follow one another put away, by the kind of its line.
+    puts_away: Option<Discriminant<Line>>,
     /// Escape puts what is dragged back, wherever the keyboard is meanwhile.
     escape: Option<Subscription>,
     /// The last press became a drag, whose click means nothing.
@@ -154,7 +157,8 @@ impl List {
             list.goes_elsewhere(cx);
         })
         .detach();
-        let keeps = Keeping::new(nav.read(cx).place().clone());
+        let now = cx.background_executor().now();
+        let keeps = Keeping::new(nav.read(cx).place().clone(), now);
         let seek = cx.new(|cx| InputState::new(window, cx).placeholder("Find in history"));
         let looks = known.clone();
         cx.observe(&seek, move |_, seek, cx| {
@@ -197,6 +201,7 @@ impl List {
             seek,
             press: None,
             drag: None,
+            puts_away: None,
             escape: None,
             dragged: false,
             drags: 0,
@@ -536,7 +541,7 @@ impl Render for List {
         if focused != self.focused {
             self.focused = focused.clone();
             if let Some(key) = &focused {
-                self.comes_with_keyboard(key);
+                self.comes_with_keyboard(key, cx);
             }
             if let Some(key) = &focused
                 && shows_focus(&self.handles[key], window)

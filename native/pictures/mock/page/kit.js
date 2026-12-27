@@ -10,7 +10,7 @@ const S = {
   page: 'chat', chat: 'tide', list: 'chats', deep: true, w: 1294, h: 860, visible: true,
   menu: null, dialogs: [], palette: null, edit: null, drag: null, toast: null, alerts: [], focus: '', peek: null, peekLook: false,
   panels: {}, scope: 'reply', folded: {}, shown: {}, find: null, sheet: false, drawer: false, naming: false,
-  tabs: [{ id: 't0', page: 'chat', chat: 'tide', keep: true }, { id: 't1', page: 'chat', chat: 'map', keep: true }], tab: 't0',
+  tabs: [{ id: 't0', page: 'chat', chat: 'tide', used: true }, { id: 't1', page: 'chat', chat: 'map', used: true }], tab: 't0',
   usage: 'limits', period: '7 days', costBy: 'Accounts', costOf: 'cost', costOnly: '', setting: 'accounts', flow: 'ship', screen: 'road', node: '', run: '',
   start: null, drafts: [], wires: [], feed: [], opts: {}, power: false, update: '', pace: 1, clock: 0,
 };

@@ -530,7 +530,11 @@ pub const ACTS: [Act; 19] = [
         pick(
             "A press in the list",
             "do.row",
-            &[(w("same"), "One passing tab"), (w("own"), "A tab each")],
+            &[
+                (w("same"), "The same tab"),
+                (w("passing"), "One passing tab"),
+                (w("own"), "A tab each"),
+            ],
         ),
     ),
     does(

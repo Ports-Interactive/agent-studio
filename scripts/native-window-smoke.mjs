@@ -1,13 +1,14 @@
 // Native check of the 2.0 window (docs/MIGRATION-2.0.md, ticket 2): a build of native/ with a QA
 // identity runs on a Windows desktop of its own and in a home of its own (native-app.mjs). It opens
 // on seeded chats, unfolds a day at the end of their list, shows one, opens and closes a call near the
-// end of another, shows the pictures an agent looked at, hides in the tray as its window closes, comes
-// back for a second launch, builds its window again, and ends once told not to stay in the tray. The chat
-// it snoozed is back at its next start.
+// end of another, has chats and pages take turns in the tab that shows, shows the pictures an agent looked
+// at, hides in the tray as its window closes, comes back for a second launch, builds its window again, and
+// ends once told not to stay in the tray. The chat it snoozed is back at its next start, where the list
+// closes up at once as its card is put away.
 //
 //   node scripts/native-window-smoke.mjs [--keep]   Builds first; --keep leaves the home and pictures.
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { writePng } from '../native/pictures/png.mjs';
 import {
@@ -103,7 +104,13 @@ function looked() {
   ];
   return { id, title: 'Look at the page', settings, createdAt, updatedAt: createdAt, messages };
 }
-const [first] = seedChats(data, 60, [worked(), looked()]);
+const [first, ...beside] = seedChats(data, 60, [worked(), looked()]);
+// The tabs of a window of 2.0.2, which kept each for what was done in it.
+const kept = [beside[0], first, beside[1]].map(({ id }) => ({
+  ...{ place: { page: 'chat', id }, keeps: true, shows: id === first.id },
+}));
+const values = { 'agent-studio.tabs': JSON.stringify({ version: 1, tabs: kept }) };
+writeFileSync(join(data, 'device-settings.json'), JSON.stringify({ version: 1, values }));
 const { desktop, start, close } = stage(home);
 try {
   const app = await start();
@@ -198,6 +205,31 @@ try {
   }
   pass('a call near the end of a chat opens and closes where it is');
 
+  // Chats, a new one and a page take turns in the tab that shows, whatever others are open.
+  const tabs = async (of = window) => {
+    const { y, height } = await of.find('Button', 'New tab');
+    const all = await of.parts('TabItem', /./);
+    return all.filter((tab) => tab.width && tab.y < y + height).map(({ name }) => name);
+  };
+  const turns = async (name) => {
+    const open = [beside[0].title, name, beside[1].title];
+    await until(`${name} alone in its tab`, async () => `${await tabs()}` === `${open}`);
+  };
+  const ctrl = async (key) => {
+    await window.activate();
+    await window.key(key.charCodeAt(0), [0x11, 0xa2]);
+  };
+  await turns('Read the menu');
+  await ctrl('N');
+  await turns('New chat');
+  await window.openChat('Read the menu');
+  await window.click('Button', 'Settings');
+  await turns('Settings');
+  await picture('tabs');
+  await ctrl('W');
+  await turns('Read the menu');
+  pass('chats, a new one and a page take turns in one tab, and a page that closes gives it back');
+
   // What an agent looked at its reader sees, beneath the line and whole once that is opened.
   await window.click('Button', /^Look at the page/);
   await window.click('Button', /^Work history/);
@@ -269,10 +301,28 @@ try {
   // The next start brings the snoozed chat back, and History has it atop the others still.
   const next = windowOf(desktop, await start());
   await next.find('Button', `${first.title}, Standalone, snoozed until now`);
+  assert.deepEqual(await tabs(next), [beside[0].title, 'Settings', beside[1].title]);
   await next.click('TabItem', /^History/);
   await stands(next);
   await next.picture(join(qa, 'pictures', 'snoozed-before.png'));
   pass('a snoozed chat is back at the next start, and stands atop History as before');
+
+  // Another chat stands beneath its card, which is put away with the pointer on it.
+  const other = 'Plan the release';
+  await next.click('Button', new RegExp(`^Move ${other}.* back to Chats$`));
+  await next.click('TabItem', /^Chats/);
+  const card = await next.find('Button', `${first.title}, Standalone, snoozed until now`);
+  const beneath = async () => (await next.find('Button', new RegExp(`^${other}`))).y;
+  const stood = await beneath();
+  await next.picture(join(qa, 'pictures', 'card.png'));
+  await next.click('Button', 'Leave it in History');
+  const came = await beneath();
+  assert(stood - came > 2 * card.height, `what is beneath came up by ${stood - came}`);
+  await next.picture(join(qa, 'pictures', 'card-put-away.png'));
+  // Room that was left would close as the pointer rests there.
+  await sleep(6000);
+  assert.equal(await beneath(), came, 'room was left where its card stood');
+  pass(`the list closes up as a card is put away, by ${stood - came} pixels at once`);
 } finally {
   close();
   await leaveHome(home);

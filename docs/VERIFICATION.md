@@ -1,5 +1,32 @@
 # Verification — 2026-09-08
 
+## Both of two messages that reach a chat at once show, on 2.0 — 2026-12-27
+
+The user, told that of two messages of other chats that reach a resting chat within about a second it answers both and shows the first alone, and asked whether to fix that next: "Yes"
+
+- Cause: a reply that is over stays among the running ones for one to five seconds more, while the app keeps its files for Undo, reads its account's usage once more, for which a CLI starts, and saves it. The chat's own CLI does not wait for that. Two real sessions of Claude Code 2.1.358 (Haiku) told when it goes on: 7 ms after the `result` of the first turn the second begins, and 551 ms after it prints its message, by which a turn is taken over. `Runs::adopt` took none while anything ran for the chat, so that turn went on unseen, with its answer. The same went for a message that came as a chat wrote its last words to its user, and for background work that reported right after a reply. The entry on Claude Code's own SendMessage below gives another cause, lines dropped as the process is put aside; those are only the first of a turn, which nothing needs.
+- Change in the core: such a turn runs at once beside a reply that is over. That one reads its account's usage no more, since the turn does as it ends, so it is saved within milliseconds, and the message and its answer join the chat right after it (`joins` in `peer_replies.rs`). What the user queued behind a reply that was stopped or failed is held for them though a turn followed it, and an app that quits takes no such turn any more.
+- Change in 2.0's window: Stop, and what a chat is shown to do, go by its newest reply. For the seconds in which a reply that had handed its work over to the next was still being saved, Stop could go to that one and leave the chat running.
+- Reviewed by GPT-6.3 Astra at max reasoning, from the request and the diff, and again after each change that led to:
+  - At first the turn waited until the reply before it was saved. Its hooks could have gone unanswered meanwhile, a third turn was lost, and its times were wrong.
+  - Then it showed at once, beside the one before it. Reading on, before the next review, told what that does: every sync with the phone takes a running reply that a later one follows for interrupted (`followedPast`), and would have shown it so for some seconds.
+  - Then it ran at once and showed as the other was saved, seconds later. In those seconds a Stop and a deletion missed it, a message sent right after a Stop went before it, and quitting could wait for it for good. So the seconds went.
+  - The last looks found orders of milliseconds in which a queued message still went after a Stop. Now a reply's end is noted before its place is free, and each step of a chat takes the ends itself and reads the queue after them (`step` in `sends/watch.rs`).
+- Left as they are, the last four as before:
+  - A reply that another turn follows within about a second has no last reading of its account, so its report leaves out what that would tell, such as the change of an extra-usage balance.
+  - A message that comes in the very moment its chat is deleted is answered to its end though the chat is gone.
+  - Where Undo waits for a WSL distribution that does not answer, the turn after that reply shows no sooner than it does. Where the page of 1.x loads again while two such turns join, their order can turn round.
+  - A chat switched to another account, whose first reply there was stopped before it began, takes a message for the session of the account before, and shows its answer as one of the new account's.
+  - A message that takes a reply over that waits for background work, and is refused at the usage limit before that one is saved, leaves its chat without a plan to go on.
+- Checks on Windows 11, beside other chats' builds, on the code merged with what landed the same day:
+  - Two real agents, Claude Code 2.1.358 (Haiku), in the real window on a desktop nobody sees (`scripts/native-messages-smoke.mjs`): the third time one writes twice at once, and the other's chat shows both messages, each with its answer. In two runs the second stood in the saved chat 78 and 204 ms after its turn began; it took 1.1 s while the usage was still read, and never came before.
+  - A check of the moment, whose agent had five background commands end 0.75 to 1 s apart: the chat shows each of the five reports its CLI's transcript holds, each with its answer. None of them came while the reply before was still saved.
+  - `native-started-chats-smoke`, and `native-reply-smoke`, whose queued message went by itself, but for its look at all a command printed, which the answer had folded away within a second, as before.
+  - The core: all its 1,550 tests, 114 opt-in ones ignored, and 223 of those this touches with `preserve_order`. Each of 13 parts of the fix was taken out in turn, and a test failed each time; the new tests passed in fourteen runs at once. Clippy with the server and 1.x's window, and `cargo fmt --check`.
+  - `native`: 1,993 tests, 23 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - The page: `npm run check`, 422 unit tests of those that read documents, rules or sources, and the six browser tests of such replies in Edge, one of them new.
+- Not exercised: a report of background work that comes while the reply before it is still saved, which goes the way of the messages above, a chat inside WSL, and a Mac.
+
 ## A reply says which skills it used and which memories it opened and wrote, on 2.0 — 2026-12-27
 
 The user: "I would like to see when a skill was used and which memories where consulted and written as first-class features which I can see at the end / on the summary of the reply". Of eleven ways in three steps, drawn on an artifact over replies of their own chats, they picked "1B, 2C, 3B": names on a line below the one that ends a reply, a tab of its own in the side panel, and what the model was given anyway set apart from what its agent opened itself.
@@ -94,7 +121,7 @@ The user, told that the side panel's Messages with other chats left these out: "
   - A reply that ends within the milliseconds a name takes to find keeps the name of the session, and no way to the chat.
   - A session in a terminal by the very name of a chat's is taken for that chat, and two WSL distributions whose sessions have one socket path mix up the envelopes in the sidebar, as before.
   - Two messages of before that nobody took are listed as sent, for their records say nothing else.
-  - Found by the first runs of the new check, and older than this: of two messages that reach a resting chat within a second it answers both and shows the first alone. Its second turn begins 25 ms after the first ends, while its process is put aside, which drops what the CLI says in that moment (`Process::park`).
+  - Found by the first runs of the new check, and older than this: of two messages that reach a resting chat within a second it answers both and shows the first alone. Its second turn begins 25 ms after the first ends. Fixed the same day, above, where its cause is.
 - Checks on Windows 11, beside other chats' builds, on the code merged with what landed the same day:
   - Two real agents, Claude Code 2.1.358 (Haiku), in the real window on a desktop nobody sees (`scripts/native-messages-smoke.mjs`, new): one writes to the other by the name of its session, and then by its pipe. Both are saved with their words and the chat they went to, that chat reads and answers each by itself, the lists of both have both, and a row leads to the other chat.
   - `native-started-chats-smoke`, and `native-reply-smoke` but for its look at all a command printed, which came too late three times: the answer followed within a second and folded that away.

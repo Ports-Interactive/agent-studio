@@ -252,18 +252,31 @@ fn has_failed(chat: &Row) -> bool {
     last.is_some_and(|last| last.status == Status::Error)
 }
 
+/// What a light is asked for.
+#[derive(Clone, Copy, PartialEq)]
+enum For {
+    Row,
+    Itself,
+    Now,
+}
+
 /// The light of the chat `id`: of a comparison, that of the run that speaks for it.
 pub fn of(id: &SharedString, cx: &mut App) -> Light {
-    of_chat(id, true, cx)
+    of_chat(id, For::Row, cx)
 }
 
 /// That of the chat `id` by itself, though it is a run of a comparison.
 pub fn alone(id: &SharedString, cx: &mut App) -> Light {
-    of_chat(id, false, cx)
+    of_chat(id, For::Itself, cx)
 }
 
-fn of_chat(id: &SharedString, compared: bool, cx: &mut App) -> Light {
-    let light = told(id, compared, cx);
+/// That by which it stands in Now, where the app's own compaction of a chat at rest moves it nowhere.
+pub fn in_now(id: &SharedString, cx: &mut App) -> Light {
+    of_chat(id, For::Now, cx)
+}
+
+fn of_chat(id: &SharedString, what: For, cx: &mut App) -> Light {
+    let light = told(id, what, cx);
     Light {
         rings: cx.own().row.plan,
         of: Some(id.clone()),
@@ -271,7 +284,7 @@ fn of_chat(id: &SharedString, compared: bool, cx: &mut App) -> Light {
     }
 }
 
-fn told(id: &SharedString, compared: bool, cx: &mut App) -> Light {
+fn told(id: &SharedString, what: For, cx: &mut App) -> Light {
     let board = board(cx);
     let watch = watch(cx);
     let model = cx.model().clone();
@@ -281,9 +294,9 @@ fn told(id: &SharedString, compared: bool, cx: &mut App) -> Light {
     };
     let now = cx.now();
     let board = board.borrow();
-    let runs = match compared {
-        true => board.compared.runs(id),
-        false => vec![id.clone()],
+    let runs = match what {
+        For::Itself => vec![id.clone()],
+        For::Row | For::Now => board.compared.runs(id),
     };
     // Something its user has not seen. What a chat did for the one that started it is that one's to tell.
     let is_news = |run: &SharedString| {
@@ -300,6 +313,7 @@ fn told(id: &SharedString, compared: bool, cx: &mut App) -> Light {
         ..Light::new(Some(state), why, mail.clone())
     };
     let reply = voice.running();
+    let reply = reply.filter(|reply| what != For::Now || !reply.idle_compact);
     let monitored = watch.read(cx).monitored();
     let is_kept = runs.iter().any(|run| monitored.contains(run));
     // The app compacts a chat at rest too, whose agent goes through nothing.

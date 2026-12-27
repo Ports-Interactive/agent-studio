@@ -666,6 +666,53 @@ fn a_card_has_its_chat_read_once(cx: &mut TestAppContext) {
     assert!(!is_held("b", cx));
 }
 
+/// The app compacts a chat at rest by itself, an hour after it was used: that moves it nowhere, whether it was read or
+/// not, and is no work to count.
+#[gpui_kit::test]
+fn one_the_app_compacts_by_itself_stays_where_it_is(cx: &mut TestAppContext) {
+    let chats = vec![
+        chat("new", "new", "14:58", runs(json!({}))),
+        chat("read", "read", "14:00", json!({})),
+    ];
+    let (staged, cx) = open(chats, json!({}), cx);
+    staged.ends("new-run", "complete");
+    settle(cx);
+    let stand = |cx: &mut VisualTestContext| {
+        assert_eq!(column("done", cx), ["new"]);
+        assert_eq!(column("read", cx), ["read"]);
+        is_read("Now, 0 need you, 0 working, 0 waiting, 1 finished", cx);
+    };
+    stand(cx);
+    for status in ["running", "complete"] {
+        went("");
+        for id in ["new", "read"] {
+            let mut synced = staged.chat(id).unwrap();
+            let messages = synced["messages"].as_array_mut().unwrap();
+            messages.truncate(2);
+            let reply = json!({ "status": status, "idleCompact": true, "compact": true });
+            let synced = then(synced, json!({ "idleCompact": true }), reply);
+            let file = format!("{id}-{status}");
+            let taken = json!({ "chats": [{ "id": id, "file": file, "chat": synced }] });
+            staged.answers("adopt_chats", move |_| Ok(taken.clone()));
+            cx.update(|_, cx| {
+                let client = cx.model().client.clone();
+                client.tell("studio-sync", &json!({ "chats": [id] }), cx);
+            });
+            settle(cx);
+        }
+        let ran = cx.update(|_, cx| {
+            let workspace = cx.model().workspace.read(cx);
+            workspace.row("read").unwrap().running().is_some()
+        });
+        assert_eq!(ran, status == "running");
+        stand(cx);
+        let film = FILM.with_borrow(Clone::clone);
+        assert_eq!(went("new"), ["done"]);
+        FILM.set(film);
+        assert_eq!(went("read"), ["read"]);
+    }
+}
+
 /// A comparison stands by the run that speaks for it, whose steps, limit and failure are told, and it is read with
 /// all of its runs.
 #[gpui_kit::test]
@@ -1155,7 +1202,8 @@ fn a_chat_keeps_its_steps_through_whatever_it_waits_for(cx: &mut TestAppContext)
         chats
     };
     assert_eq!(sorted("wait", cx), ["builds", "watches"]);
-    assert_eq!(sorted("work", cx), ["acts", "asked", "compacted"]);
+    assert_eq!(sorted("work", cx), ["acts", "asked"]);
+    assert_eq!(sorted("read", cx), ["compacted"]);
     let keeps = |id: &str, cx: &mut VisualTestContext| {
         let bar = place(&format!("now/plan/{id}"), cx).is_some();
         let light = cx.update(|_, cx| sidebar::light_of(&id.to_owned().into(), cx));

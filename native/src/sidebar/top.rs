@@ -101,10 +101,10 @@ pub(super) fn top(cx: &App) -> El {
 pub fn standings(cx: &mut App) -> Vec<(Option<Standing>, SharedString, lights::Light)> {
     let mut all = Vec::new();
     for id in lights::active_chats(cx) {
-        let light = lights::of(&id, cx);
+        let light = lights::in_now(&id, cx);
         all.push((light.state.map(Standing::of), id.clone(), light));
         for started in lights::under(&id, cx) {
-            let light = lights::of(&started, cx);
+            let light = lights::in_now(&started, cx);
             let needs = Some(Standing::Needs);
             all.extend(light.needs().then_some((needs, started, light)));
         }

@@ -739,14 +739,15 @@ fn a_chat_that_changed_while_it_was_read_is_not_compacted(cx: &mut TestAppContex
         let workspace = cx.model().workspace.clone();
         workspace.update(cx, |workspace, cx| {
             let another = |raw: &mut serde_json::Map<String, Value>| {
-                raw["settings"]["connectionId"] = "another".into();
+                raw["settings"] = codex();
             };
             workspace.change_chat("one", another, cx);
         });
     });
-    compacts["settings"]["connectionId"] = "another".into();
+    compacts["settings"] = codex();
     stand.app.release("adopt_chats", Ok(hands("one", compacts)));
     settle(stand.cx);
+    assert!(stand.told().unwrap().starts_with("Compaction needs"));
     assert!(stand.sent().is_empty());
     assert!(!stand.cx.update(|_, cx| history::is_busy("one", cx)));
 }

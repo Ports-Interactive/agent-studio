@@ -1407,14 +1407,20 @@ impl Element for El {
         // How far what is in it reaches, but for what stands still over it.
         let size = match self.scrolls {
             true => {
-                let kids = laid.ids.iter().zip(&laid.kids);
-                let kids = kids.filter(|(_, kid)| !kid.still);
-                let kids = kids.map(|(id, _)| window.layout_bounds(*id));
-                let kids: SmallVec<[Bounds<Pixels>; 8]> = kids.collect();
-                let reach = kids.iter().copied().reduce(|reach, own| reach.union(&own));
+                let mut reach = None::<Bounds<Pixels>>;
+                let mut each = Vec::new();
+                for (id, kid) in laid.ids.iter().zip(&laid.kids) {
+                    if !kid.still {
+                        let own = window.layout_bounds(*id);
+                        reach = Some(reach.map_or(own, |reach| reach.union(&own)));
+                        if self.laid.is_some() {
+                            each.push(own);
+                        }
+                    }
+                }
                 let inside = paint::inside(&computed, bounds - by, window);
                 if let Some(told) = &self.laid {
-                    told(inside, &kids, window, cx);
+                    told(inside, &each, window, cx);
                 }
                 let from = |reach: Bounds<Pixels>| reach.bottom_right() - inside.origin;
                 reach.map_or(bounds.size, |reach| {

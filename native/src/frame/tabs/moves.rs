@@ -1,19 +1,19 @@
 //! What moves the strip of tabs beside the wheel. The one that shows comes into sight as it does, and
 //! stays there as the window gets narrower and others open and close, but not for whoever scrolled it
 //! away. One that is held changes places with those it passes, and has the strip go on at its ends.
-use super::{TopTabs, strip::Strip};
+use super::{
+    TopTabs,
+    strip::{Drawn, Strip},
+};
 use crate::{
     model::{HasModel, Place},
     ui::Mover,
 };
 use gpui_kit::{
-    App, Bounds, Context, IntoElement, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    Styled as _, Window, canvas, px,
+    App, Bounds, Context, IntoElement, MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Styled as _, Window, canvas, px,
 };
-use std::{
-    ops::Range,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 /// So far from where it was taken a tab is dragged, and no longer pressed.
 const DRAGS: Pixels = px(5.);
@@ -51,21 +51,25 @@ pub struct Laid {
     pub strip: Strip,
     /// Their ids, in their order.
     pub ids: Vec<u64>,
-    /// Which of them showed, and what in it.
+    /// Which of them showed, and what in it, unless that one is to come into sight again.
     at: usize,
     shows: Option<(u64, Place)>,
-    /// Those out of sight at either end.
-    out: [Range<usize>; 2],
+    drawn: Drawn,
     /// The bar they stand in.
     pub bar: Bounds<Pixels>,
 }
 
 impl Laid {
-    /// Those out of sight, where it was these that were laid out.
-    pub fn out_of(&self, ids: &[u64]) -> [Range<usize>; 2] {
-        match self.ids == ids {
-            true => self.out.clone(),
-            false => [0..0, ids.len()..ids.len()],
+    /// How that has `count` tabs drawn. As many lie as these did, whichever they are; of others nobody knows
+    /// yet which are out of sight.
+    pub fn draws(&self, count: usize) -> Drawn {
+        let drawn = self.drawn.clone();
+        match self.ids.len() == count {
+            true => drawn,
+            false => Drawn {
+                out: [0..0, count..count],
+                ..drawn
+            },
         }
     }
 }
@@ -101,14 +105,20 @@ impl TopTabs {
         -self.scroll.offset().x
     }
 
+    /// Has the tab that is gone to come into sight, though it may be the one that shows.
+    pub(super) fn seeks(&mut self, cx: &mut Context<Self>) {
+        self.laid.borrow_mut().shows = None;
+        cx.notify();
+    }
+
     /// What there is to do once the tabs `ids`, of which `now` shows, were laid out, and before they are
-    /// placed. `drawn` are those that are drawn as out of sight: where others are, that is drawn again before
-    /// it shows.
+    /// placed. They were `drawn` as they lay before: where that is another now, they are drawn again before
+    /// they show.
     pub(super) fn arranges(
         &self,
         ids: Vec<u64>,
         now: u64,
-        drawn: [Range<usize>; 2],
+        drawn: Drawn,
         mover: Mover,
         cx: &App,
     ) -> impl Fn(Bounds<Pixels>, &[Bounds<Pixels>], &mut Window, &mut App) + use<> {
@@ -118,7 +128,7 @@ impl TopTabs {
         move |view, tabs, window, cx| {
             let mut laid = laid.borrow_mut();
             let mut own = Laid {
-                strip: Strip::new(view, tabs),
+                strip: Strip::new(view, tabs, window.scale_factor()),
                 ids: ids.clone(),
                 at,
                 shows: Some((now, place.clone())),
@@ -134,8 +144,8 @@ impl TopTabs {
                 None => {}
             }
             let past = mover.past().clamp(px(0.), own.strip.most());
-            own.out = own.strip.out(past);
-            if own.out != drawn {
+            own.drawn = own.strip.drawn(past);
+            if own.drawn != drawn {
                 let view = window.current_view();
                 window.defer(cx, move |_, cx| cx.notify(view));
             }
@@ -143,59 +153,63 @@ impl TopTabs {
         }
     }
 
-    /// Hears where the pointer goes while a tab is held, and as it leaves those that wait for that.
+    /// Hears what the pointer does, and always: a press, where it goes from there and the release may all come
+    /// before the next frame.
     pub(super) fn follows(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let own = cx.weak_entity();
-        let (held, stays) = (self.held.is_some(), self.stays.is_some());
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {
-                if held || stays {
-                    let tabs = own.clone();
-                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                        if phase.capture() {
-                            let at = event.position;
-                            let _ = tabs.update(cx, |tabs, cx| {
-                                tabs.leaves(Some(at), cx);
-                                tabs.drags(at.x, window, cx);
-                            });
-                        }
-                    });
-                    let tabs = own.clone();
-                    window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
-                        if phase.capture() {
-                            let _ = tabs.update(cx, |tabs, cx| tabs.leaves(None, cx));
-                        }
-                    });
-                }
-                if !held {
-                    return;
-                }
                 let tabs = own.clone();
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
-                    if !phase.bubble() {
-                        return;
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase.capture() {
+                        let _ = tabs.update(cx, |tabs, cx| tabs.hears(event, window, cx));
                     }
-                    // The press that comes of it is heard first.
-                    let tabs = tabs.clone();
-                    window.defer(cx, move |_, cx| {
-                        let _ = tabs.update(cx, |tabs, cx| {
-                            if tabs.held.take().is_some() {
-                                cx.notify();
-                            }
+                });
+                let tabs = own.clone();
+                window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                    if phase.capture() {
+                        let _ = tabs.update(cx, |tabs, cx| tabs.leaves(None, cx));
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                    if phase.capture() {
+                        // The press that comes of it is heard first.
+                        let tabs = own.clone();
+                        window.defer(cx, move |_, cx| {
+                            let _ = tabs.update(cx, |tabs, cx| tabs.lets_go(cx));
                         });
-                    });
+                    }
                 });
             },
         )
         .absolute()
     }
 
+    fn hears(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.leaves(Some(event.position), cx);
+        match event.pressed_button {
+            Some(MouseButton::Left) => self.drags(event.position.x, window, cx),
+            // It was let go of where nobody told of it.
+            _ => self.lets_go(cx),
+        }
+    }
+
+    fn lets_go(&mut self, cx: &mut Context<Self>) {
+        if self.held.take().is_some_and(|held| held.moved) {
+            cx.notify();
+        }
+    }
+
     /// The pointer is at `at`, or out of the window: past the bar the tabs that waited for it take all the
     /// room there is.
     fn leaves(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        if self.stays.is_none() {
+            return;
+        }
         let bar = self.laid.borrow().bar;
-        if at.is_none_or(|at| !bar.contains(&at)) && self.stays.take().is_some() {
+        if at.is_none_or(|at| !bar.contains(&at)) {
+            self.stays = None;
             cx.notify();
         }
     }
@@ -214,21 +228,19 @@ impl TopTabs {
         cx.notify();
     }
 
-    /// Has the tab that is held stand where the one under the pointer does.
+    /// Has the tab that is held stand where the one under the pointer does. As many lie as they did, whichever
+    /// of them stands where: several may be passed before that is laid out again.
     fn passes(&self, cx: &mut Context<Self>) {
         let Some(held) = &self.held else {
             return;
         };
         let nav = cx.model().nav.clone();
         let to = {
-            let laid = self.laid.borrow();
-            // One that has just moved lies elsewhere only once that is laid out.
-            let ids = nav.read(cx).tabs().iter().map(|tab| tab.id);
-            let is_laid = ids.eq(laid.ids.iter().copied());
-            let own = laid.ids.iter().position(|id| *id == held.id);
-            let own = own.filter(|_| is_laid);
+            let (laid, tabs) = (self.laid.borrow(), nav.read(cx).tabs());
+            let own = tabs.iter().position(|tab| tab.id == held.id);
+            let own = own.filter(|_| tabs.len() == laid.ids.len());
             let to = own.and_then(|own| laid.strip.passes(own, held.at, self.past()));
-            to.map(|to| laid.ids[to])
+            to.map(|to| tabs[to].id)
         };
         if let Some(to) = to {
             let id = held.id;

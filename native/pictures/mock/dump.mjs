@@ -78,7 +78,7 @@ export const PLACES = {
   changes: 'showTab("changes")',
   pr: 'showTab("results",{kind:"pr",id:209})',
   question: 'openChat("map",{focus:false})',
-  plan: 'openChat("forecast",{focus:false})',
+  plan: 'openChat("offline",{focus:false})',
   limit: 'openChat("last",{focus:false})',
   failed: 'openChat("server",{focus:false})',
   map: 'S.changesAs="map";showTab("changes")',

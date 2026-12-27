@@ -2,18 +2,23 @@
 //! that goes on in one of them. Past the narrowest they scroll, and each end counts those out of sight.
 use super::{chat, chats_of, open};
 use crate::{
+    look,
     model::{HasModel, How, Nav, Place},
-    testing::{click, keys, place, places, reads, settle, turn, wheel},
+    testing::{click, focused, keys, place, places, reads, settle, turn, wheel},
+    ui::Measures,
 };
 use gpui_kit::{
-    Bounds, Context, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
-    point, px, size,
+    Bounds, Context, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, accesskit, point, px, size,
 };
 use serde_json::json;
 
 /// As narrow as the sheet lets a tab get, and as wide.
 const LEAST: f32 = 120.;
 const FULL: f32 = 212.;
+/// So much at the left lies beneath what counts those there, whose button is a part of that.
+const COVERS: f32 = 72.;
 
 fn on(chat: &str) -> Place {
     Place::Chat(chat.to_owned().into())
@@ -69,9 +74,11 @@ fn with_tabs(count: usize, cx: &mut TestAppContext) -> &mut VisualTestContext {
     let chats = names.iter().enumerate();
     let chats = chats.map(|(at, id)| chat(id, "14:00", json!({ "title": title(at) })));
     let (_, cx) = open(chats_of(chats.collect(), json!({})), on(&names[0]), cx);
-    for id in &names[1..] {
-        opens_apart(on(id), cx);
-    }
+    nav(cx, |nav, cx| {
+        for id in &names[1..] {
+            nav.go_as(on(id), How { apart: true }, cx);
+        }
+    });
     cx
 }
 
@@ -106,10 +113,19 @@ fn strip(cx: &mut VisualTestContext) -> Strip {
 
 /// Whether the tab at `at` lies whole in the strip, with nothing of what counts the others over it.
 fn is_clear(at: usize, cx: &mut VisualTestContext) -> bool {
-    let (strip, tab) = (strip(cx), tabs(cx)[at]);
-    let from = strip.before.1.map_or(strip.view.left(), |own| own.right());
-    let to = strip.after.1.map_or(strip.view.right(), |own| own.left());
-    tab.left() >= from - px(0.1) && tab.right() <= to + px(0.1)
+    let tab = tabs(cx)[at];
+    lies_clear(tab, cx)
+}
+
+fn lies_clear(own: Bounds<Pixels>, cx: &mut VisualTestContext) -> bool {
+    let strip = strip(cx);
+    let view = strip.view;
+    // Where there is less beside the tab that shows, it is the button alone.
+    let covers = COVERS.min((view.size.width.as_f32() - LEAST) / 2.);
+    let covers = |own: Bounds<Pixels>| own.right().max(view.left() + px(covers));
+    let from = strip.before.1.map_or(view.left(), covers);
+    let to = strip.after.1.map_or(view.right(), |own| own.left());
+    own.left() >= from - px(0.1) && own.right() <= to + px(0.1)
 }
 
 /// How far the strip is scrolled: where its first tab lies.
@@ -300,37 +316,55 @@ fn a_press_on_a_count_lists_those_out_of_sight(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_others_wait_for_the_pointer_after_it_closed_one(cx: &mut TestAppContext) {
     let cx = with_tabs(6, cx);
-    let wide = widths(cx)[0];
-    assert!(wide > LEAST && wide < FULL, "{wide}");
+    let are = |wide: f32, cx: &mut VisualTestContext| {
+        let all = widths(cx);
+        all.iter().all(|own| (own - wide).abs() < 0.05)
+    };
+    let leaves = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(point(px(700.), px(500.)), None, Modifiers::default());
+        settle(cx);
+    };
+    let of_six = widths(cx)[0];
+    assert!(of_six > LEAST && of_six < FULL, "{of_six}");
     let all = ids(cx);
     let at = place(&format!("close-tab-{}", all[1]), cx).unwrap();
     for (gone, next) in [(all[1], all[2]), (all[2], all[3])] {
         click(&format!("close-tab-{gone}"), cx);
-        assert!(widths(cx).iter().all(|own| (own - wide).abs() < 0.05));
+        assert!(are(of_six, cx), "{:?}", widths(cx));
         assert_eq!(place(&format!("close-tab-{next}"), cx), Some(at));
     }
+    // Another that opens has all of them take the room at once, with the pointer still there.
+    click("new-tab", cx);
+    let of_five = widths(cx)[0];
+    assert!(
+        of_five > of_six + 20. && are(of_five, cx),
+        "{:?}",
+        widths(cx)
+    );
     // It leaves for the page.
-    cx.simulate_mouse_move(point(px(700.), px(500.)), None, Modifiers::default());
-    settle(cx);
-    assert!(widths(cx)[0] > wide + 20., "{:?}", widths(cx));
-    // The middle button does the same, and another that opens has the room at once.
-    let cx_wide = widths(cx)[0];
+    let first = ids(cx)[0];
+    click(&format!("close-tab-{first}"), cx);
+    assert!(are(of_five, cx), "{:?}", widths(cx));
+    leaves(cx);
+    let of_four = widths(cx)[0];
+    assert!(
+        of_four > of_five + 20. && are(of_four, cx),
+        "{:?}",
+        widths(cx)
+    );
+    // The middle button does the same.
     opens_apart(Place::Usage, cx);
-    opens_apart(Place::Now, cx);
-    let wide = widths(cx)[0];
-    assert!(wide < cx_wide);
     let closed = tabs(cx)[2].center();
     middle(closed, cx);
-    assert_eq!(widths(cx).len(), 5);
-    assert!(widths(cx).iter().all(|own| (own - wide).abs() < 0.05));
-    opens_apart(Place::Settings, cx);
-    opens_apart(Place::NewChat, cx);
-    let all = widths(cx);
-    assert!(all.iter().all(|own| (own - all[0]).abs() < 0.05) && all[0] < wide);
+    assert_eq!(ids(cx).len(), 4);
+    assert!(are(of_five, cx), "{:?}", widths(cx));
+    leaves(cx);
+    assert!(are(of_four, cx), "{:?}", widths(cx));
     // Without the pointer nobody waits.
-    let wide = widths(cx)[0];
+    opens_apart(Place::Now, cx);
+    assert!(are(of_five, cx), "{:?}", widths(cx));
     keys("ctrl-w", cx);
-    assert!(widths(cx)[0] > wide);
+    assert!(are(of_four, cx), "{:?}", widths(cx));
 }
 
 /// The one that shows is not lost as the window gets narrower or others go, but it stays away for whoever
@@ -366,17 +400,23 @@ fn the_tabs_of_the_last_time_stand_at_once(cx: &mut TestAppContext) {
         .collect();
     let kept = json!({ "version": 2, "tabs": kept }).to_string();
     cx.update(|_, cx| {
+        cx.global_mut::<Measures>().0.clear();
         let nav = cx.model().nav.clone();
         nav.update(cx, |nav, cx| {
             let shown = nav.read_tabs(&kept, |_| true, cx);
             nav.go(shown.unwrap(), cx);
         });
     });
-    cx.run_until_parked();
+    // As it was drawn, with nothing asking for another frame.
     let stands = |cx: &mut VisualTestContext| {
-        let [view, before, after] =
-            ["tabs-strip", "tabs-before", "tabs-after"].map(|name| place(name, cx).unwrap());
-        (view, before, after, tabs(cx))
+        let all = cx.update(|_, cx| cx.global::<Measures>().0.clone());
+        let own = |name: &str| *all.get(name).unwrap_or_else(|| panic!("no {name}"));
+        let ends = ["tabs-strip", "tabs-before", "tabs-after"].map(own);
+        let ids = ids(cx).into_iter();
+        (
+            ends,
+            ids.map(|id| own(&format!("tab-{id}"))).collect::<Vec<_>>(),
+        )
     };
     let first = stands(cx);
     assert_eq!(shows(cx), 9);
@@ -454,13 +494,47 @@ fn press(at: Point<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
 }
 
-fn drag(to: Point<Pixels>, cx: &mut VisualTestContext) {
-    let held = Some(MouseButton::Left);
-    // Several moves come to a frame, as from a mouse that tells a thousand times a second.
-    for _ in 0..3 {
-        cx.simulate_mouse_move(to, held, Modifiers::default());
-    }
+fn pressed(position: Point<Pixels>) -> PlatformInput {
+    let event = MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        click_count: 1,
+        ..MouseDownEvent::default()
+    };
+    event.to_platform_input()
+}
+
+fn dragged(position: Point<Pixels>) -> PlatformInput {
+    let event = MouseMoveEvent {
+        position,
+        pressed_button: Some(MouseButton::Left),
+        ..MouseMoveEvent::default()
+    };
+    event.to_platform_input()
+}
+
+fn let_go(position: Point<Pixels>) -> PlatformInput {
+    let event = MouseUpEvent {
+        position,
+        button: MouseButton::Left,
+        click_count: 1,
+        ..MouseUpEvent::default()
+    };
+    event.to_platform_input()
+}
+
+/// All of these come before the next frame, as from a mouse that tells a thousand times a second.
+fn at_once(events: impl IntoIterator<Item = PlatformInput>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        for event in events {
+            window.dispatch_event(event, cx);
+        }
+    });
     settle(cx);
+}
+
+fn drag(to: Point<Pixels>, cx: &mut VisualTestContext) {
+    at_once([dragged(to), dragged(to), dragged(to)], cx);
 }
 
 #[gpui_kit::test]
@@ -505,23 +579,351 @@ fn a_tab_is_dragged_among_the_others(cx: &mut TestAppContext) {
     assert_eq!(tabs(cx), stands);
 }
 
-/// Every tab can be come to with the keyboard, and lies clear of what counts the others as it is.
+/// A quick hand passes several between two frames, and lets go of it over the last of those.
 #[gpui_kit::test]
-fn the_keyboard_brings_a_tab_into_sight(cx: &mut TestAppContext) {
+fn a_tab_is_dragged_as_fast_as_the_hand(cx: &mut TestAppContext) {
     let cx = with_tabs(14, cx);
     nav(cx, |nav, cx| nav.go(on("0-chat"), cx));
-    let mut came = Vec::new();
-    for _ in 0..300 {
-        keys("tab", cx);
-        let Some(name) = super::on(cx) else { continue };
-        if let Some(title) = name.strip_prefix("Tab Number ") {
-            let at: usize = title.split(' ').next().unwrap().parse().unwrap();
-            assert!(is_clear(at, cx), "{at} is not clear");
-            came.push(at);
+    let (before, lies) = (ids(cx), tabs(cx));
+    let at = |tab: usize| {
+        let own = lies[tab];
+        point(own.left() + own.size.width * 0.6, own.center().y)
+    };
+    press(at(1), cx);
+    at_once(
+        [2, 3, 4]
+            .map(|tab| dragged(at(tab)))
+            .into_iter()
+            .chain([let_go(at(4))]),
+        cx,
+    );
+    let [first, held, second, third, fourth, ..] = before[..] else {
+        unreachable!()
+    };
+    assert_eq!(ids(cx)[..5], [first, second, third, fourth, held]);
+    // And back, with nothing else between.
+    press(at(4), cx);
+    let left = |tab: usize| at(tab) - point(lies[tab].size.width * 0.2, px(0.));
+    at_once(
+        [3, 2, 1]
+            .map(|tab| dragged(left(tab)))
+            .into_iter()
+            .chain([let_go(left(1))]),
+        cx,
+    );
+    assert_eq!(ids(cx), before);
+}
+
+/// It is held no longer than the button is down, whatever of that comes before the next frame or never.
+#[gpui_kit::test]
+fn a_tab_that_was_let_go_of_stays_where_it_is(cx: &mut TestAppContext) {
+    let cx = with_tabs(6, cx);
+    let (before, lies) = (ids(cx), tabs(cx));
+    let [from, to] = [lies[1].center(), lies[4].center() + point(px(9.), px(0.))];
+    let passes = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(to, None, Modifiers::default());
+        settle(cx);
+        cx.simulate_mouse_move(from, None, Modifiers::default());
+        settle(cx);
+        cx.simulate_mouse_move(to, None, Modifiers::default());
+        settle(cx);
+    };
+    at_once([pressed(from), let_go(from)], cx);
+    passes(cx);
+    assert_eq!(ids(cx), before);
+    // Another program took the pointer, and the release with it.
+    at_once([pressed(from)], cx);
+    passes(cx);
+    assert_eq!(ids(cx), before);
+    // Nor is it held again by a button that is pressed elsewhere since.
+    at_once([dragged(to), dragged(from), dragged(to)], cx);
+    assert_eq!(ids(cx), before);
+}
+
+/// Every tab can be come to with the keyboard, and so can what closes it, back and forth, and each lies
+/// clear of what counts the others as it is.
+#[gpui_kit::test]
+fn the_keyboard_brings_a_tab_into_sight(cx: &mut TestAppContext) {
+    let cx = with_tabs(10, cx);
+    let ids = ids(cx);
+    // What has the keyboard in the strip: a tab by where it stands, or what closes that. It is there at once.
+    let goes = |key: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        let closes = focused(cx).and_then(|own| own.strip_prefix("close-tab-")?.parse().ok());
+        let on = match closes {
+            Some(id) => (ids.iter().position(|own: &u64| *own == id)?, true),
+            None => {
+                let name = super::on(cx)?;
+                let title = name.strip_prefix("Tab Number ")?;
+                (title.split(' ').next()?.parse().ok()?, false)
+            }
+        };
+        let own = match on {
+            (at, true) => place(&format!("close-tab-{}", ids[at]), cx).unwrap(),
+            (at, false) => tabs(cx)[at],
+        };
+        assert!(lies_clear(own, cx), "{on:?} at {own:?} after {key}");
+        Some(on)
+    };
+    let all: Vec<_> = (0..10).flat_map(|at| [(at, false), (at, true)]).collect();
+    // From the message up to the one that shows, which is the last.
+    click("message", cx);
+    let last = (0..60).find_map(|_| goes("shift-tab", cx));
+    assert_eq!(last, all.last().copied());
+    for on in all.iter().rev().skip(1) {
+        assert_eq!(goes("shift-tab", cx), Some(*on));
+    }
+    for on in &all[1..] {
+        assert_eq!(goes("tab", cx), Some(*on));
+    }
+}
+
+/// Has assistive technology press the tab at `at`, or what closes it.
+fn pressed_by_reader(at: usize, closes: bool, cx: &mut VisualTestContext) {
+    let tree = super::tree(cx);
+    let nodes = tree["nodes"].as_object().unwrap();
+    let mut lists = nodes
+        .values()
+        .filter(|node| node["aria"]["role"] == "TabList");
+    let list = lists.find(|node| node["aria"]["label"] == "Open");
+    // Each tab is followed by what closes it.
+    let own = &list.expect("the strip")["children"][at * 2 + usize::from(closes)];
+    let own = &nodes[own.as_str().unwrap()];
+    let role = if closes { "Button" } else { "Tab" };
+    assert_eq!(own["aria"]["role"], role);
+    let node = own["accesskit_id"].as_str().unwrap().parse().unwrap();
+    cx.simulate_accessibility_action(accesskit::NodeId(node), accesskit::Action::Click);
+    settle(cx);
+}
+
+/// A tab beneath what counts the others is pressed all the same by whoever does not see that, and so is what
+/// closes it.
+#[gpui_kit::test]
+fn assistive_technology_presses_a_tab_beneath_a_count(cx: &mut TestAppContext) {
+    let cx = with_tabs(14, cx);
+    let mut left: Vec<String> = (0..14).map(|at| format!("{at}-chat")).collect();
+    let goes = |to: &str, cx: &mut VisualTestContext| nav(cx, |nav, cx| nav.go(on(to), cx));
+    for (at, closes) in [(5, false), (4, true), (5, true), (2, false), (3, true)] {
+        // Come to from the right it has the one before beneath the count, but for the end of that.
+        goes(left.last().unwrap(), cx);
+        goes(&left[at + 1], cx);
+        let count = strip(cx).before.1.expect("what counts them");
+        let own = tabs(cx)[at];
+        assert!(own.left() < count.left() && own.right() > count.right());
+        pressed_by_reader(at, closes, cx);
+        if closes {
+            left.remove(at);
         }
-        if came.last() == Some(&13) {
-            break;
+        assert_eq!(ids(cx).len(), left.len());
+        assert!(
+            left.iter().all(|id| is_open(id, cx)),
+            "{at} went for another"
+        );
+        assert_eq!(shows(cx), at);
+        assert!(closes || is_clear(at, cx), "{at}");
+    }
+    // One that is out of sight all of it is as well.
+    goes(&left[0], cx);
+    pressed_by_reader(9, false, cx);
+    assert_eq!(shows(cx), 9);
+    assert!(is_clear(9, cx));
+}
+
+/// A press of the middle button is of what it began on: whatever comes under the pointer before it is let go
+/// of stays.
+#[gpui_kit::test]
+fn the_middle_button_closes_what_it_was_pressed_on(cx: &mut TestAppContext) {
+    let cx = with_tabs(14, cx);
+    nav(cx, |nav, cx| nav.go(on("0-chat"), cx));
+    let none = Modifiers::default();
+    let before = ids(cx);
+    let at = tabs(cx)[2].center();
+    cx.simulate_mouse_move(at, None, none);
+    cx.simulate_mouse_down(at, MouseButton::Middle, none);
+    turn(&format!("tab-{}", before[2]), 3., cx);
+    assert!(!tabs(cx)[2].contains(&at), "the strip went on");
+    cx.simulate_mouse_up(at, MouseButton::Middle, none);
+    settle(cx);
+    assert_eq!(ids(cx), before);
+    // The same goes for the list of those out of sight.
+    click("tabs-after", cx);
+    let line = |at: usize, cx: &mut VisualTestContext| {
+        let own = format!("tab-line-{}", before[at]);
+        place(&own, cx).expect("a line").center()
+    };
+    let [from, to] = [12, 10].map(|at| line(at, cx));
+    cx.simulate_mouse_move(from, None, none);
+    cx.simulate_mouse_down(from, MouseButton::Middle, none);
+    cx.simulate_mouse_move(to, Some(MouseButton::Middle), none);
+    cx.simulate_mouse_up(to, MouseButton::Middle, none);
+    settle(cx);
+    assert_eq!(ids(cx), before);
+    keys("escape", cx);
+    // And for the chats at the side.
+    let [from, to] = [3, 5].map(|at| place(&format!("chat:{at}-chat"), cx).unwrap().center());
+    let count = ids(cx).len();
+    let gone = ids(cx)[3..6].to_vec();
+    for id in gone {
+        nav(cx, |nav, cx| nav.close_tab(id, cx));
+    }
+    cx.simulate_mouse_move(from, None, none);
+    cx.simulate_mouse_down(from, MouseButton::Middle, none);
+    cx.simulate_mouse_move(to, Some(MouseButton::Middle), none);
+    cx.simulate_mouse_up(to, MouseButton::Middle, none);
+    settle(cx);
+    assert_eq!(ids(cx).len(), count - 3);
+}
+
+/// What counts those to the left lies over the end of the one there, and with it over what closes that.
+#[gpui_kit::test]
+fn nothing_is_pressed_through_what_counts_the_others(cx: &mut TestAppContext) {
+    let cx = with_tabs(14, cx);
+    nav(cx, |nav, cx| nav.go(on("6-chat"), cx));
+    let ends = strip(cx);
+    let before = ids(cx);
+    let at = place(&format!("close-tab-{}", before[5]), cx)
+        .unwrap()
+        .center();
+    let (view, count) = (ends.view, ends.before.1.unwrap());
+    assert!(
+        at.x > count.right() && at.x < view.left() + px(COVERS),
+        "{at:?} beside {count:?}"
+    );
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    assert_eq!((ids(cx), shows(cx)), (before.clone(), 6));
+    middle(at, cx);
+    assert_eq!((ids(cx), shows(cx)), (before.clone(), 6));
+    // But for the wheel.
+    let from = first(cx);
+    turns(at, 1., cx);
+    assert!((first(cx) - from + 100.).abs() < 0.5, "{}", first(cx));
+}
+
+/// Whoever goes to the tab that shows sees it, though it shows already.
+#[gpui_kit::test]
+fn the_tab_that_shows_comes_back_as_it_is_asked_for(cx: &mut TestAppContext) {
+    let cx = with_tabs(14, cx);
+    let title = |at: usize| format!("Number {at}{}", " of the tide".repeat(at % 4));
+    nav(cx, |nav, cx| nav.go(on("7-chat"), cx));
+    let own = format!("tab-{}", ids(cx)[7]);
+    for (notches, count) in [(9., "tabs-before"), (-9., "tabs-after")] {
+        turn(&own, notches, cx);
+        assert!(!is_clear(7, cx));
+        click(count, cx);
+        click(&format!("menu/{}", title(7)), cx);
+        assert_eq!(shows(cx), 7);
+        assert!(is_clear(7, cx), "from {count}");
+    }
+    // Pressed itself where a part of it shows.
+    let lies = tabs(cx)[7];
+    let to = strip(cx).view.left() + px(COVERS) - lies.size.width * 0.4;
+    wheel(&own, (lies.left() - to).as_f32(), cx);
+    assert!(!is_clear(7, cx));
+    let lies = tabs(cx)[7];
+    let at = point(lies.left() + lies.size.width * 0.6, lies.center().y);
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    assert_eq!(shows(cx), 7);
+    assert!(is_clear(7, cx));
+}
+
+/// Turns the wheel at a place, whatever lies there.
+fn turns(at: Point<Pixels>, notches: f32, cx: &mut VisualTestContext) {
+    crate::wheel::forget_movement();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Lines(point(0., -3. * notches)),
+        ..ScrollEvent::default()
+    });
+    settle(cx);
+}
+
+/// Windows can have a notch turn a screen, which is as wide here as the strip shows.
+#[gpui_kit::test]
+fn a_wheel_that_turns_screens_turns_one_of_the_strip(cx: &mut TestAppContext) {
+    let cx = with_tabs(14, cx);
+    nav(cx, |nav, cx| nav.go(on("0-chat"), cx));
+    let (from, view) = (first(cx), strip(cx).view);
+    let screen = u32::MAX as f32 / 3.;
+    turns(view.center(), screen, cx);
+    let by = (from - first(cx)) / view.size.width.as_f32();
+    assert!((0.8..1.).contains(&by), "it went {by} of what shows");
+    turns(view.center(), -screen, cx);
+    assert!((first(cx) - from).abs() < 0.5);
+}
+
+/// At either end nothing is counted beyond it, whatever the pixels of the display are: what scrolls ends with
+/// whole ones, which may be one less than there would be to go.
+#[gpui_kit::test]
+fn the_strip_ends_with_its_last_tab_on_every_display(cx: &mut TestAppContext) {
+    let cx = with_tabs(13, cx);
+    let window = cx.update(|window, _| window.window_handle());
+    // So many tabs are longer there by a part of a pixel than what the display takes them for.
+    for (scale, count) in [(1.1, 13), (0.9, 14)] {
+        if ids(cx).len() < count {
+            opens_apart(Place::Usage, cx);
+        }
+        cx.simulate_window_scale_factor_change(window, scale);
+        for wide in (0..6).map(|step| 1187. + step as f32 / 6. / scale) {
+            cx.simulate_resize(size(px(wide), px(900.)));
+            nav(cx, |nav, cx| nav.go(on("0-chat"), cx));
+            assert_eq!(strip(cx).before.0, 0, "{wide} at {scale}");
+            // As far as it goes, by its reader and by itself.
+            wheel("tabs-strip", 9000., cx);
+            let ends = strip(cx);
+            assert!(ends.before.0 > 4, "{wide} at {scale}");
+            assert_eq!(ends.after.0, 0, "{wide} at {scale}");
+            nav(cx, |nav, cx| nav.go(on("12-chat"), cx));
+            assert_eq!(strip(cx).after.0, 0, "{wide} at {scale}");
         }
     }
-    assert_eq!(came, (0..14).collect::<Vec<_>>());
+}
+
+/// What counts the others is drawn as the room there is says, at every width: `settle` fails on what was
+/// kept from the one before.
+#[gpui_kit::test]
+fn the_counts_go_by_the_room_there_is(cx: &mut TestAppContext) {
+    let cx = with_tabs(14, cx);
+    nav(cx, |nav, cx| nav.go(on("6-chat"), cx));
+    let mut narrowest = f32::MAX;
+    for wide in [1200., 900., 740., 710., 690., 670., 655.] {
+        cx.simulate_resize(size(px(wide), px(900.)));
+        settle(cx);
+        let view = place("tabs-strip", cx).expect("the strip");
+        narrowest = narrowest.min(view.size.width.as_f32());
+        assert!(
+            is_clear(6, cx),
+            "{wide} wide, of which {view:?} show the tabs"
+        );
+        let ends = strip(cx);
+        assert!(ends.before.0 <= 6 && ends.after.0 <= 7);
+    }
+    assert!(narrowest < 2.2 * LEAST, "never less than {narrowest}");
+}
+
+/// The prints of the chats at the side, where nothing else of them shows, open in a tab of their own the same
+/// way.
+#[gpui_kit::test]
+fn the_middle_button_opens_a_tab_from_the_rail(cx: &mut TestAppContext) {
+    let names: Vec<String> = (0..60).map(|at| format!("{at}-chat")).collect();
+    let chats = names.iter().map(|id| chat(id, "14:00", json!({})));
+    let (_, cx) = open(chats_of(chats.collect(), json!({})), on("0-chat"), cx);
+    cx.update(|_, cx| look::set("side.kind", "rail", cx));
+    settle(cx);
+    for (count, id) in [(2, "3-chat"), (3, "5-chat")] {
+        let at = place(&format!("chat:{id}"), cx)
+            .expect("its print")
+            .center();
+        middle(at, cx);
+        assert_eq!(ids(cx).len(), count, "{id}");
+        assert!(is_open(id, cx));
+        cx.simulate_mouse_move(at + point(px(0.), px(90.)), None, Modifiers::default());
+        settle(cx);
+        assert!(place("panning", cx).is_none());
+    }
 }

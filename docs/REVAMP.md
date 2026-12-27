@@ -191,7 +191,9 @@ user's words on each round decide where the two differ. For the window:
   by its name now. One that is kept open from its menu gives its room to none and shows a pin, and the same entry lets go of
   it. A page that took a chat's room gives it back as it closes. The page's copy here does the same (`side.js`).
 - The tabs above are as wide as one another by the room and their number alone, 212 px at most and 120 at least (asked for
-  on 2026-12-27: "Can you make the tabs width fixed so it doesn't grow up while I'm writing a draft (it can reduce in size when creating new tabs, so it can fit (until a limit), passing the limit we have to handle this in some way, give some proposals on an artifact)"). The design let their names say how wide all of them were together, so that a draft moved
+  on 2026-12-27: "Can you make the tabs width fixed so it doesn't grow up while I'm writing a draft (it can reduce in size
+  when creating new tabs, so it can fit (until a limit), passing the limit we have to handle this in some way, give some
+  proposals on an artifact)"). The design let their names say how wide all of them were together, so that a draft moved
   every tab with each letter. Of five ways drawn for those that have no room, the user picked the first, and the 120 px:
   the wheel moves them, each end counts those out of sight there and lists them by name, and the + stays in sight. Under
   150 px a light lies on its mark, as in the rail, and after the pointer closed one the others keep their width until it

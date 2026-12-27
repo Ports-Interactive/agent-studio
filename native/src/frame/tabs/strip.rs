@@ -10,8 +10,9 @@ const BESIDE: f32 = 0.6;
 const COVERED: f32 = 0.5;
 /// So near its end, as a part of a tab, one that is held has the strip go on.
 const PULLS: f32 = 0.4;
-/// Less than this is no way to go: layout is a hair off.
-const HAIR: Pixels = px(0.5);
+/// Less than so many pixels of the display is no way to go: what scrolls ends with whole ones of its content
+/// and of what shows it, each to the nearest.
+const HAIR: f32 = 1.5;
 
 /// The strip as it was laid out last, with nothing scrolled.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -20,14 +21,29 @@ pub struct Strip {
     view: [Pixels; 2],
     /// Each tab, in their order.
     tabs: Vec<[Pixels; 2]>,
+    /// So much is no way to go.
+    hair: Pixels,
+}
+
+/// What of where the tabs lie says how they are drawn.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drawn {
+    /// Those out of sight to the left, and to the right.
+    pub out: [Range<usize>; 2],
+    /// How much shows beside a tab that came into sight.
+    pub beside: Pixels,
+    /// What counts the others has less room beside the tab that shows than it takes.
+    pub tight: bool,
 }
 
 impl Strip {
-    pub fn new(view: Bounds<Pixels>, tabs: &[Bounds<Pixels>]) -> Self {
+    /// On a display with `scale` pixels to one.
+    pub fn new(view: Bounds<Pixels>, tabs: &[Bounds<Pixels>], scale: f32) -> Self {
         let sides = |bounds: &Bounds<Pixels>| [bounds.left(), bounds.right()];
         Self {
             view: sides(&view),
             tabs: tabs.iter().map(sides).collect(),
+            hair: px(HAIR / scale),
         }
     }
 
@@ -56,8 +72,7 @@ impl Strip {
         past.max(least).min(most).clamp(px(0.), self.most())
     }
 
-    /// How much shows beside a tab that came into sight.
-    pub fn beside(&self) -> Pixels {
+    fn beside(&self) -> Pixels {
         (self.wide() * BESIDE).min(self.spare()).max(px(0.))
     }
 
@@ -66,37 +81,36 @@ impl Strip {
         (self.view[1] - self.view[0] - self.wide()) / 2.
     }
 
-    /// Whether what counts the others has less room beside the tab that shows than it takes.
-    pub fn is_tight(&self) -> bool {
-        self.spare() + HAIR < self.wide() * BESIDE
-    }
-
     /// Whether the tab `at` shows whole and clear, scrolled so far.
     pub fn is_shown(&self, at: usize, past: Pixels) -> bool {
-        (self.shows(at, past) - past).abs() < HAIR
+        (self.shows(at, past) - past).abs() <= self.hair
     }
 
-    /// Which tabs are out of sight to the left, and which to the right, scrolled so far.
-    pub fn out(&self, past: Pixels) -> [Range<usize>; 2] {
-        let covered = self.wide() * COVERED;
-        let middle = |tab: &[Pixels; 2]| (tab[0] + tab[1]) / 2. - past;
+    pub fn drawn(&self, past: Pixels) -> Drawn {
+        Drawn {
+            out: self.out(past),
+            beside: self.beside(),
+            tight: self.spare() + self.hair < self.wide() * BESIDE,
+        }
+    }
+
+    /// Which tabs are out of sight to the left, and which to the right, scrolled so far: never the one that
+    /// shows, however little room there is.
+    fn out(&self, past: Pixels) -> [Range<usize>; 2] {
+        let covered = (self.wide() * COVERED).min(self.spare()).max(px(0.));
         let (left, right) = (self.view[0] + covered, self.view[1] - covered);
+        // So much of one is to be seen between what covers the ends.
+        let enough = self.wide().min(right - left) / 2.;
         let count = self.tabs.len();
-        let before = match past > HAIR {
-            true => self
-                .tabs
-                .iter()
-                .take_while(|tab| middle(tab) < left)
-                .count(),
+        let is_before = |tab: &&[Pixels; 2]| tab[1] - past - left < enough;
+        let is_after = |tab: &&[Pixels; 2]| right - (tab[0] - past) < enough;
+        let before = match past > self.hair {
+            true => self.tabs.iter().take_while(is_before).count(),
             false => 0,
         };
-        let rest = &self.tabs[before..];
-        let after = match past < self.most() - HAIR {
-            true => rest
-                .iter()
-                .rev()
-                .take_while(|tab| middle(tab) > right)
-                .count(),
+        let rest = self.tabs[before..].iter().rev();
+        let after = match past < self.most() - self.hair {
+            true => rest.take_while(is_after).count(),
             false => 0,
         };
         [0..before, count - after..count]
@@ -119,15 +133,15 @@ impl Strip {
     }
 
     /// Which way, and how much of its full speed, a tab that is held at `x` has the strip go: to the left
-    /// below nothing. It goes the faster the nearer that is to the end.
+    /// below nothing. It goes the faster the nearer that is to an end, and only the way of the nearer one.
     pub fn pull(&self, x: Pixels, past: Pixels) -> f32 {
-        let near = (self.wide() * PULLS).as_f32().max(1.);
         let [from, to] = self.view.map(Pixels::as_f32);
+        let near = (self.wide() * PULLS).as_f32().min((to - from) / 2.).max(1.);
         let x = x.as_f32();
         let (left, right) = ((from + near - x) / near, (x - to + near) / near);
-        match () {
-            _ if left > 0. && past > HAIR => -left.min(1.),
-            _ if right > 0. && past < self.most() - HAIR => right.min(1.),
+        match left > right {
+            true if past > self.hair => -left.clamp(0., 1.),
+            false if past < self.most() - self.hair => right.clamp(0., 1.),
             _ => 0.,
         }
     }
@@ -145,7 +159,7 @@ mod tests {
         let tabs: Vec<_> = (0..count)
             .map(|tab| at(50. + 102. * tab as f32, 100.))
             .collect();
-        Strip::new(at(50., view), &tabs)
+        Strip::new(at(50., view), &tabs, 1.)
     }
 
     #[test]
@@ -185,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_strip_too_narrow_for_two_shows_the_one() {
-        for view in [160., 120., 100., 70.] {
+        for view in [160., 120., 100., 70., 40., 20.] {
             let strip = strip(10, view);
             for (at, from) in [(4, 0.), (4, 900.), (0, 300.), (9, 0.)] {
                 let past = strip.shows(at, px(from));
@@ -196,10 +210,13 @@ mod tests {
                     "{at} at {left} of {view}"
                 );
                 assert!(strip.is_shown(at, past));
+                // Nor is it counted among those that do not.
+                let out = strip.out(past);
+                assert!(out.iter().all(|out| !out.contains(&at)), "{at}: {out:?}");
             }
-            assert!(strip.is_tight());
+            assert!(strip.drawn(px(0.)).tight);
         }
-        assert!(!strip(10, 220.).is_tight());
+        assert!(!strip(10, 223.).drawn(px(0.)).tight);
     }
 
     #[test]
@@ -262,5 +279,42 @@ mod tests {
         assert_eq!(pull(530., 100.), 0.5);
         assert_eq!(pull(700., 100.), 1.);
         assert_eq!(pull(700., 518.), 0.);
+    }
+
+    /// Or it would go back and forth under one that is held still.
+    #[test]
+    fn one_place_pulls_the_strip_one_way() {
+        for view in [500., 200., 70., 40., 10.] {
+            let strip = strip(10, view);
+            for x in 0..60 {
+                let x = px(40. + x as f32 * 10.);
+                let past = (0..=100).map(|share| strip.most() * (share as f32 / 100.));
+                let ways: Vec<f32> = past.map(|past| strip.pull(x, past)).collect();
+                let (goes, back) = (
+                    ways.iter().any(|way| *way > 0.),
+                    ways.iter().any(|way| *way < 0.),
+                );
+                assert!(!(goes && back), "{x} of {view}");
+            }
+        }
+    }
+
+    /// What scrolls ends with whole pixels of the display, which may be up to one short of where the tabs do.
+    #[test]
+    fn the_last_tab_is_not_counted_for_a_pixel() {
+        for scale in [0.5, 1., 1.25, 1.5, 2.25] {
+            let of = strip(10, 500.);
+            let own = Strip {
+                hair: px(HAIR / scale),
+                ..of
+            };
+            let pixel = px(1. / scale);
+            let ends = own.most() - pixel;
+            assert_eq!(own.out(ends)[1], 10..10, "{scale}");
+            assert_eq!(own.out(pixel)[0], 0..0, "{scale}");
+            assert!(own.is_shown(9, ends) && own.is_shown(0, pixel));
+            assert_eq!(own.pull(px(540.), ends), 0.);
+            assert_eq!(own.pull(px(60.), pixel), 0.);
+        }
     }
 }

@@ -19,22 +19,24 @@ use crate::{
         arranged::{Row, SideKind},
     },
     model::{HasModel, Place, Start, Tab},
-    panel, screens, sidebar,
+    panel, screens,
+    sidebar::{self, Light},
     ui::{Drags as _, Mover, made_of},
     workflows,
 };
 use gpui_kit::{
-    App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled as _, Window, px,
+    AccessibleAction, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled as _, WeakEntity, Window, px,
 };
 use std::{cell::RefCell, rc::Rc};
 
-/// How a tab shows its place: a mark, a name and what it does.
+/// How a tab shows its place: a mark, a name and what it does, by the light of a chat or a workflow.
 struct Shows {
     mark: Child,
     name: SharedString,
     end: Option<Child>,
+    light: Option<Light>,
 }
 
 fn shows(place: &Place, cx: &mut App) -> Shows {
@@ -42,6 +44,7 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
         mark: icon(own, 15.).into(),
         name: name.to_owned().into(),
         end: None,
+        light: None,
     };
     // A workflow that shows the chat that makes it is still that workflow.
     if let Some(id) = workflows::made_at(place, cx) {
@@ -59,24 +62,30 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
                 true => icon("columns-3", 15.),
                 false => print(&used.mark, 16., used.account.filter(|_| account)),
             };
-            let end = sidebar::light_of(id, cx).draw();
+            let light = sidebar::light_of(id, cx);
             Shows {
                 mark: mark.into(),
                 name: row.title.clone(),
-                end: end.map(Into::into),
+                end: light.draw().map(Into::into),
+                light: Some(light),
             }
         }
-        Place::Workflow(id) => Shows {
-            mark: icon(workflows::icon_of(id, cx), 15.).into(),
-            name: workflows::name(id, cx),
-            end: sidebar::flow_light_of(id, cx).draw().map(Into::into),
-        },
+        Place::Workflow(id) => {
+            let light = sidebar::flow_light_of(id, cx);
+            Shows {
+                mark: icon(workflows::icon_of(id, cx), 15.).into(),
+                name: workflows::name(id, cx),
+                end: light.draw().map(Into::into),
+                light: Some(light),
+            }
+        }
         Place::Screen { id, .. } => Shows {
             mark: icon(&screens::icon_of(id, cx), 15.).into(),
             name: Some(screens::title(id, cx))
                 .filter(|name| !name.is_empty())
                 .unwrap_or("Screen".into()),
             end: screens::works(id, cx).then(|| el("i.light.work").into()),
+            light: None,
         },
         Place::Result { chat, id } => plain(&panel::result_name(chat, id, cx), "app-window"),
         Place::NewChat => {
@@ -93,8 +102,10 @@ fn shows(place: &Place, cx: &mut App) -> Shows {
     }
 }
 
-/// Goes to a place that is open, and has the keyboard in the message of its chat.
-fn open(place: Place, window: &Window, cx: &mut App) {
+/// Goes to a place that is open, whose tab comes into sight in the strip `own`, and has the keyboard in the
+/// message of its chat.
+fn open(own: &WeakEntity<TopTabs>, place: Place, window: &Window, cx: &mut App) {
+    let _ = own.update(cx, |tabs, cx| tabs.seeks(cx));
     let is_chat = place.is_chat();
     let nav = cx.model().nav.clone();
     nav.update(cx, |nav, cx| nav.go(place, cx));
@@ -133,24 +144,33 @@ impl TopTabs {
         }
     }
 
-    /// Closes a tab, with the pointer or without.
-    fn close(&mut self, id: u64, by_pointer: bool, cx: &mut Context<Self>) {
+    /// Closes a tab that shows `place`, with the pointer or without. One out of sight hears of a press of
+    /// assistive technology twice, and may show the chat its page stood before by then.
+    fn close(&mut self, id: u64, place: &Place, by_pointer: bool, cx: &mut Context<Self>) {
+        let tabs = cx.model().nav.read(cx).tabs();
+        if !tabs.iter().any(|tab| tab.id == id && tab.place == *place) {
+            return;
+        }
         if by_pointer {
             self.stays = Some(self.laid.borrow().strip.wide());
         }
         close(id, cx);
     }
 
-    fn tab(&self, tab: &Tab, on: bool, cx: &mut Context<Self>) -> El {
-        let Shows { mark, name, end } = shows(&tab.place, cx);
+    fn tab(&self, tab: &Tab, shown: Shows, on: bool, cx: &mut Context<Self>) -> El {
+        let Shows {
+            mark, name, end, ..
+        } = shown;
         let (id, place) = (tab.id, tab.place.clone());
-        let (pressed, closed) = (cx.weak_entity(), cx.weak_entity());
+        let strip = cx.weak_entity();
         let held = self.held.as_ref();
         let moving = held.is_some_and(|held| held.id == id && held.moved);
         // Told apart are those that go the other way than most: one that stays, or one that passes.
         let row = look::acts(cx).row;
         let stays = tab.stays(row);
         let pinned = stays && row == Row::Same;
+        let (pressed, goes) = (strip.clone(), place.clone());
+        let (told, tells) = (strip.clone(), place.clone());
         let own = el("button")
             .role("tab")
             .selected(on)
@@ -168,7 +188,7 @@ impl TopTabs {
                 if press.event.click_count() == 2 {
                     let nav = cx.model().nav.clone();
                     nav.update(cx, |nav, cx| nav.used(cx));
-                    if place.is_chat() && place != Place::NewChat {
+                    if goes.is_chat() && goes != Place::NewChat {
                         let frame = cx.model().frame.clone();
                         frame.update(cx, |frame, cx| {
                             frame.naming = true;
@@ -177,13 +197,21 @@ impl TopTabs {
                     }
                     return;
                 }
-                open(place.clone(), window, cx);
+                open(&pressed, goes.clone(), window, cx);
+            })
+            // Done to the tab itself, over the middle of which may lie what counts the others.
+            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                open(&told, tells.clone(), window, cx);
             });
         let own = match pinned {
             true => own.aria_description("Kept open"),
             false => own,
         };
-        el("div.tt-tab")
+        let closes = move |by_pointer: bool, cx: &mut App| {
+            let _ = strip.update(cx, |tabs, cx| tabs.close(id, &place, by_pointer, cx));
+        };
+        let (pressed, told, clicked) = (closes.clone(), closes.clone(), closes);
+        let own = el("div.tt-tab")
             .key(("tab", id))
             .class_if(on, "on")
             .class_if(!stays && row != Row::Same, "passing")
@@ -192,31 +220,23 @@ impl TopTabs {
             .block_mouse_except_scroll()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |tabs, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |tabs, event: &MouseDownEvent, _, _| {
                     tabs.held = Some(Held::new(id, event.position.x));
-                    cx.notify();
                 }),
-            )
-            .on_mouse_down(MouseButton::Middle, |_, window, cx| {
-                // It must not begin to scroll by itself.
-                window.prevent_default();
-                cx.stop_propagation();
-            })
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(move |tabs, _, _, cx| tabs.close(id, true, cx)),
             )
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
                 tab_menu(id, event.position, window, cx);
             })
             .child(own)
-            .child(ib("x", "Close").class("tt-x").key(("close-tab", id)).press(
-                move |press, _, cx| {
-                    let by_pointer = !press.by_keys();
-                    let _ = closed.update(cx, |tabs, cx| tabs.close(id, by_pointer, cx));
-                },
-            ))
+            .child(
+                ib("x", "Close")
+                    .class("tt-x")
+                    .key(("close-tab", id))
+                    .press(move |press, _, cx| pressed(!press.by_keys(), cx))
+                    .on_a11y_action(AccessibleAction::Click, move |_, _, cx| told(false, cx)),
+            );
+        kit::middle(own, move |_, cx| clicked(true, cx))
     }
 }
 
@@ -317,30 +337,33 @@ impl Render for TopTabs {
         let nav = cx.model().nav.read(cx);
         let (tabs, now) = (nav.tabs().to_vec(), nav.tab());
         let ids: Vec<u64> = tabs.iter().map(|tab| tab.id).collect();
-        let (out, beside, tight) = {
+        let drawn = {
             let laid = self.laid.borrow();
             // Another one is to be seen whole, and takes the room of those that waited for the pointer.
             self.stays = self.stays.filter(|_| ids.len() <= laid.ids.len());
-            let strip = &laid.strip;
-            (laid.out_of(&ids), strip.beside(), strip.is_tight())
+            laid.draws(ids.len())
         };
-        let drawn: Vec<El> = tabs
-            .iter()
-            .map(|tab| self.tab(tab, tab.id == now, cx))
+        let shown: Vec<Shows> = tabs.iter().map(|tab| shows(&tab.place, cx)).collect();
+        let ends = out::Side::BOTH.into_iter().zip(drawn.out.clone());
+        let ends = ends.filter(|(_, out)| !out.is_empty());
+        let ends: Vec<El> = ends
+            .map(|(side, out)| {
+                let (ids, own) = (ids[out.clone()].to_vec(), cx.weak_entity());
+                out::counted(side, ids, &shown[out], drawn.tight, own, cx)
+            })
             .collect();
-        let own = el("div.tt").role("tablist").says("Open").children(drawn);
+        let own = tabs.iter().zip(shown);
+        let own: Vec<El> = own
+            .map(|(tab, shown)| self.tab(tab, shown, tab.id == now, cx))
+            .collect();
+        let own = el("div.tt").role("tablist").says("Open").children(own);
         let own = match self.stays {
             Some(wide) => own.own("--tab", format!("{}px", wide.as_f32())),
             None => own,
         };
-        let (own, mover) = kit::across("open-tabs", &self.scroll, beside, own, window, cx);
-        let own = own.laid(self.arranges(ids, now, out.clone(), mover.clone(), cx));
+        let (own, mover) = kit::across("open-tabs", &self.scroll, drawn.beside, own, window, cx);
+        let own = own.laid(self.arranges(ids, now, drawn, mover.clone(), cx));
         self.mover = Some(mover);
-        let ends = out::Side::BOTH.into_iter().zip(out);
-        let ends = ends.filter(|(_, out)| !out.is_empty());
-        let ends: Vec<El> = ends
-            .map(|(side, out)| out::counted(side, &tabs[out], tight, cx))
-            .collect();
         let new = ib("plus", "New tab")
             .class("tt-new")
             .key("new-tab")

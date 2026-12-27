@@ -80,7 +80,7 @@ impl Ringed {
         if seen.contains(&bounds.origin) && seen.contains(&bounds.bottom_right()) {
             return;
         }
-        window.defer(cx, move |_, cx| bring_into_view(bounds, seen, cx));
+        window.defer(cx, move |_, cx| bring_into_view(bounds, seen, false, cx));
     }
 }
 

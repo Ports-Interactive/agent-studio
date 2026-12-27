@@ -340,19 +340,26 @@ impl Scroller {
             return false;
         }
         let view = handle.viewport_bounds().size;
-        let (by, glides) = match event.delta {
-            // A system that turns whole screens has no number of lines for them.
-            ScrollDelta::Lines(lines) if lines.x.abs().max(lines.y.abs()) > 1000. => {
-                let pages = lines.map(|lines| lines.signum() * f32::from(lines != 0.));
-                let page = view.map(|side| page(side, window));
-                (point(page.width * pages.x, page.height * pages.y), true)
-            }
-            ScrollDelta::Lines(lines) => (lines.map(|lines| px(lines * LINE)), true),
-            ScrollDelta::Pixels(pixels) => (pixels, false),
-        };
-        let by = match self.across && by.y.abs() > by.x.abs() {
-            true => point(by.y, px(0.)),
+        // Whichever way it turns, before that is a number of anything: a screen of it is as wide as it shows.
+        let turned = |by: Point<f32>| match self.across && by.y.abs() > by.x.abs() {
+            true => point(by.y, 0.),
             false => by,
+        };
+        let (by, glides) = match event.delta {
+            ScrollDelta::Lines(lines) => {
+                let lines = turned(lines);
+                let by = match lines.x.abs().max(lines.y.abs()) > 1000. {
+                    // A system that turns whole screens has no number of lines for them.
+                    true => {
+                        let pages = lines.map(|lines| lines.signum() * f32::from(lines != 0.));
+                        let page = view.map(|side| page(side, window));
+                        point(page.width * pages.x, page.height * pages.y)
+                    }
+                    false => lines.map(|lines| px(lines * LINE)),
+                };
+                (by, true)
+            }
+            ScrollDelta::Pixels(pixels) => (turned(pixels.map(Pixels::as_f32)).map(px), false),
         };
         let moves = |axis: Axis| {
             let by = -by.along(axis);
@@ -656,8 +663,14 @@ fn nearest(part: [Pixels; 2], view: [Pixels; 2]) -> Pixels {
 }
 
 /// Scrolls what lies at `bounds` into view, where of all that `seen` shows: in the innermost of the
-/// boxes that hold it, then in those around that.
-pub(crate) fn bring_into_view(bounds: Bounds<Pixels>, seen: Bounds<Pixels>, cx: &mut App) {
+/// boxes that hold it, then in those around that. What shows `whole` moves only in one whose ends lie
+/// beneath something (`ScrollsBy::clear`).
+pub(crate) fn bring_into_view(
+    bounds: Bounds<Pixels>,
+    seen: Bounds<Pixels>,
+    whole: bool,
+    cx: &mut App,
+) {
     let all = cx.default_global::<Scrollers>().0.clone();
     let holds = |view: &Bounds<Pixels>| {
         // The display's own pixels cut what shows a hair short of the box.
@@ -666,7 +679,11 @@ pub(crate) fn bring_into_view(bounds: Bounds<Pixels>, seen: Bounds<Pixels>, cx: 
     };
     let around = all.iter().filter_map(|scroller| {
         let scroller = scroller.upgrade()?;
-        let (handle, axes) = scroller.read(cx).moves.clone()?;
+        let own = scroller.read(cx);
+        if whole && own.clear == px(0.) {
+            return None;
+        }
+        let (handle, axes) = own.moves.clone()?;
         let view = handle.viewport_bounds();
         holds(&view).then_some((scroller, handle, axes, view))
     });

@@ -4,8 +4,8 @@ use super::El;
 pub use crate::ui::ScrollsBy;
 use crate::ui::{self, Mover, Scrolls};
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
-    ScrollHandle, SharedString, Styled as _, Window, div,
+    App, ElementId, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _,
+    Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 fn within(own: El, scrolls: Scrolls) -> El {
@@ -73,6 +73,19 @@ pub fn across(
     let scrolls = ui::scrolls(id.into(), [true, false], by, window, cx);
     let own = own.scrolls(&scrolls.handle).beneath(scrolls.hears);
     (own, scrolls.mover)
+}
+
+/// `own` does `pressed` at a click of the middle button, by which nothing around it begins to scroll.
+pub fn middle(own: El, pressed: impl Fn(&mut Window, &mut App) + 'static) -> El {
+    own.on_mouse_down(MouseButton::Middle, |_, window, cx| {
+        window.prevent_default();
+        cx.stop_propagation();
+    })
+    .on_aux_click(move |event, window, cx| {
+        if event.is_middle_click() {
+            pressed(window, cx);
+        }
+    })
 }
 
 /// `own` scrolled sideways alone. Its bar comes with the pointer: one under every wide thing in sight would

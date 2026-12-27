@@ -1677,6 +1677,7 @@ impl Element for Beside {
                     let set = Some(computed.style.text.clone());
                     window.with_text_style(set, |window| text.paint(window, cx));
                 }
+                paint::over(&computed, *bounds, window);
             })
         };
         let seen = cut(&computed, *bounds);

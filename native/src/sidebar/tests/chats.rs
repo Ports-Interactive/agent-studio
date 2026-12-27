@@ -62,6 +62,50 @@ fn the_keyboard_goes_on_to_the_row_in_the_place_of_one_that_left(cx: &mut TestAp
     assert_eq!(place_of(cx), Place::Now, "no chat is left to show");
 }
 
+/// Who takes that back stays where they are: a page leads back to the chat, and does not give way to it.
+#[gpui_kit::test]
+fn a_chat_comes_back_to_the_list_while_a_page_shows(cx: &mut TestAppContext) {
+    let (_, cx) = three(cx);
+    cx.update(|_, cx| go(Place::Usage, cx));
+    settle(cx);
+    point_at("chat:first", cx);
+    click("chat:first/archive", cx);
+    assert_eq!(place_of(cx), Place::Usage);
+    undo(cx);
+    assert_eq!(place_of(cx), Place::Usage);
+    assert_eq!(rows(cx), ["first", "second", "third"]);
+    cx.update(|_, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.toggle(Place::Usage, cx));
+    });
+    settle(cx);
+    assert_eq!(shown(cx).as_deref(), Some("first"));
+}
+
+/// A look at a chat tells the project of one in a worktree, as the heading it stands under does.
+#[gpui_kit::test]
+fn a_look_at_a_chat_tells_its_project(cx: &mut TestAppContext) {
+    let mut apart = chat(
+        "apart",
+        "Apart",
+        "14:00",
+        in_folder("C:\\Trees\\apart-1a2b3c"),
+    );
+    let worktree = json!({ "id": "w", "folder": STUDIO, "branch": "agent-studio/apart" });
+    with(&mut apart, json!({ "worktree": worktree }));
+    let (_, cx) = open(workspace(vec![apart], json!({})), "", cx);
+    point_at("chat:apart", cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    settle(cx);
+    let look = place("peek", cx).expect("a look at it shows");
+    let texts = cx.update(|window, _| window.drawn_texts());
+    let mut within = texts.iter().filter(|(_, at)| look.contains(&at.center()));
+    let studio = within.any(|(text, _)| text == "studio");
+    assert!(studio, "{texts:?}");
+    assert!(!texts.iter().any(|(text, _)| text.contains("apart-1a2b3c")));
+}
+
 #[gpui_kit::test]
 fn an_open_chat_gives_way_to_the_next_in_its_folder(cx: &mut TestAppContext) {
     let chats = vec![

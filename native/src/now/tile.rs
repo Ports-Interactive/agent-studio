@@ -3,15 +3,18 @@ use super::Now;
 use crate::{
     chat::{Of, Piece},
     composer, format, frame,
-    kit::{El, el, icon, menu, print, rich, soft},
+    kit::{El, el, ib_of, icon, menu, print, rich, soft},
     model::{HasModel, Location, Place, Row, StepStatus, folder_name, limits},
     questions, reservations, sidebar,
     sidebar::{Light, LightState},
     usage, workflows,
 };
-use gpui_kit::{App, Context, SharedString, Window};
+use gpui_kit::{
+    App, ClickEvent, Context, InteractiveElement as _, MouseButton, SharedString, Window,
+};
 
-/// The project of a chat, with its computer where that is not this one.
+/// The project of a chat as the list calls it, also of one in a worktree, with its computer where that is not
+/// this one.
 fn place_of(location: Option<&Location>, cx: &App) -> String {
     let Some(location) = location.filter(|own| own.has_folder()) else {
         return "No folder".into();
@@ -40,16 +43,28 @@ fn head(row: &Row, cx: &App) -> El {
         true => icon("columns-3", 20.),
         false => print(&used.mark, 20., used.account),
     };
-    let id = row.id.clone();
+    let (id, middle) = (row.id.clone(), row.id.clone());
     el("button.tile-head")
         .key(SharedString::from(format!("now/open/{id}")))
         .child(mark)
         .child(
             el("span.name")
                 .child(el("span").child(row.title.clone()))
-                .child(el("small").child(place_of(row.location.as_ref(), cx))),
+                .child(el("small").child(place_of(row.project().as_ref(), cx))),
         )
-        .press(move |_, _, cx| sidebar::open(&id, cx))
+        .press(move |press, _, cx| opens(&id, press.event.modifiers().secondary(cx), cx))
+        .on_mouse_down(MouseButton::Middle, |_, window, _| window.prevent_default())
+        .on_mouse_up(MouseButton::Middle, move |_, _, cx| {
+            opens(&middle, true, cx)
+        })
+}
+
+/// Opens a chat, in a tab of its own with Ctrl or the middle button, as the list does.
+fn opens(id: &SharedString, apart: bool, cx: &mut App) {
+    match apart {
+        true => frame::go(Place::Chat(id.clone()), true, cx),
+        false => sidebar::open(id, cx),
+    }
 }
 
 /// The steps of the plan of a chat that works, or `waits` in the middle of it, which lead to its Work tab.
@@ -137,13 +152,13 @@ impl Now {
         drawn.collect()
     }
 
-    /// What went wrong, with going over it again.
-    fn failed(row: &Row) -> El {
-        let last = row.last().and_then(|last| last.error.clone());
+    /// What went wrong in the chat `voice`, which tells of `row`, with going over it again.
+    fn failed(row: &Row, voice: &Row) -> El {
+        let last = voice.last().and_then(|last| last.error.clone());
         let says = last
             .filter(|says| !says.is_empty())
             .unwrap_or_else(|| "The reply failed.".into());
-        let (again, opened) = (row.id.clone(), row.id.clone());
+        let (again, opened) = (voice.id.clone(), row.id.clone());
         el("div.ask.bad")
             .child(el("p").children(rich(&says)))
             .child(
@@ -207,23 +222,46 @@ impl Now {
         all
     }
 
-    fn done(row: &Row) -> Vec<El> {
-        let said = row.first_words();
+    /// Has `button` put the chat `id` away, where that can go now.
+    fn puts_away(&self, id: &SharedString, button: El, cx: &mut Context<Self>) -> Option<El> {
+        let place = self.places.get(id)?;
+        let (now, own) = (cx.weak_entity(), id.clone());
+        let button = button
+            .key(SharedString::from(format!("now/away/{id}")))
+            .focused_by(place)
+            .press(move |press, window, cx| {
+                let pointed = matches!(press.event, ClickEvent::Mouse(_));
+                let _ = now.update(cx, |now, cx| now.put_away(&own, pointed, window, cx));
+            });
+        Some(button)
+    }
+
+    fn done(&self, row: &Row, voice: &Row, cx: &mut Context<Self>) -> Vec<El> {
+        let said = voice.first_words();
         let said = said.unwrap_or_else(|| "Its answer is ready.".into());
-        let (read, away) = (row.id.clone(), row.id.clone());
-        let key = |what: &str| SharedString::from(format!("now/{what}/{}", row.id));
+        let read = row.id.clone();
         vec![
             el("p.does.says-short").children(rich(&said)),
             el("div.acts")
                 .child(
                     soft("Read")
-                        .key(key("read"))
+                        .key(SharedString::from(format!("now/read/{read}")))
                         .press(move |_, _, cx| sidebar::open(&read, cx)),
                 )
-                .child(soft("To history").key(key("away")).press(move |_, _, cx| {
-                    sidebar::archive(&away, cx);
-                })),
+                .children(self.puts_away(&row.id, soft("To history"), cx)),
         ]
+    }
+
+    /// The chat `id`, which has nothing new: what it is, and what puts it away.
+    pub(super) fn read(&self, id: &SharedString, cx: &mut Context<Self>) -> Option<El> {
+        let row = cx.model().workspace.read(cx).row(id)?.clone();
+        let away = ib_of("archive", 15., "Move to history");
+        let away = away.says(format!("Move {} to history", row.title));
+        let tile = el("article.tile.is-read")
+            .key(SharedString::from(format!("now/tile/{id}")))
+            .child(head(&row, cx))
+            .children(self.puts_away(id, away, cx));
+        Some(tile)
     }
 
     /// The chat `id`, whose light is `light`.
@@ -235,6 +273,8 @@ impl Now {
         cx: &mut Context<Self>,
     ) -> Option<El> {
         let row = cx.model().workspace.read(cx).row(id)?.clone();
+        // Of a comparison, the run its light is about.
+        let voice = sidebar::voice(id, cx)?;
         let tile = el("article.tile")
             .key(SharedString::from(format!("now/tile/{id}")))
             .child(head(&row, cx));
@@ -246,10 +286,14 @@ impl Now {
             LightState::Failed => tile
                 .class("is-needs")
                 .class("is-bad")
-                .child(Self::failed(&row)),
-            LightState::Works => tile.class("is-work").children(self.works(&row, light, cx)),
-            LightState::Waits(_) => tile.class("is-wait").children(Self::waits(&row, light, cx)),
-            LightState::Done => tile.class("is-done").children(Self::done(&row)),
+                .child(Self::failed(&row, &voice)),
+            LightState::Works => tile
+                .class("is-work")
+                .children(self.works(&voice, light, cx)),
+            LightState::Waits(_) => tile
+                .class("is-wait")
+                .children(Self::waits(&voice, light, cx)),
+            LightState::Done => tile.class("is-done").children(self.done(&row, &voice, cx)),
         })
     }
 

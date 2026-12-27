@@ -40,6 +40,16 @@ pub fn began_since(reply: &Message, started: Millis, now: Millis) -> bool {
     created.is_some_and(|created| created >= started - SKEW && created <= now)
 }
 
+/// Whether nothing more comes of a reply by what this app holds of it.
+fn has_ended(reply: &Message) -> bool {
+    // A reply restored as interrupted may still run on another computer, whose copy replaces it,
+    // so it has not finished until a reply says so. One that ended without its run, in a conflict
+    // copy or found abandoned, is no news either.
+    let no_end = [INTERRUPTED, COPIED, ABANDONED];
+    let error = reply.error.as_deref();
+    !reply.is_running() && error.is_none_or(|error| !no_end.contains(&error))
+}
+
 /// The reply's standing after another look at its chat, and whether it finishes the chat now
 /// (`followReply`). `monitored` says whether Monitors keep the chat at work, and `fresh` whether a
 /// reply not met before is news.
@@ -59,13 +69,7 @@ pub fn follow(
     if was == Some(State::Finished) {
         return (stands(State::Finished), false);
     }
-    // A reply restored as interrupted may still run on another computer, whose copy replaces it,
-    // so it has not finished until a reply says so. One that ended without its run, in a conflict
-    // copy or found abandoned, is no news either.
-    let no_end = [INTERRUPTED, COPIED, ABANDONED];
-    let error = reply.error.as_deref();
-    let ended = !reply.is_running() && error.is_none_or(|error| !no_end.contains(&error));
-    if !ended {
+    if !has_ended(reply) {
         let known = was == Some(State::Known);
         let state = if known { State::Known } else { State::Runs };
         return (stands(state), false);
@@ -137,13 +141,29 @@ impl Finished {
         self.marks.remove(chat).is_some()
     }
 
-    /// Looks at these chats: at first every one, and then those that changed. `open` is the one on
-    /// screen, which is read where it stands, and `monitored` says whether Monitors keep a chat at
+    /// Whether the last reply of `chat` ended and no look has told yet what came of that, as while its computer
+    /// has yet to say whether a Monitor goes on there: until then it is neither news nor read.
+    pub fn is_due(&self, chat: &Row, now: Millis) -> bool {
+        let Some(reply) = chat.latest_reply().filter(|reply| has_ended(reply)) else {
+            return false;
+        };
+        let Some(run) = &reply.run_id else {
+            return false;
+        };
+        let mut seen = self.runs.get(&chat.id).into_iter().flatten();
+        match seen.find(|seen| seen.run == *run) {
+            Some(seen) => matches!(seen.standing.state, State::Runs | State::Held),
+            None => self.ready && began_since(reply, self.started, now),
+        }
+    }
+
+    /// Looks at these chats: at first every one, and then those that changed. `is_open` says which are on
+    /// screen, where they are read as they stand, and `monitored` whether Monitors keep a chat at
     /// work, or nothing while its computer has yet to say. Answers whether a mark came or went.
     pub fn look<'a>(
         &mut self,
         chats: impl Iterator<Item = &'a Row>,
-        open: Option<&str>,
+        is_open: impl Fn(&str) -> bool,
         monitored: impl Fn(&str) -> Option<bool>,
         now: Millis,
     ) -> bool {
@@ -171,7 +191,7 @@ impl Finished {
                     None => sent,
                 };
                 let told = standing.state == State::Runs && sent > heard;
-                if (finishes || told) && open != Some(chat.id.as_ref()) {
+                if (finishes || told) && !is_open(&chat.id) {
                     unread = Some(run);
                 }
                 let run = run.clone();
@@ -268,7 +288,7 @@ mod tests {
             let rows: Vec<Row> = chats.iter().map(|chat| chat.row()).collect();
             let monitored = self.monitored;
             self.finished
-                .look(rows.iter(), open, |_| monitored, self.now);
+                .look(rows.iter(), |id| open == Some(id), |_| monitored, self.now);
             self.finished
                 .keep(|chat| rows.iter().any(|row| row.id == chat));
             let mut marks: Vec<String> = self
@@ -438,6 +458,64 @@ mod tests {
         assert_eq!(reader.look(&[&talk], None), ["a"]);
         reader.monitored = None;
         assert_eq!(reader.look(&[&talk], None), ["a"]);
+    }
+
+    /// Between its end and the look that tells what came of it a chat is due, and at no other time: else it would
+    /// be told of as read for a moment, or work for good.
+    #[test]
+    fn a_chat_is_due_until_what_came_of_it_is_told() {
+        let mut reader = Reader::new();
+        let old = chat("old", "complete", TIME - 1000);
+        let is_due =
+            |reader: &Reader, chat: &Given| reader.finished.is_due(&chat.row(), reader.now);
+        assert!(!is_due(&reader, &old), "nothing was looked at yet");
+        let mut talk = chat("a", "running", TIME);
+        reader.look(&[&talk, &old], None);
+        assert!(!is_due(&reader, &talk) && !is_due(&reader, &old));
+        for status in ["complete", "error", "cancelled"] {
+            talk.set("status", status.into());
+            assert!(is_due(&reader, &talk), "{status}");
+        }
+        // Its computer has yet to say, and then that a Monitor goes on, and that it ended.
+        reader.monitored = None;
+        talk.set("status", "complete".into());
+        reader.look(&[&talk], None);
+        assert!(is_due(&reader, &talk));
+        reader.monitored = Some(true);
+        reader.look(&[&talk], None);
+        assert!(is_due(&reader, &talk), "it goes on by its Monitor");
+        reader.monitored = Some(false);
+        assert_eq!(reader.look(&[&talk], None), ["a"]);
+        assert!(!is_due(&reader, &talk), "it is news");
+        reader.finished.read("a");
+        assert!(!is_due(&reader, &talk), "it was read");
+        // Whether it was on screen or not.
+        talk.replies.push(reply("next", "running", TIME));
+        reader.look(&[&talk], Some("a"));
+        talk.set("status", "complete".into());
+        assert!(is_due(&reader, &talk));
+        assert!(reader.look(&[&talk], Some("a")).is_empty());
+        assert!(!is_due(&reader, &talk));
+        // One that came whole from another computer, and one that ended there before this app began.
+        let came = chat("came", "complete", TIME);
+        let past = chat("past", "complete", TIME - 86_400_000);
+        assert!(is_due(&reader, &came) && !is_due(&reader, &past));
+        reader.look(&[&talk, &came, &past], None);
+        assert!(!is_due(&reader, &came) && !is_due(&reader, &past));
+        // One that was interrupted may go on elsewhere, for as long as that takes.
+        let mut cut = chat("cut", "running", TIME);
+        reader.look(&[&cut], None);
+        cut.set("status", "cancelled".into());
+        cut.set("error", INTERRUPTED.into());
+        assert!(!is_due(&reader, &cut));
+        reader.look(&[&cut], None);
+        assert!(!is_due(&reader, &cut));
+        // A chat nobody answered yet has nothing to tell.
+        let none = Given {
+            replies: Vec::new(),
+            ..chat("none", "complete", TIME)
+        };
+        assert!(!is_due(&reader, &none));
     }
 
     #[test]

@@ -114,8 +114,8 @@ impl Watch {
         cx.subscribe(&replies, |watch, _, told, cx| watch.heard(told, cx))
             .detach();
         cx.observe(&nav, |watch, nav, cx| {
-            let open = nav.read(cx).chat().cloned();
-            if open.is_some_and(|open| watch.finished.read(&open)) {
+            let read = |read, chat: &SharedString| watch.finished.read(chat) || read;
+            if on_screen(nav.read(cx).chat(), cx).iter().fold(false, read) {
                 watch.count(cx);
                 cx.notify();
             }
@@ -154,6 +154,11 @@ impl Watch {
     /// Whether the chat finished, or its agent told the user something, while they looked elsewhere.
     pub fn is_unread(&self, chat: &str) -> bool {
         self.finished.is_marked(chat)
+    }
+
+    /// Whether the last reply of `chat` ended, and what came of that is yet to be told.
+    pub fn is_due(&self, chat: &Row, now: Millis) -> bool {
+        self.finished.is_due(chat, now)
     }
 
     /// Has these chats finished while their reader looked elsewhere, for pictures and tests.
@@ -217,7 +222,8 @@ impl Watch {
         let background = model.background.read(cx);
         // Whether a chat has finished is known once its computer said so.
         let kept = |id: &str| background.keeps(id).map(|_| monitored.contains(id));
-        let open = model.nav.read(cx).chat().cloned();
+        let open = on_screen(model.nav.read(cx).chat(), cx);
+        let is_open = |id: &str| open.iter().any(|open| open == id);
         let mut count = 0;
         let changed: Vec<&Row> = workspace
             .rows()
@@ -236,7 +242,7 @@ impl Watch {
             })
             .collect();
         let chats = || changed.iter().copied();
-        let mut marks = self.finished.look(chats(), open.as_deref(), kept, now);
+        let mut marks = self.finished.look(chats(), is_open, kept, now);
         let asking = &self.asking;
         let asks = |run: &str| asking.contains(run);
         let (notices, again) = self.alerts.look(chats(), kept, asks, now);
@@ -489,6 +495,12 @@ impl Watch {
         })
         .detach();
     }
+}
+
+/// The chats that are read as the window shows `chat`: every run of a comparison that stands in its place.
+fn on_screen(chat: Option<&SharedString>, cx: &App) -> Vec<SharedString> {
+    chat.map(|chat| comparisons::on_screen_with(chat, cx))
+        .unwrap_or_default()
 }
 
 /// The chats something keeps at work though their reply ended: a Monitor of theirs, here or on their

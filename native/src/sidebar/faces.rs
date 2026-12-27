@@ -71,6 +71,17 @@ impl Compared {
             .unwrap_or(chat)
     }
 
+    /// The chats the row `chat` stands for: itself, or every run of its comparison.
+    pub fn runs(&self, chat: &SharedString) -> Vec<SharedString> {
+        match self.of(chat) {
+            Some(comparison) => {
+                let runs = comparison.runs.iter();
+                runs.map(|run| run.conversation_id.clone()).collect()
+            }
+            None => vec![chat.clone()],
+        }
+    }
+
     /// Whether the end of a run is told by its comparison's last one to end (`quietRun`): another
     /// still runs, has not started, or goes on by its Monitor.
     pub fn quiet<'a>(

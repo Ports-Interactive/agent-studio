@@ -206,6 +206,27 @@ fn written(unread: &[reservations::Message], workspace: &Workspace) -> Option<Sh
     }
 }
 
+/// The chat whose messages tell of the row `id`, as its light does: itself, or of a comparison the run that asks,
+/// works or is at its limit, else one that ended unseen, before all one that failed.
+pub fn voice(id: &SharedString, cx: &mut App) -> Option<Row> {
+    let (board, watch) = (board(cx), watch(cx));
+    let workspace = cx.model().workspace.read(cx);
+    let (row, board) = (workspace.row(id)?, board.borrow());
+    let voice = board.compared.voice(row, |id| workspace.row(id), cx.now());
+    if voice.id != row.id || row.running().is_some() || limits::at_limit(row, cx.now()) {
+        return Some(voice.clone());
+    }
+    let unseen = board.compared.runs(id);
+    let unseen = unseen.iter().filter(|run| watch.read(cx).is_unread(run));
+    let unseen: Vec<&Row> = unseen.filter_map(|run| workspace.row(run)).collect();
+    let failed = unseen.iter().find(|run| has_failed(run));
+    Some(failed.or(unseen.first()).copied().unwrap_or(row).clone())
+}
+
+fn has_failed(chat: &Row) -> bool {
+    chat.last().is_some_and(|last| last.status == Status::Error)
+}
+
 /// The light of the chat `id`: of a comparison, that of the run that speaks for it.
 pub fn of(id: &SharedString, cx: &mut App) -> Light {
     let light = of_chat(id, cx);
@@ -216,30 +237,20 @@ pub fn of(id: &SharedString, cx: &mut App) -> Light {
 }
 
 fn of_chat(id: &SharedString, cx: &mut App) -> Light {
+    let Some(voice) = voice(id, cx) else {
+        return Light::new(None, "", None);
+    };
     let board = board(cx);
     let watch = watch(cx);
     let model = cx.model().clone();
     let workspace = model.workspace.read(cx);
-    let Some(row) = workspace.row(id).cloned() else {
-        return Light::new(None, "", None);
-    };
     let now = cx.now();
     let shows_plan = cx.own().row.plan;
     let board = board.borrow();
-    let runs: Vec<SharedString> = match board.compared.of(id) {
-        Some(comparison) => {
-            let runs = comparison.runs.iter();
-            runs.map(|run| run.conversation_id.clone()).collect()
-        }
-        None => vec![id.clone()],
-    };
-    let voice: Row = board
-        .compared
-        .voice(&row, |id| workspace.row(id), now)
-        .clone();
+    let runs = board.compared.runs(id);
     let mail = board.mail.get(id).and_then(|mail| written(mail, workspace));
     drop(board);
-    let unread = watch.read(cx).is_unread(id);
+    let unread = runs.iter().any(|run| watch.read(cx).is_unread(run));
     let lit = |state: State, why: String| Light::new(Some(state), why, mail.clone());
     let still = |why: String| Light {
         plan: Progress::of_waiting(&voice).filter(|_| shows_plan),
@@ -329,8 +340,17 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
             return still(why);
         }
     }
+    // It works until what came of a reply that just ended is told, which the next look at it does, or its
+    // computer has to say first: it would stand among those that were read for that long.
+    let is_due = |run: &SharedString| {
+        let row = workspace.row(run);
+        row.is_some_and(|row| watch.read(cx).is_due(row, now))
+    };
+    if runs.iter().any(is_due) {
+        return lit(State::Works, "Working".into());
+    }
     if unread {
-        let failed = voice.last().filter(|last| last.status == Status::Error);
+        let failed = voice.last().filter(|_| has_failed(&voice));
         let Some(failed) = failed else {
             return lit(State::Done, "New reply".into());
         };

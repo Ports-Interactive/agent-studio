@@ -203,6 +203,11 @@ user's words on each round decide where the two differ. For the window:
   here has none below the answer either (`chat.js`).
 - A chat whose reply ended while one its agent started works for it waits, on its row and in Now, and says for whom
   ("Waits for Review"), as one that a monitor watches does. The page has no such state: there the agent waits itself.
+- Now keeps a chat its user has read, in a group **Read** beneath Finished, until it goes to History (reported on
+  2026-12-27: "I noticed that chats that I had read but still active doesn't show up on the inbox anymore, can you fix
+  that?"), where the design let go of it as it was opened. All of Chats that has nothing new is there, whatever became of
+  it, in the order of the list, each a small card with Move to history. Finished and its number still tell what is new
+  alone, as the lights of the sidebar's line do. The page's copy here does the same (`pages.js`).
 - Snoozed, on top of History, holds the chats that are back since the last start of the app beside those that wait for
   the next one, and pinned ones too. The page has only those that wait, so that after a start nothing in its History says
   which chats were snoozed.

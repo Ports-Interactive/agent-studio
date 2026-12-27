@@ -115,6 +115,13 @@ pub struct How {
     pub apart: bool,
 }
 
+/// Where what is open leads back to: a page by its button, and each tab as its page closes.
+#[derive(Clone, Debug)]
+pub struct Ways {
+    back: Place,
+    behind: Vec<(u64, Option<Place>)>,
+}
+
 /// Something that lies over the window, such as a dialog: the last one is in front.
 struct Over {
     id: SharedString,
@@ -476,6 +483,30 @@ impl Nav {
         self.place == *place || (!self.place.is_chat() && self.back == *place)
     }
 
+    pub fn ways_back(&self) -> Ways {
+        let behind = self.tabs.iter().map(|tab| (tab.id, tab.behind.clone()));
+        Ways {
+            back: self.back.clone(),
+            behind: behind.collect(),
+        }
+    }
+
+    /// Something that led from `before` to `after`, as a chat that went, is taken back: all of it leads back to
+    /// where it did then, but for what went another way since.
+    pub fn take_back(&mut self, before: &Ways, after: &Ways) {
+        if self.back == after.back {
+            self.back = before.back.clone();
+        }
+        for tab in &mut self.tabs {
+            let of = |ways: &Ways| ways.behind.iter().find(|own| own.0 == tab.id).cloned();
+            if let (Some((_, before)), Some((_, after))) = (of(before), of(after))
+                && tab.behind == after
+            {
+                tab.behind = before;
+            }
+        }
+    }
+
     /// `gone` is there no more, as a deleted chat: `by` is shown wherever it would be.
     pub fn replace(&mut self, gone: &Place, by: Place, cx: &mut Context<Self>) {
         if self.back == *gone {
@@ -810,5 +841,61 @@ mod tests {
         assert_eq!(place(cx), Place::Settings);
         nav.update(cx, |nav, cx| nav.toggle(Place::Settings, cx));
         assert_eq!(place(cx), Place::NewChat);
+    }
+
+    /// One that was gone for a moment alone is what the page leads back to again, by its button and as it closes.
+    #[gpui_kit::test]
+    fn a_page_leads_back_to_a_chat_that_came_back(cx: &mut TestAppContext) {
+        for closes in [false, true] {
+            let mut shown = Shown::new("same", cx);
+            shown.goes(Place::Settings);
+            let before = shown.does(|nav, _| nav.ways_back());
+            shown.does(|nav, cx| nav.replace(&chat("a"), chat("b"), cx));
+            let after = shown.does(|nav, _| nav.ways_back());
+            shown.does(|nav, _| nav.take_back(&before, &after));
+            assert_eq!(shown.does(|nav, _| nav.place().clone()), Place::Settings);
+            match closes {
+                true => shown.closes(Place::Settings),
+                false => shown.does(|nav, cx| nav.toggle(Place::Settings, cx)),
+            }
+            assert_eq!(shown.tabs(), (vec![chat("a")], 0));
+        }
+    }
+
+    /// Each tab leads back to what it did, whichever chat its page's button names, and what went another way
+    /// meanwhile keeps that.
+    #[gpui_kit::test]
+    fn what_is_taken_back_changes_no_other_way(cx: &mut TestAppContext) {
+        let mut shown = Shown::new("same", cx);
+        // Now took the room of one chat, and is come to from another in a tab of its own.
+        shown.goes(Place::Now);
+        shown.goes_apart(chat("b"));
+        shown.goes(Place::Now);
+        let goes = |id: &'static str, shown: &mut Shown| {
+            let before = shown.does(|nav, _| nav.ways_back());
+            shown.does(|nav, cx| {
+                nav.replace(&chat(id), chat("c"), cx);
+                nav.forget(|place| *place == chat(id), cx);
+            });
+            (before, shown.does(|nav, _| nav.ways_back()))
+        };
+        let behind =
+            |shown: &mut Shown| shown.does(|nav, _| (nav.back.clone(), nav.tabs[0].behind.clone()));
+        for id in ["b", "a"] {
+            let (before, after) = goes(id, &mut shown);
+            assert_ne!(
+                behind(&mut shown),
+                (chat("b"), Some(chat("a"))),
+                "{id} went"
+            );
+            shown.does(|nav, _| nav.take_back(&before, &after));
+            assert_eq!(behind(&mut shown), (chat("b"), Some(chat("a"))), "{id}");
+        }
+        // Its reader went on to another chat from there, and back.
+        let (before, after) = goes("a", &mut shown);
+        shown.goes(chat("d"));
+        shown.goes(Place::Now);
+        shown.does(|nav, _| nav.take_back(&before, &after));
+        assert_eq!(behind(&mut shown), (chat("d"), Some(chat("d"))));
     }
 }

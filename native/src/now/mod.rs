@@ -1,5 +1,6 @@
 //! Now: every chat that needs its user, works, waits or has ended, as columns or as a list, each with what
-//! it asks answered in place; this computer and the accounts at a glance; and what happened.
+//! it asks answered in place, and those that were read until they are put away; this computer and the accounts
+//! at a glance; and what happened.
 mod feed;
 #[cfg(test)]
 mod tests;
@@ -18,9 +19,10 @@ use crate::{
     ui::{draws, made_of},
     usage, work, workflows,
 };
+use agent_studio_markup::stays_out_of_view;
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    MouseButton, Render, ScrollHandle, SharedString, Subscription, Task, Window,
+    AnyView, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, MouseButton, Render, ScrollHandle, SharedString, Subscription, Task, Window,
 };
 use std::{collections::HashMap, time::Duration};
 
@@ -47,6 +49,9 @@ pub struct Now {
     held: HashMap<SharedString, Held>,
     /// Counts what they went on to do: every word of theirs would have the board drawn again.
     turns: usize,
+    /// The chats that ended and can be put away, in their order, and the place for the keyboard on what does that.
+    away: Vec<SharedString>,
+    places: HashMap<SharedString, FocusHandle>,
     _rounds: Task<()>,
 }
 
@@ -76,6 +81,14 @@ const COLUMNS: [Standing; 4] = [
     Standing::Done,
 ];
 
+/// The heading of what stands together, with how many those are.
+fn heading(light: Option<El>, name: &'static str, count: usize) -> El {
+    el("h3")
+        .children(light)
+        .child(name)
+        .child(el("small").child(count.to_string()))
+}
+
 impl Now {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let model = cx.model().clone();
@@ -102,6 +115,8 @@ impl Now {
             scroll: ScrollHandle::new(),
             held: HashMap::new(),
             turns: 0,
+            away: Vec::new(),
+            places: HashMap::new(),
             _rounds: rounds,
         }
     }
@@ -175,17 +190,22 @@ impl Now {
 
     /// The chats and workflows by what they do.
     fn board(&mut self, window: &mut Window, cx: &mut Context<Self>) -> El {
-        let lit = sidebar::lit(cx);
+        let all = sidebar::standings(cx);
+        #[cfg(test)]
+        tests::films(&all);
         self.held.retain(|id, _| {
-            let shows = |what: &Standing| matches!(what, Standing::Needs | Standing::Works);
-            lit.iter().any(|(what, own, _)| shows(what) && own == id)
+            let shows = |what| matches!(what, Some(Standing::Needs | Standing::Works));
+            all.iter().any(|(what, own, _)| shows(*what) && own == id)
         });
+        let ended = all.iter();
+        let ended = ended.filter(|own| matches!(own.0, None | Some(Standing::Done)));
+        self.finds_away(ended.map(|own| own.1.clone()).collect(), cx);
         let runs = sidebar::runs(cx);
         let mut columns: Vec<El> = Vec::new();
         for what in COLUMNS {
             let (class, name) = column_of(what);
             let mut tiles: Vec<El> = Vec::new();
-            for (_, id, light) in lit.iter().filter(|own| own.0 == what) {
+            for (_, id, light) in all.iter().filter(|own| own.0 == Some(what)) {
                 tiles.extend(self.tile(id, light, window, cx));
             }
             let runs = runs.iter().filter(|own| own.0 == what);
@@ -196,10 +216,7 @@ impl Now {
                 Standing::Waits => sidebar::waiting(),
                 Standing::Done => sidebar::finished(),
             };
-            let head = el("h3")
-                .child(light)
-                .child(name)
-                .child(el("small").child(tiles.len().to_string()));
+            let head = heading(Some(light), name, tiles.len());
             let none = tiles.is_empty() && cx.model().workspace.read(cx).is_ready();
             let none = none.then(|| el("p.none").child("Nothing"));
             columns.push(
@@ -212,8 +229,62 @@ impl Now {
                     .children(none),
             );
         }
+        // Whoever read one is done with it as they put it away, not before: it stands beneath what is new.
+        let read = all.iter().filter(|own| own.0.is_none());
+        let read: Vec<El> = read.filter_map(|own| self.read(&own.1, cx)).collect();
+        let read = (!read.is_empty()).then(|| {
+            el("section")
+                .key("now/read")
+                .role("group")
+                .says("Read")
+                .child(heading(None, "Read", read.len()))
+                .children(read)
+        });
+        let ended = columns.pop();
+        columns.push(el("div.ended").children(ended).children(read));
         let list = cx.own().now.kind == NowKind::List;
         el("div.board").class_if(list, "as-list").children(columns)
+    }
+
+    /// Has a place for the keyboard on what puts each of `chats` away, the one it had: none where that cannot
+    /// go yet, as while a chat its agent started still replies.
+    fn finds_away(&mut self, chats: Vec<SharedString>, cx: &mut Context<Self>) {
+        let can = chats.into_iter().filter(|id| sidebar::can_archive(id, cx));
+        self.away = can.collect();
+        let mut known = std::mem::take(&mut self.places);
+        for id in &self.away {
+            let place = known.remove(id);
+            let place = place.unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+            self.places.insert(id.clone(), place);
+        }
+    }
+
+    /// Puts the chat `id` away, by the pointer or not, and has the keyboard go on to what does that to the one in
+    /// its place, else to the one before it: of those that are left, since what its agent started goes along.
+    fn put_away(
+        &mut self,
+        id: &SharedString,
+        pointed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = self.away.iter().position(|own| own == id);
+        let (before, after) = self.away.split_at(at.unwrap_or(0));
+        let near: Vec<SharedString> = after.iter().chain(before.iter().rev()).cloned().collect();
+        if !sidebar::archive(id, cx) {
+            return;
+        }
+        let workspace = cx.model().workspace.read(cx);
+        let is_left = |id: &&SharedString| workspace.row(id).is_some_and(|row| !row.archived);
+        let next = near.iter().find(is_left);
+        let Some(next) = next.and_then(|next| self.places.get(next)).cloned() else {
+            return;
+        };
+        // Whoever has the pointer on it sees the page stay as it is under that.
+        if pointed {
+            stays_out_of_view(&next, window, cx);
+        }
+        next.focus(window, cx);
     }
 
     fn news(&mut self, _: &mut Window, cx: &mut Context<Self>) -> El {

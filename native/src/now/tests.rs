@@ -4,12 +4,36 @@ use crate::{
     format, look,
     model::{Model, staged::Staged},
     shell::Shell,
-    testing::{choose, click, dead, place, reads, settle, silent, stage},
+    testing::{choose, click, dead, focused, keys, place, reads, settle, silent, stage},
 };
-use gpui_kit::{TestAppContext, VisualTestContext, px, size};
+use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
+use std::cell::RefCell;
 
 const NOW: &str = "2026-12-22T15:00:00.000Z";
+
+type Frame = Vec<(Option<Standing>, SharedString)>;
+
+thread_local!(static FILM: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) });
+
+/// Notes where the board has each chat every time it is drawn: what stands somewhere for a frame alone is gone by
+/// when a test has settled.
+pub(super) fn films(all: &[(Option<Standing>, SharedString, sidebar::Light)]) {
+    let frame: Frame = all.iter().map(|own| (own.0, own.1.clone())).collect();
+    let mut ids: Vec<&SharedString> = frame.iter().map(|own| &own.1).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), frame.len(), "one stands there twice: {frame:?}");
+    FILM.with_borrow_mut(|film| film.push(frame));
+}
+
+/// Where the chat `id` stood in turn since this was asked last: nothing is for those that were read.
+fn went(id: &str) -> Vec<Option<Standing>> {
+    let frames = FILM.take().into_iter().flatten();
+    let mut stood: Vec<_> = frames.filter(|own| own.1 == id).map(|own| own.0).collect();
+    stood.dedup();
+    stood
+}
 
 fn with(value: &mut Value, more: Value) {
     let more = more.as_object().cloned().unwrap_or_default();
@@ -129,6 +153,21 @@ fn shown(cx: &mut VisualTestContext) -> Place {
     cx.update(|_, cx| cx.model().nav.read(cx).place().clone())
 }
 
+fn go(to: Place, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.go(to, cx));
+    });
+    settle(cx);
+}
+
+/// The reader opens the chat `id` from here, and comes back.
+fn looks_into(id: &str, cx: &mut VisualTestContext) {
+    click(&format!("now/open/{id}"), cx);
+    assert_eq!(shown(cx), Place::Chat(id.to_owned().into()));
+    go(Place::Now, cx);
+}
+
 #[track_caller]
 fn is_read(text: &str, cx: &mut VisualTestContext) {
     let read = reads(cx);
@@ -196,6 +235,409 @@ fn each_chat_stands_where_what_it_does_has_it(cx: &mut TestAppContext) {
     let top = |name: &str, cx: &mut VisualTestContext| place(name, cx).unwrap();
     let (needs, works) = (top("now/needs", cx), top("now/work", cx));
     assert!(works.top() >= needs.bottom() && works.left() == needs.left());
+}
+
+/// A chat that was read is not done with: it stays, beneath what is new, until it is put away.
+#[gpui_kit::test]
+fn a_chat_that_was_read_stays_until_it_is_put_away(cx: &mut TestAppContext) {
+    let chats = vec![
+        chat("ends", "Name the store", "14:58", runs(json!({}))),
+        chat("fails", "Test the store", "14:57", runs(json!({}))),
+        chat("stops", "Empty the store", "14:56", runs(json!({}))),
+        chat("rests", "An old one", "09:00", json!({})),
+    ];
+    let (staged, cx) = open(chats, json!({}), cx);
+    assert_eq!(
+        column("read", cx),
+        ["rests"],
+        "what ended before is no news"
+    );
+    staged.ends("ends-run", "complete");
+    staged.ends("fails-run", "error");
+    staged.ends("stops-run", "cancelled");
+    settle(cx);
+    assert_eq!(column("done", cx), ["ends", "stops"]);
+    assert_eq!(column("read", cx), ["rests"]);
+    // Whatever became of them, they stand as the list has them.
+    for id in ["stops", "ends", "fails"] {
+        looks_into(id, cx);
+    }
+    assert_eq!(column("needs", cx), [""; 0]);
+    assert_eq!(column("done", cx), [""; 0]);
+    assert_eq!(column("read", cx), ["ends", "fails", "stops", "rests"]);
+    is_read("Move Name the store to history", cx);
+    // They are no news still: neither the line that leads here nor the app's icon counts them.
+    is_read("Now, 0 need you, 0 working, 0 waiting, 0 finished", cx);
+    assert_eq!(cx.update(|_, cx| sidebar::pending(cx)), 0);
+    assert_eq!(silent(cx), Vec::<String>::new());
+    assert_eq!(dead(cx), Vec::<String>::new());
+
+    // Under what is new, as columns and as a list.
+    let below = |cx: &mut VisualTestContext| {
+        let [new, read] = ["now/done", "now/read"].map(|name| place(name, cx).unwrap());
+        assert!(read.top() >= new.bottom() && read.left() == new.left());
+        assert_eq!(read.right(), new.right());
+    };
+    below(cx);
+    cx.update(|_, cx| look::set("now.kind", "list", cx));
+    settle(cx);
+    below(cx);
+
+    // One that goes on works again, and is news again as it ends.
+    cx.update(|_, cx| crate::composer::say(&"rests".into(), "Go on", cx));
+    settle(cx);
+    assert_eq!(column("work", cx), ["rests"]);
+    let run = staged.asked("send_message")[0]["ask"]["runId"].clone();
+    staged.ends(run.as_str().unwrap(), "complete");
+    settle(cx);
+    assert_eq!(column("done", cx), ["rests"]);
+    assert_eq!(column("read", cx), ["ends", "fails", "stops"]);
+}
+
+/// The page stays as a chat is put away and as that is taken back, also with the one that was read last, whose room
+/// it took: it leads back to that as before.
+#[gpui_kit::test]
+fn a_chat_goes_and_comes_back_while_the_page_stays(cx: &mut TestAppContext) {
+    let old = |id: &str, at: &str| chat(id, id, at, json!({}));
+    let chats = vec![old("a", "12:00"), old("b", "11:00"), old("c", "10:00")];
+    let (staged, cx) = open(chats, json!({}), cx);
+    looks_into("b", cx);
+    let away = |id: &str| staged.chat(id).unwrap()["archived"] == true;
+    for id in ["a", "b"] {
+        click(&format!("now/away/{id}"), cx);
+        assert!(away(id));
+        assert_eq!(shown(cx), Place::Now);
+        assert!(!column("read", cx).contains(&id.to_owned()));
+        click("toast-way", cx);
+        assert!(!away(id));
+        assert_eq!(shown(cx), Place::Now, "it is back in the list, and no more");
+        assert_eq!(column("read", cx), ["a", "b", "c"]);
+    }
+    cx.update(|_, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.close_tab(nav.tab(), cx));
+    });
+    settle(cx);
+    assert_eq!(shown(cx), Place::Chat("b".into()));
+}
+
+/// Whoever looks into one chat after another comes back to where they were on the page.
+#[gpui_kit::test]
+fn the_page_is_where_it_was_left(cx: &mut TestAppContext) {
+    let old = |at: usize| {
+        chat(
+            &format!("c{at}"),
+            "An old one",
+            &format!("09:{:02}", 40 - at),
+            json!({}),
+        )
+    };
+    let (_, cx) = open((0..30).map(old).collect(), json!({}), cx);
+    let top = |cx: &mut VisualTestContext| place("now/tile/c15", cx).unwrap().top();
+    let first = top(cx);
+    crate::testing::wheel("now/tile/c8", 300., cx);
+    let left = top(cx);
+    assert_eq!(first - left, px(300.));
+    looks_into("c15", cx);
+    assert_eq!(top(cx), left);
+    // What takes the place of one that goes comes up to it, and nothing else moves.
+    click("now/away/c15", cx);
+    assert_eq!(place("now/tile/c16", cx).unwrap().top(), left);
+}
+
+/// Whoever puts one away by the pointer has the page stay under it, though the button the keyboard goes on to lies
+/// partly out of view: the name of that chat is longer. By the keyboard it comes into view.
+#[gpui_kit::test]
+fn the_page_stays_under_the_pointer_as_one_goes(cx: &mut TestAppContext) {
+    let long = "Move everything the store keeps on the disk into the memory of the computer";
+    let old = |at: usize| {
+        let title = if at % 2 == 1 { long } else { "Short" };
+        chat(
+            &format!("c{at}"),
+            title,
+            &format!("09:{:02}", 40 - at),
+            json!({}),
+        )
+    };
+    let (_, cx) = open((0..30).map(old).collect(), json!({}), cx);
+    // For whom what takes the keyboard comes into view whatever pressed: Windows says so of many programs.
+    cx.simulate_accessibility_activation();
+    let bounds = |name: &str, cx: &mut VisualTestContext| place(name, cx).unwrap();
+    // The button of one with a short name lies at the lower edge of the page, to a whole pixel.
+    let edge = |id: &str, cx: &mut VisualTestContext| {
+        let below =
+            bounds(&format!("now/away/{id}"), cx).bottom() - bounds("now-page", cx).bottom();
+        crate::testing::wheel("now/tile/c2", below.as_f32().ceil(), cx);
+        bounds(&format!("now/tile/{id}"), cx).top()
+    };
+    let top = edge("c20", cx);
+    click("now/away/c20", cx);
+    assert_eq!(bounds("now/tile/c21", cx).top(), top);
+    assert!(bounds("now/away/c21", cx).bottom() > bounds("now-page", cx).bottom());
+    keys("shift-tab tab", cx);
+    assert_eq!(focused(cx).as_deref(), Some("now/away/c21"));
+    assert!(bounds("now/away/c21", cx).bottom() <= bounds("now-page", cx).bottom());
+}
+
+/// A chat in a worktree is told by the project the list has it under, not by the folder it works in.
+#[gpui_kit::test]
+fn a_chat_in_a_worktree_is_told_by_its_project(cx: &mut TestAppContext) {
+    let mut apart = chat("apart", "Move the store", "12:00", json!({}));
+    apart["location"]["path"] = "C:\\Trees\\move-the-store-1a2b3c".into();
+    apart["worktree"] = json!({ "id": "w", "folder": "C:\\Projects\\studio", "branch": "x" });
+    let (_, cx) = open(vec![apart], json!({}), cx);
+    let tile = place("now/tile/apart", cx).unwrap();
+    let texts = cx.update(|window, _| window.drawn_texts());
+    let texts = texts
+        .into_iter()
+        .filter(|(_, at)| tile.contains(&at.center()));
+    let texts: Vec<String> = texts.map(|(text, _)| text.to_string()).collect();
+    assert_eq!(texts, ["Move the store", "studio"]);
+}
+
+/// The keyboard goes on from a chat that is put away to the one in its place, from what is new to what was read.
+#[gpui_kit::test]
+fn chats_that_ended_are_put_away_one_after_another(cx: &mut TestAppContext) {
+    let old = |id: &str, at: &str| chat(id, id, at, json!({}));
+    let chats = vec![
+        chat("new", "new", "13:00", runs(json!({}))),
+        old("a", "12:00"),
+        old("b", "11:00"),
+        old("c", "10:00"),
+    ];
+    let (staged, cx) = open(chats, json!({}), cx);
+    staged.ends("new-run", "complete");
+    settle(cx);
+    // The message box of the chat it leads back to takes nothing out of sight.
+    looks_into("c", cx);
+    assert_eq!(column("done", cx), ["new"]);
+    // By the pointer the next one's is under it, and the keyboard is there too.
+    click("now/away/new", cx);
+    assert_eq!(column("done", cx), [""; 0]);
+    assert_eq!(column("read", cx), ["a", "b", "c"]);
+    keys("shift-tab tab", cx);
+    assert_eq!(focused(cx).as_deref(), Some("now/away/a"));
+    keys("tab tab", cx);
+    assert_eq!(focused(cx).as_deref(), Some("now/away/b"));
+    keys("enter", cx);
+    assert_eq!(column("read", cx), ["a", "c"]);
+    assert_eq!(focused(cx).as_deref(), Some("now/away/c"));
+    keys("enter", cx);
+    assert_eq!(column("read", cx), ["a"]);
+    assert_eq!(
+        focused(cx).as_deref(),
+        Some("now/away/a"),
+        "the one before the last"
+    );
+    keys("enter", cx);
+    assert!(place("now/read", cx).is_none(), "nothing is said of none");
+    let away = |id: &str| staged.chat(id).unwrap()["archived"] == true;
+    assert!(["new", "a", "b", "c"].into_iter().all(away));
+    assert_eq!(shown(cx), Place::Now);
+}
+
+/// What works for a chat keeps it from being put away, and is no chat of its own here.
+#[gpui_kit::test]
+fn one_whose_chats_still_work_is_not_put_away(cx: &mut TestAppContext) {
+    let mut review = chat("review", "Review it", "14:41", runs(json!({})));
+    review["startedBy"] = json!({ "chatId": "mine" });
+    let mut drawn = chat("drawn", "Draw it", "14:42", json!({}));
+    drawn["startedBy"] = json!({ "chatId": "mine" });
+    let chats = vec![
+        chat(
+            "mine",
+            "Name the store",
+            "14:40",
+            json!({ "status": "cancelled" }),
+        ),
+        review,
+        drawn,
+        chat("other", "Another", "13:00", json!({})),
+    ];
+    let (staged, cx) = open(chats, json!({}), cx);
+    assert_eq!(column("read", cx), ["mine", "other"]);
+    assert!(place("now/away/mine", cx).is_none() && place("now/away/other", cx).is_some());
+    staged.ends("review-run", "complete");
+    settle(cx);
+    assert!(place("now/away/mine", cx).is_some());
+    click("now/away/mine", cx);
+    let away = |id: &str| staged.chat(id).unwrap()["archived"] == true;
+    assert!(["mine", "review", "drawn"].into_iter().all(away));
+    assert_eq!(column("read", cx), ["other"]);
+}
+
+/// What came of a reply that ended is told by the next look at it, a tenth of a second later at most: its chat works
+/// until then, and is in no frame among those that were read.
+#[gpui_kit::test]
+fn a_chat_that_ends_is_never_told_of_as_read(cx: &mut TestAppContext) {
+    let chats = vec![
+        chat("ends", "Name the store", "14:58", runs(json!({}))),
+        chat("fails", "Test the store", "14:57", runs(json!({}))),
+        chat("stops", "Empty the store", "14:56", runs(json!({}))),
+        chat("far", "Move the store", "14:55", runs(json!({}))),
+    ];
+    let (staged, cx) = open(chats, json!({}), cx);
+    let looked_at = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let workspace = cx.model().workspace.clone();
+            workspace.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+    };
+    let ways = [
+        ("ends", "complete", Standing::Done),
+        ("fails", "error", Standing::Needs),
+        ("stops", "cancelled", Standing::Done),
+    ];
+    for (id, status, to) in ways {
+        looked_at(cx);
+        went(id);
+        staged.ends(&format!("{id}-run"), status);
+        cx.run_until_parked();
+        assert!(column("work", cx).contains(&id.to_owned()), "{id} is due");
+        settle(cx);
+        assert_eq!(went(id), [Some(Standing::Works), Some(to)], "{id}");
+    }
+    // One another computer ran waits for its word on whether a Monitor goes on there, for so long at most.
+    cx.update(|_, cx| {
+        let background = cx.model().background.clone();
+        background.update(cx, |background, cx| background.await_word("far".into(), cx));
+    });
+    went("far");
+    staged.ends("far-run", "complete");
+    settle(cx);
+    assert_eq!(column("work", cx), ["far"]);
+    cx.executor().advance_clock(Duration::from_secs(16));
+    settle(cx);
+    let done = Some(Standing::Done);
+    assert_eq!(went("far"), [Some(Standing::Works), done]);
+    // Opened, it is read from the first frame on in which it shows here again.
+    click("now/open/far", cx);
+    went("far");
+    go(Place::Now, cx);
+    assert_eq!(went("far"), [None]);
+}
+
+/// A comparison stands by the run that speaks for it, whose steps, limit and failure are told, and it is read with
+/// all of its runs.
+#[gpui_kit::test]
+fn a_comparison_is_read_once_all_of_its_runs_were(cx: &mut TestAppContext) {
+    let compared = |at: usize| {
+        let ids = [format!("a{at}"), format!("b{at}")];
+        let runs = ids.map(|id| json!({ "conversationId": id, "worktree": 0, "branch": id }));
+        json!({ "id": format!("k{at}"), "createdAt": NOW, "at": NOW, "isolation": "worktree",
+            "runs": runs })
+    };
+    let limited = json!({ "status": "error", "error": "You've hit your limit",
+        "usageLimit": { "revision": 1, "text": "You've hit your limit" },
+        "autoContinue": { "at": "2026-12-22T18:30:00.000Z", "changedAt": "2026-12-22T14:00:00.000Z" },
+        "plan": { "revision": 1, "steps": [{ "id": "a", "title": "Read", "status": "complete" },
+            { "id": "b", "title": "Empty", "status": "running" }] } });
+    let chats = vec![
+        chat("a1", "Compare parsers", "14:50", json!({})),
+        chat("b1", "Compare parsers", "14:50", runs(json!({}))),
+        chat("a2", "Compare stores", "14:00", json!({})),
+        chat("b2", "Compare stores", "14:00", limited),
+    ];
+    let more = json!({ "comparisons": [compared(1), compared(2)] });
+    let (staged, cx) = open(chats, more, cx);
+    assert_eq!(column("work", cx), ["a1"]);
+    assert_eq!(column("wait", cx), ["a2"]);
+    for shown in ["now/plan/b2", "now/account/b2"] {
+        assert!(
+            place(shown, cx).is_some(),
+            "{shown}: of the run at its limit"
+        );
+    }
+    staged.ends("b1-run", "error");
+    settle(cx);
+    assert_eq!(column("needs", cx), ["a1"], "its last run failed unseen");
+    click("now/again/b1", cx);
+    let sent = staged.asked("send_message");
+    assert_eq!(
+        sent[0]["ask"]["conversationId"], "b1",
+        "the one that failed"
+    );
+    let run = sent[0]["ask"]["runId"].as_str().unwrap().to_owned();
+    staged.ends(&run, "complete");
+    settle(cx);
+    assert_eq!(column("done", cx), ["a1"]);
+    looks_into("a1", cx);
+    assert_eq!(column("done", cx), [""; 0]);
+    assert_eq!(column("read", cx), ["a1"]);
+}
+
+/// What its agent started goes along with a chat, and the keyboard to the next one that is left.
+#[gpui_kit::test]
+fn the_keyboard_goes_to_no_chat_that_leaves_too(cx: &mut TestAppContext) {
+    let old = |id: &str, at: &str| chat(id, id, at, json!({}));
+    let mut child = old("child", "11:00");
+    child["startedBy"] = json!({ "chatId": "parent" });
+    let chats = vec![old("parent", "12:00"), child, old("other", "10:00")];
+    let (staged, cx) = open(chats, json!({}), cx);
+    cx.update(|_, cx| look::set("row.subs", "off", cx));
+    settle(cx);
+    assert_eq!(column("read", cx), ["parent", "child", "other"]);
+    let button = place("now/away/parent", cx).unwrap().center();
+    cx.simulate_click(button, Modifiers::default());
+    settle(cx);
+    assert_eq!(column("read", cx), ["other"]);
+    assert_eq!(staged.chat("child").unwrap()["archived"], true);
+    keys("shift-tab tab", cx);
+    assert_eq!(focused(cx).as_deref(), Some("now/away/other"));
+}
+
+/// Ctrl and the middle button open a chat beside the page, as they do in the list.
+#[gpui_kit::test]
+fn a_chat_opens_in_a_tab_of_its_own_where_that_is_asked(cx: &mut TestAppContext) {
+    let old = |id: &str, at: &str| chat(id, id, at, json!({}));
+    let chats = vec![old("a", "12:00"), old("b", "11:00")];
+    let (_, cx) = open(chats, json!({}), cx);
+    let tabs = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let tabs = cx.model().nav.read(cx).tabs().iter();
+            tabs.map(|tab| tab.place.clone()).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(tabs(cx), [Place::Now]);
+    let head = place("now/open/a", cx).unwrap().center();
+    cx.simulate_click(head, Modifiers::control());
+    settle(cx);
+    let a = Place::Chat("a".into());
+    assert_eq!(
+        (shown(cx), tabs(cx)),
+        (a.clone(), vec![Place::Now, a.clone()])
+    );
+    go(Place::Now, cx);
+    let head = place("now/open/b", cx).unwrap().center();
+    cx.simulate_mouse_down(head, MouseButton::Middle, Modifiers::default());
+    cx.simulate_mouse_up(head, MouseButton::Middle, Modifiers::default());
+    settle(cx);
+    let b = Place::Chat("b".into());
+    assert_eq!((shown(cx), tabs(cx)), (b.clone(), vec![Place::Now, b, a]));
+}
+
+/// The failed reply goes before the next one is there: the chat has nothing new then, and is not told of as
+/// one that was read.
+#[gpui_kit::test]
+fn one_that_is_tried_again_goes_straight_to_what_works(cx: &mut TestAppContext) {
+    let chats = vec![chat("fails", "Test the store", "14:57", runs(json!({})))];
+    let (staged, cx) = open(chats, json!({}), cx);
+    staged.ends("fails-run", "error");
+    settle(cx);
+    staged.holds("change_workspace");
+    staged.holds("send_message");
+    click("now/again/fails", cx);
+    assert_eq!(column("needs", cx), ["fails"], "until that is saved");
+    staged.release("change_workspace", Ok(json!(0)));
+    // Before any time passes.
+    cx.run_until_parked();
+    assert!(place("now/read", cx).is_none());
+    assert_eq!(
+        column("work", cx),
+        ["fails"],
+        "though the app has yet to take it"
+    );
 }
 
 #[gpui_kit::test]

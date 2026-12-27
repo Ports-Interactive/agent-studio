@@ -96,29 +96,33 @@ pub(super) fn top(cx: &App) -> El {
     whole.child(plus(cx))
 }
 
-/// The chats of Active that do something, by what that is, each with its light, and those started for
-/// them that need the user.
-pub fn lit(cx: &mut App) -> Vec<(Standing, SharedString, lights::Light)> {
+/// The chats of Active by what they do, each with its light, and nothing for those that have nothing new. And
+/// those started for them that need the user.
+pub fn standings(cx: &mut App) -> Vec<(Option<Standing>, SharedString, lights::Light)> {
     let mut all = Vec::new();
     for id in lights::active_chats(cx) {
         let light = lights::of(&id, cx);
-        all.extend(
-            light
-                .state
-                .map(|state| (Standing::of(state), id.clone(), light)),
-        );
+        all.push((light.state.map(Standing::of), id.clone(), light));
         for started in lights::under(&id, cx) {
             let light = lights::of(&started, cx);
-            all.extend(light.needs().then_some((Standing::Needs, started, light)));
+            let needs = Some(Standing::Needs);
+            all.extend(light.needs().then_some((needs, started, light)));
         }
     }
     in_order(&mut all, |own| own.0);
     all
 }
 
-/// As Now has its columns: what needs the user first.
-fn in_order<T>(all: &mut [T], what: impl Fn(&T) -> Standing) {
-    let order = |own: Standing| Standing::ALL.iter().position(|one| *one == Some(own));
+/// Those of them that do something.
+fn lit(cx: &mut App) -> Vec<(Standing, SharedString, lights::Light)> {
+    let all = standings(cx).into_iter();
+    all.filter_map(|(what, id, light)| Some((what?, id, light)))
+        .collect()
+}
+
+/// As Now has them: what needs the user first, and last what has nothing new.
+fn in_order<T>(all: &mut [T], what: impl Fn(&T) -> Option<Standing>) {
+    let order = |own: Option<Standing>| Standing::ALL.iter().position(|one| *one == own);
     all.sort_by_key(|own| order(what(own)));
 }
 
@@ -153,7 +157,7 @@ pub(super) fn fleet(cx: &mut App) -> El {
         .into_iter()
         .map(|(what, run)| (what, run.id, false));
     let mut lit: Vec<(Standing, SharedString, bool)> = chats.chain(runs).collect();
-    in_order(&mut lit, |own| own.0);
+    in_order(&mut lit, |own| Some(own.0));
     let count = |what: Standing| lit.iter().filter(|own| own.0 == what).count();
     let need = count(Standing::Needs);
     let says = [

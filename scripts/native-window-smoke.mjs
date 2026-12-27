@@ -4,7 +4,8 @@
 // end of another, has chats and pages take turns in the tab that shows, shows the pictures an agent looked
 // at, hides in the tray as its window closes, comes back for a second launch, builds its window again, and
 // ends once told not to stay in the tray. The chat it snoozed is back at its next start, where the list
-// closes up at once as its card is put away.
+// closes up at once as its card is put away. One with nothing new stays on Now until it is moved to History
+// there, and the page stays as that is taken back.
 //
 //   node scripts/native-window-smoke.mjs [--keep]   Builds first; --keep leaves the home and pictures.
 import assert from 'node:assert/strict';
@@ -326,6 +327,32 @@ try {
   await sleep(1000);
   assert.equal(await beneath(), came, 'room was left where its card stood');
   pass(`the list closes up as a card is put away, by ${stood - came} pixels at once`);
+
+  // The other chat has nothing new, and stays on Now all the same: opened from there too, until it is moved to
+  // History, which its reader takes back without leaving the page.
+  const kept = () => next.find('Group', 'Read');
+  const cards = async (name) => {
+    const left = (await kept()).x;
+    return (await next.parts('Button', name)).filter(({ x, width }) => width && x >= left);
+  };
+  const pressed = async (name) =>
+    next.press(await until(`${name}`, async () => (await cards(name))[0]));
+  await next.click('Button', /^Now, /);
+  await next.picture(join(qa, 'pictures', 'now.png'));
+  await pressed(new RegExp(`^${other}`));
+  await next.find('Button', 'More');
+  await next.click('Button', /^Now, /);
+  await pressed(new RegExp(`^Move ${other}.* to history$`));
+  await until('Now without it', async () => !(await next.parts('Group', 'Read')).length);
+  await next.find('Group', 'Finished');
+  await next.picture(join(qa, 'pictures', 'now-moved.png'));
+  await next.click('Button', 'Undo');
+  await kept();
+  assert.equal((await cards(new RegExp(`^${other}`))).length, 1);
+  await next.picture(join(qa, 'pictures', 'now-back.png'));
+  pass(
+    'a chat with nothing new stays on Now until it is moved to History, and Undo brings it back there',
+  );
 } finally {
   close();
   await leaveHome(home);

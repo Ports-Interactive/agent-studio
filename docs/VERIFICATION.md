@@ -1,5 +1,19 @@
 # Verification — 2026-09-08
 
+## A compaction leaves the last reply its time, on 2.0 — 2026-12-27
+
+The user, on 2.0.3, with a picture of "Compacted while idle, 906.4K → 59.3K tokens" above a line of 1m 16s in grey: "I noticed that after the agent automatically compacts it "loses" the time usage of the last round, can you fix that?"
+
+- Cause: the line over the message box told of the chat's last reply, and a compaction is saved as one. The time of the reply before it was there all along, under that reply. Of the user's 2,526 chats 103 ended in a compaction the app had made while they were at rest; the newest showed 77 seconds in place of 4 h 38 min. Time and cost in the side panel opened at the compaction too, and "3 new" on the way to the end went with it.
+- Change: all three go by the last reply that is no compaction (`Chat::latest_work`), the app's own or one the user asked for, while it runs and after it. So the line keeps that reply's time and bar, the files it changed and its plan. The compaction stands one step after it in Time and cost, with its own time, and counts in the chat's as before.
+- Looked for elsewhere, and found right: a chat compacted in the middle of a reply loses nothing (of 936 saved replies that recorded their time and their length, all but one, which was stopped, have the two within 5 seconds); the marks and times of the sidebar and of Now left the app's own compactions out already; and the page the phone uses shows a reply's time beneath that reply alone.
+- Tests: four of the window's, each of which fails without its part of the change. The app saves the chat with a compaction that runs and one that is done, its own and the user's, and the line stays as it was, until the next reply.
+- Checks of the merged code on Windows 11, beside other chats' builds:
+  - `native`: all 1,956 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and, before what came to 2.0 meanwhile, for `aarch64-apple-darwin`; `cargo fmt --check`; the page's unit tests that read documents, rules or the window's sources, one of which failed once while two builds began, most likely by its limit of 5 seconds, and passed the four times after.
+  - Pictured before that merge (`window.mjs`, with two new places, `compacted` and `compactedtime`): the line of the design's sample is the same to the pixel with a compaction after its reply and without. Copies of three of the user's own chats that end in one show 23m 14s, 1h 58m and 2h 28m, as their last replies took, and no longer the 1m 09s, 42s and 57s of the compactions.
+- Choice of mine, not confirmed: a `/compact` the user asks for leaves the line alone as well. Its row says how long it runs.
+- Not exercised: a compaction by the app itself in a build of this, which takes an hour at rest, and a Mac.
+
 ## Snoozed chats of History stand on the same ground as Back again, on 2.0 — 2026-12-27
 
 The user: "For snoozed chats in the history also show the background like they do on the chats view."

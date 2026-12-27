@@ -379,11 +379,18 @@ impl Replies {
         cx.notify();
     }
 
-    /// The run of the reply the window follows in the chat `id`.
+    /// The run of the reply the window follows in the chat `id`: of the newest, where one that handed
+    /// over to the next is still saved.
     pub fn running(&self, id: &str, cx: &App) -> Option<&SharedString> {
-        let mut followed = self.followed.iter();
-        let found = followed.find(|(_, followed)| followed.chat.read(cx).id == id);
-        found.map(|(run, _)| run)
+        let followed = self.followed.iter();
+        let own = followed.filter(|(_, followed)| followed.chat.read(cx).id == id);
+        let newest = own.max_by_key(|(run, followed)| {
+            let messages = &followed.chat.read(cx).messages;
+            messages
+                .iter()
+                .rposition(|message| message.run_id.as_ref() == Some(*run))
+        });
+        newest.map(|(run, _)| run)
     }
 
     /// How many replies this computer runs that the window follows.

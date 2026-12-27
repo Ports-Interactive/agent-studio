@@ -179,6 +179,56 @@ async fn a_message_stopped_as_the_app_takes_it_is_stopped_once_it_runs(cx: &mut 
     assert!(!is_stopping(&model, cx));
 }
 
+/// A reply that takes over the one before it runs while the app still saves that one, for seconds. A Stop is for it, and
+/// it is what the chat does.
+#[gpui_kit::test]
+fn a_stop_is_for_the_newest_reply(cx: &mut TestAppContext) {
+    let (staged, model) = stage(cx);
+    let chat = model
+        .workspace
+        .update(cx, |workspace, cx| workspace.hold(CHAT, cx).unwrap());
+    // As the lists, the chat itself and Stop have it.
+    let running = |cx: &mut TestAppContext| {
+        let of = |reply: Option<&Message>| reply.and_then(|reply| reply.run_id.clone());
+        let listed = model.workspace.read_with(cx, |workspace, _| {
+            of(workspace.row(CHAT).unwrap().running())
+        });
+        assert_eq!(chat.read_with(cx, |chat, _| of(chat.running())), listed);
+        let followed = model
+            .replies
+            .read_with(cx, |replies, cx| replies.running(CHAT, cx).cloned());
+        assert_eq!(followed, listed);
+        listed.map(|run| run.to_string())
+    };
+    let runs = [1, 2, 3, 4, 5, 6].map(|nth| format!("00000000-0000-4000-8000-0000000000a{nth}"));
+    for run in &runs {
+        let reply = run.replace("0000000000a", "0000000000b");
+        let ask = json!({ "conversationId": CHAT, "runId": run, "replyId": reply,
+            "at": "2026-12-22T11:00:00.000Z", "message": user_message("Kiwi?") });
+        cx.update(|cx| {
+            let sent = model
+                .client
+                .call::<Value>("send_message", json!({ "ask": ask }));
+            cx.background_spawn(sent).detach();
+            let began = json!({ "conversationId": CHAT, "runId": run });
+            model.client.tell("studio-reply", &began, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(running(cx).as_ref(), Some(run));
+    }
+    stop(&model, cx);
+    let last = json!({ "runId": runs[5] });
+    assert_eq!(staged.asked("cancel_run"), [last]);
+    // The one before it ends meanwhile, and that one is still the one to stop.
+    staged.ends(&runs[4], "complete");
+    cx.run_until_parked();
+    assert!(is_stopping(&model, cx));
+    staged.ends(&runs[5], "cancelled");
+    cx.run_until_parked();
+    assert!(!is_stopping(&model, cx));
+    assert_eq!(running(cx).as_ref(), Some(&runs[3]));
+}
+
 /// A stop asked of a reply that never came is not the next one's.
 #[gpui_kit::test]
 async fn a_stop_ends_with_the_message_it_was_for(cx: &mut TestAppContext) {

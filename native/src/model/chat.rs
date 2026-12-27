@@ -479,9 +479,10 @@ impl Row {
         &self.said
     }
 
-    /// Its reply that runs, the app's own idle compaction among them.
+    /// Its reply that runs, the app's own idle compaction among them: the newest, for one that handed
+    /// over to the next is still saved while that runs.
     pub fn running(&self) -> Option<&Message> {
-        let mut messages = self.tail.iter().map(|message| &**message);
+        let mut messages = self.tail.iter().rev().map(|message| &**message);
         messages.find(|message| message.is_reply() && message.is_running())
     }
 
@@ -651,6 +652,7 @@ impl Chat {
     pub fn running(&self) -> Option<&Message> {
         self.messages
             .iter()
+            .rev()
             .find(|message| message.is_reply() && message.is_running())
     }
 

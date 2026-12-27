@@ -47,7 +47,7 @@ fn turn(path: &'static str, on: bool, cx: &mut App) {
         "panel.open" => {
             if let Some(chat) = model.nav.read(cx).chat().cloned() {
                 model.frame.update(cx, |frame, cx| {
-                    frame.change_panel(&chat, |panel| (panel.open, panel.shut) = (on, !on), cx);
+                    frame.change_panel(&chat, |panel| panel.open = on, cx);
                 });
             }
         }

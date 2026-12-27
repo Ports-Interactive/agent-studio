@@ -57,6 +57,7 @@ pub use card::{round, waits};
 pub use coming::{coming, is_coming, sending};
 pub use drawings::answer_devices;
 pub use result::{ResultImage, read_again, seen_images, small_images, whole_images};
+pub use viewer::is_read_large;
 
 /// The visual that stands at its marker in a reply's answer, by its id.
 pub fn visual(of: &Of, id: &str, cx: &mut App) -> Option<Piece> {

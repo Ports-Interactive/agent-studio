@@ -135,27 +135,10 @@ impl Beside {
             _ => return None,
         })
     }
-
-    /// The name its reply reports it by, for a page.
-    fn page(&self) -> Option<SharedString> {
-        match self {
-            Self::Page { id, .. } => Some(id.clone()),
-            Self::Artifact { message, id } => {
-                let whole = format!("{message}:");
-                Some(match id.starts_with(&whole) {
-                    true => id.clone(),
-                    false => format!("{message}:artifact:{id}").into(),
-                })
-            }
-            _ => None,
-        }
-    }
 }
 
 /// Has the side panel of `chat` show `tab`, or `at` in it.
 pub fn show(chat: &SharedString, tab: Tab, at: Option<At>, cx: &mut App) {
-    let sides = SidePanels::of(cx);
-    sides.update(cx, |sides, cx| sides.leaves(chat, at.as_ref(), cx));
     let shows = *cx.model().nav.read(cx).behind() == Place::Chat(chat.clone());
     match shows {
         true => show_in_panel(tab, at, cx),
@@ -164,7 +147,6 @@ pub fn show(chat: &SharedString, tab: Tab, at: Option<At>, cx: &mut App) {
             frame.update(cx, |frame, cx| {
                 let panel = frame::Panel {
                     open: true,
-                    shut: false,
                     tab,
                     at,
                 };
@@ -172,7 +154,7 @@ pub fn show(chat: &SharedString, tab: Tab, at: Option<At>, cx: &mut App) {
             });
         }
     }
-    sides.update(cx, |sides, cx| {
+    SidePanels::of(cx).update(cx, |sides, cx| {
         sides.keep_one_page(cx);
         cx.notify();
     });
@@ -212,8 +194,6 @@ pub fn open_large(chat: &SharedString, what: Beside, cx: &mut App) {
 
 /// Puts away what stands in the side panel of the chat `chat`, which shows its tab again.
 pub fn close(chat: &SharedString, cx: &mut App) {
-    let sides = SidePanels::of(cx);
-    sides.update(cx, |sides, cx| sides.leaves(chat, None, cx));
     let frame = cx.model().frame.clone();
     frame.update(cx, |frame, cx| {
         frame.change_panel(chat, |panel| panel.at = None, cx)

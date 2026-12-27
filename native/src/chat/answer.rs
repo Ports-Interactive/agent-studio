@@ -12,7 +12,7 @@ use crate::{
     text::{self, Artifacts, Marker, MarkerKind, Segment, TextBlock},
     ui::{made_of, measured},
     viewers,
-    work::timeline::{Places, Told},
+    work::timeline::{Places, Told, comment_name},
 };
 use gpui_kit::{App, IntoElement, SharedString};
 use std::collections::HashSet;
@@ -162,16 +162,31 @@ pub fn commented(
             Segment::Passed(_) => {}
         }
     }
+    named(pieces, key.to_owned().into())
+}
+
+/// The `pieces` of the text `name`, which begins with the first of them (`Piece::begins`).
+fn named(mut pieces: Vec<Piece>, name: SharedString) -> Vec<Piece> {
+    for (at, piece) in pieces.iter_mut().enumerate() {
+        (piece.text, piece.begins) = (Some(name.clone()), at == 0);
+    }
     pieces
 }
 
-/// The answer of a reply, then what of its visuals, pages and files nothing placed.
-pub fn pieces(of: &Of, text: &SharedString, shown: &mut Shown, cx: &mut App) -> Vec<Piece> {
-    let mut pieces = match of.read(cx).is_some_and(is_structured) {
+/// The answer of a reply, the `text` called `name`, then what of its visuals, pages and files nothing placed.
+pub fn pieces(
+    of: &Of,
+    text: &SharedString,
+    name: SharedString,
+    shown: &mut Shown,
+    cx: &mut App,
+) -> Vec<Piece> {
+    let pieces = match of.read(cx).is_some_and(is_structured) {
         true if text.is_empty() => Vec::new(),
         true => vec![structured::answer(of, text.clone())],
         false => said(of, "answer", text, false, shown, cx),
     };
+    let mut pieces = named(pieces, name);
     let rest = of.read(cx).map(all).unwrap_or_default();
     for marker in rest.iter().filter(|marker| shown.takes(marker)) {
         pieces.extend(placed(of, marker, cx));
@@ -190,7 +205,8 @@ pub fn told(
     cx: &mut App,
 ) -> Vec<Piece> {
     let ends = !last && told.rest.is_empty();
-    let mut pieces = said(of, key, &told.text, ends, shown, cx);
+    let pieces = said(of, key, &told.text, ends, shown, cx);
+    let mut pieces = named(pieces, comment_name(&told.id).into());
     for marker in told.rest.iter().filter(|marker| shown.takes(marker)) {
         pieces.extend(placed(of, marker, cx));
     }

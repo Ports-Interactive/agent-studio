@@ -5,7 +5,7 @@ use crate::look;
 use gpui_kit::{MouseDownEvent, MouseUpEvent, Point, base::ScrollbarHandle as _, size};
 
 /// Frames as a display shows them for so long, each of which draws what changed and nothing more.
-fn passes(ms: u64, cx: &mut VisualTestContext) {
+pub(super) fn passes(ms: u64, cx: &mut VisualTestContext) {
     const FRAME: u64 = 8;
     for _ in 0..ms.div_ceil(FRAME) {
         cx.executor().advance_clock(Duration::from_millis(FRAME));
@@ -15,7 +15,7 @@ fn passes(ms: u64, cx: &mut VisualTestContext) {
 }
 
 /// What a reply reports of a command that ran.
-fn ran(id: &str) -> Value {
+pub(super) fn ran(id: &str) -> Value {
     json!({ "kind": "tool", "tool": {
         "id": id, "revision": 1, "category": "tool", "name": "Run command", "status": "complete",
         "operation": "command", "commandRun": true, "command": format!("make {id}"), "shell": "bash",
@@ -34,7 +34,7 @@ fn said(id: &str) -> Value {
 
 impl Shown<'_> {
     /// How far its end lies below the view.
-    fn left(&mut self) -> f64 {
+    pub(super) fn left(&mut self) -> f64 {
         let column = self.column();
         let high = f64::from(column.viewport_bounds().size.height.as_f32());
         column.with(|column| column.length() - column.past() - high)
@@ -45,14 +45,14 @@ impl Shown<'_> {
     }
 
     /// The reply reports these, of which nothing is drawn yet.
-    fn reports(&mut self, run: &str, events: Vec<Value>) {
+    pub(super) fn reports(&mut self, run: &str, events: Vec<Value>) {
         self.app.says(run, events);
         self.cx.run_until_parked();
     }
 
     /// The chat comes to rest by itself.
     #[track_caller]
-    fn rests(&mut self) {
+    pub(super) fn rests(&mut self) {
         for _ in 0..200 {
             passes(100, self.cx);
             if !self.moves() {

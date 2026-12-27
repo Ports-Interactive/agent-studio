@@ -25,13 +25,13 @@ pub mod tree;
 
 pub use agent::agent_work;
 pub use code::path;
-pub use fold::{Reads, fold_above, fold_done};
+pub use fold::{Reads, fold_above, fold_done, keep_open};
 pub use people::{addressed, begins_with, mine, others, told_from, writer};
 
 use super::{
     Of, Piece, answer,
     days::{Day, clock},
-    parts::{Part, divided},
+    parts::{Divided, Part, divided},
     switches::switch_at,
 };
 use crate::{
@@ -155,6 +155,7 @@ pub fn reply(of: &Of, at: usize, cx: &mut App) -> Option<Around> {
     story.extend(who(of, cx));
     story.extend(mismatch(of, cx));
     let count = divided.parts.len();
+    let mut answers = false;
     for (index, part) in divided.parts.iter().enumerate() {
         let last = index + 1 == count;
         if part.steer.is_some() {
@@ -163,16 +164,7 @@ pub fn reply(of: &Of, at: usize, cx: &mut App) -> Option<Around> {
         let lane = Lane::reading(of, &work, part.key.clone(), open && last);
         if open && last {
             let cards = std::mem::take(&mut cards);
-            trail(
-                of,
-                part,
-                &lane,
-                &divided.answer,
-                &mut shown,
-                cards,
-                &mut story,
-                cx,
-            );
+            trail(of, part, &lane, &divided, &mut shown, cards, &mut story, cx);
         } else {
             past(part, &lane, &mut cards, &mut story, cx);
             let mut outs = around(|| el("div.outs"));
@@ -183,13 +175,15 @@ pub fn reply(of: &Of, at: usize, cx: &mut App) -> Option<Around> {
             }
             if last {
                 let cards = std::mem::take(&mut cards);
-                outs = ended(of, &divided.answer, &mut shown, cards, outs, cx);
+                answers = ended(of, &divided, &mut shown, cards, &mut outs, cx);
             }
             story.push(outs);
         }
     }
     if !open {
-        story.extend(after::after(of, cx));
+        // One that came to nothing else is read from there.
+        let after = after::after(of, cx);
+        story.extend(after.map(|own| own.answers(!answers)));
         story.extend(after::knew(of, cx));
     }
     Some(article.child(story))
@@ -306,7 +300,7 @@ fn trail(
     of: &Of,
     part: &Part,
     lane: &Rc<Lane>,
-    answer: &SharedString,
+    divided: &Divided,
     shown: &mut answer::Shown,
     mut cards: Cards,
     story: &mut Around,
@@ -321,9 +315,9 @@ fn trail(
     let runs = of.read(cx).is_some_and(|message| message.is_running());
     let answer = match runs && waits {
         true => SharedString::default(),
-        false => answer.clone(),
+        false => divided.answer.clone(),
     };
-    let said = answer::pieces(of, &answer, shown, cx);
+    let said = answer::pieces(of, &answer, divided.name.clone(), shown, cx);
     let answers = !said.is_empty();
     let head = live::head(of, lane, &stretches, answers, cx);
     let mut own_trail = match reads {
@@ -333,6 +327,7 @@ fn trail(
     for stretch in stretches {
         own_trail.extend(stretch::entries(lane, stretch, &mut cards, cx));
     }
+    own_trail.folds();
     own_trail.extend(prose(said, false));
     own_trail.extend(cards.rest());
     let stopped = stops::stopped(of, cx);
@@ -406,23 +401,37 @@ fn past(part: &Part, lane: &Rc<Lane>, cards: &mut Cards, story: &mut Around, cx:
     story.push(past);
 }
 
-/// What stays in sight of a reply that ended: its answer with what stands in it, then a card for each
-/// thing it made, asked or was stopped by.
+/// Adds to `outs` what stays in sight of a reply that ended: its answer with what stands in it, then a card for
+/// each thing it made, asked or was stopped by. Whether that says where what it came to begins, or that it came to
+/// nothing, for something stopped it.
 fn ended(
     of: &Of,
-    answer: &SharedString,
+    divided: &Divided,
     shown: &mut answer::Shown,
     cards: Cards,
-    mut outs: Around,
+    outs: &mut Around,
     cx: &mut App,
-) -> Around {
-    let said = answer::pieces(of, answer, shown, cx);
-    outs.extend(prose(said, true));
+) -> bool {
+    let said = answer::pieces(of, &divided.answer, divided.name.clone(), shown, cx);
+    let mut said = prose(said, true);
     let within = |own: Node| around(|| el("div")).child(own);
+    let mut cards: Vec<Around> = cards.rest().into_iter().map(within).collect();
+    // Its answer is what it came to, or a plan it proposes, whatever it told its user on the way there.
+    let is = |what: fn(&Message) -> bool| of.read(cx).is_some_and(what);
+    let (stops, plans) = (
+        is(stops::is_stopped),
+        is(|message| !message.proposed_plans.is_empty()),
+    );
+    let answers = match divided.answer.is_empty() {
+        _ if stops => true,
+        false => said.first_mut().is_some_and(Node::answers),
+        true => plans && cards.first_mut().is_some_and(Around::answers),
+    };
+    outs.extend(said);
     let stopped = stops::stopped(of, cx);
     outs.extend(stopped.map(|own| within(entry::placed(own, true).into())));
-    outs.extend(cards.rest().into_iter().map(within));
-    outs
+    outs.extend(cards);
+    answers || outs.answers()
 }
 
 /// The day a chat goes on, above that day's first message.

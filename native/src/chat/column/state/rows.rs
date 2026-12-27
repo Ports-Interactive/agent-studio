@@ -1,5 +1,7 @@
 //! The rows of the column: what they are, how high each is as far as that is known, and where it lies.
-use super::{super::super::Piece, At, Column, Group, HAIR, Made, Row, Spot, Touch};
+use super::{
+    super::super::Piece, At, BEGINS, Column, Follows, Group, HAIR, LOWEST, Made, Row, Spot, Touch,
+};
 use gpui_kit::SharedString;
 use std::{collections::HashMap, ops::Range};
 
@@ -35,6 +37,7 @@ impl Column {
                 made: Made::default(),
                 stale: true,
                 rows: Vec::new(),
+                answer: None,
                 height: guess,
             }));
         }
@@ -146,6 +149,19 @@ impl Column {
         }
     }
 
+    /// The message that was last as the last frame was drawn, or the reply that took its place, and all that came after
+    /// it since. A chat that follows its end has their rows made in sight or not: a reply among them can have come to
+    /// an answer.
+    pub fn since(&self) -> Range<usize> {
+        let place = |id: &Option<SharedString>| {
+            let id = id.as_ref()?;
+            self.groups.iter().rposition(|own| own.id == *id)
+        };
+        let last = self.last.as_ref().filter(|_| self.following);
+        let last = last.and_then(|[last, before]| place(last).or_else(|| Some(place(before)? + 1)));
+        last.unwrap_or(self.groups.len())..self.groups.len()
+    }
+
     /// Takes the rows `step` asked for, and what they were made of. Those that are the same thing as
     /// before keep their heights, and the view its place among them.
     pub fn made(&mut self, message: usize, pieces: Vec<Piece>, made: Made) {
@@ -173,13 +189,24 @@ impl Column {
             places.insert(&row.piece.key, at);
         }
         let mut now = HashMap::with_capacity(pieces.len());
+        // The first rows of texts that other rows began until now, each with what that was called.
+        let mut others: Vec<[SharedString; 2]> = Vec::new();
         let mut same = old.len() == pieces.len();
         let mut theirs = false;
         let mut rows = Vec::with_capacity(pieces.len());
         for (at, piece) in pieces.into_iter().enumerate() {
             let before = places.get(&piece.key).copied();
             same &= before == Some(at);
-            if let Some(before) = before {
+            // One that begins a text another did until now stands where that stood.
+            let begun = (piece.begins && before.is_none()).then(|| {
+                let begins = |row: &Row| row.piece.begins && row.piece.text == piece.text;
+                old.iter().position(begins)
+            });
+            let begun = begun.flatten();
+            if let Some(begun) = begun {
+                others.push([old[begun].piece.key.clone(), piece.key.clone()]);
+            }
+            if let Some(before) = before.or(begun) {
                 now.insert(before, at);
             }
             // What one presses may keep by itself what it opened, and only its row tells of that.
@@ -205,6 +232,8 @@ impl Column {
             });
         }
         group.height = rows.iter().map(|row| row.height).sum();
+        let answer = rows.iter().position(|row| row.piece.answers);
+        let ended = std::mem::replace(&mut group.answer, answer).is_none();
         group.rows = rows;
         (group.made, group.stale) = (made, false);
         let grew = group.height - high;
@@ -218,9 +247,104 @@ impl Column {
                 self.opened_in.insert(self.groups[message].id.clone());
             }
         }
-        if same || !was_made {
+        // One that came just now may have ended before any frame showed it.
+        let answer = answer.filter(|_| ended);
+        let answer = answer.map(|row| (At { message, row }, self.stood(message, row, &old, &now)));
+        if !same && was_made {
+            self.keep_place(message, &old, &now);
+        }
+        for [was, key] in others {
+            self.renames(message, &was, &key);
+        }
+        if let Some((at, y)) = answer {
+            self.comes_to(at, y);
+        }
+    }
+
+    /// How far below the top of the view the row `row` of the message at `message` stood, with which what its
+    /// reply came to begins now: where its words did as they were written, or where the reply ended if nobody
+    /// has seen them yet, and no further down than that is looked for. Its rows were `old`, of which `now` tells
+    /// where those are that stay.
+    fn stood(
+        &self,
+        message: usize,
+        row: usize,
+        old: &[Row],
+        now: &HashMap<usize, usize>,
+    ) -> Option<f64> {
+        let high = |rows: &[Row]| rows.iter().map(|row| row.height).sum::<f64>();
+        let (at, y) = self.anchor?;
+        let begins = match at.message == message {
+            true => y - high(&old[..at.row]),
+            false => y + self.top_of(At { message, row: 0 }) - self.top_of(at),
+        };
+        let stood = now.iter().find(|(_, now)| **now == row);
+        Some(match stood {
+            Some((before, _)) => begins + high(&old[..*before]),
+            None => match begins + high(old) {
+                end if end <= self.view => end.min(self.view * LOWEST),
+                // It comes into sight yet.
+                end => end,
+            },
+        })
+    }
+
+    /// The work of a reply gave way to what that came to, which begins with the row at `at` and stands `y` below
+    /// the top of the view. A chat that follows its end, which the reply was at, goes on from there until it
+    /// begins at the top, as far as it is longer than the view. Whoever asked for the end of its words, or went
+    /// down in them, reads on.
+    fn comes_to(&mut self, at: At, y: Option<f64>) {
+        let is_read = self.passes(at.message) || self.reads_on(at);
+        // Whatever came since the last frame is new: more than one reply, in a window that drew none for long.
+        let is_last = at.message + 1 == self.groups.len();
+        let is_new = is_last || self.since().contains(&at.message);
+        // Whoever turned up before this frame goes on from where they were. On its way to another it goes there
+        // first.
+        if !self.following || self.is_left() || is_read || !is_new || self.answer_at().is_some() {
             return;
         }
+        // The ends they saw before are none of it, and no page of its work is left to turn.
+        self.seen.unseen();
+        (self.answer, self.comes, self.turn) = (Some(self.named(at)), true, None);
+        // What is pressed stays where it is until then, and what shows of a chat that does not go on by itself.
+        let stays = self.is_pressed() || self.follows == Follows::Off;
+        if stays && !self.shown.is_empty() {
+            return;
+        }
+        let y = match y {
+            // Its beginning was out of sight, which its reader had no part in.
+            Some(y) if y < 0. => BEGINS,
+            Some(y) if y < self.view => y,
+            // The chat is on its way there from further up, and goes on: what it hangs on is above the answer
+            // still, as a picture is not that its work showed and that follows it from now on.
+            Some(_) if self.lies_below(at) => return,
+            _ => self.view * LOWEST,
+        };
+        self.anchor = Some((at, y));
+    }
+
+    /// Whether the row at `at` lies below the view, by what that hangs on.
+    fn lies_below(&self, at: At) -> bool {
+        let lies = |(hung, y): Spot| y + self.top_of(at) - self.top_of(hung);
+        self.anchor.map(lies).is_some_and(|y| y >= self.view)
+    }
+
+    /// The text that began with the row `was` of the message at `message` begins with the row `key` now.
+    fn renames(&mut self, message: usize, was: &SharedString, key: &SharedString) {
+        let id = &self.groups[message].id;
+        for name in [&mut self.stays, &mut self.reads] {
+            if let Some([of, row]) = name
+                && of == id
+                && row == was
+            {
+                *row = key.clone();
+            }
+        }
+    }
+
+    /// The rows of the message at `message` were `old`, of which `now` tells where those are that stay: the
+    /// view keeps its place among them.
+    fn keep_place(&mut self, message: usize, old: &[Row], now: &HashMap<usize, usize>) {
         // Heights as they were tell where the rows that stay were.
         let tops: Vec<f64> = old
             .iter()

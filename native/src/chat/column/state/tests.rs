@@ -29,6 +29,12 @@ struct Chat {
     versions: BTreeMap<String, u64>,
     /// The rows that grow at their end by themselves.
     go_on: HashSet<String>,
+    /// The rows with which what a reply came to begins.
+    answers: HashSet<String>,
+    /// The rows that begin a text, by what that is called whichever rows it is shown as.
+    texts: BTreeMap<String, String>,
+    /// Those that are of a text further down in it.
+    later: BTreeMap<String, String>,
     /// The rows that were measured by the last frame.
     measured: HashSet<String>,
     made: Vec<String>,
@@ -53,6 +59,9 @@ impl Chat {
             words: HashSet::new(),
             versions: BTreeMap::new(),
             go_on: HashSet::new(),
+            answers: HashSet::new(),
+            texts: BTreeMap::new(),
+            later: BTreeMap::new(),
             measured: HashSet::new(),
             made: Vec::new(),
             late: HashSet::new(),
@@ -158,10 +167,19 @@ impl Chat {
         let piece = |row: &String| {
             let version = self.versions.get(row).copied().unwrap_or_default();
             let piece = Piece::new(row.clone(), version, |_, _| div().into_any_element());
-            let piece = piece.goes_on(self.go_on.contains(row));
-            match self.words.contains(row) {
-                true => piece.words(),
-                false => piece,
+            let mut piece = piece.goes_on(self.go_on.contains(row));
+            if self.words.contains(row) {
+                piece = piece.words();
+            }
+            if self.answers.contains(row) {
+                piece = piece.answers();
+            }
+            if let Some(text) = self.later.get(row) {
+                piece.text = Some(text.clone().into());
+            }
+            match self.texts.get(row) {
+                Some(text) => piece.begins(text.clone().into()),
+                None => piece,
             }
         };
         let pieces = rows.iter().map(piece);
@@ -171,7 +189,7 @@ impl Chat {
 
     /// Has the messages that show made again whose rows are others by now, as the element does.
     fn finds_late(&mut self) -> bool {
-        let shown = self.column.on_screen();
+        let shown = self.column.on_screen().chain(self.column.since());
         let late = shown.filter(|at| self.late.remove(&self.messages[*at].0));
         let late: Vec<usize> = late.collect();
         late.iter().for_each(|at| self.column.stale(*at));
@@ -190,6 +208,7 @@ impl Chat {
         });
         self.measured.clear();
         self.made.clear();
+        self.finds_late();
         for _ in 0..100_000 {
             match self.column.step() {
                 Step::Done if self.finds_late() => {}
@@ -291,6 +310,50 @@ fn what_is_gone_to_comes_a_third_down_the_view() {
     assert_eq!(chat.at("r0"), 0.);
     goes(&mut chat, 39, 0.);
     assert_eq!(chat.at("r39"), 400.);
+    // A chat that was going to its end by itself stays with what shows as well, though more comes.
+    chat.column.ride_to_end();
+    chat.rest();
+    chat.says("m40", &["r40"]);
+    chat.frame();
+    assert!(chat.follows() && chat.column.is_moving());
+    let before = (chat.shows(), chat.at("r38"));
+    goes(&mut chat, 38, 0.);
+    assert_eq!(chat.shows(), before.0);
+    chat.says("m41", &["r41"]);
+    chat.frames(60);
+    assert_eq!(chat.at("r38"), before.1);
+    assert!(!chat.column.is_moving() && chat.column.offers_end());
+    // Whatever turns out higher above it in the view.
+    chat.turns_out("r37", 130.);
+    chat.frames(3);
+    assert_eq!(chat.at("r38"), before.1);
+    // Back at its end it is followed again.
+    chat.scroll(4000.);
+    chat.says("m43", &["r43"]);
+    chat.rest();
+    assert!(chat.follows() && chat.left().abs() < 0.01);
+    // It goes on once they are done with that, unless they went elsewhere since.
+    for scrolls in [false, true] {
+        chat.column
+            .show(chat.column.row(41, "r41").unwrap(), [50., 20.], 0.);
+        let before = chat.at("r41");
+        // However high the view is.
+        for view in [420., VIEW] {
+            chat.view = view;
+            chat.frames(3);
+            assert_eq!(chat.at("r41"), before, "in {view}");
+        }
+        if scrolls {
+            chat.scroll(-30.);
+        }
+        chat.says("m42", &["r42"]);
+        chat.column.looks_away();
+        chat.rest();
+        assert_eq!(chat.follows(), !scrolls);
+        assert_eq!(chat.left().abs() < 0.01, !scrolls);
+        chat.column.ride_to_end();
+        chat.rest();
+    }
 }
 
 /// What reads all of a chat goes from row to row by their numbers, and has those of messages out of
@@ -1343,6 +1406,1048 @@ fn a_reply_that_ends_has_its_chat_go_on_past_what_was_said_before() {
     assert!(chat.left().abs() < 0.01, "{}", chat.left());
 }
 
+/// A chat whose reply runs, after `steps` steps, at its end. What it does now stands below them.
+fn at_work(steps: usize, follows: Follows) -> (Chat, Vec<String>) {
+    at_work_after(20, steps, follows)
+}
+
+/// The same after `count` messages.
+fn at_work_after(count: usize, steps: usize, follows: Follows) -> (Chat, Vec<String>) {
+    let mut chat = Chat::new(count);
+    chat.column.follow_as(follows);
+    chat.live = true;
+    for (row, high) in [("who", 40.), ("history", 26.), ("now", 50.), ("after", 44.)] {
+        chat.high(row, high);
+    }
+    let mut rows = vec!["who".to_owned()];
+    rows.extend((0..steps).map(|at| format!("step{at}")));
+    chat.runs(&rows, &["now"]);
+    chat.rest();
+    (chat, rows)
+}
+
+impl Chat {
+    /// The running reply has these rows, then `more`.
+    fn runs(&mut self, rows: &[String], more: &[&str]) {
+        let rows = rows.iter().map(String::as_str);
+        let rows: Vec<&str> = rows.chain(more.iter().copied()).collect();
+        self.comes("m20", &rows);
+    }
+
+    /// The reply writes a text `high`, a line at a time, each `wait` frames after the one before: a comment
+    /// among its work until that is over.
+    fn writes_last(&mut self, rows: &[String], high: f64, wait: usize) {
+        self.texts.insert("said".into(), "text".into());
+        self.runs(rows, &["said", "now"]);
+        for line in 1..=(high / 24.) as usize {
+            self.writes("said", 24. * line as f64);
+            self.frames(wait);
+        }
+    }
+
+    /// That text is the answer, a row for each of its blocks.
+    const ANSWER: [&str; 3] = ["answer0", "answer1", "answer2"];
+
+    fn answers(&mut self, high: f64) {
+        self.texts.insert("answer0".into(), "text".into());
+        for row in Self::ANSWER {
+            self.words.insert(row.into());
+            self.high(row, high / 3.);
+        }
+    }
+
+    /// The reply ends: its work folds to a line, below which its answer stands, and then `more`.
+    fn ends(&mut self, high: f64, more: &[&str]) {
+        self.answers(high);
+        self.answers.insert("answer0".into());
+        self.live = false;
+        self.comes(
+            "m20",
+            &[&["who", "history"], &Self::ANSWER[..], more].concat(),
+        );
+    }
+
+    /// Something comes by itself after the last message, as a reply to a report of its background work does.
+    fn begins_another(&mut self) {
+        self.live = true;
+        self.says("m21", &["report"]);
+        self.says("m22", &["who2", "more1", "more2", "more3"]);
+    }
+}
+
+/// As a reply ends its work folds, and its answer is read from its beginning: that is gone to, from where its
+/// words stood as they were written, whether or not a frame showed them as the answer before the work folded.
+#[test]
+fn as_a_reply_ends_its_answer_shows_from_where_it_begins() {
+    for (steps, high, wait) in [(2, 1200., 40), (30, 1200., 40), (9, 1200., 2), (9, 700., 1)] {
+        for apart in [false, true] {
+            let (mut chat, rows) = at_work(steps, Follows::End);
+            chat.writes_last(&rows, high, wait);
+            let written = chat.at("said");
+            chat.answers(high + 60.);
+            if apart {
+                let answer = [&Chat::ANSWER[..], &["now"]].concat();
+                chat.runs(&rows, &answer);
+                chat.frame();
+            }
+            chat.ends(high + 60., &["card", "after"]);
+            chat.frame();
+            let mut places = vec![written, chat.at("answer0")];
+            assert!(
+                (places[1] - places[0]).abs() < 5.,
+                "{places:?}, apart {apart}"
+            );
+            while chat.column.is_moving() {
+                chat.frame();
+                places.push(chat.at("answer0"));
+            }
+            assert!(
+                places.is_sorted_by(|a, b| a >= b),
+                "it never turns: {places:?}"
+            );
+            assert_eq!(chat.at("answer0"), BEGINS, "{steps} steps, {high} high");
+            assert!(chat.left() > 100., "it goes on below");
+        }
+    }
+}
+
+/// What nobody has seen yet comes to stand where the reply ended, or higher where that is far down.
+#[test]
+fn an_answer_that_was_never_seen_shows_from_where_it_begins() {
+    for steps in [0, 1, 4, 30] {
+        let (mut chat, _) = at_work(steps, Follows::End);
+        // The end of the last row lies in the view by this much.
+        chat.column.set_pads([0., 28.]);
+        chat.rest();
+        chat.ends(1200., &["after"]);
+        chat.frame();
+        let first = chat.at("answer0");
+        assert!(
+            first > 200. && first <= VIEW * LOWEST,
+            "{first} after {steps}"
+        );
+        chat.rest();
+        assert_eq!(chat.at("answer0"), BEGINS);
+    }
+    // Nor one of a reply that came and ended before a frame showed anything of it.
+    let mut chat = Chat::new(20);
+    chat.says("m20", &["mine"]);
+    chat.answers.insert("answer0".into());
+    chat.answers(1200.);
+    chat.says("m21", &["who", "answer0", "answer1", "answer2", "after"]);
+    chat.rest();
+    assert_eq!(chat.at("answer0"), BEGINS);
+    assert!(!chat.follows());
+}
+
+/// With little of the chat above it the answer comes up into its place slowly, as whatever its work leaves
+/// without a stand does.
+#[test]
+fn an_answer_with_little_above_it_comes_up_slowly() {
+    for shown in [true, false] {
+        let (mut chat, rows) = at_work_after(1, 9, Follows::End);
+        if shown {
+            chat.writes_last(&rows, 700., 1);
+        }
+        let from = if shown {
+            chat.at("said")
+        } else {
+            VIEW * LOWEST
+        };
+        assert!(from > 200., "{from}");
+        chat.ends(1200., &["after"]);
+        let mut places = vec![from];
+        chat.frame();
+        places.push(chat.at("answer0"));
+        while chat.column.is_moving() {
+            chat.frame();
+            places.push(chat.at("answer0"));
+        }
+        let steps = places.windows(2).map(|own| own[0] - own[1]);
+        let most = steps.clone().fold(0., f64::max);
+        assert!(
+            most < 12. && steps.clone().all(|by| by > -0.01),
+            "{places:?}"
+        );
+        assert_eq!(chat.at("answer0"), BEGINS);
+    }
+}
+
+/// One that the view shows whole is not moved up any further than that takes.
+#[test]
+fn an_answer_that_shows_whole_stays_at_the_end() {
+    for (steps, shown) in [(2, true), (30, true), (2, false), (30, false)] {
+        let (mut chat, rows) = at_work(steps, Follows::End);
+        if shown {
+            chat.writes_last(&rows, 240., 20);
+            chat.rest();
+        }
+        chat.ends(240., &["after"]);
+        chat.rest();
+        let first = chat.at("answer0");
+        assert!(
+            (BEGINS..=VIEW - 284.).contains(&first),
+            "{first} with {steps}"
+        );
+        assert!(chat.follows() && !chat.column.offers_end());
+        assert_eq!(chat.column.place(), None, "it is left at its end");
+        // The chat goes on from there as ever, also where a button was down in it meanwhile.
+        chat.column.press(250.);
+        chat.frame();
+        assert!(!chat.column.let_go());
+        chat.begins_another();
+        chat.rest();
+        assert_eq!(chat.at("more3"), 400.);
+    }
+    for steps in [2, 30] {
+        let (mut chat, _) = at_work(steps, Follows::End);
+        chat.column.press(250.);
+        chat.ends(240., &["after"]);
+        chat.frames(20);
+        chat.column.let_go();
+        chat.begins_another();
+        chat.rest();
+        assert_eq!(chat.at("more3"), 400., "after {steps}");
+    }
+    // Nor one that does with less below it.
+    let (mut chat, _) = at_work(5, Follows::End);
+    chat.ends(400., &["card", "after"]);
+    chat.rest();
+    assert_eq!(chat.at("answer0"), BEGINS);
+}
+
+/// From there on it is read. What comes after it moves nothing, and a way to the end is offered.
+#[test]
+fn an_answer_that_is_read_stays_whatever_comes_after_it() {
+    for rests in [true, false] {
+        let (mut chat, rows) = at_work(9, Follows::End);
+        chat.writes_last(&rows, 1200., 2);
+        chat.ends(1200., &["after"]);
+        match rests {
+            true => chat.rest(),
+            false => chat.frames(3),
+        }
+        assert_eq!(chat.column.is_moving(), !rests);
+        chat.begins_another();
+        chat.rest();
+        assert_eq!(chat.at("answer0"), BEGINS, "at rest before: {rests}");
+        assert!(!chat.follows() && chat.column.offers_end());
+        chat.view = 400.;
+        chat.rest();
+        chat.view = 520.;
+        chat.rest();
+        assert_eq!(chat.at("answer0"), BEGINS);
+        // What its reader sends comes into view, and so does the end as they ask for it.
+        chat.column.ride_to_end();
+        chat.rest();
+        assert!(chat.left().abs() < 0.01 && chat.follows());
+    }
+}
+
+/// What a reply came to is gone to first, though the next one comes to its end meanwhile.
+#[test]
+fn the_first_of_two_answers_is_gone_to() {
+    for whole in [false, true] {
+        for frames in [3, 0] {
+            let (mut chat, rows) = at_work(9, Follows::End);
+            chat.column.lay_out_whole(whole);
+            chat.writes_last(&rows, 700., 1);
+            chat.ends(1200., &["after"]);
+            chat.frames(frames);
+            assert!(chat.column.is_moving());
+            chat.answers.insert("other".into());
+            chat.high("other", 900.);
+            chat.says("m21", &["report"]);
+            chat.says("m22", &["who2", "other", "after2"]);
+            chat.rest();
+            assert_eq!(chat.at("answer0"), BEGINS, "whole {whole}, after {frames}");
+        }
+    }
+}
+
+/// What stands over the message box can go as the reply ends, which gives the view its room.
+#[test]
+fn an_answer_stands_where_it_did_in_a_view_that_grows_as_well() {
+    for view in [470., 530.] {
+        let (mut chat, rows) = at_work(9, Follows::End);
+        chat.writes_last(&rows, 240., 20);
+        chat.rest();
+        let written = chat.at("said");
+        chat.view = view;
+        chat.high("card", 400.);
+        chat.ends(240., &["card", "after"]);
+        chat.frame();
+        let moved = written - chat.at("answer0");
+        assert!((0. ..4.).contains(&moved), "{moved} in {view}");
+        chat.rest();
+        assert_eq!(chat.at("answer0"), BEGINS);
+    }
+}
+
+/// The next message and its reply can come with the end of the one before, as a queued one does, and all of it
+/// between two frames. What that came to is gone to all the same, unless it shows whole.
+#[test]
+fn an_answer_is_gone_to_though_another_reply_began_since() {
+    for follows in [Follows::End, Follows::AtOnce, Follows::Page] {
+        for shown in [true, false] {
+            let (mut chat, rows) = at_work(9, follows);
+            chat.column.ride_to_end();
+            chat.rest();
+            if shown {
+                chat.writes_last(&rows, 240., 20);
+                chat.rest();
+            }
+            chat.ends(1200., &["after"]);
+            chat.begins_another();
+            chat.rest();
+            assert_eq!(chat.at("answer0"), BEGINS, "{follows:?}, seen {shown}");
+            assert!(!chat.follows() && chat.column.offers_end());
+        }
+    }
+    for follows in [Follows::End, Follows::AtOnce] {
+        let (mut chat, _) = at_work(9, follows);
+        // Rows nobody measured yet are no reason to take it for longer or shorter than it is.
+        chat.ends(240., &["after"]);
+        chat.begins_another();
+        chat.rest();
+        assert_eq!(chat.at("more3"), 400., "{follows:?}");
+        assert!(chat.follows());
+    }
+    // A window that drew no frame meanwhile has more of them: the first that is longer than the view is gone to.
+    for follows in [Follows::End, Follows::AtOnce, Follows::Page] {
+        let (mut chat, _) = at_work(3, follows);
+        chat.column.ride_to_end();
+        chat.rest();
+        chat.answers.insert("short".into());
+        chat.says("m20", &["who", "history", "short", "after"]);
+        chat.answers(1200.);
+        chat.answers.insert("answer0".into());
+        chat.says("m21", &["asks"]);
+        chat.says("m22", &[&["who2"], &Chat::ANSWER[..]].concat());
+        chat.says("m23", &["asks2"]);
+        chat.says("m24", &["who3", "more1", "more2", "more3", "more4"]);
+        chat.rest();
+        assert_eq!(chat.at("answer0"), BEGINS, "{follows:?}");
+        assert!(!chat.follows());
+    }
+    // One that something above takes out of sight right then is found there too.
+    for follows in [Follows::End, Follows::AtOnce, Follows::Page] {
+        let (mut chat, _) = at_work(1, follows);
+        chat.column.ride_to_end();
+        chat.rest();
+        chat.turns_out("r17", 700.);
+        chat.answers(1200.);
+        chat.answers.insert("answer0".into());
+        let rows = [&["who", "history"], &Chat::ANSWER[..], &["after"]].concat();
+        chat.messages[20].1 = rows.into_iter().map(String::from).collect();
+        chat.late.insert("m20".into());
+        chat.begins_another();
+        chat.rest();
+        assert_eq!(chat.at("answer0"), BEGINS, "{follows:?}");
+    }
+    // Two of them in one go, whose rows nobody has measured yet.
+    for follows in [Follows::End, Follows::AtOnce, Follows::Page] {
+        let (mut chat, _) = at_work(3, follows);
+        chat.column.ride_to_end();
+        chat.rest();
+        chat.answers.extend(["first0", "answer0"].map(String::from));
+        chat.answers(1200.);
+        for row in ["first0", "first1"] {
+            chat.words.insert(row.into());
+            chat.high(row, 300.);
+        }
+        chat.says("m20", &["who", "history", "first0", "first1", "after"]);
+        chat.says("m21", &["asks"]);
+        chat.says("m22", &[&["who2"], &Chat::ANSWER[..]].concat());
+        chat.rest();
+        assert_eq!(chat.at("first0"), BEGINS, "{follows:?}");
+    }
+    // Nor does a page that was turning take the chat past where it begins.
+    let (mut chat, _) = at_work(12, Follows::Page);
+    chat.ms += 13_000;
+    chat.frames(4);
+    assert!(chat.column.is_moving() && chat.left() > VIEW);
+    chat.ends(1200., &["after"]);
+    chat.begins_another();
+    chat.rest();
+    assert_eq!(chat.at("answer0"), BEGINS);
+    // Nor does it matter whether it was in sight: the chat goes on to it past what is above.
+    let (mut chat, _) = at_work(9, Follows::End);
+    chat.high("mine", 900.);
+    chat.says("m21", &["mine"]);
+    chat.says("m22", &["who2", "now"]);
+    chat.frame();
+    chat.answers(1200.);
+    chat.answers.insert("answer0".into());
+    let rows = ["who2", "answer0", "answer1", "answer2"];
+    chat.messages[22].1 = rows.map(String::from).to_vec();
+    chat.late.insert("m22".into());
+    let before = chat.at("mine");
+    chat.frame();
+    assert!((0. ..4.).contains(&(before - chat.at("mine"))));
+    chat.says("m23", &["report"]);
+    chat.says("m24", &["who3", "more1", "more2", "more3"]);
+    chat.rest();
+    assert_eq!(chat.at("answer0"), BEGINS);
+    assert!(!chat.follows());
+}
+
+/// What its work showed last follows the answer from then on, as a picture does that was sent right before it. The
+/// chat hangs on that as the work folds, and goes to the answer above it all the same.
+#[test]
+fn an_answer_is_gone_to_above_what_its_work_showed_last() {
+    for follows in [Follows::End, Follows::AtOnce, Follows::Page] {
+        for (frames, high) in [
+            (0, 300.),
+            (3, 300.),
+            (400, 300.),
+            (0, 900.),
+            (3, 900.),
+            (400, 900.),
+        ] {
+            let (mut chat, rows) = at_work(9, follows);
+            chat.column.ride_to_end();
+            chat.rest();
+            chat.high("sent", high);
+            chat.runs(&rows, &["sent", "now"]);
+            chat.frames(frames);
+            chat.ends(1200., &["sent", "after"]);
+            chat.rest();
+            assert_eq!(chat.at("answer0"), BEGINS, "{follows:?}, {frames}, {high}");
+        }
+    }
+}
+
+/// A reply that failed can have given way to another by the next frame, and that to the next message.
+#[test]
+fn an_answer_that_took_the_place_of_another_is_gone_to() {
+    for more in [false, true] {
+        let (mut chat, _) = at_work(3, Follows::End);
+        chat.live = false;
+        chat.rest();
+        chat.messages.pop();
+        chat.answers(1200.);
+        chat.answers.insert("answer0".into());
+        chat.says("again", &[&["who"], &Chat::ANSWER[..]].concat());
+        if more {
+            chat.begins_another();
+        }
+        chat.rest();
+        assert_eq!(chat.at("answer0"), BEGINS, "more came: {more}");
+    }
+}
+
+/// Its answer can be there before any frame showed what was sent, as in a window put away right after that. It is
+/// read by nobody yet, as is the end of a reply whose reader asked for it.
+#[test]
+fn an_answer_to_what_was_just_sent_is_gone_to() {
+    for follows in [Follows::End, Follows::AtOnce] {
+        let mut chat = Chat::new(20);
+        chat.column.follow_as(follows);
+        chat.column.ride_to_end();
+        chat.answers(1200.);
+        chat.answers.insert("answer0".into());
+        chat.says("m20", &["mine"]);
+        chat.says("m21", &[&["who"], &Chat::ANSWER[..]].concat());
+        chat.rest();
+        assert_eq!(chat.at("answer0"), BEGINS, "{follows:?}");
+        // The end that was asked for is that of the reply that was there.
+        let (mut chat, _) = at_work(9, follows);
+        chat.column.ride_to_end();
+        chat.ends(1200., &["after"]);
+        chat.rest();
+        assert!(chat.follows() && chat.left().abs() < 0.01, "{follows:?}");
+        // One that ended while they were further up is passed as they send something.
+        let (mut chat, _) = at_work(9, follows);
+        chat.scroll(-1500.);
+        chat.ends(1200., &["after"]);
+        chat.column.ride_to_end();
+        chat.says("m21", &["mine"]);
+        chat.says("m22", &["who2", "now"]);
+        chat.rest();
+        assert!(chat.follows() && chat.left().abs() < 0.01, "{follows:?}");
+    }
+    // What it is answered with on the way there shows from where it begins, as it is written too.
+    let (mut chat, _) = at_work(9, Follows::End);
+    chat.scroll(-1500.);
+    chat.column.ride_to_end();
+    chat.says("m21", &["mine"]);
+    chat.words.insert("long".into());
+    chat.texts.insert("long".into(), "long".into());
+    chat.high("long", 900.);
+    chat.says("m22", &["who2", "long", "now"]);
+    chat.rest();
+    assert_eq!(chat.at("long"), BEGINS);
+}
+
+/// Whoever turns up before the frame in which the reply ends goes on from where they were.
+#[test]
+fn an_answer_is_none_for_whoever_just_turned_up() {
+    for follows in [Follows::End, Follows::AtOnce, Follows::Page] {
+        let (mut chat, _) = at_work(1, follows);
+        chat.column.ride_to_end();
+        chat.rest();
+        let read = chat.at("r19");
+        chat.column.turns_up();
+        chat.column.scroll_to(chat.column.past() - 28.);
+        chat.ends(1200., &["after"]);
+        chat.rest();
+        assert!((chat.at("r19") - read - 28.).abs() < 0.01, "{follows:?}");
+        assert!(!chat.follows());
+    }
+}
+
+/// What shows whole may turn out higher yet, as a picture in it does once that is there. It shows from where it
+/// begins then as well, unless its reader went on since.
+#[test]
+fn an_answer_that_turns_out_longer_shows_from_where_it_begins() {
+    let does = |chat: &mut Chat, what: &str| match what {
+        "ask for the end" => chat.column.ride_to_end(),
+        "turn the wheel at the end" => chat.scroll(60.),
+        "send" => {
+            chat.column.ride_to_end();
+            chat.begins_another();
+        }
+        _ => {}
+    };
+    let all = [
+        "nothing",
+        "ask for the end",
+        "turn the wheel at the end",
+        "send",
+    ];
+    for follows in [Follows::End, Follows::AtOnce] {
+        for what in all {
+            let (mut chat, rows) = at_work(9, follows);
+            chat.writes_last(&rows, 240., 20);
+            chat.ends(240., &["after"]);
+            chat.rest();
+            chat.frames(100);
+            assert!(chat.follows() && chat.left().abs() < 0.01);
+            does(&mut chat, what);
+            chat.rest();
+            chat.turns_out("answer2", 1000.);
+            chat.rest();
+            let shows = chat.shows();
+            let begins = shows
+                .iter()
+                .any(|(row, y)| row == "answer0" && *y == BEGINS);
+            // A long text shows from its beginning anyway, unless the chat goes at once.
+            let text = follows == Follows::End && what == "turn the wheel at the end";
+            assert_eq!(
+                begins,
+                what == "nothing" || text,
+                "{follows:?}, {what}: {shows:?}"
+            );
+            assert!(begins || chat.left().abs() < 0.01, "{follows:?}, {what}");
+            assert_eq!(chat.follows(), what != "nothing");
+        }
+    }
+}
+
+/// The words among the work that stays open above are no text the chat goes along with any more.
+#[test]
+fn the_words_above_what_a_reply_came_to_are_passed() {
+    let (mut chat, rows) = at_work(1, Follows::End);
+    chat.writes_last(&rows, 72., 20);
+    chat.rest();
+    let ends = |chat: &mut Chat| {
+        chat.answers.insert("card".into());
+        chat.live = false;
+        chat.runs(&rows, &["said", "card", "after"]);
+        chat.rest();
+        assert!(chat.at("said") > BEGINS && chat.left().abs() < 0.01);
+    };
+    ends(&mut chat);
+    // Its reader is at the end, which a picture that comes to its size moves down.
+    chat.scroll(60.);
+    chat.turns_out("card", 900.);
+    chat.rest();
+    assert!(
+        chat.follows() && chat.left().abs() < 0.01,
+        "{}",
+        chat.left()
+    );
+}
+
+/// A step down right after the chat came there is one in the answer: the end that showed until then is none its
+/// reader was going to.
+#[test]
+fn a_small_step_down_from_where_an_answer_begins_goes_no_further() {
+    for follows in [Follows::End, Follows::AtOnce] {
+        for (first, steps) in [(true, 9), (false, 9), (true, 1), (false, 1)] {
+            let (mut chat, rows) = at_work(steps, follows);
+            if steps > 1 {
+                chat.writes_last(&rows, 1200., 1);
+            }
+            // Its reader was turning the wheel already.
+            if first {
+                chat.column.asks_down(chat.now());
+            }
+            chat.ends(1200., &[]);
+            // The last of it is one long block, which shows with the beginning: so it is known where it ends.
+            for (row, high) in [("answer0", 60.), ("answer1", 60.), ("answer2", 1080.)] {
+                chat.high(row, high);
+            }
+            chat.rest();
+            for step in 1..=5 {
+                chat.scroll(6.);
+                let now = chat.at("answer0");
+                let place = BEGINS - 6. * f64::from(step);
+                assert_eq!(now, place, "{follows:?}, {first}, {steps} steps");
+            }
+            assert!(!chat.follows());
+        }
+    }
+}
+
+/// The same in one that showed whole until just now.
+#[test]
+fn a_small_step_down_in_an_answer_that_turned_out_longer_goes_no_further() {
+    for follows in [Follows::End, Follows::AtOnce, Follows::Page] {
+        let (mut chat, _) = at_work(1, follows);
+        chat.column.ride_to_end();
+        chat.rest();
+        chat.ends(180., &[]);
+        chat.rest();
+        chat.frames(20);
+        chat.turns_out("answer2", 1000.);
+        chat.rest();
+        assert_eq!(chat.at("answer0"), BEGINS);
+        chat.scroll(20.);
+        assert_eq!(chat.at("answer0"), BEGINS - 20., "{follows:?}");
+        assert!(!chat.follows());
+    }
+}
+
+/// Whoever was further down in the words comes back there too, in what is another row by then, below a picture that
+/// stands among them.
+#[test]
+fn a_place_below_a_picture_in_a_text_is_come_back_to() {
+    let (mut chat, rows) = at_work(9, Follows::End);
+    chat.heights.extend(
+        [("said0", 300.), ("shown", 400.), ("said1", 700.)].map(|(row, high)| (row.into(), high)),
+    );
+    chat.texts.insert("said0".into(), "text".into());
+    chat.later
+        .extend(["said1"].map(|row| (row.into(), "text".into())));
+    chat.words.extend(["said0", "said1"].map(String::from));
+    chat.runs(&rows, &["said0", "shown", "said1", "now"]);
+    chat.rest();
+    chat.scroll(150.);
+    let read = chat.at("said1");
+    assert!(read < -100. && !chat.follows(), "{read}");
+    let place = chat.column.place().unwrap();
+    // The picture is another row as well.
+    chat.heights.extend(
+        [("answer0", 300.), ("answer1", 400.), ("answer2", 700.)]
+            .map(|(row, high)| (row.into(), high)),
+    );
+    chat.texts.insert("answer0".into(), "text".into());
+    chat.answers.insert("answer0".into());
+    chat.live = false;
+    chat.comes(
+        "m20",
+        &[&["who", "history"], &Chat::ANSWER[..], &["after"]].concat(),
+    );
+    chat.column.follow_end();
+    chat.frame();
+    chat.column.go_back(place);
+    chat.frame();
+    assert_eq!(chat.at("answer2"), read);
+}
+
+/// On its way there what its reader sends is gone to instead, and the message box takes nothing along.
+#[test]
+fn an_answer_is_gone_to_until_something_is_sent() {
+    let on_its_way = || {
+        let (mut chat, rows) = at_work(9, Follows::End);
+        chat.writes_last(&rows, 700., 1);
+        chat.ends(1200., &["after"]);
+        chat.frames(3);
+        assert!(chat.at("answer0") > 200.);
+        chat
+    };
+    let mut chat = on_its_way();
+    chat.column.ride_to_end();
+    chat.says("m21", &["mine"]);
+    chat.rest();
+    assert!(chat.left().abs() < 0.01 && chat.follows());
+    for view in [440., 620.] {
+        let mut chat = on_its_way();
+        let before = chat.at("answer0");
+        chat.view = view;
+        chat.frame();
+        let moved = before - chat.at("answer0");
+        assert!((0. ..4.).contains(&moved), "{moved} in {view}");
+        chat.rest();
+        assert_eq!(chat.at("answer0"), BEGINS);
+    }
+}
+
+/// Whoever went on in it as it was written is read to where they are, and whoever is further up stays there.
+#[test]
+fn a_reader_who_went_on_in_an_answer_stays_where_they_are() {
+    for apart in [false, true] {
+        for down in [100., 400., 4000.] {
+            let (mut chat, rows) = at_work(6, Follows::End);
+            chat.writes_last(&rows, 1200., 40);
+            chat.rest();
+            chat.ms += 1000;
+            chat.frame();
+            chat.scroll(down);
+            chat.rest();
+            let (read, follows) = (chat.at("said"), chat.follows());
+            assert_eq!(follows, down > 1000.);
+            chat.answers(1200.);
+            if apart {
+                chat.runs(&rows, &[&Chat::ANSWER[..], &["now"]].concat());
+                chat.frame();
+            }
+            chat.ends(1200., &["after"]);
+            chat.frame();
+            let first = chat.shows()[0].clone();
+            let above = first.0.trim_start_matches("answer").parse::<f64>();
+            let begins = first.1 - above.expect("it is in the answer") * 400.;
+            // At its end the line that said what it does now gives way to another.
+            assert!(
+                (begins - read).abs() < 7.,
+                "from {read} to {begins}, {down} down"
+            );
+            chat.rest();
+            assert_eq!(chat.follows(), follows);
+            assert!(!follows || chat.left().abs() < 0.01, "{}", chat.left());
+        }
+    }
+    // So does whoever asked for its end.
+    let (mut chat, rows) = at_work(6, Follows::End);
+    chat.writes_last(&rows, 1200., 40);
+    chat.column.ride_to_end();
+    chat.rest();
+    chat.ends(1260., &["card", "after"]);
+    chat.rest();
+    assert!(
+        chat.follows() && chat.left().abs() < 0.01,
+        "{}",
+        chat.left()
+    );
+}
+
+/// Whoever is up in what was said before stays there, whatever becomes of the work below.
+#[test]
+fn a_reader_above_an_answer_stays_where_they_are() {
+    // Also right above the end, with the work in sight.
+    for (steps, up) in [(2, 500.), (9, 1400.), (1, 60.)] {
+        let (mut chat, rows) = at_work(steps, Follows::End);
+        chat.writes_last(&rows, if steps > 1 { 700. } else { 240. }, 1);
+        chat.rest();
+        chat.scroll(-up);
+        let read = chat.shows()[0].clone();
+        assert!(read.0.starts_with('r') && !chat.follows(), "{read:?}");
+        chat.ends(1200., &["after"]);
+        chat.rest();
+        assert_eq!(chat.shows()[0], read);
+        assert!(!chat.follows());
+    }
+    // Nor is one from before anything to go to, as a view that grows brings it into sight for the first time.
+    let mut chat = Chat::new(20);
+    chat.answers.insert("old".into());
+    chat.high("old", 900.);
+    chat.messages[12].1 = vec!["old".into()];
+    chat.column.follow_end();
+    chat.rest();
+    chat.view = 900.;
+    chat.rest();
+    assert!(chat.shows().iter().any(|(row, _)| row == "old"));
+    assert!(chat.follows() && chat.left().abs() < 0.01);
+}
+
+/// A chat that is opened as its reply writes the last of a long text shows the end of that. Nobody has read it.
+#[test]
+fn an_answer_whose_beginning_nobody_saw_shows_from_there_at_once() {
+    let (mut chat, rows) = at_work(6, Follows::End);
+    chat.high("said", 1200.);
+    chat.words.insert("said".into());
+    chat.texts.insert("said".into(), "text".into());
+    chat.runs(&rows, &["said", "now"]);
+    chat.column.follow_end();
+    chat.frame();
+    assert!(chat.at("said") < -600. && chat.follows());
+    chat.ends(1200., &["after"]);
+    chat.frame();
+    assert_eq!(chat.at("answer0"), BEGINS);
+}
+
+/// However a chat goes on by itself, an answer is read from its beginning. One that does not is left alone.
+#[test]
+fn an_answer_shows_from_where_it_begins_however_the_chat_goes() {
+    // Where nothing is to move it is there with the first frame, from wherever it would have come.
+    for (count, shown) in [(20, true), (20, false), (1, true), (1, false)] {
+        let (mut chat, rows) = at_work_after(count, 4, Follows::AtOnce);
+        if shown {
+            chat.writes_last(&rows, 100., 1);
+        }
+        chat.ends(1200., &["after"]);
+        chat.frame();
+        assert_eq!(chat.at("answer0"), BEGINS, "after {count}, seen {shown}");
+        assert!(!chat.follows() && !chat.column.is_moving());
+    }
+    for (follows, long) in [
+        (Follows::AtOnce, true),
+        (Follows::AtOnce, false),
+        (Follows::Page, true),
+        (Follows::Off, true),
+    ] {
+        let high = if long { 1200. } else { 240. };
+        let (mut chat, rows) = at_work(6, follows);
+        chat.column.ride_to_end();
+        chat.rest();
+        chat.writes_last(&rows, high, 40);
+        chat.ends(high, &["after"]);
+        chat.frame();
+        let first = chat.at("answer0");
+        match (follows, long) {
+            (Follows::AtOnce, true) => assert_eq!(first, BEGINS),
+            (Follows::AtOnce, false) => assert!(chat.left().abs() < 0.01 && chat.follows()),
+            (Follows::Off, _) => {
+                chat.rest();
+                assert_eq!(chat.at("answer0"), first);
+                assert!((0. ..VIEW).contains(&first), "{first}");
+            }
+            _ => {
+                chat.rest();
+                assert_eq!(chat.at("answer0"), BEGINS);
+            }
+        }
+    }
+}
+
+/// Under a button of the mouse it waits, as whatever the chat goes to by itself does.
+#[test]
+fn an_answer_waits_under_a_press() {
+    let (mut chat, rows) = at_work(9, Follows::End);
+    chat.writes_last(&rows, 700., 1);
+    chat.column.press(250.);
+    chat.frame();
+    let written = chat.at("said");
+    chat.ends(700., &["after"]);
+    chat.frames(40);
+    assert_eq!(chat.at("answer0"), written);
+    chat.column.touched(Some(250.));
+    assert!(chat.column.let_go());
+    chat.rest();
+    assert_eq!(chat.at("answer0"), BEGINS);
+    // What is pressed stays where it is, also where a line comes in place of the work, and what that opens is read.
+    for follows in [Follows::End, Follows::AtOnce] {
+        for (held, opens) in [(true, false), (true, true), (false, false), (false, true)] {
+            let (mut chat, _) = at_work(1, follows);
+            let pressed = chat.at("r19");
+            chat.column.press(pressed + 20.);
+            chat.frame();
+            if held {
+                chat.ends(1200., &["after"]);
+                chat.frames(40);
+                assert_eq!(chat.at("r19"), pressed, "{follows:?}");
+            }
+            chat.column.touched(Some(pressed + 20.));
+            assert_eq!(chat.column.let_go(), held);
+            // It may end between the press and what that opens.
+            if !held {
+                chat.ends(1200., &["after"]);
+                chat.frame();
+                assert_eq!(chat.at("r19"), pressed, "{follows:?}, just pressed");
+            }
+            if opens {
+                chat.opens("m19", &["r19", "opened"]);
+            }
+            chat.frame();
+            assert_eq!(chat.at("r19"), pressed);
+            chat.rest();
+            match opens {
+                true => assert_eq!(chat.at("r19"), pressed),
+                false => assert_eq!(chat.at("answer0"), BEGINS),
+            }
+            assert!(!chat.follows());
+        }
+        // One whose beginning is out of sight is gone to as the button comes up.
+        let (mut chat, rows) = at_work(6, follows);
+        chat.high("said", 1200.);
+        chat.words.insert("said".into());
+        chat.texts.insert("said".into(), "text".into());
+        chat.runs(&rows, &["said", "now"]);
+        chat.column.follow_end();
+        chat.frame();
+        let out = chat.at("said");
+        assert!(out < -600.);
+        chat.column.press(250.);
+        chat.ends(1200., &["after"]);
+        chat.frames(40);
+        assert_eq!(chat.shows()[0], ("answer1".into(), out + 400.));
+        chat.column.touched(Some(250.));
+        assert!(!chat.column.is_moving() && chat.column.let_go());
+        chat.rest();
+        assert_eq!(chat.at("answer0"), BEGINS, "{follows:?}");
+        // Whoever scrolls as it comes up goes on from where they are.
+        let (mut chat, rows) = at_work(6, follows);
+        chat.high("said", 1200.);
+        chat.words.insert("said".into());
+        chat.texts.insert("said".into(), "text".into());
+        chat.runs(&rows, &["said", "now"]);
+        chat.column.follow_end();
+        chat.frame();
+        chat.column.press(250.);
+        chat.ends(1200., &["after"]);
+        chat.frames(40);
+        let read = chat.at("answer2");
+        chat.column.let_go();
+        chat.scroll(-30.);
+        chat.rest();
+        assert_eq!(chat.at("answer2"), read + 30., "{follows:?}");
+    }
+}
+
+/// A chat that does not go on by itself stays where it is as well, unless nothing of what showed is left.
+#[test]
+fn an_answer_moves_nothing_in_a_chat_that_stays() {
+    for shown in [true, false] {
+        let (mut chat, rows) = at_work(1, Follows::Off);
+        if shown {
+            chat.writes_last(&rows, 240., 20);
+        }
+        chat.column.ride_to_end();
+        chat.rest();
+        assert!(chat.follows() && chat.left().abs() < 0.01);
+        let above = chat.at("r19");
+        chat.ends(1200., &["after"]);
+        chat.rest();
+        assert_eq!(chat.at("r19"), above, "seen {shown}");
+        assert!(!chat.follows());
+    }
+    let (mut chat, _) = at_work(9, Follows::Off);
+    chat.column.ride_to_end();
+    chat.rest();
+    chat.ends(1200., &["after"]);
+    chat.rest();
+    assert_eq!(chat.at("answer0"), VIEW * LOWEST);
+    assert!(!chat.follows());
+}
+
+/// The wheel turned down on the way there only hastens it, and beyond that it is their place.
+#[test]
+fn the_wheel_on_the_way_to_an_answer_takes_its_reader_on() {
+    for (by, read) in [(60., None), (-60., Some(-60.)), (480., Some(480.))] {
+        let (mut chat, rows) = at_work(9, Follows::End);
+        chat.writes_last(&rows, 700., 1);
+        chat.ends(1200., &["after"]);
+        chat.frames(3);
+        let before = chat.at("answer0");
+        assert!((200. ..480.).contains(&before), "{before}");
+        chat.scroll(by);
+        chat.rest();
+        let place = read.map_or(BEGINS, |by: f64| before - by);
+        assert!(
+            (chat.at("answer0") - place).abs() < 0.01,
+            "{by} from {before}"
+        );
+    }
+    // The end the chat had until then is no end they were going to, which lies above the answer after few steps.
+    let (mut chat, _) = at_work(1, Follows::End);
+    chat.ends(1200., &[]);
+    for (row, high) in [("answer0", 60.), ("answer1", 60.), ("answer2", 1080.)] {
+        chat.high(row, high);
+    }
+    chat.frames(3);
+    assert!(chat.at("answer0") > 200.);
+    chat.scroll(20.);
+    chat.rest();
+    assert_eq!(chat.at("answer0"), BEGINS);
+}
+
+/// A chat come back to after its reply ended shows the answer from there with its first frame, and one that is
+/// left there comes back there.
+#[test]
+fn a_chat_is_shown_from_where_its_answer_begins() {
+    let come = |high: f64| {
+        let mut chat = Chat::new(20);
+        chat.ends(high, &["after"]);
+        chat.column.show_answer("m20".into());
+        chat.frame();
+        chat
+    };
+    let mut chat = come(1200.);
+    assert_eq!(chat.at("answer0"), BEGINS);
+    assert!(!chat.follows() && chat.column.offers_end());
+    let place = chat.column.place().unwrap();
+    chat.column.follow_end();
+    chat.frame();
+    chat.column.go_back(place);
+    chat.frame();
+    assert_eq!(chat.at("answer0"), BEGINS);
+    // One that shows whole is at the end, and so is a chat whose last reply came to nothing yet.
+    let short = come(240.);
+    assert!(short.follows() && short.left().abs() < 0.01);
+    let (mut chat, _) = at_work(9, Follows::End);
+    for reply in ["m20", "gone"] {
+        chat.column.show_answer(reply.into());
+        chat.frame();
+        assert!(chat.follows() && chat.left().abs() < 0.01);
+    }
+    // One that shows whole, with a picture in it that is yet to come to its size, shows from there as that does.
+    for follows in [Follows::End, Follows::AtOnce, Follows::Page] {
+        let mut chat = come(240.);
+        chat.column.follow_as(follows);
+        chat.frames(20);
+        chat.turns_out("answer2", 1000.);
+        chat.rest();
+        assert_eq!(chat.at("answer0"), BEGINS, "{follows:?}");
+        assert!(!chat.follows() && chat.column.offers_end());
+    }
+    // With another reply below, the first of them that is longer than the view shows, whoever guessed how high
+    // its rows are.
+    for (high, long) in [(240., false), (1200., true)] {
+        let mut chat = Chat::new(20);
+        chat.ends(high, &["after"]);
+        chat.begins_another();
+        chat.column = Column::default();
+        chat.sync();
+        chat.column.show_answer("m20".into());
+        chat.frame();
+        match long {
+            true => assert_eq!(chat.at("answer0"), BEGINS),
+            false => assert_eq!(chat.at("more3"), 400.),
+        }
+        assert_eq!(chat.follows(), !long);
+    }
+    // On its way there it is left for there.
+    let (mut chat, rows) = at_work(9, Follows::End);
+    chat.writes_last(&rows, 700., 1);
+    chat.ends(1200., &["after"]);
+    chat.frames(3);
+    assert!(chat.at("answer0") > 200.);
+    let place = chat.column.place().unwrap();
+    chat.column.go_back(place);
+    chat.frame();
+    assert_eq!(chat.at("answer0"), BEGINS);
+}
+
+/// Whoever was in the words as they were written comes back to them, whichever rows they are by then.
+#[test]
+fn a_place_in_a_text_is_come_back_to_though_that_is_the_answer_now() {
+    let (mut chat, rows) = at_work(9, Follows::End);
+    chat.writes_last(&rows, 1200., 40);
+    chat.rest();
+    chat.scroll(500.);
+    let read = chat.at("said");
+    assert!(read < -400. && !chat.follows(), "{read}");
+    let place = chat.column.place().unwrap();
+    chat.ends(1200., &["after"]);
+    chat.column.follow_end();
+    chat.frame();
+    chat.column.go_back(place);
+    chat.frame();
+    assert_eq!(chat.at("answer1"), read + 400.);
+}
+
 /// Rows of a kind nobody measured yet are guessed to be as high as others are.
 #[test]
 fn what_closes_to_a_line_makes_the_chat_shorter_whatever_was_guessed_of_that() {
@@ -1598,6 +2703,8 @@ fn a_reader_comes_back_to_where_they_were() {
     let deep = Place {
         message: "m30".into(),
         row: "deep".into(),
+        text: None,
+        folds: false,
         offset: -20.,
         message_offset: -120.,
     };

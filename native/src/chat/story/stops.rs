@@ -30,11 +30,13 @@ fn account(of: &Of, message: &Message, cx: &App) -> Option<(El, SharedString)> {
 /// Whether the reply `of` still stands as it was read while it ran: it runs, or something stopped it that
 /// waits for its user.
 pub fn is_open(of: &Of, cx: &App) -> bool {
-    let open = |message: &Message| {
-        let stopped = message.status == Status::Error || limit_of(message).is_some();
-        message.is_running() || (of.last && stopped)
-    };
+    let open = |message: &Message| message.is_running() || (of.last && is_stopped(message));
     of.read(cx).is_some_and(open)
+}
+
+/// Whether a usage limit stopped a reply, or anything else that went wrong.
+pub fn is_stopped(message: &Message) -> bool {
+    message.status == Status::Error || limit_of(message).is_some()
 }
 
 /// What stopped a reply in few words, where its provider's text says which limit that is.

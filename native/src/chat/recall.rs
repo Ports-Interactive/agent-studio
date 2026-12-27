@@ -14,9 +14,19 @@ pub struct Changes {
     pub came: u64,
 }
 
+/// A chat as its reader saw it last.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    /// The last of its replies that had ended by then, and the message that was answered with it.
+    pub ended: Option<SharedString>,
+    pub asked: Option<SharedString>,
+}
+
 #[derive(Default)]
 struct Recall {
     place: Option<Place>,
+    /// What its reader saw of it last.
+    seen: Option<Seen>,
     /// What is open, by its piece's name.
     open: HashSet<SharedString>,
     changes: Changes,
@@ -50,6 +60,16 @@ impl Recalls {
             Some((shown, handle)) if shown == chat => handle.with(|column| column.place()),
             _ => self.chats.get(chat)?.place.clone(),
         }
+    }
+
+    /// What the reader of `chat` saw of it last, if they did in this window.
+    pub fn seen(&self, chat: &str) -> Option<Seen> {
+        self.chats.get(chat)?.seen.clone()
+    }
+
+    /// The reader of `chat` sees it so now.
+    pub fn sees(&mut self, chat: &SharedString, seen: Seen) {
+        self.chats.entry(chat.clone()).or_default().seen = Some(seen);
     }
 
     /// `chat` shows in the column `handle` from now on, and the one before keeps its place.

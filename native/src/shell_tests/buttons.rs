@@ -213,7 +213,10 @@ fn a_rounded_square_shows_in_the_middle_of_each(cx: &mut TestAppContext) {
         let is_around = (ring.center().x - own.center().x).abs() < px(1.);
         *is_line && is_around && near(ring.size.width, SQUARE + px(6.))
     });
-    assert_eq!(rings.count(), 1);
+    // Each is drawn in parts, all of which know where it lies.
+    let mut rings: Vec<_> = rings.map(|(ring, _, _)| ring).collect();
+    rings.dedup();
+    assert_eq!(rings.len(), 1, "{rings:?}");
 }
 
 /// Customize stands at the end of the window, and what it lies beside keeps them, also where the sidebar leaves

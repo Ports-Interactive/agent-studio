@@ -868,17 +868,19 @@ mod tests {
         let cx = window(|| el("div.ringed"), cx);
         cx.update(|window, _| window.set_scale_factor(1.));
         passes(cx, 0);
-        let rings: Vec<[f32; 4]> = cx.update(|window, _| {
-            let all = window.rendered_scene().quads.iter();
-            let rings = all.filter(|quad| quad.border_widths.top.as_f32() > 0.);
-            let lies = |of: gpui_kit::Bounds<_>| (of.origin, of.size);
-            let rings = rings.map(|quad| lies(quad.bounds));
-            rings
-                .map(|(at, size)| [at.x, at.y, size.width, size.height].map(|side| side.as_f32()))
-                .collect()
+        // A line is drawn in parts, nothing else is.
+        let ring = cx.update(|window, _| {
+            let parts = window.rendered_scene().quads.iter();
+            let parts = parts.map(|part| part.bounds.intersect(&part.content_mask.bounds));
+            parts.reduce(|all, part| all.union(&part))
         });
+        let ring = ring.expect("no ring").map(|side| side.as_f32());
         // Around the 30 pixels in the middle, one pixel off and two wide.
-        assert_eq!(rings, [[5., 2., 36., 36.]]);
+        let gpui_kit::Bounds { origin, size } = ring;
+        assert_eq!(
+            [origin.x, origin.y, size.width, size.height],
+            [5., 2., 36., 36.]
+        );
     }
 
     /// What is kept as it was drawn goes by the room it is in as anything else does.

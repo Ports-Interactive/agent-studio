@@ -1,7 +1,7 @@
 //! The app's own window over the sample world (../workspaces/world.json), used as its user does: what
 //! moves and sizes it and its own buttons as the system asks for them, the keyboard with an input method,
 //! what opens over the page and gives the keyboard back, a web page beside its chat with something over
-//! it and as the chat is rewound, and the window on displays of other scales.
+//! it, made wider, and as the chat is rewound, and the window on displays of other scales.
 use crate::{files::differ, shot::Shot, window::Stage};
 use agent_studio_native::{
     composer, history,
@@ -78,6 +78,7 @@ pub async fn the_window_works(
     an_input_method_writes(&stage, say, cx).await?;
     what_opens_gives_the_keyboard_back(&stage, say, cx).await?;
     a_page_stands_beneath_what_opens(&stage, say, folder, scale, cx).await?;
+    a_page_has_a_width_of_its_own(&stage, say, folder, scale, cx).await?;
     it_is_sharp_on_every_display(&mut stage, say, folder, scale, cx).await?;
     stage.close(cx).await;
     a_page_stands_through_a_rewind(say, folder, scale, cx).await
@@ -510,6 +511,76 @@ async fn a_page_stands_beneath_what_opens(
         "its picture does not show: {light}% of it is light"
     );
     say("ok - and among what the chat made it is listed as it looked");
+    Ok(())
+}
+
+/// The edge of a page makes that wider, and what the browser shows of it with it. The tabs of the panel stay
+/// as wide as they are, and theirs leaves the page as it is.
+async fn a_page_has_a_width_of_its_own(
+    stage: &Stage,
+    say: &impl Fn(&str),
+    folder: &Path,
+    scale: f32,
+    cx: &mut AsyncApp,
+) -> Result<()> {
+    let wide = async |cx: &mut AsyncApp| {
+        let places = stage.places(cx).await?;
+        let [_, _, wide, _] = places.get("panel").context("there is no panel")?;
+        anyhow::Ok(wide.round())
+    };
+    let drags = async |edge: &str, by: f32, cx: &mut AsyncApp| {
+        let [x, y] = stage.middle(edge, cx).await?;
+        stage.point_at([x, y], cx).await;
+        stage.button([x, y], true);
+        for part in 1..=6 {
+            stage.rest(16, cx).await;
+            stage.moves([x + by * part as f32 / 6., y], true);
+        }
+        stage.rest(60, cx).await;
+        stage.button([x + by, y], false);
+        stage.rest(900, cx).await;
+        anyhow::Ok(())
+    };
+    // The page is on paper of its own, up to its edges.
+    let fills = async |name: &str, cx: &mut AsyncApp| {
+        let picture = page_pictured(stage, scale, cx).await?;
+        picture.save(folder.join(format!("page-{name}.png")))?;
+        let light = |x: u32| {
+            let own = picture.get_pixel(x, picture.height() - 40);
+            own.0[..3].iter().all(|own| *own > 200)
+        };
+        let bare = (4..picture.width() - 24).filter(|x| !light(*x)).count();
+        ensure!(bare == 0, "{name}: {bare} columns of it are bare");
+        anyhow::Ok(())
+    };
+    let whole = async |name: &str, cx: &mut AsyncApp| {
+        let size = WINDOW.map(|length| (length * scale) as u32);
+        let picture = stage.picture(size, cx).await?;
+        picture.save(folder.join(format!("beside-{name}.png")))?;
+        anyhow::Ok(())
+    };
+    let first = wide(cx).await?;
+    open_page(stage, cx).await?;
+    ensure!(wide(cx).await? == first, "it was never made wider");
+    drags("grip/artifact", -180., cx).await?;
+    let own = wide(cx).await?;
+    ensure!(own == first + 180., "it is {own} wide, and was {first}");
+    fills("wider", cx).await?;
+    whole("the-page", cx).await?;
+    stage.click("panel/back", cx).await?;
+    stage.rest(600, cx).await;
+    ensure!(wide(cx).await? == first, "the tabs went with it");
+    whole("the-tabs", cx).await?;
+    drags("grip/side panel", 70., cx).await?;
+    ensure!(wide(cx).await? == first - 70., "the tabs have an edge too");
+    open_page(stage, cx).await?;
+    ensure!(wide(cx).await? == own, "it is no longer as it was made");
+    fills("again", cx).await?;
+    stage.click("panel/back", cx).await?;
+    drags("grip/side panel", -70., cx).await?;
+    say(
+        "ok - a page has a width of its own beside its chat, and the tabs of the panel have theirs",
+    );
     Ok(())
 }
 

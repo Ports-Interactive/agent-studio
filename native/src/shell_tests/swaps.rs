@@ -1,7 +1,8 @@
 //! From one place of the window to the next: the first frame that shows a place is what it comes to,
 //! wherever that is known by then (docs/PERFORMANCE.md, The native window). Each frame drawn is noted,
 //! and nothing that has a name, nor any letter or mark, may lie elsewhere, come or go in those after the
-//! first.
+//! first. Nor may anything with a name in those before it, in which the place before stands with what is
+//! beside it.
 use super::{go, open, workspace};
 use crate::{
     model::{HasModel, Place},
@@ -72,6 +73,27 @@ impl Drawn {
         let mut names = self.parts.keys();
         names.find_map(|name| name.strip_prefix("shown "))
     }
+
+    /// Where the parts of that place lie, and those of what is beside it: all but the sidebar and the tabs,
+    /// which go by the next place already.
+    fn seen(&self) -> BTreeMap<&str, &Bounds<Pixels>> {
+        let parts = self.parts.iter().map(|(name, place)| (&**name, place));
+        let shown = parts.clone().find(|(name, _)| name.starts_with("shown "));
+        let Some(corner) = shown.map(|(_, place)| place.origin) else {
+            return BTreeMap::new();
+        };
+        let within = |place: &Bounds<Pixels>| {
+            place.left() >= corner.x - px(1.) && place.top() >= corner.y - px(1.)
+        };
+        parts
+            .filter(|(name, place)| within(place) && !moves(name))
+            .collect()
+    }
+}
+
+/// What moves by itself in a place that stays as it is: the keyboard's ring comes with a frame of its own.
+fn moves(name: &str) -> bool {
+    name.starts_with(RISES) || name.starts_with("focus on ")
 }
 
 type Film = Rc<RefCell<Vec<Drawn>>>;
@@ -130,8 +152,9 @@ fn told(place: Option<&Bounds<Pixels>>) -> String {
 /// What a new chat welcomes with rises into place, as 1.x's does.
 const RISES: &str = "welcome";
 
-/// What of `film` was not there at once: its parts by their names, and its letters and marks.
-fn faults(film: &Film) -> Vec<String> {
+/// What of `film` was not there at once: its parts by their names, and its letters and marks. And what of the
+/// place that showed `before` did not stay until the next one came.
+fn faults(film: &Film, before: Option<&Drawn>) -> Vec<String> {
     let film = film.borrow();
     let mut shown = film
         .iter()
@@ -149,10 +172,22 @@ fn faults(film: &Film) -> Vec<String> {
         faults.push(format!("a frame was drawn {most} times before it showed"));
     }
     // What was there before stands until the place that is gone to can be seen.
-    while shown
-        .next_if(|drawn| drawn.place() != last.place())
-        .is_some()
-    {}
+    while let Some(stands) = shown.next_if(|drawn| drawn.place() != last.place()) {
+        let Some(before) = before.filter(|before| before.place() == stands.place()) else {
+            continue;
+        };
+        let (was, is) = (before.seen(), stands.seen());
+        for name in was.keys().chain(is.keys()) {
+            let (was, is) = (was.get(name).copied(), is.get(name).copied());
+            if was != is && moved.insert(format!("{name} that stands")) {
+                faults.push(format!(
+                    "{name} stands: {} while the next place is read, {} before",
+                    told(is),
+                    told(was)
+                ));
+            }
+        }
+    }
     let Some(first) = shown.next() else {
         return faults;
     };
@@ -160,9 +195,7 @@ fn faults(film: &Film) -> Vec<String> {
         let names: BTreeSet<&String> = first.parts.keys().chain(after.parts.keys()).collect();
         for name in names {
             let (was, is) = (first.parts.get(name), after.parts.get(name));
-            // The keyboard's ring comes with a frame of its own.
-            let own = name.starts_with(RISES) || name.starts_with("focus on ");
-            if was != is && !own && moved.insert(name.clone()) {
+            if was != is && !moves(name) && moved.insert(name.clone()) {
                 let at = at + 2;
                 faults.push(format!(
                     "{name}: {} by frame {at}, {} at first",
@@ -220,10 +253,10 @@ impl<'a> Tour<'a> {
 
     /// Does something, and holds what the window shows of it to its first frame.
     pub fn does(&mut self, what: &str, act: impl FnOnce(&mut VisualTestContext)) {
-        self.film.borrow_mut().clear();
+        let before = self.film.borrow_mut().drain(..).next_back();
         act(self.cx);
         frames(self.cx);
-        let mut faults = faults(&self.film);
+        let mut faults = faults(&self.film, before.as_ref());
         let blank = self
             .cx
             .update(|_, cx| std::mem::take(&mut cx.global_mut::<Pages>().blank));

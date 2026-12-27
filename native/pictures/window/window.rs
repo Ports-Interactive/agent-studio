@@ -314,7 +314,6 @@ impl Stage {
     }
 
     /// Presses the pointer's left button there, or lets it go.
-    #[cfg(feature = "speed")]
     pub fn button(&self, at: [f32; 2], down: bool) {
         let message = if down { WM_LBUTTONDOWN } else { WM_LBUTTONUP };
         self.post(self.native, message, usize::from(down), self.packed(at));

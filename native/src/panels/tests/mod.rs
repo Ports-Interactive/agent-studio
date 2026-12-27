@@ -3,6 +3,7 @@
 //! subagent-panel.spec.ts).
 mod reader;
 mod rewinds;
+mod sizes;
 
 use super::*;
 use crate::{

@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     frame::{At, Fit},
-    model::{Came, Chat, HasModel, PublishedArtifact, Told, Workspace},
+    model::{Came, Chat, HasModel, PublishedArtifact, Reading, Told, Workspace},
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Window};
 use std::collections::{HashMap, HashSet};
@@ -63,6 +63,25 @@ impl Global for Kept {}
 pub fn whole(id: &SharedString, cx: &mut App) -> Option<Entity<Chat>> {
     let workspace = cx.model().workspace.clone();
     workspace.update(cx, |workspace, cx| workspace.hold(id, cx))
+}
+
+/// Whether the side panel of the chat `chat` shows something a reply made. Where all chats have the one
+/// panel, what is another's leaves this one its tab. One that is still read may have it.
+pub fn shows_made(chat: &str, cx: &App) -> bool {
+    let model = cx.model();
+    let at = model.frame.read(cx).panel(chat, cx).at;
+    let Some((at, what)) = at.filter(At::is_made).and_then(|at| {
+        let what = Beside::of(&at)?;
+        Some((at, what))
+    }) else {
+        return false;
+    };
+    let is_known = |sides: Entity<SidePanels>| sides.read(cx).known(chat, &at).is_some();
+    SidePanels::get(cx).is_some_and(is_known)
+        || model.workspace.read(cx).held(chat).is_none_or(|held| {
+            let held = held.read(cx);
+            held.reading == Reading::Reading || held.message(what.message()).is_some()
+        })
 }
 
 /// Its latest reply.

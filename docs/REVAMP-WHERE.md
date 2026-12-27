@@ -89,7 +89,7 @@ be lost on the way: a part is done once each of its lines works.
 |---|---|
 | Artifact and claude.ai pages | The side panel, Results; as a tab, or as large as the window |
 | A sub-agent’s conversation | The side panel, Work |
-| Three widths: of artifacts, of sub-agents and beside a workflow | One, dragged at the edge of any of them |
+| Three widths: of artifacts, of sub-agents and beside a workflow | Two, each dragged at its edge: of artifacts, with visuals and files, and of all else |
 | The file viewer over the whole window | Stays |
 
 ## Usage

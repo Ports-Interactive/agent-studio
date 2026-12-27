@@ -313,7 +313,8 @@ impl Desk<'_> {
     }
 }
 
-fn wide(desk: &mut Desk) -> f32 {
+/// How wide the panel is.
+pub fn wide(desk: &mut Desk) -> f32 {
     place("panel", desk.cx)
         .expect("the panel stands")
         .size

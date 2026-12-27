@@ -60,12 +60,12 @@ function remove(c) { const go_ = () => { if (S.page === 'chat' && S.chat === c.i
 const GONE = new Set();
 
 // ---------- what stands at the right ----------
-/** One place and one width for all of it: the side panel, a page or a file in it, the settings of a step. It keeps the
-    width one has given it as long as the chat has room beside it. */
-const STUDIO_W = 333, leftWide = () => (S.w < 640 || own.side.kind === 'hidden' ? 0 : own.side.kind === 'rail' ? 52 : own.side.width), mostRight = () => Math.max(230, S.w - leftWide() - (S.edit ? STUDIO_W : 0) - 360), rightWide = () => Math.round(clamp(cfg.panel.width, 230, mostRight()));
+/** One place for all of it: the side panel, a page or a file in it, the settings of a step. What a reply made has a size
+    of its own there. Each keeps the one it was given as long as the chat has room beside it. */
+const STUDIO_W = 333, leftWide = () => (S.w < 640 || own.side.kind === 'hidden' ? 0 : own.side.kind === 'rail' ? 52 : own.side.width), mostRight = () => Math.max(230, S.w - leftWide() - (S.edit ? STUDIO_W : 0) - 360), hasMade = () => S.page === 'chat' && !!chatOf() && ['result', 'visual'].includes(panelOf().at?.kind), sizeIn = (o) => (hasMade() ? o.panel.made : o.panel), rightWide = () => Math.round(clamp(sizeIn(cfg).width, 230, mostRight()));
 /** While Customize is open it takes the place of the panel in a small window, until one asks for the panel. */
 const rightFits = () => !S.edit || S.w > 1480 || S.edit.beside || (S.edit.tab === 'parts' && S.edit.part === 'panel');
-const RightGrip = ({ shut }) => html`<${Grip} of="side panel" flip at=${rightWide} low=${230} high=${mostRight} first=${DEFAULT.panel.width} shut=${shut} put=${(v) => drift((o) => { o.panel.width = v; })} />`;
+const RightGrip = ({ shut }) => html`<${Grip} of=${hasMade() ? 'artifact' : 'side panel'} flip at=${rightWide} low=${230} high=${mostRight} first=${DEFAULT.panel.width} shut=${shut} put=${(v) => drift((o) => { sizeIn(o).width = v; })} />`;
 /** Opens the side panel of the open chat on one of its tabs, or on something inside one. */
 function showTab(tab, at = null) { if (S.page !== 'chat') openChat(S.chat); const p = panelOf(); Object.assign(p, { open: true, shutBy: false, tab, at }); if (S.edit) S.edit.beside = true; set({ sheet: true, menu: null }); }
 const togglePanel = () => { const p = panelOf(); if (S.w < 900) return set({ sheet: !S.sheet }); const on = p.open && rightFits(); p.open = !on; p.shutBy = on; if (S.edit) S.edit.beside = !on; draw(); };

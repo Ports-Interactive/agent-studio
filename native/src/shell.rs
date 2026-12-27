@@ -148,6 +148,7 @@ impl Render for Shell {
         look::follow(window, cx);
         look::goes_by_edges(cx);
         keys::follow(cx);
+        self.shown.update(cx, |shown, cx| shown.turn(window, cx));
         let (fit, own) = (Fit::of(window), cx.own());
         customize::note_fit(fit);
         let (deep, drawer, editing, picking) = {

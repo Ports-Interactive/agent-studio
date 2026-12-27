@@ -1,6 +1,10 @@
 //! Where workflows open, and what stands beside their graphs.
 use super::*;
-use crate::workflows::Tab;
+use crate::{
+    look,
+    panels::{self, Beside},
+    workflows::Tab,
+};
 
 fn tab(shown: &mut Shown) -> Tab {
     shown
@@ -34,6 +38,38 @@ fn a_workflow_is_a_page_whose_chat_is_a_tab_beside_its_graph(cx: &mut TestAppCon
     shown.presses("Runs");
     assert_eq!(shown.at(), page);
     assert_eq!((tab(&mut shown), tabs(&mut shown)), (Tab::Runs, before));
+}
+
+/// What stands beside a graph is as wide as the side panel with what it tells, whatever the chat of the workflow
+/// has open where it shows by itself.
+#[gpui_kit::test]
+fn the_panel_beside_a_graph_is_none_of_an_artifact(cx: &mut TestAppContext) {
+    let mut shown = show("Ship a change", cx);
+    let assistant = shown.definition("Ship a change").assistant.clone().unwrap();
+    let chat = SharedString::from(assistant.conversation_id);
+    let wide = |shown: &mut Shown| shown.place("workflow-side").unwrap().size.width;
+    shown.cx.update(|_, cx| {
+        look::change(cx, |own| {
+            (own.panel.width, own.panel.made.width) = (420., 640.);
+        });
+    });
+    settle(shown.cx);
+    assert_eq!(wide(&mut shown), px(420.));
+    shown.presses("Chat");
+    assert_eq!(shown.at(), Place::Chat(chat.clone()));
+    shown.cx.update(|_, cx| {
+        let held = cx.model().workspace.read(cx).held(&chat).unwrap();
+        let message = held.read(cx).messages.last().unwrap().id.clone();
+        let page = Beside::Artifact {
+            message,
+            id: "page".into(),
+        };
+        let (tab, at) = page.at();
+        panels::show(&chat, tab, Some(at), cx);
+        assert!(panels::shows_made(&chat, cx));
+    });
+    settle(shown.cx);
+    assert_eq!(wide(&mut shown), px(420.));
 }
 
 #[gpui_kit::test]

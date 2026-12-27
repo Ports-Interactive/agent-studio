@@ -2,8 +2,9 @@
 //! way to the next only once that can be seen as it will be: a chat that is still read and a page whose
 //! first answers are on their way have what was there before stand until they came, as a browser leaves
 //! a page until the next one has something to paint. Nobody sees a place empty, or its parts come one
-//! after another. What stands is the last frame of its card, which nothing draws again: all else in the
-//! window goes by the next place already, so a press there would be that one's.
+//! after another. What stands is the last frame of its card, which nothing draws again, and of the side
+//! panel beside it: all else in the window goes by the next place already, so a press there would be that
+//! one's.
 use crate::{
     chat::{self, ChatPage},
     kit::{El, el, ib, icon, soft},
@@ -81,12 +82,17 @@ impl Shown {
         self.goes.is_some()
     }
 
-    /// Sees to it that `place` shows as soon as it can, and answers whether what was there stands
-    /// until then.
-    fn follow(&mut self, place: &Place, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// Turns to the place the window went to as soon as that can be seen: what was there stands until then.
+    /// The window asks before it lays anything out, since what is beside a place goes with it: a frame only
+    /// stands in the room it was drawn in.
+    pub fn turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if *cx.model().workspace.read(cx).phase() == Opened::Opening {
+            return;
+        }
+        let place = &cx.model().nav.read(cx).place().clone();
         if self.place.as_ref() == Some(place) {
             self.goes = None;
-            return false;
+            return;
         }
         if self.goes.as_ref().is_none_or(|goes| goes.place != *place) {
             let page = self.page(place, window, cx);
@@ -134,7 +140,6 @@ impl Shown {
             let nav = cx.model().nav.clone();
             nav.update(cx, |nav, cx| nav.came(cx));
         }
-        self.stands()
     }
 
     /// The page of `place`, unless that shows a chat: the one shown last where that was its.
@@ -276,7 +281,7 @@ impl Render for Shown {
         let look = cx.look();
         let place = cx.model().nav.read(cx).place().clone();
         let opening = *cx.model().workspace.read(cx).phase() == Opened::Opening;
-        let stands = !opening && self.follow(&place, window, cx);
+        let stands = !opening && self.stands();
         // The one that stands, or the place gone to.
         let place = self.place.clone().filter(|_| stands).unwrap_or(place);
         if !stands {

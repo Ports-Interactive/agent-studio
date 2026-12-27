@@ -31,8 +31,9 @@ use std::{
 };
 use themes::Theme;
 
-/// How this release writes what the device keeps. The first one, 2.0.2's, knew the computer's meters small alone.
-const VERSION: u64 = 2;
+/// How this release writes what the device keeps. The first one, 2.0.2's, knew the computer's meters small alone, and
+/// until the third the side panel had one size, whatever it showed.
+const VERSION: u64 = 3;
 /// How long changes made one after another, as a drag makes them, wait to be kept together.
 const KEEP_AFTER: Duration = Duration::from_millis(250);
 
@@ -118,17 +119,21 @@ fn read(kept: &BTreeMap<String, String>) -> (Arranged, Vec<Theme>, Vec<Mine>) {
             themes.push(theme);
         }
     }
+    let version = saved["version"].as_u64().unwrap_or_default();
+    let look_of = |own: &Value| match version < 3 {
+        true => arranged::with_made(own["look"].clone()),
+        false => own["look"].clone(),
+    };
     let mine = list("mine").into_iter().filter_map(|own| {
         Some(Mine {
             id: own["id"].as_str()?.into(),
             name: own["name"].as_str()?.into(),
-            look: own["look"].clone(),
+            look: look_of(&own),
         })
     });
-    let look = saved["look"].clone();
-    let look = match saved["version"].as_u64() {
-        Some(VERSION..) => look,
-        _ => arranged::with_meters(look, text(appearance::SETTINGS)),
+    let look = match version < 2 {
+        true => arranged::with_meters(look_of(&saved), text(appearance::SETTINGS)),
+        false => look_of(&saved),
     };
     (Arranged::of(&look), themes, mine.collect())
 }
@@ -278,8 +283,11 @@ pub fn drift(cx: &mut App, change: impl FnOnce(&mut Arranged)) {
     }
     let mut dragged = Arranged::clone(&before);
     dragged.side.width = now.side.width;
-    dragged.panel.width = now.panel.width;
-    dragged.panel.high = now.panel.high;
+    dragged.panel = arranged::Panel {
+        open: before.panel.open,
+        at: before.panel.at,
+        ..now.panel.clone()
+    };
     match dragged == *now {
         true => edges(cx).update(cx, |_, cx| cx.notify()),
         false => show(cx),
@@ -576,6 +584,45 @@ mod tests {
                 (arranged::Meters::Compact, 320.)
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn what_a_reply_made_has_the_size_the_panel_had_until_one_of_them_gets_another(
+        cx: &mut TestAppContext,
+    ) {
+        let start = |text: &str, cx: &mut App| {
+            let kept = BTreeMap::from([(arranged::KEPT.to_string(), text.to_string())]);
+            init(&kept, None, cx);
+        };
+        let widths = |cx: &App| [false, true].map(|made| cx.own().panel.size(made).width);
+        // As 2.0.2 kept it, and a build before this.
+        for version in [1, 2] {
+            let before = json!({
+                "version": version, "look": {"panel": {"width": 675}},
+                "mine": [{"id": "low", "name": "Low", "look": {"panel": {"high": 500}}}],
+            });
+            let before = before.to_string();
+            cx.update(|cx| {
+                start(&before, cx);
+                assert_eq!(widths(cx), [675., 675.]);
+                // The design's own width is not written down, whichever of them has it.
+                for (made, own) in [(false, [400., 675.]), (true, [675., 400.])] {
+                    start(&before, cx);
+                    drift(cx, |own| match made {
+                        true => own.panel.made.width = 400.,
+                        false => own.panel.width = 400.,
+                    });
+                    let text = kept(cx.global::<Shown>())[arranged::KEPT].clone();
+                    start(&text.unwrap(), cx);
+                    assert_eq!(widths(cx), own);
+                }
+                // So have the looks one kept.
+                wear(&mine(cx)[0].look.clone(), cx);
+                let panel = &cx.own().panel;
+                assert_eq!(panel.size(true), panel.size(false));
+                assert_eq!(panel.made.high, 500.);
+            });
+        }
     }
 
     #[gpui_kit::test]

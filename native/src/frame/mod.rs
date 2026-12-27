@@ -18,7 +18,7 @@ use crate::{
         arranged::{PanelAt, PanelOf, SideKind, Start, Tab},
     },
     model::{Device, HasModel, How, Nav, Place},
-    sidebar,
+    panels, sidebar,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Window};
 use std::collections::HashMap;
@@ -85,6 +85,11 @@ impl At {
     pub fn by_itself(mut self) -> Self {
         self.itself = true;
         self
+    }
+
+    /// Something a reply made, as an artifact, a visual or a file: the panel has a size of its own for it.
+    pub fn is_made(&self) -> bool {
+        matches!(self.kind, "result" | "visual")
     }
 }
 
@@ -224,14 +229,25 @@ impl Frame {
 pub struct Lay {
     /// How wide what stands at the side is.
     pub side: f32,
-    /// How wide what stands at the right is while it does: the side panel, a page or a file in it, the
-    /// settings of a step. All of it has the one width its reader gave it, as long as the page has room
-    /// beside it.
+    /// How wide what stands at the right is while it does: the side panel, or the settings of a step. It has
+    /// the width its reader gave it, and with something a reply `made` in it the one they gave that, as long
+    /// as the page has room beside it.
     pub right: f32,
     pub most_right: f32,
+    pub made: bool,
     /// How wide the page is, with the panel beside it and without.
     pub beside: f32,
     pub page: f32,
+}
+
+/// Whether something a reply made shows in the side panel that can be seen. Around the chat of a workflow
+/// stands its graph, with the settings of a step at the right.
+fn shows_made(cx: &App) -> bool {
+    let model = cx.model();
+    let chat = model.nav.read(cx).chat_on_screen();
+    chat.is_some_and(|chat| {
+        model.flows.read(cx).shown_in(chat).is_none() && panels::shows_made(chat, cx)
+    })
 }
 
 pub fn lay(window: &Window, cx: &App) -> Lay {
@@ -248,7 +264,9 @@ pub fn lay(window: &Window, cx: &App) -> Lay {
         false => 0.,
     };
     let most_right = (fit.wide - side - studio - PAGE).max(PANEL_LEAST);
-    let right = own.panel.width.clamp(PANEL_LEAST, most_right).round();
+    let made = shows_made(cx);
+    let right = own.panel.size(made).width;
+    let right = right.clamp(PANEL_LEAST, most_right).round();
     let inset = !fit.phone() && own.frame == look::arranged::Frame::Inset;
     let around = match (inset, side > 0.) {
         (false, _) => 0.,
@@ -261,6 +279,7 @@ pub fn lay(window: &Window, cx: &App) -> Lay {
         side,
         right,
         most_right,
+        made,
         beside: if below { page } else { page - right },
         page,
     }

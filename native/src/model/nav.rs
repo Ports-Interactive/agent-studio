@@ -376,6 +376,14 @@ impl Nav {
         &self.on_screen
     }
 
+    /// The chat that can be seen, until the place the window went to can.
+    pub fn chat_on_screen(&self) -> Option<&SharedString> {
+        match &self.on_screen {
+            Place::Chat(id) => Some(id),
+            _ => None,
+        }
+    }
+
     /// The place the window last went to can be seen.
     pub fn came(&mut self, cx: &mut Context<Self>) {
         if self.on_screen != self.place {

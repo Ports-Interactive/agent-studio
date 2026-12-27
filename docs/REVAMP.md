@@ -144,7 +144,11 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
   `agent`, `reads`, `file`, `visual`, `result`, `pr`; `reply` and `memories` name the reply whose changes
   show). `panels::open(&chat, Beside::…, cx)` opens a page, a file or a sub-agent by its message.
 - `Fit::of(window)`: `phone()` below 640, `slim()` below 900. `frame::lay(window, cx)` tells how wide the
-  sidebar, the right side and the page are before they are laid out; `frame::page_wide`.
+  sidebar, the right side and the page are before they are laid out; `frame::page_wide`. The right side is as wide
+  as what it shows was made (`Panel::size`): what a reply made, by `At::is_made`, or all else.
+- What is gone to shows once it can be seen, and what was there stands until then (`Shown::turn`). A frame stands
+  only in the room it was drawn in, so what takes room beside a place goes by `nav.on_screen()` and not by
+  `nav.place()`, as the side panel does.
 - `frame::keys`: what each key does and how it is written (`keys::of(Does::New, cx)`).
 - `frame::window_keys(window)` are the window's own buttons, at the end of whatever is topmost.
 - `sidebar::light_of(id, cx)` is a chat's one light, `sidebar::used(&row, &row, cx)` its print and account.
@@ -187,6 +191,12 @@ user's words on each round decide where the two differ. For the window:
   tab each). A tab of its own is asked for with Ctrl, the middle button, "Open in a tab" or the + beside the tabs, New tab
   by its name now. One that is kept open from its menu gives its room to none and shows a pin, and the same entry lets go of
   it. A page that took a chat's room gives it back as it closes. The page's copy here does the same (`side.js`).
+- An artifact has a size of its own beside its chat (asked for on 2026-12-26: "Can you separate the width of the artifact
+  and the details panel on the right rather than them having shared width"), where the design had one for all that stands
+  there. A visual and a file a reply showed share it, since they are looked at as an artifact is. The tabs and what they
+  tell, a sub-agent's work and a pull request among it, and the settings of a workflow's step keep the other. Below the
+  page the same holds for their heights. Both begin with what the panel had. The page's copy here does the same
+  (`side.js`).
 - A reply that ended shows no cards of the chats it started (asked for on 2026-12-26: "Can you stop showing the spawned
   subchats cards at the bottom of the agent reply (on the finished)?"), where the design had them below the answer with
   what the reply made. Its Work history says that it started them, and the side panel's Work lists them. The page's copy

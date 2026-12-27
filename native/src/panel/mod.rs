@@ -29,7 +29,7 @@ pub use time::{Line, bar as time_bar, scale_of};
 use crate::{
     composer, context, customize,
     format::{self, Millis},
-    frame::{self, At, Fit, Panel, window_keys},
+    frame::{self, At, Fit, Lay, Panel, window_keys},
     kit::{
         self, Child, El, el, grip, grip_held, ib, item, menu_here, scrolled_by, sideways,
         tabs_marked,
@@ -51,10 +51,7 @@ use gpui_kit::{
 };
 use std::{collections::HashMap, rc::Rc};
 
-/// How wide it is made at first and how high below the page, and how far in it is pulled before it
-/// closes.
-const WIDE: f32 = 400.;
-const HIGH: f32 = 320.;
+/// How high it is at least below the page, and how far in it is pulled before it closes.
 const LEAST_HIGH: f32 = 120.;
 const SHUTS: [f32; 2] = [190., 100.];
 
@@ -249,10 +246,11 @@ fn say(chat: &SharedString, text: &str, cx: &mut App) {
     composer::say(chat, text, cx);
 }
 
-/// Whether the window shows the side panel, of which chat, and whether it lies over the page.
+/// Whether the window shows the side panel, of which chat, and whether it lies over the page. It goes with
+/// what can be seen: the chat before stays in the room it was drawn in until the next place shows.
 pub fn stands(window: &Window, cx: &App) -> Option<(SharedString, bool)> {
     let model = cx.model();
-    let chat = model.nav.read(cx).chat()?.clone();
+    let chat = model.nav.read(cx).chat_on_screen()?.clone();
     let fit = Fit::of(window);
     // The runs of a comparison have all of the page.
     let compares = crate::comparisons::on_screen_with(&chat, cx).len() > 1;
@@ -277,10 +275,19 @@ pub fn name(tab: Tab) -> &'static str {
     }
 }
 
+/// What its edge is of: that of what a reply `made` moves nothing else. Two names, so that one which is
+/// held as the other takes its place lets go.
+fn edge_of(made: bool) -> &'static str {
+    match made {
+        true => "artifact",
+        false => "side panel",
+    }
+}
+
 /// Its edge, dragged to make it wider, or higher below the page, and pulled far enough to close it.
-fn edge(chat: &SharedString, window: &mut Window, cx: &mut App) -> El {
-    let below = cx.own().panel.at == PanelAt::Bottom;
-    let lay = frame::lay(window, cx);
+fn edge(chat: &SharedString, lay: Lay, window: &mut Window, cx: &mut App) -> El {
+    let (own, made) = (cx.own(), lay.made);
+    let below = own.panel.at == PanelAt::Bottom;
     let shuts = {
         let (chat, least) = (chat.clone(), SHUTS[usize::from(below)]);
         move |want: f32, cx: &mut App| {
@@ -296,30 +303,31 @@ fn edge(chat: &SharedString, window: &mut Window, cx: &mut App) -> El {
             out
         }
     };
-    let own = &cx.own().panel;
-    match below {
+    let first = Arranged::default().panel.size(made);
+    let (at, bounds, first) = match below {
         true => {
             let most = Fit::of(window).high * 0.75;
-            let at = own.high.clamp(LEAST_HIGH, most.max(LEAST_HIGH));
-            grip("side panel", at, [LEAST_HIGH, most], HIGH, |to, cx| {
-                look::drift(cx, |own: &mut Arranged| own.panel.high = to);
-            })
-            .flat(true)
-            .flip(true)
-            .shut(shuts)
-            .draw(window, cx)
+            let high = own.panel.size(made).high;
+            let at = high.clamp(LEAST_HIGH, most.max(LEAST_HIGH));
+            (at, [LEAST_HIGH, most], first.high)
         }
-        false => grip(
-            "side panel",
-            lay.right,
-            [frame::PANEL_LEAST, lay.most_right],
-            WIDE,
-            |to, cx| look::drift(cx, |own: &mut Arranged| own.panel.width = to),
-        )
-        .flip(true)
-        .shut(shuts)
-        .draw(window, cx),
-    }
+        false => (lay.right, [frame::PANEL_LEAST, lay.most_right], first.width),
+    };
+    grip(edge_of(made), at, bounds, first, move |to, cx| {
+        look::drift(cx, |own: &mut Arranged| {
+            let own = &mut own.panel;
+            match (below, made) {
+                (false, false) => own.width = to,
+                (false, true) => own.made.width = to,
+                (true, false) => own.high = to,
+                (true, true) => own.made.high = to,
+            }
+        });
+    })
+    .flat(below)
+    .flip(true)
+    .shut(shuts)
+    .draw(window, cx)
 }
 
 /// The panel as it was drawn, until something it shows or how what it stands in looks changes.
@@ -329,6 +337,8 @@ struct Kept {
     of: u64,
     /// The chat whose words alone show nowhere in it.
     but_for: Option<EntityId>,
+    /// It stays as it was drawn last: its chat does, until the place the window went to can be seen.
+    stands: bool,
 }
 
 impl RenderOnce for Kept {
@@ -338,7 +348,7 @@ impl RenderOnce for Kept {
         let view = self
             .view
             .cached_while(StyleRefinement::default().size_full(), of);
-        view.but_for(self.but_for)
+        view.but_for(self.but_for).stands(self.stands)
     }
 }
 
@@ -359,20 +369,25 @@ fn but_words(id: &SharedString, cx: &mut App) -> Option<(EntityId, u64)> {
 
 /// The side panel in its box, with its edge, where the window shows it.
 pub fn side_box(window: &mut Window, cx: &mut App) -> Option<El> {
-    let held = grip_held("side panel", window, cx);
+    let lay = frame::lay(window, cx);
+    let held = grip_held(edge_of(lay.made), window, cx);
+    let (seen, stays) = {
+        let nav = cx.model().nav.read(cx);
+        let stays = nav.on_screen() != nav.place();
+        (nav.chat_on_screen().cloned(), stays)
+    };
     let Some((chat, over)) = stands(window, cx) else {
         // Pulled until it closed, it comes back as it is pulled out again before one lets go.
-        let chat = cx.model().nav.read(cx).chat().cloned().filter(|_| held)?;
-        let edge = edge(&chat, window, cx);
+        let chat = seen.filter(|_| held)?;
+        let edge = edge(&chat, lay, window, cx);
         return Some(el("div.panel-box").key("panel-box").child(edge));
     };
     SidePanels::of(cx).update(cx, |sides, _| sides.lay_out(window));
     // They are read from now on, for its tabs and the head's chip.
     Pulls::of(cx);
-    let side = Side::view(cx);
-    let (lay, own) = (frame::lay(window, cx), cx.own());
+    let (side, own) = (Side::view(cx), cx.own());
     let below = own.panel.at == PanelAt::Bottom && !over;
-    let edge = (!over).then(|| edge(&chat, window, cx));
+    let edge = (!over).then(|| edge(&chat, lay, window, cx));
     let (but_for, told) = but_words(&chat, cx).unzip();
     let of = made_of((
         (
@@ -392,6 +407,7 @@ pub fn side_box(window: &mut Window, cx: &mut App) -> Option<El> {
         view: side,
         of,
         but_for,
+        stands: stays,
     };
     let panel = match below || over {
         true => div().size_full().child(panel),
@@ -400,12 +416,17 @@ pub fn side_box(window: &mut Window, cx: &mut App) -> Option<El> {
     let place = el("div.panel-box").key("panel-box").class_if(over, "over");
     let place = match below {
         true => {
-            let high = px(own.panel.high);
+            let high = px(own.panel.size(lay.made).high);
             place.adjust(move |style| style.size.height = Some(high.into()))
         }
         false => place,
     };
-    Some(place.children(edge).put(panel))
+    let place = place.children(edge).put(panel);
+    Some(match stays {
+        // What only stands takes no press, which could be done to the next chat.
+        true => place.put(div().absolute().inset_0().occlude()),
+        false => place,
+    })
 }
 
 /// What stands in the panel in place of a tab: what it is called, and what is in it.

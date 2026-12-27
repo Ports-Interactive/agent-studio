@@ -6,13 +6,13 @@ use super::{
     workspace,
 };
 use crate::{
-    frame,
-    model::{Place, staged::Staged},
+    frame, look,
+    model::{HasModel, Place, staged::Staged},
     panels::{self, Beside},
     testing::{place, settle},
     usage,
 };
-use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, WindowVisibility};
+use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, WindowVisibility, px, size};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -223,6 +223,108 @@ fn a_page_beside_the_chat_shows_until_the_next_place_does(cx: &mut TestAppContex
     assert_eq!(tour.browsing.shown(), [address(ids[1])]);
     tour.faults.retain(|fault| fault.contains("went blank"));
     tour.ends();
+}
+
+/// The side panel stands with the chat it is of, as wide as it is there, or closed: the chat would lie in
+/// another room, and what stands is as it was drawn. The next chat has its own from its first frame.
+#[gpui_kit::test]
+fn what_is_beside_a_chat_stands_with_it(cx: &mut TestAppContext) {
+    let page = json!({ "artifacts": [{ "id": "page", "revision": 1, "title": "Page",
+        "language": "html", "source": "<h1>Tides</h1>" }] });
+    let chats = ["drawn", "told", "alone"].map(|id| replied(id, page.clone()));
+    let chats = plain().into_iter().chain(chats).collect();
+    let (staged, cx) = open(chats_of(chats, json!({})), at("one"), cx);
+    cx.simulate_resize(size(px(1600.), px(900.)));
+    cx.update(|_, cx| {
+        look::change(cx, |own| {
+            (own.panel.width, own.panel.made.width) = (320., 620.);
+        });
+        let frame = cx.model().frame.clone();
+        frame.update(cx, |frame, cx| {
+            frame.change_panel("alone", |panel| panel.open = false, cx);
+        });
+    });
+    let mut tour = Tour::new(cx);
+    passes_by(&["drawn"], tour.cx);
+    tour.cx.update(|_, cx| {
+        let what = Beside::Artifact {
+            message: "drawn-said".into(),
+            id: "page".into(),
+        };
+        panels::open(&"drawn".into(), what, cx);
+    });
+    settle(tour.cx);
+    tour.browsing.load(tour.cx);
+    let wide = |cx: &mut VisualTestContext| place("panel", cx).map(|panel| panel.size.width);
+    let sizes = [("drawn", Some(620.)), ("told", Some(320.)), ("alone", None)];
+    for (from, _) in sizes {
+        for (to, own) in sizes.into_iter().filter(|(to, _)| *to != from) {
+            // The window holds the chat it goes to no longer.
+            passes_by(&PLAIN, tour.cx);
+            passes_by(&[from], tour.cx);
+            waits_for(to, &mut tour, &staged);
+            assert_eq!(wide(tour.cx), own.map(px), "{to}");
+        }
+    }
+    tour.ends();
+}
+
+/// It is not drawn again meanwhile: its chat may be gone by then, as one another device deleted.
+#[gpui_kit::test]
+fn the_panel_of_a_chat_that_goes_shows_until_the_next_one_does(cx: &mut TestAppContext) {
+    let (staged, cx) = open(chats_of(plain(), json!({})), at("one"), cx);
+    passes_by(&PLAIN, cx);
+    // Only what is drawn anew tells where it lies.
+    let panel = place("panel", cx).expect("it has a panel");
+    let says = |cx: &mut VisualTestContext| {
+        let texts = cx.update(|window, _| window.drawn_texts()).into_iter();
+        let texts = texts.filter(|(_, place)| panel.contains(&place.center()));
+        texts
+            .map(|(text, _)| text.to_string())
+            .collect::<Vec<String>>()
+    };
+    let before = says(cx);
+    assert!(
+        before.len() > 4,
+        "its tabs, and what one of them says: {before:?}"
+    );
+    staged.holds("adopt_chats");
+    cx.update(|_, cx| {
+        go(at("one"), cx);
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |workspace, cx| {
+            workspace.remove_chats(&["six".into()], cx);
+        });
+    });
+    for _ in 0..10 {
+        frame(cx);
+    }
+    let is_there = cx.update(|_, cx| cx.model().workspace.read(cx).row("six").is_some());
+    assert!(!is_there, "it is gone");
+    assert_eq!(says(cx), before);
+    staged.goes_on("adopt_chats");
+    settle(cx);
+    assert!(place("panel", cx).is_some());
+}
+
+/// A press on the panel that still stands does nothing to the next chat's.
+#[gpui_kit::test]
+fn a_panel_that_stands_answers_no_press(cx: &mut TestAppContext) {
+    let (staged, cx) = open(chats_of(plain(), json!({})), at("one"), cx);
+    passes_by(&PLAIN, cx);
+    let close = place("panel/close", cx).expect("the panel stands").center();
+    staged.holds("adopt_chats");
+    cx.update(|_, cx| go(at("one"), cx));
+    frame(cx);
+    cx.simulate_mouse_move(close, None, Modifiers::default());
+    cx.simulate_click(close, Modifiers::default());
+    cx.run_until_parked();
+    staged.goes_on("adopt_chats");
+    frames(cx);
+    assert!(place("panel", cx).is_some(), "nobody closed it");
+    cx.simulate_click(close, Modifiers::default());
+    settle(cx);
+    assert!(place("panel", cx).is_none(), "the same press closes it now");
 }
 
 /// The composer is the next chat's already, whose reply a press on what still shows would stop.

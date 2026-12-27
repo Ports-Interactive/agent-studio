@@ -18,7 +18,7 @@ pub mod subagent;
 mod tests;
 
 pub use cards::{Made, artifact_card, card, cards, writing_card};
-pub use side_panels::{SidePanels, Viewer, whole};
+pub use side_panels::{SidePanels, Viewer, shows_made, whole};
 
 use crate::{
     frame::{self, At, show_in_panel},

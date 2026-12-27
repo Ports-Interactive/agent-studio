@@ -143,12 +143,34 @@ pub struct Chat {
     pub strip: bool,
 }
 
+/// How wide the side panel is at the right, and how high below the page.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Size {
+    pub width: f32,
+    pub high: f32,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Panel {
     pub open: bool,
     pub at: PanelAt,
     pub width: f32,
     pub high: f32,
+    /// Its size while it shows something a reply made, as an artifact.
+    pub made: Size,
+}
+
+impl Panel {
+    /// How large it is with something a reply `made` in it, or with its tabs and what they tell.
+    pub fn size(&self, made: bool) -> Size {
+        match made {
+            true => self.made,
+            false => Size {
+                width: self.width,
+                high: self.high,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -302,6 +324,10 @@ impl Default for Arranged {
                 at: PanelAt::Right,
                 width: 400.,
                 high: 320.,
+                made: Size {
+                    width: 400.,
+                    high: 320.,
+                },
             },
             tabs: vec![Tab::Work, Tab::Changes, Tab::Results, Tab::Details],
             tiles: vec![Tile::Context, Tile::Limits, Tile::Time, Tile::Changes],
@@ -448,8 +474,13 @@ impl Arranged {
         self.leading = self.leading.clamp(1.1, 2.6);
         self.zoom = self.zoom.clamp(0.5, 3.);
         self.side.width = self.side.width.clamp(196., 640.);
-        self.panel.width = self.panel.width.clamp(260., 4000.);
-        self.panel.high = self.panel.high.clamp(160., 2400.);
+        let panel = &mut self.panel;
+        for width in [&mut panel.width, &mut panel.made.width] {
+            *width = width.clamp(260., 4000.);
+        }
+        for high in [&mut panel.high, &mut panel.made.high] {
+            *high = high.clamp(160., 2400.);
+        }
         self.row.lines = self.row.lines.clamp(1, 2);
         self
     }
@@ -723,6 +754,16 @@ pub fn taken_over(preference: Option<&str>, settings: Option<&str>) -> Value {
 pub fn with_meters(mut look: Value, settings: Option<&str>) -> Value {
     if Appearance::read(settings).resource_meters == "bars" {
         put(&mut look, "meters", "bars".into());
+    }
+    look
+}
+
+/// `look` as a release kept it whose side panel had one size, which what a reply made keeps.
+pub fn with_made(mut look: Value) -> Value {
+    for side in ["width", "high"] {
+        if let Some(own) = at(&look, &format!("panel.{side}")).cloned() {
+            put(&mut look, &format!("panel.made.{side}"), own);
+        }
     }
     look
 }

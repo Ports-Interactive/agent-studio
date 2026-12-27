@@ -64,7 +64,7 @@ named colors, so every surface follows the selected theme.
 | Status       | `--success`, `--warning`, `--danger`, `--info` with `-soft`/`-border` variants, `--danger-solid`                                 | Meaningful states and destructive actions                   |
 | Usage        | `--pace-*`, `--meter-*`, `--quota-guide`, `--quota-guide-over`, `--quota-excess`                                                 | Limit bars and pace indicators                              |
 | Accounts     | `--account-red`, `-orange`, `-yellow`, `-green`, `-teal`, `-blue`, `-violet`, `-pink`, `-brown`, `-gray`                         | The color that marks each account                           |
-| Time report  | `--time-model`, `--time-work`, `--time-hold`, `--time-overhead`, `--time-unknown`                                                | Who spent a reply’s time, in its report                     |
+| Time report  | `--time-model`, `--time-reading`, `--time-work`, `--time-hold`, `--time-overhead`, `--time-unknown`                              | Who spent a reply’s time, in its report                     |
 | Cost report  | `--chart-opus`, `-fable`, `-sonnet`, `-haiku`, `-mythos`, `-astra`, `-sol`, `-luna`, `-terra`, `-gpt`, `-rest`, `-one`           | Each model line in a chart, Other, and one series alone     |
 | Comparison   | `--chart-less`, `--chart-even`, `--chart-more`                                                                                   | Less than normal, normal and more, in the Cost report       |
 | Code         | `--code-*`, `--syntax-*`, `--diff-*`                                                                                             | Code blocks, highlighting and diffs                         |

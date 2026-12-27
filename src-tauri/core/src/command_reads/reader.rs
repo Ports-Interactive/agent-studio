@@ -617,6 +617,11 @@ impl Reader {
                 return Ok(None);
             }
             "cat" | "less" | "more" | "tac" | "zcat" => {
+                // `less +F` goes on with what comes.
+                let pages = name == "less" || name == "more";
+                if pages && own.iter().any(|arg| arg.starts_with('+')) {
+                    return Err(Other);
+                }
                 let flagged = own.iter().any(|arg| arg.len() > 1 && arg.starts_with('-'));
                 let rest = Flags::of(own, "", "").rest;
                 return Ok(self.through(&rest, name == "tac" || flagged, fed));
@@ -642,7 +647,7 @@ impl Reader {
             "sed" => return self.sed(own, fed),
             "awk" | "gawk" => return self.awk(own, fed),
             "grep" | "egrep" | "fgrep" | "zgrep" | "rg" | "ag" | "ack" => {
-                return Ok(self.grep(&name, own, fed));
+                return self.grep(&name, own, fed);
             }
             "ls" | "ll" | "dir" | "tree" | "du" | "stat" | "file" | "wc" => {
                 let valued = match name.as_str() {
@@ -653,6 +658,9 @@ impl Reader {
                 };
                 let flags = Flags::of(own, valued, "max-depth format exclude");
                 if name == "tree" && flags.has(&["-o"]) {
+                    return Err(Other);
+                }
+                if name == "file" && flags.has(&["-C", "--compile"]) {
                     return Err(Other);
                 }
                 self.mixed = true;
@@ -937,7 +945,7 @@ impl Reader {
         Ok(stream)
     }
 
-    fn grep(&mut self, name: &str, args: &[String], fed: Fed) -> Fed {
+    fn grep(&mut self, name: &str, args: &[String], fed: Fed) -> Told<Fed> {
         const LONG: &str = "regexp file after-context before-context context max-count include \
             exclude exclude-dir glob type type-not iglob max-columns max-depth threads replace sort \
             sortr encoding color colors engine ignore-file path-separator pre";
@@ -948,6 +956,10 @@ impl Reader {
             "ABCDdefm"
         };
         let mut flags = Flags::of(args, valued, LONG);
+        // A program of the caller's own is run over each file.
+        if flags.has(&["--pre"]) {
+            return Err(Other);
+        }
         self.mixed = true;
         let here = |files: Vec<String>| match files.is_empty() {
             true => vec![".".to_owned()],
@@ -964,7 +976,7 @@ impl Reader {
             } else {
                 Act::List
             };
-            return self.see(act, &here(flags.rest), glob);
+            return Ok(self.see(act, &here(flags.rest), glob));
         }
         let mut texts: Vec<String> = flags
             .values(&["-e", "--regexp"])
@@ -980,16 +992,16 @@ impl Reader {
             || text.as_deref().is_some_and(|text| any.contains(&text));
         let deep = ripgrep || name.starts_with('a') || flags.has(&["-r", "-R", "--recursive"]);
         if flags.rest.is_empty() && (fed.is_some() || !deep) {
-            return match reads {
+            return Ok(match reads {
                 true => fed,
                 false => self.sought(fed, text.as_deref()),
-            };
+            });
         }
         let places = here(flags.rest);
-        match reads {
+        Ok(match reads {
             true => self.see(Act::Read, &places, None),
             false => self.see(Act::Search, &places, told(text)),
-        }
+        })
     }
 
     fn find(&mut self, args: &[String]) -> Told<Fed> {
@@ -1201,6 +1213,9 @@ impl Reader {
             }
             "grep" => {
                 let mut flags = Flags::of(before, "ABCefm", "max-depth");
+                if flags.has(&["-O", "--open-files-in-pager"]) {
+                    return Err(Other);
+                }
                 let mut text = flags.last(&["-e"]).map(str::to_owned);
                 if text.is_none() && !flags.rest.is_empty() {
                     text = Some(flags.rest.remove(0));

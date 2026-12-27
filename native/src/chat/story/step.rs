@@ -105,7 +105,7 @@ impl Told {
             outcome => outcome,
         };
         let action = action::action(&tool, said, &beside);
-        let reads = Some(&tool).filter(|_| sort.looks()).and_then(looks::looks);
+        let reads = sort.looks().then_some(&tool).and_then(looks::looks);
         // The lines of one file alone stand beside its path, which gives way to them.
         let one = reads.as_ref().and_then(|reads| match &*reads.looks {
             [look] if look.act == Act::Read => {

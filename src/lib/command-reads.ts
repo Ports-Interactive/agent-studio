@@ -417,6 +417,8 @@ class Reader {
       case 'more':
       case 'tac':
       case 'zcat':
+        // `less +F` goes on with what comes.
+        if ((name === 'less' || name === 'more') && own.some((arg) => arg[0] === '+')) other();
         return through(
           flagsOf(own).rest,
           name === 'tac' || own.some((arg) => arg.length > 1 && arg.startsWith('-')),
@@ -477,6 +479,7 @@ class Reader {
         const valued = name === 'tree' ? 'LIPo' : name === 'stat' ? 'cf' : name === 'du' ? 'd' : '';
         const flags = flagsOf(own, valued, 'max-depth format exclude');
         if (name === 'tree' && flags.has('-o')) other();
+        if (name === 'file' && flags.has('-C', '--compile')) other();
         this.mixed = true;
         if (flags.rest.length) return this.see('list', flags.rest);
         return ['wc', 'stat', 'file'].includes(name) ? fed : this.see('list', ['.']);
@@ -632,6 +635,8 @@ class Reader {
         'type type-not iglob max-columns max-depth threads replace sort sortr encoding color colors ' +
         'engine ignore-file path-separator pre',
     );
+    // A program of the caller's own is run over each file.
+    if (flags.has('--pre')) other();
     const files = flags.rest;
     this.mixed = true;
     if (ripgrep && flags.has('--files')) {
@@ -765,6 +770,7 @@ class Reader {
       }
       case 'grep': {
         const flags = flagsOf(before, 'ABCefm', 'max-depth');
+        if (flags.has('-O', '--open-files-in-pager')) other();
         const text = flags.last('-e') ?? flags.rest.shift();
         const where = after.length ? after : flags.rest;
         const told = text?.includes(UNTOLD) ? undefined : text;

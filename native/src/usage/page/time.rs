@@ -112,7 +112,7 @@ impl TimeView {
         let shown = parts.iter().filter(|(_, _, seconds)| *seconds > 0.);
         let bars = shown.map(|(class, name, seconds)| {
             el("i")
-                .class(*class)
+                .class(class)
                 .title(*name)
                 .style(format!("flex:{seconds}"))
         });
@@ -123,7 +123,7 @@ impl TimeView {
         let keys = told.map(|(class, name, seconds)| {
             let share = (seconds / whole * 100.).round();
             let key = el("span")
-                .child(el("i").class(*class))
+                .child(el("i").class(class))
                 .child(format!("{name} {share}%"));
             match *class {
                 "t5" => key.title("Older replies count theirs as Commands"),

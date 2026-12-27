@@ -2,10 +2,16 @@
 //! (`messageSchema` in src/lib/domain.ts). A part that is not what this version knows is left out,
 //! as the page's schemas leave it out: a later release's kind of record never hides its message.
 use super::read::{each, maybe};
+use agent_studio_core::command_reads::{self, Act, Reads};
 use gpui_kit::SharedString;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, value::RawValue};
-use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::BTreeMap,
+    fmt,
+    sync::{Arc, OnceLock},
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -288,6 +294,27 @@ pub struct Tool {
     pub sources: Vec<Link>,
     #[serde(default, deserialize_with = "each")]
     pub agents: Vec<Agent>,
+    /// Shared by the copies of this call: one with another command has one of its own.
+    #[serde(skip)]
+    pub looked: Looked,
+}
+
+/// What a call's command only looks at, told once for all copies of the call: every row that is drawn of
+/// it asks.
+#[derive(Clone, Default)]
+pub struct Looked(Arc<OnceLock<Option<Reads>>>);
+
+impl fmt::Debug for Looked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Looked")
+    }
+}
+
+/// It goes by the command alone.
+impl PartialEq for Looked {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1273,9 +1300,18 @@ pub struct Message {
     /// A number that stands for the saved text it was read from, until this window changes it.
     #[serde(skip)]
     pub read_as: Option<u64>,
+    /// `time_spent` with what the reply read told apart by its calls, where its computer did not yet
+    /// (`usage::time::apart`). Never saved.
+    #[serde(skip)]
+    pub time_told: Option<Box<TimeSpent>>,
 }
 
 impl Message {
+    /// Where its time went, as its report and the panel tell it.
+    pub fn time(&self) -> Option<&TimeSpent> {
+        self.time_told.as_deref().or(self.time_spent.as_deref())
+    }
+
     /// Counts a change this window made of it.
     pub fn changed(&mut self) {
         self.changes += 1;
@@ -1425,6 +1461,28 @@ impl Tool {
     pub fn own_elapsed(&self) -> Option<u64> {
         self.elapsed_ms
             .map(|elapsed| elapsed.saturating_sub(self.wait_ms.unwrap_or(0)))
+    }
+
+    /// What its command looks at, where all it does is look (`toolReads`). A Monitor's is what it waits
+    /// for, and so is one left in the background.
+    pub fn looks(&self) -> Option<&Reads> {
+        let command = self.command.as_deref().filter(|own| !own.is_empty())?;
+        let waits = self.background == Some(true) || self.operation.as_deref() == Some("monitor");
+        let told = || command_reads::reads(command, self.shell.as_deref());
+        let looked = (!waits).then(|| self.looked.0.get_or_init(told))?;
+        looked.as_ref()
+    }
+
+    /// What it looked at, by its command or by what its tool does; none where it did more (`toolAct`).
+    pub fn act(&self) -> Option<Act> {
+        if self.command.as_deref().is_some_and(|own| !own.is_empty()) {
+            return self.looks().map(Reads::act);
+        }
+        match self.operation.as_deref() {
+            Some("read" | "viewImage") => Some(Act::Read),
+            Some("glob" | "grep") => Some(Act::Search),
+            _ => None,
+        }
     }
 
     /// Whether it is a rest of an agent's (`isRest`).

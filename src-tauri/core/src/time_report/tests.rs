@@ -129,18 +129,21 @@ async fn an_agent_reads_where_the_time_of_its_chat_went() {
          | Commands | 1m 0s | 60% |\n\
          | Thinking | 30.0s | 30% |\n\
          | Writing | 10.0s | 10% |\n\n\
+         ## Reading by kind\n\n\
+         | Kind | Time | Calls |\n\
+         | --- | ---: | ---: |\n\
+         | Git | 2.0s | 1 |\n\
+         | Reading files | 1.5s | 1 |\n\n\
          ## Commands by kind\n\n\
          | Kind | Time | Calls |\n\
          | --- | ---: | ---: |\n\
-         | Tests | 1m 0s | 1 |\n\
-         | Git | 2.0s | 1 |\n\
-         | Reading files | 1.5s | 1 |\n\n\
+         | Tests | 1m 0s | 1 |\n\n\
          ## Longest calls\n\n\
          | Time | Times | Call |\n\
          | ---: | --- | --- |\n\
          | 1m 0s | once | `npm test` |\n\
-         | 2.0s | once | `git status` |\n\
-         | 1.5s | once | `cat C:/work/a.ts` |\n\n\
+         | 2.0s | once | Check Git `git status` |\n\
+         | 1.5s | once | Read `a.ts` |\n\n\
          ## Replies\n\n\
          | Reply | Time | Made of |\n\
          | --- | ---: | --- |\n\
@@ -150,6 +153,47 @@ async fn an_agent_reads_where_the_time_of_its_chat_went() {
     // Fewer rows say how many they leave out.
     let short = reads(&theater, json!({"rows": 1})).await.unwrap();
     assert!(short.contains("2 more not listed.") && !short.contains("git status"));
+}
+
+#[tokio::test]
+async fn a_reply_from_before_reading_had_its_time_tells_it_by_its_calls() {
+    let theater = theater();
+    let commands = [("npm test", 6000), ("cat a.ts", 3000), ("rg -n foo", 1000)];
+    let mut before = took(
+        20_000,
+        json!({"commands": 8000, "thinking": 12_000}),
+        &commands,
+    );
+    for (block, start) in [(1usize, 12_000), (2, 18_000), (3, 5000)] {
+        before["blocks"][block]["tool"]["startMs"] = start.into();
+    }
+    before["timeSpent"]["timeline"] = json!({
+        "kinds": ["thinking", "commands"],
+        "runs": [0, 5000, 1, 1000, 0, 6000, 1, 5000, 0, 1000, 1, 2000],
+    });
+    before["timeSpent"]["steps"] =
+        json!([{"at": 0, "title": "Look"}, {"at": 11_000, "title": "Test"}]);
+    // The same as its computer tells it now, which counts what it tells and asks no call.
+    let mut now = before.clone();
+    now["timeSpent"]["version"] = 2.into();
+    let mut chat = theater.chat(CHAT);
+    for (reply, spent) in [
+        (
+            before,
+            "| Thinking | 12.0s | 60% |\n| Commands | 4.8s | 24% |\n| Reading | 3.2s | 16% |\n",
+        ),
+        (
+            now,
+            "| Thinking | 12.0s | 60% |\n| Commands | 8.0s | 40% |\n",
+        ),
+    ] {
+        chat["messages"] = json!([said("Look and test"), reply]);
+        theater.save(&[chat.clone()], |_| {});
+        let report = reads(&theater, json!({})).await.unwrap();
+        assert!(report.contains(spent), "{report}");
+        let looks = report.contains("| Look | 11.0s | 55% | Model 91%, Reading 9% |");
+        assert_eq!(looks, spent.contains("Reading"), "{report}");
+    }
 }
 
 #[tokio::test]

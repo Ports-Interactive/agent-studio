@@ -3,11 +3,12 @@
 // command and answers, a message queued behind it goes by itself, and the window shows all of it, as
 // the app saved it. A window built again meanwhile shows the reply go on, and its command, opened, what
 // that prints as it prints it. Then the app starts again on that chat as 2.0.0 left the ones of 1.x it
-// refused, and the next message goes on in its session.
+// refused, and the next message goes on in its session. The command that one runs only reads a file, which
+// the window and the time of the reply tell as a read.
 //
 //   node scripts/native-reply-smoke.mjs [--built] [--keep]
 //
-// It runs three real Claude replies (Haiku: a shell command, then a word or two) with the CLI's own
+// It runs three real Claude replies (Haiku: two shell commands, a word or two) with the CLI's own
 // login, which CLAUDE_CONFIG_DIR names where it is set, as app-sends-native-smoke.mjs does. All else
 // is the check's own.
 import assert from 'node:assert/strict';
@@ -214,17 +215,40 @@ try {
   await next.activate();
   await next.openChat(chat.title.replace(/[^\w ]/g, '\\$&'));
   await next.press(await next.find('Edit', 'Message'));
-  await next.type('Which two words did I give you in this chat? Answer with those words alone.');
+  const file = join(home, 'words.txt').replaceAll('\\', '/');
+  writeFileSync(file, 'Third word:\nHarmattan\n');
+  await next.type(
+    `Run the shell command \`cat "${file}"\` once. Then answer with the two words I gave you in this chat ` +
+      'and the third one, which that file holds, and nothing else.',
+  );
   await next.click('Button', 'Send');
   await until('The next reply', () => /complete|error/.test(saved().messages[7]?.status), 120_000);
   const reply = saved().messages[7];
   assert.equal(reply.status, 'complete', reply.error);
-  for (const word of [/marimba/i, /zanzibar/i]) assert.match(said(reply), word);
+  for (const word of [/marimba/i, /zanzibar/i, /harmattan/i]) assert.match(said(reply), word);
   await next.picture(join(qa, 'pictures', 'continued.png'));
   const now = JSON.parse(readFileSync(session, 'utf8'));
   assert.equal(now.id, bound.id, 'it went on in its own session');
   for (const [part, fields] of Object.entries(identity)) assert.equal(now[part], asSaved(fields));
   pass('a chat 2.0.0 refused goes on in its session, which hears of the message it missed');
+
+  const read = reply.blocks.find(({ tool }) => tool?.commandRun)?.tool.command;
+  assert.equal(read, `cat "${file}"`);
+  const { version, spent } = reply.timeSpent;
+  assert(version === 2 && spent.reading > 0 && !spent.commands, JSON.stringify(spent));
+  // The last of them is this reply's.
+  const history = async () =>
+    (await next.parts('Button', /^Work history/)).filter(({ width }) => width).at(-1);
+  await next.press(await until('Its Work history', history));
+  const line = await until('The line of its read', async () =>
+    (await next.parts('Button', /words\.txt/)).find(({ width }) => width),
+  );
+  // After what it said the command is for, where it did.
+  assert.match(line.name, / …\/home\/words\.txt 1–2\b/);
+  await next.picture(join(qa, 'pictures', 'read.png'));
+  pass(
+    `its command only read a file: "${line.name}", and ${spent.reading} ms of the reply were reading`,
+  );
 } finally {
   close();
   await leaveHome(home);

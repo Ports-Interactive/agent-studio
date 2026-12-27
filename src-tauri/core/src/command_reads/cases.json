@@ -1,0 +1,354 @@
+[
+  { "about": "the lines of one file, which are all it prints" },
+  {
+    "command": "sed -n 1,420p src/protocol/activity.rs",
+    "looks": ["read src/protocol/activity.rs 1-420"],
+    "plain": true,
+    "line": "src/protocol/activity.rs 1–420"
+  },
+  {
+    "command": "cd /e/worktrees/studio/one && sed -n '95,330p' native/src/chat/story/items.rs | cut -c1-200",
+    "folder": "E:\\worktrees\\studio\\one",
+    "looks": ["read /e/worktrees/studio/one/native/src/chat/story/items.rs 95-330"],
+    "plain": true,
+    "line": "…/story/items.rs 95–330"
+  },
+  {
+    "command": "cd \"/c/Users/me/work/game\" && cat notes.md | head -60",
+    "folder": "C:\\Users\\me\\work\\studio",
+    "looks": ["read /c/Users/me/work/game/notes.md 1-60"],
+    "plain": true,
+    "line": "…/game/notes.md 1–60"
+  },
+  {
+    "command": "head -n 200 a.rs | tail -n 20",
+    "looks": ["read a.rs 181-200"],
+    "plain": true,
+    "line": "a.rs 181–200"
+  },
+  {
+    "command": "sed -n '100,$p' a.rs | head -30",
+    "looks": ["read a.rs 100-129"],
+    "plain": true
+  },
+  {
+    "command": "sed -n '100,$p' a.rs",
+    "looks": ["read a.rs 100-0"],
+    "plain": true,
+    "line": "a.rs from 100"
+  },
+  { "command": "sed -n '40,+9p' a.rs", "looks": ["read a.rs 40-49"], "plain": true },
+  { "command": "sed 80q a.rs", "looks": ["read a.rs 1-80"], "plain": true },
+  { "command": "tail -n +50 a.rs", "looks": ["read a.rs 50-0"], "plain": true },
+  {
+    "command": "tail -20 out/build.log",
+    "looks": ["read out/build.log -20-0"],
+    "plain": true,
+    "line": "out/build.log last 20 lines"
+  },
+  { "command": "awk 'NR>=10 && NR<=20' a.rs", "looks": ["read a.rs 10-20"], "plain": true },
+  { "command": "awk 'NR==5,NR==9 {print}' a.rs", "looks": ["read a.rs 5-9"], "plain": true },
+  {
+    "command": "git show origin/main:src/a.rs | sed -n 10,30p",
+    "looks": ["read src/a.rs 10-30"],
+    "plain": true
+  },
+  { "command": "cat a.rs 2>/dev/null", "looks": ["read a.rs"], "plain": true },
+  { "command": "wc -l < a.rs", "looks": ["read a.rs"] },
+  { "command": "cat -n a.rs | sed -n 5,9p", "looks": ["read a.rs 5-9"] },
+
+  { "about": "several files, and several parts of one" },
+  {
+    "command": "cd /e/one && sed -n 1,30p src/stops.rs; echo ---; sed -n 60,100p src/stops.rs; cat src/chat/mod.rs",
+    "folder": "E:/one",
+    "looks": ["read /e/one/src/stops.rs 1-30,60-100", "read /e/one/src/chat/mod.rs"],
+    "line": "stops.rs 1–30, 60–100, chat/mod.rs"
+  },
+  {
+    "command": "sed -n '30,45p;88,96p;90,120p' a.rs",
+    "looks": ["read a.rs 30-45,88-120"],
+    "line": "a.rs 30–45, 88–120"
+  },
+  {
+    "command": "cat src/lib/fonts.ts src/lib/{themes,looks}.ts | tr -d '\\r'",
+    "looks": ["read src/lib/fonts.ts", "read src/lib/themes.ts", "read src/lib/looks.ts"],
+    "line": "fonts.ts, themes.ts, looks.ts"
+  },
+  {
+    "command": "for f in alarm.rs bell.rs; do echo \"== $f\"; sed -n 1,50p src/$f; done",
+    "looks": ["read src/alarm.rs 1-50", "read src/bell.rs 1-50"],
+    "line": "alarm.rs 1–50, bell.rs 1–50"
+  },
+  {
+    "command": "files=\"a.rs b.rs\"; wc -l $files; head -5 $files",
+    "looks": ["read a.rs 1-5", "read b.rs 1-5"]
+  },
+  { "command": "wc -l a.rs && sed -n 1,60p a.rs", "looks": ["read a.rs 1-60"] },
+  {
+    "command": "if [ -f a.txt ]; then cat a.txt; elif [[ -d b && ! -L b ]]; then ls b; else echo none; fi 2>&1",
+    "looks": ["read a.txt", "list b"]
+  },
+  {
+    "command": "cat one/index.ts two/index.ts",
+    "looks": ["read one/index.ts", "read two/index.ts"],
+    "line": "one/index.ts, two/index.ts"
+  },
+
+  { "about": "what is searched for, and where" },
+  {
+    "command": "cd /e/one && grep -rn \"fn result_image\" native/src --include=*.rs | head -20",
+    "folder": "E:/one",
+    "looks": ["search /e/one/native/src \"fn result_image\""],
+    "line": "\"fn result_image\" in native/src"
+  },
+  {
+    "command": "rg -n 'upscale\\(' crates/view crates/cli; rg -n 'upscale\\(' tools",
+    "looks": [
+      "search crates/view \"upscale\\(\"",
+      "search crates/cli \"upscale\\(\"",
+      "search tools \"upscale\\(\""
+    ],
+    "line": "\"upscale\\(\" in crates/view, crates/cli, tools"
+  },
+  {
+    "command": "grep -n 'pub struct Heavens' -A60 sky.rs; grep -n 'struct Now' -A40 sky.rs",
+    "looks": ["search sky.rs \"pub struct Heavens\"", "search sky.rs \"struct Now\""],
+    "line": "\"pub struct Heavens\", \"struct Now\" in sky.rs"
+  },
+  { "command": "cat a.rs | grep -n todo", "looks": ["search a.rs \"todo\""] },
+  { "command": "sed -n '/^fn seen/,/^}/p' a.rs", "looks": ["search a.rs \"^fn seen\""] },
+  {
+    "command": "awk '/^model File/,/^}/' schema.prisma",
+    "looks": ["search schema.prisma \"^model File\""]
+  },
+  {
+    "command": "git grep -n -i lanterns -- src docs",
+    "looks": ["search src \"lanterns\"", "search docs \"lanterns\""]
+  },
+  {
+    "command": "find src -name '*.rs' | xargs grep -ln unsafe",
+    "looks": ["search src \"unsafe\""]
+  },
+  {
+    "command": "find src -name '*.rs' -exec grep -l unsafe {} +",
+    "looks": ["search src \"unsafe\""]
+  },
+  {
+    "command": "find . -name '*.uproject' 2>/dev/null",
+    "looks": ["search . \"*.uproject\""],
+    "folder": "D:/games/one",
+    "line": "\"*.uproject\" in one"
+  },
+  { "command": "grep -v '^#' a.conf", "looks": ["read a.conf"] },
+  { "command": "grep -rn x .", "looks": ["search . \"x\""] },
+  {
+    "command": "rg -n 'a long pattern that goes on for much longer than a row has room for' src",
+    "looks": ["search src \"a long pattern that goes on for much longer than a row has room for\""],
+    "line": "\"a long pattern that goes on for much lo…\" in src"
+  },
+
+  { "about": "what lies in a folder" },
+  {
+    "command": "ls -la native/src/chat/story",
+    "looks": ["list native/src/chat/story"],
+    "line": "…/chat/story"
+  },
+  { "command": "ls", "folder": "C:\\work\\studio", "looks": ["list ."], "line": "studio" },
+  { "command": "cd ../other && ls | head", "looks": ["list ../other"] },
+  { "command": "du -sh out/* | sort -h", "looks": ["list out/*"] },
+  { "command": "find crates -maxdepth 2 -type d", "looks": ["list crates"] },
+
+  { "about": "what Git is asked" },
+  { "command": "git status --short", "looks": ["git - \"status\""], "line": "git status" },
+  {
+    "command": "cd /e/one && git diff b3923ecd 7feb7164 -- src/panel/desk.rs src/panel/shelf.rs | head -300",
+    "folder": "E:/one",
+    "looks": [
+      "git /e/one/src/panel/desk.rs \"diff b3923ecd 7feb7164\"",
+      "git /e/one/src/panel/shelf.rs \"diff b3923ecd 7feb7164\""
+    ],
+    "line": "git diff b3923ecd 7feb7164 desk.rs, shelf.rs"
+  },
+  {
+    "command": "git -C /e/one log --oneline -5 origin/main",
+    "looks": ["git - \"log origin/main\""]
+  },
+  {
+    "command": "git merge-base --is-ancestor HEAD origin/main && git worktree list",
+    "looks": ["git - \"merge-base HEAD origin/main\"", "git - \"worktree list\""]
+  },
+  {
+    "command": "git config --get core.hooksPath; git branch -vv; git stash list",
+    "looks": ["git - \"config core.hooksPath\"", "git - \"branch\"", "git - \"stash list\""]
+  },
+  {
+    "command": "git log -3 && cat a.rs",
+    "looks": ["git - \"log\"", "read a.rs"],
+    "line": "a.rs, git log"
+  },
+
+  { "about": "what a substitution or a variable holds" },
+  {
+    "command": "S=\"C:/Users/me/AppData/Local/Temp/pad\"; tail -4 \"$S/out.txt\"",
+    "folder": "C:/work",
+    "looks": ["read C:/Users/me/AppData/Local/Temp/pad/out.txt -4-0"],
+    "plain": true,
+    "line": "…/pad/out.txt last 4 lines"
+  },
+  {
+    "command": "sed -n 1,9p $(ls -d ~/.cargo/registry/src/*/wgpu-30* | head -1)/src/limits.rs",
+    "looks": ["read …/src/limits.rs 1-9"],
+    "plain": true,
+    "line": "…/src/limits.rs 1–9"
+  },
+  { "command": "cat ~/notes/a.md $HOME/b.md", "looks": ["read ~/notes/a.md", "read ~/b.md"] },
+  {
+    "command": "n=$(grep -c done log.txt); echo \"$n are done\"",
+    "looks": ["search log.txt \"done\""]
+  },
+  { "command": "f=$(mktemp -u); echo $f", "looks": null },
+  {
+    "command": "while read -r f; do sed -n 1,3p \"$f\"; done < list.txt",
+    "looks": ["read list.txt"]
+  },
+  { "command": "cat \"$1\"", "looks": ["read ? "], "line": null },
+  {
+    "command": "cat src/{a,b}.rs 'c{d,e}.rs'",
+    "looks": ["read src/a.rs", "read src/b.rs", "read c{d,e}.rs"]
+  },
+
+  { "about": "PowerShell" },
+  {
+    "command": "Get-Content src/routes/+page.svelte -Encoding utf8 | Select-Object -Skip 4985 -First 75",
+    "shell": "powershell",
+    "looks": ["read src/routes/+page.svelte 4986-5060"],
+    "plain": true,
+    "line": "src/routes/+page.svelte 4986–5060"
+  },
+  {
+    "command": "Set-Location 'D:\\Unreal Projects\\game'; Get-Content -LiteralPath Docs\\Farming.md -TotalCount 40",
+    "shell": "powershell",
+    "folder": "D:\\Unreal Projects\\game",
+    "looks": ["read D:/Unreal Projects/game/Docs/Farming.md 1-40"],
+    "plain": true,
+    "line": "Docs/Farming.md 1–40"
+  },
+  {
+    "command": "(Get-Content a.rs)[10..20]",
+    "shell": "powershell",
+    "looks": ["read a.rs 11-21"],
+    "plain": true
+  },
+  {
+    "command": "$l = Get-Content a.rs; $l[0..9]; $l[95]",
+    "shell": "powershell",
+    "looks": ["read a.rs 1-10,96-96"],
+    "line": "a.rs 1–10, 96"
+  },
+  {
+    "command": "gc a.log -Tail 6; git diff --check",
+    "shell": "powershell",
+    "looks": ["read a.log -6-0", "git - \"diff\""]
+  },
+  {
+    "command": "Select-String -Path src\\*.rs -Pattern 'fn told', 'fn seen' -Context 0,3 | ForEach-Object { '{0}: {1}' -f $_.LineNumber, $_.Line.Trim() }",
+    "shell": "powershell",
+    "looks": ["search src/*.rs \"fn told|fn seen\""]
+  },
+  {
+    "command": "Get-Content a.log | Select-String 'error' | Select-Object -First 5",
+    "shell": "powershell",
+    "looks": ["search a.log \"error\""]
+  },
+  {
+    "command": "Get-ChildItem -LiteralPath out -Recurse -Filter *.log | Select-Object Name, @{Name='KB';Expression={[math]::Round($_.Length/1KB)}}",
+    "shell": "powershell",
+    "looks": ["search out \"*.log\""]
+  },
+  {
+    "command": "foreach ($f in 'a.txt','b.txt') { if (Test-Path $f) { Write-Output $f; Get-Content $f -Tail 7 } }",
+    "shell": "powershell",
+    "looks": ["read a.txt -7-0", "read b.txt -7-0"]
+  },
+  {
+    "command": "node \"C:/Users/me/.codex/hooks/context/hook.cjs\" --record 3f\n[Console]::OutputEncoding = [Text.Encoding]::UTF8; $env:TEMP = Join-Path (Get-Location).Path 'tmp'\nrg -n 'needle' ('src/'+'lib')",
+    "shell": "powershell",
+    "looks": ["search src/lib \"needle\""]
+  },
+  {
+    "command": "[IO.File]::ReadAllText('a.txt').Length; Get-Item b.txt",
+    "shell": "powershell",
+    "looks": ["list b.txt"]
+  },
+  { "command": "Get-Content a.txt", "looks": ["read a.txt"], "plain": true },
+
+  { "about": "other shells and what runs a command for another" },
+  { "command": "time timeout 5s grep -n x b.txt", "looks": ["search b.txt \"x\""] },
+  { "command": "bash -lc 'cd src && cat a.rs'", "looks": ["read src/a.rs"], "plain": true },
+  {
+    "command": "powershell -NoProfile -Command \"Get-Content a.txt -TotalCount 3\"",
+    "looks": ["read a.txt 1-3"],
+    "plain": true
+  },
+  { "command": "find . -name '*.md' | xargs -I{} head -1 {}", "looks": ["read *.md 1-1"] },
+
+  { "about": "what does something else, whatever else it reads" },
+  { "command": "npm test", "looks": null },
+  { "command": "cat a.rs && cargo build", "looks": null },
+  { "command": "cat > a.rs <<'EOF'\nfn main() {}\nEOF", "looks": null },
+  { "command": "grep x a.rs > found.txt", "looks": null },
+  { "command": "cat a.rs | tee b.rs", "looks": null },
+  { "command": "sed -i 's/a/b/' a.rs", "looks": null },
+  { "command": "sed -n 's/a/b/w out.txt' a.rs", "looks": null },
+  { "command": "awk '{print $1 > \"out.txt\"}' a.rs", "looks": null },
+  { "command": "sort -o a.txt a.txt", "looks": null },
+  { "command": "uniq a.txt b.txt", "looks": null },
+  { "command": "find . -name '*.tmp' -delete", "looks": null },
+  { "command": "find . -name '*.tmp' | xargs rm", "looks": null },
+  { "command": "find . -name Cargo.toml -exec cargo build --manifest-path {} +", "looks": null },
+  { "command": "sleep 60; tail -5 build.log", "looks": null },
+  { "command": "tail -f build.log", "looks": null },
+  { "command": "less +F build.log", "looks": null },
+  { "command": "rg --pre ./unpack needle src", "looks": null },
+  { "command": "git grep -O needle", "looks": null },
+  { "command": "file -C -m magic", "looks": null },
+  { "command": "git fetch -q; git log -1", "looks": null },
+  { "command": "git branch old", "looks": null },
+  { "command": "git branch -D old", "looks": null },
+  { "command": "git config user.name Me", "looks": null },
+  { "command": "git config --unset user.name", "looks": null },
+  { "command": "git stash", "looks": null },
+  { "command": "git diff --output=a.patch", "looks": null },
+  { "command": "trap 'rm -f a' EXIT; cat a", "looks": null },
+  { "command": "$UE/Build.bat Game; cat log.txt", "looks": null },
+  { "command": "show() { cat \"$1\"; }; show a.rs", "looks": null },
+  { "command": "cat \"$(npm run where)\"", "looks": null },
+  { "command": "echo `make`; cat a", "looks": null },
+  { "command": "diff <(make list) a.txt", "looks": null },
+  { "command": "echo hello", "looks": null },
+  { "command": "pwd", "looks": null },
+  { "command": "", "looks": null },
+  { "command": "cat 'never closed", "looks": null },
+  { "command": "type a.txt", "shell": "cmd", "looks": null },
+  {
+    "command": "Get-ChildItem *.tmp | ForEach-Object { $_.Delete() }",
+    "shell": "powershell",
+    "looks": null
+  },
+  { "command": "Get-ChildItem *.tmp | % Delete", "shell": "powershell", "looks": null },
+  { "command": "Get-ChildItem *.tmp | Remove-Item", "shell": "powershell", "looks": null },
+  { "command": "Get-Content a.txt | Set-Content b.txt", "shell": "powershell", "looks": null },
+  { "command": "Get-Content a.txt *> b.txt", "shell": "powershell", "looks": null },
+  {
+    "command": "$f = Get-Item a.txt; $f.LastWriteTime = Get-Date",
+    "shell": "powershell",
+    "looks": null
+  },
+  {
+    "command": "[IO.File]::WriteAllText('a.txt', 'x'); Get-Content a.txt",
+    "shell": "powershell",
+    "looks": null
+  },
+  { "command": "Get-Content a.txt; & $tool build", "shell": "powershell", "looks": null },
+  { "command": "Get-Content a.txt -Wait", "shell": "powershell", "looks": null }
+]

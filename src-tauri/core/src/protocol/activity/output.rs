@@ -374,6 +374,10 @@ impl ToolDecoder {
         if command.trim().is_empty() {
             return;
         }
+        // A call names its command again with each thing it reports.
+        if tool.command.as_ref() != Some(&command) {
+            tool.looks = crate::command_reads::reads(&command, shell).is_some();
+        }
         tool.command = Some(command);
         tool.shell = shell;
     }

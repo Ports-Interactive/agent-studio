@@ -5,6 +5,7 @@ import {
   connectedTool,
   fileLanguage,
   fileTypeIcon,
+  namedCommand,
   primaryCommand,
   toolVisual,
   type ToolIconKey,
@@ -34,6 +35,65 @@ describe('tool presentation', () => {
       more: true,
     });
     expect(primaryCommand('   ')).toEqual({ line: '', more: false });
+  });
+
+  it('names a command by what it does past the folder it goes into', () => {
+    const cases: [string, string, boolean?][] = [
+      ['cd /e/work/one && npm test', 'npm test'],
+      ['cd "/c/My work; all" && A=1 npm test | tail -5', 'A=1 npm test | tail -5'],
+      ['set -euo pipefail; export A=1; cargo build', 'cargo build'],
+      ['cd /e/work/one\ncargo build\ncargo test', 'cargo build', true],
+      ['cd /e/work/one && \\\n  cargo build', 'cargo build'],
+      ['$env:A = "1"; Set-Location C:\\work; npx vitest', 'npx vitest'],
+      // Going there is all this does, and what this one goes on with is told by its first part.
+      ['cd /e/work/one', 'cd /e/work/one'],
+      ['cd /e/work/one || exit 1', 'cd /e/work/one || exit 1'],
+      ['A=1 B=2', 'A=1 B=2'],
+      ['echo one && cd two && ls', 'echo one && cd two && ls'],
+      ['', ''],
+    ];
+    for (const [command, line, more = false] of cases)
+      expect(namedCommand(command), command).toEqual({ line, more });
+    expect(commandKind('cd /e/work/one\ncargo test')).toBe('test');
+  });
+
+  it('shows a command that only looks by what it looked at', () => {
+    const folder = 'E:\\work\\one';
+    const command = "cd /e/work/one && sed -n '95,330p' native/src/chat/story/items.rs";
+    const ran = { command, commandRun: true, operation: 'command', shell: 'bash' as const };
+    const looked = {
+      icon: 'code',
+      detail: '…/story/items.rs 95–330',
+      hint: 'native/src/chat/story/items.rs 95–330',
+    };
+    expect(toolVisual(tool(ran), { folder })).toEqual({ ...looked, title: 'Read' });
+    expect(toolVisual(tool({ ...ran, detail: 'Read how rows are made' }), { folder })).toEqual({
+      ...looked,
+      title: 'Read how rows are made',
+    });
+    // Codex names one file of several that it read, and calls a build a read for what it prints last.
+    const named = { ...ran, name: 'Read file', operation: 'read', path: 'E:\\work\\one\\a.md' };
+    expect(toolVisual(tool({ ...named, command: 'cat a.md b.md' }), { folder })).toEqual({
+      icon: 'file',
+      title: 'Read',
+      detail: 'a.md, b.md',
+      hint: 'a.md\nb.md',
+    });
+    expect(
+      toolVisual(tool({ ...named, command: 'npm run build; cat a.md' }), { folder }),
+    ).toMatchObject({ icon: 'build', title: 'npm run build; cat a.md', code: true });
+    const of = (command: string) => {
+      const { icon, title, detail } = toolVisual(tool({ command, commandRun: true }), { folder });
+      return [icon, title, detail];
+    };
+    expect(of('rg -n foo src')).toEqual(['grep', 'Search', '"foo" in src']);
+    expect(of('ls native/src/chat/story')).toEqual(['list', 'List', '…/chat/story']);
+    expect(of('git status --short')).toEqual(['git', 'Check Git', 'git status']);
+    // Nothing of what this one read is named, so it shows itself.
+    expect(of('cat $FILE')).toEqual(['read', 'cat $FILE', undefined]);
+    // What one waits for in the background is its work.
+    const watch = { ...ran, command: 'tail -f out.log', background: true };
+    expect(toolVisual(tool(watch), { folder })).toMatchObject({ title: 'tail -f out.log' });
   });
 
   it('classifies commands by the program they run, past setup and wrappers', () => {
@@ -86,8 +146,8 @@ describe('tool presentation', () => {
 
   it('shows commands with their description, or the command itself as code', () => {
     expect(
-      toolVisual(tool({ command: 'git status', shell: 'bash', detail: 'Show working tree' })),
-    ).toMatchObject({ icon: 'git', title: 'Show working tree', detail: 'git status' });
+      toolVisual(tool({ command: 'git fetch', shell: 'bash', detail: 'Fetch what is new' })),
+    ).toMatchObject({ icon: 'git', title: 'Fetch what is new', detail: 'git fetch' });
     expect(
       toolVisual(tool({ command: 'npm test\nnpm run build', commandRun: true })),
     ).toMatchObject({

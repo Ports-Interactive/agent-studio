@@ -13,7 +13,7 @@ use super::{
     estimate::{AccountKeys, Estimator, Live, Use, records, totals},
     limits::{self, Shows, Slot, visible_limits},
     meter, pace, pool, spend,
-    time::{kinds, reading::report, words as time_words},
+    time::{apart, kinds, reading::report, words as time_words},
 };
 use crate::{
     format::{self, Millis},
@@ -294,7 +294,8 @@ fn spend_case(case: &Value) -> (Value, Value) {
 }
 
 fn time_case(case: &Value) -> (Value, Value) {
-    let messages: Vec<Message> = read(&case["messages"]);
+    let mut messages: Vec<Message> = read(&case["messages"]);
+    messages.iter_mut().for_each(apart::tell_reading);
     let report = report(&messages, case["folder"].as_str());
     let named = |kind: &Value| format!("{:?}", kinds::Kind::of(kind.as_str().unwrap()));
     let timeline = report.timeline.as_ref();

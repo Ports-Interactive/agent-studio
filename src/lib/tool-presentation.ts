@@ -1,6 +1,13 @@
 import type { ToolActivity } from './activity';
-import { relativeFilePath } from './file-changes';
+import {
+  commandReads,
+  hookLine,
+  readsAct,
+  type CommandReads,
+  type LookAct,
+} from './command-reads.ts';
 import { isRest } from './persistent-mode.ts';
+import { readSummary, saidText, shortPath, type ReadSummary } from './read-summary.ts';
 
 /** Icons of tool calls, drawn by ToolIcon. */
 export type ToolIconKey =
@@ -99,43 +106,71 @@ export type CommandKind = Extract<
   | 'terminal'
 >;
 
-// A line a CLI hook put before the model's command: a script under a hooks folder.
-const hookLine =
-  /^(?:&\s*)?["']?(?:node|python3?|py|pwsh|powershell|bash|sh|deno|bun)(?:\.exe)?["']?\s+["']?[^"'\s]*[\\/]hooks?[\\/]/i;
-
+type CommandLine = { line: string; more: boolean };
 /**
- * The line that best names a command: its first non-empty line, after lines a CLI hook
- * prepended to run a script from a hooks folder. `more` tells whether other lines follow.
+ * A command's lines, and the place of its first that is not empty, after lines a CLI hook
+ * prepended to run a script from a hooks folder.
  */
-export function primaryCommand(command: string): { line: string; more: boolean } {
+function ownLines(command: string): { lines: string[]; first: number } {
   const lines = command.split(/\r?\n/).map((line) => line.trim());
-  let index = lines.findIndex((line) => line && !hookLine.test(line));
-  if (index < 0) index = lines.findIndex(Boolean);
-  if (index < 0) return { line: '', more: false };
-  return { line: lines[index], more: lines.slice(index + 1).some(Boolean) };
+  const first = lines.findIndex((line) => line && !hookLine.test(line));
+  return { lines, first: first < 0 ? lines.findIndex(Boolean) : first };
 }
+/** Where a command begins. `more` tells whether other lines follow. */
+export function primaryCommand(command: string): CommandLine {
+  const { lines, first } = ownLines(command);
+  if (first < 0) return { line: '', more: false };
+  return { line: lines[first], more: lines.slice(first + 1).some(Boolean) };
+}
+/**
+ * The line that best names a command: its first that does more than prepare the next ones,
+ * without what prepares it. The folder an agent goes into before nearly every command, whole,
+ * would fill its row and say nothing of it (reported 2026-12-26).
+ */
+export function namedCommand(command: string): CommandLine {
+  const { lines, first } = ownLines(command);
+  for (let at = Math.max(first, 0); at < lines.length; at++) {
+    const line = pastSetup(lines[at]);
+    if (line) return { line, more: lines.slice(at + 1).some(Boolean) };
+  }
+  return primaryCommand(command);
+}
+const commandText = ({ line, more }: CommandLine) => line + (more ? ' …' : '');
 
-/** Statements of a shell line, split at `;`, `&&`, `||` and `|` outside quotes. */
-function statements(line: string): string[] {
-  const result: string[] = [];
-  let current = '';
+/** Where a shell line's first statement ends: at `;`, `&&`, `||` or `|` outside quotes. */
+function statementEnd(line: string): number {
   let quote = '';
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
     if (quote) {
       if (c === quote) quote = '';
-      current += c;
-    } else if (c === '"' || c === "'") {
-      quote = c;
-      current += c;
-    } else if (c === ';' || c === '|' || (c === '&' && line[i + 1] === '&')) {
-      if (current.trim()) result.push(current.trim());
-      current = '';
-      if (line[i + 1] === c) i++;
-    } else current += c;
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === ';' || c === '|' || (c === '&' && line[i + 1] === '&')) return i;
   }
-  if (current.trim()) result.push(current.trim());
+  return line.length;
+}
+/** Statements of a shell line. */
+function statements(line: string): string[] {
+  const result: string[] = [];
+  while (line) {
+    const end = statementEnd(line);
+    const statement = line.slice(0, end).trim();
+    if (statement) result.push(statement);
+    line = line.slice(end + (line[end + 1] === line[end] ? 2 : 1));
+  }
   return result;
+}
+/** A line without the statements it begins with that only prepare the next one. */
+function pastSetup(line: string): string {
+  while (line) {
+    const end = statementEnd(line);
+    const goesOn = line[end] === ';' || line[end] === '&';
+    if ((end < line.length && !goesOn) || !isSetup(line.slice(0, end).trim())) break;
+    line = line.slice(end).replace(/^[;&]+\s*/, '');
+    // The shell reads on in the next line.
+    if (line === '\\' || line === '`') return '';
+  }
+  return line;
 }
 function words(statement: string): string[] {
   return [...statement.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
@@ -159,6 +194,15 @@ const setup = new Set([
   'cls',
 ]);
 const printing = new Set(['echo', 'write-host', 'write-output', 'printf']);
+/** Whether a statement only prepares the next one. */
+function isSetup(statement: string): boolean {
+  const parts = words(statement);
+  return (
+    setup.has(executable(parts[0] ?? '')) ||
+    !!parts[0]?.startsWith('$env:') ||
+    parts.every(assignment)
+  );
+}
 
 function scriptKind(name = ''): CommandKind {
   const script = name.toLowerCase();
@@ -217,15 +261,8 @@ export function commandKind(command: string): CommandKind {
 }
 const classified = new Map<string, CommandKind>();
 function classify(command: string): CommandKind {
-  const all = statements(primaryCommand(command).line);
-  let list = all.filter((s) => {
-    const parts = words(s);
-    return (
-      !setup.has(executable(parts[0] ?? '')) &&
-      !parts[0]?.startsWith('$env:') &&
-      !parts.every(assignment)
-    );
-  });
+  const all = statements(namedCommand(command).line);
+  let list = all.filter((s) => !isSetup(s));
   if (list.length > 1) list = list.filter((s) => !printing.has(executable(words(s)[0] ?? '')));
   let args = words(list[0] ?? all[0] ?? '');
   // Wrappers that run the command that follows them.
@@ -507,6 +544,61 @@ function classify(command: string): CommandKind {
     default:
       return 'terminal';
   }
+}
+
+/**
+ * What a call's command only looks at, where all it does is look (command-reads.ts). A Monitor's
+ * is what it waits for, and so is one left in the background.
+ */
+export function toolReads(
+  tool: Pick<ToolActivity, 'command' | 'shell' | 'operation' | 'background'>,
+): CommandReads | undefined {
+  if (tool.command && tool.operation !== 'monitor' && !tool.background)
+    return told(tool.command, tool.shell).reads;
+}
+/** What a command looks at, told once: a running reply's rows ask again at every event. */
+type Told = { shell?: string; reads?: CommandReads; folder?: string; summary?: ReadSummary | null };
+const commandsTold = new Map<string, Told>();
+function told(command: string, shell?: string): Told {
+  let own = commandsTold.get(command);
+  if (!own || own.shell !== shell) {
+    own = { shell, reads: commandReads(command, shell) };
+    if (commandsTold.size >= 5000) commandsTold.delete(commandsTold.keys().next().value!);
+    commandsTold.set(command, own);
+  }
+  return own;
+}
+/** What a call looked at, by its command or by what its tool does; nothing where it did more. */
+export function toolAct(
+  tool: Pick<ToolActivity, 'command' | 'shell' | 'operation' | 'background'>,
+): LookAct | undefined {
+  if (tool.command) {
+    const reads = toolReads(tool);
+    return reads && readsAct(reads);
+  }
+  if (tool.operation === 'read' || tool.operation === 'viewImage') return 'read';
+  if (tool.operation === 'glob' || tool.operation === 'grep') return 'search';
+}
+/** What a call that looked is called where nobody said what it was for. */
+const lookTitles: Record<LookAct, string> = {
+  read: 'Read',
+  search: 'Search',
+  list: 'List',
+  git: 'Check Git',
+};
+/** What a call's command looked at, as its row says it, or nothing where it names nothing. */
+export function lookedAt(
+  tool: ToolActivity,
+  folder?: string,
+): (ReadSummary & { act: LookAct; reads: CommandReads }) | undefined {
+  const reads = toolReads(tool);
+  if (!reads) return;
+  const own = told(tool.command!, tool.shell);
+  if (own.summary === undefined || own.folder !== folder) {
+    own.folder = folder;
+    own.summary = readSummary(reads, folder) ?? null;
+  }
+  return own.summary ? { ...own.summary, act: readsAct(reads), reads } : undefined;
 }
 
 /** The server and tool of a connected (MCP) tool call, if it is one. */
@@ -823,14 +915,22 @@ function browserTool(server = '', name: string) {
   return /browser|chrome|playwright|puppeteer|devtools/i.test(server + ' ' + name);
 }
 
+const fileIcon = (path = ''): ToolIconKey =>
+  imageExtension.test(path) ? 'image' : codeExtension.test(path) ? 'code' : 'file';
+/** The icon of a command that only looks: of one file its own, as a read's is. */
+function lookIcon(act: LookAct, { looks }: CommandReads): ToolIconKey {
+  if (act === 'search') return 'grep';
+  if (act !== 'read') return act;
+  const files = new Set(looks.filter((look) => look.act === 'read').map((look) => look.path));
+  return files.size === 1 ? fileIcon([...files][0]) : 'file';
+}
+
 /** The icon and labels of one tool call's row. */
 export function toolVisual(
   tool: ToolActivity,
   options: { folder?: string; newFile?: boolean } = {},
 ): ToolVisual {
-  const path = tool.path ? relativeFilePath(tool.path, options.folder) : undefined;
-  const commandish =
-    tool.commandRun || tool.operation === 'command' || ['Run command', 'Bash'].includes(tool.name);
+  const path = tool.path ? shortPath(tool.path, options.folder) : undefined;
   if (tool.category === 'hook')
     return {
       icon: 'hook',
@@ -849,36 +949,36 @@ export function toolVisual(
     };
   if (tool.category === 'skill')
     return { icon: 'skill', title: tool.name, detail: path ?? tool.detail, hint: tool.path };
-  // A shell read Codex reported without a path is still shown by its command.
-  if (
-    (tool.operation === 'read' || ['Read', 'Read file'].includes(tool.name)) &&
-    !(tool.command && !tool.path)
-  ) {
-    const code = codeExtension.test(tool.path ?? '');
-    return {
-      icon: imageExtension.test(tool.path ?? '') ? 'image' : code ? 'code' : 'file',
-      title: tool.name,
-      detail: path,
-      hint: tool.path,
-    };
-  }
-  if (tool.operation === 'monitor') {
-    const command = tool.command ? primaryCommand(tool.command) : undefined;
+  if (tool.operation === 'monitor')
     return {
       icon: 'monitor',
       title: tool.detail ?? tool.name,
-      detail: command ? command.line + (command.more ? ' …' : '') : undefined,
+      detail: tool.command && commandText(namedCommand(tool.command)),
       hint: tool.command,
     };
-  }
-  if (commandish) {
-    if (!tool.command) return { icon: 'terminal', title: tool.detail ?? tool.name };
-    const { line, more } = primaryCommand(tool.command);
-    const text = line + (more ? ' …' : '');
+  // A command goes by all it does, whatever its CLI calls it: one that only looks by what it read.
+  if (tool.command) {
+    const looked = lookedAt(tool, options.folder);
+    if (looked)
+      return {
+        icon: lookIcon(looked.act, looked.reads),
+        title: tool.detail || lookTitles[looked.act],
+        detail: saidText(looked),
+        hint: looked.whole,
+      };
+    const text = commandText(namedCommand(tool.command));
     return tool.detail
       ? { icon: commandKind(tool.command), title: tool.detail, detail: text, hint: tool.command }
       : { icon: commandKind(tool.command), title: text, code: true, hint: tool.command };
   }
+  if (tool.operation === 'read' || ['Read', 'Read file'].includes(tool.name))
+    return { icon: fileIcon(tool.path), title: tool.name, detail: path, hint: tool.path };
+  if (
+    tool.commandRun ||
+    tool.operation === 'command' ||
+    ['Run command', 'Bash'].includes(tool.name)
+  )
+    return { icon: 'terminal', title: tool.detail ?? tool.name };
   if (
     tool.operation === 'edit' ||
     ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Edit files'].includes(tool.name)
@@ -895,7 +995,7 @@ export function toolVisual(
       detail:
         path ??
         (files.length
-          ? relativeFilePath(files[0], options.folder) +
+          ? shortPath(files[0], options.folder) +
             (files.length > 1 ? ` and ${files.length - 1} more` : '')
           : undefined),
       hint: tool.path ?? (files.join('\n') || undefined),

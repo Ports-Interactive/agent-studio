@@ -1,11 +1,11 @@
 //! A time report in words, as Copy report writes it (`timeReportMarkdown` in
-//! src/lib/time-report.ts): every share, the steps, the sub-agents, the kinds of command and the
-//! calls that took longest.
+//! src/lib/time-report.ts): every share, the steps, the sub-agents, the kinds of reading and of
+//! command, and the calls that took longest.
 use super::{
     kinds::Makeup,
     reading::{Call, Report, Step},
 };
-use crate::{command_kind::Kind, workflows::js};
+use crate::{command_kind::Kind, command_reads::Act, workflows::js};
 
 /// A time as the app writes it: `4.6s`, `28m 31s`, `1h 7m 32s` (`formatReplyTime`).
 pub(super) fn time(ms: f64) -> String {
@@ -85,6 +85,16 @@ fn group(kind: Kind) -> &'static str {
         Kind::Write => "Writing files",
         Kind::AgentCli => "Agent CLIs",
         Kind::Terminal => "Other commands",
+    }
+}
+
+/// What calls that only looked did (`readNames`).
+fn looked(act: Act) -> &'static str {
+    match act {
+        Act::Read => "Reading files",
+        Act::Search => "Searching",
+        Act::List => "Listing files",
+        Act::Git => "Git",
     }
 }
 
@@ -268,12 +278,11 @@ pub(super) fn markdown(
         [format!("{verdict}{}", of(made.reply)), cell(&beside)]
     });
     let columns = ["Kind", "Time", "Calls"];
-    written.table("Commands by kind", columns, &report.commands, |commands| {
-        [
-            group(commands.kind).into(),
-            time(commands.ms),
-            commands.count.to_string(),
-        ]
+    written.table("Reading by kind", columns, &report.reading, |own| {
+        [looked(own.kind).into(), time(own.ms), own.count.to_string()]
+    });
+    written.table("Commands by kind", columns, &report.commands, |own| {
+        [group(own.kind).into(), time(own.ms), own.count.to_string()]
     });
     let columns = ["Time", "Times", "Call"];
     written.table("Longest calls", columns, &report.ran, call);

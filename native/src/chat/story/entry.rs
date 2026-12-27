@@ -4,7 +4,7 @@ use super::{
     came, inside,
     items::{Item, Sort, What, summed, words},
     saw,
-    step::{self, Told, flips, opened, sign},
+    step::{self, Told, flips, looked, opened, sign},
     tree::{Around, Leaf, around, leaf},
 };
 use crate::{
@@ -20,10 +20,12 @@ use crate::{
     work::{
         self, compaction,
         lane::Lane,
+        looks,
         outcome::{self, Outcome},
         tally::Kind,
     },
 };
+use agent_studio_core::command_reads::{Act, summary};
 use gpui_kit::{App, SharedString, Window};
 use std::rc::Rc;
 
@@ -130,7 +132,7 @@ fn draw(
             let own = found.map(|(compaction, runs)| compacted(&compaction, runs));
             section.child(el("span")).child(el("div").children(own))
         }
-        What::Looks(calls) if calls.len() > 1 => looks(lane, calls, section, window, cx),
+        What::Looks(calls) if calls.len() > 1 => files(lane, calls, section, window, cx),
         What::Looks(calls) | What::Step(calls) => steps(lane, calls, section, window, cx),
         What::Group(calls) => group(lane, calls, section, window, cx),
         // What it shows has entries of its own (`stretch::entries`).
@@ -224,7 +226,7 @@ pub fn compacted(own: &Compaction, runs: bool) -> El {
 }
 
 /// Files read one after another.
-fn looks(
+fn files(
     lane: &Rc<Lane>,
     calls: &Rc<[usize]>,
     section: El,
@@ -246,20 +248,27 @@ fn looks(
     let runs = told.iter().any(Told::runs);
     let name = SharedString::from(format!("looks:{}", first.tool.id));
     let open = lane.is_open(&name, cx);
+    let folder = lane.folder(cx);
+    let folder = folder.as_deref();
     // A picture says below which file it is.
     let unseen = told.iter().filter(|own| saw::count(&own.tool) == 0);
-    let names: Vec<String> = unseen.map(|own| own.name().to_string()).collect();
+    let unseen = looks::all(unseen.filter_map(|own| own.reads.as_ref()), folder);
+    let names = summary(&unseen, folder);
     let took: u64 = told.iter().filter_map(|own| own.tool.own_elapsed()).sum();
     let took = took as f64 / 1000.;
     let images = told.iter().all(|own| Kind::of(&own.tool) == Kind::Image);
-    let (now, done, one, several) = match images {
-        true => ("Viewing", "Viewed", "image", "images"),
-        false => ("Reading", "Read", "file", "files"),
+    let (now, done, count) = match images {
+        true => ("Viewing", "Viewed", many(told.len(), "image", "images")),
+        false => {
+            let reads = told.iter().filter_map(|own| own.reads.as_ref());
+            let files = looks::count(reads, Act::Read, folder);
+            ("Reading", "Read", many(files, "file", "files"))
+        }
     };
     let verb = if runs { now } else { done };
     let what = el("span.st-what")
-        .child(el("span").child(format!("{verb} {}", many(told.len(), one, several))))
-        .children((!open && !names.is_empty()).then(|| el("code").child(names.join(", "))));
+        .child(el("span").child(format!("{verb} {count}")))
+        .children(names.filter(|_| !open).map(|names| looked(&names)));
     let head = el("button.st-head")
         .key(lane.key(&name))
         .expanded(open)
@@ -412,7 +421,9 @@ fn group(
             .iter()
             .filter_map(|at| Step::of(lane, message, *at, cx));
         let failed = |tool: &Tool| Some(came::score(lane, message, tool, cx)?.failed);
-        (steps.collect::<Vec<_>>(), summed(message, calls, failed))
+        let folder = lane.folder(cx);
+        let sum = summed(message, calls, folder.as_deref(), failed);
+        (steps.collect::<Vec<_>>(), sum)
     }) else {
         return section;
     };

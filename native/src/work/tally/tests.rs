@@ -70,6 +70,31 @@ fn a_call_is_of_the_kind_it_reports() {
 }
 
 #[test]
+fn a_command_goes_by_all_it_does() {
+    let ran = |command: &'static str| Tool {
+        command: Some(command.into()),
+        command_run: Some(true),
+        ..doing("Read file", "read")
+    };
+    for (command, kind) in [
+        ("cd /repo && cat a.rs", Kind::Read),
+        ("rg foo", Kind::Files),
+        ("ls src; pwd", Kind::Folder),
+        ("git log --oneline", Kind::Git),
+        ("git push", Kind::Command),
+        ("npm run build; cat out.log", Kind::Command),
+    ] {
+        assert_eq!(Kind::of(&ran(command)), kind, "{command}");
+    }
+    let watch = Tool {
+        name: "Monitor".into(),
+        operation: Some("monitor".into()),
+        ..ran("tail -f out.log")
+    };
+    assert_ne!(Kind::of(&watch), Kind::Read);
+}
+
+#[test]
 fn a_launch_into_the_background_is_told_from_work_the_reply_waits_on() {
     let mut run = named("Bash");
     run.background = Some(true);

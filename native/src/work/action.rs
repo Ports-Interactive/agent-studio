@@ -5,7 +5,6 @@
 mod tests;
 
 use super::{
-    changes::relative_path,
     command,
     outcome::Outcome,
     tally::Kind,
@@ -15,6 +14,7 @@ use crate::{
     format::{self, Look, Millis},
     model::{ActivityStatus, Tool},
 };
+use agent_studio_core::command_reads::short_path;
 use gpui_kit::SharedString;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +57,8 @@ fn of_kind(kind: Kind) -> Forms {
         Kind::Read => ["Reading", "Read", "Read of"],
         Kind::Edit => ["Editing", "Edited", "Edit to"],
         Kind::Files => ["Searching for", "Searched for", "Search for"],
+        Kind::Folder => ["Listing", "Listed", "Listing of"],
+        Kind::Git => ["Checking", "Checked", "Check of"],
         Kind::Command => ["Running", "Ran", "Command"],
         Kind::Search => [
             "Searching the web for",
@@ -365,6 +367,8 @@ pub fn action(tool: &Tool, outcome: Outcome, beside: &Beside) -> Action {
     };
     let forms = match kind {
         Kind::Background | Kind::BackgroundAgent => None,
+        // Codex may call a command that reads by one thing of several it does.
+        _ if tool.looks().is_some() => None,
         _ => own(),
     };
     let forms = forms.unwrap_or_else(|| of_kind(kind));
@@ -394,20 +398,27 @@ type Target = (Option<SharedString>, bool, Option<SharedString>);
 /// What a call acts on, whether that is code, and all of it (`liveTarget`).
 fn target(tool: &Tool, kind: Kind, visual: &Visual, folder: Option<&str>) -> Target {
     let detail = || filled(tool.detail.as_ref());
+    let command = || match &tool.command {
+        None => (detail(), false, None),
+        Some(command) => {
+            let named = command::named(command).into();
+            (Some(named), true, Some(command.clone()))
+        }
+    };
+    let seen = || match visual.code {
+        // A command that only looks and names nothing it looked at still shows itself.
+        true => command(),
+        false => (visual.detail.clone(), true, visual.hint.clone()),
+    };
     match kind {
-        Kind::Command | Kind::Background => match &tool.command {
-            None => (detail(), false, None),
-            Some(command) => {
-                let named = command::named(command).into();
-                (Some(named), true, Some(command.clone()))
-            }
-        },
-        Kind::Read | Kind::Edit | Kind::Image => (visual.detail.clone(), true, visual.hint.clone()),
+        Kind::Command | Kind::Background => command(),
+        Kind::Read | Kind::Edit | Kind::Image | Kind::Folder | Kind::Git => seen(),
+        Kind::Files if tool.looks().is_some() => seen(),
         Kind::Files => match filled(tool.query.as_ref()) {
             Some(query) => (Some(query), true, visual.hint.clone()),
             None => {
                 let path = filled(tool.path.as_ref());
-                let within = path.as_ref().map(|path| relative_path(path, folder).into());
+                let within = path.as_ref().map(|path| short_path(path, folder).into());
                 (within, true, path)
             }
         },

@@ -6,12 +6,13 @@ use crate::{
     model::{ActivityStatus, Block, Message, Tool},
     ui::made_of,
     work::{
-        command,
+        command, looks,
         tally::Kind,
         timeline::{Entry, Part, shows_user, tool_at},
         visual::{Mark, visual},
     },
 };
+use agent_studio_core::command_reads::{Act, Reads};
 use gpui_kit::SharedString;
 use std::rc::Rc;
 
@@ -20,6 +21,10 @@ use std::rc::Rc;
 pub enum Sort {
     Read,
     Find,
+    /// Lists what lies in a folder.
+    List,
+    /// Asks Git what it knows.
+    Git,
     Edit,
     Web,
     Test,
@@ -40,6 +45,8 @@ impl Sort {
             Kind::Read | Kind::Image => Self::Read,
             Kind::Edit => Self::Edit,
             Kind::Files => Self::Find,
+            Kind::Folder => Self::List,
+            Kind::Git => Self::Git,
             Kind::Search | Kind::Browse => Self::Web,
             Kind::Command => runs(),
             Kind::Background if tool.command.is_some() => runs(),
@@ -51,6 +58,11 @@ impl Sort {
     /// Whether its line is what was run, under what that is for.
     pub fn runs(self) -> bool {
         matches!(self, Self::Test | Self::Build | Self::Run)
+    }
+
+    /// Whether it only looks at something, which its line names.
+    pub fn looks(self) -> bool {
+        matches!(self, Self::Read | Self::Find | Self::List | Self::Git)
     }
 
     /// Whether what it printed shows under its line.
@@ -66,6 +78,8 @@ impl Sort {
                 _ => "file-text",
             },
             Self::Find => "search",
+            Self::List => "folder-tree",
+            Self::Git => "git-graph",
             Self::Edit => "file-pen",
             Self::Web => "globe",
             Self::Test => "flask-conical",
@@ -90,7 +104,7 @@ pub enum What {
     /// What the app noted of it.
     Note(usize),
     Thought(usize),
-    /// Files read one after another.
+    /// Files read one after another, by calls nobody said the purpose of.
     Looks(Rc<[usize]>),
     /// A call, or the changes of one file one after another.
     Step(Rc<[usize]>),
@@ -229,7 +243,7 @@ fn call(
     let stamp = |item: &Item| made_of((item.stamp, at, tool.revision, tool.status as u8));
     let joins = |item: &Item| match &item.what {
         What::Group(_) => !reads,
-        What::Looks(_) => reads && sort == Sort::Read,
+        What::Looks(_) => reads && sort == Sort::Read && looks::purpose(tool).is_none(),
         What::Step(own) => {
             let same = || {
                 let first = own.first().and_then(|at| tool_at(message, *at))?;
@@ -259,7 +273,8 @@ fn call(
         key: format!("call:{}", tool.id).into(),
         what: match (reads, sort) {
             (false, _) => What::Group(own),
-            (true, Sort::Read) => What::Looks(own),
+            // What one is for has a line of its own.
+            (true, Sort::Read) if looks::purpose(tool).is_none() => What::Looks(own),
             (true, _) => What::Step(own),
         },
         stamp: 0,
@@ -339,10 +354,11 @@ pub fn words(message: &Message, at: usize) -> SharedString {
 }
 
 /// What some calls came to, in a line (`sumOf`): Read 3 files, searched and ran 2 commands. `failed` is
-/// asked how many tests of a call did, where that is known.
+/// asked how many tests of a call did, where that is known; `folder` is the one the reply works in.
 pub fn summed(
     message: &Message,
     calls: &[usize],
+    folder: Option<&str>,
     failed: impl Fn(&Tool) -> Option<usize>,
 ) -> String {
     let tools: Vec<(Sort, &Tool)> = calls
@@ -352,8 +368,15 @@ pub fn summed(
         .map(|tool| (Sort::of(tool), tool))
         .collect();
     let of = |sorts: &'static [Sort]| tools.iter().filter(|(sort, _)| sorts.contains(sort));
-    let files = |sort: &'static [Sort]| {
-        let mut files: Vec<&str> = of(sort)
+    let is_image = |tool: &Tool| Kind::of(tool) == Kind::Image;
+    let looked = |sort: &'static [Sort], act: Act| {
+        let own = of(sort).filter(|(_, tool)| !is_image(tool));
+        let own = own.map(|(_, tool)| looks::looks(tool).unwrap_or_default());
+        let own: Vec<Reads> = own.collect();
+        looks::count(own.iter(), act, folder)
+    };
+    let edited = || {
+        let mut files: Vec<&str> = of(&[Sort::Edit])
             .map(|(_, tool)| tool.path.as_deref().unwrap_or(tool.id.as_ref()))
             .collect();
         files.sort_unstable();
@@ -362,19 +385,31 @@ pub fn summed(
     };
     let many = |count: usize, one: &str| crate::kit::many(count, one, &format!("{one}s"));
     let mut said: Vec<String> = Vec::new();
-    match files(&[Sort::Read]) {
+    match looked(&[Sort::Read], Act::Read) {
         0 => {}
         count => said.push(format!("read {}", many(count, "file"))),
+    }
+    let images = of(&[Sort::Read]).filter(|(_, tool)| is_image(tool));
+    match images.count() {
+        0 => {}
+        count => said.push(format!("viewed {}", many(count, "image"))),
     }
     match of(&[Sort::Find]).count() {
         0 => {}
         1 => said.push("searched".into()),
         count => said.push(format!("searched {count} times")),
     }
+    match looked(&[Sort::List], Act::List) {
+        0 => {}
+        count => said.push(format!("listed {}", many(count, "folder"))),
+    }
+    if of(&[Sort::Git]).next().is_some() {
+        said.push("checked Git".into());
+    }
     if of(&[Sort::Web]).next().is_some() {
         said.push("looked it up".into());
     }
-    match files(&[Sort::Edit]) {
+    match edited() {
         0 => {}
         count => said.push(format!("edited {}", many(count, "file"))),
     }
@@ -519,9 +554,89 @@ mod tests {
         let message = work();
         let timeline = Timeline::of(&message);
         assert_eq!(
-            summed(&message, &timeline.calls, |_| None),
+            summed(&message, &timeline.calls, None, |_| None),
             "Read 2 files, edited 2 files, ran 1 command and tested"
         );
-        assert_eq!(summed(&message, &[], |_| None), "Thought");
+        assert_eq!(summed(&message, &[], None, |_| None), "Thought");
+    }
+
+    #[test]
+    fn pictures_it_looked_at_count_apart_from_files() {
+        let views = |path: &str| json!({ "path": path, "operation": "viewImage" });
+        let message = reply(
+            vec![
+                call("a", "View image", 1_000, views("before.png")),
+                call("b", "View image", 2_000, views("after.png")),
+                call(
+                    "c",
+                    "Read",
+                    3_000,
+                    json!({ "path": "a.rs", "operation": "read" }),
+                ),
+            ],
+            json!({}),
+        );
+        let calls = Timeline::of(&message).calls;
+        let says = |calls: &[usize]| summed(&message, calls, None, |_| None);
+        assert_eq!(says(&calls[..2]), "Viewed 2 images");
+        assert_eq!(says(&calls), "Read 1 file and viewed 2 images");
+    }
+
+    #[test]
+    fn a_command_that_only_looks_is_a_read_as_that_of_a_tool_is() {
+        let run =
+            |command: &str| json!({ "command": command, "commandRun": true, "shell": "bash" });
+        let mut described = run("cat src/c.rs");
+        described["detail"] = "See how it ends".into();
+        let message = reply(
+            vec![
+                call(
+                    "a",
+                    "Bash",
+                    1_000,
+                    run("cd /e/one && sed -n 1,80p src/a.rs"),
+                ),
+                call(
+                    "b",
+                    "Read",
+                    2_000,
+                    json!({ "path": "E:\\one\\src\\a.rs", "operation": "read" }),
+                ),
+                call("c", "Bash", 3_000, run("head -5 src/a.rs src/b.rs")),
+                call("d", "Bash", 4_000, described),
+                call("e", "Bash", 5_000, run("cat src/d.rs")),
+                call("f", "Bash", 6_000, run("grep -rn foo src")),
+                call("g", "Bash", 7_000, run("ls src")),
+                call("h", "Bash", 8_000, run("git log --oneline")),
+                call("i", "Bash", 9_000, run("git push")),
+            ],
+            json!({}),
+        );
+        // What one is for stands in a line of its own.
+        assert_eq!(
+            told(&shown(&message, Shows::Read)),
+            [
+                "looks 3", "step 1", "looks 1", "step 1", "step 1", "step 1", "step 1"
+            ]
+        );
+        let timeline = Timeline::of(&message);
+        assert_eq!(
+            summed(&message, &timeline.calls, Some("E:\\one"), |_| None),
+            "Read 4 files, searched, listed 1 folder, checked Git and ran 1 command"
+        );
+        let icons = ["d", "f", "g", "h", "i"].map(|id| {
+            let tool = message.tools().find(|tool| tool.id == id).unwrap();
+            Sort::of(tool).icon(tool)
+        });
+        assert_eq!(
+            icons,
+            [
+                "file-text",
+                "search",
+                "folder-tree",
+                "git-graph",
+                "git-graph"
+            ]
+        );
     }
 }

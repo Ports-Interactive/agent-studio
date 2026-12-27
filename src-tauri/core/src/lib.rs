@@ -13,6 +13,7 @@ pub mod chats;
 pub mod cli_queries;
 pub mod cli_updates;
 pub mod command_kind;
+pub mod command_reads;
 pub mod console;
 pub mod context;
 pub mod device_settings;

@@ -218,6 +218,11 @@ user's words on each round decide where the two differ. For the window:
   file where there are several, and whole in what the line opens to. The page's sample has no picture an agent looked at,
   so nothing there tells how one shows; `node native/pictures/mock/window.mjs <out> saw,sawone,sawlist,sawlook` pictures
   the window's own.
+- A command that only reads is a read, a search, a list or a check of Git, and its row says what it looked at in place
+  of the command (asked for on 2026-12-26: "I noticed many chats are actually read but show as command"). The page's
+  sample has only reads by a tool, whose row this follows; what it had not is in `window.css`: the names of files among
+  their lines and folders (`.st-read`), and a fifth part of a reply's time (`.t5`, `--time-reading`), beside the four of
+  its bars. `node native/pictures/mock/window.mjs <out> reads,read,readall,readtime` pictures them.
 - Artifacts, visuals and screens stay web content in the sandboxed views, drawn with the kit of the
   page (`made.js`, `made.css`).
 

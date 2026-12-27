@@ -30,12 +30,12 @@ fn each_step_is_a_line_and_files_read_together_share_one(cx: &mut TestAppContext
         comment("c", "I will look first."),
         tool(read("one", "C:\\studio\\app.ts", done(1))),
         tool(read("two", "C:\\studio\\b.ts", done(1))),
-        tool(command("git", "git status --short", json!({}))),
+        tool(command("git", "git fetch", json!({}))),
     ]);
     assert_eq!(shown.entries(), ["progress:c", "call:one", "call:git"]);
     shown.is_read("I will look first.");
     shown.is_read("Read 2 files app.ts, b.ts");
-    shown.is_read("git status --short");
+    shown.is_read("git fetch");
     // It opens to the files, and each of those to what was read.
     shown.click(&part("looks:one"));
     assert!(shown.has(&part("tool:one")) && shown.has(&part("tool:two")));
@@ -47,20 +47,71 @@ fn each_step_is_a_line_and_files_read_together_share_one(cx: &mut TestAppContext
     );
 }
 
+/// Reported on 2026-12-26: "many chats are actually read but show as command".
+#[gpui_kit::test]
+fn a_command_that_only_reads_is_a_read_that_says_which_lines(cx: &mut TestAppContext) {
+    let mut shown = begun(cx);
+    shown
+        .app
+        .answers("read_tool_output", |_| Ok(output("fn turns() {\n    1\n}")));
+    let ran = |id: &str, run: &str, more: Value| {
+        let ended =
+            json!({ "status": "complete", "revision": 2, "output": { "lines": 3, "bytes": 20 } });
+        tool(command(id, run, with(ended, more)))
+    };
+    shown.says(vec![
+        ran(
+            "one",
+            "cd /c/studio && sed -n 12,14p src/lib/tide/ebb.rs",
+            json!({}),
+        ),
+        ran(
+            "two",
+            "head -3 /c/studio/src/lib/tide/flow.rs src/lib/tide/ebb.rs",
+            json!({}),
+        ),
+        tool(read("three", "C:\\studio\\src\\lib\\tide\\ebb.rs", done(1))),
+    ]);
+    // Those nobody said the purpose of stand together, each file once.
+    assert_eq!(shown.entries(), ["call:one"]);
+    shown.is_read("Read 2 files ebb.rs, flow.rs 1–3");
+    let why = json!({ "detail": "See how the tide turns" });
+    shown.says(vec![ran(
+        "why",
+        "cd /c/studio && sed -n 12,14p src/lib/tide/ebb.rs",
+        why,
+    )]);
+    assert_eq!(shown.entries(), ["call:one", "call:why"]);
+    shown.is_read("See how the tide turns …/tide/ebb.rs 12–14");
+    assert!(
+        !shown.reads("cd /c/studio"),
+        "the folder it goes into says nothing"
+    );
+    // What it read shows once it is opened, by the numbers of its lines.
+    assert!(!shown.reads("fn turns()"));
+    shown.click(&part("tool:why"));
+    shown.is_read("File content text: fn turns() {");
+    shown.is_read("sed -n 12,14p src/lib/tide/ebb.rs");
+    shown.says(vec![
+        ran("find", "grep -rn turns src", json!({})),
+        ran("list", "ls -la src/lib", json!({})),
+        ran("ask", "git log --oneline -5 -- src/lib", json!({})),
+    ]);
+    shown.is_read("Searched \"turns\" in src");
+    shown.is_read("Listed src/lib");
+    shown.is_read("Checked git log src/lib");
+}
+
 #[gpui_kit::test]
 fn a_command_shows_what_it_prints_once_it_ended(cx: &mut TestAppContext) {
     let mut shown = begun(cx);
     shown.app.answers("read_tool_output", |_| {
-        Ok(output(" M src/app.ts\n M src/b.ts"))
+        Ok(output("From github.com\n   1..2  main -> origin/main"))
     });
-    shown.says(vec![tool(command("git", "git status --short", json!({})))]);
+    shown.says(vec![tool(command("git", "git fetch", json!({})))]);
     assert!(shown.app.asked("read_tool_output").is_empty());
-    shown.says(vec![tool(command(
-        "git",
-        "git status --short",
-        returned(2),
-    ))]);
-    shown.is_read("M src/app.ts");
+    shown.says(vec![tool(command("git", "git fetch", returned(2)))]);
+    shown.is_read("main -> origin/main");
     let asked = shown.app.asked("read_tool_output");
     assert_eq!(asked.len(), 1, "once alone");
     assert_eq!(
@@ -79,7 +130,7 @@ fn a_command_shows_what_it_prints_once_it_ended(cx: &mut TestAppContext) {
 fn what_arrives_is_its_readers_where_they_opened_the_step(cx: &mut TestAppContext) {
     let mut shown = begun(cx);
     shown.app.holds("read_tool_output");
-    let ran = |id: &str| vec![tool(command(id, "git log", returned(2)))];
+    let ran = |id: &str| vec![tool(command(id, "git fetch", returned(2)))];
     fn arrives(shown: &mut Shown) -> [u64; 2] {
         shown
             .app
@@ -102,7 +153,7 @@ fn what_arrives_is_its_readers_where_they_opened_the_step(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn what_arrives_in_an_opened_history_is_its_readers(cx: &mut TestAppContext) {
     let blocks = vec![
-        block(command("git", "git log", returned(2))),
+        block(command("git", "git fetch", returned(2))),
         answer("Done."),
     ];
     let mut shown = open(vec![asked("ask"), reply("complete", blocks, json!({}))], cx);
@@ -297,7 +348,7 @@ fn summed_up_its_calls_are_lines_that_open_to_each(cx: &mut TestAppContext) {
     shown.cx.update(|_, cx| look::set("chat.work", "steps", cx));
     shown.says(vec![
         tool(read("one", "C:\\studio\\app.ts", done(1))),
-        tool(command("git", "git status", done(1))),
+        tool(command("git", "git fetch", done(1))),
         comment("c", "Now the tests."),
         tool(command("t", "npx vitest run", done(1))),
     ]);

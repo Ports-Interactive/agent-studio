@@ -9,7 +9,10 @@ use super::{
 };
 use crate::{
     format::{self, Millis},
-    usage::records::{self, Records},
+    usage::{
+        records::{self, Records},
+        time::apart,
+    },
 };
 use gpui_kit::SharedString;
 use rayon::prelude::*;
@@ -87,10 +90,16 @@ impl From<Saved> for Whole {
             let text = message.get();
             let mut hash = DefaultHasher::new();
             text.hash(&mut hash);
-            Some(Message {
+            let mut message = Message {
                 read_as: Some(hash.finish()),
                 ..read::json::<Message>(text)?
-            })
+            };
+            // What its commands looked at is told here too, where nothing waits for it.
+            message.tools().for_each(|tool| {
+                tool.looks();
+            });
+            apart::tell_reading(&mut message);
+            Some(message)
         };
         Self {
             messages: saved
@@ -880,6 +889,7 @@ fn without_work(message: &Message) -> Message {
         senders: message.senders.clone(),
         changes: message.changes,
         read_as: None,
+        time_told: None,
     }
 }
 
@@ -892,6 +902,7 @@ fn same(held: &Message, read: &Message) -> bool {
     let read = Message {
         changes: held.changes,
         read_as: held.read_as,
+        time_told: held.time_told.clone(),
         ..read.clone()
     };
     *held == read

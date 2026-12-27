@@ -57,7 +57,7 @@ for (const mobile of [false, true])
     await emit(page, call('shot', image));
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('Viewing');
-    await expect(rows.first()).toContainText('fixture/screens/home.png');
+    await expect(rows.first()).toContainText('…/screens/home.png');
     await expect(rows.first().locator('.live-sheen')).toHaveCount(1);
     await expect(rows.first()).toHaveAttribute('data-status', 'running');
     await expect(summaries).toHaveCount(0);
@@ -119,7 +119,7 @@ for (const mobile of [false, true])
     await expect(summaries).toHaveText(['Viewed 1 image, ran 1 command, and read 2 files']);
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('Read');
-    await expect(rows.first()).toContainText('fixture/src/tests.ts');
+    await expect(rows.first()).toContainText('…/src/tests.ts');
 
     // A running sub-agent shows its own latest call beneath it.
     const agent = (status: string, revision: number) =>

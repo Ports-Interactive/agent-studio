@@ -137,6 +137,7 @@
 
   /* Time report: who spent a reply's time */
   --time-model: #3987e5;
+  --time-reading: #a549a9;
   --time-work: #199e70;
   --time-hold: #d95926;
   --time-overhead: #7c7c86;
@@ -413,6 +414,7 @@
   --quota-share-stripe: rgb(255 255 255 / 0.68);
 
   --time-model: #2a78d6;
+  --time-reading: #99269e;
   --time-work: #1baf7a;
   --time-hold: #eb6834;
   --time-overhead: #8d8d97;

@@ -68,6 +68,9 @@
   .parts > [data-family='model'] {
     background: var(--time-model);
   }
+  .parts > [data-family='reading'] {
+    background: var(--time-reading);
+  }
   .parts > [data-family='work'] {
     background: var(--time-work);
   }

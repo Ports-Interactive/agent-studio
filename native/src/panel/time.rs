@@ -6,7 +6,7 @@ use crate::{
     format::{self, Millis},
     frame,
     kit::{self, Child, El, el, ib_of, icon, many, tabs, time},
-    model::{ActivityStatus, HasModel, Message},
+    model::{ActivityStatus, HasModel, Message, Tool},
     usage::{
         self,
         time::{
@@ -45,26 +45,28 @@ pub struct Shows {
 fn class(family: Family) -> &'static str {
     match family {
         Family::Model => "t1",
+        Family::Reading => "t5",
         Family::Work => "t2",
         Family::Hold => "t3",
         Family::Overhead | Family::Unknown => "t4",
     }
 }
 
-/// The time of some replies by who spent it: the model, commands, waiting, and the rest.
+/// The time of some replies by who spent it: the model, reading, commands, waiting, and the rest.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Spent([f64; 4]);
+pub struct Spent([f64; 5]);
 
 impl Spent {
-    const NAMES: [&'static str; 4] = ["Model", "Commands", "Waiting", "The rest"];
-    const CLASSES: [&'static str; 4] = ["t1", "t2", "t3", "t4"];
+    const NAMES: [&'static str; 5] = ["Model", "Reading", "Commands", "Waiting", "The rest"];
+    const CLASSES: [&'static str; 5] = ["t1", "t5", "t2", "t3", "t4"];
 
     fn add(&mut self, family: Family, ms: f64) {
         let at = match family {
             Family::Model => 0,
-            Family::Work => 1,
-            Family::Hold => 2,
-            Family::Overhead | Family::Unknown => 3,
+            Family::Reading => 1,
+            Family::Work => 2,
+            Family::Hold => 3,
+            Family::Overhead | Family::Unknown => 4,
         };
         self.0[at] += ms;
     }
@@ -72,7 +74,7 @@ impl Spent {
     /// What went by of `message`, a running one's up to `now`.
     fn count(&mut self, message: &Message, now: Millis) {
         let mut known = 0.;
-        if let Some(spent) = &message.time_spent {
+        if let Some(spent) = message.time() {
             for (kind, ms) in &spent.spent {
                 self.add(Kind::of(kind).family(), *ms as f64);
                 known += *ms as f64;
@@ -88,8 +90,7 @@ impl Spent {
         }
         // What a running reply has yet to report is what it does now.
         let family = match message.is_running() {
-            true if runs_a_call(message) => Family::Work,
-            true => Family::Model,
+            true => running(message).map_or(Family::Model, family),
             false if known > 0. => return,
             false => Family::Unknown,
         };
@@ -111,7 +112,7 @@ impl Spent {
 
     fn shares(&self) -> impl Iterator<Item = (&'static str, &'static str, f64, f64)> + '_ {
         let all = self.all().max(1.);
-        (0..4).map(move |at| {
+        (0..self.0.len()).map(move |at| {
             (
                 Self::NAMES[at],
                 Self::CLASSES[at],
@@ -122,9 +123,19 @@ impl Spent {
     }
 }
 
-fn runs_a_call(message: &Message) -> bool {
+/// The call a reply is at, by its last one.
+fn running(message: &Message) -> Option<&Tool> {
     let last = message.tools().next_back();
-    last.is_some_and(|tool| tool.status == ActivityStatus::Running)
+    last.filter(|tool| tool.status == ActivityStatus::Running)
+}
+
+/// Whose time a call of a reply takes.
+fn family(tool: &Tool) -> Family {
+    match tool.operation.as_deref() {
+        Some("pcWait" | "workflowWait") => Family::Hold,
+        _ if tool.act().is_some() => Family::Reading,
+        _ => Family::Work,
+    }
 }
 
 /// The time by who spent it, as one bar, which is empty while none is known.
@@ -199,7 +210,7 @@ impl Line {
                 _ => line.parts.push((family, from, to)),
             }
         };
-        let spent = message.time_spent.as_ref();
+        let spent = message.time();
         let mut at = 0.;
         if let Some(timeline) = spent.and_then(|spent| spent.timeline.as_ref()) {
             for run in timeline.runs.as_chunks::<2>().0 {
@@ -212,7 +223,7 @@ impl Line {
         }
         if at < took {
             let calls = message.tools().filter(|tool| tool.parent_id.is_none());
-            let mut calls: Vec<(f64, f64)> = calls
+            let mut calls: Vec<(Family, f64, f64)> = calls
                 .filter_map(|tool| {
                     let from = tool.start_ms? as f64;
                     let runs = tool.status == ActivityStatus::Running && message.is_running();
@@ -221,7 +232,7 @@ impl Line {
                     } else {
                         from + tool.elapsed_ms? as f64
                     };
-                    (to > at).then_some((from.max(at), to))
+                    (to > at).then_some((family(tool), from.max(at), to))
                 })
                 .collect();
             // Of one that ended without a word of its time nobody knows.
@@ -229,10 +240,10 @@ impl Line {
                 true => Family::Unknown,
                 false => Family::Model,
             };
-            calls.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for (from, to) in calls {
+            calls.sort_by(|a, b| a.1.total_cmp(&b.1));
+            for (family, from, to) in calls {
                 add(between, at, from);
-                add(Family::Work, from.max(at), to);
+                add(family, from.max(at), to);
                 at = at.max(to);
             }
             add(between, at, took);
@@ -420,10 +431,6 @@ fn calls(message: &Message, folder: Option<&str>, took: f64) -> Vec<Ran> {
         };
         let does = action::action(tool, outcome::of_tool(tool, message.status), &beside);
         let target = does.target.unwrap_or_default();
-        let family = match tool.operation.as_deref() {
-            Some("pcWait" | "workflowWait") => Family::Hold,
-            _ => Family::Work,
-        };
         // What a command is for, in its agent's words, says more than how it begins.
         let why = tool.detail.as_ref().filter(|_| tool.command.is_some());
         let why = why.filter(|why| !why.is_empty()).map(ToString::to_string);
@@ -436,7 +443,7 @@ fn calls(message: &Message, folder: Option<&str>, took: f64) -> Vec<Ran> {
             id: tool.id.clone(),
             says: why.unwrap_or_else(does_what),
             whole: format!("{} {target}, {}", does.verb, time((ran / 1000.).max(1.))),
-            family,
+            family: family(tool),
             from,
             took: ran.max(1000.),
         })
@@ -531,9 +538,38 @@ fn turns(of: &Of, name: &'static str) -> impl Fn(&kit::Press, &mut Window, &mut 
     move |_, _, cx| turn(&side, name, cx)
 }
 
+/// What a call is called among others: with what it was about, where its title is no more than what its
+/// tool does.
+fn called(call: &Call) -> SharedString {
+    const DOES: [&str; 16] = [
+        "Read",
+        "Search",
+        "List",
+        "Check Git",
+        "Read file",
+        "Read skill file",
+        "View image",
+        "Write",
+        "Edit",
+        "MultiEdit",
+        "NotebookEdit",
+        "Edit files",
+        "Find files",
+        "Search file contents",
+        "Web search",
+        "Open web page",
+    ];
+    match &call.detail {
+        Some(detail) if DOES.contains(&call.title.as_ref()) => {
+            format!("{} {detail}", call.title).into()
+        }
+        _ => call.title.clone(),
+    }
+}
+
 fn call_row(call: &Call) -> El {
     let times = words::times(call);
-    let name = el("span").child(call.title.clone());
+    let name = el("span").child(called(call));
     let name = match call.hint.clone().or(call.detail.clone()) {
         Some(hint) => name.title(hint),
         None => name,
@@ -544,29 +580,40 @@ fn call_row(call: &Call) -> El {
 }
 
 /// The names of a report's lists, of the whole chat and of a reply.
-const OF_CHAT: [&str; 7] = [
+const OF_CHAT: [&str; 8] = [
     "c-kinds",
     "c-steps",
     "c-notes",
     "c-agents",
+    "c-reading",
     "c-commands",
     "c-ran",
     "c-written",
 ];
-const OF_REPLY: [&str; 7] = [
+const OF_REPLY: [&str; 8] = [
     "r-kinds",
     "r-steps",
     "r-notes",
     "r-agents",
+    "r-reading",
     "r-commands",
     "r-ran",
     "r-written",
 ];
 
 /// All a report tells beyond who spent the time.
-fn rest(of: &Of, report: &Report, names: [&'static str; 7], cx: &App) -> Vec<Child> {
+fn rest(of: &Of, report: &Report, names: [&'static str; 8], cx: &App) -> Vec<Child> {
     let secs = |ms: f64| time(ms / 1000.);
-    let [kinds, steps, by_notes, agents, commands, ran, written] = names;
+    let [
+        kinds,
+        steps,
+        by_notes,
+        agents,
+        reading,
+        commands,
+        ran,
+        written,
+    ] = names;
     let mut all = Vec::new();
     let parts = report.parts.iter().map(|part| {
         let class = class(part.kind.family());
@@ -635,11 +682,16 @@ fn rest(of: &Of, report: &Report, names: [&'static str; 7], cx: &App) -> Vec<Chi
         keyed(None, name, agent.ms.map_or("Not recorded".into(), secs))
     });
     all.extend(listed(of, agents, "Sub-agents", own.collect(), cx));
-    let own = report.commands.iter().map(|group| {
-        let name = format!("{}, {}", group.name(), many(group.count, "time", "times"));
-        keyed(None, name, secs(group.ms))
-    });
-    all.extend(listed(of, commands, "Commands", own.collect(), cx));
+    for (name, title, groups) in [
+        (reading, "Reading", &report.reading),
+        (commands, "Commands", &report.commands),
+    ] {
+        let own = groups.iter().map(|group| {
+            let name = format!("{}, {}", group.name(), many(group.count, "time", "times"));
+            keyed(None, name, secs(group.ms))
+        });
+        all.extend(listed(of, name, title, own.collect(), cx));
+    }
     all.extend(listed(
         of,
         ran,
@@ -1079,9 +1131,15 @@ mod tests {
     #[test]
     fn its_calls_tell_what_was_not_recorded_yet() {
         let call = |id: &str, from: u64, took: Option<u64>| {
+            // The last one only reads.
+            let command = if took.is_some() {
+                "npm test"
+            } else {
+                "cat a.rs | head"
+            };
             json!({ "type": "activity", "text": "", "tool": { "id": id, "name": "Bash",
                 "category": "tool", "status": if took.is_some() { "complete" } else { "running" },
-                "startMs": from, "elapsedMs": took } })
+                "command": command, "commandRun": true, "startMs": from, "elapsedMs": took } })
         };
         let reply: Message = serde_json::from_value(json!({
             "id": "r", "role": "assistant", "status": "running", "createdAt": "2026-12-22T15:00:00.000Z",
@@ -1099,9 +1157,12 @@ mod tests {
                 (Family::Model, 3_000., 6_000.),
                 (Family::Work, 6_000., 7_000.),
                 (Family::Model, 7_000., 9_000.),
-                (Family::Work, 9_000., 10_000.),
+                (Family::Reading, 9_000., 10_000.),
             ]
         );
+        // What it does now counts as that too, for as long as its computer has not told it.
+        let spent = Spent::of(&[reply], began + 10_000);
+        assert_eq!(spent.0, [0., 10_000., 0., 0., 0.]);
     }
 
     #[test]

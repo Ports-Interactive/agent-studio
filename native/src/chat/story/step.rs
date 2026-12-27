@@ -2,13 +2,17 @@
 //! press on it opens all there is of the step.
 use super::{code, items::Sort};
 use crate::{
-    kit::{El, Press, el, icon, many, nums, time},
+    kit::{Child, El, Press, el, icon, many, nums, time},
     model::{ActivityStatus, FilePatch, Message, Tool},
     work::{
         action::{self, Beside},
         lane::{self, Lane},
+        looks,
         outcome::{self, Outcome},
     },
+};
+use agent_studio_core::command_reads::{
+    Act, Reads, Said, Summary, lines_text, short_path, summary,
 };
 use gpui_kit::{App, SharedString, Window};
 use std::rc::Rc;
@@ -39,6 +43,29 @@ pub fn sign(name: &str, faint: bool, going: bool, bad: bool) -> El {
         .child(el("i.sg-in").child(icon(name, 15.)))
 }
 
+/// What some calls looked at, in the letters of code: paths with their folders quieter than their names,
+/// and quieter still the numbers of lines and what stands between two.
+pub fn looked(summary: &Summary) -> El {
+    let mut parts: Vec<Child> = Vec::new();
+    for Said { text, quiet } in &summary.said {
+        // What a search looks for and what Git is asked are no paths.
+        let path = !quiet && !text.starts_with('"') && !text.starts_with("git ");
+        let name = text.trim_end_matches('/').rfind('/').filter(|_| path);
+        let (faint, plain) = text.split_at(match (quiet, name) {
+            (true, _) => text.len(),
+            (false, name) => name.map_or(0, |at| at + 1),
+        });
+        if !faint.is_empty() {
+            parts.push(el("i").child(faint.to_owned()).into());
+        }
+        if !plain.is_empty() {
+            parts.push(plain.to_owned().into());
+        }
+    }
+    let own = el("code.st-read").children(parts);
+    own.title(summary.whole.clone()).says(summary.text())
+}
+
 /// What a call of the lane is, as far as its line tells.
 pub struct Told {
     pub tool: Tool,
@@ -50,6 +77,9 @@ pub struct Told {
     /// What it acts on is a path.
     path: bool,
     hint: Option<SharedString>,
+    /// What it looked at, where that is all it did.
+    pub reads: Option<Reads>,
+    looked: Option<Summary>,
     /// What the command is for.
     why: Option<SharedString>,
     /// How long the same command took the last time it ran in this chat, in milliseconds.
@@ -75,26 +105,40 @@ impl Told {
             outcome => outcome,
         };
         let action = action::action(&tool, said, &beside);
+        let reads = sort.looks().then_some(&tool).and_then(looks::looks);
+        // The lines of one file alone stand beside its path, which gives way to them.
+        let one = reads.as_ref().and_then(|reads| match &*reads.looks {
+            [look] if look.act == Act::Read => {
+                Some(short_path(look.path.as_deref()?, folder.as_deref()))
+            }
+            _ => None,
+        });
+        let command = tool.command.is_some();
+        let looked = reads.as_ref().filter(|_| command && one.is_none());
+        let looked = looked.and_then(|reads| summary(reads, folder.as_deref()));
         let described = tool.detail.clone().filter(|detail| !detail.is_empty());
         let why = sort.runs().then(|| match sort {
             Sort::Test => described.or(Some("Run the tests".into())),
             Sort::Build => described.or(Some("Build it".into())),
             _ => described,
         });
+        let why = why.flatten().or_else(|| looks::purpose(&tool).cloned());
         let waits = outcome::waits(&tool, lane.standing(message, cx));
         let score = (sort == Sort::Test).then(|| super::came::score(lane, message, &tool, cx));
         let ran = sort.runs() && !outcome.aside();
         Some(Self {
             before: ran.then(|| last_time(lane, message, &tool, cx)).flatten(),
-            path: action.code && matches!(sort, Sort::Read | Sort::Edit),
+            path: one.is_some() || action.code && sort == Sort::Edit,
+            looked,
             waits,
-            why: why.flatten().filter(|_| tool.command.is_some()),
+            why: why.filter(|_| command),
             verb: match sort {
                 Sort::Find => action.verb.trim_end_matches(" for").to_owned().into(),
                 _ => action.verb,
             },
-            what: action.target,
+            what: one.map(SharedString::from).or(action.target),
             hint: action.hint,
+            reads,
             sort,
             outcome,
             score: score.flatten(),
@@ -125,27 +169,39 @@ impl Told {
         self.verb.clone()
     }
 
+    /// What it acts on, with the lines of a file it read.
     pub fn what(&self) -> Option<SharedString> {
-        self.what.clone()
+        match self.lines() {
+            Some(lines) => Some(format!("{} {lines}", self.what.as_ref()?).into()),
+            None => self.what.clone(),
+        }
+    }
+
+    /// The lines of the one file it read, where they are known.
+    fn lines(&self) -> Option<String> {
+        let reads = self.reads.as_ref().filter(|_| !self.outcome.failed())?;
+        let lines = match &*reads.looks {
+            [look] if look.act == Act::Read && look.path.is_some() => lines_text(&look.lines),
+            _ => return None,
+        };
+        (!lines.is_empty()).then_some(lines)
     }
 
     /// What it acts on, in the letters of code.
     pub fn path(&self) -> El {
+        if let Some(looked) = &self.looked {
+            return self::looked(looked);
+        }
         let what = self.what.clone().unwrap_or_default();
         let own = el("code.st-path");
         let own = match self.path {
-            true => code::path(own, &what),
+            true => code::path(own, &what).says(what),
             false => own.child(what),
         };
         match &self.hint {
             Some(hint) => own.title(hint.clone()),
             None => own,
         }
-    }
-
-    /// The name of the file it is about.
-    pub fn name(&self) -> SharedString {
-        code::name_of(self.what.as_deref().unwrap_or_default())
     }
 
     /// Whether its line says `text` already.
@@ -171,23 +227,13 @@ impl Told {
 
     /// What a look brought, in a few words.
     pub fn brought(&self, places: Option<usize>) -> Option<String> {
+        if self.sort == Sort::Read {
+            return self.lines();
+        }
         let summary = self.tool.output.as_ref()?;
         match self.sort {
-            Sort::Read if summary.lines > 0 && !self.outcome.failed() => {
-                let fact = self
-                    .tool
-                    .facts
-                    .iter()
-                    .find(|fact| fact.label == "Start line");
-                let from = fact
-                    .and_then(|fact| fact.value.parse::<u64>().ok())
-                    .unwrap_or(1);
-                Some(match summary.lines {
-                    1 => from.to_string(),
-                    lines => format!("{from}–{}", from + lines - 1),
-                })
-            }
-            Sort::Find if self.outcome == Outcome::Complete => {
+            // How many lines a command prints says little of how many places it found.
+            Sort::Find if self.outcome == Outcome::Complete && self.tool.command.is_none() => {
                 let count = places.unwrap_or(summary.lines as usize);
                 Some(many(count, "place", "places"))
             }
@@ -207,6 +253,9 @@ fn is_new(lane: &Lane, message: &Message, tool: &Tool) -> bool {
 pub fn line(told: &Told, all: &[&Tool], lane: &Lane, message: &Message, open: bool) -> El {
     let what = el("span.st-what");
     let what = match (&told.why, &told.what) {
+        (Some(why), Some(_)) if told.reads.is_some() => {
+            what.child(el("b").child(why.clone())).child(told.path())
+        }
         (Some(why), Some(command)) => {
             let own = el("code").child(command.clone());
             what.child(el("b").child(why.clone()))

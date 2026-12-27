@@ -570,17 +570,6 @@ mod tests {
             }
         }
 
-        /// Its reader rests at the line `of`, for which the room left in it closes around that.
-        fn rests(&self, of: &str) -> Self {
-            let line = self.line(of).unwrap();
-            let seen = self.seen();
-            let own = seen.iter().find(|seen| seen.line == line).unwrap();
-            Self {
-                lies: self.flow().around(&seen, *own, self.view),
-                ..self.clone()
-            }
-        }
-
         /// How much further each line is from the one before it than the two alone.
         fn room(&self) -> Vec<f32> {
             let tops = self.lies.tops.windows(2).zip(self.lines.windows(2));
@@ -915,37 +904,6 @@ mod tests {
         );
         assert_eq!([put.y("="), put.y("A")], [list.y("="), list.y("A") - 31.]);
         assert!(!put.lies.has_room);
-    }
-
-    #[test]
-    fn room_closes_around_the_row_its_reader_rests_at() {
-        let list = List::laid(&["A", "a", "a.1", "b", "c", "c.1", "d"], 0., spaced);
-        let left = list.now(&["A", "a", "b", "c", "d"]);
-        left.stands(&list, &[]);
-        // What is beneath comes up to it, and nothing above goes.
-        let rests = left.rests("c");
-        for row in ["A", "a", "b", "c"] {
-            assert_eq!(rests.y(row), left.y(row), "{row}");
-        }
-        assert_eq!(rests.y("d"), rests.y("c") + 31.);
-        assert_eq!(left.rests("a").room(), [0.; 4]);
-        // Once they left, nothing is left of it.
-        assert_eq!(
-            rests.left().lies,
-            list.goes(&["A", "a", "b", "c", "d"], Does::default())
-                .left()
-                .lies
-        );
-        assert_eq!(rests.left().room(), [0.; 4]);
-        // Nor at the end of a scrolled list, which stays while they are in it.
-        let all = rows(24);
-        let end = List::new(&names(&all), 24. * 31. + 11. - VIEW.height);
-        let fewer = end.now(&names(&all[..20]));
-        assert!(fewer.lies.has_end);
-        assert_eq!(fewer.rests("c18").lies, fewer.lies);
-        let away = fewer.left();
-        assert!(!away.lies.has_end);
-        assert_eq!(away.lies.past, away.height - VIEW.height);
     }
 
     #[test]
@@ -1557,7 +1515,7 @@ mod tests {
         let times = happens(0x2545_f491_4f6c_dd1d, 600);
         // What seldom happens shows nothing.
         let kinds = [
-            "at", "beside", "left", "alone", "other", "taken", "put away", "folded", "cut", "rests",
+            "at", "beside", "left", "alone", "other", "taken", "put away", "folded", "cut",
         ];
         let few = kinds
             .iter()
@@ -1600,16 +1558,6 @@ mod tests {
                         list = list.left();
                         assert!(!list.lies.has_room && !list.lies.has_end, "{list:?}");
                     }
-                    3 => {
-                        let seen = list.seen().into_iter().filter(|seen| !list.is_out(seen));
-                        let seen: Vec<Seen> = seen.collect();
-                        if let Some(own) = seen.get(chance.below(seen.len())) {
-                            let rests = list.rests(&list.names[own.line]);
-                            check_rest(&list, &rests, *own);
-                            list = rests;
-                            *times.entry("rests").or_default() += 1;
-                        }
-                    }
                     _ => {}
                 }
                 let mut next = many.clone();
@@ -1647,43 +1595,6 @@ mod tests {
             }
         }
         times
-    }
-
-    /// Whether `after` is the list `before` with its room closed around `own`.
-    fn check_rest(before: &List, after: &List, own: Seen) {
-        let what = || format!("{own:?}\n{:?}\n{:?}", before.lies, after.lies);
-        let y = |list: &List, line: usize| list.lies.tops[line] - list.lies.past;
-        let room = after.room();
-        assert!(
-            room.iter().all(|room| *room > -0.1),
-            "lines overlap: {}",
-            what()
-        );
-        assert!(
-            (y(after, own.line) - own.y).abs() < 0.12,
-            "it moved: {}",
-            what()
-        );
-        let beneath = room[own.line..].iter().all(|room| *room < 0.1);
-        assert!(beneath, "room is left beneath: {}", what());
-        // Above it none is, or all is where it was, and the list begins no further down for it.
-        let is_closed = room[..own.line].iter().all(|room| *room < 0.1);
-        let above = before
-            .seen()
-            .into_iter()
-            .filter(|seen| seen.line < own.line);
-        let mut above = above.map(|seen| y(after, seen.line) - seen.y);
-        assert!(
-            is_closed || above.all(|by| by.abs() < 0.12),
-            "it moved above: {}",
-            what()
-        );
-        let least = y(before, 0).max(after.lines[0].top);
-        assert!(
-            y(after, 0) < least + 0.12,
-            "it begins further down: {}",
-            what()
-        );
     }
 
     /// Whether `after` is as it should be, by what happened `before`: answers what that was. `sure` is

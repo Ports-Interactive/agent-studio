@@ -17,7 +17,7 @@ const noWaits: Waits = [];
  * What a reply records as waiting for someone or something else, using no model. Sub-agents it left
  * in the background use theirs while it waits for them, but few replies do (3% of those measured).
  */
-const WAITING = ['user', 'held', 'slot', 'turn', 'commands', 'background', 'resting'];
+const WAITING = ['user', 'held', 'slot', 'turn', 'reading', 'commands', 'background', 'resting'];
 /** Waits shorter than this in all change no hour and no climb worth telling. */
 const WAITS_FROM_MS = 60_000;
 

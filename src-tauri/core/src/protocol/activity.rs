@@ -122,10 +122,16 @@ pub struct ToolActivity {
     /// work (`reservations`). Never shown: the call's name and facts say it.
     #[serde(skip)]
     connected: Option<(String, String)>,
+    /// All its command does is look (`command_reads`), told as the command is. Who shows the call
+    /// reads that from the command, so that calls saved before tell it too.
+    #[serde(skip)]
+    looks: bool,
 }
 /// What a reply waits for while a record of its own runs (`time_spent`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wait {
+    /// A command or a tool that only looks: at files, folders or what Git knows of them.
+    Read,
     Command,
     Tool,
     Agents,
@@ -163,6 +169,17 @@ impl ToolActivity {
     pub fn runs_command(&self) -> bool {
         self.command_run
     }
+    /// Whether the call only looks at files, folders or what Git knows of them: a command by all it
+    /// does, whatever its CLI calls it, and the tools that read and search files.
+    pub fn only_reads(&self) -> bool {
+        match self.command {
+            Some(_) => self.looks && self.command_run,
+            None => matches!(
+                self.operation.as_deref(),
+                Some("read" | "viewImage" | "glob" | "grep")
+            ),
+        }
+    }
     /// Claude Code's sub-agent that made the call, by the call that started it.
     pub fn claude_agent(&self) -> Option<&str> {
         let agent = self.parent_id.as_deref();
@@ -197,6 +214,7 @@ impl ToolActivity {
                 Some(Wait::Agents)
             }
             "hook" => Some(Wait::Hook),
+            _ if self.only_reads() => Some(Wait::Read),
             _ if self.command_run => Some(Wait::Command),
             _ => Some(Wait::Tool),
         }
@@ -328,6 +346,7 @@ fn fresh(id: String, category: &str, name: &str) -> ToolActivity {
         sources: vec![],
         agents: vec![],
         connected: None,
+        looks: false,
     }
 }
 /// The server and tool of an MCP tool as Claude Code and Codex name it, `mcp__<server>__<tool>`,
@@ -1306,7 +1325,10 @@ impl ToolDecoder {
                 let (shell, script) = unwrap_shell(command);
                 self.set_command(&mut tool, &script, shell);
             }
-            if let Some(path) = item["command"].as_str().and_then(direct_read_path) {
+            // It is called a read only where all of it is one: Codex calls a script that reads a
+            // file on its way one too.
+            let command = item["command"].as_str().filter(|_| tool.looks);
+            if let Some(path) = command.and_then(direct_read_path) {
                 tool.name = "Read file".into();
                 tool.operation = Some("read".into());
                 tool.path = Some(path);
@@ -1342,7 +1364,8 @@ impl ToolDecoder {
                     self.capture(&mut tool, output);
                 }
             }
-            for action in item["commandActions"].as_array().into_iter().flatten() {
+            let actions = item["commandActions"].as_array().filter(|_| tool.looks);
+            for action in actions.into_iter().flatten() {
                 match action["type"].as_str().unwrap_or_default() {
                     "read" => {
                         tool.name = "Read file".into();
@@ -3032,6 +3055,52 @@ mod tests {
         ] {
             assert!(skill_read_path(command).is_none(), "{command}");
         }
+    }
+    #[test]
+    fn a_command_is_called_a_read_only_where_all_it_does_is_look() {
+        let mut d = ToolDecoder::default();
+        let mut ran = |id: &str, command: &str, action: Value| {
+            let item = json!({"id":id,"type":"commandExecution","command":command,"status":"inProgress","commandActions":[action]});
+            let started = json!({"method":"item/started","params":{"threadId":"root","item":item}});
+            d.codex_server(&started, "root").remove(0)
+        };
+        let read = json!({"type":"read","path":"/work/a.rs"});
+        let tool = ran("1", "bash -lc 'sed -n 1,80p a.rs'", read.clone());
+        assert_eq!(
+            (tool.name.as_str(), tool.wait()),
+            ("Read file", Some(Wait::Read))
+        );
+        assert_eq!(tool.path.as_deref(), Some("/work/a.rs"));
+        // Codex names a file this one reads on its way too.
+        let build = "pwsh.exe -Command 'node build.js; Get-Content out.log'";
+        let tool = ran("2", build, json!({"type":"read","path":"/work/out.log"}));
+        assert_eq!(
+            (tool.name.as_str(), tool.wait()),
+            ("Run command", Some(Wait::Command))
+        );
+        assert_eq!(
+            (tool.operation.as_deref(), tool.path),
+            (Some("command"), None)
+        );
+        let tool = ran(
+            "3",
+            "rg -n foo src",
+            json!({"type":"search","query":"foo","path":"src"}),
+        );
+        assert_eq!(
+            (tool.name.as_str(), tool.wait()),
+            ("Search files", Some(Wait::Read))
+        );
+        // One nobody named the action of is told by its command alone.
+        let tool = ran(
+            "4",
+            "git diff",
+            json!({"type":"unknown","command":"git diff"}),
+        );
+        assert_eq!(
+            (tool.name.as_str(), tool.wait()),
+            ("Run command", Some(Wait::Read))
+        );
     }
     #[test]
     fn app_server_reported_read_actions_identify_skill_files_without_parsing_shells() {

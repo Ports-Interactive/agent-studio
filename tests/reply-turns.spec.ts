@@ -131,10 +131,10 @@ test('a steer sent while the reply waits stands after the text it was sent after
 
   const stopping = 'Stopping the pine’s agent, then checking what it left.';
   await emit(page, comment('turn-2', stopping));
-  await emit(page, command('look', 'git status --short'));
-  await expect(parts.last()).toContainText('git status --short');
+  await emit(page, command('look', 'git fetch origin'));
+  await expect(parts.last()).toContainText('git fetch origin');
   // Top to bottom: what the reply wrote before the steer, the steer, what it did about it.
-  const order = [waited, 'Stop for now, we will continue later', stopping, 'git status --short'];
+  const order = [waited, 'Stop for now, we will continue later', stopping, 'git fetch origin'];
   expect(await reading(reply, [...order].reverse())).toEqual(order);
   expect(await times(reply, waited)).toBe(1);
   await expect(parts.first()).not.toContainText(stopping);

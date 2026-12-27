@@ -5,14 +5,16 @@
 //! they were, and those the model took longest to write.
 use super::{
     kinds::{Family, Kind, Makeup, Spent, makeup},
-    report::{
-        Agent, Call, Commands, Measurement, Part, Reply, Report, Slice, Span, Step, Timeline,
-    },
+    report::{Agent, Call, Group, Measurement, Part, Reply, Report, Slice, Span, Step, Timeline},
 };
 use crate::{
     model::{self, ActivityStatus, Block, Category, Message, TimeSpent, Tool},
-    work::{command, visual::visual},
+    work::{
+        command,
+        visual::{Mark, visual},
+    },
 };
+use agent_studio_core::command_reads::Act;
 use gpui_kit::SharedString;
 use std::{
     collections::HashMap,
@@ -23,7 +25,7 @@ use std::{
 const WORTH: f64 = 1000.;
 
 /// Calls that wait for someone: their time is the user's or the background work's.
-const WAITS: [&str; 11] = [
+pub(super) const WAITS: [&str; 11] = [
     "AskUserQuestion",
     "studio_ask_user",
     "mcp__agent_studio__studio_ask_user",
@@ -95,6 +97,17 @@ impl Calls {
     }
 }
 
+/// Adds a call to those of its kind.
+fn add(groups: &mut Vec<Group>, mark: Mark, ms: f64) {
+    match groups.iter_mut().find(|known| known.mark == mark) {
+        Some(same) => {
+            same.ms += ms;
+            same.count += 1;
+        }
+        None => groups.push(Group { mark, ms, count: 1 }),
+    }
+}
+
 /// The longest first, those not worth a row left out.
 fn longest<T>(mut rows: Vec<T>, ms: impl Fn(&T) -> f64) -> Vec<T> {
     rows.retain(|row| ms(row) >= WORTH);
@@ -109,7 +122,6 @@ struct Reading {
     spent: Vec<(Kind, f64)>,
     ran: Calls,
     written: Calls,
-    commands: Vec<Commands>,
     timeline: Option<Timeline>,
     open: Option<Open>,
 }
@@ -225,6 +237,7 @@ fn stretches<'a, T>(
 /// A reply's calls whose sub-agent made them: when each ran, where that is known, and for how long.
 struct Child {
     run: Result<(f64, f64), f64>,
+    reads: bool,
     failed: bool,
 }
 
@@ -240,7 +253,7 @@ impl Reading {
     fn begin(&mut self, message: &Message, asked: &str) -> bool {
         let known = |ms: f64| ms.is_finite() && ms >= 0.;
         let duration = message.duration_ms.filter(|ms| known(*ms));
-        let ledger = message.time_spent.as_deref();
+        let ledger = message.time();
         let mut own = Spent::default();
         let mut measured = 0.;
         for (name, ms) in ledger.into_iter().flat_map(|ledger| &ledger.spent) {
@@ -303,7 +316,7 @@ impl Reading {
         let Some(open) = self.open.take() else {
             return;
         };
-        let ledger = message.time_spent.as_deref();
+        let ledger = message.time();
         let labels = note_labels(message);
         self.notes(ledger, &open.slices, open.length, open.reply, &labels);
         let agents = self.agents(open.agents, open.children, open.reply);
@@ -505,25 +518,25 @@ impl Reading {
         if wrote > 0. {
             self.written.add(&key, &call, wrote);
         }
-        let command = tool
-            .command
-            .as_deref()
-            .filter(|command| !command.is_empty());
-        if let Some(command) = command.filter(|_| !waits) {
-            let mark = command::kind(command);
-            match self.commands.iter_mut().find(|known| known.mark == mark) {
-                Some(same) => {
-                    same.ms += own;
-                    same.count += 1;
-                }
-                None => self.commands.push(Commands {
-                    mark,
-                    ms: own,
-                    count: 1,
-                }),
-            }
+        if waits {
+            return None;
         }
-        (!waits).then(|| Child {
+        let command = tool.command.as_deref().filter(|own| !own.is_empty());
+        let act = tool.act();
+        match (act, command) {
+            (Some(act), _) => {
+                let mark = match act {
+                    Act::Read => Mark::Read,
+                    Act::Search => Mark::Search,
+                    Act::List => Mark::List,
+                    Act::Git => Mark::Git,
+                };
+                add(&mut self.report.reading, mark, own);
+            }
+            (None, Some(command)) => add(&mut self.report.commands, command::kind(command), own),
+            (None, None) => {}
+        }
+        Some(Child {
             run: match tool.start_ms {
                 Some(start) => {
                     let start = start as f64;
@@ -531,6 +544,7 @@ impl Reading {
                 }
                 None => Err(own),
             },
+            reads: act.is_some(),
             failed,
         })
     }
@@ -546,14 +560,21 @@ impl Reading {
         for agent in agents {
             let calls = children.get(&agent.id);
             let calls = calls.map_or(&[][..], Vec::as_slice);
-            let exact = calls.iter().filter_map(|call| call.run.ok()).collect();
-            let loose: f64 = calls.iter().filter_map(|call| call.run.err()).sum();
+            let took = |counts: fn(&Child) -> bool| {
+                let calls = || calls.iter().filter(|call| counts(call));
+                let exact = calls().filter_map(|call| call.run.ok()).collect();
+                let loose: f64 = calls().filter_map(|call| call.run.err()).sum();
+                covered(exact) + loose
+            };
             let ms = agent.elapsed_ms.map(|ms| ms as f64);
             let start = agent.start_ms.map(|start| start as f64);
-            let work = (covered(exact) + loose).min(ms.unwrap_or(f64::INFINITY));
+            // What it read beside another call counts as that one's time.
+            let all = took(|_| true).min(ms.unwrap_or(f64::INFINITY));
+            let work = took(|call| !call.reads).min(all);
             let mut made = Spent::default();
             made[Family::Work as usize] = work;
-            made[Family::Model as usize] = ms.map_or(0., |ms| ms - work);
+            made[Family::Reading as usize] = all - work;
+            made[Family::Model as usize] = ms.map_or(0., |ms| ms - all);
             if let (Some(ms), Some(start)) = (ms.filter(|ms| *ms > 0.), start) {
                 spans.push(Span {
                     title: agent.name.clone(),
@@ -582,7 +603,8 @@ impl Reading {
         report.timeline = self.timeline.filter(|_| report.replies == 1);
         report.ran = longest(self.ran.calls, |call| call.ms);
         report.written = longest(self.written.calls, |call| call.ms);
-        report.commands = longest(self.commands, |group| group.ms);
+        report.reading = longest(report.reading, |group| group.ms);
+        report.commands = longest(report.commands, |group| group.ms);
         // Sub-agents by how long they ran, those whose time is unknown last.
         let ran = |agent: &Agent| agent.ms.unwrap_or(-1.);
         report

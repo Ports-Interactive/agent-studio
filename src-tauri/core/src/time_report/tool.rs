@@ -8,7 +8,7 @@ pub const NAME: &str = "time_report";
 /// How many rows each list has unless the call says otherwise, as Copy report has them.
 pub(super) const ROWS: usize = 20;
 
-const DESCRIPTION: &str = "Read a Time report, the one the user opens in a chat's toolbar: how long a chat's replies took and where that time went. It holds what they waited on (the model, commands, tools, sub-agents, the user, background work, the computer or a build slot), the steps of their plans, the stretches between their progress comments, their sub-agents, their commands by kind, the calls that ran longest and those the model took longest to write, and each reply with its number. Without arguments it covers this chat, with the reply you are writing as far as it got. Read it when the user asks where time went or how to take less of it. It changes nothing.";
+const DESCRIPTION: &str = "Read a Time report, the one the user opens in a chat's toolbar: how long a chat's replies took and where that time went. It holds what they waited on (the model, reading, commands, tools, sub-agents, the user, background work, the computer or a build slot), the steps of their plans, the stretches between their progress comments, their sub-agents, what they read and their commands by kind, the calls that ran longest and those the model took longest to write, and each reply with its number. Without arguments it covers this chat, with the reply you are writing as far as it got. Read it when the user asks where time went or how to take less of it. It changes nothing.";
 
 /// The tool of Claude's agent_studio server.
 pub fn definition() -> Value {

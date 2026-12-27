@@ -310,14 +310,18 @@ describe('time report', () => {
         agentOutcome(agent),
       ]),
     ).toEqual([
-      ['Explore the relay', 60_000, 2, 1, 'Model 50%, Commands and tools 50%', ''],
-      ['Review the diff', 5000, 1, 0, 'Model 70%, Commands and tools 30%', 'Failed'],
+      // What it read beside its tests counts as theirs.
+      ['Explore the relay', 60_000, 2, 1, 'Model 50%, Reading 17%, Commands and tools 33%', ''],
+      ['Review the diff', 5000, 1, 0, 'Model 70%, Reading 30%', 'Failed'],
       ['Watch the build', undefined, 0, 0, '', 'In background'],
     ]);
     expect(report.agentSpans).toEqual([{ title: 'Explore the relay', start: 10_000, ms: 60_000 }]);
     expect(report.commands.map((group) => [group.name, group.ms, group.count])).toEqual([
       ['Tests', 140_000, 2],
       ['Builds and checks', 15_000, 1],
+    ]);
+    expect(report.reading.map((group) => [group.name, group.ms, group.count])).toEqual([
+      ['Searching', 20_000, 1],
       ['Git', 1800, 2],
     ]);
     expect(hasTimeDetails(report)).toBe(true);
@@ -399,6 +403,60 @@ describe('time report', () => {
     ]);
   });
 
+  it('tells the reading of a reply from before it had its time by the reply’s own calls', () => {
+    const ran = (id: string, command: string, startMs: number, elapsedMs: number) =>
+      call(id, { command, commandRun: true, startMs, elapsedMs });
+    const calls = [
+      ran('a', 'rg -n foo', 5000, 1000),
+      ran('b', 'npm test', 12_000, 6000),
+      ran('c', 'cat a.ts', 18_000, 3000),
+      call('d', {
+        name: 'Read',
+        operation: 'read',
+        path: '/a.ts',
+        startMs: 21_000,
+        elapsedMs: 900,
+      }),
+      call('e', { name: 'WebFetch', startMs: 22_000, elapsedMs: 100 }),
+      // A sub-agent's are its own.
+      { ...ran('f', 'cat b.ts', 0, 50_000), parentId: 'agent' },
+    ];
+    const ledger = {
+      ...spent(1, { commands: 8000, thinking: 12_000, tools: 2000 }),
+      timeline: {
+        kinds: ['thinking', 'commands', 'tools'],
+        runs: [0, 5000, 1, 1000, 0, 6000, 1, 5000, 0, 1000, 1, 2000, 2, 2000],
+      },
+    };
+    const of = (version: number) =>
+      timeReport([reply({ durationMs: 22_000, timeSpent: { ...ledger, version } }, calls)]);
+    const before = of(1);
+    expect(before.parts.map((part) => [part.kind, part.ms])).toEqual([
+      ['thinking', 12_000],
+      ['reading', 3200 + 1800],
+      ['commands', 4800],
+      ['tools', 200],
+    ]);
+    expect(makeupText(before.families)).toBe('Model 55%, Reading 23%, Commands and tools 23%');
+    expect(before.timeline!.map((slice) => slice.kind)).toEqual([
+      'thinking',
+      'reading',
+      'thinking',
+      'commands',
+      'thinking',
+      'reading',
+      'reading',
+    ]);
+    // Its computer tells it by itself now, and what it told stands.
+    expect(of(2).parts.map((part) => part.kind)).toEqual(['thinking', 'commands', 'tools']);
+    const none = timeReport([
+      reply({ durationMs: 5000, timeSpent: spent(1, { commands: 5000 }) }, [
+        ran('a', 'npm test', 0, 5000),
+      ]),
+    ]);
+    expect(none.parts.map((part) => [part.kind, part.ms])).toEqual([['commands', 5000]]);
+  });
+
   it('writes the report as Markdown that tables and code spans cannot break', () => {
     const report = timeReport([
       asked('Fix | it'),
@@ -467,6 +525,12 @@ Whole chat, 2m 0s over 2 replies, 1 model request.
 | Sub-agent | Time | Calls | Made of |
 | --- | ---: | ---: | --- |
 | Look \\| around, Stopped | 4.0s | 0 | Model 100% |
+
+## Reading by kind
+
+| Kind | Time | Calls |
+| --- | ---: | ---: |
+| Searching | 2.0s | 1 |
 
 ## Commands by kind
 

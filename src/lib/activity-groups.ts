@@ -6,15 +6,18 @@ import {
 } from './activity';
 import type { Compaction } from './compaction';
 import type { ContentBlock, Message } from './domain';
-import { filePathKey, relativeFilePath } from './file-changes';
+import type { LookAct } from './command-reads.ts';
 import { isRest, restingLabel, type InterimMessage } from './persistent-mode.ts';
+import { lookKeys, pathKey, shortPath } from './read-summary.ts';
 import type { ReasoningBlock } from './reasoning';
 import type { Stand } from './shown-places';
 import type { PlacedSteering } from './steering';
 import {
   connectedTool,
-  primaryCommand,
+  namedCommand,
   publishesClaudeAiArtifact,
+  toolAct,
+  toolReads,
   toolVisual,
   type ToolIconKey,
   type ToolVisual,
@@ -236,6 +239,8 @@ const kindIcons: Record<keyof typeof phrases, ToolIconKey> = {
   read: 'file',
   edit: 'edit',
   files: 'findFiles',
+  folder: 'list',
+  git: 'git',
   command: 'terminal',
   search: 'web',
   browse: 'page',
@@ -257,18 +262,26 @@ const kindIcons: Record<keyof typeof phrases, ToolIconKey> = {
  * A group's icon: the specific icon its first kind of action shares, such as Git for a run
  * of git commands, or that kind's general icon when its calls differ.
  */
-export function groupIcon(tools: ToolActivity[]): ToolIconKey {
+export function groupIcon(tools: ToolActivity[], folder?: string): ToolIconKey {
   const first = tools[0];
   if (!first) return 'tool';
   const kind = action(first);
   if (kind === 'background' || kind === 'backgroundAgent') return kindIcons[kind];
   const icons = new Set(
-    tools.filter((tool) => action(tool) === kind).map((tool) => toolVisual(tool).icon),
+    tools.filter((tool) => action(tool) === kind).map((tool) => toolVisual(tool, { folder }).icon),
   );
   return icons.size === 1 ? [...icons][0] : kindIcons[kind];
 }
 
-// Use only reported operation/category/name metadata, never infer actions from output or paths.
+/** What a command counts as that only looks: a read or a search as those of the tools do. */
+const lookKinds: Record<LookAct, keyof typeof phrases> = {
+  read: 'read',
+  search: 'files',
+  list: 'folder',
+  git: 'git',
+};
+// Use only reported operation/category/name metadata and a command's own text, never infer actions
+// from output or paths.
 function action(tool: ToolActivity): keyof typeof phrases {
   if (tool.category === 'hook') return tool.operation === 'hookContext' ? 'hookContext' : 'hook';
   // Launches that returned while their work continued, shown running in Background work.
@@ -278,6 +291,11 @@ function action(tool: ToolActivity): keyof typeof phrases {
   if (tool.operation === 'viewImage') return 'image';
   // An image Codex drew with its own image generation.
   if (tool.operation === 'generateImage') return 'generated';
+  // A command goes by all it does, whatever its CLI calls it.
+  if (tool.command && tool.operation !== 'monitor' && tool.category !== 'skill') {
+    const act = toolAct(tool);
+    return act ? lookKinds[act] : 'command';
+  }
   if (tool.operation === 'read' || ['Read', 'Read file', 'Read skill file'].includes(tool.name))
     return 'read';
   if (
@@ -324,6 +342,9 @@ const phrases = {
   read: ['file', 'files', 'read #', 'reading #', 'reads of #'],
   edit: ['file', 'files', 'edited #', 'editing #', 'edits to #'],
   files: ['file search', 'file searches', 'ran #', 'running #', '#'],
+  folder: ['folder', 'folders', 'listed #', 'listing #', 'listings of #'],
+  // What a command asked Git without changing anything: its log, its status, a diff.
+  git: ['Git check', 'Git checks', 'ran #', 'running #', '#'],
   command: ['command', 'commands', 'ran #', 'running #', '#'],
   search: ['web search', 'web searches', 'ran #', 'running #', '#'],
   browse: ['web page', 'web pages', 'opened #', 'opening #', '#'],
@@ -344,9 +365,10 @@ const phrases = {
   tool: ['tool', 'tools', 'used #', 'using #', '#'],
 } as const;
 
-// A file counts once however often it was read or edited, a resumed sub-agent once, and an
-// artifact once however often it was published. Every other call counts once.
-function count(kind: keyof typeof phrases, tools: ToolActivity[]) {
+// A file counts once however often it was read or edited, and a folder however often it was
+// listed, a resumed sub-agent once, and an artifact once however often it was published. Every
+// other call counts once.
+function count(kind: keyof typeof phrases, tools: ToolActivity[], folder?: string) {
   if (kind === 'artifact')
     return new Set(
       tools.map(
@@ -360,10 +382,17 @@ function count(kind: keyof typeof phrases, tools: ToolActivity[]) {
         tool.agents.length ? tool.agents.map((agent) => agent.agentId ?? agent.id) : [tool.id],
       ),
     ).size;
-  if (kind !== 'read' && kind !== 'edit') return tools.length;
+  if (kind !== 'read' && kind !== 'edit' && kind !== 'folder') return tools.length;
   const files = new Set<string>();
   let unnamed = 0;
   for (const tool of tools) {
+    const reads = toolReads(tool);
+    if (reads) {
+      const keys = lookKeys(reads, kind === 'folder' ? 'list' : 'read', folder);
+      for (const key of keys) files.add(key);
+      if (!keys.length) unnamed++;
+      continue;
+    }
     // Codex file changes and combined skill reads report their other paths as facts.
     const paths = [
       tool.path,
@@ -371,7 +400,7 @@ function count(kind: keyof typeof phrases, tools: ToolActivity[]) {
         .filter((fact) => fact.label === 'Files' || fact.label === 'Also read')
         .flatMap((fact) => fact.value.split('\n')),
     ].filter((path): path is string => !!path?.trim());
-    for (const path of paths) files.add(filePathKey(path.trim()));
+    for (const path of paths) files.add(pathKey(path.trim(), folder));
     if (!paths.length) unnamed++;
   }
   return files.size + unnamed;
@@ -446,6 +475,7 @@ export function activityGroupSummary(
   tools: ToolActivity[],
   replyStatus: Message['status'],
   allTools: ToolActivity[] = tools,
+  folder?: string,
 ) {
   // Each kind of action with its calls and the outcomes they came to.
   const kinds = new Map<
@@ -490,7 +520,7 @@ export function activityGroupSummary(
   const tense = issue ? 2 : running ? 1 : 0;
   const descriptions = [...kinds].map(([kind, found]): GroupLabelPart => {
     const [one, many, ...forms] = phrases[kind];
-    const total = count(kind, found.calls);
+    const total = count(kind, found.calls, folder);
     return {
       text: forms[tense].replace('#', `${total} ${total === 1 ? one : many}`),
       failed: failures.find((status) => found.statuses.has(status)),
@@ -617,6 +647,8 @@ const liveForms: Record<keyof typeof phrases, Forms> = {
   read: ['Reading', 'Read', 'Read of'],
   edit: ['Editing', 'Edited', 'Edit to'],
   files: ['Searching for', 'Searched for', 'Search for'],
+  folder: ['Listing', 'Listed', 'Listing of'],
+  git: ['Checking', 'Checked', 'Check of'],
   command: ['Running', 'Ran', 'Command'],
   search: ['Searching the web for', 'Searched the web for', 'Web search for'],
   browse: ['Opening', 'Opened', 'Web page'],
@@ -815,7 +847,7 @@ export function liveAction(
       next: tool.detail,
     };
   const forms =
-    kind === 'background' || kind === 'backgroundAgent'
+    kind === 'background' || kind === 'backgroundAgent' || toolReads(tool)
       ? liveForms[kind]
       : (namedForms[tool.name] ??
         (visual.icon === 'newFile' ? namedForms.Write : undefined) ??
@@ -831,27 +863,33 @@ export function liveAction(
   };
 }
 
+function commandTarget(command: string) {
+  const { line, more } = namedCommand(command);
+  return { target: line + (more ? ' …' : ''), code: true, hint: command };
+}
 function liveTarget(
   tool: ToolActivity,
   kind: keyof typeof phrases,
   visual: ToolVisual,
   folder?: string,
 ): Pick<LiveAction, 'target' | 'code' | 'hint'> {
+  const seen = { target: visual.detail, code: true, hint: visual.hint };
   switch (kind) {
     case 'command':
-    case 'background': {
-      if (!tool.command) return { target: tool.detail };
-      const { line, more } = primaryCommand(tool.command);
-      return { target: line + (more ? ' …' : ''), code: true, hint: tool.command };
-    }
+    case 'background':
+      return tool.command ? commandTarget(tool.command) : { target: tool.detail };
     case 'read':
     case 'edit':
     case 'image':
-      return { target: visual.detail, code: true, hint: visual.hint };
+    case 'folder':
+    case 'git':
+      // A command that only looks and names nothing it looked at still shows itself.
+      return visual.code ? commandTarget(tool.command!) : seen;
     case 'files':
+      if (tool.command) return visual.code ? commandTarget(tool.command) : seen;
       return tool.query
         ? { target: tool.query, code: true, hint: visual.hint }
-        : { target: tool.path && relativeFilePath(tool.path, folder), code: true, hint: tool.path };
+        : { target: tool.path && shortPath(tool.path, folder), code: true, hint: tool.path };
     case 'search':
       return { target: tool.query };
     case 'browse':

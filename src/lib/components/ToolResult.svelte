@@ -16,7 +16,7 @@
   import { hasLines, wholeText, type LiveText } from '$lib/live-output';
   import { formatBytes, imageLabel, outputLines, type ToolOutputImageInfo } from '$lib/tool-output';
   import { FileViewer as Viewer, fileViewer, type ViewedImage } from '$lib/file-viewer.svelte';
-  import { fileLanguage, primaryCommand } from '$lib/tool-presentation';
+  import { fileLanguage, primaryCommand, toolReads } from '$lib/tool-presentation';
   import ToolResultImage from './ToolResultImage.svelte';
   import FileViewer from './FileViewer.svelte';
 
@@ -49,7 +49,17 @@
   const prompts = { bash: '$', sh: '$', zsh: '%', powershell: 'PS>', cmd: '>' };
   const summary = $derived(tool.output);
   const empty = $derived(!!summary && !summary.bytes && !summary.images);
-  const fileRead = $derived(tool.operation === 'read');
+  // A command that prints some lines of one file and nothing else shows them as a read of it does,
+  // with their numbers unless they were counted from its end.
+  const reads = $derived(toolReads(tool));
+  const file = $derived(
+    reads?.plain
+      ? { path: reads.looks[0].path, from: reads.looks[0].lines[0]?.[0] ?? 1 }
+      : tool.operation === 'read' && !tool.command
+        ? { path: tool.path }
+        : undefined,
+  );
+  const fileRead = $derived(!!file);
   const running = $derived(tool.status === 'running' && replyStatus === 'running');
   const failed = $derived(
     tool.status === 'error' || (summary?.exitCode != null && summary.exitCode !== 0),
@@ -184,7 +194,7 @@
   const stdout = $derived(output?.stdout.text ?? '');
   const stderr = $derived(output?.stderr.text ?? '');
   const stdoutLines = $derived(outputLines(stdout));
-  const language = $derived(fileRead ? fileLanguage(tool.path) : undefined);
+  const language = $derived(file && fileLanguage(file.path));
   const highlighted = $derived(
     output && language && output.stdout.complete && stdoutLines.length <= 3000
       ? highlightCode(stdout, language)
@@ -192,9 +202,8 @@
   );
   // Line numbers need the whole text; a preview's hidden middle would shift them.
   const gutter = $derived.by(() => {
-    if (!fileRead || output?.startLine == null || !output.stdout.complete || !stdoutLines.length)
-      return '';
-    const start = output.startLine;
+    const start = output?.startLine ?? file?.from ?? 0;
+    if (!file || start < 1 || !output?.stdout.complete || !stdoutLines.length) return '';
     return stdoutLines.map((_, index) => start + index).join('\n');
   });
   const partial = $derived(!!output && (!output.stdout.complete || !output.stderr.complete));

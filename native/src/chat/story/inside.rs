@@ -18,6 +18,7 @@ use crate::{
     work::{
         command::apart,
         lane::Lane,
+        looks,
         outcome::{self, Outcome},
         outputs,
         printing::{self, Prints},
@@ -264,7 +265,12 @@ fn lines_of(
 ) -> El {
     let tool = &told.tool;
     let id = |part: &str| lane.key(format_args!("in/{}/{part}", tool.id));
-    let file = does(tool, "read");
+    // Beside the lines of a file stands at most a note of its CLI's.
+    let file = told.outcome == Outcome::Complete && looks::file(tool).is_some();
+    let streams = match file {
+        true => streams.into_iter().take(1).collect(),
+        false => streams,
+    };
     let expanded: SharedString = format!("expanded:{}", tool.id).into();
     let unrolled = !come && lane.is_open(&expanded, cx);
     let count: usize = streams.iter().map(|code| code.count()).sum();

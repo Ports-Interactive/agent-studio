@@ -2,6 +2,7 @@
 //! its icon): a title, and the command, path or pattern it was about.
 use crate::{
     command_kind::named,
+    command_reads::{reads, short_path, summary, Act, Reads},
     relay_sync::json::{get, list, text, truthy},
 };
 use serde_json::Value;
@@ -19,39 +20,6 @@ const STUDIO: &str = "mcp__agent_studio__";
 /// And of those of the claude-artifacts server, which act on claude.ai as Claude Code's own do.
 const ARTIFACTS: &str = "mcp__claude-artifacts__";
 
-/// A path with the slashes it shows with.
-fn slashed(path: &str) -> String {
-    let path = path.replace('\\', "/");
-    match path.strip_prefix("./") {
-        Some(rest) => rest.to_owned(),
-        None => path,
-    }
-}
-
-/// Whether a slashed path is of Windows, where names differ by more than their case.
-fn of_windows(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    let drive = bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && &bytes[1..3] == b":/";
-    drive || path.starts_with("//")
-}
-
-/// `path` within `folder`, or whole where it lies elsewhere (`relativeFilePath`).
-fn within(path: &str, folder: Option<&str>) -> String {
-    let path = slashed(path);
-    let Some(folder) = folder else {
-        return path;
-    };
-    let folder = format!("{}/", slashed(folder).trim_end_matches('/'));
-    let begins = path.get(..folder.len()).is_some_and(|start| {
-        start == folder || (of_windows(&path) && start.to_lowercase() == folder.to_lowercase())
-    });
-    if begins {
-        path[folder.len()..].to_owned()
-    } else {
-        path
-    }
-}
-
 /// The value a call reported under `label`.
 pub(super) fn fact<'a>(tool: &'a Value, label: &str) -> Option<&'a str> {
     let mut facts = list(tool, "facts").iter();
@@ -59,8 +27,16 @@ pub(super) fn fact<'a>(tool: &'a Value, label: &str) -> Option<&'a str> {
     text(fact, "value")
 }
 
-/// A call as the report names it, its paths within `folder`.
-pub(super) fn shown(tool: &Value, folder: Option<&str>) -> Shown {
+/// What a call's command looks at, where all it does is look (`toolReads`). A Monitor's is what it
+/// waits for, and so is one left in the background.
+pub(super) fn looks_at(tool: &Value) -> Option<Reads> {
+    let waits = text(tool, "operation") == Some("monitor") || truthy(tool.get("background"));
+    let command = get(tool, "command").and_then(Value::as_str);
+    reads(command.filter(|_| !waits)?, text(tool, "shell"))
+}
+
+/// A call as the report names it, its paths within `folder`; `looks` is what its command looks at.
+pub(super) fn shown(tool: &Value, looks: Option<&Reads>, folder: Option<&str>) -> Shown {
     let name = text(tool, "name").unwrap_or_default();
     let operation = text(tool, "operation").unwrap_or_default();
     let category = text(tool, "category").unwrap_or_default();
@@ -73,7 +49,7 @@ pub(super) fn shown(tool: &Value, folder: Option<&str>) -> Shown {
     };
     let detailed = || own(said("detail").map(str::to_owned));
     let queried = || own(said("query").map(str::to_owned));
-    let path = filled("path").map(|path| within(path, folder));
+    let path = filled("path").map(|path| short_path(path, folder));
     match category {
         "hook" => {
             let of = filled("path").or_else(|| fact(tool, "Hook"));
@@ -92,11 +68,6 @@ pub(super) fn shown(tool: &Value, folder: Option<&str>) -> Shown {
     if category == "skill" {
         return own(path.or_else(|| said("detail").map(str::to_owned)));
     }
-    // A shell read Codex reported without a path still shows by its command.
-    let by_command = filled("command").is_some() && path.is_none();
-    if (operation == "read" || matches!(name, "Read" | "Read file")) && !by_command {
-        return own(path);
-    }
     if operation == "monitor" {
         return Shown {
             title: said("detail").unwrap_or(name).to_owned(),
@@ -104,11 +75,21 @@ pub(super) fn shown(tool: &Value, folder: Option<&str>) -> Shown {
             code: false,
         };
     }
+    // One goes by all it does, whatever its CLI calls it.
+    if let Some(own) = filled("command") {
+        return command(said("detail"), own, looks, folder);
+    }
+    if operation == "read" || matches!(name, "Read" | "Read file") {
+        return own(path);
+    }
     if truthy(tool.get("commandRun"))
         || operation == "command"
         || matches!(name, "Run command" | "Bash")
     {
-        return command(name, said("detail"), filled("command"));
+        return Shown {
+            title: said("detail").unwrap_or(name).to_owned(),
+            ..Shown::default()
+        };
     }
     if operation == "edit"
         || matches!(
@@ -118,7 +99,7 @@ pub(super) fn shown(tool: &Value, folder: Option<&str>) -> Shown {
     {
         // Codex names the files of one change together.
         let files = fact(tool, "Files").map(|files| {
-            let first = within(files.split('\n').next().unwrap_or_default(), folder);
+            let first = short_path(files.split('\n').next().unwrap_or_default(), folder);
             match files.split('\n').count() {
                 1 => first,
                 count => format!("{first} and {} more", count - 1),
@@ -177,15 +158,30 @@ pub(super) fn shown(tool: &Value, folder: Option<&str>) -> Shown {
     own(about.or_else(|| said("detail").map(str::to_owned)))
 }
 
-/// A command under what it was described as, or itself as code.
-fn command(name: &str, described: Option<&str>, command: Option<&str>) -> Shown {
-    let Some(command) = command else {
-        return Shown {
-            title: described.unwrap_or(name).to_owned(),
-            ..Shown::default()
+/// A command under what it was described as, or itself as code. One that only looks says what it
+/// looked at.
+fn command(
+    described: Option<&str>,
+    command: &str,
+    looks: Option<&Reads>,
+    folder: Option<&str>,
+) -> Shown {
+    let described = described.filter(|text| !text.is_empty());
+    let looked = looks.and_then(|looks| Some((looks.act(), summary(looks, folder)?)));
+    if let Some((act, looked)) = looked {
+        let title = match act {
+            Act::Read => "Read",
+            Act::Search => "Search",
+            Act::List => "List",
+            Act::Git => "Check Git",
         };
-    };
-    match described.filter(|text| !text.is_empty()) {
+        return Shown {
+            title: described.unwrap_or(title).to_owned(),
+            detail: Some(looked.text()),
+            code: false,
+        };
+    }
+    match described {
         Some(described) => Shown {
             title: described.to_owned(),
             detail: Some(named(command)),

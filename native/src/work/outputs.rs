@@ -97,6 +97,8 @@ pub struct Reads {
     pub language: Option<&'static str>,
     /// It is a file's content, whose lines are numbered.
     pub file: bool,
+    /// The number of its first line, where its computer says none.
+    pub from: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -223,7 +225,7 @@ impl Outputs {
             let read = client.at::<Output>(&host, "read_tool_output", arguments);
             let made = cx.background_spawn(async move {
                 let output = read.await?;
-                let first = output.start_line.filter(|_| reads.file);
+                let first = output.start_line.or(reads.from).filter(|_| reads.file);
                 let stdout = lines(&output.stdout, reads.language, first);
                 let stderr = lines(&output.stderr, None, None);
                 Ok::<_, String>((output, stdout, stderr))

@@ -127,10 +127,13 @@
 .as .pics-whole { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; padding: 5px 0 4px; } .as .pics-whole > * { display: block; flex: none; max-width: 100%; min-height: 0; border-radius: var(--r2); } .as .pics-whole .drawn { width: 100%; height: 100%; border-radius: var(--r2); } .as .pics-whole > button:hover .drawn { box-shadow: 0 0 0 2px var(--border-hover); }
 .as .look-saw { display: flex; gap: 6px; height: 100%; } .as .look-saw .drawn { flex: none; height: 100%; border-radius: var(--r2); }
 .as .saw .none { position: absolute; inset: 0; display: grid; place-items: center; background: var(--surface-2); color: var(--text-muted); } .as :is(.saw, .pics-whole) .drawn:has(> .waits) { background: var(--surface-2); } .as :is(.saw, .pics-whole) .drawn > .waits { background: none; animation: fade 0.24s 0.4s both; }
+/* What a reply read, in the colors of its time, which the page has no color for. */
+.as .t5 { background: var(--time-reading); }
 /* What the page's short sample never shows: long names give way before their word, a path before its end, and a step's
    dot never does. A bar to go sideways by comes with the pointer. */
 .as .steps i { flex: none; margin-top: 4px; } .as .steps li { align-items: flex-start; }
 .as .st-what > span { flex: none; } .as .st-what b { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; } .as .st-what code { flex-shrink: 10000; }
+.as .st-read { color: var(--text-secondary) !important; } .as .st-read i { font-style: normal; color: var(--text-faint); }
 .as .st-path { display: flex; min-width: 0; } .as .st-path i { flex: 0 10000 auto; overflow: hidden; text-overflow: ellipsis; } .as .st-path span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .as .path { display: flex; justify-content: flex-end; max-width: none; direction: ltr; } .as .path i { flex: 0 10000 auto; overflow: hidden; text-overflow: ellipsis; font-style: normal; } .as .path span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; } .as .keyed dd.path { flex: 1; min-width: 0; margin-left: 24px; }
 .as .look-in.ends { display: flex; flex-direction: column; justify-content: flex-end; } .as .look-in.ends > .look-think { flex: none; min-height: 100%; white-space: pre-line; overflow-wrap: anywhere; } .as .call-in > .look-think { background: none; }

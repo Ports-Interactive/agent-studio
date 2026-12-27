@@ -98,7 +98,7 @@ impl Ends {
         let running = workflows::running(cx).into_iter().find(|run| run.id == id);
         let mut ends = running.map(|run| run.chats).unwrap_or_default();
         ends.push(id.clone());
-        sidebar::ends(&ends, cx);
+        sidebar::acts_on(&ends, cx);
         let flows = cx.model().flows.clone();
         let done = flows.update(cx, |flows, cx| match stops {
             true => flows.command(&id, CommandKind::Stop, None, None, cx),

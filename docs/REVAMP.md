@@ -164,7 +164,6 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 
 | Rule                                                                       | Why                                                                                                    |
 | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `.tt-tab` has `max-width: 212px`                                           | The layout library takes what is in a box for its largest size, where a browser takes its `flex-basis` |
 | `.news > li`, `.d-list > li` have a `::before` of their own (`window.css`) | A browser draws the points of a list by itself                                                         |
 | `.mx-row` has as many columns as there are computers (`--n`, `window.css`) | The page has its three                                                                                 |
 | Each line of a `.w-code` is an element of its own (`window.css`)           | A browser cuts each line of a text with an ellipsis of its own, the window only the text               |
@@ -205,6 +204,14 @@ user's words on each round decide where the two differ. For the window:
   tab each). A tab of its own is asked for with Ctrl, the middle button, "Open in a tab" or the + beside the tabs, New tab
   by its name now. One that is kept open from its menu gives its room to none and shows a pin, and the same entry lets go of
   it. A page that took a chat's room gives it back as it closes. The page's copy here does the same (`side.js`).
+- The tabs above are as wide as one another by the room and their number alone, 212 px at most and 120 at least (asked for
+  on 2026-12-27: "Can you make the tabs width fixed so it doesn't grow up while I'm writing a draft (it can reduce in size
+  when creating new tabs, so it can fit (until a limit), passing the limit we have to handle this in some way, give some
+  proposals on an artifact)"). The design let their names say how wide all of them were together, so that a draft moved
+  every tab with each letter. Of five ways drawn for those that have no room, the user picked the first, and the 120 px:
+  the wheel moves them, each end counts those out of sight there and lists them by name, and the + stays in sight. Under
+  150 px a light lies on its mark, as in the rail, and after the pointer closed one the others keep their width until it
+  leaves, so that the next has its × there. The page's copy here does the same (`side.js`).
 - An artifact has a size of its own beside its chat (asked for on 2026-12-26: "Can you separate the width of the artifact
   and the details panel on the right rather than them having shared width"), where the design had one for all that stands
   there. A visual and a file a reply showed share it, since they are looked at as an artifact is. The tabs and what they

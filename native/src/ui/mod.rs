@@ -57,7 +57,9 @@ pub use hint::{Hinted, hint_view};
 pub use icon::icon;
 #[cfg(any(test, feature = "checks"))]
 pub use kept::drawn;
-pub use kept::{counts_on_the_model, draws, kept, kept_but_for, made_of, sliding_but_for};
+pub use kept::{
+    counts_on_the_model, draws, kept, kept_but_for, made_of, sliding_but_for, sliding_in,
+};
 pub use layer::layered;
 pub use marks::{account_color, glyph_font, provider_glyph};
 pub use menu::{Item, Menu, asks_menu, menu, pointed};
@@ -65,10 +67,10 @@ pub use model_mark::ModelMark;
 pub use ring::{ringed, shows_focus};
 pub use rows::{Rows, rows};
 pub use scroll::{
-    ScrollBox, Scrolls, ScrollsBy, scroll_area, scroll_box, scroll_column, scroll_list, scrolls,
-    show_within,
+    Mover, ScrollBox, Scrolls, ScrollsBy, scroll_area, scroll_box, scroll_column, scroll_list,
+    scrolls, show_within,
 };
-pub(crate) use scroll::{bring_into_view, of_text as scrolls_text};
+pub(crate) use scroll::{bring_into_view, has_the_keyboard, of_text as scrolls_text};
 pub use slider::value_slider;
 pub use spoken::spoken;
 use std::collections::BTreeMap;

@@ -39,8 +39,9 @@ pub(crate) type Pressed = Rc<dyn Fn(&Press, &mut Window, &mut App)>;
 pub struct Hooks {
     /// What shows while the pointer rests on an element with a `title`.
     pub title: fn(SharedString, &mut Window, &mut App) -> AnyView,
-    /// Something at these bounds took the keyboard, of which only so much as the second ones shows.
-    pub into_view: fn(Bounds<Pixels>, Bounds<Pixels>, &mut App),
+    /// Something at these bounds took the keyboard, where only so much as the second ones shows. The last
+    /// says whether all of it does, though something may lie over that.
+    pub into_view: fn(Bounds<Pixels>, Bounds<Pixels>, bool, &mut App),
     /// An element of this name lies here, with the keyboard's focus shown on it or not.
     pub lies: fn(&ElementId, Bounds<Pixels>, bool, &mut App),
 }
@@ -198,10 +199,8 @@ pub(crate) fn comes_into_view(
         cx.default_global::<Came>().0.insert(id, focus.clone());
     }
     let seen = window.sight_around();
-    if seen.contains(&bounds.origin) && seen.contains(&bounds.bottom_right()) {
-        return;
-    }
+    let whole = seen.contains(&bounds.origin) && seen.contains(&bounds.bottom_right());
     if let Some(hooks) = cx.try_global::<Hooks>().copied() {
-        window.defer(cx, move |_, cx| (hooks.into_view)(bounds, seen, cx));
+        window.defer(cx, move |_, cx| (hooks.into_view)(bounds, seen, whole, cx));
     }
 }

@@ -10,7 +10,7 @@ use agent_studio_native::{
     assets::Assets,
     chat::{FolderAsk, ask_for_folder},
     context, format, frame, look,
-    model::{HasModel, Model, Place, staged::Staged},
+    model::{HasModel, How, Model, Place, staged::Staged},
     panels,
     settings::Played,
     shell::Shell,
@@ -37,6 +37,7 @@ const PARTS: &[&str] = &[
     "time",
     "context",
     "folders",
+    "tabs",
     "swaps",
     "swap-chats",
     "resize-chat",
@@ -189,6 +190,7 @@ impl Pages {
             }
             "context" => self.beside(part, |_, cx| context::open(cx), cx).await,
             "folders" => self.over(part, folders, cx).await,
+            "tabs" => self.tabs(part, cx).await,
             "swaps" => {
                 let pages = [Place::Now, Place::Settings, Place::Usage];
                 self.swaps(part, pages.to_vec(), cx).await
@@ -228,6 +230,38 @@ impl Pages {
             }
         }
         Ok(watching.end(part))
+    }
+
+    /// Turns it over the tabs above, of which there are many more than have room, and closes those again.
+    async fn tabs(&self, part: &str, cx: &mut AsyncApp) -> Result<Value> {
+        const MANY: usize = 40;
+        let first = cx.update(|cx| {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| {
+                let first = nav.tab();
+                for chat in self.chats.iter().take(MANY) {
+                    nav.go_as(Place::Chat(chat.clone()), How { apart: true }, cx);
+                }
+                let place = nav.tabs()[0].place.clone();
+                nav.go(place, cx);
+                first
+            })
+        });
+        self.stage.rest(900, cx).await;
+        let at = self.stage.middle("tabs-strip", cx).await?;
+        let own = format!("tab-{first}");
+        let before = self.stage.places(cx).await?[&own][0];
+        self.stage.wheel(at, 1);
+        self.stage.rest(500, cx).await;
+        let after = self.stage.places(cx).await?[&own][0];
+        ensure!(after < before, "the wheel does not move the tabs");
+        let told = self.wheel_at(at, part, cx).await;
+        cx.update(|cx| {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.close_others(first, cx));
+        });
+        self.stage.rest(400, cx).await;
+        told
     }
 
     async fn scrolls(&self, part: &str, place: Place, cx: &mut AsyncApp) -> Result<Value> {

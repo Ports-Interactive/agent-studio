@@ -328,7 +328,7 @@ pub fn show_in_panel(tab: Tab, at: Option<At>, cx: &mut App) {
     let Place::Chat(chat) = place.clone() else {
         return;
     };
-    model.nav.update(cx, |nav, cx| nav.go(place, cx));
+    model.nav.update(cx, |nav, cx| nav.go_for(place, cx));
     model.frame.update(cx, |frame, cx| {
         frame.change_panel(
             &chat,

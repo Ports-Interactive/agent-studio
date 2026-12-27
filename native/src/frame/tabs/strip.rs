@@ -80,7 +80,10 @@ impl Strip {
     /// How much room has to follow `count` tabs, each `wide`, for the strip to stay scrolled so far.
     pub fn follows(&self, count: usize, wide: Pixels, past: Pixels) -> Pixels {
         let long = (wide + GAP) * count as f32 - GAP;
-        (past + self.view[1] - self.view[0] - long).max(px(0.))
+        match past > self.hair {
+            true => (past + self.view[1] - self.view[0] - long).max(px(0.)),
+            false => px(0.),
+        }
     }
 
     /// How far it can be scrolled.
@@ -330,8 +333,10 @@ mod tests {
             assert!(past <= long - px(500.), "{count} left it no room");
             assert_eq!(left(next, past), there);
         }
-        // Where there is room for all of them nothing has to follow.
-        assert_eq!(strip(4, 406.).follows(4, px(100.), px(0.)), px(0.));
+        // Where there is room for all of them nothing has to follow, nor do fewer keep that.
+        for count in 1..=4 {
+            assert_eq!(strip(4, 406.).follows(count, px(100.), px(0.)), px(0.));
+        }
     }
 
     /// Or it would go back and forth under one that is held still.

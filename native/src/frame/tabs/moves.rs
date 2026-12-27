@@ -191,7 +191,7 @@ impl TopTabs {
                     }
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                    if phase.capture() {
+                    if phase.capture() && event.button == MouseButton::Left {
                         let _ = own.update(cx, |tabs, cx| tabs.drags(event.position.x, window, cx));
                         // The press that comes of it is heard first.
                         let tabs = own.clone();

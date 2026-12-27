@@ -336,6 +336,12 @@ fn the_others_wait_for_the_pointer_after_it_closed_one(cx: &mut TestAppContext) 
         click(&format!("close-tab-{gone}"), cx);
         assert!(are(of_six, cx), "{:?}", widths(cx));
         assert_eq!(place(&format!("close-tab-{next}"), cx), Some(at));
+        // The button for another follows the last of them.
+        let (last, new) = (*tabs(cx).last().unwrap(), place("new-tab", cx).unwrap());
+        assert!(
+            near(new.left(), last.right() + px(4.)),
+            "{new:?} after {last:?}"
+        );
     }
     // Another that opens has all of them take the room at once, with the pointer still there.
     click("new-tab", cx);
@@ -377,10 +383,11 @@ fn the_next_closes_where_one_did_at_the_end_too(cx: &mut TestAppContext) {
     let cx = with_tabs(14, cx);
     let all = ids(cx);
     let at = place(&format!("close-tab-{}", all[10]), cx).unwrap();
-    for gone in 10..13 {
-        assert_eq!(place(&format!("close-tab-{}", all[gone]), cx), Some(at));
-        click(&format!("close-tab-{}", all[gone]), cx);
-        assert!(!ids(cx).contains(&all[gone]));
+    for gone in &all[10..13] {
+        let close = format!("close-tab-{gone}");
+        assert_eq!(place(&close, cx), Some(at));
+        click(&close, cx);
+        assert!(!ids(cx).contains(gone));
     }
     // The last of them leaves its place to the one before, here with the middle button.
     let last = place(&format!("close-tab-{}", all[13]), cx).unwrap();

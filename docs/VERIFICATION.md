@@ -1,5 +1,15 @@
 # Verification — 2026-09-08
 
+## A reply that goes on with the tasks of an earlier one records their plan — 2026-12-27
+
+Found in the 2.0 window, whose inbox showed no steps for some chats at work or waiting; the branch `2.0` records the rest. 1.x reads its agents with the same code.
+
+- Cause: Claude Code keeps its tasks for the whole session, and a call names only the one it changes. Each reply was read as if it began a session, so that one which went on with the tasks of an earlier reply recorded no plan: neither its row nor its footer told how far it was. In two weeks of the user's chats 42 replies ran so, one for eight and a half hours.
+- Change (`protocol/plan.rs`): such a reply records that plan whole, each task as it was told last, with its own tasks after it. A process keeps the plans its replies made, a fresh one reads them from the saved chat, and an imported reply has those of the ones before it. One that makes tasks of its own alone has those alone, as before. Of two plans with a task in common the later one stands for both, since a session that begins anew numbers its tasks from the first again. An update of a task that is not there, which Claude Code refuses without calling it an error, is recorded as failed.
+- Tests: the decoder by itself; two replies on one process of a stand-in for the CLI, and one on a new process, which knows the tasks from the saved chat; an imported session; a refused update. On `2.0` a real Claude (Haiku) ended a task it had made before the app started again.
+- Checks: 320 of the core's tests, those of the protocol, saved chats, the runner, imports, parked processes, the turns those begin and sends; Clippy with warnings denied on every target; `cargo fmt --check`; the unit tests that read the rules. GPT-6.3-Astra reviewed the change three times.
+- Not exercised: a reply of before this change that changed tasks and told of none leaves nobody knowing how they stand, so the plans before it are let go of, and the next reply that goes on with them shows none, as until now.
+
 ## A rewind leaves the artifact beside the chat open — 2026-12-26
 
 The user reported, of the 2.0 window: "On rewind it seems like it's closing the opened artifact, can you investigate that, if that's the case, fix it?" 1.x's page did so too, in code of its own; the branch `2.0` records the window's.

@@ -3800,9 +3800,8 @@ async function executeJob(job: RelayJob, resumed = false) {
     let connection = fleet?.connections.find(
       (c) => c.id === connectionId && owned(c.environmentId),
     );
-    // Folders and screens belong to an environment of this computer rather than an account.
-    const byEnvironment =
-      job.method === 'folders' || job.method === 'screens' || job.method === 'repository';
+    // Folders, screens and memories belong to an environment of this computer rather than an account.
+    const byEnvironment = ['folders', 'screens', 'repository', 'memories'].includes(job.method);
     // An account another device has just added here reaches this computer with a sync that may
     // come after the request.
     for (let wait = 0; !byEnvironment && !connection && typeof connectionId === 'string'; wait++) {

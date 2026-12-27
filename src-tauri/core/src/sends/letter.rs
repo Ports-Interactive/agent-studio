@@ -407,7 +407,7 @@ pub struct Standing {
     pub rewound: bool,
     pub settings: Value,
     pub place: Option<Place>,
-    /// Its last message, without its blocks and file changes, which a long reply holds thousands of.
+    /// Its last message, without the work it recorded, which a long reply holds thousands of.
     pub last: Value,
     /// A reply among its last messages runs, or was left running by whoever ran it.
     pub running: bool,
@@ -430,7 +430,9 @@ impl Standing {
             Some(Value::Object(
                 fields
                     .iter()
-                    .filter(|(name, _)| name != "blocks" && name != "fileChanges")
+                    .filter(|(name, _)| {
+                        !matches!(name.as_str(), "blocks" | "fileChanges" | "memory")
+                    })
                     .filter_map(|(name, value)| {
                         Some((name.clone(), serde_json::from_str(value.get()).ok()?))
                     })

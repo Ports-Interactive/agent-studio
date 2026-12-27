@@ -22,7 +22,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Instant,
+    time::{Instant, SystemTime},
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -145,7 +145,20 @@ pub fn key_of(path: &str) -> String {
         let kept = file_name(folder).eq_ignore_ascii_case("memory");
         kept.then(|| format!("{project}{}", &path[folder.len()..]))
     });
-    key.unwrap_or(path).to_lowercase()
+    // Windows names a file alike in any case, and Git Bash writes its drives as folders. A project's
+    // key begins with its drive.
+    let drive = |text: &str| {
+        let text = text.as_bytes();
+        let own = |at: usize| text.get(at).is_some_and(u8::is_ascii_alphabetic);
+        own(0) && matches!(text.get(1..3), Some(b":/" | b"--"))
+            || text.first() == Some(&b'/') && own(1) && text.get(2) == Some(&b'/')
+    };
+    let windows = path.starts_with("//") || drive(&path) || key.as_deref().is_some_and(drive);
+    let key = key.unwrap_or(path);
+    match windows {
+        true => key.to_lowercase(),
+        false => key,
+    }
 }
 
 /// What a memory's file says of itself, `description` in its head, and its text below that.
@@ -302,6 +315,7 @@ enum Told {
     Begins {
         id: String,
         at: Option<u64>,
+        since: SystemTime,
         command: String,
     },
     Ended(String),
@@ -327,12 +341,13 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Reply {
-    /// Follows the reply `run`, whose CLI runs in the WSL distribution `wsl` if in any, and tells
-    /// what it records through `tell`. The files are looked at one after another, away from the
-    /// reply, which waits for none of it but at its end.
+    /// Follows the reply `run`, whose CLI runs in the WSL distribution `wsl` if in any and in the
+    /// folder `cwd`, and tells what it records through `tell`. The files are looked at one after
+    /// another, away from the reply, which waits for none of it but at its end.
     pub fn new(
         run: &str,
         wsl: Option<String>,
+        cwd: Option<String>,
         began: Instant,
         tell: impl Fn(RunEvent) + Send + Sync + 'static,
     ) -> Self {
@@ -347,41 +362,57 @@ impl Reply {
         };
         let (record, tell) = (own.record.clone(), own.tell.clone());
         tokio::spawn(async move {
-            let mut watch = Some(watch::Watch::default());
+            let mut watch = Some(watch::Watch::new(wsl.clone(), cwd));
             while let Some(told) = told.recv().await {
-                let (folder, look) = match told {
+                let Some(mut own) = watch.take() else { break };
+                let looked = match told {
                     Told::Last(heard) => {
                         let _ = heard.send(());
+                        watch = Some(own);
                         continue;
                     }
-                    Told::Folder(folder) => (Some(folder), None),
-                    Told::Begins { id, at, command } => (None, Some((id, Some((at, command))))),
-                    Told::Ended(id) => (None, Some((id, None))),
-                };
-                let Some(mut own) = watch.take() else { break };
-                // A folder a command named by a path of its own is found as one is looked for.
-                let named: Vec<String> = match (&folder, &look) {
-                    (Some(folder), _) => vec![folder.clone()],
-                    (None, Some((_, Some((_, command))))) => watch::folders_in(command),
-                    _ => vec![],
-                };
-                for folder in named {
-                    if !own.knows(&folder) {
-                        let here = files::here(wsl.as_deref(), &folder).await;
-                        own.folder(&folder, here);
-                    }
-                }
-                let looked = crate::panics::spawn_blocking(move || {
-                    let wrote = match look {
-                        Some((id, Some((at, command)))) => {
-                            own.begins(&id, at, &command);
-                            vec![]
+                    Told::Folder(folder) => {
+                        if !own.knows(&folder) {
+                            let here = files::here(wsl.as_deref(), &folder).await;
+                            own.folder(&folder, here);
                         }
-                        Some((id, None)) => own.ended(&id),
-                        None => vec![],
-                    };
-                    (own, wrote)
-                });
+                        watch = Some(own);
+                        continue;
+                    }
+                    Told::Begins {
+                        id,
+                        at,
+                        since,
+                        command,
+                    } => {
+                        let read = crate::panics::spawn_blocking(move || {
+                            let texts = own.texts(&command);
+                            (own, texts)
+                        });
+                        let Ok((mut own, texts)) = read.await else {
+                            break;
+                        };
+                        if own.wants_home(&texts) {
+                            let home = files::home(wsl.as_deref()).await;
+                            own.home(home.unwrap_or_default());
+                        }
+                        // A folder named by a path of its own is found as one is looked for.
+                        for folder in own.folders_in(&texts) {
+                            if !own.knows(&folder) {
+                                let here = files::here(wsl.as_deref(), &folder).await;
+                                own.folder(&folder, here);
+                            }
+                        }
+                        crate::panics::spawn_blocking(move || {
+                            own.begins(&id, at, since, &texts);
+                            (own, vec![])
+                        })
+                    }
+                    Told::Ended(id) => crate::panics::spawn_blocking(move || {
+                        let wrote = own.ended(&id);
+                        (own, wrote)
+                    }),
+                };
                 let Ok((own, wrote)) = looked.await else {
                     break;
                 };
@@ -507,6 +538,7 @@ impl Reply {
                 let _ = self.looks.send(Told::Begins {
                     id: tool.id.clone(),
                     at: tool.start_ms,
+                    since: SystemTime::now(),
                     command: command.to_owned(),
                 });
             }

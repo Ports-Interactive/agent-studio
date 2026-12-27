@@ -132,7 +132,7 @@ fn answers(disk: Disk) -> impl Fn(&Value) -> Result<Value, String> + Send + Sync
             "forget" => {
                 same(&disk)?;
                 let gone = disk.remove(&text("path"));
-                json!({ "text": gone, "listed": { "at": 0, "was": "- [Wind](wind.md)" } })
+                json!({ "text": gone, "listed": [{ "at": 0, "was": "- [Wind](wind.md)" }] })
             }
             _ => {
                 disk.insert(text("path"), text("text"));
@@ -186,6 +186,10 @@ fn a_reply_tells_the_skills_and_memories_it_knew(cx: &mut TestAppContext) {
         // Another project's instructions say nothing of themselves: where they lie tells of them.
         "CLAUDE.md, D:/other/CLAUDE.md",
     ] {
+        assert!(told.contains(&line.to_owned()), "{line}: {told:#?}");
+    }
+    // Which one a button beside a row is of is told with what it does.
+    for line in ["Edit wind", "Forget wind", "Edit tides"] {
         assert!(told.contains(&line.to_owned()), "{line}: {told:#?}");
     }
     // Two that were opened in the same second say it once.
@@ -258,7 +262,8 @@ fn a_memory_opens_with_its_text_and_leads_to_others(cx: &mut TestAppContext) {
     desk.click("panel/back");
     assert_eq!(desk.at().1, Some(At::of("reply", "one")));
     // A project's own instructions are not changed here.
-    desk.click("tab/This reply");
+    desk.click("tab/Work");
+    desk.click("tab/Memory");
     desk.click("knew/CLAUDE.md");
     desk.is_seen("Be kind.");
     assert!(!desk.is_shown("memory/edit") && !desk.is_shown("memory/forget"));
@@ -297,12 +302,27 @@ fn a_memory_is_changed_and_never_over_what_another_wrote(cx: &mut TestAppContext
     assert_eq!(disk.lock().unwrap()[&own], "Theirs.");
     desk.click("memory/save");
     assert_eq!(disk.lock().unwrap()[&own], "Mine.");
+    // What is typed while it is being saved stays, to be saved over that.
+    desk.click("memory/edit");
+    types(&mut desk, "One.");
+    desk.staged.holds("manage_memories");
+    desk.click("memory/save");
+    desk.is_seen("Saving\u{2026}");
+    types(&mut desk, "One. Two.");
+    desk.staged.lets_go("manage_memories");
+    settle(desk.cx);
+    assert_eq!(disk.lock().unwrap()[&own], "One.");
+    desk.is_seen("One. Two.");
+    desk.click("memory/save");
+    assert_eq!(disk.lock().unwrap()[&own], "One. Two.");
+    assert!(!desk.is_shown("memory/save"));
+
     // Let go of, nothing of it is written.
     desk.click("memory/edit");
     types(&mut desk, "No.");
     desk.click("memory/cancel");
-    desk.is_seen("Mine.");
-    assert_eq!(disk.lock().unwrap()[&own], "Mine.");
+    desk.is_seen("One. Two.");
+    assert_eq!(disk.lock().unwrap()[&own], "One. Two.");
 }
 
 #[gpui_kit::test]
@@ -324,8 +344,25 @@ fn a_memory_is_forgotten_and_brought_back(cx: &mut TestAppContext) {
     assert_eq!(disk.lock().unwrap()[&own], was);
     let asked = desk.asked("manage_memories");
     assert_eq!(asked["request"]["op"], "restore");
-    assert_eq!(asked["request"]["listed"]["was"], "- [Wind](wind.md)");
+    assert_eq!(asked["request"]["listed"][0]["was"], "- [Wind](wind.md)");
     assert!(desk.is_shown("knew/wind/forget"));
+
+    // A list that could not be changed is told of, with the way back beside it.
+    desk.staged.answers("manage_memories", {
+        let answers = answers(disk.clone());
+        move |asked| {
+            let mut answer = answers(asked)?;
+            if asked["request"]["op"] == "forget" {
+                answer["listed"] = json!([]);
+                answer["trouble"] = "MEMORY.md still names it.".into();
+            }
+            Ok(answer)
+        }
+    });
+    desk.click("knew/wind/forget");
+    desk.click("sure/yes");
+    desk.is_seen("Forgotten. MEMORY.md still names it.");
+    desk.click("toast-way");
 
     // One that was changed since it was read stays, and says why.
     disk.lock().unwrap().insert(own.clone(), "Theirs.".into());
@@ -365,6 +402,7 @@ fn all_that_a_chat_knew_is_there_once(cx: &mut TestAppContext) {
 fn a_long_list_is_found_through(cx: &mut TestAppContext) {
     let disk = disk();
     let blocks = (0..12).map(|at| opens(&format!("o{at}"), at * 1000, &format!("note-{at}")));
+    let blocks = blocks.chain([skill("s", 90, "draw")]);
     for at in 0..12 {
         let about = if at == 7 { "Of anchors" } else { "Of ropes" };
         let text = format!("---\ndescription: {about}\n---\nText\n");
@@ -384,9 +422,121 @@ fn a_long_list_is_found_through(cx: &mut TestAppContext) {
     desk.cx.simulate_input("anchor");
     settle(desk.cx);
     assert!(desk.is_shown("knew/note-7") && !desk.is_shown("knew/note-6"));
+    assert!(!desk.is_shown("knew/draw"));
     desk.cx.simulate_input("s of steel");
     settle(desk.cx);
     desk.is_seen("Nothing found.");
+    // A skill is found as well, by its name and by what it is about.
+    crate::testing::choose_all(desk.cx);
+    desk.cx.simulate_input("how to dr");
+    settle(desk.cx);
+    assert!(desk.is_shown("knew/draw") && !desk.is_shown("knew/note-7"));
+}
+
+/// A chat that went on with an account of WSL: each reply's files are those of the environment that ran it.
+#[gpui_kit::test]
+fn a_reply_names_the_files_of_the_account_that_ran_it(cx: &mut TestAppContext) {
+    let (disk, linux) = (
+        disk(),
+        "/home/me/.claude/projects/-mnt-c-harbour/memory/wind.md",
+    );
+    disk.lock()
+        .unwrap()
+        .insert(linux.into(), "Of Linux.".into());
+    let with = |id: &str, account: &str, blocks: Value| {
+        let mut own = reply(id, json!({ "blocks": blocks }));
+        own["settings"]["connectionId"] = account.into();
+        own
+    };
+    let messages = json!([
+        with(
+            "one",
+            "own",
+            json!([opens("a", 1_000, "wind"), skill("s", 900, "draw")])
+        ),
+        with(
+            "two",
+            "linux",
+            json!([call("b", 2_000, json!({ "path": linux }))])
+        ),
+        // Its account is gone: the chat's own environment has them.
+        with("three", "gone", json!([opens("c", 3_000, "tides")])),
+    ]);
+    let mut all = workspace(vec![chat("first", "First", messages)], json!({}));
+    let add = |all: &mut Value, list: &str, own: Value| {
+        all["fleet"][list].as_array_mut().unwrap().push(own);
+    };
+    let ubuntu = json!({ "id": "ubuntu", "computerId": "here", "name": "Ubuntu",
+        "platform": "wsl", "discoveredOn": "here" });
+    add(&mut all, "environments", ubuntu);
+    let linux_account = json!({ "id": "linux", "environmentId": "ubuntu", "accountId": ACCOUNT,
+        "profile": "existing" });
+    add(&mut all, "connections", linux_account);
+    let nothing: Rc<Main> = Rc::new(|_, _, _| Vec::new());
+    let kept = disk.clone();
+    let answers = move |staged: &Staged| staged.answers("manage_memories", answers(kept));
+    let mut desk = open_with(all, "first", answers, nothing, cx);
+    desk.click("tab/Memory");
+    desk.click("tab/Whole chat");
+    let asked = |desk: &Desk| {
+        let asked = desk.staged.asked("manage_memories").into_iter();
+        let asked = asked.map(|asked| {
+            let request = &asked["request"];
+            let named = request["paths"].as_array().or(request["names"].as_array());
+            let named = named
+                .unwrap()
+                .iter()
+                .map(|own| own.as_str().unwrap().to_owned());
+            let environment = asked["environmentId"].as_str().unwrap().to_owned();
+            (environment, named.collect::<Vec<_>>())
+        });
+        asked.collect::<Vec<_>>()
+    };
+    let all = asked(&desk);
+    let is_asked = |environment: &str, names: &[String]| {
+        let of = |own: &(String, Vec<String>)| own.0 == environment && own.1 == names;
+        assert!(all.iter().any(of), "{environment} {names:?}: {all:#?}");
+    };
+    is_asked("ubuntu", &[linux.to_owned()]);
+    is_asked(
+        "here",
+        &["tides", "wind"].map(|name| format!("{KEPT}\\{name}.md")),
+    );
+    is_asked("here", &["draw".to_owned()]);
+    // Two of one name, each with its own text.
+    assert!(
+        !all.iter()
+            .any(|(_, names)| names.contains(&linux.to_owned()) && names.len() > 1)
+    );
+    desk.cx.update(|_, cx| {
+        let at = At::of("memory", format!("two/{linux}"));
+        crate::frame::show_in_panel(Tab::Memory, Some(at), cx);
+    });
+    settle(desk.cx);
+    desk.is_seen("Of Linux.");
+    let last = asked(&desk).pop().unwrap();
+    assert_eq!(last, ("ubuntu".to_owned(), vec![linux.to_owned()]));
+}
+
+/// After all of the chat the reply shows again that was chosen before, and not the last one.
+#[gpui_kit::test]
+fn all_of_a_chat_leads_back_to_the_reply_that_was_chosen(cx: &mut TestAppContext) {
+    let disk = disk();
+    let mut desk = open_over(&disk, chat_that_knew(), cx);
+    desk.cx.update(|_, cx| {
+        crate::frame::show_in_panel(Tab::Memory, Some(At::of("reply", "one")), cx);
+    });
+    settle(desk.cx);
+    desk.click("tab/Whole chat");
+    assert_eq!(desk.at(), (Tab::Memory, None));
+    // Again it changes nothing.
+    desk.click("tab/Whole chat");
+    desk.click("tab/This reply");
+    assert_eq!(desk.at(), (Tab::Memory, Some(At::of("reply", "one"))));
+    // With none chosen it is the last that knew something.
+    desk.click("tab/Work");
+    desk.click("tab/Memory");
+    desk.is_seen("harbours");
 }
 
 /// A reader who took the tab away has the memories that were written among the changes, as before.
@@ -401,6 +551,18 @@ fn without_its_tab_memories_stand_among_the_changes(cx: &mut TestAppContext) {
     desk.arranges(|own| own.tabs.retain(|tab| *tab != Tab::Memory));
     assert!(desk.is_shown(&row));
     desk.is_seen("Memories");
+    // The names under a reply lead there all the same, and closing that to the tabs there are.
+    for at in [At::of("reply", "two"), memory("two", "wind")] {
+        desk.cx.update(|_, cx| {
+            crate::frame::show_in_panel(Tab::Memory, Some(at.clone()), cx);
+        });
+        settle(desk.cx);
+        assert_eq!(desk.at(), (Tab::Memory, Some(at)));
+        desk.is_seen("Where it blows");
+    }
+    desk.click("panel/back");
+    desk.click("tab/Work");
+    assert_eq!(desk.at(), (Tab::Work, None));
 }
 
 #[gpui_kit::test]

@@ -15,8 +15,8 @@ use crate::{
     text::markdown,
     ui::made_of,
     work::{
-        changes::{ChangeKind, relative_path},
-        known::{self, Given, Known, Memory, Skill, Whole, Written},
+        changes::{ChangeKind, path_key, relative_path},
+        known::{self, Given, Known, Memory, Skill, Used, Whole, Written},
     },
 };
 use agent_studio_core::memories;
@@ -31,7 +31,7 @@ use std::{
     rc::Rc,
 };
 
-/// From how many memories on the chat's have a field to find by.
+/// From how many skills and memories on the chat's have a field to find by.
 const LONG: usize = 9;
 /// How long what was read stands before it is read again as it shows, in milliseconds: another chat may
 /// write the same memory.
@@ -48,7 +48,8 @@ struct File {
     error: Option<SharedString>,
 }
 
-/// A file by the computer it lies on and what tells it from the others there.
+/// A file by the environment that has it and what tells it from the others there: accounts that share no
+/// folder may each have one of the same name.
 type Key = (SharedString, SharedString);
 
 /// A memory its reader is changing. What they wrote stays until it is saved or let go of, wherever they
@@ -68,6 +69,8 @@ struct Edit {
 pub struct Shows {
     /// All of the chat's rather than those of one reply.
     whole: bool,
+    /// The reply that was chosen in a chat before all of that showed.
+    from: Option<(SharedString, At)>,
     find: Option<Entity<InputState>>,
     files: HashMap<Key, File>,
     /// What each place had read last, by what it showed, and when.
@@ -85,29 +88,71 @@ pub struct Shows {
 
 // ── Where they lie ──────────────────────────────────────────────────────
 
-/// The computer that has the chat's memories, and which of its environments.
-fn place(of: &Of, cx: &App) -> Option<(Host, SharedString)> {
-    let chat = of.chat.read(cx);
-    let workspace = cx.model().workspace.read(cx);
-    let environment = match &chat.location {
-        Some(location) => location.environment_id.clone(),
-        None => {
-            let id = chat.settings.connection_id.as_deref()?;
-            let connection = workspace.settings().fleet.connection(id)?;
-            connection.environment_id.clone()
+/// What has the files a reply names: a computer, and which of its environments, none where nothing tells.
+#[derive(Clone)]
+struct Home {
+    host: Host,
+    environment: SharedString,
+}
+
+impl Home {
+    /// Where `account` runs, which wrote a reply: a chat may go on with one of WSL, which has memories of
+    /// its own. Where that account is gone, what runs the chat's CLIs.
+    fn of(of: &Of, account: Option<&str>, cx: &App) -> Self {
+        let chat = of.chat.read(cx);
+        let workspace = cx.model().workspace.read(cx);
+        let runs = |account: Option<&str>| {
+            let own = workspace.settings().fleet.connection(account?)?;
+            Some(own.environment_id.clone())
+        };
+        let folder = chat.location.as_ref().map(|own| own.execution().clone());
+        let own = runs(account).or(folder);
+        let own = own.or_else(|| runs(chat.settings.connection_id.as_deref()));
+        let environment = own.unwrap_or_default();
+        let host = workspace.host_of_environment(&environment);
+        Self { host, environment }
+    }
+
+    fn of_reply(of: &Of, reply: &str, cx: &App) -> Self {
+        let message = of.chat.read(cx).message(reply);
+        let settings = message.and_then(|own| own.settings.as_ref());
+        let account = settings.and_then(|own| own.connection_id.clone());
+        Self::of(of, account.as_deref(), cx)
+    }
+
+    fn key(&self, path: &str) -> Key {
+        let path = memories::watch::from_git_bash(path);
+        (self.environment.clone(), path_key(&path).into())
+    }
+
+    /// One a reply named by its file goes by that, and another by where its chat looks for it.
+    fn key_of_skill(&self, own: &Skill, folder: Option<&str>) -> Key {
+        match &own.path {
+            Some(path) => self.key(path),
+            None => {
+                let place = format!("skill:{}:{}", folder.unwrap_or_default(), own.name);
+                (self.environment.clone(), place.into())
+            }
         }
-    };
-    Some((workspace.host_of_environment(&environment), environment))
-}
+    }
 
-fn key(of: &Of, path: &str, cx: &App) -> Option<Key> {
-    let (_, environment) = place(of, cx)?;
-    Some((environment, memories::key_of(path).into()))
-}
+    /// What is said of a file nothing has: the chat has no folder, and the accounts it had are gone.
+    fn lacks(&self) -> Option<SharedString> {
+        let none = self.environment.is_empty();
+        none.then(|| "The account that had it is gone.".into())
+    }
 
-fn key_of_skill(of: &Of, name: &str, cx: &App) -> Option<Key> {
-    let (_, environment) = place(of, cx)?;
-    Some((environment, format!("skill:{name}").into()))
+    /// Asks it about its memories.
+    fn call<T: serde::de::DeserializeOwned + Send + 'static>(
+        &self,
+        request: Value,
+        cx: &App,
+    ) -> futures::future::BoxFuture<'static, Result<T, String>> {
+        let args = json!({ "environmentId": self.environment, "request": request });
+        cx.model()
+            .client
+            .at::<T>(&self.host, "manage_memories", args)
+    }
 }
 
 /// Whether a memory is one of a folder agents keep theirs in, which its reader may change here. A
@@ -120,21 +165,17 @@ fn can_forget(path: &str) -> bool {
     is_kept(path) && !memories::is_list(path)
 }
 
-/// Asks the chat's computer about its memories.
-fn call<T: serde::de::DeserializeOwned + Send + 'static>(
-    of: &Of,
-    request: Value,
-    cx: &App,
-) -> Option<futures::future::BoxFuture<'static, Result<T, String>>> {
-    let (host, environment) = place(of, cx)?;
-    let args = json!({ "environmentId": environment, "request": request });
-    Some(cx.model().client.at::<T>(&host, "manage_memories", args))
-}
-
 /// Has the files `keys` name read by `request`, once for each `version` of what `shown` shows, and again
 /// where that was a while ago.
-fn read(of: &Of, shown: SharedString, version: u64, keys: Vec<Key>, request: Value, cx: &mut App) {
-    if keys.is_empty() {
+fn read(
+    of: &Of,
+    home: &Home,
+    (shown, version): (SharedString, u64),
+    keys: Vec<Key>,
+    request: Value,
+    cx: &mut App,
+) {
+    if keys.is_empty() || home.environment.is_empty() {
         return;
     }
     let now = cx.now();
@@ -142,9 +183,7 @@ fn read(of: &Of, shown: SharedString, version: u64, keys: Vec<Key>, request: Val
     if known.is_some_and(|(was, at)| *was == version && now - at < AGAIN) {
         return;
     }
-    let Some(asked) = call::<Vec<File>>(of, request, cx) else {
-        return;
-    };
+    let asked = home.call::<Vec<File>>(request, cx);
     of.side.update(cx, |side, cx| {
         side.memory.asked.insert(shown.clone(), (version, now));
         cx.spawn(async move |side, cx| {
@@ -190,27 +229,32 @@ impl Shows {
     }
 }
 
-/// Has what each of these memories is about read, as `shown` shows them.
-fn read_abouts(of: &Of, shown: SharedString, paths: Vec<SharedString>, cx: &mut App) {
-    let keys = paths.iter().filter_map(|path| key(of, path, cx)).collect();
+/// Has what each of these files is about read, as `shown` shows them.
+fn read_abouts(of: &Of, home: &Home, shown: &str, paths: Vec<SharedString>, cx: &mut App) {
+    let keys = paths.iter().map(|path| home.key(path)).collect();
+    let shown = format!("{}/{shown}", home.environment).into();
     let version = made_of(&paths);
     let request = json!({ "op": "read", "paths": paths });
-    read(of, shown, version, keys, request, cx);
+    read(of, home, (shown, version), keys, request, cx);
 }
 
-/// Has the skills `skills` found and read.
-fn read_skills(of: &Of, shown: SharedString, skills: &[Skill], cx: &mut App) {
-    let names: Vec<&SharedString> = skills.iter().map(|own| &own.name).collect();
-    let keys = names
-        .iter()
-        .filter_map(|name| key_of_skill(of, name, cx))
-        .collect();
+/// Has the skills `skills` read: those a reply named by their files there, and the others where the
+/// chat's agent finds them.
+fn read_skills(of: &Of, home: &Home, shown: &str, skills: &[&Skill], cx: &mut App) {
+    let paths = skills.iter().filter_map(|own| own.path.clone()).collect();
+    read_abouts(of, home, &format!("{shown}/files"), paths, cx);
+    let folder = changes::folder(of, cx);
+    let named = skills.iter().filter(|own| own.path.is_none());
+    let (names, keys): (Vec<&SharedString>, Vec<Key>) = named
+        .map(|own| (&own.name, home.key_of_skill(own, folder.as_deref())))
+        .unzip();
+    let shown = format!("{}/{shown}", home.environment).into();
     let version = made_of(&names);
     let mut request = json!({ "op": "skills", "names": names });
-    if let Some(folder) = changes::folder(of, cx) {
+    if let Some(folder) = folder {
         request["folder"] = json!(folder);
     }
-    read(of, shown, version, keys, request, cx);
+    read(of, home, (shown, version), keys, request, cx);
 }
 
 // ── What a press does ───────────────────────────────────────────────────
@@ -248,47 +292,47 @@ pub fn before(side: &Entity<Side>, chat: &SharedString, at: &At, cx: &mut App) -
 
 /// Has the memory at `path` changed, once its text is there.
 fn edit(of: &Of, reply: &SharedString, path: &SharedString, cx: &mut App) {
-    let own = key(of, path, cx);
-    Side::change(&of.side, cx, |side| side.memory.next = own);
+    let own = Home::of_reply(of, reply, cx).key(path);
+    Side::change(&of.side, cx, |side| side.memory.next = Some(own));
     show(&of.id, at_memory(reply, path), cx);
 }
 
 /// Asks before the memory is deleted, and offers it back after.
-fn forget(of: &Of, memory: &Memory, window: &mut Window, cx: &mut App) {
+fn forget(of: &Of, home: &Home, memory: &Memory, window: &mut Window, cx: &mut App) {
     let project = memory.path.replace('\\', "/").contains("/projects/");
     let whose = if project { "project" } else { "agent" };
     let text = format!(
         "\u{201c}{}\u{201d} is deleted from the memories of its {whose}.",
         memory.name
     );
-    let (of, path) = (of.clone(), memory.path.clone());
+    let (of, home, path) = (of.clone(), home.clone(), memory.path.clone());
     sure("Forget this memory?", "Forget")
         .text(text)
         .danger()
-        .ask(move |_, cx| forgets(&of, &path, cx), window, cx);
+        .ask(move |_, cx| forgets(&of, &home, &path, cx), window, cx);
 }
 
 #[derive(Deserialize)]
 struct Forgotten {
     text: SharedString,
+    /// The lines of its folder's list that named it.
     #[serde(default)]
     listed: Value,
+    /// What went otherwise than it should.
+    trouble: Option<SharedString>,
 }
 
-fn forgets(of: &Of, path: &SharedString, cx: &mut App) {
-    let Some(own) = key(of, path, cx) else {
-        return;
-    };
+fn forgets(of: &Of, home: &Home, path: &SharedString, cx: &mut App) {
+    let own = home.key(path);
     let known = of.side.read(cx).memory.files.get(&own);
     let was = known.and_then(|file| file.version.clone());
-    let (of, path) = (of.clone(), path.clone());
+    let (of, home, path) = (of.clone(), home.clone(), path.clone());
     cx.spawn(async move |cx| {
         let was = match was {
             Some(was) => Ok(was),
             None => {
                 let request = json!({ "op": "read", "paths": [path] });
-                let asked = cx.update(|cx| call::<Vec<File>>(&of, request, cx));
-                let Some(asked) = asked else { return };
+                let asked = cx.update(|cx| home.call::<Vec<File>>(request, cx));
                 let read = asked.await.map(|files| files.into_iter().next());
                 read.and_then(|file| {
                     let file = file.unwrap_or_default();
@@ -300,8 +344,7 @@ fn forgets(of: &Of, path: &SharedString, cx: &mut App) {
         let answer = match was {
             Ok(was) => {
                 let request = json!({ "op": "forget", "path": path, "was": was });
-                let asked = cx.update(|cx| call::<Forgotten>(&of, request, cx));
-                let Some(asked) = asked else { return };
+                let asked = cx.update(|cx| home.call::<Forgotten>(request, cx));
                 asked.await
             }
             Err(error) => Err(error),
@@ -320,11 +363,15 @@ fn forgets(of: &Of, path: &SharedString, cx: &mut App) {
                 if let Some(at) = shown {
                     goes_back(&of.side, &of.id, &at, cx);
                 }
+                let says = match &gone.trouble {
+                    Some(trouble) => format!("Forgotten. {trouble}").into(),
+                    None => SharedString::from("Forgotten."),
+                };
                 let gone = Rc::new(gone);
                 let back = move |_: &mut Window, cx: &mut App| {
-                    brings_back(&of, &path, own.clone(), &gone, cx);
+                    brings_back(&of, &home, &path, own.clone(), &gone, cx);
                 };
-                kit::tell_with("Forgotten.", "Undo", back, cx);
+                kit::tell_with(says, "Undo", back, cx);
             }
             Err(error) => {
                 // What it is now shows, for it to be forgotten as that.
@@ -336,22 +383,40 @@ fn forgets(of: &Of, path: &SharedString, cx: &mut App) {
     .detach();
 }
 
-fn brings_back(of: &Of, path: &SharedString, own: Key, gone: &Forgotten, cx: &mut App) {
+/// A memory that came back, and what went otherwise than it should.
+#[derive(Deserialize)]
+struct Back {
+    #[serde(flatten)]
+    file: File,
+    trouble: Option<SharedString>,
+}
+
+fn brings_back(
+    of: &Of,
+    home: &Home,
+    path: &SharedString,
+    own: Key,
+    gone: &Forgotten,
+    cx: &mut App,
+) {
     let mut request = json!({ "op": "restore", "path": path, "text": gone.text });
     if !gone.listed.is_null() {
         request["listed"] = gone.listed.clone();
     }
-    let Some(asked) = call::<File>(of, request, cx) else {
-        return;
-    };
+    let asked = home.call::<Back>(request, cx);
     let side = of.side.clone();
     cx.spawn(async move |cx| {
         let answer = asked.await;
         cx.update(|cx| match answer {
-            Ok(file) => Side::change(&side, cx, |side| {
-                side.memory.forgotten.remove(&own);
-                side.memory.files.insert(own, file);
-            }),
+            Ok(back) => {
+                Side::change(&side, cx, |side| {
+                    side.memory.forgotten.remove(&own);
+                    side.memory.files.insert(own, back.file);
+                });
+                if let Some(trouble) = back.trouble {
+                    kit::tell(trouble, cx);
+                }
+            }
             Err(error) => kit::tell(error, cx),
         });
     })
@@ -366,23 +431,23 @@ pub fn goes_back(side: &Entity<Side>, chat: &SharedString, at: &At, cx: &mut App
     }
 }
 
-/// Saves what was made of a memory in its place, unless that is another by now.
-fn saves(of: &Of, own: &Key, cx: &mut App) {
+/// Saves what was made of a memory in its place, unless that is another by now. What its reader types while
+/// that is under way stays theirs to save.
+fn saves(of: &Of, home: &Home, own: &Key, cx: &mut App) {
     let shows = &of.side.read(cx).memory;
     let Some(edit) = shows.edits.get(own).filter(|edit| !edit.saving) else {
         return;
     };
-    let text = edit.area.read(cx).value().to_string();
+    let typed = edit.area.clone();
+    let sent = typed.read(cx).value();
     let text = match edit.crlf {
-        true => text.replace("\r\n", "\n").replace('\n', "\r\n"),
-        false => text,
+        true => sent.replace("\r\n", "\n").replace('\n', "\r\n"),
+        false => sent.to_string(),
     };
     let request = json!({ "op": "write", "path": edit.path, "text": text, "was": edit.was });
     let path = edit.path.clone();
-    let Some(asked) = call::<File>(of, request, cx) else {
-        return;
-    };
-    let (of, own) = (of.clone(), own.clone());
+    let asked = home.call::<File>(request, cx);
+    let (of, home, own) = (of.clone(), home.clone(), own.clone());
     let set = own.clone();
     Side::change(&of.side, cx, |side| {
         if let Some(edit) = side.memory.edits.get_mut(&set) {
@@ -396,26 +461,28 @@ fn saves(of: &Of, own: &Key, cx: &mut App) {
             Ok(_) => None,
             Err(_) => {
                 let request = json!({ "op": "read", "paths": [path], "whole": true });
-                let asked = cx.update(|cx| call::<Vec<File>>(&of, request, cx));
-                match asked {
-                    Some(asked) => asked.await.ok().and_then(|files| files.into_iter().next()),
-                    None => None,
-                }
+                let asked = cx.update(|cx| home.call::<Vec<File>>(request, cx));
+                asked.await.ok().and_then(|files| files.into_iter().next())
             }
         };
         cx.update(|cx| {
             let saved = answer.is_ok();
+            let went_on = typed.read(cx).value() != sent;
             Side::change(&of.side, cx, |side| {
                 let shows = &mut side.memory;
-                match answer {
-                    Ok(file) => {
+                let edit = shows.edits.get_mut(&own);
+                match (answer, edit) {
+                    (Ok(file), Some(edit)) if went_on => {
+                        edit.saving = false;
+                        edit.was = file.version.clone().unwrap_or_default();
+                        shows.files.insert(own, file);
+                    }
+                    (Ok(file), _) => {
                         shows.edits.remove(&own);
                         shows.files.insert(own, file);
                     }
-                    Err(error) => {
-                        let Some(edit) = shows.edits.get_mut(&own) else {
-                            return;
-                        };
+                    (Err(_), None) => {}
+                    (Err(error), Some(edit)) => {
                         edit.saving = false;
                         let version = now.as_ref().and_then(|file| file.version.clone());
                         let newer = version.filter(|version| *version != edit.was);
@@ -488,39 +555,41 @@ fn line(own: Line, opens: impl Fn(&mut App) + 'static) -> El {
 }
 
 /// What a file says it is about, or that it is gone.
-fn about(of: &Of, own: Option<Key>, cx: &App) -> Option<SharedString> {
+fn about(of: &Of, own: &Key, cx: &App) -> Option<SharedString> {
     let shows = &of.side.read(cx).memory;
-    let own = own?;
-    if shows.forgotten.contains(&own) {
+    if shows.forgotten.contains(own) {
         return Some("Deleted".into());
     }
-    let file = shows.files.get(&own)?;
+    let file = shows.files.get(own)?;
     let gone = file.error.is_some().then(|| "Deleted".into());
     file.about.clone().or(gone)
 }
 
-fn acts(of: &Of, reply: &SharedString, memory: &Memory, cx: &App) -> Option<El> {
-    let own = key(of, &memory.path, cx)?;
+fn acts(of: &Of, home: &Home, reply: &SharedString, memory: &Memory, cx: &App) -> Option<El> {
+    let own = home.key(&memory.path);
     let shows = &of.side.read(cx).memory;
     let gone = shows.forgotten.contains(&own)
         || (shows.files.get(&own)).is_some_and(|file| file.error.is_some());
     if gone || !can_forget(&memory.path) {
         return None;
     }
-    let named = |part: &str| SharedString::from(format!("knew/{}/{part}", memory.name));
-    let (edits, forgets) = (of.clone(), of.clone());
+    // Which memory each is of only the row beside them shows.
+    let act = |name: &str, says: &'static str, part: &str| {
+        ib_of(name, 14., says)
+            .says(format!("{says} {}", memory.name))
+            .key(SharedString::from(format!("knew/{}/{part}", memory.name)))
+    };
+    let (edits, forgets, home) = (of.clone(), of.clone(), home.clone());
     let (reply, path, own) = (reply.clone(), memory.path.clone(), memory.clone());
     Some(
         el("span.knew-acts")
             .child(
-                ib_of("pencil", 14., "Edit")
-                    .key(named("edit"))
+                act("pencil", "Edit", "edit")
                     .press(move |_, _, cx| edit(&edits, &reply, &path, cx)),
             )
             .child(
-                ib_of("trash", 14., "Forget")
-                    .key(named("forget"))
-                    .press(move |_, window, cx| forget(&forgets, &own, window, cx)),
+                act("trash", "Forget", "forget")
+                    .press(move |_, window, cx| forget(&forgets, &home, &own, window, cx)),
             ),
     )
 }
@@ -530,31 +599,35 @@ fn heading(name: &'static str, count: usize) -> Child {
     el("h4").child(name).child(count).into()
 }
 
-fn skill(of: &Of, reply: &SharedString, own: &Skill, right: Option<El>, cx: &App) -> El {
+/// The reply something was used by, and what has the files that one names.
+type Whose<'a> = (&'a Home, &'a SharedString);
+
+fn skill(of: &Of, (home, reply): Whose, own: &Skill, right: Option<El>, cx: &App) -> El {
     let (id, at) = (of.id.clone(), at_skill(reply, &own.name));
+    let folder = changes::folder(of, cx);
     let shown = Line {
         name: own.name.clone(),
         icon: Some("sparkles"),
-        about: about(of, key_of_skill(of, &own.name, cx), cx),
+        about: about(of, &home.key_of_skill(own, folder.as_deref()), cx),
         acts: None,
         right,
     };
     line(shown, move |cx| show(&id, at.clone(), cx))
 }
 
-fn memory(of: &Of, reply: &SharedString, own: &Memory, right: Option<El>, cx: &App) -> El {
+fn memory(of: &Of, (home, reply): Whose, own: &Memory, right: Option<El>, cx: &App) -> El {
     let (id, at) = (of.id.clone(), at_memory(reply, &own.path));
     // A project's own instructions say nothing of themselves: where they lie tells which they are.
     let lies = || {
         let folder = changes::folder(of, cx);
         SharedString::from(relative_path(&own.path, folder.as_deref()))
     };
-    let about = about(of, key(of, &own.path, cx), cx);
+    let about = about(of, &home.key(&own.path), cx);
     let shown = Line {
         name: own.name.clone(),
         icon: None,
         about: about.or_else(|| (!is_kept(&own.path)).then(lies)),
-        acts: acts(of, reply, own, cx),
+        acts: acts(of, home, reply, own, cx),
         right,
     };
     line(shown, move |cx| show(&id, at.clone(), cx))
@@ -586,14 +659,16 @@ fn of_reply(of: &Of, reply: &SharedString, window: &mut Window, cx: &mut App) ->
         all.push(el("p.none").child("No skill or memory was used.").into());
         return all;
     }
+    let home = Home::of_reply(of, reply, cx);
     let paths = known.read.iter().map(|own| own.path.clone()).collect();
-    read_abouts(of, format!("reply/{reply}").into(), paths, cx);
+    read_abouts(of, &home, &format!("reply/{reply}"), paths, cx);
     if !known.skills.is_empty() {
-        read_skills(of, format!("skills/{reply}").into(), &known.skills, cx);
+        let skills: Vec<&Skill> = known.skills.iter().collect();
+        read_skills(of, &home, &format!("skills/{reply}"), &skills, cx);
         all.push(heading("Skills", known.skills.len()));
         for own in &known.skills {
             let right = own.at.map(|at| when(of, reply, &own.name, at));
-            all.push(skill(of, reply, own, right, cx).into());
+            all.push(skill(of, (&home, reply), own, right, cx).into());
         }
     }
     let wrote: Vec<&Written> = known.wrote.iter().chain(&known.lists).collect();
@@ -611,7 +686,7 @@ fn of_reply(of: &Of, reply: &SharedString, window: &mut Window, cx: &mut App) ->
             let at = own.at.filter(|at| last != Some(at / 1000));
             last = own.at.map(|at| at / 1000);
             let right = at.map(|at| when(of, reply, &own.name, at));
-            memory(of, reply, own, right, cx)
+            memory(of, (&home, reply), own, right, cx)
         });
         all.push(
             el("div.knew-list")
@@ -646,10 +721,23 @@ fn written(
     changes::file(of, shown, window, cx)
 }
 
+/// Those of a chat by what has their files.
+fn by_home<'a, T>(of: &Of, all: &'a [Used<T>], cx: &App) -> Vec<(Home, Vec<&'a Used<T>>)> {
+    let mut homes: Vec<(Home, Vec<&'a Used<T>>)> = Vec::new();
+    for own in all {
+        let home = Home::of(of, own.account.as_deref(), cx);
+        match (homes.iter_mut()).find(|(other, _)| other.environment == home.environment) {
+            Some((_, all)) => all.push(own),
+            None => homes.push((home, vec![own])),
+        }
+    }
+    homes
+}
+
 /// What all replies of the chat knew.
 fn of_chat(of: &Of, whole: &Whole, window: &mut Window, cx: &mut App) -> Vec<Child> {
     let mut all: Vec<Child> = Vec::new();
-    let long = whole.memories.len() >= LONG;
+    let long = whole.skills.len() + whole.memories() >= LONG;
     let mut sought = String::new();
     if long {
         let find = match of.side.read(cx).memory.find.clone() {
@@ -662,53 +750,52 @@ fn of_chat(of: &Of, whole: &Whole, window: &mut Window, cx: &mut App) -> Vec<Chi
             }
         };
         sought = find.read(cx).value().trim().to_lowercase();
-        all.push(field(&find, "Find a memory").into());
+        all.push(field(&find, "Find a skill or memory").into());
     }
-    let paths = whole.memories.iter().map(|own| own.memory.path.clone());
-    read_abouts(of, format!("chat/{}", of.id).into(), paths.collect(), cx);
-    if !whole.skills.is_empty() && sought.is_empty() {
-        let skills: Vec<Skill> = whole.skills.iter().map(|(own, _)| own.clone()).collect();
-        read_skills(of, format!("chat-skills/{}", of.id).into(), &skills, cx);
-        all.push(heading("Skills", skills.len()));
-        for (own, reply) in &whole.skills {
-            all.push(skill(of, reply, own, None, cx).into());
+    let is_sought = |name: &str, about: Option<SharedString>| {
+        let about = about.unwrap_or_default();
+        sought.is_empty() || format!("{name} {about}").to_lowercase().contains(&sought)
+    };
+    let times = |replies: usize| {
+        let says = (replies > 1).then(|| many(replies, "reply", "replies"));
+        says.map(|says| el("small").child(says))
+    };
+    let folder = changes::folder(of, cx);
+    let mut rows: Vec<El> = Vec::new();
+    for (home, used) in by_home(of, &whole.skills, cx) {
+        let skills: Vec<&Skill> = used.iter().map(|used| &used.own).collect();
+        read_skills(of, &home, &format!("chat-skills/{}", of.id), &skills, cx);
+        for used in used {
+            let key = home.key_of_skill(&used.own, folder.as_deref());
+            if is_sought(&used.own.name, about(of, &key, cx)) {
+                let right = times(used.replies);
+                rows.push(skill(of, (&home, &used.reply), &used.own, right, cx));
+            }
         }
     }
-    let shown = whole.memories.iter().filter(|own| {
-        let own = &own.memory;
-        let place = key(of, &own.path, cx);
-        let shows = &of.side.read(cx).memory;
-        if place
-            .as_ref()
-            .is_some_and(|own| shows.forgotten.contains(own))
-        {
-            return false;
-        }
-        let about = about(of, place, cx).unwrap_or_default();
-        sought.is_empty()
-            || format!("{} {about}", own.name)
-                .to_lowercase()
-                .contains(&sought)
-    });
-    let shown: Vec<_> = shown.collect();
-    for (name, wrote) in [("Written", true), ("Read", false)] {
-        let own: Vec<_> = shown.iter().filter(|own| own.wrote == wrote).collect();
-        if own.is_empty() {
-            continue;
-        }
-        all.push(heading(name, own.len()));
-        let rows = own.into_iter().map(|own| {
-            let right =
-                (own.replies > 1).then(|| el("small").child(many(own.replies, "reply", "replies")));
-            memory(of, &own.reply, &own.memory, right, cx)
-        });
-        all.push(
-            el("div.knew-list")
-                .children(rows.collect::<Vec<_>>())
-                .into(),
-        );
+    if !rows.is_empty() {
+        all.push(heading("Skills", rows.len()));
+        all.extend(rows.drain(..).map(Child::from));
     }
-    if shown.is_empty() && (whole.skills.is_empty() || !sought.is_empty()) {
+    for (name, used) in [("Written", &whole.wrote), ("Read", &whole.read)] {
+        for (home, used) in by_home(of, used, cx) {
+            let paths = used.iter().map(|used| used.own.path.clone()).collect();
+            read_abouts(of, &home, &format!("chat/{name}/{}", of.id), paths, cx);
+            for used in used {
+                let key = home.key(&used.own.path);
+                let gone = of.side.read(cx).memory.forgotten.contains(&key);
+                if !gone && is_sought(&used.own.name, about(of, &key, cx)) {
+                    let right = times(used.replies);
+                    rows.push(memory(of, (&home, &used.reply), &used.own, right, cx));
+                }
+            }
+        }
+        if !rows.is_empty() {
+            all.push(heading(name, rows.len()));
+            all.push(el("div.knew-list").children(rows.drain(..)).into());
+        }
+    }
+    if all.len() == usize::from(long) {
         let says = match sought.is_empty() {
             true => "No skill or memory was used.",
             false => "Nothing found.",
@@ -733,7 +820,7 @@ fn whole_of(of: &Of, cx: &mut App) -> Rc<Whole> {
 
 /// How many memories the replies of the chat wrote or opened.
 pub fn count(of: &Of, cx: &mut App) -> usize {
-    whole_of(of, cx).memories.len()
+    whole_of(of, cx).memories()
 }
 
 /// The last reply of the chat that used something, or its last one.
@@ -755,14 +842,23 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
         side.memory.trail.retain(|(chat, ..)| *chat != id);
     });
     let whole = at.is_none() && of.side.read(cx).memory.whole;
-    let side = of.side.clone();
+    let (side, chosen) = (of.side.clone(), at.cloned());
     let list = vec![
         (false, "This reply".into(), None),
         (true, "Whole chat".into(), None),
     ];
-    let scopes = tabs("Which memories", &whole, list, move |whole, _, cx| {
-        Side::change(&side, cx, |side| side.memory.whole = whole);
-        panels::show(&id, Tab::Memory, None, cx);
+    let scopes = tabs("Which memories", &whole, list, move |to, _, cx| {
+        if to == whole {
+            return;
+        }
+        // The reply that was chosen shows again after all of the chat.
+        let from = chosen.clone().map(|at| (id.clone(), at));
+        let from = Side::change(&side, cx, |side| {
+            side.memory.whole = to;
+            std::mem::replace(&mut side.memory.from, from)
+        });
+        let back = from.filter(|(chat, _)| !to && *chat == id);
+        panels::show(&id, Tab::Memory, back.map(|(_, at)| at), cx);
     });
     let mut all: Vec<Child> = vec![el("div.between").child(scopes).into()];
     if whole {
@@ -851,7 +947,7 @@ fn beside(path: &str, name: &str) -> SharedString {
 
 /// `text` with its links to memories that are there, each telling what it is about as the pointer rests
 /// on it.
-fn linked(of: &Of, path: &str, text: &str, cx: &mut App) -> String {
+fn linked(of: &Of, home: &Home, path: &str, text: &str, cx: &mut App) -> String {
     let mut names: Vec<String> = Vec::new();
     each_link(text, |name, _| {
         if !names.iter().any(|own| own == name) {
@@ -860,9 +956,9 @@ fn linked(of: &Of, path: &str, text: &str, cx: &mut App) -> String {
         None
     });
     let paths: Vec<SharedString> = names.iter().map(|name| beside(path, name)).collect();
-    read_abouts(of, format!("links/{path}").into(), paths, cx);
+    read_abouts(of, home, &format!("links/{path}"), paths, cx);
     each_link(text, |name, words| {
-        let own = key(of, &beside(path, name), cx)?;
+        let own = home.key(&beside(path, name));
         let shows = &of.side.read(cx).memory;
         let there = shows.files.get(&own).filter(|file| file.error.is_none())?;
         if shows.forgotten.contains(&own) {
@@ -879,9 +975,9 @@ fn linked(of: &Of, path: &str, text: &str, cx: &mut App) -> String {
 }
 
 /// The text of a memory, without its head, whose links lead to the others beside it.
-fn text_of(of: &Of, at: &At, reply: &SharedString, path: &str, text: &str, cx: &mut App) -> El {
+fn text_of(of: &Of, at: &At, (home, reply): Whose, (path, text): (&str, &str), cx: &mut App) -> El {
     let (_, body) = memories::told(text);
-    let body = linked(of, path, body, cx);
+    let body = linked(of, home, path, body, cx);
     let id = SharedString::from(format!("memory/{path}"));
     let (chat, side) = (of.id.clone(), of.side.clone());
     let (from, reply, path) = (at.clone(), reply.clone(), path.to_owned());
@@ -895,11 +991,11 @@ fn text_of(of: &Of, at: &At, reply: &SharedString, path: &str, text: &str, cx: &
 }
 
 /// What is typed over the text of a memory.
-fn editor(of: &Of, own: &Key, name: &SharedString, cx: &App) -> Option<Vec<Child>> {
+fn editor(of: &Of, home: &Home, own: &Key, name: &SharedString, cx: &App) -> Option<Vec<Child>> {
     let edit = of.side.read(cx).memory.edits.get(own)?;
     let typed = area(&edit.area, format!("Text of {name}"), 18).key("memory/text");
     let trouble = edit.trouble.clone().map(crate::context::trouble);
-    let (saved, kept) = (of.clone(), own.clone());
+    let (saved, home, kept) = (of.clone(), home.clone(), own.clone());
     let save = go(if edit.saving {
         "Saving\u{2026}"
     } else {
@@ -907,7 +1003,7 @@ fn editor(of: &Of, own: &Key, name: &SharedString, cx: &App) -> Option<Vec<Child
     })
     .key("memory/save")
     .disabled(edit.saving)
-    .press(move |_, _, cx| saves(&saved, &kept, cx));
+    .press(move |_, _, cx| saves(&saved, &home, &kept, cx));
     let (side, kept) = (of.side.clone(), own.clone());
     let cancel = el("button.soft")
         .key("memory/cancel")
@@ -957,12 +1053,14 @@ fn inside_memory(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<
         SharedString::from(reply.to_owned()),
         SharedString::from(path.to_owned()),
     );
-    let own = key(of, &path, cx)?;
-    let shown = SharedString::from(format!("memory/{path}"));
+    let home = Home::of_reply(of, &reply, cx);
+    let own = home.key(&path);
+    let shown = SharedString::from(format!("{}/memory/{path}", home.environment));
     let request = json!({ "op": "read", "paths": [path], "whole": true });
     // Read again as the chat writes it.
     let version = made_of(Rc::as_ptr(&whole_of(of, cx)).addr());
-    read(of, shown.clone(), version, vec![own.clone()], request, cx);
+    let asks = (shown.clone(), version);
+    read(of, &home, asks, vec![own.clone()], request, cx);
     let file = changes::file_name(&path).to_owned();
     let plain = is_kept(&path) && !memories::is_list(&path);
     let name: SharedString = match file.strip_suffix(".md").filter(|_| plain) {
@@ -976,11 +1074,12 @@ fn inside_memory(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<
         shows.edits.contains_key(&own),
     );
     let trouble = shows.troubles.get(&shown).cloned().or(known.error.clone());
+    let trouble = trouble.or_else(|| home.lacks());
     if wants && !has && known.text.is_some() {
         begins(of, &own, window, cx);
     }
     let mut all: Vec<Child> = Vec::new();
-    if let Some(typed) = editor(of, &own, &name, cx) {
+    if let Some(typed) = editor(of, &home, &own, &name, cx) {
         all.extend(typed);
     } else if let Some(text) = &known.text {
         all.extend(
@@ -988,7 +1087,7 @@ fn inside_memory(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<
                 .about
                 .map(|about| Child::from(el("p.knew-about").child(about))),
         );
-        all.push(text_of(of, at, &reply, &path, text, cx).into());
+        all.push(text_of(of, at, (&home, &reply), (&path, text), cx).into());
         if is_kept(&path) {
             let memory = Memory {
                 key: own.1.clone(),
@@ -1007,7 +1106,7 @@ fn inside_memory(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<
                     .key("memory/forget")
                     .child(icon("trash", 14.))
                     .child("Forget")
-                    .press(move |_, window, cx| forget(&forgets, &memory, window, cx))
+                    .press(move |_, window, cx| forget(&forgets, &home, &memory, window, cx))
             });
             all.push(el("div.acts").child(change).children(forget).into());
         }
@@ -1030,19 +1129,28 @@ fn inside_skill(of: &Of, at: &At, cx: &mut App) -> Option<Inside> {
     );
     let known = known::of_reply(&of.message(&reply), cx);
     let skill = known.skills.iter().find(|own| own.name == name)?.clone();
-    let own = key_of_skill(of, &name, cx)?;
-    let shown = SharedString::from(format!("skill/{name}"));
+    let home = Home::of_reply(of, &reply, cx);
+    let own = home.key_of_skill(&skill, changes::folder(of, cx).as_deref());
+    let place = format!("skill/{}/{}", of.id, own.1);
+    let shown = SharedString::from(format!("{}/{place}", home.environment));
     match &skill.path {
         // The very file it read.
         Some(path) => {
             let request = json!({ "op": "read", "paths": [path], "whole": true });
-            read(of, shown.clone(), 0, vec![own.clone()], request, cx);
+            read(
+                of,
+                &home,
+                (shown.clone(), 0),
+                vec![own.clone()],
+                request,
+                cx,
+            );
         }
-        None => read_skills(of, shown.clone(), std::slice::from_ref(&skill), cx),
+        None => read_skills(of, &home, &place, &[&skill], cx),
     }
     let shows = &of.side.read(cx).memory;
     let file = shows.files.get(&own).cloned();
-    let trouble = shows.troubles.get(&shown).cloned();
+    let trouble = shows.troubles.get(&shown).cloned().or_else(|| home.lacks());
     let mut all: Vec<Child> = Vec::new();
     let file = file.unwrap_or_default();
     all.extend(
@@ -1066,7 +1174,7 @@ fn inside_skill(of: &Of, at: &At, cx: &mut App) -> Option<Inside> {
         None => {
             let asked = of.side.read(cx).memory.files.contains_key(&own);
             let says = trouble.or(file.error).unwrap_or(match asked {
-                true => "It has no file on this computer.".into(),
+                true => "No file of it was found.".into(),
                 false => "Reading\u{2026}".into(),
             });
             all.push(el("p.none").child(says).into());

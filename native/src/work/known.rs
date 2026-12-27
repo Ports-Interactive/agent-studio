@@ -73,22 +73,23 @@ pub struct Given {
     pub file: GivenFile,
 }
 
-/// A memory as the replies of a chat used it.
+/// A skill or a memory as the replies of a chat used it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Used {
-    pub memory: Memory,
-    pub wrote: bool,
-    /// The last of them, and how many they are.
+pub struct Used<T> {
+    pub own: T,
+    /// The last of them, the account that ran it, and how many they are.
     pub reply: SharedString,
+    pub account: Option<SharedString>,
     pub replies: usize,
 }
 
 /// What all replies of a chat knew, the newest first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Whole {
-    /// Each with the last reply that used it.
-    pub skills: Vec<(Skill, SharedString)>,
-    pub memories: Vec<Used>,
+    pub skills: Vec<Used<Skill>>,
+    pub wrote: Vec<Used<Memory>>,
+    /// Those that were only opened.
+    pub read: Vec<Used<Memory>>,
 }
 
 impl Known {
@@ -210,24 +211,33 @@ fn name_all<'a>(memories: impl Iterator<Item = &'a mut Memory>) {
 
 // ── What a reply's calls and edits tell ─────────────────────────────────
 
-fn failed(tool: &Tool) -> bool {
-    use ActivityStatus::*;
-    matches!(tool.status, Error | Blocked | Cancelled)
+/// Whether a call came to its end. What one that failed had opened before that nobody can tell.
+fn is_done(tool: &Tool) -> bool {
+    tool.status == ActivityStatus::Complete
+}
+
+/// Whether two names are of one skill: a plugin's is called with the plugin's name before it, and read
+/// without.
+fn is_one_skill(a: &str, b: &str) -> bool {
+    let plain = |name: &str| name.rsplit(':').next().unwrap_or(name).to_lowercase();
+    match a.contains(':') && b.contains(':') {
+        true => a.eq_ignore_ascii_case(b),
+        false => plain(a) == plain(b),
+    }
 }
 
 /// The skills the reply used, each as it was first.
-fn skills(message: &Message) -> Vec<Skill> {
+fn skills(message: &Message, folder: Option<&str>) -> Vec<Skill> {
     let mut all: Vec<Skill> = Vec::new();
-    // A plugin's skill is called with the plugin's name before it, and read without.
-    let plain = |name: &str| name.rsplit(':').next().unwrap_or(name).to_lowercase();
     let mut add = |skill: Skill| {
-        let known = all
-            .iter_mut()
-            .find(|own| plain(&own.name) == plain(&skill.name));
-        match known {
+        let mut known = all.iter_mut();
+        match known.find(|own| is_one_skill(&own.name, &skill.name)) {
             Some(known) => {
                 known.at = known.at.or(skill.at);
                 known.path = known.path.take().or(skill.path);
+                if skill.name.contains(':') {
+                    known.name = skill.name;
+                }
             }
             None => all.push(skill),
         }
@@ -241,16 +251,16 @@ fn skills(message: &Message) -> Vec<Skill> {
         })
     });
     let calls = message.tools();
-    for tool in calls.filter(|tool| tool.category == Category::Skill && !failed(tool)) {
+    for tool in calls.filter(|tool| tool.category == Category::Skill && is_done(tool)) {
         let called = tool.name.strip_prefix("Skill: ").map(str::to_owned);
-        let folder = tool.path.as_deref().and_then(|path| {
+        let of = tool.path.as_deref().and_then(|path| {
             let mut parts = path.rsplit(['/', '\\']).filter(|part| !part.is_empty());
             parts.nth(1)
         });
-        if let Some(name) = called.or(folder.map(str::to_owned)) {
+        if let Some(name) = called.or(of.map(str::to_owned)) {
             add(Skill {
                 name: name.into(),
-                path: tool.path.clone(),
+                path: tool.path.as_deref().map(|path| whole_path(path, folder)),
                 at: tool.start_ms,
             });
         }
@@ -266,19 +276,14 @@ fn names_text(tool: &Tool) -> bool {
 
 /// The files a reply opened, as its calls name them, and when.
 fn opened(message: &Message) -> impl Iterator<Item = (&str, Option<u64>)> {
-    let calls = message.tools();
+    let calls = message.tools().filter(|tool| is_done(tool));
     calls.flat_map(|tool| {
         let command = tool.command.as_deref().is_some_and(|own| !own.is_empty());
-        // One that failed opened what stands before what failed, where that is more than one file.
         let reads = names_text(tool).then(|| tool.looks()).flatten();
-        let reads = reads.filter(|reads| !failed(tool) || reads.looks.len() > 1);
         let looks = reads.into_iter().flat_map(|reads| &reads.looks);
         let looks = looks.filter(|look| look.act == Act::Read);
         let own = tool.path.as_deref().filter(|_| {
-            !command
-                && !failed(tool)
-                && tool.category != Category::Skill
-                && tool.act() == Some(Act::Read)
+            !command && tool.category != Category::Skill && tool.act() == Some(Act::Read)
         });
         let paths = looks.filter_map(|look| look.path.as_deref()).chain(own);
         paths.map(move |path| (path, tool.start_ms))
@@ -375,7 +380,7 @@ impl Known {
         let written = wrote.iter_mut().chain(&mut lists);
         name_all(read.iter_mut().chain(written.map(|own| &mut own.memory)));
         Self {
-            skills: skills(message),
+            skills: skills(message, folder),
             read,
             wrote,
             lists,
@@ -624,7 +629,7 @@ pub fn of_chat(of: &Of, cx: &mut App) -> Rc<Whole> {
         return whole;
     }
     let messages = &of.chat.read(cx).messages;
-    let whole = all.iter().map(|(at, known)| (&messages[*at].id, &**known));
+    let whole = all.iter().map(|(at, known)| (&messages[*at], &**known));
     let whole = Rc::new(Whole::of(whole));
     let sum = Sum {
         of: now,
@@ -635,35 +640,57 @@ pub fn of_chat(of: &Of, cx: &mut App) -> Rc<Whole> {
     whole
 }
 
+impl<T: Clone> Used<T> {
+    fn by(message: &Message, own: &T) -> Self {
+        let settings = message.settings.as_ref();
+        Self {
+            own: own.clone(),
+            reply: message.id.clone(),
+            account: settings.and_then(|own| own.connection_id.clone()),
+            replies: 0,
+        }
+    }
+}
+
 impl Whole {
     /// What these replies knew, the newest first.
-    fn of<'a>(replies: impl Iterator<Item = (&'a SharedString, &'a Known)>) -> Self {
-        let mut whole = Self::default();
+    fn of<'a>(replies: impl Iterator<Item = (&'a Message, &'a Known)>) -> Self {
+        let mut skills: Vec<Used<Skill>> = Vec::new();
+        let mut memories: Vec<(Used<Memory>, bool)> = Vec::new();
         let mut places: HashMap<SharedString, usize> = HashMap::new();
-        for (reply, known) in replies {
+        for (message, known) in replies {
             for skill in &known.skills {
-                if !whole.skills.iter().any(|(own, _)| own.name == skill.name) {
-                    whole.skills.push((skill.clone(), reply.clone()));
-                }
+                let is_it = |used: &Used<Skill>| is_one_skill(&used.own.name, &skill.name);
+                let place = skills.iter().position(is_it).unwrap_or_else(|| {
+                    skills.push(Used::by(message, skill));
+                    skills.len() - 1
+                });
+                skills[place].replies += 1;
             }
             let wrote = known.wrote.iter().filter(|own| !own.file.undone);
             let wrote = wrote.map(|own| (&own.memory, true));
             for (memory, wrote) in wrote.chain(known.read.iter().map(|own| (own, false))) {
                 let place = *places.entry(memory.key.clone()).or_insert_with(|| {
-                    whole.memories.push(Used {
-                        memory: memory.clone(),
-                        wrote: false,
-                        reply: reply.clone(),
-                        replies: 0,
-                    });
-                    whole.memories.len() - 1
+                    memories.push((Used::by(message, memory), false));
+                    memories.len() - 1
                 });
-                let own = &mut whole.memories[place];
-                own.wrote |= wrote;
+                let (own, is_written) = &mut memories[place];
+                *is_written |= wrote;
                 own.replies += 1;
             }
         }
-        name_all(whole.memories.iter_mut().map(|own| &mut own.memory));
-        whole
+        name_all(memories.iter_mut().map(|(used, _)| &mut used.own));
+        let (wrote, read): (Vec<_>, Vec<_>) = memories.into_iter().partition(|(_, wrote)| *wrote);
+        let plain = |all: Vec<(Used<Memory>, bool)>| all.into_iter().map(|(own, _)| own).collect();
+        Self {
+            skills,
+            wrote: plain(wrote),
+            read: plain(read),
+        }
+    }
+
+    /// How many memories they are.
+    pub fn memories(&self) -> usize {
+        self.wrote.len() + self.read.len()
     }
 }

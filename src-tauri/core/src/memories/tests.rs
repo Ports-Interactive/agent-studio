@@ -36,6 +36,14 @@ fn which_files_are_memories_and_which_is_which() {
         key_of(&shared.replace("me-code", "me-other"))
     );
     assert_eq!(key_of(r"C:\\code\\CLAUDE.md"), "c:/code/claude.md");
+    assert_eq!(key_of("/c/code/CLAUDE.md"), "/c/code/claude.md");
+    // Where a file is another by its case, so is its memory.
+    let own = |name: &str| format!("/home/me/.claude/projects/-home-me-code/memory/{name}.md");
+    assert_ne!(key_of(&own("Note")), key_of(&own("note")));
+    assert_ne!(
+        key_of("/home/me/A/CLAUDE.md"),
+        key_of("/home/me/a/CLAUDE.md")
+    );
 }
 
 #[test]
@@ -55,7 +63,7 @@ fn what_a_memory_says_of_itself() {
 fn follows(run: &str) -> (Reply, Arc<Mutex<Vec<Record>>>) {
     let told: Arc<Mutex<Vec<Record>>> = Arc::default();
     let heard = told.clone();
-    let reply = Reply::new(run, None, Instant::now(), move |event| {
+    let reply = Reply::new(run, None, None, Instant::now(), move |event| {
         if let RunEvent::Memory { memory } = event {
             lock(&heard).push(memory);
         }
@@ -320,13 +328,28 @@ mod of_files {
         assert!(ask(forget("a.md", &was)).await.is_err());
         let gone = ask(forget("a.md", &now["version"])).await.unwrap();
         assert!(!folder.join("a.md").exists());
-        // The first line that names it goes, and the one that names another too stays as it was.
-        assert_eq!(text("MEMORY.md"), format!("{two}\n- [B](b.md) — b\n"));
+        // A line that names it goes, and of one that names another too its link alone.
+        let left = "- Two: [second](b.md) — both";
+        assert_eq!(text("MEMORY.md"), format!("{left}\n- [B](b.md) — b\n"));
+        assert_eq!(
+            gone,
+            json!({"text": "Other\n", "listed": [
+                {"at": 0, "was": "- [A](a.md) — one"},
+                {"at": 1, "was": two, "now": left},
+            ]})
+        );
         let back =
             json!({"op":"restore","path":at("a.md"),"text":gone["text"],"listed":gone["listed"]});
-        ask(back.clone()).await.unwrap();
+        let file = ask(back.clone()).await.unwrap();
+        assert_eq!(
+            (&file["version"], &file["trouble"]),
+            (&now["version"], &Value::Null)
+        );
         assert_eq!((text("a.md"), text("MEMORY.md")), ("Other\n".into(), list));
-        assert!(ask(back).await.is_err(), "it is there already");
+        // It is there already, and stays as it is.
+        std::fs::write(folder.join("a.md"), "Newer\n").unwrap();
+        assert!(ask(back).await.is_err());
+        assert_eq!(text("a.md"), "Newer\n");
 
         // One of two that stand in a line leaves the other there.
         std::fs::write(folder.join("MEMORY.md"), format!("{two}\n")).unwrap();
@@ -339,6 +362,111 @@ mod of_files {
             json!({"op":"restore","path":at("b.md"),"text":gone["text"],"listed":gone["listed"]});
         ask(back).await.unwrap();
         assert_eq!(text("MEMORY.md"), format!("{two}\n"));
+    }
+
+    /// Reads the memory at `path` and has it forgotten.
+    async fn forgets(path: &str) -> Result<Value, String> {
+        let read = ask(json!({"op":"read","paths":[path]})).await?;
+        ask(json!({"op":"forget","path":path,"was":read[0]["version"]})).await
+    }
+
+    #[tokio::test]
+    async fn a_list_that_cannot_be_read_stays_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(PROJECT);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (list, file) = (folder.join("MEMORY.md"), folder.join("a.md"));
+        let path = file.to_string_lossy().into_owned();
+        let odd = b"- [A](a.md) \xff\n";
+        std::fs::write(&list, odd).unwrap();
+        std::fs::write(&file, "text\n").unwrap();
+        let gone = forgets(&path).await.unwrap();
+        assert!(!file.exists());
+        assert_eq!(
+            gone,
+            json!({"text": "text\n", "listed": [], "trouble": "MEMORY.md still names it."})
+        );
+        assert_eq!(std::fs::read(&list).unwrap(), odd);
+        // The memory itself comes back whatever becomes of the list.
+        let listed = json!([{"at": 0, "was": "- [A](a.md)"}]);
+        let back = json!({"op":"restore","path":path,"text":"text\n","listed":listed});
+        let back = ask(back).await.unwrap();
+        assert_eq!(back["trouble"], "MEMORY.md does not name it.");
+        assert_eq!(
+            (
+                std::fs::read(&list).unwrap(),
+                std::fs::read_to_string(&file).unwrap()
+            ),
+            (odd.to_vec(), "text\n".into())
+        );
+        // One there is no list of is on none, and comes back as it was.
+        std::fs::remove_file(&list).unwrap();
+        let gone = forgets(&path).await.unwrap();
+        assert_eq!(gone, json!({"text": "text\n", "listed": []}));
+        assert!(!list.exists());
+    }
+
+    #[tokio::test]
+    async fn a_link_out_of_the_folder_leads_to_no_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(PROJECT);
+        let (out, whole) = (dir.path().join("out"), dir.path().join("whole"));
+        for folder in [&folder, &out, &whole] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("a.md"), "text\n").unwrap();
+        }
+        crate::linking::make_link(&out, &folder.join("linked"), true).unwrap();
+        let named = |folder: &std::path::Path| folder.join("a.md").to_string_lossy().into_owned();
+        let linked = named(&folder.join("linked"));
+        let read = ask(json!({"op":"read","paths":[linked]})).await.unwrap();
+        let was = read[0]["version"].clone();
+        let write = |path: &str| json!({"op":"write","path":path,"text":"other\n","was":was});
+        assert!(ask(write(&linked)).await.is_err());
+        assert!(forgets(&linked).await.is_err());
+        let new = linked.replace("a.md", "new.md");
+        let back = json!({"op":"restore","path":new,"text":"x"});
+        assert!(ask(back).await.is_err());
+        let left = std::fs::read_dir(&out).unwrap().count();
+        assert_eq!(
+            (left, std::fs::read_to_string(out.join("a.md")).unwrap()),
+            (1, "text\n".into())
+        );
+        // Nor does a path that does not say where it begins, wherever the app runs.
+        assert!(ask(write(&format!("{PROJECT}/a.md"))).await.is_err());
+
+        // Two accounts share a folder of memories by a link, or its user keeps it elsewhere: what lies
+        // in it does all the same.
+        let own = dir
+            .path()
+            .join("profiles/claude/one/projects/C--Users-me-code");
+        std::fs::create_dir_all(&own).unwrap();
+        crate::linking::make_link(&whole, &own.join("memory"), true).unwrap();
+        let shared = named(&own.join("memory"));
+        ask(write(&shared)).await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(whole.join("a.md")).unwrap(),
+            "other\n"
+        );
+        forgets(&shared).await.unwrap();
+        assert!(!whole.join("a.md").exists());
+    }
+
+    #[tokio::test]
+    async fn a_memory_within_a_folder_is_on_the_list_of_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(PROJECT);
+        std::fs::create_dir_all(folder.join("more")).unwrap();
+        std::fs::write(folder.join("more/a.md"), "text\n").unwrap();
+        let list = "- [A](a.md)\n- [Deep](more/a.md)\n";
+        std::fs::write(folder.join("MEMORY.md"), list).unwrap();
+        let path = folder.join("more/a.md").to_string_lossy().into_owned();
+        let gone = forgets(&path).await.unwrap();
+        assert_eq!(
+            gone["listed"],
+            json!([{"at": 1, "was": "- [Deep](more/a.md)"}])
+        );
+        let text = std::fs::read_to_string(folder.join("MEMORY.md")).unwrap();
+        assert_eq!(text, "- [A](a.md)\n");
     }
 
     #[tokio::test]

@@ -103,8 +103,15 @@ const memoriesRequest = z.discriminatedUnion('op', [
       path,
       text: z.string(),
       listed: z
-        .object({ at: z.number().int().nonnegative(), was: z.string(), now: z.string().optional() })
-        .strict()
+        .array(
+          z
+            .object({
+              at: z.number().int().nonnegative(),
+              was: z.string(),
+              now: z.string().optional(),
+            })
+            .strict(),
+        )
         .optional(),
     })
     .strict(),

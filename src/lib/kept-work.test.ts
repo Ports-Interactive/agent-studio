@@ -45,10 +45,17 @@ const reasoning: ContentBlock = {
   truncated: false,
 };
 const changes: Message['fileChanges'] = { revision: 1, edits: [] };
+const memory: Message['memory'] = {
+  version: 1,
+  revision: 1,
+  runId: uuid(8, 9),
+  given: [{ path: '/home/me/app/CLAUDE.md' }],
+  wrote: [],
+};
 const whole = () =>
   chat([
     reply(1, [text('Do it')], { role: 'user' }),
-    reply(2, [reasoning, tool('a'), tool('b'), text('Done')], { fileChanges: changes }),
+    reply(2, [reasoning, tool('a'), tool('b'), text('Done')], { fileChanges: changes, memory }),
     reply(3, [text('Only words')]),
   ]);
 /** The page's copy of a chat as the app read it: light, with the ids of the messages it stripped. */

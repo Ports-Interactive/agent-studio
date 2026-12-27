@@ -122,6 +122,13 @@ const recordedChat = (title: string) => {
           limited: false,
           edits: [{ id: 'edit-1', files: [{ path: 'src/app.ts', kind: 'modified' as const }] }],
         },
+        memory: {
+          version: 1,
+          revision: 1,
+          runId: crypto.randomUUID(),
+          given: [{ path: '/home/me/app/CLAUDE.md', tokens: 5600 }],
+          wrote: [],
+        },
       },
     ],
   };
@@ -625,7 +632,15 @@ describe('real HTTP relay', () => {
       { type: 'markdown', text: 'Fixed it, and the tests pass.' },
     ]);
     expect(merged.blocks.filter((b: { type: string }) => b.type !== 'markdown')).toHaveLength(2);
-    expect(merged.fileChanges).toEqual((chat.messages[1] as { fileChanges?: unknown }).fileChanges);
+    const own = chat.messages[1] as ReturnType<typeof recordedChat>['messages'][1];
+    expect(merged.fileChanges).toEqual((own as { fileChanges?: unknown }).fileChanges);
+    expect(merged.memory).toEqual((own as { memory?: unknown }).memory);
+    // A release that does not know of what a reply knew uploads its calls without it.
+    const { memory: _, ...before } = (await stored()).messages[1];
+    const older = { ...renamed, title: 'Again', messages: [chat.messages[0], before] };
+    await f.call('POST', 'state/patch', { revision: 5, upsert: [older] });
+    expect((await stored()).title).toBe('Again');
+    expect((await stored()).messages[1]).toEqual(merged);
   });
 
   it('leaves the source of pages out of light chats when asked, and keeps it from uploads', async () => {
@@ -834,6 +849,12 @@ describe('real HTTP relay', () => {
       job('memories', { op: 'read', paths: ['/home/me/.codex/memories/a.md'], whole: true }),
       job('memories', { op: 'skills', names: ['review'] }),
       job('memories', { op: 'forget', path: '/home/me/.codex/memories/a.md', was: '1a2b' }),
+      job('memories', {
+        op: 'restore',
+        path: '/home/me/.codex/memories/a.md',
+        text: 'It ebbs.',
+        listed: [{ at: 0, was: '- [A](a.md), [B](b.md)', now: '- [B](b.md)' }, { at: 4, was: '- a' }],
+      }),
     ];
     for (const refused of [
       job('pulls', { op: 'merge', url, how: 'force', delete: true }),
@@ -849,6 +870,7 @@ describe('real HTTP relay', () => {
       'pulls',
       'pulls',
       'project',
+      'memories',
       'memories',
       'memories',
       'memories',

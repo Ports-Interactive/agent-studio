@@ -566,6 +566,7 @@ async fn run_reply(
         let memories = crate::memories::Reply::new(
             &request.run_id,
             crate::profiles::current().distribution,
+            request.location.as_ref().map(|place| place.path.clone()),
             std::time::Instant::now(),
             move |event| {
                 let _ = told.send(event);

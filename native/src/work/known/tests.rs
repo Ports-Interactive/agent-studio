@@ -70,6 +70,8 @@ fn a_skill_counts_once_however_it_was_used() {
         call("b", 7_000, file("C:\\skills\\draw\\SKILL.md")),
         call("c", 8_000, file("/skills/review/SKILL.md")),
         call("d", 9_000, skill("review")),
+        // Two plugins may each have one of that name.
+        call("h", 9_200, skill("other:draw")),
         call(
             "e",
             9_500,
@@ -99,6 +101,7 @@ fn a_skill_counts_once_however_it_was_used() {
                 Some(6_000)
             ),
             ("review", Some("/skills/review/SKILL.md"), Some(8_000)),
+            ("other:draw", None, Some(9_200)),
         ]
     );
     assert!(known.is_named() && known.read.is_empty());
@@ -119,7 +122,7 @@ fn the_memories_it_opened() {
         read("d", 400, "C:\\work\\app\\README.md"),
         ran("e", 500, &format!("cat \"{bash}\"/*.md")),
         ran("f", 600, &format!("grep -rn word \"{bash}\"")),
-        // One that was not there, alone and beside one that was.
+        // One that was not there, alone and beside others: which of these were nobody can tell.
         with_status(read("g", 700, &format!("{KEPT}\\gone.md")), "error"),
         with_status(
             ran(
@@ -131,15 +134,53 @@ fn the_memories_it_opened() {
         ),
     ];
     let claude = known(&reply("claude", blocks.clone(), json!({})));
-    assert_eq!(names(&claude.read), ["one", "two", "three", "four"]);
+    assert_eq!(names(&claude.read), ["one", "two"]);
     assert_eq!(claude.read[0].at, Some(200));
     assert!(!claude.is_named() && !claude.is_empty());
     // Codex looks its list up itself.
     let codex = known(&reply("codex", blocks, json!({})));
-    assert_eq!(
-        names(&codex.read),
-        ["MEMORY.md", "one", "two", "three", "four"]
+    assert_eq!(names(&codex.read), ["MEMORY.md", "one", "two"]);
+}
+
+#[test]
+fn all_that_the_replies_of_a_chat_knew() {
+    let by = |id: &str, account: &str, blocks: Vec<Value>| {
+        let mut own = reply("claude", blocks, json!({ "id": id }));
+        own.settings.as_mut().unwrap().connection_id = Some(account.to_owned().into());
+        own
+    };
+    let skill = |id: &str, name: &str| {
+        let more = json!({ "category": "skill", "name": format!("Skill: {name}") });
+        call(id, 1, more)
+    };
+    let first = by(
+        "first",
+        "windows",
+        vec![skill("a", "draw"), read("b", 2, &format!("{KEPT}\\one.md"))],
     );
+    let last = by(
+        "last",
+        "wsl",
+        vec![
+            skill("a", "tools:draw"),
+            read("b", 2, &format!("{KEPT}\\one.md")),
+            read("c", 3, &format!("{KEPT}\\two.md")),
+        ],
+    );
+    let (of_last, of_first) = (known(&last), known(&first));
+    let whole = Whole::of([(&last, &of_last), (&first, &of_first)].into_iter());
+    let told = |name: &SharedString, own: (&SharedString, &Option<SharedString>, usize)| {
+        let account = own.1.as_deref().unwrap_or_default().to_owned();
+        (name.to_string(), own.0.to_string(), account, own.2)
+    };
+    let of = |own: &Used<Memory>| told(&own.own.name, (&own.reply, &own.account, own.replies));
+    let read: Vec<_> = whole.read.iter().map(of).collect();
+    let by_last = |name: &str, replies| (name.into(), "last".into(), "wsl".into(), replies);
+    assert_eq!(read, [by_last("one", 2), by_last("two", 1)]);
+    let skills = whole.skills.iter();
+    let skills = skills.map(|own| told(&own.own.name, (&own.reply, &own.account, own.replies)));
+    assert_eq!(skills.collect::<Vec<_>>(), [by_last("tools:draw", 2)]);
+    assert_eq!((whole.wrote.len(), whole.memories()), (0, 2));
 }
 
 fn with_status(mut block: Value, status: &str) -> Value {

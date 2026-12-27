@@ -784,6 +784,20 @@ pub fn with_made(mut look: Value) -> Value {
     look
 }
 
+/// `look` as a release kept it that had no tab for memories: beside that of the changes, where its reader
+/// put the tabs in an order of their own.
+pub fn with_memory(mut look: Value) -> Value {
+    let Some(tabs) = look.get_mut("tabs").and_then(Value::as_array_mut) else {
+        return look;
+    };
+    let own = Value::from(Tab::Memory.word());
+    if !tabs.is_empty() && !tabs.contains(&own) {
+        let beside = tabs.iter().position(|tab| tab == Tab::Changes.word());
+        tabs.insert(beside.map_or(tabs.len(), |at| at + 1), own);
+    }
+    look
+}
+
 /// A look one can choose, by what differs in it from the design's own.
 pub struct Look {
     pub id: &'static str,

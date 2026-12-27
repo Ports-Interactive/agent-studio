@@ -528,6 +528,7 @@ fn light(mut message: Message) -> Message {
         .blocks
         .retain(|block| matches!(block, Block::Markdown { .. }));
     message.file_changes = None;
+    message.memory = None;
     message.artifacts = without_pages(message.artifacts);
     message
 }

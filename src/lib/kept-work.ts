@@ -39,6 +39,7 @@ export function withWork(message: Message, source: Message): Message {
     ...message,
     blocks,
     fileChanges: message.fileChanges ?? source.fileChanges,
+    memory: message.memory ?? source.memory,
   };
   const ordered: Record<string, unknown> = {};
   for (const name of messageFields) if (merged[name] !== undefined) ordered[name] = merged[name];
@@ -84,7 +85,9 @@ function items(owner: unknown, key: string): object[] {
 const light = (block: object) => liveField(block, 'type') === 'markdown';
 /** Whether a live message holds work of its reply. */
 const holdsWork = (message: object) =>
-  !!liveField(message, 'fileChanges') || items(message, 'blocks').some((block) => !light(block));
+  !!liveField(message, 'fileChanges') ||
+  !!liveField(message, 'memory') ||
+  items(message, 'blocks').some((block) => !light(block));
 
 export type KeptWork = ReturnType<typeof createKeptWork>;
 
@@ -153,6 +156,7 @@ export function createKeptWork() {
         const live = message.live();
         live.blocks = whole.blocks;
         if (whole.fileChanges && !own.fileChanges) live.fileChanges = whole.fileChanges;
+        if (whole.memory && !own.memory) live.memory = whole.memory;
         changed = true;
       }
       return changed;
@@ -169,6 +173,7 @@ export function createKeptWork() {
         const live = message.live();
         live.blocks = text;
         delete live.fileChanges;
+        delete live.memory;
         kept.add(message.id);
         changed = true;
       }

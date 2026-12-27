@@ -129,10 +129,11 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 `shell.rs` lays the window out, `frame/` holds what stands where, `Nav` (`model/nav.rs`) which place shows.
 
 - `Place`: `NewChat`, `Chat(id)`, `Now`, `Usage`, `Settings`, `Workflow(id)`, `Screen`. The accounts and
-  computers are a page of Settings (`frame::go_setting("accounts", cx)`). `nav.go(place)` shows one in the tab that is looked into in passing,
-  `nav.go_as(place, How { apart, keep }, cx)` in one of its own, `nav.keep(cx)` has the tab stay once
-  something was done there, `nav.becomes(place, cx)` turns a new chat's tab into the chat's,
-  `nav.turns(place, cx)` shows another face of what the tab holds, as a workflow does with the chat that makes it.
+  computers are a page of Settings (`frame::go_setting("accounts", cx)`). `nav.go(place)` shows one in the tab that shows,
+  whose room it takes, `nav.go_as(place, How { apart: true }, cx)` in one of its own, `nav.used(cx)` says that
+  something was done there, by which its tab stays where places are looked into in passing,
+  `nav.becomes(place, cx)` turns a new chat's tab into the chat's, `nav.turns(place, cx)` shows another face of
+  what the tab holds, as a workflow does with the chat that makes it. `Tab::stays` says which give their room.
 - `frame::go(place, apart, cx)`, `frame::go_usage("costs", cx)`, `frame::go_setting("agents", cx)`,
   `frame::customize("messages", cx)`.
 - `cx.model().frame` (`Frame`): `panel(chat, cx)`, `change_panel`, `shows_panel`, `naming`, `sheet`, `drawer`,
@@ -176,6 +177,13 @@ user's words on each round decide where the two differ. For the window:
 - The message box is Tall from the start, with room for three lines (asked for on 2026-12-26: "Make the tall chat box the
   default style"), where the design began with Card. The page's copy here begins so too (`look.js`), so that the two are
   still pictured alike. A look that names no shape of its own follows: all but Terminal, which has Line.
+- A chat opens in the tab that shows, and so does a new one or a page, whatever was done there (asked for on 2026-12-26:
+  "Instead of opening many tabs by default everytime I create or open a new chat, can you "resuse"/swap in place the tab by
+  default?"). The design looked into chats in one passing tab, which stayed once something was sent in it, so that each
+  chat worked in left a tab. That is a choice of Customize still ("A press in the list": The same tab, One passing tab, A
+  tab each). A tab of its own is asked for with Ctrl, the middle button, "Open in a tab" or the + beside the tabs, New tab
+  by its name now. One that is kept open from its menu gives its room to none and shows a pin, and the same entry lets go of
+  it. A page that took a chat's room gives it back as it closes. The page's copy here does the same (`side.js`).
 - A reply that ended shows no cards of the chats it started (asked for on 2026-12-26: "Can you stop showing the spawned
   subchats cards at the bottom of the agent reply (on the finished)?"), where the design had them below the answer with
   what the reply made. Its Work history says that it started them, and the side panel's Work lists them. The page's copy

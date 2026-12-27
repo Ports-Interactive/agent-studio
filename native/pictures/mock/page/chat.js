@@ -232,7 +232,7 @@ function Composer({ c, big }) {
   const submit = (how) => {
     const said = textOf(e).trim(), pics = e.images; if (!said && !pics.length && !(e.runs?.length > 1)) { if (running) stop(c); return; }
     if (e === S.start) return startChat(e, said);
-    setText(e, ''); e.images = []; keepTab(); c.away = false; if (S.opts.plan && c.ask === null) S.opts.plan = S.opts.plan;
+    setText(e, ''); e.images = []; usedTab(); c.away = false; if (S.opts.plan && c.ask === null) S.opts.plan = S.opts.plan;
     if (S.opts.back === c.id && c.ask?.k === 'approve') { S.opts.back = ''; return approve(c, false, said); }
     if (c.ask?.k === 'ask') { const p = c.ask, now_ = p.at; return answer(c, p.list.map((_, i) => (answered(p) ? saidOf(p, i) + (i === now_ ? `, and: ${said}` : '') : saidOf(p, i) || said))); }
     if (c.ask?.k === 'approve') return approve(c, false, said); if (c.ask?.k === 'fail') { c.ask.done = 'told'; put(c, mine(said, { steer: true })); return goOn(c, improvise(c, said, true)); }
@@ -264,9 +264,9 @@ function Composer({ c, big }) {
 function startChat(s, text) {
   if (s.runs?.length > 1) return startRuns(s, text);
   const p = projectOf(s.p), title = text.split('\n')[0].slice(0, 70).replace(/[.!]$/, '') || 'Pictures', c = newChat({ id: uid('mine'), title, p: s.p, m: s.m, a: accountOf(s), lvl: s.lvl, fast: s.fast, ctx: 12, branch: s.tree ? 'agent/' + title.toLowerCase().replace(/[^a-z0-9]+/g, '-').split('-').slice(0, 4).join('-') : s.branch, worktree: s.tree ? 'yes' : '', mine: true });
-  CHATS.unshift(c); S.drafts = S.drafts.filter((d) => d.id !== s.id); const tab = S.tabs.find((t) => t.page === 'start' && t.id === S.tab); S.start = { ...fresh(), p: s.p, m: s.m, a: s.a, lvl: s.lvl, fast: s.fast }; if (tab) Object.assign(tab, { page: 'chat', chat: c.id, keep: true }); S.list = 'chats';
+  CHATS.unshift(c); S.drafts = S.drafts.filter((d) => d.id !== s.id); const tab = S.tabs.find((t) => t.page === 'start' && t.id === S.tab); S.start = { ...fresh(), p: s.p, m: s.m, a: s.a, lvl: s.lvl, fast: s.fast }; if (tab) Object.assign(tab, { page: 'chat', chat: c.id, used: true }); S.list = 'chats';
   if (s.tree) { c.log.push(mine(text, { images: s.images })); begin(c, [B.run(`git worktree add ../worktrees/${p.name}/${c.branch.split('/').pop()}`, 3, ['Preparing worktree', `HEAD is now at ${(seedOf(text) * 7919).toString(16).slice(0, 7)}`]), ...improvise(c, text)]); } else send(c, text, { images: s.images });
-  openChat(c.id, { keep: true });
+  openChat(c.id, { used: true });
 }
 function Start() {
   const s = S.start, p = projectOf(s.p), more = PROJECTS.length + 1;
@@ -280,7 +280,7 @@ const startCompare = () => { if (S.page !== 'start') newStart(chatOf()?.p); cons
 const Runs = ({ e }) => html`<div class="runs">${e.runs.map((r, i) => { r.p = e.p; return html`<span class="run-chip" key=${i}><button type="button" aria-haspopup="menu" onClick=${(ev) => menu('engine', ev, { up: true, of: r, fresh: true })}><${Print} m=${r.m} a=${accountOf(r)} s=${16} />${MODELS[r.m].name}<${LevelMark} e=${r} /></button><button type="button" aria-label="Take it out" onClick=${() => { e.runs.splice(i, 1); if (!e.runs.length) e.runs = null; draw(); }}>×</button></span>`; })}<button type="button" class="run-chip add" onClick=${() => { e.runs.push({ m: pickFrom(Object.keys(MODELS), e.runs.length * 3 + 2), a: 'least', lvl: 'High', p: e.p }); if (!accountsAt(projectOf(e.p).on, MODELS[e.runs.at(-1).m].agent).length) e.runs.at(-1).m = 'sonnet'; draw(); }}><${Icon} n="plus" s=${14} />Add</button></div>`;
 function startRuns(s, text) {
   const said = text || 'Show me how you would do it.', title = said.slice(0, 60), ids = s.runs.map((r, i) => { const c = newChat({ id: uid('run'), title: MODELS[r.m].name, p: s.p, m: r.m, a: accountOf(r), lvl: r.lvl, hidden: true, branch: `compare/${i + 1}`, worktree: 'yes' }); CHATS.push(c); c.log.push(mine(said)); const n = 1 + (seedOf(r.m) % 3); begin(c, [B.think('One way of several.', 3 + n), ...improvise(c, said + ' '.repeat(i)).slice(1, -1), B.say(['A new part of its own; what was there stays untouched.', 'Changed in place, the shortest way I found.', 'Split into two parts, each with a test of its own.', 'As small as it gets: one function, called twice.'][i % 4] + ' No agent has read your message; this is how it would go.')]); return c.id; });
-  const c = newChat({ id: uid('cmp'), title, p: s.p, m: s.runs[0].m, a: accountOf(s.runs[0]), runs: ids, asked: said }); CHATS.unshift(c); S.start = fresh(); openChat(c.id, { keep: true, focus: false });
+  const c = newChat({ id: uid('cmp'), title, p: s.p, m: s.runs[0].m, a: accountOf(s.runs[0]), runs: ids, asked: said }); CHATS.unshift(c); S.start = fresh(); openChat(c.id, { used: true, focus: false });
 }
 function Compare({ c }) {
   // The same scale for all, so that one sees at a glance who took how long, and with what.

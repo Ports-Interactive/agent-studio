@@ -297,7 +297,7 @@ impl Composer {
         );
     }
 
-    /// Something was sent in `chat`, whose tab stays from now on: the one shown, or its own where its reader
+    /// Something was sent in `chat`, whose tab was used by that: the one shown, or its own where its reader
     /// went on meanwhile.
     pub(super) fn went(&self, chat: &SharedString, cx: &mut Context<Self>) {
         let shown = self
@@ -307,8 +307,8 @@ impl Composer {
         let shown = shown == Some(chat) && cx.model().nav.read(cx).shows_chat();
         let nav = cx.model().nav.clone();
         nav.update(cx, |nav, cx| match shown {
-            true => nav.keep(cx),
-            false => nav.keep_place(&Place::Chat(chat.clone()), cx),
+            true => nav.used(cx),
+            false => nav.used_place(&Place::Chat(chat.clone()), cx),
         });
     }
 

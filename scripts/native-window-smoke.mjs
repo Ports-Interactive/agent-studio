@@ -1,12 +1,13 @@
 // Native check of the 2.0 window (docs/MIGRATION-2.0.md, ticket 2): a build of native/ with a QA
 // identity runs on a Windows desktop of its own and in a home of its own (native-app.mjs). It opens
 // on seeded chats, unfolds a day at the end of their list, shows one, opens and closes a call near the
-// end of another, hides in the tray as its window closes, comes back for a second launch, builds its
-// window again, and ends once told not to stay in the tray. The chat it snoozed is back at its next start.
+// end of another, has chats and pages take turns in the tab that shows, hides in the tray as its window
+// closes, comes back for a second launch, builds its window again, and ends once told not to stay in the
+// tray. The chat it snoozed is back at its next start.
 //
 //   node scripts/native-window-smoke.mjs [--keep]   Builds first; --keep leaves the home and pictures.
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   build,
@@ -67,7 +68,13 @@ function worked() {
   });
   return { id, title: 'Read the menu', settings, createdAt, updatedAt: createdAt, messages };
 }
-const [first] = seedChats(data, 60, [worked()]);
+const [first, second, third] = seedChats(data, 60, [worked()]);
+// The tabs of a window of 2.0.2, which kept each for what was done in it.
+const kept = [second, first, third].map(({ id }) => ({
+  ...{ place: { page: 'chat', id }, keeps: true, shows: id === first.id },
+}));
+const values = { 'agent-studio.tabs': JSON.stringify({ version: 1, tabs: kept }) };
+writeFileSync(join(data, 'device-settings.json'), JSON.stringify({ version: 1, values }));
 const { desktop, start, close } = stage(home);
 try {
   const app = await start();
@@ -162,6 +169,31 @@ try {
   }
   pass('a call near the end of a chat opens and closes where it is');
 
+  // Chats, a new one and a page take turns in the tab that shows, whatever others are open.
+  const tabs = async (of = window) => {
+    const { y, height } = await of.find('Button', 'New tab');
+    const all = await of.parts('TabItem', /./);
+    return all.filter((tab) => tab.width && tab.y < y + height).map(({ name }) => name);
+  };
+  const turns = async (name) => {
+    const open = [second.title, name, third.title];
+    await until(`${name} alone in its tab`, async () => `${await tabs()}` === `${open}`);
+  };
+  const ctrl = async (key) => {
+    await window.activate();
+    await window.key(key.charCodeAt(0), [0x11, 0xa2]);
+  };
+  await turns('Read the menu');
+  await ctrl('N');
+  await turns('New chat');
+  await window.click('Button', /^Read the menu/);
+  await window.click('Button', 'Settings');
+  await turns('Settings');
+  await picture('tabs');
+  await ctrl('W');
+  await turns('Read the menu');
+  pass('chats, a new one and a page take turns in one tab, and a page that closes gives it back');
+
   await window.settings('This computer');
   const keeps = 'Keep running in the tray';
   assert.equal((await window.find('CheckBox', keeps)).toggled, 'On');
@@ -218,6 +250,7 @@ try {
   // The next start brings the snoozed chat back, and History has it atop the others still.
   const next = windowOf(desktop, await start());
   await next.find('Button', `${first.title}, Standalone, snoozed until now`);
+  assert.deepEqual(await tabs(next), [second.title, 'Settings', third.title]);
   await next.click('TabItem', /^History/);
   await stands(next);
   await next.picture(join(qa, 'pictures', 'snoozed-before.png'));

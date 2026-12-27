@@ -136,7 +136,7 @@ impl Tree {
             .press(move |press, _, cx| {
                 if press.event.click_count() == 2 {
                     let nav = cx.model().nav.clone();
-                    return nav.update(cx, |nav, cx| nav.keep(cx));
+                    return nav.update(cx, |nav, cx| nav.used(cx));
                 }
                 let apart = press.event.modifiers().secondary(cx);
                 tree.update(cx, |tree, cx| tree.open_screen(opened.clone(), apart, cx));

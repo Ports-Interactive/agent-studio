@@ -32,6 +32,7 @@ use crate::color_profile::display_colors;
 use crate::direct_manipulation::DirectManipulationHandler;
 use crate::graphics::{GraphicsRenderer, GraphicsSession};
 use crate::native_view::{NativeViews, WindowsNativeView};
+use crate::occlusion::Seen;
 use crate::*;
 use gpui::*;
 
@@ -60,6 +61,8 @@ pub struct WindowsWindowState {
 
     pub callbacks: Callbacks,
     pub frame_signal: Arc<PlatformFrameSignal>,
+    /// Whether anybody can see it, which the vsync thread looks for.
+    pub(crate) seen: Arc<Seen>,
     pub input_handler: Cell<Option<PlatformInputHandler>>,
     pub ime_enabled: Cell<bool>,
     pub pending_surrogate: Cell<Option<u16>>,
@@ -180,6 +183,7 @@ impl WindowsWindowState {
             min_size,
             callbacks,
             frame_signal: Arc::new(PlatformFrameSignal::new()),
+            seen: Arc::default(),
             input_handler: Cell::new(input_handler),
             ime_enabled: Cell::new(true),
             pending_surrogate: Cell::new(pending_surrogate),
@@ -924,6 +928,10 @@ impl PlatformWindow for WindowsWindow {
 
     fn visibility(&self) -> WindowVisibility {
         self.inner.visibility()
+    }
+
+    fn was_unseen(&self) -> bool {
+        self.state.seen.was_unseen()
     }
 
     fn is_hovered(&self) -> bool {

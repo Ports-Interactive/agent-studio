@@ -838,6 +838,7 @@ impl WindowsWindowInner {
         // (especially the Alt key) because Windows doesn't always send key-up events to
         // windows that have lost focus.
         if activated {
+            this.state.seen.comes();
             this.state.last_reported_modifiers.set(None);
             this.state.last_reported_capslock.set(None);
 

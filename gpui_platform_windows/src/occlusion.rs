@@ -1,7 +1,10 @@
 //! Whether other windows cover one, which Windows tells nobody. Browsers look at the windows above
 //! their own for it (Chromium's NativeWindowOcclusionTracker), and so does this, by nearly the same
 //! rules: a window counts as covering what is beneath it only where nothing beneath can show through.
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
+    time::{Duration, Instant},
+};
 use windows::{
     Win32::{
         Foundation::*,
@@ -15,16 +18,64 @@ use windows::{
 const IN_SIGHT: Duration = Duration::from_millis(250);
 /// How often a covered one is, which shows what changed of it within this time of being uncovered.
 const COVERED: Duration = Duration::from_millis(100);
+/// For how many frames of the display one that came to the front is looked at with each, until it is in
+/// sight: what covered it is moved behind it about then.
+const COMES: u8 = 60;
+
+/// Whether a window can be seen, which the vsync thread finds out, and its own thread asks for.
+#[derive(Default)]
+pub(crate) struct Seen {
+    /// Only the vsync thread uses it.
+    occlusion: parking_lot::Mutex<Occlusion>,
+    /// For how many frames more it is looked at anew with each.
+    comes: AtomicU8,
+    /// Nobody could see it at some time since that was last asked.
+    was_unseen: AtomicBool,
+}
+
+impl Seen {
+    /// Whether `window` can be seen now, which its system presents where it is `presentable`.
+    pub(crate) fn is_seen(&self, window: HWND, presentable: bool) -> bool {
+        let comes = self.comes.load(Ordering::Relaxed);
+        let is_seen = presentable && {
+            let mut occlusion = self.occlusion.lock();
+            if comes > 0 {
+                occlusion.looked = None;
+            }
+            !occlusion.is_covered(window)
+        };
+        if comes > 0 {
+            let left = if is_seen { 0 } else { comes - 1 };
+            // One that came to the front again meanwhile is looked at for as long again.
+            let [before, after] = [Ordering::Relaxed; 2];
+            let _ = self.comes.compare_exchange(comes, left, before, after);
+        }
+        if !is_seen {
+            self.was_unseen.store(true, Ordering::Relaxed);
+        }
+        is_seen
+    }
+
+    /// It came to the front, and shows what changed of it with the next frame.
+    pub(crate) fn comes(&self) {
+        self.comes.store(COMES, Ordering::Relaxed);
+    }
+
+    /// Whether nobody could see it at some time since this was last asked.
+    pub(crate) fn was_unseen(&self) -> bool {
+        self.was_unseen.swap(false, Ordering::Relaxed)
+    }
+}
 
 /// Whether a window is covered, as it was last looked at.
 #[derive(Default)]
-pub(crate) struct Occlusion {
+struct Occlusion {
     covered: bool,
     looked: Option<Instant>,
 }
 
 impl Occlusion {
-    pub(crate) fn is_covered(&mut self, window: HWND) -> bool {
+    fn is_covered(&mut self, window: HWND) -> bool {
         let every = if self.covered { COVERED } else { IN_SIGHT };
         if self.looked.is_none_or(|looked| looked.elapsed() >= every) {
             self.looked = Some(Instant::now());

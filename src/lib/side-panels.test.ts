@@ -85,7 +85,7 @@ it('loads an artifact again as it is published again, and not for a card its cha
 it('keeps the side panels of the chats left behind, which no longer take focus', () => {
   const artifacts = { a: artifact('a:0', 'panel'), b: artifact('b:0', 'panel') };
   const subagents = { c: subagent('reader'), b: subagent('writer') };
-  leaveChats(artifacts, subagents, 'b');
+  expect(leaveChats(artifacts, subagents, 'b')).toEqual([]);
   expect(artifacts).toEqual({
     a: { ...artifact('a:0', 'panel'), focus: false },
     b: artifact('b:0', 'panel'),
@@ -96,7 +96,7 @@ it('keeps the side panels of the chats left behind, which no longer take focus',
 it('closes the modal of a chat left behind, and keeps the one on screen', () => {
   const artifacts = { a: artifact('a:0', 'modal'), b: artifact('b:0', 'modal') };
   const subagents = { a: subagent('reader') };
-  leaveChats(artifacts, subagents, 'b');
+  expect(leaveChats(artifacts, subagents, 'b')).toEqual(['a']);
   expect(artifacts).toEqual({ b: artifact('b:0', 'modal') });
   // Its sub-agent stays beside the chat beneath the modal.
   expect(subagents).toEqual({ a: { ...subagent('reader'), focus: false } });
@@ -176,7 +176,7 @@ describe('an artifact its reply opens', () => {
     expect(artifacts.chat).toEqual({ ...artifact('read', 'panel'), behind: opened('third', true) });
   });
 
-  it('opens as news alone, and not again once the reader put it away, until they write', () => {
+  it('opens as news alone, and not while the reader has something else in its place', () => {
     const opens = createReplyOpens();
     expect(opens.opens('chat', 'reply', 'page', 1)).toBe(true);
     // The same report again, as from another device's copy of the reply.
@@ -189,7 +189,8 @@ describe('an artifact its reply opens', () => {
     opens.putAway('chat', 'reply', 'page');
     expect(opens.opens('chat', 'reply', 'page', 3)).toBe(false);
     expect(opens.opens('chat', 'reply', 'another', 1)).toBe(true);
-    opens.wrote('chat');
+    // They closed that, or wrote to the reply.
+    opens.letBack('chat');
     expect(opens.opens('chat', 'reply', 'page', 3)).toBe(false);
     expect(opens.opens('chat', 'reply', 'page', 4)).toBe(true);
 

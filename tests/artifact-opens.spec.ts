@@ -5,7 +5,7 @@ import { lastPageRequest, openedPages, recordPages } from './claude-pages-helper
 
 // An artifact opens by itself as its chat's reply makes it, changes it or makes another (requested
 // 2026-12-06, `src/lib/side-panels.ts`): beside its own chat, on screen or not, without taking
-// focus. One the reader closed stays closed until they write again.
+// focus, and again once the reader closed it (reported 2026-12-27).
 
 const input = (page: Page) => page.getByLabel('Message', { exact: true });
 const row = (page: Page, title: string) => page.locator('.conversation-item', { hasText: title });
@@ -139,46 +139,153 @@ test('an artifact opens beside the chat as the reply makes it, changes it or mak
   await page.screenshot({ path: 'artifacts/artifact-opens.png' });
 });
 
-test('an artifact the reader closed stays closed until they write again', async ({ page }) => {
+/** The reply starts a sub-agent, whose row in its footer opens it in the side panel. */
+const starts = (name: string) => ({
+  kind: 'tool',
+  tool: {
+    id: 'claude:agents',
+    name: 'Sub-agents',
+    category: 'agent',
+    revision: 1,
+    status: 'running',
+    sources: [],
+    agents: [{ id: 'helper', name, status: 'running' }],
+  },
+});
+/** Something of the reply to wait for, after what opens nothing. */
+const says = (text: string) => ({ kind: 'progress', id: text, revision: 1, text });
+
+test('an artifact the reader closed opens again as the reply changes it or makes another @webkit', async ({
+  page,
+}) => {
   await open(page);
   const run = await ask(page, 'Publish the quarterly report');
   const panel = claudeViewer(page);
-  // Each version has a title of its own, so its card shows when the window has it.
   const version = (n: number) => ({ ...report, title: `Report ${n}` });
-  const card = (n: number) =>
-    page.getByRole('button', { name: `Report ${n} claude.ai`, exact: true });
   await emit(page, run, publish(version(1), 1));
   await expect(named(panel, 'Report 1')).toBeVisible();
+  await expect.poll(async () => (await lastPageRequest(page))?.bounds ?? null).not.toBeNull();
+  const first = await lastPageRequest(page);
   await close(panel);
   await expect(panel).toHaveCount(0);
-  await emit(page, run, publish(version(2), 2));
-  await expect(card(2)).toBeVisible();
+  // The same version again is no news.
+  await emit(page, run, publish(version(1), 1), says('Still at it.'));
+  await expect(page.getByText('Still at it.')).toBeVisible();
   await expect(panel).toHaveCount(0);
 
-  // Another is not the one they closed. Opening the first again puts the other away in turn.
+  // Changed, it is there again as it is now, beside whoever is writing.
+  await input(page).fill('Then');
+  await emit(page, run, publish(version(2), 2));
+  await expect(named(panel, 'Report 2')).toBeVisible();
+  await expect(panel).toHaveClass(/docked/);
+  await expect(input(page)).toBeFocused();
+  await page.keyboard.type(' add the totals');
+  await expect(input(page)).toHaveValue('Then add the totals');
+  await expect.poll(async () => (await lastPageRequest(page)).bounds).not.toBeNull();
+  expect((await lastPageRequest(page)).load).not.toBe(first.load);
+
+  // Another opens too, on claude.ai or of the reply's own, and then the first one again.
+  await close(panel);
   await emit(page, run, publish(notes, 1));
   await expect(named(panel, 'Release notes')).toBeVisible();
-  await card(2).click();
-  await expect(named(panel, 'Report 2')).toBeVisible();
-  await emit(page, run, publish({ ...notes, title: 'Release notes, revised' }, 2));
-  await expect(
-    page.getByRole('button', { name: 'Release notes, revised claude.ai' }),
-  ).toBeVisible();
-  await expect(named(panel, 'Report 2')).toBeVisible();
+  await close(panel);
+  await emit(page, run, show('counter', 1, 'Counter'));
+  await expect(named(viewer(page), 'Counter')).toBeVisible();
+  await close(viewer(page));
+  await emit(page, run, show('counter', 2, 'Counter'));
+  await expect(preview(page).getByRole('heading')).toHaveText('Counter 2');
+  await close(viewer(page));
   await emit(page, run, publish(version(3), 3));
   await expect(named(panel, 'Report 3')).toBeVisible();
 
-  // A steer asks for what comes next.
+  // What a reply ends with stays closed, and the next one counts its revisions from one.
   await close(panel);
+  await finish(page, run, 'Published it.');
+  await expect(page.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
+  await expect(panels(page)).toHaveCount(0);
+  const next = await ask(page, 'Rename it');
+  await expect(panels(page)).toHaveCount(0);
+  await emit(page, next, publish(version(4), 1));
+  await expect(named(panel, 'Report 4')).toBeVisible();
+  await expect(panel).toHaveClass(/docked/);
+});
+
+test('what the reader opened in the place of an artifact stays until they close it or write again', async ({
+  page,
+}) => {
+  await open(page);
+  const run = await ask(page, 'Publish the quarterly report');
+  const panel = claudeViewer(page);
+  const card = page.getByRole('button', { name: 'Quarterly report claude.ai', exact: true });
+  let revision = 0;
+  const changes = async (run: string, first = false) => {
+    revision = first ? 1 : revision + 1;
+    await emit(page, run, publish(notes, revision), says(`Version ${revision} is out.`));
+    await expect(page.getByText(`Version ${revision} is out.`).last()).toBeVisible();
+  };
+  await emit(page, run, publish(report, 1));
+  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  await changes(run);
+  await expect(named(panel, 'Release notes')).toBeVisible();
+  /** The report opens in the place of the notes, whose next version leaves it there. */
+  const replaces = async (run: string) => {
+    await card.click();
+    await expect(named(panel, 'Quarterly report')).toBeVisible();
+    await changes(run);
+    await expect(named(panel, 'Quarterly report')).toBeVisible();
+  };
+  await replaces(run);
+  await close(panel);
+  await expect(panel).toHaveCount(0);
+  await changes(run);
+  await expect(named(panel, 'Release notes')).toBeVisible();
+
+  // A sub-agent they opened there does too.
+  await emit(page, run, starts('Check the totals'));
+  await page.locator('.reply-footer .progress-toggle', { hasText: 'Sub-agents' }).click();
+  await page.getByRole('region', { name: 'Sub-agents' }).getByRole('button').first().click();
+  const helper = page.locator('#subagent-panel');
+  await expect(helper).toBeVisible();
+  await changes(run);
+  await expect(helper).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await helper.getByRole('button', { name: 'Close sub-agent' }).click();
+  await expect(helper).toHaveCount(0);
+  await changes(run);
+  await expect(named(panel, 'Release notes')).toBeVisible();
+
+  // One that gave way to another holds nothing back either.
+  await replaces(run);
+  await emit(page, run, show('counter', 1, 'Counter'));
+  await expect(named(viewer(page), 'Counter')).toBeVisible();
+  await changes(run);
+  await expect(named(panel, 'Release notes')).toBeVisible();
+
+  // The sub-agent stays as something else opens over the chat and closes again, until it closes too.
+  await page.getByRole('region', { name: 'Sub-agents' }).getByRole('button').first().click();
+  await expect(helper).toBeVisible();
+  await page.getByRole('button', { name: 'Counter Open HTML', exact: true }).click();
+  expect(await modal(viewer(page))).toBe(true);
+  await close(viewer(page));
+  await expect(viewer(page)).toHaveCount(0);
+  await changes(run);
+  await expect(helper).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await helper.getByRole('button', { name: 'Close sub-agent' }).click();
+  await changes(run);
+  await expect(named(panel, 'Release notes')).toBeVisible();
+
+  // A steer asks for what comes next.
+  await replaces(run);
   await input(page).fill('Add the totals');
   await page.getByRole('button', { name: 'Steer', exact: true }).click();
   await expect(input(page)).toHaveValue('');
-  await expect(panel).toHaveCount(0);
-  await emit(page, run, publish(version(4), 4));
-  await expect(named(panel, 'Report 4')).toBeVisible();
+  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  await changes(run);
+  await expect(named(panel, 'Release notes')).toBeVisible();
 
   // So does an answer.
-  await close(panel);
+  await replaces(run);
   await page.evaluate((runId) => {
     const w = window as any;
     w.testQuestion = {
@@ -201,18 +308,17 @@ test('an artifact the reader closed stays closed until they write again', async 
   await form.getByRole('radio', { name: 'Blue' }).check();
   await form.getByRole('button', { name: /^Send answer/ }).click();
   await expect(form).toHaveCount(0);
-  await emit(page, run, publish(version(5), 5));
-  await expect(named(panel, 'Report 5')).toBeVisible();
+  await changes(run);
+  await expect(named(panel, 'Release notes')).toBeVisible();
 
   // And the next message, whose reply counts its revisions from one.
-  await close(panel);
-  await finish(page, run, 'Published it.');
+  await replaces(run);
+  await finish(page, run, 'Published both.');
   await expect(page.getByRole('button', { name: 'Stop response' })).toHaveCount(0);
-  const next = await ask(page, 'Rename it');
-  await expect(panel).toHaveCount(0);
-  await emit(page, next, publish(version(6), 1));
-  await expect(named(panel, 'Report 6')).toBeVisible();
-  await expect(panel).toHaveClass(/docked/);
+  const next = await ask(page, 'Rename the notes');
+  await expect(named(panel, 'Quarterly report')).toBeVisible();
+  await changes(next, true);
+  await expect(named(panel, 'Release notes')).toBeVisible();
 });
 
 test('an artifact opens beside its own chat while the reader is elsewhere @webkit', async ({

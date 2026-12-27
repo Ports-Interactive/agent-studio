@@ -1,5 +1,17 @@
 # Verification — 2026-09-08
 
+## An artifact its reader closed opens again — 2026-12-27
+
+The user, on 2.0.3: "I noticed artifacts don't reopen automatically if I close them previously, but the agent updates or create a new one, can you fix that?" 1.x's page kept one closed away too, until its reader wrote again; the branch `2.0` records the window's part.
+
+- Cause: a rule of mine of 2026-12-07 that nobody had asked for. An artifact its reader closed stayed away, as one they had opened something else in the place of, until their next message, steer or answer (`createReplyOpens`).
+- Change (`src/lib/side-panels.ts`, `+page.svelte`): closing holds nothing back, so an artifact opens each time its reply changes it or makes another, however often it was closed. What its reader opened in its place still leaves it away, until they close that, it gives way to another artifact, its chat is left with it in the modal, or they write.
+- Reviewed by GPT-6.3-Astra at max reasoning, twice. Mended: closing something else that lay over the chat let the artifact push out a sub-agent its reader had opened in its place, which the test now fails on without the mend.
+- Tests (`tests/artifact-opens.spec.ts`, `src/lib/side-panels.test.ts`): one closed comes back at its next version, beside whoever is writing, and so do another, a page of the reply's own and the first again, also with the next reply; the same version again opens nothing. What stands in its place, by its card or as a sub-agent, stays until it is closed, gives way, or its reader steers, answers or sends the next message.
+- Checks, on Windows 11 beside other chats' builds: `npm run check`; the 474 unit tests that read sources, rules or documents, with those of the module; 97 browser tests in Edge and WebKit, those of artifacts, side panels, sub-agents, places and the ends of chats, visuals and two computers, and after the review's mend the 59 of the first four again. Those in WebKit that ran out of their 30 seconds passed by themselves.
+- In a real window nobody sees, with a real WebView2 (`scripts/artifact-opens-native-smoke.mjs`), all ten of its parts: an artifact is closed and comes back four times, the same one right after it was closed among them, each time while somebody types, whose message has every letter. The check types on until the page is there, where it had typed one sentence, since closing the last artifact of an account ends its browser and starting that anew took longer than the sentence on a full processor; and it waits for a page of Codex's as long as the app gives the browser that pictures it, half a minute, which it had not.
+- Left as it is: a page that shows what is written to it, such as a document of Claude Docs, opens once a reply, since agents write to those many times a minute (docs/CAPABILITIES.md).
+
 ## A reply that goes on with the tasks of an earlier one records their plan — 2026-12-27
 
 Found in the 2.0 window, whose inbox showed no steps for some chats at work or waiting; the branch `2.0` records the rest. 1.x reads its agents with the same code.

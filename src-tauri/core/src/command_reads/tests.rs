@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::Value;
+use std::io::{BufRead, BufReader};
 
 /// What the page's reader is held to as well (src/lib/command-reads.test.ts).
 const CASES: &str = include_str!("cases.json");
@@ -29,41 +30,48 @@ fn looks(command: &str, shell: Option<&str>) -> Option<Vec<String>> {
     reads(command, shell).map(|reads| reads.looks.iter().map(told).collect())
 }
 
+/// What is told of a case otherwise than it says.
+fn otherwise(case: &Value) -> Option<String> {
+    let command = case["command"].as_str()?;
+    let told = reads(command, case["shell"].as_str());
+    let looks = told.as_ref().map(|reads| reads.looks.iter().map(self::told));
+    let looks: Value = looks.map(Iterator::collect::<Vec<_>>).into();
+    if looks != case["looks"] {
+        return Some(format!("{command}\n  told {looks}\n  not  {}", case["looks"]));
+    }
+    let told = told?;
+    if told.plain != case["plain"].as_bool().unwrap_or(false) {
+        return Some(format!("{command}\n  plain is {}", told.plain));
+    }
+    let line = case.get("line")?;
+    let said = summary(&told, case["folder"].as_str());
+    let said: Value = said.map(|summary| summary.text()).into();
+    (said != *line).then(|| format!("{command}\n  says {said}\n  not  {line}"))
+}
+
 #[test]
 fn every_case_is_told_as_the_page_tells_it() {
     let cases: Vec<Value> = serde_json::from_str(CASES).unwrap();
-    let mut wrong = Vec::new();
-    for case in &cases {
-        let Some(command) = case["command"].as_str() else {
-            continue;
-        };
-        let told = reads(command, case["shell"].as_str());
-        let looked: Value = told
-            .as_ref()
-            .map(|reads| reads.looks.iter().map(self::told).collect::<Vec<_>>())
-            .into();
-        if looked != case["looks"] {
-            wrong.push(format!(
-                "{command}\n  told {looked}\n  not  {}",
-                case["looks"]
-            ));
-            continue;
-        }
-        let Some(told) = told else { continue };
-        let plain = case["plain"].as_bool().unwrap_or(false);
-        if told.plain != plain {
-            wrong.push(format!("{command}\n  plain is {}", told.plain));
-        }
-        if let Some(line) = case.get("line") {
-            let summary = summary(&told, case["folder"].as_str());
-            let said: Value = summary.map(|summary| summary.text()).into();
-            if said != *line {
-                wrong.push(format!("{command}\n  says {said}\n  not  {line}"));
-            }
-        }
-    }
+    let wrong: Vec<String> = cases.iter().filter_map(otherwise).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(cases.len() > 100, "the cases were read: {}", cases.len());
+}
+
+/// Every command of a copy of the app's data, which REAL_CHATS names, as the page tells it: there
+/// `npx vitest run src/lib/command-reads.test.ts` wrote it down first, with the same REAL_CHATS.
+#[test]
+#[ignore = "needs a copy of the app's data"]
+fn every_command_of_a_copy_is_told_as_the_page_tells_it() {
+    let copy = std::env::var("REAL_CHATS").expect("REAL_CHATS names the copy");
+    let file = std::path::Path::new(&copy).join("commands.jsonl");
+    let file = BufReader::new(std::fs::File::open(file).expect("what the page tells of them"));
+    let (mut count, mut wrong) = (0, Vec::new());
+    for line in file.lines() {
+        wrong.extend(otherwise(&serde_json::from_str(&line.unwrap()).unwrap()));
+        count += 1;
+    }
+    println!("{count} commands, {} told otherwise", wrong.len());
+    assert!(wrong.is_empty(), "{}", wrong[..wrong.len().min(20)].join("\n"));
 }
 
 #[test]

@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readdirSync, writeSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { commandReads, type Look } from './command-reads';
 import { lookKeys, pathKey, readSummary, saidText, shortPath } from './read-summary';
@@ -36,6 +37,36 @@ test.each(cases)('$command', ({ command, shell, folder, looks, plain, line }) =>
   if (line === undefined) return;
   const summary = readSummary(reads, folder);
   expect(summary ? saidText(summary) : null).toBe(line);
+});
+
+/**
+ * Writes down what the page tells of every command of a copy of the app's data, which REAL_CHATS
+ * names, for the app's reader to be compared with (`every_command_of_a_copy_is_told_as_the_page_tells_it`).
+ * Do so after a change of either: `REAL_CHATS=<copy> npx vitest run src/lib/command-reads.test.ts`.
+ */
+test.runIf(process.env.REAL_CHATS)('every command of a copy is told', { timeout: 0 }, () => {
+  const copy = process.env.REAL_CHATS!;
+  const out = openSync(join(copy, 'commands.jsonl'), 'w');
+  const known = new Set<string>();
+  const chats = join(copy, 'chats');
+  for (const file of readdirSync(chats).filter((name) => name.endsWith('.json'))) {
+    const chat = JSON.parse(readFileSync(join(chats, file), 'utf8'));
+    const folder: string | undefined = chat.location?.path;
+    for (const message of chat.messages ?? [])
+      for (const { tool } of message.blocks ?? []) {
+        if (!tool?.command || known.has(tool.command)) continue;
+        known.add(tool.command);
+        const { command, shell } = tool;
+        const reads = commandReads(command, shell);
+        const summary = reads && readSummary(reads, folder);
+        const looks = reads?.looks.map(told) ?? null;
+        const line = summary ? saidText(summary) : null;
+        const own = { command, shell, folder, looks, plain: reads?.plain, line };
+        writeSync(out, `${JSON.stringify(own)}\n`);
+      }
+  }
+  closeSync(out);
+  expect(known.size).toBeGreaterThan(0);
 });
 
 test('no command is too deep, too wide or too long to tell', () => {

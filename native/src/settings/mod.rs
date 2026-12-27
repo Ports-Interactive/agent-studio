@@ -117,7 +117,11 @@ impl Settings {
             if let Some((first, ..)) = found.first()
                 && !found.iter().any(|(id, ..)| *id == now)
             {
-                frame::go_setting(*first, cx);
+                let frame = cx.model().frame.clone();
+                frame.update(cx, |frame, cx| {
+                    frame.setting = (*first).into();
+                    cx.notify();
+                });
             }
             cx.notify();
         })

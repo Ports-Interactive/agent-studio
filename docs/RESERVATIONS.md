@@ -925,7 +925,8 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
   or room kept for a build of its own: Claude names a
   sub-agent's calls with `agent_id`, and a Codex sub-agent works in a thread of its own, which
   the gate compares with the chat's. The reply shows it in its Work history as a record of its
-  own, Message from another chat, with the text in its details. A chat that is not replying
+  own, Message from another chat, with the text in its details and when it came, and 2.0's window
+  lists it among the chat's Messages with other chats too. A chat that is not replying
   cannot read one, so the sender is told at once, and a message its reader's reply ended before
   reading goes back to its sender as a notice. Only a chat the sender started with `chat_start`
   ([CAPABILITIES.md](CAPABILITIES.md#chats-agents-start)) takes one while idle, as its next message:

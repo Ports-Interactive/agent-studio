@@ -143,12 +143,12 @@ impl Tree {
             });
         let tree = cx.entity();
         let row = customize::part(el("div.row"), "row", customize::of(&key), current)
+            .key(SharedString::from(format!("row/{key}")))
             .class_if(current, "on")
-            .on_mouse_down(MouseButton::Middle, |_, window, _| window.prevent_default())
-            .on_mouse_up(MouseButton::Middle, move |_, _, cx| {
-                tree.update(cx, |tree, cx| tree.open_screen(place.clone(), true, cx));
-            })
             .child(face);
+        let row = kit::middle(row, move |_, cx| {
+            tree.update(cx, |tree, cx| tree.open_screen(place.clone(), true, cx));
+        });
         let row = self.answers(row, &item, shown, cx);
         let row = noted(row, &self.laid, move |laid, bounds, _| {
             laid.rows.insert(key.clone(), bounds);

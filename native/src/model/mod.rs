@@ -54,7 +54,7 @@ pub use device::Device;
 pub use events::{Event, FileKind, file_kind};
 pub use link::{Link, Pairing};
 pub use message::*;
-pub use nav::{Came, How, Nav, Place, Tab};
+pub use nav::{Came, How, Nav, Place, Tab, Ways, Went};
 pub use next::{Flow, Next, Picked, Scratch, Start, WentToNew};
 pub use places::folder_name;
 pub use replies::{Letter, Replies, ReplyTold, Sent, user_message};

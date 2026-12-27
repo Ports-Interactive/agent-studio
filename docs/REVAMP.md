@@ -164,7 +164,6 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
 
 | Rule                                                                       | Why                                                                                                    |
 | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `.tt-tab` has `max-width: 212px`                                           | The layout library takes what is in a box for its largest size, where a browser takes its `flex-basis` |
 | `.news > li`, `.d-list > li` have a `::before` of their own (`window.css`) | A browser draws the points of a list by itself                                                         |
 | `.mx-row` has as many columns as there are computers (`--n`, `window.css`) | The page has its three                                                                                 |
 | Each line of a `.w-code` is an element of its own (`window.css`)           | A browser cuts each line of a text with an ellipsis of its own, the window only the text               |
@@ -205,18 +204,36 @@ user's words on each round decide where the two differ. For the window:
   tab each). A tab of its own is asked for with Ctrl, the middle button, "Open in a tab" or the + beside the tabs, New tab
   by its name now. One that is kept open from its menu gives its room to none and shows a pin, and the same entry lets go of
   it. A page that took a chat's room gives it back as it closes. The page's copy here does the same (`side.js`).
+- The tabs above are as wide as one another by the room and their number alone, 212 px at most and 120 at least (asked for
+  on 2026-12-27: "Can you make the tabs width fixed so it doesn't grow up while I'm writing a draft (it can reduce in size
+  when creating new tabs, so it can fit (until a limit), passing the limit we have to handle this in some way, give some
+  proposals on an artifact)"). The design let their names say how wide all of them were together, so that a draft moved
+  every tab with each letter. Of five ways drawn for those that have no room, the user picked the first, and the 120 px:
+  the wheel moves them, each end counts those out of sight there and lists them by name, and the + stays in sight. Under
+  150 px a light lies on its mark, as in the rail, and after the pointer closed one the others keep their width until it
+  leaves, so that the next has its × there. The page's copy here does the same (`side.js`).
 - An artifact has a size of its own beside its chat (asked for on 2026-12-26: "Can you separate the width of the artifact
   and the details panel on the right rather than them having shared width"), where the design had one for all that stands
   there. A visual and a file a reply showed share it, since they are looked at as an artifact is. The tabs and what they
   tell, a sub-agent's work and a pull request among it, and the settings of a workflow's step keep the other. Below the
   page the same holds for their heights. Both begin with what the panel had. The page's copy here does the same
   (`side.js`).
+- An artifact opens beside its chat each time its agent makes or changes one, also once its reader closed the side
+  panel (reported on 2026-12-27: "I noticed artifacts don't reopen automatically if I close them previously, but the
+  agent updates or create a new one"), where the design left a panel closed once closed for good. What its reader opened
+  in the panel themselves stays as in the design, for as long as it is open. The page's copy here does the same
+  (`sim.js`).
 - A reply that ended shows no cards of the chats it started (asked for on 2026-12-26: "Can you stop showing the spawned
   subchats cards at the bottom of the agent reply (on the finished)?"), where the design had them below the answer with
   what the reply made. Its Work history says that it started them, and the side panel's Work lists them. The page's copy
   here has none below the answer either (`chat.js`).
 - A chat whose reply ended while one its agent started works for it waits, on its row and in Now, and says for whom
   ("Waits for Review"), as one that a monitor watches does. The page has no such state: there the agent waits itself.
+- Now keeps a chat its user has read, in a group **Read** beneath Finished, until it goes to History (reported on
+  2026-12-27: "I noticed that chats that I had read but still active doesn't show up on the inbox anymore, can you fix
+  that?"), where the design let go of it as it was opened. All of Chats that has nothing new is there, whatever became of
+  it, in the order of the list, each a small card with Move to history. Finished and its number still tell what is new
+  alone, as the lights of the sidebar's line do. The page's copy here does the same (`pages.js`).
 - Snoozed, on top of History, holds the chats that are back since the last start of the app beside those that wait for
   the next one, and pinned ones too. The page has only those that wait, so that after a start nothing in its History says
   which chats were snoozed.
@@ -240,6 +257,10 @@ user's words on each round decide where the two differ. For the window:
   sample has only reads by a tool, whose row this follows; what it had not is in `window.css`: the names of files among
   their lines and folders (`.st-read`), and a fifth part of a reply's time (`.t5`, `--time-reading`), beside the four of
   its bars. `node native/pictures/mock/window.mjs <out> reads,read,readall,readtime` pictures them.
+- A message of another chat that came while the agent worked is a line of its work, under the envelope the page gives one
+  that came, and what the agent sent has the arrow the page gives that, there and in the side panel's Messages with other
+  chats, which holds both as the page's does (2026-12-27). The page's sample hears from others only between replies, so
+  `node native/pictures/mock/window.mjs <out> mails` pictures them.
 - The window's own buttons are 46 pixels wide each, as Windows has them and 1.x had (asked for on 2026-12-27: "Can you
   give a proper width to the top window buttons?"), and reach the corner of what they stand in. The design had drawn
   their icons 27 apart, and the window took that for the width of what one presses. The page's copy here has them as far

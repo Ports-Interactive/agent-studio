@@ -53,6 +53,9 @@ pub async fn run(
         a_chat_scrolls(say, scale, cx).await?;
         crate::carried::a_visual_is_carried_along(say, scale, cx).await?;
     }
+    if is_asked("opens") {
+        crate::opens::a_closed_page_comes_back(say, scale, cx).await?;
+    }
     if is_asked("files") {
         crate::files::files_work(say, scale, cx).await?;
         crate::plays::videos_play_at_once(say, scale, cx).await?;

@@ -426,7 +426,9 @@ fn a_chat_another_computer_finished_waits_for_its_word(cx: &mut TestAppContext) 
     staged.answers("adopt_chats", move |_| Ok(taken.clone()));
     tell("studio-sync", json!({ "chats": ["away"] }), cx);
     settle(cx);
-    assert_eq!(label("chat:away", cx), "Long run");
+    // It may go on there by a Monitor: that it ended is no news yet, nor is it told of as read.
+    assert_eq!(label("chat:away", cx), "Long run, working");
+    assert!(alerts(&staged).is_empty());
     // It says what it said before: nothing of the chat goes on there.
     staged.lets_go("relay_devices");
     settle(cx);

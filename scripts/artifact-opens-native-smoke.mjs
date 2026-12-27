@@ -184,7 +184,8 @@ try {
       if (!open) return 'none';
       return `${open.querySelector('h2').innerText}${open.matches('.docked') ? '' : ', undocked'}`;
     });
-  const shows = (title) => until(`${title} beside the chat`, async () => (await panel()) === title);
+  const shows = (title, ms) =>
+    until(`${title} beside the chat`, async () => (await panel()) === title, ms);
   let seen = 0;
   /** claude.ai was asked for this version and for nothing else since the last time. */
   async function loaded({ title }) {
@@ -251,16 +252,23 @@ try {
   // The button that stops or queues while a reply runs sends again.
   const ended = () => page.waitFor(() => !!document.querySelector('[aria-label="Send message"]'));
   const sentence = 'Then compare the two quarters and list what changed between them. ';
-  /** The reader types a sentence while something happens, and the message holds all of it. */
+  /** What the reader has written in the message by now. */
+  let written = '';
+  /** They type sentence after sentence until something happened, and the message holds all of it. */
   async function typingThrough(happens) {
     await page.evaluate(() => document.querySelector('[aria-label="Message"]').focus());
-    const before = await draft();
-    const typing = desktop.type(main, sentence, 70);
+    written = await draft();
+    let happened = false;
+    const typing = (async () => {
+      do {
+        written += sentence;
+        await desktop.type(main, sentence, 70);
+      } while (!happened);
+    })();
     await sleep(500);
-    await happens();
-    assert.notEqual(await draft(), before + sentence, 'It took longer than the sentence');
+    await happens().finally(() => (happened = true));
     await typing;
-    await until('the whole sentence', async () => (await draft()) === before + sentence);
+    await until('every sentence', async () => (await draft()) === written);
     assert.equal(await paneHasKeyboard(), false);
     assert.equal(await page.evaluate(() => document.hasFocus()), true);
     await inPlace();
@@ -334,11 +342,10 @@ try {
     inside.evaluate(() => document.querySelector('input').value === 'margin'),
   );
   inside.close();
-  assert.equal(await draft(), sentence + sentence);
+  assert.equal(await draft(), written);
 
-  // Closed, it stays closed until the reader writes again.
+  // Closed, it goes, and opens again with its next version, as the reader types on.
   await page.button('Close artifact');
-  await publish(roadmap);
   await step('report', { say: 'The roadmap has new dates.' });
   await page.waitFor(() => document.body.innerText.includes('The roadmap has new dates.'));
   await sleep(1000);
@@ -348,12 +355,22 @@ try {
   await desktop.activate(main);
   await page.button('Steer');
   await until('the steer', async () => (await draft()) === '');
+  for (const next of [roadmap, roadmap, report]) {
+    await typingThrough(async () => {
+      await publish(next);
+      await shows(next.title);
+      await loaded(next);
+    });
+    await page.button('Close artifact');
+    await until('it closed', async () => (await panel()) === 'none' && !(await paneShown()));
+    await desktop.activate(main);
+  }
   await typingThrough(async () => {
     await publish(roadmap);
     await shows('Roadmap');
     await loaded(roadmap);
   });
-  checked.push('Closed, it stays closed until the reader writes, and then opens as they type');
+  checked.push('Closed, it opens again as it changes or another is made, while the reader types');
 
   // With Settings on screen, it waits with its chat.
   await page.button('Settings');
@@ -464,7 +481,8 @@ try {
     const path = join(project, `${title}.html`);
     await writeFile(path, drawing(title, version));
     await step('orders', { show: { id: title.toLowerCase(), title, path } });
-    await shows(title);
+    // The app pictures it first, in a browser it gives half a minute to start.
+    await shows(title, 90000);
     // Its page is out of reach in its sandbox, and its source is not.
     await until(`${title}, version ${version}`, () =>
       page.evaluate(async (version) => {
@@ -495,7 +513,10 @@ try {
 await page?.button('Close window').catch(() => {});
 await until('the end of the app', async () => !(await desktop.windows(app)).length).catch(() => {
   failure ??= new Error('The app did not end when its window closed.');
-  execFileSync(join(system, 'System32/taskkill.exe'), ['/PID', `${app}`, '/T', '/F']);
+  // One that has ended can linger until Windows lets go of it, which taskkill takes for an error.
+  try {
+    execFileSync(join(system, 'System32/taskkill.exe'), ['/PID', `${app}`, '/T', '/F']);
+  } catch {}
 });
 desktop.close();
 site.close();

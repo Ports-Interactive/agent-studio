@@ -3,7 +3,7 @@
 use crate::model::Model;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EntityId, IntoElement, Pixels,
-    Render, Window,
+    Render, StyleRefinement, Styled as _, Window, px,
 };
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -106,6 +106,22 @@ pub fn sliding_but_for(
     let (id, draw): (ElementId, Draw) = (id.into(), Rc::new(draw));
     let part = part(name, &id, draw, window, cx);
     let part = part.kept(width, of).named(id).slides();
+    part.but_for(but_for.iter().copied()).into_any_element()
+}
+
+/// The same for a part as large as the flex box it stands in has it.
+pub fn sliding_in(
+    name: &'static str,
+    id: impl Into<ElementId>,
+    (of, but_for): (u64, &[EntityId]),
+    draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let (id, draw): (ElementId, Draw) = (id.into(), Rc::new(draw));
+    let fills = StyleRefinement::default().flex_1().h_full().min_w(px(0.));
+    let part = part(name, &id, draw, window, cx);
+    let part = part.cached_while(fills, of).named(id).slides();
     part.but_for(but_for.iter().copied()).into_any_element()
 }
 

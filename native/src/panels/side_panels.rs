@@ -84,14 +84,6 @@ pub fn shows_made(chat: &str, cx: &App) -> bool {
         })
 }
 
-/// Its latest reply.
-fn last_reply(chat: &SharedString, cx: &App) -> Option<SharedString> {
-    let held = cx.model().workspace.read(cx).held(chat)?;
-    let mut messages = held.read(cx).messages.iter().rev();
-    let reply = messages.find(|message| message.is_reply())?;
-    Some(reply.id.clone())
-}
-
 impl SidePanels {
     /// The app's own, made as something first needs it.
     pub fn of(cx: &mut App) -> Entity<Self> {
@@ -224,9 +216,11 @@ impl SidePanels {
                 self.follow(id, cx);
             }
             Told::Removed(ids) => {
+                let frame = cx.model().frame.clone();
                 for id in ids {
                     self.viewers.remove(id);
                     self.opens.forget(id);
+                    frame.update(cx, |frame, _| frame.forget(id));
                 }
                 cx.notify();
             }
@@ -278,20 +272,6 @@ impl SidePanels {
             .collect();
         for web in others {
             web.update(cx, |web, cx| web.close(cx));
-        }
-    }
-
-    /// Its reader left what the panel of `chat` shows, or `opens` something else in its place: the
-    /// chat's reply leaves a page away until they write again.
-    pub fn leaves(&mut self, chat: &SharedString, opens: Option<&At>, cx: &App) {
-        let shown = cx.model().frame.read(cx).panel(chat, cx).at;
-        let page = |at: &At| Beside::of(at).and_then(|what| what.page());
-        if let Some(opened) = opens.and_then(page) {
-            self.opens.reopened(chat, &opened);
-        }
-        let left = shown.filter(|shown| Some(shown.id.as_ref()) != opens.map(|at| at.id.as_ref()));
-        if let (Some(page), Some(reply)) = (left.as_ref().and_then(page), last_reply(chat, cx)) {
-            self.opens.put_away(chat, &reply, &page);
         }
     }
 

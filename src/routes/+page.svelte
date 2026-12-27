@@ -1339,7 +1339,7 @@
   const shownArtifact = $derived(artifactView?.beside && !roomBeside ? undefined : artifactView);
   $effect(() => {
     const shown = panelChat;
-    untrack(() => leaveChats(artifactViews, subagentViews, shown));
+    untrack(() => leaveChats(artifactViews, subagentViews, shown).forEach(letBack));
   });
   // A visual or an artifact page shown again under its id shows its latest revision.
   $effect(() => {
@@ -1361,8 +1361,8 @@
     }
   });
   /**
-   * The reader closed the artifact the chat on screen shows, or `opened` something else in its
-   * place: the chat's reply leaves it away until they write again.
+   * The reader `opened` something else in the place of the artifact the chat on screen shows: the
+   * chat's reply leaves that away until they close what they opened, or write again.
    */
   function putAway(opened?: string) {
     const reply = active?.messages.findLast((m) => m.role === 'assistant');
@@ -1377,9 +1377,18 @@
     // One panel at a time sits beside the chat.
     if (mode === 'panel') delete subagentViews[activeId];
   }
+  // What the reader closed holds nothing back: the reply's next version of any artifact opens. A
+  // sub-agent they opened in an artifact's place still does while it stands beneath what closed.
+  function letBack(chat: string) {
+    if (!subagentViews[chat]) replyOpens.letBack(chat);
+  }
   function closeArtifact(chat: string) {
-    putAway();
     closeShown(artifactViews, chat);
+    letBack(chat);
+  }
+  function closeSubagent(chat: string) {
+    delete subagentViews[chat];
+    letBack(chat);
   }
   // The account whose claude.ai session shows an artifact inside the window, where it shows them.
   const pageAccount = (connectionId: string | undefined) =>
@@ -1435,6 +1444,7 @@
       nearBottom &&
       !draftFilled &&
       !document.querySelector('dialog[open]:not(#artifact-viewer, #claude-page-viewer)');
+    const before = artifactViews[chat];
     showOpened(
       artifactViews,
       subagentViews,
@@ -1442,6 +1452,8 @@
       { ...reported, mode: 'panel', focus: false, ...(over ? {} : { beside: true }) },
       stays && !!shownArtifact,
     );
+    // What the reader had opened there gave way to it.
+    if (artifactViews[chat] !== before) letBack(chat);
   }
   /**
    * Adds what an event of a reply reports to its message, and shows the artifact it asks for.
@@ -1456,12 +1468,12 @@
     { here, sent }: { here: boolean; sent: boolean },
   ) {
     const chat = conversation.id;
-    // The reader wrote to the reply, which may show them again what they closed.
+    // The reader wrote to the reply, which may show them again what they had put away.
     if (
       event.kind === 'steering' ||
       (event.kind === 'question' && event.question?.status === 'answered')
     )
-      replyOpens.wrote(chat);
+      replyOpens.letBack(chat);
     if (event.kind === 'artifact' && event.artifact) {
       const { id, revision } = event.artifact;
       const record = () => reply.artifacts?.find((a) => a.id === id);
@@ -13423,7 +13435,7 @@
               connectionId={(subagentReply.settings ?? active?.settings)?.connectionId}
               carried={!!carriedWork?.carried.has(subagentReply.id)}
               open={(agentId) => subagentReply && openSubagent(subagentReply.id, agentId)}
-              close={() => delete subagentViews[chat]}
+              close={() => closeSubagent(chat)}
             />{/key}{/if}
         <FileViewer viewer={shownFiles} chat={activeId} />
       </div>

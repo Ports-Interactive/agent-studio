@@ -104,6 +104,26 @@ pub fn keeps<V: 'static>(
     kept_but_for(name, id, width, (ui::made_of(of), &own), draw, window, cx)
 }
 
+/// As `keeps`, for a part as large as the flex box it stands in has it, which is moved as it was drawn where
+/// that scrolls.
+pub fn slides_in<V: 'static>(
+    name: &'static str,
+    id: impl Into<ElementId>,
+    of: impl Hash,
+    draw: impl Fn(&mut V, &mut Window, &mut Context<V>) -> El + 'static,
+    cx: &mut Context<V>,
+) -> Child {
+    let (id, of, view) = (id.into(), ui::made_of(of), cx.entity());
+    let own = [cx.entity_id()];
+    let draw = move |window: &mut Window, cx: &mut App| {
+        view.update(cx, |view, cx| draw(view, window, cx).into_any_element())
+    };
+    Part::of(move |window, cx| {
+        let of = (ui::made_of((of, standing(cx))), own.as_slice());
+        ui::sliding_in(name, id, of, draw, window, cx)
+    })
+}
+
 /// As `sliding`, for a part of the view that is drawn now, which `draw` draws.
 pub fn slides<V: 'static>(
     name: &'static str,

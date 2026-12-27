@@ -2,13 +2,16 @@
 //! works, waits for something, or has ended with something they have not seen. Its shape says as much
 //! as its color. An envelope takes its place while a message from another chat waits in it.
 use super::{
-    actions, lines,
+    actions,
+    faces::Compared,
+    lines,
     marks::{self, Progress},
     state::board,
     watch::{self, watch},
 };
 use crate::{
     format::{self, Millis},
+    history,
     kit::{El, el, icon},
     look::{HasLook, arranged::Group},
     model::{
@@ -220,18 +223,60 @@ fn written(unread: &[reservations::Message], workspace: &Workspace) -> Option<Sh
     }
 }
 
+/// The chat whose replies tell of `row`, whose light tells of `runs`: itself, or of a comparison the run that asks, works
+/// or is at its limit, else one that ended unseen, before all one that failed.
+fn voice<'a>(
+    row: &'a Row,
+    runs: &[SharedString],
+    compared: &Compared,
+    is_news: impl Fn(&SharedString) -> bool,
+    workspace: &'a Workspace,
+    now: Millis,
+) -> &'a Row {
+    if runs.len() == 1 {
+        return row;
+    }
+    let voice = compared.voice(row, |id| workspace.row(id), now);
+    if voice.id != row.id || row.running().is_some() || limits::at_limit(row, now) {
+        return voice;
+    }
+    let unseen = runs.iter().filter(|run| is_news(run));
+    let unseen: Vec<&Row> = unseen.filter_map(|run| workspace.row(run)).collect();
+    let failed = unseen.iter().find(|run| has_failed(run));
+    failed.or(unseen.first()).copied().unwrap_or(row)
+}
+
+/// Whether its last reply failed. The app's own compaction of an idle chat is no reply of its user's, failed or not.
+fn has_failed(chat: &Row) -> bool {
+    let last = chat.latest_reply();
+    last.is_some_and(|last| last.status == Status::Error)
+}
+
+/// What a light is asked for.
+#[derive(Clone, Copy, PartialEq)]
+enum For {
+    Row,
+    Itself,
+    Now,
+}
+
 /// The light of the chat `id`: of a comparison, that of the run that speaks for it.
 pub fn of(id: &SharedString, cx: &mut App) -> Light {
-    of_chat(id, true, cx)
+    of_chat(id, For::Row, cx)
 }
 
 /// That of the chat `id` by itself, though it is a run of a comparison.
 pub fn alone(id: &SharedString, cx: &mut App) -> Light {
-    of_chat(id, false, cx)
+    of_chat(id, For::Itself, cx)
 }
 
-fn of_chat(id: &SharedString, compared: bool, cx: &mut App) -> Light {
-    let light = told(id, compared, cx);
+/// That by which it stands in Now, where the app's own compaction of a chat at rest moves it nowhere.
+pub fn in_now(id: &SharedString, cx: &mut App) -> Light {
+    of_chat(id, For::Now, cx)
+}
+
+fn of_chat(id: &SharedString, what: For, cx: &mut App) -> Light {
+    let light = told(id, what, cx);
     Light {
         rings: cx.own().row.plan,
         of: Some(id.clone()),
@@ -239,36 +284,36 @@ fn of_chat(id: &SharedString, compared: bool, cx: &mut App) -> Light {
     }
 }
 
-fn told(id: &SharedString, compared: bool, cx: &mut App) -> Light {
+fn told(id: &SharedString, what: For, cx: &mut App) -> Light {
     let board = board(cx);
     let watch = watch(cx);
     let model = cx.model().clone();
     let workspace = model.workspace.read(cx);
-    let Some(row) = workspace.row(id).cloned() else {
+    let Some(row) = workspace.row(id) else {
         return Light::new(None, "", None);
     };
     let now = cx.now();
     let board = board.borrow();
-    let comparison = board.compared.of(id).filter(|_| compared);
-    let runs: Vec<SharedString> = match comparison {
-        Some(comparison) => {
-            let runs = comparison.runs.iter();
-            runs.map(|run| run.conversation_id.clone()).collect()
-        }
-        None => vec![id.clone()],
+    let runs = match what {
+        For::Itself => vec![id.clone()],
+        For::Row | For::Now => board.compared.runs(id),
     };
-    let find = |id: &str| workspace.row(id);
-    let voice = comparison.map(|_| board.compared.voice(&row, find, now));
-    let voice: Row = voice.unwrap_or(&row).clone();
+    // Something its user has not seen. What a chat did for the one that started it is that one's to tell.
+    let is_news = |run: &SharedString| {
+        let row = workspace.row(run);
+        let row = row.filter(|_| watch.read(cx).is_unread(run));
+        row.is_some_and(|row| !started::works_for_starter(row, None))
+    };
+    let voice = voice(row, &runs, &board.compared, is_news, workspace, now).clone();
     let mail = board.mail.get(id).and_then(|mail| written(mail, workspace));
     drop(board);
-    // What a chat did for the one that started it is that one's to tell.
-    let unread = watch.read(cx).is_unread(id) && !started::works_for_starter(&row, None);
+    let unread = runs.iter().any(is_news);
     let lit = |state: State, why: String| Light {
         by: Some(voice.id.clone()),
         ..Light::new(Some(state), why, mail.clone())
     };
     let reply = voice.running();
+    let reply = reply.filter(|reply| what != For::Now || !reply.idle_compact);
     let monitored = watch.read(cx).monitored();
     let is_kept = runs.iter().any(|run| monitored.contains(run));
     // The app compacts a chat at rest too, whose agent goes through nothing.
@@ -294,6 +339,14 @@ fn told(id: &SharedString, compared: bool, cx: &mut App) -> Light {
     if reply.is_some_and(Message::awaits_answer) {
         return amid(&voice, State::Asks, "Waits for you".into());
     }
+    // What failed is gone from it before its next reply is there: it works from the press that asked for that.
+    let again = runs.iter().find(|run| history::is_answering(run, cx));
+    if let Some(run) = again.filter(|_| reply.is_none()) {
+        return Light {
+            by: Some(run.clone()),
+            ..lit(State::Works, "Working".into())
+        };
+    }
     if reply.is_none() && limits::at_limit(&voice, now) {
         let until = limits::limited_until(&voice).unwrap_or(now);
         let why = limits::notes(&voice, now).join(", ");
@@ -301,10 +354,9 @@ fn told(id: &SharedString, compared: bool, cx: &mut App) -> Light {
         let light = amid(&voice, State::Waits(Some(left)), why);
         return light.in_short(limited(&voice, now));
     }
-    // One that failed needs its reader, whatever of its chat still runs. The app's own compaction of an idle chat is
-    // no reply of theirs, failed or not.
+    // One that failed needs its reader, whatever of its chat still runs.
     let failed = voice.latest_reply();
-    let failed = failed.filter(|last| unread && last.status == Status::Error);
+    let failed = failed.filter(|_| unread && has_failed(&voice));
     if let Some(failed) = failed.filter(|_| reply.is_none()) {
         let light = lit(State::Failed, "Failed".into());
         return match failed.error.as_deref().and_then(work::first_line) {
@@ -394,6 +446,15 @@ fn told(id: &SharedString, compared: bool, cx: &mut App) -> Light {
             let by = run_with(&|run| monitored.contains(run));
             return amid(by, State::Waits(None), why);
         }
+    }
+    // It works until what came of a reply that just ended is told, which the next look at it does, or its
+    // computer has to say first: it would stand among those that were read for that long.
+    let is_due = |run: &SharedString| {
+        let row = workspace.row(run);
+        row.is_some_and(|row| watch.read(cx).is_due(row, now))
+    };
+    if runs.iter().any(is_due) {
+        return amid(run_with(&is_due), State::Works, "Working".into());
     }
     if unread {
         return lit(State::Done, "New reply".into());

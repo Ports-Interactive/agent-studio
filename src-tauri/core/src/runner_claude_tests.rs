@@ -2004,11 +2004,7 @@ fn read_by(
     let pc =
         crate::reservations::tools::Session::new(broker.clone(), &conversation, &request.run_id);
     let shown = channel.clone();
-    pc.show(Arc::new(move |tool| {
-        let _ = shown.send(RunEvent::Tool {
-            tool: Box::new(tool),
-        });
-    }));
+    pc.show(Arc::new(move |message| shown.heard(message)));
     questions.pc = Some(pc);
     broker.run_started(&request.run_id, &conversation);
     broker.run_started("run-bench", "bench");

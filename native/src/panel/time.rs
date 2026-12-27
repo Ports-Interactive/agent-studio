@@ -17,7 +17,7 @@ use crate::{
             words,
         },
     },
-    work::{action, outcome, plan},
+    work::{action, outcome, plan, visual},
 };
 use gpui_kit::{
     App, Bounds, ClipboardItem, Entity, InteractiveElement as _, MouseMoveEvent, Pixels,
@@ -418,6 +418,8 @@ fn short(text: &str) -> &str {
 /// The calls of the reply itself, in their order, and those of them alone that ran when that is known.
 fn calls(message: &Message, folder: Option<&str>, took: f64) -> Vec<Ran> {
     let own = message.tools().filter(|tool| tool.parent_id.is_none());
+    // What another chat wrote is nothing the reply did.
+    let own = own.filter(|tool| !visual::does(tool, "receivedMessage"));
     let beside = action::Beside {
         folder,
         ..action::Beside::default()
@@ -1163,6 +1165,23 @@ mod tests {
         // What it does now counts as that too, for as long as its computer has not told it.
         let spent = Spent::of(&[reply], began + 10_000);
         assert_eq!(spent.0, [0., 10_000., 0., 0., 0.]);
+    }
+
+    #[test]
+    fn what_another_chat_wrote_is_none_of_its_calls() {
+        let about = |id: &str, operation: &str| {
+            json!({ "type": "activity", "text": "", "tool": { "id": id, "name": "Message",
+                "category": "tool", "status": "complete", "operation": operation,
+                "detail": "Fix the build", "startMs": 1_000 } })
+        };
+        let reply: Message = serde_json::from_value(json!({
+            "id": "r", "role": "assistant", "status": "complete", "durationMs": 5_000,
+            "createdAt": "2026-12-22T15:00:00.000Z",
+            "blocks": [about("came", "receivedMessage"), about("sent", "sendMessage")],
+        }))
+        .unwrap();
+        let ran = calls(&reply, None, 5_000.).into_iter().map(|own| own.id);
+        assert_eq!(ran.collect::<Vec<_>>(), ["sent"]);
     }
 
     #[test]

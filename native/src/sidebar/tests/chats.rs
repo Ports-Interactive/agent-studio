@@ -5,6 +5,7 @@ use crate::{
     kit::css,
     look::HasLook,
     model::Scratch,
+    sidebar::{LightState, light_of},
     testing::{click, focused, keys},
 };
 
@@ -62,6 +63,50 @@ fn the_keyboard_goes_on_to_the_row_in_the_place_of_one_that_left(cx: &mut TestAp
     assert_eq!(rows(cx), [""; 0]);
     assert_eq!(focused(cx).as_deref(), Some("list/chats"));
     assert_eq!(place_of(cx), Place::Now, "no chat is left to show");
+}
+
+/// Who takes that back stays where they are: a page leads back to the chat, and does not give way to it.
+#[gpui_kit::test]
+fn a_chat_comes_back_to_the_list_while_a_page_shows(cx: &mut TestAppContext) {
+    let (_, cx) = three(cx);
+    cx.update(|_, cx| go(Place::Usage, cx));
+    settle(cx);
+    point_at("chat:first", cx);
+    click("chat:first/archive", cx);
+    assert_eq!(place_of(cx), Place::Usage);
+    undo(cx);
+    assert_eq!(place_of(cx), Place::Usage);
+    assert_eq!(rows(cx), ["first", "second", "third"]);
+    cx.update(|_, cx| {
+        let nav = cx.model().nav.clone();
+        nav.update(cx, |nav, cx| nav.toggle(Place::Usage, cx));
+    });
+    settle(cx);
+    assert_eq!(shown(cx).as_deref(), Some("first"));
+}
+
+/// A look at a chat tells the project of one in a worktree, as the heading it stands under does.
+#[gpui_kit::test]
+fn a_look_at_a_chat_tells_its_project(cx: &mut TestAppContext) {
+    let mut apart = chat(
+        "apart",
+        "Apart",
+        "14:00",
+        in_folder("C:\\Trees\\apart-1a2b3c"),
+    );
+    let worktree = json!({ "id": "w", "folder": STUDIO, "branch": "agent-studio/apart" });
+    with(&mut apart, json!({ "worktree": worktree }));
+    let (_, cx) = open(workspace(vec![apart], json!({})), "", cx);
+    point_at("chat:apart", cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    settle(cx);
+    let look = place("peek", cx).expect("a look at it shows");
+    let texts = cx.update(|window, _| window.drawn_texts());
+    let mut within = texts.iter().filter(|(_, at)| look.contains(&at.center()));
+    let studio = within.any(|(text, _)| text == "studio");
+    assert!(studio, "{texts:?}");
+    assert!(!texts.iter().any(|(text, _)| text.contains("apart-1a2b3c")));
 }
 
 #[gpui_kit::test]
@@ -836,6 +881,161 @@ fn a_comparison_s_row_shows_all_of_its_runs(cx: &mut TestAppContext) {
     assert!(!has("run-0-header", cx), "one of them shows by itself");
     click("chat:a", cx);
     assert!(has("run-0-header", cx));
+}
+
+/// What shows of a comparison is read and no more: of one run by itself that run, and all of them as they stand side by
+/// side again, though the window goes nowhere for either.
+#[gpui_kit::test]
+fn a_comparison_is_read_as_far_as_it_shows(cx: &mut TestAppContext) {
+    let title = "Compare parsers";
+    let chats = vec![
+        chat("a", title, "14:00", json!({})),
+        running("b", title, "14:00", json!({})),
+        running("d", title, "14:00", json!({})),
+        chat("c", "Something else", "13:00", json!({})),
+    ];
+    let runs =
+        ["a", "b", "d"].map(|id| json!({ "conversationId": id, "worktree": 0, "branch": id }));
+    let more = json!({ "comparisons": [{ "id": "k", "createdAt": NOW, "at": NOW, "runs": runs,
+        "isolation": "worktree", "location": at_folder(STUDIO) }] });
+    let (staged, cx) = open(workspace(chats, more), "c", cx);
+    let light = |id: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| light_of(&id.into(), cx).state)
+    };
+    // Which of its runs hold something new.
+    let news = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let watch = crate::sidebar::pending_watch(cx).read(cx);
+            ["a", "b", "d"].map(|run| watch.is_unread(run))
+        })
+    };
+    let (new, works) = (Some(LightState::Done), Some(LightState::Works));
+    click("chat:a", cx);
+    click("run-0/open", cx);
+    for (run, ended) in [
+        ("b-run", [false, true, false]),
+        ("d-run", [false, true, true]),
+    ] {
+        staged.ends(run, "complete");
+        settle(cx);
+        assert_eq!(news(cx), ended, "the first alone showed");
+    }
+    assert_eq!(light("a", cx), new);
+    click("chat:c", cx);
+    assert_eq!(
+        light("a", cx),
+        new,
+        "and is all that was read as it was left"
+    );
+    click("chat:a", cx);
+    assert_eq!((light("a", cx), news(cx)), (None, [false; 3]));
+
+    cx.update(|_, cx| {
+        for id in ["b", "d"] {
+            crate::composer::say(&id.into(), "Go on", cx);
+        }
+    });
+    settle(cx);
+    // One that shows by itself tells of itself alone, and is read alone.
+    click("run-1/open", cx);
+    assert_eq!(shown(cx).as_deref(), Some("b"));
+    let sent = staged.asked("send_message");
+    let run = |at: usize| sent[at]["ask"]["runId"].as_str().unwrap().to_owned();
+    assert_eq!((light("a", cx), light("b", cx)), (works, works));
+    staged.ends(&run(0), "complete");
+    settle(cx);
+    assert_eq!((light("a", cx), light("b", cx)), (works, None));
+    staged.ends(&run(1), "complete");
+    settle(cx);
+    assert_eq!((light("a", cx), light("b", cx)), (new, None));
+    assert_eq!(news(cx), [false, false, true]);
+    click("of-comparison", cx);
+    assert_eq!(light("a", cx), None);
+
+    // From the first run back to all of them.
+    cx.update(|_, cx| crate::composer::say(&"d".into(), "And on", cx));
+    settle(cx);
+    click("run-0/open", cx);
+    let run = staged.asked("send_message")[2]["ask"]["runId"].clone();
+    staged.ends(run.as_str().unwrap(), "complete");
+    settle(cx);
+    assert_eq!(light("a", cx), new);
+    click("of-comparison", cx);
+    assert_eq!(light("a", cx), None);
+}
+
+/// The light of a chat that ends on screen goes out with the look that finds nothing new of it, though no more comes of
+/// that chat which would have its row drawn again.
+#[gpui_kit::test]
+fn the_light_of_a_chat_goes_out_with_the_look_at_its_end(cx: &mut TestAppContext) {
+    let chats = vec![
+        running("busy", "Rework it", "14:30", json!({})),
+        chat("other", "Another", "13:00", json!({})),
+    ];
+    let (staged, cx) = open(workspace(chats, json!({})), "busy", cx);
+    // It was looked at just now: the next look waits a tenth of a second.
+    cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    staged.ends("busy-run", "complete");
+    let works = |cx: &mut VisualTestContext| {
+        testing::drawn(cx);
+        let told = testing::told(cx);
+        told.iter().any(|line| line.contains("Rework it, working"))
+    };
+    assert!(works(cx), "what came of it is yet to be told");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(150));
+    assert!(!works(cx));
+}
+
+/// Whoever saw a chat end has read it, also where they left it before the look that tells of that.
+#[gpui_kit::test]
+fn a_chat_that_was_left_as_it_ended_is_read(cx: &mut TestAppContext) {
+    let chats = vec![
+        running("busy", "Rework it", "14:30", json!({})),
+        chat("other", "Another", "13:00", json!({})),
+    ];
+    let (staged, cx) = open(workspace(chats, json!({})), "busy", cx);
+    cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    staged.ends("busy-run", "complete");
+    cx.run_until_parked();
+    let light = |cx: &mut VisualTestContext| cx.update(|_, cx| light_of(&"busy".into(), cx).state);
+    assert_eq!(light(cx), Some(LightState::Works));
+    cx.update(|_, cx| go(Place::Chat("other".into()), cx));
+    settle(cx);
+    assert_eq!(light(cx), None);
+}
+
+/// A comparison another computer began comes to stand where its first run showed, and is read there.
+#[gpui_kit::test]
+fn a_comparison_that_comes_is_read_where_it_stands(cx: &mut TestAppContext) {
+    let chats = vec![
+        chat("a", "Compare parsers", "14:00", json!({})),
+        chat("b", "Compare parsers", "14:00", json!({})),
+    ];
+    let (_, cx) = open(workspace(chats, json!({})), "a", cx);
+    cx.update(|_, cx| {
+        let watch = crate::sidebar::pending_watch(cx);
+        watch.update(cx, |watch, cx| watch.holds_unread(vec!["b".into()], cx));
+        let runs = ["a", "b"].map(|id| json!({ "conversationId": id, "branch": id }));
+        let compared = json!([{ "id": "k", "createdAt": NOW, "at": NOW, "runs": runs,
+            "isolation": "worktree", "location": at_folder(STUDIO) }]);
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |workspace, cx| {
+            workspace.change_settings(|raw| drop(raw.insert("comparisons".into(), compared)), cx);
+        });
+    });
+    settle(cx);
+    assert!(has("run-1-header", cx));
+    let light = cx.update(|_, cx| light_of(&"a".into(), cx).state);
+    assert_eq!(light, None);
 }
 
 #[gpui_kit::test]

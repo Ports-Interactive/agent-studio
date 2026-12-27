@@ -29,7 +29,7 @@ pub use time::{Line, bar as time_bar, scale_of};
 use crate::{
     composer, context, customize,
     format::{self, Millis},
-    frame::{self, At, Fit, Lay, Panel, window_keys},
+    frame::{self, At, Fit, Lay, window_keys},
     kit::{self, Child, El, el, grip, grip_held, ib, item, menu_here, scrolled_by, tabs_within},
     look::{
         self, HasLook,
@@ -293,8 +293,7 @@ fn edge(chat: &SharedString, lay: Lay, window: &mut Window, cx: &mut App) -> El 
             let open = frame.read(cx).panel(&chat, cx).open;
             if open == out {
                 frame.update(cx, |frame, cx| {
-                    let change = |panel: &mut Panel| (panel.open, panel.shut) = (!out, out);
-                    frame.change_panel(&chat, change, cx);
+                    frame.change_panel(&chat, |panel| panel.open = !out, cx);
                 });
             }
             out
@@ -376,13 +375,13 @@ pub fn side_box(window: &mut Window, cx: &mut App) -> Option<(El, bool)> {
         let stays = nav.on_screen() != nav.place();
         (nav.chat_on_screen().cloned(), stays)
     };
+    SidePanels::of(cx).update(cx, |sides, _| sides.lay_out(window));
     let Some((chat, over)) = stands(window, cx) else {
         // Pulled until it closed, it comes back as it is pulled out again before one lets go.
         let chat = seen.filter(|_| held)?;
         let edge = edge(&chat, lay, window, cx);
         return Some((el("div.panel-box").key("panel-box").child(edge), false));
     };
-    SidePanels::of(cx).update(cx, |sides, _| sides.lay_out(window));
     // They are read from now on, for its tabs and the head's chip.
     Pulls::of(cx);
     let (side, own) = (Side::view(cx), cx.own());
@@ -450,13 +449,7 @@ impl Side {
                     cx.notify();
                 });
             }
-            false => {
-                if let Some(chat) = cx.model().nav.read(cx).chat().cloned() {
-                    let sides = SidePanels::of(cx);
-                    sides.update(cx, |sides, cx| sides.leaves(&chat, None, cx));
-                }
-                frame::toggle_panel(window, cx);
-            }
+            false => frame::toggle_panel(window, cx),
         }
     }
 

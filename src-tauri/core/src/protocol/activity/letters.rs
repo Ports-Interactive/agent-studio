@@ -4,7 +4,7 @@
 //! agent has for its own sub-agents stay out of the record. Which of the two a call was, its answer
 //! tells (`reservations::peers`).
 use super::*;
-use crate::reservations::peers::{self, Fate};
+use crate::reservations::peers;
 
 /// What a call is named until its answer tells of a message to another session.
 pub(super) const TO_AGENT: &str = "Message agent";
@@ -30,26 +30,11 @@ impl Letter {
     }
 }
 
-/// A message that went to another session.
-pub(super) struct Posted {
-    /// The record of the call that sent it.
-    record: String,
-    /// That session, as the call names it.
-    to: String,
-    /// Somebody looks for whose session that is, and the chat it is, once that is found.
-    told: bool,
-    chat: Option<String>,
-    /// What that session does with it.
-    fate: Fate,
-}
-/// What the record of a message says that no agent has read, with what became of it.
-const UNREAD: &str = "Not read";
-
 impl ToolActivity {
     /// Takes in what a SendMessage call was `answered` with. One whose message went to another session is
-    /// a message to a chat, and is given back. The record of any other says that it went to an agent of
-    /// the session's own: a name can be either's.
-    pub(super) fn went(&mut self, answered: Option<&Value>) -> Option<Posted> {
+    /// a message to a chat: its record, with the session the call names, is given back. The record of any
+    /// other says that it went to an agent of the session's own, for a name can be either's.
+    pub(super) fn went(&mut self, answered: Option<&Value>) -> Option<(String, String)> {
         let letter = self.letter.take();
         let answered = answered.filter(|own| self.name == TO_AGENT && own["success"] == true)?;
         if peers::message_id(answered).is_none() {
@@ -65,13 +50,7 @@ impl ToolActivity {
             fact(self, "Summary", summary);
         }
         fact(self, "Message", letter.text);
-        Some(Posted {
-            record: self.id.clone(),
-            to: letter.to,
-            told: false,
-            chat: None,
-            fate: Fate::Read,
-        })
+        Some((self.id.clone(), letter.to))
     }
 }
 
@@ -79,60 +58,16 @@ impl ToolDecoder {
     /// The messages that went to other sessions, told of since the last call, by the records of the calls
     /// that sent them, with the session each names, for whoever can say which chat's that is (`went_to`).
     pub fn take_letters(&mut self) -> Vec<(String, String)> {
-        let new = self.posted.iter_mut().filter(|own| !own.told);
-        new.map(|own| {
-            own.told = true;
-            (own.record.clone(), own.to.clone())
-        })
-        .collect()
+        std::mem::take(&mut self.letters)
     }
 
     /// The message that the call of `record` sent went to `chat`, as tools name chats (`Broker::named`).
     pub fn went_to(&mut self, record: &str, chat: &str) -> Option<ToolActivity> {
         let mut tool = self.existing(record)?;
-        let own = self.posted.iter_mut().find(|own| own.record == record)?;
-        own.chat = Some(clean(chat));
-        tool.detail = own.chat.clone();
+        tool.detail = Some(clean(chat));
         let mut out = vec![];
         self.publish(tool, &mut out);
         out.pop()
-    }
-
-    /// Records what became of messages, where `v` tells of that (`peers::became`). It names their session
-    /// alone. One turned away is told of right after its send, so that the last ones sent there are meant,
-    /// and what a session lets through is all it held of this chat's, whichever way each names it.
-    pub(super) fn claude_became(&mut self, v: &Value, out: &mut Vec<ToolActivity>) -> bool {
-        let Some(told) = peers::became(v) else {
-            return false;
-        };
-        let (to, fate) = (clean(told.to), told.fate);
-        let chat = self.posted.iter().find(|own| own.to == to);
-        let chat = chat.and_then(|own| own.chat.clone());
-        let may_be = |own: &&mut Posted| {
-            let went_there = own.to == to || chat.is_some() && own.chat == chat;
-            went_there && own.fate != Fate::Lost && own.fate != fate
-        };
-        let through = fate == Fate::Read;
-        let count = if through { usize::MAX } else { told.count };
-        let meant = self.posted.iter_mut().rev().filter(may_be).take(count);
-        let records = meant.map(|own| {
-            own.fate = fate;
-            own.record.clone()
-        });
-        for record in records.collect::<Vec<_>>() {
-            let Some(mut tool) = self.existing(&record) else {
-                continue;
-            };
-            if through {
-                tool.status = "complete".into();
-                tool.facts.retain(|own| own.label != UNREAD);
-            } else {
-                tool.status = "error".into();
-                fact(&mut tool, UNREAD, told.says);
-            }
-            self.publish(tool, out);
-        }
-        true
     }
 }
 
@@ -269,85 +204,5 @@ mod tests {
             assert!(!serde_json::to_string(&told).unwrap().contains("PRIVATE"));
             assert_eq!(d.take_letters(), []);
         }
-    }
-
-    /// As the sender's CLI tells of a message to a chat in Plan (Claude Code 2.1.358, 2026-12-27).
-    #[test]
-    fn a_message_its_session_turned_away_was_not_read() {
-        let pipe = r"uds:\\.\pipe\LOCAL\cc-msg-e509";
-        let why = "Claude in that session hasn't seen it. The usual cause is that the two sessions are in different permission modes.";
-        let held = |to: &str| json!({"type":"system","subtype":"informational","level":"warning","content":format!("Cross-session message held by the receiving session (recipient: {to}). {why}")});
-        let mut d = ToolDecoder::default();
-        for (id, whom, kind) in [
-            ("name", "reader-refused-df", "name"),
-            ("pipe", pipe, "session"),
-            ("again", pipe, "session"),
-        ] {
-            let sent = send(&mut d, id, to(whom, kind, "Look at it."), taken(id));
-            assert_eq!(stands(&sent), ("Message a chat", "complete"));
-        }
-        // It names the session: the last message that went there is meant, and then the one before.
-        for (said, id) in [
-            ("@reader-refused-df", "name"),
-            (pipe, "again"),
-            (pipe, "pipe"),
-        ] {
-            let told = d.decode("claude", &held(said));
-            assert_eq!(told.len(), 1, "{said}");
-            assert_eq!(told[0].id, format!("claude:{id}"));
-            assert_eq!(stands(&told[0]), ("Message a chat", "error"));
-            assert_eq!(
-                facts(&told[0]),
-                [("Message", "Look at it."), ("Not read", why)]
-            );
-        }
-        // Of one nobody sent it tells nothing, and whose session it was may come later.
-        assert!(d.decode("claude", &held(pipe)).is_empty());
-        let chat = "the chat \"Reader\" (id 3f2a91c0)";
-        for id in ["claude:name", "claude:pipe", "claude:again"] {
-            let named = d.went_to(id, chat).unwrap();
-            assert_eq!((stands(&named).1, named.detail()), ("error", Some(chat)));
-        }
-        // Its chat's plan is approved. The session lets all through, which names it in one of the ways, and
-        // drops the one that repeats another.
-        let line = |what: &str| json!({"type":"system","subtype":"informational","content":what});
-        let released = line("Cross-session messages (2) released after approval (recipient: @reader-refused-df). It was approved and released to that session (final delivery is up to their queue).");
-        let told = d.decode("claude", &released);
-        assert_eq!(told.len(), 3);
-        for own in &told {
-            assert_eq!(stands(own), ("Message a chat", "complete"));
-            assert_eq!(facts(own), [("Message", "Look at it.")]);
-        }
-        let dropped = line(&format!("Cross-session message was dropped at the recipient session's inbox (recipient: {pipe}) and not delivered \u{2014} it repeated your previous message."));
-        let told = d.decode("claude", &dropped);
-        assert_eq!((told.len(), told[0].id.as_str()), (1, "claude:again"));
-        assert!(
-            d.decode("claude", &released).is_empty(),
-            "it is lost for good"
-        );
-        assert_eq!(
-            facts(&told[0])[1],
-            (
-                "Not read",
-                "not delivered \u{2014} it repeated your previous message."
-            )
-        );
-    }
-
-    /// Two sessions nobody knows are two, though a record calls both the same.
-    #[test]
-    fn what_one_session_lets_through_says_nothing_of_another() {
-        let mut d = ToolDecoder::default();
-        for (id, pipe) in [("one", "uds:/tmp/1.sock"), ("two", "uds:/tmp/2.sock")] {
-            send(&mut d, id, to(pipe, "session", "Hello."), taken(id));
-        }
-        let line = |what: &str, to: &str| json!({"type":"system","subtype":"informational","content":format!("Cross-session message {what} (recipient: {to}).")});
-        for pipe in ["uds:/tmp/1.sock", "uds:/tmp/2.sock"] {
-            let told = d.decode("claude", &line("held by the receiving session", pipe));
-            assert_eq!((told.len(), told[0].status.as_str()), (1, "error"));
-        }
-        let through = line("released after approval", "uds:/tmp/2.sock");
-        let told = d.decode("claude", &through);
-        assert_eq!((told.len(), told[0].id.as_str()), (1, "claude:two"));
     }
 }

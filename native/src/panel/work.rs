@@ -230,21 +230,18 @@ struct Mail {
     at: Option<format::Millis>,
 }
 
-/// The other chat of a message by what its record calls that: as its agent did the one it wrote to with
-/// `chat_message`, or as the core names chats. None for what is no chat, as Agent Studio itself.
+/// The other chat of a message by what its record calls that: as the core names chats, or as its agent did the one
+/// it wrote to with `chat_message`. None for what is no chat, as Agent Studio itself.
 fn other<'a>(
     with: &SharedString,
     out: bool,
     workspace: &'a Workspace,
 ) -> Option<(Option<&'a Row>, SharedString)> {
-    let titled = addressed(with, workspace).filter(|_| out);
-    if titled.is_none()
-        && let Some((id, name)) = told_from(with)
-    {
+    if let Some((id, name)) = told_from(with) {
         let row = id.and_then(|id| begins_with(id, workspace));
         return Some((row, name.to_owned().into()));
     }
-    out.then(|| (titled, with.clone()))
+    out.then(|| (addressed(with, workspace), with.clone()))
 }
 
 /// The session a call of Claude Code's own SendMessage wrote to up to 2.0.3, when its record kept no words, nor whose

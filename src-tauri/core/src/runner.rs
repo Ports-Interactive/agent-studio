@@ -1325,6 +1325,9 @@ const FOLLOW_UP_GRACE: Duration = if cfg!(test) {
 /// the compacted context holds (`Decoder::measure_compacted`), which it answers in milliseconds
 /// from its own state. A CLI that does not answer by then ends the reply without that reading.
 const MEASURE_GRACE: Duration = Duration::from_secs(5);
+/// How long a Claude reply that ends waits for the name of the chat its last message went to
+/// (`reservations::tools::Session::find_addressee`), which was looked for since that was sent.
+const FOUND_GRACE: Duration = Duration::from_secs(2);
 /// Asks the CLI to end its turn in-band, so that it stays usable for the next reply.
 async fn interrupt(process: &mut crate::pool::Process, id: &str) -> std::io::Result<()> {
     let line = format!("{{\"type\":\"control_request\",\"request_id\":\"{id}\",\"request\":{{\"subtype\":\"interrupt\"}}}}\n");
@@ -1504,6 +1507,7 @@ async fn take_turn(
     let mut handed: Option<String> = None;
     // The chats that messages of Claude Code's own SendMessage went to, as each is found.
     let (found, mut addressees) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
+    let mut found = Some(found);
     let mut diagnostics = String::new();
     // The mode the CLI last reported: an approved plan decision changes it during a reply.
     let mut planning = request.agent.plan_mode;
@@ -1887,8 +1891,8 @@ async fn take_turn(
                     }
                     let events = if routed { vec![] } else { decoder.decode(&request.agent.provider, &line) };
                     if let Some(channel) = channel { channel.takes(&mut decoder); }
-                    if let Some(pc) = questions.as_ref().and_then(|q| q.pc.as_ref()) {
-                        for sent in decoder.take_letters() { pc.find_addressee(&process.exe, sent, &found); }
+                    if let (Some(pc), Some(found)) = (questions.as_ref().and_then(|q| q.pc.as_ref()), &found) {
+                        for sent in decoder.take_letters() { pc.find_addressee(&process.exe, sent, found); }
                     }
                     for event in events {
                         if let (Some(watch), RunEvent::Tool { tool }) = (&process.background, &event) { watch.tool(&request.run_id, tool); }
@@ -1985,6 +1989,16 @@ async fn take_turn(
                             .write_all(format!("{answer}\n").as_bytes())
                             .await;
                     }
+                }
+            }
+            // That of a last message may still be looked for, until each search let go of `found`.
+            drop(found.take());
+            while let Ok(Some((record, chat))) =
+                tokio::time::timeout(FOUND_GRACE, addressees.recv()).await
+            {
+                let named = decoder.went_to(&record, &chat);
+                if let (Some(channel), Some(event)) = (channel, named) {
+                    let _ = channel.send(event);
                 }
             }
             if !steering.is_empty() || handed.is_some() {

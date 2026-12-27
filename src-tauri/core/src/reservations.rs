@@ -976,7 +976,7 @@ const READ_SHOWN: Duration = if cfg!(test) {
 };
 /// How long such a message stays unread in the window while its reader does not reply. An idle CLI
 /// takes a message at once and begins a turn with it, so one it has not taken by then was turned
-/// away without a word this app knows (`peers::became`), and its agent never reads it. The CLI
+/// away without a word this app knows (`peers::turned_away`), and its agent never reads it. The CLI
 /// replays it only once its model begins to answer, which can take a while.
 const UNREAD_KEPT: Duration = if cfg!(test) {
     Duration::from_millis(300)

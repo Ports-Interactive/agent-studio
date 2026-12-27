@@ -300,15 +300,15 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             continue
         }
         if ($mode -eq 'Writes to sessions') {
-            # As Claude Code 2.1.358 answers: one by its pipe, and two by their names. The reply ends
-            # once its test heard whose the sessions are.
-            foreach ($sent in @(@('pipe', 'uds:bench-pipe', 'session'), @('name', 'bench-5e', 'name'), @('other', 'terminal-07', 'name'))) {
+            # As Claude Code 2.1.358 answers: one by its pipe, and two by their names. Once its test heard
+            # whose the sessions are, one more, right after which the reply ends.
+            foreach ($sent in @(@('pipe', 'uds:bench-pipe', 'session'), @('name', 'bench-5e', 'name'), @('other', 'terminal-07', 'name'), @('last', 'bench-5e', 'name'))) {
                 $id = $sent[0]
+                $named = Join-Path (Split-Path $PSCommandPath) 'named'
+                while ($id -eq 'last' -and -not (Test-Path -LiteralPath $named)) { Start-Sleep -Milliseconds 20 }
                 [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"' + $id + '","content":[{"type":"tool_use","id":"' + $id + '","name":"SendMessage","input":{"to":"' + $sent[1] + '","recipient_kind":"' + $sent[2] + '","type":"message","message":"By its ' + $id + '."}}]}}')
                 [Console]::WriteLine('{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"' + $id + '","content":"{}"}]},"tool_use_result":{"success":true,"message":"Sent","msg_id":"m-' + $id + '"}}')
             }
-            $named = Join-Path (Split-Path $PSCommandPath) 'named'
-            while (-not (Test-Path -LiteralPath $named)) { Start-Sleep -Milliseconds 20 }
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"told","content":[{"type":"text","text":"Told them."}]}}')
             [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":4,"result":"Told them.","usage":{"input_tokens":5,"output_tokens":1},"total_cost_usd":' + (Cost 0.001d) + '}')
             continue
@@ -2091,46 +2091,43 @@ async fn a_message_to_another_session_is_recorded_with_the_chat_it_went_to() {
     broker.peer("bench", peer("s-bench", "bench-pipe"));
     let (reply, mut events) =
         crate::profiles::scope(profile, async { read_by(&broker, first, process, None) }).await;
-    // Each is recorded as it was sent, and says which chat it went to once that is found, while the
-    // reply goes on.
     let bench = "the chat \"Benchmarks\" (id bench)";
+    // What the record of a message says each time it changes, once that was sent.
     let mut told = std::collections::BTreeMap::<String, Vec<String>>::new();
-    let named = |told: &std::collections::BTreeMap<String, Vec<String>>, id: &str| {
-        let all = told.get(&format!("claude:{id}"));
-        all.is_some_and(|all| all.last().unwrap().starts_with(bench))
-    };
-    while !(named(&told, "pipe") && named(&told, "name") && told.contains_key("claude:other")) {
-        let event = tokio::time::timeout(Duration::from_secs(15), events.recv()).await;
-        let event = event.expect("the chats are named").expect("the reply runs");
-        let RunEvent::Tool { tool } = event else {
-            continue;
-        };
-        let tool = serde_json::to_value(tool).unwrap();
-        if tool["status"] == "complete" {
-            assert_eq!(tool["name"], "Message a chat");
-            let said = tool["facts"][0]["value"].as_str().unwrap();
-            let said = format!("{}: {said}", tool["detail"].as_str().unwrap());
-            told.entry(tool["id"].as_str().unwrap().into())
-                .or_default()
-                .push(said);
+    let mut hears = |event: RunEvent| {
+        if let RunEvent::Tool { tool } = event {
+            let tool = serde_json::to_value(tool).unwrap();
+            if tool["status"] == "complete" {
+                assert_eq!(tool["name"], "Message a chat");
+                let said = tool["facts"][0]["value"].as_str().unwrap();
+                let said = format!("{}: {said}", tool["detail"].as_str().unwrap());
+                let id = tool["id"].as_str().unwrap().to_string();
+                told.entry(id).or_default().push(said);
+            }
         }
-    }
+        told.values().flatten().count()
+    };
+    // Each is recorded as it was sent, and two of the three say which chat they went to as that is
+    // found, while the reply goes on.
+    let told_of = async { while hears(events.recv().await.expect("the reply runs")) < 5 {} };
+    let told_of = tokio::time::timeout(Duration::from_secs(20), told_of).await;
+    told_of.expect("the chats are named");
     std::fs::write(root.path().join("named"), "").unwrap();
     let (mut process, result) = reply.await.unwrap();
     assert_eq!(result.unwrap().1, "Told them.");
-    let told: Vec<_> = told.values().map(|all| all.as_slice()).collect();
+    // Of the last one that is found as the reply ends.
+    while let Ok(event) = events.try_recv() {
+        hears(event);
+    }
+    let own = |said: &str, id: &str| format!("{said}: By its {id}.");
+    let named = "the Claude session \"bench-5e\"";
     assert_eq!(
-        told,
+        told.into_values().collect::<Vec<_>>(),
         [
-            &[
-                "the Claude session \"bench-5e\": By its name.".to_string(),
-                format!("{bench}: By its name."),
-            ][..],
-            &["the Claude session \"terminal-07\": By its other.".to_string()],
-            &[
-                "another Claude session: By its pipe.".to_string(),
-                format!("{bench}: By its pipe."),
-            ],
+            vec![own(named, "last"), own(bench, "last")],
+            vec![own(named, "name"), own(bench, "name")],
+            vec![own("the Claude session \"terminal-07\"", "other")],
+            vec![own("another Claude session", "pipe"), own(bench, "pipe")],
         ]
     );
     process.kill().await;

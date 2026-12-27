@@ -724,28 +724,6 @@ fn what_claude_codes_own_messages_said_is_listed(cx: &mut TestAppContext) {
     assert_eq!(place, Place::Chat("reviewer-of-the-wind".into()));
 }
 
-/// Agents call the chat they write to by its title, which can be what the core calls one whose title it does not know.
-#[gpui_kit::test]
-fn a_message_goes_to_the_chat_its_agent_named(cx: &mut TestAppContext) {
-    let sent = |id: &str, to: &str| mailed(id, "sendMessage", to, "Hello.", json!({}));
-    let worked =
-        json!({ "blocks": [sent("a", "another chat"), sent("b", "another chat (id quiet-an)")] });
-    let chats = vec![
-        chat("first", "First", json!([reply("one", worked)])),
-        chat("quiet-and-far", "another chat", json!([])),
-    ];
-    let nothing: Rc<Main> = Rc::new(|_, _, _| Vec::new());
-    for row in ["mail/one/a", "mail/one/b"] {
-        let workspace = workspace(chats.clone(), json!({}));
-        let mut desk = open_with(workspace, "first", |_| {}, nothing.clone(), cx);
-        desk.click(row);
-        let place = desk
-            .cx
-            .update(|_, cx| cx.model().nav.read(cx).place().clone());
-        assert_eq!(place, Place::Chat("quiet-and-far".into()));
-    }
-}
-
 /// Up to 2.0.3 such a record kept whom its call named and what it was about, and it had one as well for what went to the
 /// chat's own sub-agents, or came from one, which is no message to a chat. Since then the record of that says so.
 #[gpui_kit::test]

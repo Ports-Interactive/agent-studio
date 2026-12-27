@@ -744,8 +744,8 @@ pub struct ToolDecoder {
     /// that rest's record says (`UP_NEXT`).
     up_next: Option<String>,
     done: Option<String>,
-    /// The messages of the reply's agent that went to other sessions (`letters`).
-    posted: Vec<letters::Posted>,
+    /// Messages that went to other sessions, waiting for `take_letters`.
+    letters: Vec<(String, String)>,
     /// The reply's own agent rests now.
     pub resting: bool,
 }
@@ -1812,7 +1812,7 @@ impl ToolDecoder {
         if self.claude_progress(v, out) {
             return;
         }
-        if self.claude_hook(v, out) || self.claude_became(v, out) {
+        if self.claude_hook(v, out) {
             return;
         }
         let kind = v["type"].as_str().unwrap_or_default();
@@ -1972,7 +1972,7 @@ impl ToolDecoder {
                             if tool.operation.as_deref() == Some("listAgents") {
                                 Self::claude_agent_list(&mut tool, result);
                             }
-                            self.posted.extend(tool.went(answered));
+                            self.letters.extend(tool.went(answered));
                             match tool.operation.as_deref() {
                                 Some("read") => {
                                     for (key, label) in [

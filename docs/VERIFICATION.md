@@ -1,5 +1,24 @@
 # Verification — 2026-09-08
 
+# Verification — 2026-09-08
+
+## An open artifact loads again whichever chat publishes it — 2026-12-27
+
+The user, on 2.0.3: "Another thing, I also noticed that if I have the artifact opened and then the agent updates it, it keeps showing the older version (doesn't refresh), can you fix that as well". 1.x had both causes too; the branch `2.0` records the window's part.
+
+- Looked for in what the user's computer keeps, by times and ids alone: the journal of the claude.ai panes, the publishes in Claude Code's session files, and the addresses in the panes' browser cache, which name the version a page came from. Where the chat that published a page was the one that had it open, the page loaded again each time, and the new version was there within about 1.5 seconds.
+- First cause: a publish reached the open copy of its own chat alone. An artifact is private to the account that published it, so an agent whose chat went on to another account starts a chat on the first one to publish it, and several chats work on one page. Of the 462 publishes in three weeks that changed a page, 100 came from another session than the one before. In three days an older version stood in sight twice, for 138 and for 34 seconds, both times after another chat's publish. claude.ai's own page hears of a new version, but once its reader has used the page it holds that back for up to 20 minutes.
+- Second cause: `declare_capabilities`, which says what a page may use, such as a store for its data, publishes a version too, and the core did not know it. 42 of 45 such calls came 3 to 10 seconds after the page was published, mostly with nothing published after them, so a page that opened at the publish went on without its store.
+- Change: a publish loads the artifact again in every other chat that shows it, beside the chat, over it or behind what lies over it, at once on screen and else as its reader comes back (`renewElsewhere` in `src/lib/side-panels.ts`). A declared page is a version that asks for nothing (`Made::Declared` in `published_artifacts.rs`): one that shows loads again, and one its reader closed stays closed. A page that shows what is written to it by itself stays loaded, as before.
+- Reviewed by GPT-6.3-Astra at max reasoning, and its mends once more. Mended:
+  - In 1.x's page a reply that runs on another computer tells of its page again whenever its list of calls is shortened, and each time would have loaded that once more in the other chats. What a reply tells is news once (`isNews` of `createReplyOpens`), for them as for what opens.
+  - A call that makes a page from a type and is repeated changes nothing, and yet loaded the page again. It leaves it loaded.
+  - The tests had shown neither that whoever writes keeps the keyboard nor that no load came beyond those due.
+- Left as it is: a reply on another computer brings its page's card without what was asked of it, so a declaration opens a page there that its reader had closed, and one that comes with nothing but a sync tells the other chats nothing. Both take a field in what computers sync, and all 3,959 replies of the user's December ran on their computer or its WSL distribution.
+- Tests, each failing without the change: `an artifact another chat publishes loads again where it is open` (`tests/artifact-opens.spec.ts`, Edge and WebKit), `loads a claude.ai artifact again in the other chats that show it` (`src/lib/side-panels.test.ts`) and `what_a_page_may_use_makes_a_version_that_opens_nothing` (the core).
+- Checks, on Windows 11 beside other chats' builds: `npm run check` without an error; the unit tests that read sources, rules or documents, with those of the module; 38 browser tests in Edge and WebKit, those of artifacts, their cards and the side panels, and the one in which two computers show a page; all 1,271 tests of the core, its Clippy with warnings denied, and `cargo fmt --check`. Tests in WebKit and Edge that ran out of their 30 seconds passed by themselves. 1.x's window itself was not run for this: what it asks of a pane that loads again is what it asked before.
+- Not covered: a sub-agent's publish tells the window nothing, of which three weeks of the user's chats hold none among 543.
+
 ## An artifact its reader closed opens again — 2026-12-27
 
 The user, on 2.0.3: "I noticed artifacts don't reopen automatically if I close them previously, but the agent updates or create a new one, can you fix that?" 1.x's page kept one closed away too, until its reader wrote again; the branch `2.0` records the window's part.

@@ -195,6 +195,12 @@ impl Sliding {
         self.slides.furthest() * self.left(now, look)
     }
 
+    /// Whether the line comes to its place from nowhere: one that was already on its way in, and now
+    /// has somewhere to go too, has a place it comes from, however little of it shows by now.
+    pub fn is_new(&self, line: usize) -> bool {
+        self.slides.fades(line) == Some(None)
+    }
+
     /// How much shows of the line, which fades in where it came once the others made room.
     pub fn shows(&self, line: usize, now: Instant, look: &Tokens) -> f32 {
         let share = self.share(now, look);

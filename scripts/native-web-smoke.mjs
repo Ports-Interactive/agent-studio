@@ -5,7 +5,8 @@
 // model and a video in web views beneath windows (docs/MIGRATION-2.0.md, ticket 5): colors, the
 // pointer, the keyboard, the wheel, stills under dialogs and out of sight, whether pages made with the
 // kit follow another look, how a long chat of visuals scrolls, a visual that its reply takes along, a page
-// that comes back once its reader closed it (`opens`), what the files of a reply do, how soon a video plays
+// that comes back once its reader closed it and one on a claude.ai served here that another chat publishes
+// (`opens`), what the files of a reply do, how soon a video plays
 // once it is pressed, and how long a photo of 24 megapixels takes to show
 // (native/pictures/window/checks.rs).
 //
@@ -16,7 +17,9 @@
 // development build, for what is not measured.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:https';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { makeSamples } from '../native/pictures/samples.mjs';
 import { hiddenDesktop } from './hidden-desktop.mjs';
@@ -42,7 +45,54 @@ if (!built)
   );
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-const desktop = hiddenDesktop({ ...process.env, NATIVE_SAMPLES: await makeSamples() });
+
+// claude.ai, whose page is painted with the other color each time it loads (opens.rs). Its certificate is
+// this run's own, and so is the browser profile of the account that shows it.
+const own = mkdtempSync(join(tmpdir(), 'native-web-qa-'));
+const [key, certificate] = ['key.pem', 'certificate.pem'].map((name) => join(own, name));
+const tools = resolve(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), '../..');
+execFileSync(
+  join(tools, 'bin/openssl.exe'),
+  [
+    ...['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=claude.ai'],
+    ...['-keyout', key, '-out', certificate],
+  ],
+  { stdio: 'pipe' },
+);
+let loads = 0;
+const site = createServer(
+  { key: readFileSync(key), cert: readFileSync(certificate) },
+  (request, response) => {
+    if (!request.url.startsWith('/code/artifact/')) return response.writeHead(404).end();
+    const color = loads++ % 2 ? 'rgb(40,190,90)' : 'rgb(190,40,200)';
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end(`<!doctype html><title>Painted</title><style>html{background:${color}}</style>`);
+  },
+);
+await new Promise((ready) => site.listen(0, '127.0.0.1', ready));
+const account = `native-web-qa-${process.pid}`;
+const session = join(tmpdir(), 'agent-studio-pictures/claude-ai', account);
+/** Deletes a folder, once the browser that had it open has ended. */
+async function gone(folder) {
+  for (let left = 40; ; left--) {
+    try {
+      return rmSync(folder, { recursive: true, force: true });
+    } catch (error) {
+      if (!left) throw error;
+      await new Promise((next) => setTimeout(next, 250));
+    }
+  }
+}
+
+const desktop = hiddenDesktop({
+  ...process.env,
+  NATIVE_SAMPLES: await makeSamples(),
+  NATIVE_SITE_ACCOUNT: account,
+  WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: [
+    '--ignore-certificate-errors',
+    `--host-resolver-rules="MAP claude.ai 127.0.0.1:${site.address().port}"`,
+  ].join(' '),
+});
 try {
   const folder = profile === 'dev' ? 'debug' : profile;
   const program = join(target, folder, 'native-checks.exe').replaceAll('/', '\\');
@@ -60,7 +110,14 @@ try {
   if (runs()) process.kill(id);
 } finally {
   desktop.close();
+  site.close();
+  site.closeAllConnections();
+  // What happened in the window is told all the same.
+  for (const folder of [own, session])
+    await gone(folder).catch(() => console.log(`${folder} is still in use, and stays.`));
 }
 const log = readFileSync(join(out, 'window.log'), 'utf8').trimEnd();
 console.log(log);
 assert(log.endsWith('all went well'), 'something did not go well');
+if (!checks.length || checks.includes('opens'))
+  assert.equal(loads, 4, 'claude.ai was loaded more often than was due');

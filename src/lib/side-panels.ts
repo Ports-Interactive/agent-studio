@@ -88,6 +88,22 @@ export function followPage(view: PageView, messages: readonly Publisher[]) {
 }
 
 /**
+ * Loads the claude.ai artifact `id` again in every other chat that shows it, as a reply of `chat`
+ * publishes it (reported 2026-12-27: "if I have the artifact opened and then the agent updates it,
+ * it keeps showing the older version"). An artifact is private to the account that published it, so
+ * an agent on another account has a chat it starts there publish it, and several chats can work on
+ * one page. claude.ai's own page follows for a reader who has not used it, and otherwise holds the
+ * version it has for up to 20 minutes.
+ */
+export function renewElsewhere(artifacts: Record<string, ShownArtifact>, chat: string, id: string) {
+  for (const [other, shown] of Object.entries(artifacts)) {
+    if (other === chat) continue;
+    for (const view of [shown, shown.behind])
+      if (view && 'page' in view && view.page.id === id) view.load = crypto.randomUUID();
+  }
+}
+
+/**
  * What a chat shows in the modal or beside it: a page of a reply, or a claude.ai artifact. One a
  * reply opens while the reader has another over the chat waits behind it.
  */
@@ -133,10 +149,14 @@ export function closeShown(artifacts: Record<string, ShownArtifact>, chat: strin
 /** Which artifacts the latest reply of each chat may open by itself, by conversation. */
 export interface ReplyOpens {
   /**
-   * Whether `reply` opens an artifact it reports at `revision`: only as news, since a reply
-   * followed again after its window reloaded reports again what its message already `held`, and
-   * never one the reader has something else in the place of.
+   * Whether an artifact `reply` reports at `revision` is news: a reply followed again after its
+   * window reloaded reports again what its message already `held`, and one that runs on another
+   * computer what it reported before.
    */
+  isNews(chat: string, reply: string, id: string, revision: number, held?: number): boolean;
+  /** Whether `reply` may open it: not while the reader has something else in its place. */
+  mayOpen(chat: string, reply: string, id: string): boolean;
+  /** Whether `reply` opens an artifact it reports at `revision`: as news, where it may. */
   opens(chat: string, reply: string, id: string, revision: number, held?: number): boolean;
   /** The reader opened something else in the place of an artifact, during `reply`. */
   putAway(chat: string, reply: string, id: string): void;
@@ -160,13 +180,18 @@ export function createReplyOpens(): ReplyOpens {
       chats.set(chat, (opens = { reply, seen: new Map(), away: new Set() }));
     return opens;
   };
+  const isNews: ReplyOpens['isNews'] = (chat, reply, id, revision, held = 0) => {
+    const { seen } = of(chat, reply);
+    if (revision <= Math.max(held, seen.get(id) ?? 0)) return false;
+    seen.set(id, revision);
+    return true;
+  };
+  const mayOpen: ReplyOpens['mayOpen'] = (chat, reply, id) => !of(chat, reply).away.has(id);
   return {
-    opens(chat, reply, id, revision, held = 0) {
-      const { seen, away } = of(chat, reply);
-      if (revision <= Math.max(held, seen.get(id) ?? 0)) return false;
-      seen.set(id, revision);
-      return !away.has(id);
-    },
+    isNews,
+    mayOpen,
+    opens: (chat, reply, id, revision, held) =>
+      isNews(chat, reply, id, revision, held) && mayOpen(chat, reply, id),
     putAway(chat, reply, id) {
       of(chat, reply).away.add(id);
     },

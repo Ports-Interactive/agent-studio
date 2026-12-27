@@ -1174,7 +1174,7 @@ mod tests {
         assert!(!folded.lies.has_room);
         let last = List::laid(&["!", "x", "@a", "A", "a"], 0., spaced);
         let woken = last.goes(&["@a", "A", "x", "a"], Does::acts("x"));
-        assert_eq!([woken.y("@a"), woken.y("a")], [4., last.y("a") - 44.]);
+        assert_eq!([woken.y("@a"), woken.y("a")], [4., last.y("a") - 50.]);
         // Scrolled, the next comes in its place and the heading of the first there is, out of sight, moves
         // none.
         let all = rows(40);

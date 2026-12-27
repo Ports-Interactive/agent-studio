@@ -17,6 +17,10 @@
 //! write, then only once another page took its place or the reader wrote, and the window leaves
 //! one it already shows loaded.
 //!
+//! What a page may use, such as its store, comes with a version of its own (`Made::Declared`), which
+//! an agent makes some seconds after it published the page: a window that shows it loads it again,
+//! or it would go on with the version that has no store.
+//!
 //! Claude Code also serves a login these tools as the claude-artifacts MCP server, and then bars
 //! its built-in Artifact tool (`isBuiltInArtifactBarredForThisLogin`): this computer's login had
 //! only the server's tools from 2.1.337 on 2026-12-05, and its chats' pages made no card until
@@ -150,6 +154,9 @@ impl Call {
             return Some(Self::Question);
         }
         let tool = name.strip_prefix(SERVER)?;
+        if tool == "declare_capabilities" {
+            return Some(Self::Publish(Made::Declared, None));
+        }
         match mcp_action(tool)? {
             "publish" => {
                 let made = match tool {
@@ -175,6 +182,8 @@ enum Made {
     FromType,
     /// A version that only adds a file copied from another artifact, which fills no page.
     Copy,
+    /// A version that only says what the page may use, with the content of the last.
+    Declared,
 }
 
 /// A write to what a page shows as it changes, so a window that shows the page need not load it
@@ -496,14 +505,14 @@ impl PublishedArtifacts {
     /// The card of a publish, which asks for its page. One made from a type that keeps what its
     /// pages hold in files is empty until its first write, and asks then, as Claude Code opens it;
     /// a file copied in before that is none. A call repeated after it made the page asks for
-    /// nothing.
+    /// nothing, nor does one that says what the page may use, which shows nothing new.
     fn published(&mut self, made: Made, answer: &Value, asked: Option<String>) -> Option<RunEvent> {
         let (id, url) = named(answer)?;
         let waits = match &answer["auto_open"] {
             Value::Null => made == Made::FromType && answer["content"]["kept_in"] == "files",
             when => when == "after_first_write",
         };
-        let open = if answer["already_created"] == true {
+        let open = if answer["already_created"] == true || made == Made::Declared {
             false
         } else if waits {
             self.waiting.insert(id.clone());
@@ -515,7 +524,9 @@ impl PublishedArtifacts {
             true
         };
         let title = answer["title"].as_str().and_then(one_line).or(asked);
-        Some(self.card(id, url.into(), title, open, false))
+        // A repeated call changed nothing, so a window that shows the page leaves it loaded.
+        let live = answer["already_created"] == true;
+        Some(self.card(id, url.into(), title, open, live))
     }
     /// The artifact's card in this reply, at its next revision. Its title is the one the answer
     /// names or the call asked for, else the one the artifact had when this app, or else this
@@ -694,12 +705,11 @@ mod tests {
         seen.observe_claude(&call("t2", json!({"file_path":"x"}), Value::Null));
         assert!(cards(seen.observe_claude(&result("t2", published(true), false)))[0].1);
 
-        // A call repeated after it already made the page opens nothing.
+        // A call repeated after it already made the page opens nothing, and loads nothing again.
         let mut seen = PublishedArtifacts::default();
-        seen.observe_claude(&call("t1", input, Value::Null));
-        let again =
-            cards(seen.observe_claude(&result("t1", made(json!({"already_created":true})), false)));
-        assert!(!again[0].1);
+        let made = made(json!({"already_created":true}));
+        let (_, open, live) = run(&mut seen, "Artifact", input, made).unwrap();
+        assert_eq!((open, live), (false, true));
     }
 
     #[test]
@@ -914,6 +924,47 @@ mod tests {
             assert!(shown[0].1, "{answer}");
             assert_eq!(shown[0].0.title, "Billing report");
         }
+    }
+
+    #[test]
+    fn what_a_page_may_use_makes_a_version_that_opens_nothing() {
+        let mut seen = PublishedArtifacts::default();
+        let files = json!({"files":[{"as":"index.html","path":"C:\\Temp\\report\\index.html"}]});
+        seen.observe_claude(&mcp_call("t1", "publish_files", files, Value::Null));
+        assert!(cards(seen.observe_claude(&mcp_result("t1", &mcp_published(1), false)))[0].1);
+        // As the server answered on 2026-12-25, with this module's id and link.
+        let declared = json!({"appliedOver":"1796524848-9f7f","capabilities":{"db":{}},"contract":"0.2.112","favicon":"","folder_audience":"owner","history":["1796524853-8d71","1796524848-9f7f"],"icon":"Chart","minContract":"0.0.0","own_file_count":5,"preferredContract":"0.2.112","read":"owner","seq":2,"slug":ID,"title":"Agent Studio publish test","updated_at":"2026-12-06T02:40:53Z","url":URL,"version":"1796524853-8d71","wake":{"reason":"no_address","state":"not_armed"}});
+        let declare = |seen: &mut PublishedArtifacts, id: &str, error: bool| {
+            let input =
+                json!({"slug":ID,"base_version":"1796524848-9f7f","capabilities":{"db":{}}});
+            seen.observe_claude(&mcp_call(id, "declare_capabilities", input, Value::Null));
+            seen.observe_claude(&mcp_result(id, &declared, error))
+        };
+        // A page that shows loads again, and does not follow this by itself: the version it has open may
+        // use nothing. One its reader closed stays closed, as it shows nothing new.
+        match &declare(&mut seen, "t2", false)[..] {
+            [RunEvent::PublishedArtifact {
+                published_artifact,
+                open,
+                live,
+            }] => {
+                assert_eq!(published_artifact.id, ID);
+                assert_eq!(published_artifact.revision, 2);
+                assert_eq!((*open, *live), (false, false));
+            }
+            other => panic!("{other:?}"),
+        }
+        // One refused declares nothing.
+        assert!(declare(&mut seen, "t3", true).is_empty());
+        assert_eq!(seen.cards[0].revision, 2);
+        // A page made from a type goes on waiting for its first write.
+        let mut seen = PublishedArtifacts::default();
+        let input = json!({"slug":"x","title":"Billing report"});
+        seen.observe_claude(&mcp_call("t1", "create_from_type", input, Value::Null));
+        let made = json!({"slug":ID,"url":URL,"content":{"kept_in":"files"}});
+        seen.observe_claude(&mcp_result("t1", &made, false));
+        assert_eq!(declare(&mut seen, "t2", false).len(), 1);
+        assert!(seen.waiting.contains(ID));
     }
 
     // The app's memory of titles is shared, so each test that reads one back has ids of its own.

@@ -524,6 +524,78 @@ fn one_that_follows_what_is_written_to_it_stays_loaded(cx: &mut TestAppContext) 
     assert_eq!(web.heard("load again").len(), 1);
 }
 
+/// An artifact is private to the account that published it, so an agent on another account has a chat it
+/// starts there publish it, and several chats work on one page: whichever does, it loads again where it is
+/// open (reported on 2026-12-27: "if I have the artifact opened and then the agent updates it, it keeps
+/// showing the older version (doesn't refresh)").
+#[gpui_kit::test]
+fn one_another_chat_publishes_loads_again_where_it_is_open(cx: &mut TestAppContext) {
+    let mut window = open(json!([]), cx);
+    let run = window.ask("first");
+    window.says(&run, vec![publish(REPORT, 1, "Report")]);
+    window.ends(&run, "complete");
+    window.shows("Report");
+    let web = window.browsing.of(&address(REPORT));
+    web.say(Told::Shown, window.cx);
+    let again = || web.heard("load again").len();
+    let helper = window.ask("second");
+    window.says(&helper, vec![publish(REPORT, 1, "Report, checked")]);
+    assert_eq!(again(), 1);
+    // Heard once more, another page, or one that shows what is written to it by itself: it stays.
+    let mut live = publish(REPORT, 2, "Report");
+    live["live"] = true.into();
+    for event in [
+        publish(REPORT, 1, "Report"),
+        publish(NOTES, 1, "Notes"),
+        live,
+    ] {
+        window.says(&helper, vec![event]);
+        assert_eq!(again(), 1);
+    }
+    // What it may use, declared after it was published, is a version of it that opens nothing.
+    let mut declared = publish(REPORT, 3, "Report");
+    declared["open"] = false.into();
+    window.says(&helper, vec![declared]);
+    assert_eq!(again(), 2);
+    // Whether pages open by themselves is another matter.
+    window.arranges(|own| own.acts.pages = false);
+    window.says(&helper, vec![publish(REPORT, 4, "Report")]);
+    assert_eq!(again(), 3);
+    // It is called as in its own chat, whose card is the same.
+    window.shows("Report");
+    // As large as the window as well.
+    window.click("page/large");
+    window.says(&helper, vec![publish(REPORT, 5, "Report")]);
+    assert_eq!(again(), 4);
+    assert_eq!(window.browsing.count(), 1);
+}
+
+/// One that is out of sight as another chat publishes it loads again as its reader comes back to it.
+#[gpui_kit::test]
+fn one_published_elsewhere_out_of_sight_loads_again_as_it_shows(cx: &mut TestAppContext) {
+    let mut window = open(json!([]), cx);
+    let run = window.ask("first");
+    window.says(&run, vec![publish(REPORT, 1, "Report")]);
+    window.ends(&run, "complete");
+    let web = window.browsing.of(&address(REPORT));
+    web.say(Told::Shown, window.cx);
+    let again = || web.heard("load again").len();
+    let helper = window.ask("second");
+    window.goes(Place::Settings);
+    window.says(
+        &helper,
+        vec![publish(REPORT, 1, "Report"), publish(REPORT, 2, "Report")],
+    );
+    assert_eq!(again(), 0);
+    window.goes_to("first");
+    window.shows("Report");
+    assert_eq!(again(), 1);
+    // Seen once, it stays as its reader has it.
+    window.goes(Place::Settings);
+    window.goes_to("first");
+    assert_eq!(again(), 1);
+}
+
 /// A window that begins anew hears all of its reply again, and opens only what comes from then on.
 #[gpui_kit::test]
 fn what_a_message_held_before_is_no_news(cx: &mut TestAppContext) {

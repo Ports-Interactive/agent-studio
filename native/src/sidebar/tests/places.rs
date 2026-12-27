@@ -498,6 +498,244 @@ fn a_card_that_goes_by_itself_leaves_its_room(cx: &mut TestAppContext) {
     assert_eq!(top("chat:c1", cx), before["chat:c1"] - ROW);
 }
 
+/// Has the first of the snoozed chats of History come to be, as another device says it, before the
+/// pinned ones there: their heading fades in where nothing stood before it, with a box that was
+/// already laid out as it was drawn.
+#[gpui_kit::test]
+fn the_snoozed_heading_that_comes_by_itself_draws_in_whatever_it_is_drawn(cx: &mut TestAppContext) {
+    let away = || json!({ "archived": true });
+    let listed = vec![
+        chat("s1", "First snoozed", "10:00", away()),
+        chat("p", "A pinned one", "10:02", away()),
+        chat("c1", "Another chat", "13:59", json!({})),
+    ];
+    let pin = json!({ "conversationId": "p", "at": NOW });
+    let more = json!({
+        "snoozes": [],
+        "pins": [pin],
+        "appSessions": [{ "id": "now", "environmentId": "win",
+            "startedAt": "2026-12-22T14:00:00.000Z" }],
+    });
+    let (_, cx) = open(workspace(listed, more), "c1", cx);
+    click("list/history", cx);
+    assert!(!has("snoozed", cx) && has("pins", cx));
+    cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |workspace, cx| {
+            let snooze = json!({ "conversationId": "s1", "lastMessageId": "s1-said",
+                "at": "2026-12-22T13:01:00.000Z" });
+            let put = |raw: &mut Map<String, Value>| {
+                raw.insert("snoozes".into(), json!([snooze]));
+            };
+            workspace.change_settings(put, cx);
+        });
+    });
+    // Every frame of its coming in, not just the one it is done in: `place` draws each for real, as a
+    // box laid out before it was faded in would not be.
+    let mut fades = false;
+    for _ in 0..20 {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        fades |= place("snoozed", cx).is_some();
+    }
+    assert!(fades, "its heading showed while it came in");
+    settle(cx);
+    assert!(box_over(&["snoozed", "chat:s1"], cx).is_some());
+}
+
+/// What comes last among the snoozed ones of History, as another device says it, never has their box
+/// lie under what has yet to clear the place it takes: it would shade a heading that is not one of them.
+#[gpui_kit::test]
+fn the_box_of_the_snoozed_ones_never_lies_under_what_comes_after(cx: &mut TestAppContext) {
+    let away = || json!({ "archived": true });
+    let of_own = json!({ "location": at_folder(TOOLS), "archived": true });
+    let listed = vec![
+        chat("s1", "First snoozed", "10:00", away()),
+        chat("own", "Of its own project", "10:01", of_own),
+        chat("p", "A pinned one", "10:02", away()),
+        chat("c1", "Another chat", "13:59", json!({})),
+    ];
+    let snooze = |id: &str, at: &str| {
+        json!({ "conversationId": id, "lastMessageId": format!("{id}-said"),
+            "at": format!("2026-12-22T{at}:00.000Z") })
+    };
+    let pin = json!({ "conversationId": "p", "at": NOW });
+    let more = json!({
+        "snoozes": [snooze("s1", "13:01")],
+        "pins": [pin],
+        "appSessions": [{ "id": "now", "environmentId": "win",
+            "startedAt": "2026-12-22T14:00:00.000Z" }],
+    });
+    let (_, cx) = open(workspace(listed, more), "c1", cx);
+    click("list/history", cx);
+    settle(cx);
+    cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |workspace, cx| {
+            let own = snooze("own", "13:02");
+            let put = |raw: &mut Map<String, Value>| {
+                raw["snoozes"].as_array_mut().unwrap().push(own);
+            };
+            workspace.change_settings(put, cx);
+        });
+    });
+    // Right as it begins, well before the room for it is there.
+    for _ in 0..6 {
+        cx.executor().advance_clock(Duration::from_millis(4));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        let pins = place("pins", cx).unwrap();
+        let s1 = place("chat:s1", cx).unwrap();
+        // There throughout, and never so short that the one that was already here lies outside it.
+        let ground = ground_from("snoozed", cx).expect("the box is there at every frame");
+        assert!(
+            ground.bottom() <= pins.top() + px(0.7),
+            "{ground:?} covers {pins:?}"
+        );
+        assert!(
+            ground.bottom() >= s1.bottom() - px(0.7),
+            "{ground:?} leaves {s1:?} out"
+        );
+    }
+    settle(cx);
+    assert_eq!(rows(cx)[..2], ["s1", "own"]);
+}
+
+/// A second snoozed chat and a chat now pinned arrive in the same sync, one after another: the new
+/// heading for the pinned one is already where it belongs, so what the box still has to wait for is
+/// the folder beneath it, which neither knew of the other two.
+#[gpui_kit::test]
+fn the_box_waits_for_what_is_truly_on_its_way_past_another_that_came_with_it(
+    cx: &mut TestAppContext,
+) {
+    let away = || json!({ "archived": true });
+    let of_own = json!({ "location": at_folder(TOOLS), "archived": true });
+    let of_folder = || json!({ "location": at_folder(STUDIO), "archived": true });
+    let listed = vec![
+        chat("s1", "First snoozed", "10:00", away()),
+        chat("own", "Of its own project", "10:01", of_own),
+        // Two of the same folder: one is pinned away below, while the other keeps it there throughout.
+        chat("stays", "Stays in its folder", "10:02", of_folder()),
+        chat("leaves", "Leaves to be pinned", "10:03", of_folder()),
+        chat("c1", "Another chat", "13:59", json!({})),
+    ];
+    let snooze = |id: &str, at: &str| {
+        json!({ "conversationId": id, "lastMessageId": format!("{id}-said"),
+            "at": format!("2026-12-22T{at}:00.000Z") })
+    };
+    let more = json!({
+        "snoozes": [snooze("s1", "13:01")],
+        "appSessions": [{ "id": "now", "environmentId": "win",
+            "startedAt": "2026-12-22T14:00:00.000Z" }],
+    });
+    let (_, cx) = open(workspace(listed, more), "c1", cx);
+    cx.update(|_, cx| look::set("side.past", "folder", cx));
+    click("list/history", cx);
+    settle(cx);
+    let folder = heading(STUDIO, cx);
+    cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |workspace, cx| {
+            let own = snooze("own", "13:02");
+            let pin = json!({ "conversationId": "leaves", "at": NOW });
+            let put = |raw: &mut Map<String, Value>| {
+                raw["snoozes"].as_array_mut().unwrap().push(own);
+                raw.insert("pins".into(), json!([pin]));
+            };
+            workspace.change_settings(put, cx);
+        });
+    });
+    for _ in 0..6 {
+        cx.executor().advance_clock(Duration::from_millis(4));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        let at = place(&folder, cx).unwrap();
+        let s1 = place("chat:s1", cx).unwrap();
+        let ground = ground_from("snoozed", cx).expect("the box is there at every frame");
+        assert!(
+            ground.bottom() <= at.top() + px(0.7),
+            "{ground:?} covers the folder at {at:?}, still on its way"
+        );
+        assert!(
+            ground.bottom() >= s1.bottom() - px(0.7),
+            "{ground:?} leaves {s1:?}, already here, out"
+        );
+    }
+    settle(cx);
+    assert_eq!(
+        lines(cx)[..5],
+        ["snoozed", "chat:s1", "chat:own", "pins", "chat:leaves"]
+    );
+}
+
+/// A chat pinned while it was itself still coming in, and pushed further down as another is snoozed
+/// right after: nothing else stands beneath it to give the box anything else to wait for by mistake.
+#[gpui_kit::test]
+fn the_box_waits_for_one_that_goes_on_fading_as_it_moves(cx: &mut TestAppContext) {
+    let away = || json!({ "archived": true });
+    let of_own = json!({ "location": at_folder(TOOLS), "archived": true });
+    let listed = vec![
+        chat("s1", "First snoozed", "10:00", away()),
+        chat("own", "Of its own project", "10:01", of_own),
+        chat("leaves", "Leaves to be pinned", "10:03", away()),
+        chat("c1", "Another chat", "13:59", json!({})),
+    ];
+    let snooze = |id: &str, at: &str| {
+        json!({ "conversationId": id, "lastMessageId": format!("{id}-said"),
+            "at": format!("2026-12-22T{at}:00.000Z") })
+    };
+    let more = json!({
+        "snoozes": [snooze("s1", "13:01")],
+        "appSessions": [{ "id": "now", "environmentId": "win",
+            "startedAt": "2026-12-22T14:00:00.000Z" }],
+    });
+    let (_, cx) = open(workspace(listed, more), "c1", cx);
+    click("list/history", cx);
+    settle(cx);
+    // Pinned alone first: its heading and chat begin to fade in where neither was before.
+    cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |workspace, cx| {
+            let pin = json!({ "conversationId": "leaves", "at": NOW });
+            let put = |raw: &mut Map<String, Value>| {
+                raw.insert("pins".into(), json!([pin]));
+            };
+            workspace.change_settings(put, cx);
+        });
+    });
+    for _ in 0..8 {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        assert!(place("pins", cx).is_some());
+    }
+    // A chat of another project is snoozed while the pinned one still fades, which moves it down too.
+    cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |workspace, cx| {
+            let own = snooze("own", "13:02");
+            let put = |raw: &mut Map<String, Value>| {
+                raw["snoozes"].as_array_mut().unwrap().push(own);
+            };
+            workspace.change_settings(put, cx);
+        });
+    });
+    for _ in 0..6 {
+        cx.executor().advance_clock(Duration::from_millis(4));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        let pins = place("pins", cx).unwrap();
+        let s1 = place("chat:s1", cx).unwrap();
+        let ground = ground_from("snoozed", cx).expect("the box is there at every frame");
+        assert!(
+            ground.bottom() <= pins.top() + px(0.7),
+            "{ground:?} covers {pins:?}, still on its way"
+        );
+        assert!(
+            ground.bottom() >= s1.bottom() - px(0.7),
+            "{ground:?} leaves {s1:?}, already here, out"
+        );
+    }
+    settle(cx);
+    assert_eq!(lines(cx)[..4], ["snoozed", "chat:s1", "chat:own", "pins"]);
+}
+
 #[gpui_kit::test]
 fn what_ends_with_a_reply_its_user_stops_leaves_no_room(cx: &mut TestAppContext) {
     let (staged, cx) = at_work(8, cx);

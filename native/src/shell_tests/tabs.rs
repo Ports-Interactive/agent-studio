@@ -640,7 +640,7 @@ fn a_tab_that_was_let_go_of_stays_where_it_is(cx: &mut TestAppContext) {
     assert_eq!(ids(cx), before);
 }
 
-/// Every tab can be come to with the keyboard, and so can what closes it, back and forth, and each lies
+/// Every tab can be come to with the keyboard, and so can what closes it, forth and back, and each lies
 /// clear of what counts the others as it is.
 #[gpui_kit::test]
 fn the_keyboard_brings_a_tab_into_sight(cx: &mut TestAppContext) {
@@ -650,9 +650,10 @@ fn the_keyboard_brings_a_tab_into_sight(cx: &mut TestAppContext) {
     let goes = |key: &str, cx: &mut VisualTestContext| {
         cx.simulate_keystrokes(key);
         cx.run_until_parked();
-        let closes = focused(cx).and_then(|own| own.strip_prefix("close-tab-")?.parse().ok());
+        let closes: Option<u64> =
+            focused(cx).and_then(|own| own.strip_prefix("close-tab-")?.parse().ok());
         let on = match closes {
-            Some(id) => (ids.iter().position(|own: &u64| *own == id)?, true),
+            Some(id) => (ids.iter().position(|own| *own == id)?, true),
             None => {
                 let name = super::on(cx)?;
                 let title = name.strip_prefix("Tab Number ")?;
@@ -667,15 +668,14 @@ fn the_keyboard_brings_a_tab_into_sight(cx: &mut TestAppContext) {
         Some(on)
     };
     let all: Vec<_> = (0..10).flat_map(|at| [(at, false), (at, true)]).collect();
-    // From the message up to the one that shows, which is the last.
-    click("message", cx);
-    let last = (0..60).find_map(|_| goes("shift-tab", cx));
-    assert_eq!(last, all.last().copied());
-    for on in all.iter().rev().skip(1) {
-        assert_eq!(goes("shift-tab", cx), Some(*on));
-    }
+    // Past the chats at the side to the first, while the last shows.
+    let first = (0..200).find_map(|_| goes("tab", cx));
+    assert_eq!(first, all.first().copied());
     for on in &all[1..] {
         assert_eq!(goes("tab", cx), Some(*on));
+    }
+    for on in all.iter().rev().skip(1) {
+        assert_eq!(goes("shift-tab", cx), Some(*on));
     }
 }
 

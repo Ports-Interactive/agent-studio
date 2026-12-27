@@ -40,6 +40,8 @@ const CHAT: &str = "00000000-0000-4000-8000-000000000021";
 /// The message there whose reply made the page.
 const ASKED: &str = "00000000-0000-4000-8000-000000000013";
 const WINDOW: [f32; 2] = [1294., 860.];
+/// How wide Windows has each button of its captions.
+const CAPTION: f32 = 46.;
 /// Dots of an inch at 100%.
 const DPI: f32 = 96.;
 
@@ -179,6 +181,10 @@ async fn the_frame_is_the_systems(
         let is = stage.part_at(middle(*place(name)?));
         ensure!(is == part, "the system takes {name} for {is}, not {part}");
     }
+    for name in ["minimize", "maximize", "close"] {
+        let [_, _, wide, _] = *place(name)?;
+        ensure!(wide == CAPTION, "{name} is {wide} wide, not {CAPTION}");
+    }
     // The room between the tabs and the window's buttons.
     let [new, keys] = [*place("new-tab")?, *place("minimize")?];
     let free = [(new[0] + new[2] + keys[0]) / 2., middle(keys)[1]];
@@ -204,7 +210,7 @@ async fn the_frame_is_the_systems(
         ensure!(is == part, "its {edge} is {is}, not {part}");
     }
     say(
-        "ok - the window is moved by what is free of its head, sized by its edges, and its buttons are the system's",
+        "ok - the window is moved by what is free of its head, sized by its edges, and its buttons are the system's and as wide",
     );
 
     // SAFETY: questions about this thread's own window here and below.
@@ -216,11 +222,15 @@ async fn the_frame_is_the_systems(
     let scale =
         whole as f32 / stage.update(cx, |window, _| window.viewport_size().width.as_f32())?;
     let close = stage.places(cx).await?["close"];
-    let left = whole as f32 / scale - close[0] - close[2];
+    let end = whole as f32 / scale;
+    let left = end - close[0] - close[2];
     ensure!(
-        whole > wide && left < 30.,
+        whole > wide && left.abs() < 0.1,
         "its buttons stay behind, {left} from its end"
     );
+    // Where a pointer ends that is thrown into the corner of the screen.
+    let is = stage.part_at([end - 1. / scale, 0.]);
+    ensure!(is == HTCLOSE, "the corner of the screen is {is}");
     stage.presses("maximize", HTMAXBUTTON, cx).await?;
     ensure!(
         !zoomed(stage) && stage.lies().1.right == wide,
@@ -248,7 +258,7 @@ async fn the_frame_is_the_systems(
         "its head does not follow: {now}, {then}"
     );
     say(
-        "ok - it fills the screen, goes to the taskbar and comes back, and its head follows its size",
+        "ok - it fills the screen, whose corner closes it, goes to the taskbar and comes back, and its head follows its size",
     );
     Ok(())
 }

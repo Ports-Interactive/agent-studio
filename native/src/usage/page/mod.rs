@@ -11,7 +11,7 @@ pub use limits::{at, limit_cards, purses, read_all};
 use super::cost::page::CostPage;
 use crate::{
     frame,
-    kit::{self, el, scrolled_by, tabs},
+    kit::{self, el, scrolled_by, tabs, tabs_within},
     model::{HasModel, Place},
     ui::{container_width_of, draws},
 };
@@ -145,10 +145,9 @@ impl Render for UsagePage {
         draws("usage");
         let now = Self::now(cx);
         let (view, scroll) = self.view(window, cx);
-        let list = PAGES.map(|(id, name)| (id, SharedString::from(name), None));
-        let choose = tabs("Usage", &now, list.into(), |page, _, cx| {
-            frame::go_usage(page, cx)
-        });
+        let list = PAGES.map(|(id, name)| kit::Tab::from((id, name.into(), None)));
+        let show = |page, _: &mut Window, cx: &mut App| frame::go_usage(page, cx);
+        let choose = tabs_within("usage/tabs", "Usage", &now, list.into(), show, window, cx);
         let does = vec![choose, el("span.gap")];
         let head = frame::page_head("Usage", Some("chart-column"), does, window, cx);
         let page = el("div.page")

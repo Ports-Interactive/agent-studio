@@ -6,10 +6,11 @@ use crate::{
     css::{Asked, Asks, Declaration, Sheet},
     draw::Drawn,
     names::Name,
+    paint,
     select::{Among, Beside, Combinator, Seen, Sign, States},
     value::Own,
 };
-use gpui_kit::{App, Font, Global, Hsla, Pixels, Window, px};
+use gpui_kit::{App, Bounds, Font, Global, Hsla, Pixels, Point, Window, px, size};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::{
@@ -546,11 +547,12 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
 }
 
 /// How wide the boxes are whose rules go by that, as they were laid out last: each by its path, and the last
-/// of those of a kind.
+/// of those of a kind. And how wide some said that they would come out.
 #[derive(Default)]
 struct Rooms {
     own: RefCell<FxHashMap<u64, f32>>,
     kinds: RefCell<FxHashMap<u64, f32>>,
+    said: RefCell<FxHashMap<u64, Pixels>>,
 }
 
 impl Global for Rooms {}
@@ -586,6 +588,22 @@ fn own_room(placed: &Placed, cx: &App) -> Option<Room> {
         }
     };
     Some((wide, placed.worked.own.letters.size))
+}
+
+/// Has `placed` give what is in it the room of a box `wide` before it is laid out. One that came out otherwise
+/// than it said keeps what it came to until it says something else: told so each time it would be drawn anew
+/// without end.
+pub fn know_room(placed: &Placed, wide: Pixels, window: &Window, cx: &mut App) {
+    let computed = placed.computed();
+    if !computed.contains {
+        return;
+    }
+    let rooms = cx.default_global::<Rooms>();
+    if rooms.said.borrow_mut().insert(placed.path, wide) != Some(wide) {
+        let whole = Bounds::new(Point::default(), size(wide, px(0.)));
+        let inside = paint::inside(computed, whole, window).size.width;
+        rooms.own.borrow_mut().insert(placed.path, inside.as_f32());
+    }
 }
 
 /// Notes how wide a box came out whose rules go by that. Where that changes them, the view it is of is
@@ -801,7 +819,48 @@ mod tests {
         standing,
     };
     use gpui_kit::{AppContext as _, Context, IntoElement, Render, TestAppContext, Window, px};
-    use std::{cell::Cell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+
+    /// A room of another width is drawn by the rules of the one it was, and then again by its own. One that
+    /// says how wide it comes out is by its own at once, and is put right where that was wrong.
+    #[gpui_kit::test]
+    fn a_width_that_is_known_has_its_rules_from_the_first_drawing(cx: &mut TestAppContext) {
+        let (wide, says) = (Rc::new(Cell::new(300_f32)), Rc::new(Cell::new(None::<f32>)));
+        let drawn = Rc::new(RefCell::new(Vec::new()));
+        let (own, known, told) = (wide.clone(), says.clone(), drawn.clone());
+        let cx = window(
+            move || {
+                let told = told.clone();
+                let high = move |high: gpui_kit::Pixels| told.borrow_mut().push(high.as_f32());
+                let room = el("div.room").style(format!("width: {}px", own.get()));
+                let room = match known.get() {
+                    Some(off) => room.comes_out(px(own.get() + off)),
+                    None => room,
+                };
+                room.child(el("i").lies(move |bounds, _, _| high(bounds.size.height)))
+            },
+            cx,
+        );
+        for (known, by) in [
+            (None, vec![10., 30.]),
+            (Some(0.), vec![30.]),
+            (Some(100.), vec![10., 30.]),
+        ] {
+            says.set(known);
+            wide.set(300.);
+            passes(cx, 0);
+            drawn.borrow_mut().clear();
+            wide.set(90.);
+            passes(cx, 0);
+            passes(cx, 0);
+            let mut drawn = drawn.borrow().clone();
+            drawn.dedup();
+            assert_eq!(drawn, by, "it says {known:?} more");
+        }
+    }
 
     /// What is kept as it was drawn goes by the room it is in as anything else does.
     #[gpui_kit::test]

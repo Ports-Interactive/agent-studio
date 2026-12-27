@@ -62,10 +62,10 @@ const GONE = new Set();
 // ---------- what stands at the right ----------
 /** One place for all of it: the side panel, a page or a file in it, the settings of a step. What a reply made has a size
     of its own there. Each keeps the one it was given as long as the chat has room beside it. */
-const STUDIO_W = 333, leftWide = () => (S.w < 640 || own.side.kind === 'hidden' ? 0 : own.side.kind === 'rail' ? 52 : own.side.width), mostRight = () => Math.max(230, S.w - leftWide() - (S.edit ? STUDIO_W : 0) - 360), hasMade = () => S.page === 'chat' && !!chatOf() && ['result', 'visual'].includes(panelOf().at?.kind), sizeIn = (o) => (hasMade() ? o.panel.made : o.panel), rightWide = () => Math.round(clamp(sizeIn(cfg).width, 230, mostRight()));
+const STUDIO_W = 333, leftWide = () => (S.w < 640 || own.side.kind === 'hidden' ? 0 : own.side.kind === 'rail' ? 52 : own.side.width), leastRight = () => (tabbed() ? 230 : 276), mostRight = () => Math.max(leastRight(), S.w - leftWide() - (S.edit ? STUDIO_W : 0) - 360), hasMade = () => S.page === 'chat' && !!chatOf() && ['result', 'visual'].includes(panelOf().at?.kind), sizeIn = (o) => (hasMade() ? o.panel.made : o.panel), rightWide = () => Math.round(clamp(sizeIn(cfg).width, leastRight(), mostRight()));
 /** While Customize is open it takes the place of the panel in a small window, until one asks for the panel. */
 const rightFits = () => !S.edit || S.w > 1480 || S.edit.beside || (S.edit.tab === 'parts' && S.edit.part === 'panel');
-const RightGrip = ({ shut }) => html`<${Grip} of=${hasMade() ? 'artifact' : 'side panel'} flip at=${rightWide} low=${230} high=${mostRight} first=${DEFAULT.panel.width} shut=${shut} put=${(v) => drift((o) => { sizeIn(o).width = v; })} />`;
+const RightGrip = ({ shut }) => html`<${Grip} of=${hasMade() ? 'artifact' : 'side panel'} flip at=${rightWide} low=${leastRight()} high=${mostRight} first=${DEFAULT.panel.width} shut=${shut} put=${(v) => drift((o) => { sizeIn(o).width = v; })} />`;
 /** Opens the side panel of the open chat on one of its tabs, or on something inside one. */
 function showTab(tab, at = null) { if (S.page !== 'chat') openChat(S.chat); const p = panelOf(); Object.assign(p, { open: true, shutBy: false, tab, at }); if (S.edit) S.edit.beside = true; set({ sheet: true, menu: null }); }
 const togglePanel = () => { const p = panelOf(); if (S.w < 900) return set({ sheet: !S.sheet }); const on = p.open && rightFits(); p.open = !on; p.shutBy = on; if (S.edit) S.edit.beside = !on; draw(); };
@@ -266,7 +266,7 @@ function tabView(t) {
   if (t.page === 'result') return { name: RESULTS[t.result]?.name, mark: html`<${Icon} n="app-window" s=${15} />` };
   const [name, icon] = tabNames[t.page] || ['Page', 'app-window']; return { name: t.page === 'start' && written(S.start) ? draftName(S.start) : name, mark: html`<${Icon} n=${icon} s=${15} />` };
 }
-const WinKeys = () => S.w >= 900 && html`<span class="winkeys" aria-hidden="true"><i /><i /><i /></span>`;
+const WinKeys = () => S.w >= 640 && html`<span class="winkeys" aria-hidden="true"><i /><i /><i /></span>`;
 /** What counts the tabs out of sight at an end of the strip, with the light of one that needs its reader or ended: a press lists them. */
 const lampOf = (t) => (t.page === 'chat' ? chatOf(t.chat) : t.page === 'flow' ? runLight[FLOWS.find((f) => f.id === t.flow)?.runs[0]?.state] : null);
 function Out({ list, side, bare }) {

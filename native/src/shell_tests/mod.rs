@@ -1,4 +1,5 @@
 //! The whole window, as its user goes through it.
+mod buttons;
 mod focus;
 mod keyboard;
 mod real_chats;

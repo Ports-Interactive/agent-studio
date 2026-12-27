@@ -1,5 +1,25 @@
 # Verification — 2026-09-08
 
+## The window's own buttons are as wide as Windows has them, on 2.0 — 2026-12-27
+
+The user, on 2.0.3, with a picture of the three beside Windows' snap layouts: "Can you give a proper width to the top window buttons?"
+
+- Cause: the design drew the three as icons 27 px apart, and the window took that for the width of each button, with 34.5 for the last. Windows has 46, as 1.x did.
+- Change (`native/look`; the design's page has it too): each is 46 px wide and as high as what it ends, and the last reaches its very corner, with the tabs above, on a sheet or to the window's edges, and without them. There the close button had stopped 8 px short, also in a window that fills the screen. The ring of the keyboard lies within each, as in 1.x, so that no edge cuts it.
+- What shares a head with them gives way. That matters without tabs above, where they stand beside the tabs of the side panel, of a workflow's and of Usage. Those had shrunk without their names, which ran into one another in a panel 350 px wide, and at 260 with tabs above too, or they pushed the buttons out of the window. Now they scroll with the one chosen in view (`kit::tabs_within`). Those of the side panel draw together first and leave out how much each holds: all four show from 260 px on with tabs above, and from 390 without. What still has no room goes out at the other side, never the buttons.
+- Found on the way, and mended, both without tabs above:
+  - In a window narrower than 900 px the side panel lies over the page, and so over the buttons. Its own × lay on the close button and let the press through to it. The panel ends with the buttons itself there, and takes every press on it.
+  - With Customize open beside a chat and its side panel there were none at all.
+- An element can say how wide it comes out (`El::comes_out`), so that rules by its width hold from its first drawing. Without that a frame that goes from a wide side panel to a narrow one was drawn three times, which a test that was there already caught.
+- Reviewed by Astra 6.3 at max reasoning, from the request and the diff, and once more after the fixes. Of twelve findings eleven are mended. The worst: Usage, a run that works and Customize beside a wide sidebar could still push the close button out of a narrow window, and the buttons beneath a panel still answered the keyboard and a screen reader. Left: the head of a chat with more buttons than a very narrow window has room for loses the first of them, which its menu or its side panel have too.
+- Tests: `shell_tests/buttons.rs` opens a chat, a page, one with tabs, a workflow and a run in eight arrangements, down to 640 px beside a sidebar of 320, and holds the three to their place and width, to what the system is told of their first and last pixel, and to being told once to assistive technology. Further ones for Customize, a panel over the page, and the tabs beside them at five widths. With each of eight parts of the sheets taken out alone, one failed.
+- Checks on the final code, on Windows 11, beside other chats' builds:
+  - `native`: 1,845 tests, 22 opt-in ones ignored, and the engine's 27; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; the 601 unit tests of the page that read documents, rules or sources.
+  - In a real window (on a desktop nobody sees), `native-web-smoke whole`: Windows takes each for its own at 46 px, the last pixel in the corner of the screen closes a window that fills it, and on displays at 100% and 200% all stands where it stood. `native-window-smoke`, with the app itself.
+  - Beside the design (`dump.mjs`, `window.mjs`), at 150%: the icons lie on the same pixels of the display as Edge has them. Looked at in the first look, the light one, in pixels and as a terminal, with the pointer and with the keyboard on each.
+- Left as it is: with the sidebar at the right, the last 5 px of the close button are the sidebar's edge, which is dragged there. And with more tabs above than fit, the one that shows does not come into view, which the chat that works on the tabs knows.
+- Not exercised: a Mac, which draws buttons of its own.
+
 ## 2.0.3, the fourth beta of 2.0 — 2026-12-27
 
 The user: "Make a new beta release". `f7b7383d`, with all that landed on `2.0` since 2.0.2 (the entries below, down to that one), was pushed to `2.0` and to `beta`. `development` was merged first: its one commit, the rewind that closes nothing, was in `2.0` already, so that the merge changed no file.

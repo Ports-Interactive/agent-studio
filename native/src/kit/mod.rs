@@ -34,14 +34,16 @@ pub use grip::{grip, grip_held};
 pub use kept::{keeps, kept, slides, slides_but_for, sliding};
 pub use marks::{
     Tab, Tone, css, danger, dot, error, figure, ib, ib_of, meter, nums, opt, soft, state_dot,
-    switch, tabs, tabs_marked, tone,
+    switch, tabs, tabs_marked, tabs_within, tone,
 };
 pub use menu::{Item, MenuAt, close_menu, item, menu, menu_at, menu_here, open_menu};
 pub use name::name;
 pub use over::{copy, over, tell, tell_with};
 pub use pick::{Choice, pick};
 pub use rich::rich;
-pub use scroll::{ScrollsBy, across, middle, scrolled, scrolled_by, scrolled_with, sideways};
+pub use scroll::{
+    ScrollsBy, across, middle, scrolled, scrolled_by, scrolled_with, sideways, sideways_by,
+};
 pub use slider::{follows, slider};
 pub use words::{dollars, many, minus, time, tokens};
 
@@ -93,7 +95,7 @@ pub fn init(cx: &mut App) {
     }
     cx.set_global(Hooks {
         title: |text: SharedString, _, cx| ui::hint_view(text, cx),
-        into_view: ui::bring_into_view,
+        into_view: ui::has_the_keyboard,
         lies,
     });
     over::init(cx);

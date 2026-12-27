@@ -663,14 +663,23 @@ fn nearest(part: [Pixels; 2], view: [Pixels; 2]) -> Pixels {
 }
 
 /// Scrolls what lies at `bounds` into view, where of all that `seen` shows: in the innermost of the
-/// boxes that hold it, then in those around that. What shows `whole` moves only in one whose ends lie
+/// boxes that hold it, then in those around that.
+pub(crate) fn bring_into_view(bounds: Bounds<Pixels>, seen: Bounds<Pixels>, cx: &mut App) {
+    bring(bounds, seen, false, cx);
+}
+
+/// The same for what took the keyboard. Where `seen` shows it `whole` that moves only in a box whose ends lie
 /// beneath something (`ScrollsBy::clear`).
-pub(crate) fn bring_into_view(
+pub(crate) fn has_the_keyboard(
     bounds: Bounds<Pixels>,
     seen: Bounds<Pixels>,
     whole: bool,
     cx: &mut App,
 ) {
+    bring(bounds, seen, whole, cx);
+}
+
+fn bring(bounds: Bounds<Pixels>, seen: Bounds<Pixels>, whole: bool, cx: &mut App) {
     let all = cx.default_global::<Scrollers>().0.clone();
     let holds = |view: &Bounds<Pixels>| {
         // The display's own pixels cut what shows a hair short of the box.

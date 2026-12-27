@@ -91,9 +91,27 @@ pub fn middle(own: El, pressed: impl Fn(&mut Window, &mut App) + 'static) -> El 
 /// `own` scrolled sideways alone. Its bar comes with the pointer: one under every wide thing in sight would
 /// be all one sees.
 pub fn sideways(id: impl Into<ElementId>, own: El, window: &mut Window, cx: &mut App) -> El {
-    let id = id.into();
+    sideways_with(id.into(), ScrollsBy::default(), own, window, cx)
+}
+
+/// The same by `handle`, which others read and move too.
+pub fn sideways_by(
+    id: impl Into<ElementId>,
+    handle: &ScrollHandle,
+    own: El,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let by = ScrollsBy {
+        handle: Some(handle.clone()),
+        ..ScrollsBy::default()
+    };
+    sideways_with(id.into(), by, own, window, cx)
+}
+
+fn sideways_with(id: ElementId, by: ScrollsBy, own: El, window: &mut Window, cx: &mut App) -> El {
     let group = SharedString::from(format!("{id:?}/sideways"));
-    let mut scrolls = ui::scrolls(id, [true, false], ScrollsBy::default(), window, cx);
+    let mut scrolls = ui::scrolls(id, [true, false], by, window, cx);
     let bars = std::mem::take(&mut scrolls.bars).into_iter().map(|bar| {
         let own = div().absolute().inset_0().invisible();
         let own = own.group_hover(group.clone(), |own| own.visible());

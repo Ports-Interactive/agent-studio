@@ -137,7 +137,7 @@ pub fn open_with<'a>(
             .unwrap_or_default();
         let main = el("main.main").key("main");
         let main = drawn.into_iter().fold(main, |main, own| main.put(own));
-        let beside = side_box(window, cx);
+        let beside = side_box(window, cx).map(|(beside, _)| beside);
         let sheet = el("div.sheet")
             .key("sheet")
             .class_if(beside.is_some() && !Fit::of(window).slim(), "with-panel")

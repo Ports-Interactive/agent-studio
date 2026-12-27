@@ -1,5 +1,24 @@
 # Verification — 2026-09-08
 
+## Send at the end of a question, and a check mark that stood upright, on 2.0 — 2026-12-27
+
+The user, on 2.0.3, with a picture of a question that takes several answers, one of them ticked: "Swap the "send" and the "decide yourself" buttons, also the "check" icon looks weird (seem like wrong rotation)"
+
+- Cause of the mark: the design's sheet makes it of a small box with a line at its right side and its lower one, turned by 42 degrees (`.as .on > .tick.box::after`). The window's engine turned drawings alone and painted the line of every box upright, so the mark was a "┘". `sheet.unread` could not tell: it names what the engine does not read, and `rotate` it reads. No picture beside the design had a question that takes several answers, so no check had ever seen a ticked box.
+- Change: the engine turns the line of a box as Chromium does (`TurnedLine` in `native/markup/src/draw.rs`): the box begins at a whole pixel of the display, its sides and its line are whole pixels, and it turns around the middle it was laid out with. It is a mask of its own, one for all marks of a size wherever they stand. Nothing else the window draws changes with it: all else its sheets turn there are icons.
+- The last row of a question begins with Decide yourself and ends with Send, in the window and on the design's page. How many questions have an answer stands beside Send and goes with it where the row takes two lines, as in a narrow window or beside a workflow. On Now, whose short card has no Decide yourself, Send ends the row too.
+- Reviewed by GPT-6.3-Astra at max reasoning, and its mends once more. Mended:
+  - The count could part from Send where the row wraps. The two are one now, which takes two lines itself where a very narrow card and large letters leave it no room.
+  - The rule that kept Send at the end reached the card of an MCP request as well, where in a narrow card it could move the first buttons to the right. That card has its own rule back.
+  - The new sample question told of itself over the design's other pictures.
+  - The test of the mark's shape made a raster of its own and not the one the window paints.
+- Tests, new: the mark's shape, pixel by pixel, against one worked out apart from the engine; that it stands from whole pixels on, as one mask, wherever its box is; and both rows, a question's and an MCP request's, at every width from narrow to wide in steps of 20 pixels. A question's failed on the first form of the change, at 220 pixels.
+- Pictured beside the design's page in Edge at a new place, `several`, with two boxes ticked: in the looks Studio, Paper, Pixels, Control and Terminal at 150%, and in Studio at 100%, 125%, 175% and 200%. The mark lies on the same pixels. Of a ticked box 1 to 6 pixels differ by more than 40 of 255, all within two CSS pixels of a corner of the mark, where Edge covers a little more than the shape does. Pictured too: `question` and `now`, and a question in windows 560, 700 and 900 pixels wide.
+- Checks of the merged code on Windows 11, beside other chats' builds:
+  - `native`: all 1,963 tests, 22 opt-in ones ignored, and the 30 of the engine; Clippy with warnings denied on every target, for the engine alone, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; the page's unit tests that read the window's sources.
+- Left as it is: the card of an MCP request keeps Send first and Cancel last, and the phone's form keeps Send answers before Skip questions.
+- Not exercised: a question of a real agent in a build of this, and a Mac.
+
 ## What agents write to other chats with Claude Code's own SendMessage is listed too, on 2.0 — 2026-12-27
 
 The user, told that the side panel's Messages with other chats left these out: "Could you also include the "Messages sent with Claude Code's own SendMessage"?"

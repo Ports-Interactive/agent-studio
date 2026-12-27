@@ -185,7 +185,9 @@ user's words on each round decide where the two differ. For the window:
   when the steps grows and when the steps proceed". The page's copy here has them since, and the light and the time of a
   chat under another in its chat's columns, where it had them one and four pixels further right. A wait whose end is
   known, as a usage limit's, keeps the slice they chose earlier. What waits in the middle of its plan has the ring of its
-  steps as well, in grey (asked for later that day), and so has its tile in Now the bar.
+  steps as well, in grey (asked for later that day), and so has its tile in Now the bar. The steps are the chat's, as in
+  the design, and not its last reply's: a turn its agent begins by itself, or after a limit, goes on with those before it
+  (asked for on 2026-12-27: "Can you keep showing the current steps of the tasks on the inbox while they're waiting?").
 - The message box is Tall from the start, with room for three lines (asked for on 2026-12-26: "Make the tall chat box the
   default style"), where the design began with Card. The page's copy here begins so too (`look.js`), so that the two are
   still pictured alike. A look that names no shape of its own follows: all but Terminal, which has Line.

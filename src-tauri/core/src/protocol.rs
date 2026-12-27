@@ -389,6 +389,14 @@ impl Decoder {
             (event, _) => event,
         })
     }
+    /// The plans the conversation's earlier replies made, one of which this reply may go on with.
+    pub fn after_plans(&mut self, earlier: plan::Plans) {
+        self.plan.after(earlier);
+    }
+    /// Those the conversation's next reply comes after.
+    pub fn plans(&self) -> plan::Plans {
+        self.plan.plans()
+    }
     /// Whether the reply's own agent rests between two checks (`activity::REST`).
     pub fn resting(&self) -> bool {
         self.tools.resting

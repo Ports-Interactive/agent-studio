@@ -8,7 +8,10 @@ use crate::{
     look::{HasLook, arranged::Tab},
     model::{Chat, HasModel, Message},
     panel::{Line, time_bar},
-    work::{self, plan::progress},
+    work::{
+        self,
+        plan::{progress, progress_while},
+    },
 };
 use gpui_kit::{App, Entity, IntoElement as _, SharedString, Window, px};
 use std::collections::HashMap;
@@ -184,7 +187,15 @@ fn facts(of: &Of, cx: &mut App) -> El {
                 frame::show_in_panel(Tab::Changes, Some(at), cx);
             })
     });
-    let plan = of.read(cx).and_then(progress).map(|plan| {
+    let plan = match of.read(cx) {
+        // It goes through that of the chat, whichever reply made it.
+        Some(own) if own.is_running() => {
+            let planned = of.chat.read(cx).planned(&own.id);
+            planned.and_then(|reply| progress_while(reply, true))
+        }
+        own => own.and_then(progress),
+    };
+    let plan = plan.map(|plan| {
         el("button")
             .key("strip/plan")
             .title(plan.current.clone().unwrap_or("Its plan".into()))

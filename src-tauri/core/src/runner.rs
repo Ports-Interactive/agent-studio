@@ -1101,6 +1101,7 @@ pub(crate) async fn execute(
             )?;
             process.background = watch;
             process.direct_waits = direct_waits;
+            process.plans = plans_before(root.parent(), &request).await;
             process
         }
     };
@@ -1191,6 +1192,23 @@ pub(crate) async fn execute(
         .await
     };
     settle(&pool, &mut request, process, result, parkable).await
+}
+
+/// The plans the replies before this one made, as its chat is saved. The session a new process goes on with keeps
+/// their tasks, and a call names only the one it is about.
+async fn plans_before(
+    data: Option<&std::path::Path>,
+    request: &RunRequest,
+) -> crate::protocol::plan::Plans {
+    let (Some(data), Some(conversation)) = (data, request.conversation_id.clone()) else {
+        return Vec::new();
+    };
+    if request.agent.provider != "claude" || request.native_session.is_none() {
+        return Vec::new();
+    }
+    let data = data.to_path_buf();
+    let read = crate::panics::spawn_blocking(move || crate::saved::plans(&data, &conversation));
+    read.await.ok().flatten().unwrap_or_default()
 }
 
 /// A reply that took over a turn its conversation's parked Claude CLI began by itself, for another
@@ -1405,6 +1423,7 @@ async fn take_turn(
         process.cost_total = (!request.native_session.as_ref().is_some_and(resumes)).then_some(0.0);
     }
     decoder.cost_baseline = process.cost_total;
+    decoder.after_plans(process.plans.clone());
     decoder.expect_structured_output = request.agent.output_schema.is_some() && !request.compact;
     let mut tool_tick = tokio::time::interval(Duration::from_secs(1));
     tool_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1859,6 +1878,7 @@ async fn take_turn(
                     if let Some(channel) = channel { channel.takes(&mut decoder); }
                     for event in events {
                         if let (Some(watch), RunEvent::Tool { tool }) = (&process.background, &event) { watch.tool(&request.run_id, tool); }
+                        if matches!(event, RunEvent::Plan { .. }) { process.plans = decoder.plans(); }
                         if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
                     }
                 }

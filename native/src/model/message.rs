@@ -1326,6 +1326,15 @@ impl Message {
         self.status == Status::Running
     }
 
+    /// Whether it tells of steps its agent goes through.
+    pub fn has_steps(&self) -> bool {
+        match (&self.workflow, &self.plan) {
+            (Some(workflow), _) => !workflow.steps.is_empty(),
+            (None, Some(plan)) => !plan.steps.is_empty(),
+            (None, None) => false,
+        }
+    }
+
     /// The parts of its answer, among its work.
     pub fn answers(&self) -> impl Iterator<Item = &str> {
         self.blocks.iter().filter_map(|block| match block {

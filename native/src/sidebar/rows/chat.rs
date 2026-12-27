@@ -95,7 +95,10 @@ pub(in crate::sidebar) fn chat(
     if of.stage.borrow().travels.arriving(&mail, now) {
         light.mail = None;
     }
-    let plan = Progress::of(&voice);
+    let plan = match light.waits() {
+        true => Progress::of_waiting(&voice),
+        false => Progress::of(&voice),
+    };
     let current = is_open(&row, cx);
     let two = own.row.lines == 2;
     let used = used(&row, &voice, cx);

@@ -1,5 +1,22 @@
 # Verification — 2026-09-08
 
+## A chat that waits keeps the steps of its plan, on 2.0 — 2026-12-26
+
+The user, once the marks below were in: "Could you also update the waiting icon with the steps as well?"
+
+- Change (`native/src/sidebar/lights.rs`, `marks.rs`, `native/look`): the grey dot of a chat that waits has the ring of its plan around it, in grey, wherever its light shows, and its tile in Now the bar of the steps. That goes for a reply that waits itself, as for a build slot, and for one that ended for now, whose agent goes on by itself: there it is the plan its last reply left. Assistive technology hears the step as well.
+- Working and waiting are one light now. As a chat begins to wait and goes on, the ring stays, its colors glide, and the dot leaves its pulse from what shows of it by then and comes back into it the same way. The engine did only the first: the dot would have leapt from 0.4 to all of it from one frame to the next, which the new test sees without the change.
+- Tried and left out: the ring around the slice of a usage limit or of an agent's rest. At 14 pixels the two circles run into one another. Those marks stay as they were.
+- Found by the pictures alone, with every test passing: the window has a sheet of its own beside the design's, in which the class I had chosen was taken, by what the file viewer shows while it reads. Its padding took the dot away and moved the ring. The class is another one now, and the test of a light holds its place and its dot. On the rail the slice of a usage limit had lost its circle to the edge a mark has there, in the design too; it has both now.
+- Tests: a pulse that leaves and comes at eight moments, twice before it was there, five milliseconds a frame for six seconds; a chat that waits in the middle of its plan and goes on, whose one line is drawn for 0.6 seconds each time and then rests; what its row says; the plan a reply left; the steps in Now.
+- Beside the design (`chat` and `now`) in the first, the light and the pixel look, and 27 moments of a light that begins to wait and goes on, with a plan and without.
+- Checks on the merged code, on Windows 11, beside other chats' builds:
+  - `native`: 1,800 tests, 22 opt-in ones ignored, and the engine's 26; one, of copying a whole chat, failed beside other builds, since it gave a copy that goes by real time so many frames, and waits for the copy now; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - Real windows on a desktop nobody sees: `native-started-chats-smoke`, in which a real agent's chat waits for the one it started, and `native-window-smoke`.
+  - The page of marks the user chose from, in Edge and WebKit: no frame leaps as a chat there waits and goes on.
+- Mine to choose, and not confirmed: a plan whose steps are all done keeps its ring, full, while its chat still waits; the bar in Now stands in the tile of a chat at its limit too.
+- Not exercised: a real agent that waits in the middle of a plan. The phone's Viewer and 1.x keep their marks.
+
 ## The branch last chosen holds with Worktree off too — 2026-12-26
 
 The user, told of the first version ([below](#a-new-chat-begins-with-the-branch-last-chosen-in-its-folder--2026-12-26)) that a branch chosen for a worktree was not applied with Worktree off, since the next message would then switch their own checkout: "I would like to change the branch even with worktree off".

@@ -75,27 +75,24 @@ pub fn shown(path: u64, target: &Rc<Computed>, window: &mut Window, cx: &mut App
             let turned = !Rc::ptr_eq(&way.to, target) && differ(&way.to, target);
             if turned {
                 // From where it is by now, which may be half-way itself.
-                way.from = along(&way, now).0;
+                way.from = along(&way, now, cx).0;
                 way.began = now;
             }
             way.to = target.clone();
-            let (computed, moves) = along(&way, now);
+            let (computed, moves) = along(&way, now, cx);
             if !moves {
                 way.from = target.clone();
             }
             ((computed, way.came, moves), way)
         })
     });
-    let mut shows = Now {
-        computed,
-        pulse: None,
-    };
+    // All of them together, as those of a page that began at once.
+    let pulse = pulse(&computed, cx)
+        .map(|pulse| TimedTransformation::following(cx.global::<Page>().began, pulse.moves));
+    let mut shows = Now { computed, pulse };
     let mut goes_on = moves;
-    for animation in &target.animations {
-        if animation.times.is_none() {
-            shows.pulse = pulse(animation, target, cx);
-            continue;
-        }
+    let ends = |animation: &&Animation| animation.times.is_some();
+    for animation in target.animations.iter().filter(ends) {
         let passed = now.saturating_duration_since(came).as_secs_f32() * 1000. - animation.after;
         let long = animation.takes * animation.times.unwrap_or(1.);
         if passed >= long && !animation.stays {
@@ -133,7 +130,8 @@ fn differ(before: &Computed, after: &Computed) -> bool {
         let is = |property| transition.of.is_none_or(|of| of == property);
         (is(Property::Background) && before.layers != after.layers)
             || (is(Property::Color) && before.letters.color != after.letters.color)
-            || (is(Property::Opacity) && before.opacity != after.opacity)
+            || (is(Property::Opacity)
+                && (before.opacity != after.opacity || endless(before) != endless(after)))
             || (is(Property::Translate) && before.moved != after.moved)
             || (is(Property::Scale) && before.scale != after.scale)
             || (is(Property::Rotate) && before.turned != after.turned)
@@ -146,7 +144,7 @@ fn differ(before: &Computed, after: &Computed) -> bool {
 }
 
 /// What shows at `now` of what is on its way, and whether it is not there yet.
-fn along(way: &Way, now: Instant) -> (Rc<Computed>, bool) {
+fn along(way: &Way, now: Instant, cx: &App) -> (Rc<Computed>, bool) {
     if Rc::ptr_eq(&way.from, &way.to) {
         return (way.to.clone(), false);
     }
@@ -171,8 +169,18 @@ fn along(way: &Way, now: Instant) -> (Rc<Computed>, bool) {
             computed.letters = Rc::new(letters);
         }
         let mixed = |from: f32, to: f32| from + (to - from) * share;
-        if is(Property::Opacity) {
+        if is(Property::Opacity) && endless(from) == endless(to) {
             computed.opacity = mixed(from.opacity, to.opacity);
+        } else if is(Property::Opacity) {
+            // What stops pulsing, or begins to, does so from what shows of it now, and is the window's to
+            // move only once it is there.
+            let passed = now.saturating_duration_since(cx.global::<Page>().began);
+            let shows = |one: &Computed| {
+                let pulse = pulse(one, cx).map_or(1., |pulse| (pulse.shows)(passed));
+                one.opacity * pulse
+            };
+            computed.opacity = mixed(shows(from), shows(to));
+            computed.animations.retain(|own| own.times.is_some());
         }
         if is(Property::Scale) {
             computed.scale = mixed(from.scale, to.scale);
@@ -463,12 +471,31 @@ fn pose_at(animation: &Animation, share: f32, target: &Computed, cx: &App) -> Op
 }
 
 // ---------- what goes on ----------
-/// Down to `least` hundredths of itself and back every `TAKES` milliseconds, in `STEPS` steps each way
+/// The animation of `computed` that has no end, which only ever lets something fade and come back.
+fn endless(computed: &Computed) -> Option<&Animation> {
+    let mut animations = computed.animations.iter();
+    animations.find(|animation| animation.times.is_none())
+}
+
+/// Such an animation: how much of what it is of shows a while after it began, and the same as the window
+/// moves it by itself.
+struct Pulse {
+    shows: fn(Duration) -> f32,
+    moves: fn(Duration, Size<Pixels>) -> Transformation,
+}
+
+impl Pulse {
+    fn of<const TAKES: u32, const LEAST: u32, const STEPS: u32>() -> Self {
+        Self {
+            shows: breath::<TAKES, LEAST, STEPS>,
+            moves: |passed, _| Transformation::alpha(breath::<TAKES, LEAST, STEPS>(passed)),
+        }
+    }
+}
+
+/// Down to `LEAST` hundredths and back to all of it every `TAKES` milliseconds, in `STEPS` steps each way
 /// if any.
-fn breathes<const TAKES: u32, const LEAST: u32, const STEPS: u32>(
-    passed: Duration,
-    _: Size<Pixels>,
-) -> Transformation {
+fn breath<const TAKES: u32, const LEAST: u32, const STEPS: u32>(passed: Duration) -> f32 {
     let half = passed.as_secs_f32() * 1000. / TAKES as f32 % 1. * 2.;
     let share = if half < 1. { half } else { 2. - half };
     let curve = match STEPS {
@@ -476,35 +503,30 @@ fn breathes<const TAKES: u32, const LEAST: u32, const STEPS: u32>(
         steps => Curve::Steps(steps),
     };
     let least = LEAST as f32 / 100.;
-    Transformation::alpha(1. - (1. - least) * sampled(curve, share))
+    1. - (1. - least) * sampled(curve, share)
 }
 
-/// An animation without an end, which only ever lets something fade and come back.
-fn pulse(animation: &Animation, target: &Computed, cx: &App) -> Option<TimedTransformation> {
+/// How `computed` pulses, if anything of it goes on for as long as it is there.
+fn pulse(computed: &Computed, cx: &App) -> Option<Pulse> {
+    let animation = endless(computed)?;
     let half = pose_at(
         &Animation {
             curve: Curve::Along([0., 0., 1., 1.]),
             ..animation.clone()
         },
         0.5,
-        target,
+        computed,
         cx,
     )?;
     let least = (half.opacity? * 100.).round() as u32;
     let steps = matches!(animation.curve, Curve::Steps(_));
-    // All of them together, as those of a page that began at once.
-    let at: fn(Duration, Size<Pixels>) -> Transformation =
-        match (animation.takes as u32, least, steps) {
-            (..=1500, 40, false) => breathes::<1300, 40, 0>,
-            (_, 40, false) => breathes::<2600, 40, 0>,
-            (_, 40, true) => breathes::<2600, 40, 2>,
-            (..=1500, _, _) => breathes::<1300, 50, 0>,
-            _ => breathes::<2600, 50, 0>,
-        };
-    Some(TimedTransformation::following(
-        cx.global::<Page>().began,
-        at,
-    ))
+    Some(match (animation.takes as u32, least, steps) {
+        (..=1500, 40, false) => Pulse::of::<1300, 40, 0>(),
+        (_, 40, false) => Pulse::of::<2600, 40, 0>(),
+        (_, 40, true) => Pulse::of::<2600, 40, 2>(),
+        (..=1500, _, _) => Pulse::of::<1300, 50, 0>(),
+        _ => Pulse::of::<2600, 50, 0>(),
+    })
 }
 
 // ---------- a color on its way ----------
@@ -573,6 +595,8 @@ pub(crate) mod tests {
         .light .ring { border-radius: 99px; background: conic-gradient(#ff0000 var(--at), #0000ff 0); mask: radial-gradient(farthest-side, transparent 75%, #000 78%) }
         .light .dot { background: #ff0000; clip-path: circle(17.86%) }
         .light.on .dot { animation: goes 2.6s ease-in-out infinite }
+        .rests { height: 20px; background: #00ff00; transition: opacity 0.1s linear, background 0.1s linear }
+        .rests.on { background: #ff0000; animation: goes 2.6s ease-in-out infinite }
         @keyframes comes { from { opacity: 0; translate: 0 10px } }
         @keyframes goes { 50% { opacity: 0.4 } }
         .room { container-type: inline-size }
@@ -692,16 +716,60 @@ pub(crate) mod tests {
     #[gpui_kit::test]
     fn what_goes_on_is_left_to_the_window(cx: &mut TestAppContext) {
         let goes = computed_of("div.goes", cx);
-        cx.update(|cx| assert!(pulse(&goes.animations[0], &goes, cx).is_some()));
+        let pulse = cx.update(|cx| pulse(&goes, cx)).expect("it pulses");
         // Down to two fifths half-way, and back.
-        let at = |milliseconds| {
+        for (milliseconds, shows) in [(0, 1.), (1300, 0.4), (2600, 1.)] {
             let passed = Duration::from_millis(milliseconds);
-            format!("{:.3?}", breathes::<2600, 40, 0>(passed, Size::default()))
-        };
-        let shows = |alpha| format!("{:.3?}", Transformation::alpha(alpha));
-        assert_eq!(at(0), shows(1.));
-        assert_eq!(at(1300), shows(0.4));
-        assert_eq!(at(2600), shows(1.));
+            assert!(((pulse.shows)(passed) - shows).abs() < 1e-3);
+            let moves = format!("{:.3?}", (pulse.moves)(passed, Size::default()));
+            assert_eq!(moves, format!("{:.3?}", Transformation::alpha(shows)));
+        }
+    }
+
+    /// What stops pulsing goes on from what shows of it by then, and so does what begins to: nothing leaps
+    /// on the way, and the window has it as soon as it is there.
+    #[gpui_kit::test]
+    fn a_pulse_leaves_and_comes_without_a_leap(cx: &mut TestAppContext) {
+        let on = Rc::new(Cell::new(true));
+        let seen = Rc::new(Cell::new((0., false)));
+        let (own, told) = (on.clone(), seen.clone());
+        let cx = window(
+            move || {
+                let told = told.clone();
+                let probe = gpui_kit::canvas(
+                    move |_, window, cx| {
+                        let target = crate::around().expect("it is in a box").computed().clone();
+                        let now = shown(7, &target, window, cx);
+                        let passed = cx.background_executor().now() - cx.global::<Page>().began;
+                        let pulse = match now.pulse {
+                            Some(_) => breath::<2600, 40, 0>(passed),
+                            None => 1.,
+                        };
+                        told.set((now.computed.opacity * pulse, now.pulse.is_some()));
+                    },
+                    |_, _, _, _| {},
+                );
+                el("div.rests").class_if(own.get(), "on").put(probe)
+            },
+            cx,
+        );
+        passes(cx, 0);
+        let mut last = seen.get().0;
+        // Five milliseconds a frame for six seconds: it turns wherever the pulse is, and twice before it has come.
+        let turns = [1300, 1900, 2500, 2540, 2700, 3900, 4600, 5200];
+        for at in (5..=6000).step_by(5) {
+            if turns.contains(&at) {
+                on.set(!on.get());
+            }
+            passes(cx, 5);
+            let (shows, by_the_window) = seen.get();
+            assert!((shows - last).abs() < 0.04, "{last} to {shows} at {at}");
+            last = shows;
+            let turned = turns.iter().rev().find(|turn| **turn <= at);
+            let rests = turned.is_none_or(|turned| at - turned > 105);
+            assert!(!rests || by_the_window == on.get(), "at {at}");
+            assert!(!rests || on.get() || shows == 1., "{shows} at {at}");
+        }
     }
 
     /// All that pulses does so together and without a leap, whenever each of it was drawn: a row whose

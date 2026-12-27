@@ -71,7 +71,7 @@ fn stopped_line(of: &Of, cx: &mut App) -> Option<El> {
     let reply = Some(reply).filter(|reply| reply.is_reply() && reply.status == Status::Error)?;
     let ran = reply.duration_ms;
     let error = reply.error.as_deref().and_then(work::first_line);
-    let light = sidebar::light_of(&of.id, cx);
+    let light = sidebar::light_alone(&of.id, cx);
     let (says, light) = match light.waits() {
         true => (light.brief.clone(), light.draw()),
         // Its own would be gone once it is read.
@@ -92,7 +92,7 @@ fn now_line(of: &Of, cx: &mut App) -> Option<El> {
     }
     let running = of.chat.read(cx).running()?;
     let (began, now) = (format::parse(&running.created_at), work::does(running));
-    let light = sidebar::light_of(&of.id, cx);
+    let light = sidebar::light_alone(&of.id, cx);
     let does = if light.waits() {
         light.brief.clone()
     } else {
@@ -108,13 +108,14 @@ fn now_line(of: &Of, cx: &mut App) -> Option<El> {
     Some(line)
 }
 
-/// The plan of a reply: what its agent wrote of it, and its steps with how each came out.
-fn plan_of(reply: &Message) -> Option<Vec<Child>> {
+/// The plan of a reply: what its agent wrote of it, and its steps with how each came out, or how it stands while
+/// the plan is `live`.
+fn plan_of(reply: &Message, live: bool) -> Option<Vec<Child>> {
     let steps = plan::steps(reply).filter(|steps| !steps.is_empty())?;
     let said = reply.plan.as_ref().filter(|_| reply.workflow.is_none());
     let said = said.and_then(|plan| plan.explanation.clone());
     let said = said.filter(|said| !said.trim().is_empty());
-    let live = reply.status == Status::Running;
+    let stands = if live { Status::Running } else { reply.status };
     let rows = steps.iter().map(|step| {
         let class = match step.status {
             StepStatus::Complete => "done",
@@ -127,7 +128,7 @@ fn plan_of(reply: &Message) -> Option<Vec<Child>> {
             .filter(|_| class == "now" && step.title.is_empty());
         let came = match step.status {
             StepStatus::Error => "Failed",
-            status => plan::step_label(status, reply.status),
+            status => plan::step_label(status, stands),
         };
         // One that is done, or still to come, shows that by its mark.
         let tells = step.status == StepStatus::Error || !live && class.is_empty();
@@ -144,12 +145,18 @@ fn plan_of(reply: &Message) -> Option<Vec<Child>> {
     Some(said.into_iter().chain([rows.into()]).collect())
 }
 
-/// The plan of the last reply that has one: of the running one where that has, and of the one before it
-/// until it makes its own.
-fn last_plan(of: &Of, cx: &App) -> Option<Vec<Child>> {
-    let messages = of.chat.read(cx).messages.iter().rev();
-    let mut replies = messages.filter(|message| message.is_reply()).take(2);
-    replies.find_map(plan_of)
+/// The plan its agent goes through with its last reply, and until that makes one of its own the plan before it,
+/// which is over.
+fn last_plan(of: &Of, cx: &mut App) -> Option<Vec<Child>> {
+    // The reply that made it may have ended: its agent goes on with it while the chat works or waits.
+    let amid = sidebar::light_alone(&of.id, cx).plan.is_some();
+    let chat = of.chat.read(cx);
+    let replies = chat.messages.iter().rev();
+    let mut replies = replies.filter(|message| message.is_reply());
+    match chat.planned(&replies.next()?.id) {
+        Some(reply) => plan_of(reply, amid || reply.is_running()),
+        None => plan_of(chat.planned(&replies.next()?.id)?, false),
+    }
 }
 
 /// The plan of the reply `id`, and what it is called.
@@ -158,7 +165,7 @@ pub fn plan(of: &Of, id: &str, cx: &App) -> Option<(SharedString, Vec<Child>)> {
     let at = messages.iter().position(|message| message.id == id)?;
     let name = plan::progress(&messages[at])?.title;
     let asked = time::asked(messages, at).map(|asked| el("small").child(asked).into());
-    let plan = plan_of(&messages[at])?;
+    let plan = plan_of(&messages[at], messages[at].is_running())?;
     Some((name, asked.into_iter().chain(plan).collect()))
 }
 

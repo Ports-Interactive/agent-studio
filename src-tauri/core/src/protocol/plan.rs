@@ -1,15 +1,24 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Step {
     pub id: String,
     pub title: String,
     pub status: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_form: Option<String>,
+}
+/// The plans the replies of a conversation made, the newest last, each with its steps as its reply left them. No two
+/// have a task in common.
+pub type Plans = Vec<Arc<[Step]>>;
+/// Lets go of the plans that have one of the tasks a later reply tells of: it went on with theirs, or its session
+/// began anew, and numbers its own from the first again.
+pub fn replace(plans: &mut Plans, steps: &[Step]) {
+    let is_told = |step: &Step| steps.iter().any(|told| told.id == step.id);
+    plans.retain(|earlier| !earlier.iter().any(is_told));
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Plan {
@@ -47,14 +56,47 @@ fn step(v: &Value, id: String, title_key: &str) -> Option<Step> {
 pub struct PlanDecoder {
     current: Plan,
     pending: HashMap<String, (String, Value)>,
+    /// The plans made before this reply, whose tasks Claude Code keeps for the whole session, but for the one
+    /// this reply goes on with.
+    earlier: Plans,
 }
 impl PlanDecoder {
-    fn publish(&mut self, mut next: Plan) -> Option<Plan> {
+    /// The reply goes on in a session whose earlier replies made these plans.
+    pub fn after(&mut self, earlier: Plans) {
+        self.earlier = earlier;
+    }
+    /// The plans as this reply leaves them, for the one after it.
+    pub fn plans(&self) -> Plans {
+        let own = (!self.current.steps.is_empty()).then(|| self.current.steps.as_slice().into());
+        self.earlier.iter().cloned().chain(own).collect()
+    }
+    /// Has `plan` go on with the earlier one that holds the task `id`, once its agent takes that up again: a call
+    /// names only the task it is about. Answers whether there was one.
+    fn take_up(&mut self, plan: &mut Plan, id: &str) -> bool {
+        let holds = |steps: &[Step]| steps.iter().any(|step| step.id == id);
+        if holds(&plan.steps) {
+            return false;
+        }
+        let Some(at) = self.earlier.iter().position(|steps| holds(steps)) else {
+            return false;
+        };
+        let taken = self.earlier.remove(at);
+        plan.steps.splice(..0, taken.iter().cloned());
+        // Claude Code numbers the tasks of a session as they are made.
+        plan.steps
+            .sort_by_key(|step| step.id.parse().unwrap_or(u64::MAX));
+        true
+    }
+    /// Tells of `next` where it says something new. A plan that is `whole` does so as a reply's first word also
+    /// where it has no steps: an earlier reply left some.
+    fn publish(&mut self, mut next: Plan, whole: bool) -> Option<Plan> {
+        let is_first = whole && self.current.revision == 0;
         next.revision = self.current.revision;
-        if next == self.current {
+        if next == self.current && !is_first {
             return None;
         }
         next.revision += 1;
+        replace(&mut self.earlier, &next.steps);
         self.current = next.clone();
         Some(next)
     }
@@ -65,11 +107,12 @@ impl PlanDecoder {
             .enumerate()
             .map(|(i, row)| step(row, i.to_string(), "step"))
             .collect::<Option<Vec<_>>>()?;
-        self.publish(Plan {
+        let plan = Plan {
             revision: 0,
             steps,
             explanation: text(params, "explanation"),
-        })
+        };
+        self.publish(plan, true)
     }
     /// An Agent Client Protocol `plan` update (Antigravity's `agy acp`), which replaces the whole
     /// plan each time: its `entries`, each with `content` and `status`, as the ACP specification
@@ -81,11 +124,12 @@ impl PlanDecoder {
             .enumerate()
             .map(|(i, row)| step(row, i.to_string(), "content"))
             .collect::<Option<Vec<_>>>()?;
-        self.publish(Plan {
+        let plan = Plan {
             revision: 0,
             steps,
             explanation: None,
-        })
+        };
+        self.publish(plan, true)
     }
     pub fn claude(&mut self, v: &Value) -> Option<Plan> {
         if v["parent_tool_use_id"].as_str().is_some() {
@@ -131,6 +175,8 @@ impl PlanDecoder {
                     result = serde_json::from_str(&raw).unwrap_or(Value::Null);
                 }
                 let mut next = self.current.clone();
+                // Whether it tells of all that is left of the plan.
+                let mut whole = matches!(&*name, "TodoWrite" | "TaskList");
                 if result["success"] == false {
                     continue;
                 }
@@ -171,6 +217,7 @@ impl PlanDecoder {
                         let Some(task_id) = text(&input, "taskId") else {
                             continue;
                         };
+                        whole = self.take_up(&mut next, &task_id);
                         if input["status"] == "deleted" {
                             next.steps.retain(|s| s.id != task_id);
                         } else if let Some(item) = next.steps.iter_mut().find(|s| s.id == task_id) {
@@ -209,6 +256,7 @@ impl PlanDecoder {
                         else {
                             continue;
                         };
+                        whole = self.take_up(&mut next, &item.id);
                         if let Some(existing) = next.steps.iter_mut().find(|s| s.id == item.id) {
                             *existing = item;
                         } else {
@@ -217,7 +265,7 @@ impl PlanDecoder {
                     }
                     _ => {}
                 }
-                if let Some(plan) = self.publish(next) {
+                if let Some(plan) = self.publish(next, whole) {
                     changed = Some(plan);
                 }
             }
@@ -296,6 +344,140 @@ mod tests {
         .unwrap();
         assert_eq!(p.steps[0].status, "complete");
         assert_eq!(p.revision, 2);
+    }
+    #[test]
+    fn a_reply_goes_on_with_the_plan_whose_task_it_takes_up() {
+        let makes = |d: &mut PlanDecoder, id: &str, title: &str| {
+            let (input, made) = (json!({"subject":title}), json!({"task":{"id":id}}));
+            call(d, &format!("make-{id}"), "TaskCreate", input, made, false).unwrap()
+        };
+        let sets = |d: &mut PlanDecoder, id: &str, status: &str| {
+            let input = json!({"taskId":id,"status":status});
+            let told = json!({"success":true,"taskId":id});
+            call(
+                d,
+                &format!("{id}-{status}"),
+                "TaskUpdate",
+                input,
+                told,
+                false,
+            )
+        };
+        let told = |plan: &Plan| -> Vec<String> {
+            let steps = plan.steps.iter();
+            steps.map(|s| format!("{} {}", s.id, s.status)).collect()
+        };
+        let mut first = PlanDecoder::default();
+        for (id, title) in [("1", "Read"), ("2", "Write"), ("3", "Test")] {
+            makes(&mut first, id, title);
+        }
+        sets(&mut first, "1", "completed");
+        sets(&mut first, "2", "in_progress");
+        let [first] = &first.plans()[..] else {
+            panic!("it leaves one plan");
+        };
+
+        // The next reply ends the step under way, and has the whole plan from then on.
+        let mut next = PlanDecoder::default();
+        next.after(vec![first.clone()]);
+        assert_eq!(next.plans().first(), Some(first));
+        let plan = sets(&mut next, "2", "completed").unwrap();
+        assert_eq!(told(&plan), ["1 complete", "2 complete", "3 pending"]);
+        assert_eq!((plan.revision, plan.steps[2].title.as_str()), (1, "Test"));
+        let plan = sets(&mut next, "3", "in_progress").unwrap();
+        assert_eq!(told(&plan), ["1 complete", "2 complete", "3 running"]);
+        assert_eq!(next.plans(), [plan.steps.into()], "it stands for the first");
+
+        // One with a plan of its own has that alone, whatever was left before, until it goes back to that.
+        let step = |id: &str| Step {
+            id: id.into(),
+            title: id.into(),
+            status: "pending".into(),
+            active_form: None,
+        };
+        let mut own = PlanDecoder::default();
+        own.after(vec![first.clone(), [step("9"), step("10")].into()]);
+        assert_eq!(told(&makes(&mut own, "11", "Publish")), ["11 pending"]);
+        assert!(
+            sets(&mut own, "12", "completed").is_none(),
+            "nobody told of it"
+        );
+        let plan = sets(&mut own, "3", "deleted").unwrap();
+        assert_eq!(told(&plan), ["1 complete", "2 running", "11 pending"]);
+        let plan = sets(&mut own, "10", "in_progress").unwrap();
+        assert_eq!(
+            told(&plan),
+            [
+                "1 complete",
+                "2 running",
+                "9 pending",
+                "10 running",
+                "11 pending"
+            ]
+        );
+        // A session that began anew numbers its tasks from the first again, and has none of those of before.
+        let mut anew = PlanDecoder::default();
+        anew.after(vec![first.clone(), [step("9")].into()]);
+        assert_eq!(told(&makes(&mut anew, "1", "Plan")), ["1 pending"]);
+        assert!(sets(&mut anew, "2", "completed").is_none());
+        let plan = sets(&mut anew, "1", "completed").unwrap();
+        assert_eq!(told(&plan), ["1 complete"]);
+        assert_eq!(anew.plans(), [[step("9")].into(), plan.steps.into()]);
+        // One looked up comes with the others.
+        let mut looks = PlanDecoder::default();
+        looks.after(vec![[step("1"), step("2")].into()]);
+        let task = json!({"task":{"id":"2","subject":"Named otherwise","status":"completed"}});
+        let input = json!({"taskId":"2"});
+        let plan = call(&mut looks, "get", "TaskGet", input, task, false).unwrap();
+        assert_eq!(told(&plan), ["1 pending", "2 complete"]);
+        assert_eq!(plan.steps[1].title, "Named otherwise");
+    }
+    #[test]
+    fn a_task_deleted_from_an_earlier_plan_stays_gone() {
+        let deletes = |d: &mut PlanDecoder, id: &str| {
+            let input = json!({"taskId":id,"status":"deleted"});
+            let told = json!({"success":true});
+            call(d, id, "TaskUpdate", input, told, false)
+        };
+        let step = |id: &str| Step {
+            id: id.into(),
+            title: id.into(),
+            status: "pending".into(),
+            active_form: None,
+        };
+        let mut d = PlanDecoder::default();
+        d.after(vec![[step("1"), step("2")].into()]);
+        assert_eq!(deletes(&mut d, "2").unwrap().steps, [step("1")]);
+        assert_eq!(d.plans(), [[step("1")].into()]);
+        // With its last task gone a plan is told of as empty: the reply that made it still says otherwise.
+        let mut d = PlanDecoder::default();
+        d.after(vec![[step("1")].into()]);
+        let plan = deletes(&mut d, "1").unwrap();
+        assert_eq!((plan.steps.len(), plan.revision), (0, 1));
+        assert_eq!(d.plans(), Plans::new());
+        assert!(deletes(&mut d, "1").is_none());
+    }
+    #[test]
+    fn a_reply_s_first_word_counts_though_it_is_that_there_is_no_plan() {
+        let none = |plan: Option<Plan>| plan.is_some_and(|plan| plan.steps.is_empty());
+        let mut codex = PlanDecoder::default();
+        assert!(none(codex.codex(&json!({"plan":[]}))));
+        assert!(codex.codex(&json!({"plan":[]})).is_none(), "said once");
+        assert!(none(PlanDecoder::default().acp(&json!({"entries":[]}))));
+        for (name, input, told) in [
+            ("TodoWrite", json!({"todos":[]}), json!({})),
+            ("TaskList", json!({}), json!({"tasks":[]})),
+        ] {
+            let mut d = PlanDecoder::default();
+            assert!(none(call(&mut d, "a", name, input, told, false)), "{name}");
+        }
+        // One that names a task nobody told of says nothing of a plan.
+        let (input, told) = (
+            json!({"taskId":"7","status":"completed"}),
+            json!({"success":true}),
+        );
+        let mut d = PlanDecoder::default();
+        assert!(call(&mut d, "a", "TaskUpdate", input, told, false).is_none());
     }
     #[test]
     fn todo_and_codex_snapshots_replace_without_duplicate_revisions() {

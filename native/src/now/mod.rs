@@ -178,7 +178,9 @@ impl Now {
         let lit = sidebar::lit(cx);
         self.held.retain(|id, _| {
             let shows = |what: &Standing| matches!(what, Standing::Needs | Standing::Works);
-            lit.iter().any(|(what, own, _)| shows(what) && own == id)
+            let mut lit = lit.iter().filter(|(what, ..)| shows(what));
+            // The card of a comparison asks for the run its light is about.
+            lit.any(|(_, own, light)| own == id || light.by.as_ref() == Some(id))
         });
         let runs = sidebar::runs(cx);
         let mut columns: Vec<El> = Vec::new();

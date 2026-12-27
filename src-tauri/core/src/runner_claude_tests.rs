@@ -278,6 +278,27 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             [Console]::WriteLine('{"type":"system","subtype":"session_state_changed","state":"idle"}')
             continue
         }
+        if ($mode -like 'Tasks*') {
+            # Claude Code keeps the tasks of a session: a call names only the one it changes.
+            $calls = @(, @('TaskUpdate', '{"taskId":"1","status":"completed"}', '{"success":true,"taskId":"1"}'))
+            if ($mode -eq 'Tasks made') {
+                $calls = @(
+                    @('TaskCreate', '{"subject":"Read"}', '{"task":{"id":"1","subject":"Read"}}'),
+                    @('TaskCreate', '{"subject":"Write"}', '{"task":{"id":"2","subject":"Write"}}'),
+                    @('TaskUpdate', '{"taskId":"1","status":"in_progress"}', '{"success":true,"taskId":"1"}')
+                )
+            }
+            $n = 0
+            foreach ($call in $calls) {
+                $n += 1
+                $id = "task-$turn-$n"
+                [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"' + $id + '","content":[{"type":"tool_use","id":"' + $id + '","name":"' + $call[0] + '","input":' + $call[1] + '}]}}')
+                [Console]::WriteLine('{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"' + $id + '","content":"Done"}]},"tool_use_result":' + $call[2] + '}')
+            }
+            [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"told-' + $turn + '","content":[{"type":"text","text":"Told."}]}}')
+            [Console]::WriteLine('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Told.","usage":{"input_tokens":1,"output_tokens":1}}')
+            continue
+        }
         if ($mode -eq 'Run wait') {
             # The model waits for a workflow run's end.
             [Console]::WriteLine('{"type":"assistant","parent_tool_use_id":null,"message":{"id":"wait","content":[{"type":"tool_use","id":"wait-call","name":"mcp__agent_studio__workflow_status","input":{"id":"r","wait":true}}]}}')
@@ -2820,6 +2841,93 @@ async fn a_completed_turn_leaves_the_process_waiting_for_input() {
         matches!(reasoning[0], RunEvent::Reasoning { id, text, revision: 1, truncated: false } if id == "msg1:0" && text == "Compare paths.")
     );
     process.kill().await;
+}
+
+/// The plans a reply told of, each with its steps.
+fn plans_told(events: &[RunEvent]) -> Vec<Vec<String>> {
+    let plans = events.iter().filter_map(|event| match event {
+        RunEvent::Plan { plan } => Some(plan),
+        _ => None,
+    });
+    let step = |step: &crate::protocol::plan::Step| format!("{} {}", step.title, step.status);
+    plans
+        .map(|plan| plan.steps.iter().map(step).collect())
+        .collect()
+}
+
+/// A reply that takes up a task of the one before it has that plan whole, on the process both run on.
+#[tokio::test]
+async fn a_reply_goes_on_with_the_tasks_of_the_one_before_it() {
+    let root = tempfile::tempdir().unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let first = request(
+        root.path(),
+        &conversation,
+        serde_json::json!([{"role":"user","text":"Tasks made"}]),
+    );
+    let session = first.native_session.as_ref().unwrap().id().to_string();
+    let mut process = fixture(root.path(), &session, false, false);
+    let (result, events) = turn(&mut process, &first, CancellationToken::new(), false, false).await;
+    assert_eq!(result.unwrap().1, "Told.");
+    let told = plans_told(&events);
+    assert_eq!(told.len(), 3);
+    assert_eq!(told[2], ["Read running", "Write pending"]);
+    assert_eq!(process.plans.len(), 1);
+    drop(first);
+    process.turns += 1;
+    process.park();
+    process.claim().await;
+    let next = request(
+        root.path(),
+        &conversation,
+        serde_json::json!([{"role":"user","text":"Tasks made"},{"role":"assistant","text":"Told."},{"role":"user","text":"Tasks go on"}]),
+    );
+    let (result, events) = turn(&mut process, &next, CancellationToken::new(), true, false).await;
+    assert_eq!(result.unwrap().1, "Told.");
+    assert_eq!(plans_told(&events), [["Read complete", "Write pending"]]);
+    assert_eq!(
+        process.plans.len(),
+        1,
+        "it stands for the one it went on with"
+    );
+    process.kill().await;
+}
+
+/// So does one on a new process, which goes on with the session: the saved chat tells of the plans before it.
+#[tokio::test]
+async fn a_reply_on_a_new_process_knows_the_tasks_of_those_before_it() {
+    let root = tempfile::tempdir().unwrap();
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let steps = serde_json::json!([
+        {"id": "1", "title": "Read", "status": "running"},
+        {"id": "2", "title": "Write", "status": "pending"},
+    ]);
+    let chat = serde_json::json!({"id": conversation, "settings": {}, "messages": [
+        {"id": "asked", "role": "user", "blocks": []},
+        {"id": "left", "role": "assistant", "status": "complete", "blocks": [],
+         "plan": {"revision": 2, "steps": steps}},
+    ]});
+    crate::workspace_file::save_whole(
+        root.path(),
+        &mut Default::default(),
+        serde_json::json!({"version": 3, "preferences": {}, "conversations": [chat]}),
+    )
+    .unwrap();
+    let mut next = request(
+        root.path(),
+        &conversation,
+        serde_json::json!([{"role":"user","text":"Tasks go on"}]),
+    );
+    let session = next.native_session.as_ref().unwrap().id().to_string();
+    let mut process = fixture(root.path(), &session, false, false);
+    process.plans = plans_before(Some(root.path()), &next).await;
+    let (result, events) = turn(&mut process, &next, CancellationToken::new(), false, false).await;
+    process.kill().await;
+    assert_eq!(result.unwrap().1, "Told.");
+    assert_eq!(plans_told(&events), [["Read complete", "Write pending"]]);
+    // Another agent tells its whole plan each time.
+    next.agent.provider = "codex".into();
+    assert!(plans_before(Some(root.path()), &next).await.is_empty());
 }
 
 #[tokio::test]

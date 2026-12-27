@@ -34,6 +34,8 @@ const LEAP: f64 = 3.;
 const ANSWERS: u8 = 3;
 /// How far below the top of the view a text begins that is longer than that.
 const BEGINS: f64 = 24.;
+/// How far down the view, of all of it, what a reply came to begins at most as it takes the place of its work.
+const LOWEST: f64 = 0.6;
 /// How high at most what stands below a text is taken for its own: the line that says it is being written, and
 /// the room under that.
 const UNDER: f64 = 60.;
@@ -123,10 +125,13 @@ impl Made {
 /// A message's rows, made once it comes near the view.
 struct Group {
     id: SharedString,
+
     /// What its rows were made of last, and whether they have to be made again.
     made: Made,
     stale: bool,
     rows: Vec<Row>,
+    /// The row with which what its reply came to begins, once that ended.
+    answer: Option<usize>,
     /// All its rows', or a guess until they are made.
     height: f64,
 }
@@ -157,8 +162,12 @@ pub struct Frame {
 /// Where a reader was in a chat, to come back to (src/lib/chat-places.ts).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
-    message: SharedString,
-    row: SharedString,
+    pub message: SharedString,
+    pub row: SharedString,
+    /// The text that row is of, and how far below the top of the view that began: it can be other rows by then.
+    pub text: Option<(SharedString, f64)>,
+    /// Whether it is of the work of a reply, which can have folded by then.
+    pub folds: bool,
     /// How far below the top of the view the row began, and the message.
     offset: f64,
     message_offset: f64,
@@ -175,6 +184,8 @@ enum Goes {
     To { past: f64, up: bool },
     /// Back to where its reader was.
     Back(Place),
+    /// To where what this reply came to begins, or the next that did if that shows whole above more.
+    Answer(SharedString),
 }
 
 /// A press or a key in the column, which may open or close something, or what something opened waited
@@ -195,6 +206,13 @@ struct Drag {
     content: f64,
     past: f64,
     moved: bool,
+}
+
+/// Its reader asked for the end, while which text is last there is yet to be seen: since which frame, and the message
+/// that was last then, up to which all is passed on the way there.
+struct Asks {
+    since: u64,
+    last: Option<SharedString>,
 }
 
 /// The frame as it was laid out.
@@ -253,6 +271,9 @@ pub struct Column {
     touch: Option<Touch>,
     /// A button of the mouse is down in it.
     held: bool,
+    /// Its reader looks at something in it that showed as they went to it, a match of Find: it stays until they are
+    /// done with that.
+    looks: bool,
     /// The messages its reader opened something in since they last went anywhere: what that waits for
     /// is theirs as well, once it comes.
     opened_in: HashSet<SharedString>,
@@ -261,10 +282,19 @@ pub struct Column {
     /// reader or the chat itself goes on below the beginning, or the end of all shows without that: whatever
     /// else takes it out of sight, such as what gives way above, is no reason to go on.
     stays: Option<Name>,
-    /// Its reader asked for the end, and which text is last there is yet to be seen.
-    asks: bool,
-    /// The text whose end they asked for, by its first row, however long it is.
-    asked_for: Option<Name>,
+    /// Its reader has asked for the end just now.
+    asks: Option<Asks>,
+    /// The text its reader reads on in, however long it is, by the row it begins with: they asked for its end, or
+    /// went down past that row.
+    reads: Option<Name>,
+    /// What a reply came to, by its first row, while the chat is on its way there, or shows all of it at its end:
+    /// from the one on it is read, and nothing but its reader moves the chat any more, and in the other it may
+    /// yet turn out higher, as a picture in it does.
+    answer: Option<Name>,
+    /// That came since the last frame, or while its reader pressed something, and is yet to be gone to.
+    comes: bool,
+    /// The last message as the chat was laid out last, and the one before it.
+    last: Option<[Option<SharedString>; 2]>,
     /// How much is left of a turn by a page.
     turn: Option<f64>,
     /// It comes up into its place, for what stood above it went.
@@ -306,11 +336,15 @@ impl Default for Column {
             waits: None,
             touch: None,
             held: false,
+            looks: false,
             opened_in: HashSet::new(),
             glide: None,
             stays: None,
-            asks: false,
-            asked_for: None,
+            asks: None,
+            reads: None,
+            answer: None,
+            comes: false,
+            last: None,
             turn: None,
             rise: None,
             follows: Follows::End,
@@ -409,12 +443,27 @@ impl Column {
     pub fn let_go(&mut self) -> bool {
         let was_held = self.is_held();
         (self.held, self.drag) = (false, None);
-        was_held && self.following && self.range() - self.past > HAIR
+        was_held && (self.comes || self.following && self.range() - self.past > HAIR)
     }
 
-    /// Whether its reader holds it where it is, with the mouse in it or on its scrollbar.
+    /// Whether its reader holds it where it is, with the mouse in it or on its scrollbar, or looks at something.
     fn is_held(&self) -> bool {
-        self.held || self.drag.is_some()
+        self.held || self.drag.is_some() || self.looks
+    }
+
+    /// Whether they look at something that showed as they went to it.
+    pub fn is_looked_at(&self) -> bool {
+        self.looks
+    }
+
+    /// They are done with that, and the chat goes on as it did.
+    pub fn looks_away(&mut self) {
+        self.looks = false;
+    }
+
+    /// Whether they do, or pressed something just now that may open yet.
+    fn is_pressed(&self) -> bool {
+        self.is_held() || self.touch.is_some()
     }
 
     /// The first frame shows the beginning, and not the end.
@@ -426,9 +475,15 @@ impl Column {
         self.following = false;
     }
 
+    /// The next frame shows what `reply` came to from where that begins, or the next that did if that shows whole and
+    /// more came after it; or the end, where all of it shows there or none came to anything.
+    pub fn show_answer(&mut self, reply: SharedString) {
+        self.goes = Some(Goes::Answer(reply));
+    }
+
     /// Goes to the end and follows it.
     pub fn follow_end(&mut self) {
-        (self.waits, self.touch) = (None, None);
+        (self.waits, self.touch, self.looks) = (None, None, false);
         self.goes = Some(Goes::End);
         self.space = 0.;
         self.following = true;
@@ -439,16 +494,28 @@ impl Column {
         self.following || self.range() - self.past < AT_END
     }
 
-    /// Goes on to its very end from wherever it is, and follows it: its reader asked for that, or sent
+    /// Whether its reader turned up since the last frame, which the next one shows.
+    pub fn is_left(&self) -> bool {
+        match self.goes {
+            Some(Goes::By(by)) => by < 0.,
+            Some(Goes::To { up, .. }) => up,
+            _ => false,
+        }
+    }
+
+    /// Goes on to its very end from wherever it is, and follows it: its reader asked for that, or sends
     /// something, which comes into view there.
     pub fn ride_to_end(&mut self) {
         if self.anchor.is_none() {
             return;
         }
-        // Nothing pressed before that has it stay, nor a page that was turning.
+        // Nothing pressed before that has it stay, nor a page that was turning, nor an answer to read.
         (self.waits, self.goes, self.touch, self.turn) = (None, None, None, None);
+        (self.answer, self.comes, self.looks) = (None, false, false);
         self.glide = Some(Glide::default());
-        (self.following, self.asks) = (true, true);
+        let last = self.groups.last().map(|group| group.id.clone());
+        let since = self.frame;
+        (self.following, self.asks) = (true, Some(Asks { since, last }));
         self.opened_in.clear();
     }
 
@@ -466,26 +533,80 @@ impl Column {
         })
     }
 
+    /// The first row of what a reply came to, while the chat goes there. One that the view shows whole is passed
+    /// by what comes after it.
+    fn answer_at(&self) -> Option<At> {
+        let at = self.answer_row()?;
+        let is_last = at.message + 1 == self.groups.len();
+        (is_last || self.reaches_past(at)).then_some(at)
+    }
+
+    /// Where the row is with which that begins.
+    fn answer_row(&self) -> Option<At> {
+        let [id, key] = self.answer.as_ref()?;
+        let message = self.groups.iter().rposition(|group| group.id == *id)?;
+        self.row(message, key)
+    }
+
+    /// Whether a message goes on below the view from the row at `at` on, where that begins at its top.
+    fn reaches_past(&self, at: At) -> bool {
+        let room = self.view - BEGINS - self.pads[1];
+        let rows = self.groups[at.message].rows[at.row..].iter();
+        let mut high = 0.;
+        let mut bottoms = rows.map(|row| {
+            high += row.height;
+            high
+        });
+        bottoms.any(|bottom| bottom > room)
+    }
+
     /// How it goes on by itself from now on.
     pub fn follow_as(&mut self, follows: Follows) {
         self.follows = follows;
     }
 
+    /// Whether its reader has just asked for the end, and passes the message at `message`, which was there by then.
+    fn passes(&self, message: usize) -> bool {
+        let last = self.asks.as_ref().and_then(|asks| asks.last.as_ref());
+        let is_it = |last: &SharedString| self.groups.iter().rposition(|own| own.id == *last);
+        last.and_then(is_it).is_some_and(|last| message <= last)
+    }
+
+    /// Whether its reader reads on in a text that begins with the row at `from` or one below it in its message.
+    fn reads_on(&self, from: At) -> bool {
+        let group = &self.groups[from.message];
+        let mut below = group.rows[from.row..].iter();
+        self.reads.as_ref().is_some_and(|[message, row]| {
+            group.id == *message && below.any(|own| own.piece.key == *row)
+        })
+    }
+
+    /// The row the last text of its last message begins with, or the last comment of those that follow one
+    /// another there.
+    fn last_begun(&self) -> Option<At> {
+        let (first, _) = self.last_text()?;
+        let mut rows = self.groups[first.message].rows.iter();
+        let named = rows.rposition(|row| row.piece.begins);
+        let row = named.map_or(first.row, |named| named.max(first.row));
+        Some(At { row, ..first })
+    }
+
     /// Where the last text of its last message begins, and how high it is: the rows of words that follow one
-    /// another last.
+    /// another last. Those of the work above what a reply came to are none of it.
     fn last_text(&self) -> Option<Spot> {
         let message = self.groups.len().checked_sub(1)?;
-        let rows = &self.groups[message].rows;
-        let last = rows.iter().rposition(|row| row.piece.words)?;
-        let before = rows[..last].iter().rposition(|row| !row.piece.words);
-        let row = before.map_or(0, |at| at + 1);
+        let group = &self.groups[message];
+        let (rows, from) = (&group.rows, group.answer.unwrap_or(0));
+        let last = from + rows[from..].iter().rposition(|row| row.piece.words)?;
+        let before = rows[from..last].iter().rposition(|row| !row.piece.words);
+        let row = before.map_or(from, |at| from + at + 1);
         let high = rows[row..=last].iter().map(|row| row.height).sum();
         Some((At { message, row }, high))
     }
 
     /// Whether it moves by itself, so another frame has to follow.
     pub fn is_moving(&self) -> bool {
-        self.glide.is_some() && !self.is_held() || self.rise.is_some()
+        (self.glide.is_some() || self.comes) && !self.is_held() || self.rise.is_some()
     }
 
     /// The first row that reaches down to `above` pixels over the top of the view, with its message, while
@@ -514,6 +635,8 @@ impl Column {
         self.go_back(Place {
             message,
             row: key,
+            text: None,
+            folds: false,
             offset: 40.,
             message_offset: 40.,
         });
@@ -528,7 +651,8 @@ impl Column {
     /// Whether a way back to the end is offered: the chat does not follow it, and it lies more than
     /// a few lines below.
     pub fn offers_end(&self) -> bool {
-        !self.following && self.content() - self.past - self.view > FAR
+        let stays = !self.following || self.looks;
+        stays && self.content() - self.past - self.view > FAR
     }
 
     /// Where the reader is, unless that is the end.
@@ -536,26 +660,44 @@ impl Column {
         if let Some(waits) = &self.waits {
             return Some(waits.clone());
         }
-        if self.is_at_its_end() {
+        // On its way to what its reply came to it is as good as there.
+        let goes = self.glide.is_some() || self.comes;
+        let answer = self.answer_at().filter(|_| goes);
+        let answer = answer.map(|at| (at, BEGINS));
+        if answer.is_none() && self.is_at_its_end() {
             return None;
         }
-        let (at, offset) = self.anchor?;
+        let (at, offset) = answer.or(self.anchor)?;
         let group = &self.groups[at.message];
-        let own = group.rows[..at.row].iter().map(|row| row.height);
+        let above = |from: usize| -> f64 {
+            let rows = group.rows[from..at.row].iter();
+            rows.map(|row| row.height).sum()
+        };
+        let piece = &group.rows.get(at.row)?.piece;
+        let begins = |row: &Row| row.piece.begins && row.piece.text == piece.text;
+        let text = piece.text.clone().and_then(|text| {
+            let from = group.rows[..=at.row].iter().rposition(begins)?;
+            Some((text, offset - above(from)))
+        });
         Some(Place {
             message: group.id.clone(),
-            row: group.rows.get(at.row)?.piece.key.clone(),
+            row: piece.key.clone(),
+            text,
+            folds: piece.folds,
             offset,
-            message_offset: offset - own.sum::<f64>(),
+            message_offset: offset - above(0),
         })
     }
 
     /// Goes to something in the row at `at`, which begins so far into it and is so high: it lies a third
     /// down the view then, unless the view shows it already, below the first `covered` of it.
     pub fn show(&mut self, at: At, [into, height]: [f64; 2], covered: f64) {
-        let shown = self.shown.iter().find(|(row, _)| *row == at);
-        let y = shown.map(|(_, y)| y + into);
-        if y.is_some_and(|y| y >= covered && y + height <= self.view) && self.goes.is_none() {
+        let shown = self.shown.iter().find(|(row, _)| *row == at).copied();
+        let shows = |(_, y): &Spot| y + into >= covered && y + into + height <= self.view;
+        if let Some(spot) = shown.filter(shows)
+            && self.goes.is_none()
+        {
+            (self.looks, self.anchor) = (true, Some(spot));
             return;
         }
         let group = &self.groups[at.message];
@@ -564,6 +706,8 @@ impl Column {
         self.go_back(Place {
             message: group.id.clone(),
             row: group.rows[at.row].piece.key.clone(),
+            text: None,
+            folds: false,
             message_offset: offset - own.sum::<f64>(),
             offset,
         });
@@ -572,7 +716,7 @@ impl Column {
 
     /// Goes back to where the reader was, or to the end where that is gone.
     pub fn go_back(&mut self, place: Place) {
-        self.goes = Some(Goes::Back(place));
+        (self.goes, self.looks) = (Some(Goes::Back(place)), false);
     }
 
     /// What a place waited for may have come.

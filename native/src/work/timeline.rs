@@ -49,6 +49,19 @@ pub enum Entry {
     Shown(usize),
 }
 
+/// What the comment `id` is called among the groups.
+pub fn comment_name(id: &str) -> String {
+    format!("progress:{id}")
+}
+
+/// What the comment `block` is called among the groups, or would be if the answer did not say the same.
+pub fn comment(block: &Block) -> Option<SharedString> {
+    let Block::Activity(activity) = block else {
+        return None;
+    };
+    Some(comment_name(&activity.progress.as_ref()?.id).into())
+}
+
 /// The call that stands for the sub-agents a sub-agent started, among those of its conversation.
 pub const NESTED: usize = usize::MAX;
 
@@ -393,6 +406,11 @@ impl Timeline {
         self.comments.iter().copied().filter(repeats).collect()
     }
 
+    /// The block of the comment whose words the answer is, which only that shows.
+    pub fn repeats(&self) -> Option<usize> {
+        self.repeated.last().copied()
+    }
+
     /// Adds what was recorded last to the last part. None where that divides the work, or hides
     /// some of it.
     fn append(&mut self, at: usize, block: &Block, message: &Message) -> Option<()> {
@@ -447,7 +465,7 @@ impl Timeline {
                     if saved || empty || self.repeated.contains(&at) {
                         return;
                     }
-                    (format!("progress:{}", progress.id), Entry::Comment(at))
+                    (comment_name(&progress.id), Entry::Comment(at))
                 }
                 _ => {
                     let names = |name: &&str| activity.text.starts_with(name);

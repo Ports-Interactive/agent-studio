@@ -233,6 +233,10 @@ user's words on each round decide where the two differ. For the window:
   subchats cards at the bottom of the agent reply (on the finished)?"), where the design had them below the answer with
   what the reply made. Its Work history says that it started them, and the side panel's Work lists them. The page's copy
   here has none below the answer either (`chat.js`).
+- A reply that ends shows its answer from where it begins, as on the page (`settle` in `history.js`), also where nobody
+  had seen it before or it stood out of sight (asked for on 2026-12-27: "instead of scrolling to the bottom of the agent
+  reply, scroll it to the top (since I'll read top to bottom)"). Unlike the page the window then offers the way to the
+  end, leaves its reader there whatever comes after it, and goes to one that turns out longer than it was.
 - A chat whose reply ended while one its agent started works for it waits, on its row and in Now, and says for whom
   ("Waits for Review"), as one that a monitor watches does. The page has no such state: there the agent waits itself.
 - Now keeps a chat its user has read, in a group **Read** beneath Finished, until it goes to History (reported on

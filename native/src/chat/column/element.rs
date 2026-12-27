@@ -448,10 +448,12 @@ pub struct Laid {
 }
 
 impl ColumnElement {
-    /// Has the messages on screen made again whose pieces changed.
+    /// Has the messages on screen made again whose pieces changed, and those that came at the end of a chat that
+    /// follows it.
     fn look(&self, checked: &mut HashMap<SharedString, u64>, cx: &mut App) -> bool {
         let mut changed = false;
-        for at in self.handle.with(|column| column.on_screen()) {
+        let looked = |column: &mut Column| column.on_screen().chain(column.since());
+        for at in self.handle.with(looked) {
             changed |= self.is_late(at, checked, cx);
         }
         changed

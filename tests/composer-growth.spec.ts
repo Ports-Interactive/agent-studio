@@ -122,6 +122,8 @@ test('a growing draft keeps a followed conversation at its end', async ({ page }
       below: el.scrollHeight - el.scrollTop - el.clientHeight,
       height: el.clientHeight,
     }));
+  // It shows its answer from where that begins (chat-answer.spec.ts).
+  await page.getByRole('button', { name: 'Jump to latest', exact: true }).click();
   await expect.poll(async () => (await position()).below).toBeLessThan(2);
   const following = await position();
 

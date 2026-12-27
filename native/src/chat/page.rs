@@ -59,7 +59,7 @@ impl ChatPage {
         let model = cx.model().clone();
         let hears = [
             cx.subscribe(&model.replies, |page, _, sends: &Sends, cx| {
-                // What the user sends from the end comes into view as they look.
+                // What the user sends comes into view as they look.
                 if let Some(messages) = &page.messages
                     && *messages.read(cx).id() == sends.chat
                 {

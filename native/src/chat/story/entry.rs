@@ -51,6 +51,7 @@ pub fn entry(lane: &Rc<Lane>, item: &Item, shows: Shows, cx: &App) -> Leaf {
     };
     let (own, what) = (lane.clone(), item.what.clone());
     let (of, held) = (lane.clone(), item.what.clone());
+    let says = matches!(item.what, What::Said(_));
     leaf(
         lane.key(&item.key),
         version,
@@ -58,7 +59,8 @@ pub fn entry(lane: &Rc<Lane>, item: &Item, shows: Shows, cx: &App) -> Leaf {
         move |section, window, cx| draw(&own, &what, shows, section, window, cx),
     )
     .told_whole()
-    .words(matches!(item.what, What::Said(_)))
+    .words(says)
+    .begins(says.then(|| item.key.clone()))
     .goes_on(prints_on(lane, &item.what, cx))
     .says(move |cx| said(&of, &held, cx))
 }

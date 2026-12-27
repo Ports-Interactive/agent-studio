@@ -959,6 +959,7 @@
           />
           {#if part.message}{@const content = sentContents.get(part.message.id)}{#if content}<div
                 class="sent-message"
+                data-passed={(last && (!!text || !!message.proposedPlans?.length)) || undefined}
                 data-testid="sent-message"
               >
                 {@render prose(content)}

@@ -60,7 +60,7 @@ const modelReads = (page: Page) =>
       ).length,
   );
 
-test('a model far above the end is read only when the reader scrolls to it', async ({ page }) => {
+test('a model far below the reader is read only when they scroll to it', async ({ page }) => {
   await mockDesktop(page, 'capabilities');
   await page.addInitScript((data) => {
     (window as any).toolOutputs = { toolu_far: { models: [{ format: 'glb', data, bytes: 1 }] } };
@@ -74,10 +74,11 @@ test('a model far above the end is read only when the reader scrolls to it', asy
   await reply(
     page,
     [{ id: 'far', toolId: 'toolu_far', count: 1 }],
-    `<!-- files:far -->\n\n${paragraphs}`,
+    `${paragraphs}\n\n<!-- files:far -->`,
   );
   const reply_ = page.locator('.message:not(.user)');
-  await expect(reply_.getByText('Paragraph 90 explains')).toBeVisible();
+  // The answer shows from where it begins.
+  await expect(reply_.getByText('Paragraph 1 explains')).toBeInViewport();
   await page.waitForTimeout(600);
   expect(await modelReads(page)).toBe(0);
   await reply_.locator('.model-stage').scrollIntoViewIfNeeded();

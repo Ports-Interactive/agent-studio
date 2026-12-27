@@ -1,7 +1,8 @@
 //! Random sessions: a reply that goes on by itself, and a reader who does all kinds of things meanwhile.
 //! The chat follows its end until they scroll up, or open something that takes the end out of sight. A text
-//! longer than the view shows from where it begins, until they go on in it or ask for the end. The chat asks
-//! for frames until it is there, and for none from then on; and what they press stays where it is.
+//! longer than the view shows from where it begins, until they go on in it or ask for the end. As a reply ends,
+//! so does what it came to, which nothing but they move from then on. The chat asks for frames until it is
+//! there, and for none after that; and what they press stays where it is.
 //!
 //! `SESSIONS=20000 cargo test --release sessions` plays more of them than every run does.
 use super::*;
@@ -36,6 +37,24 @@ struct Own {
     high: f64,
     version: u64,
     words: bool,
+    /// The text it begins, by what that is called.
+    text: Option<String>,
+    /// What its reply came to begins with it.
+    answers: bool,
+}
+
+impl Own {
+    /// A comment of a reply is a text of its own.
+    fn new(key: String, high: f64, words: bool) -> Self {
+        Self {
+            text: words.then(|| key.clone()),
+            key,
+            high,
+            version: 0,
+            words,
+            answers: false,
+        }
+    }
 }
 
 struct Message {
@@ -53,9 +72,24 @@ enum May {
     Stop,
 }
 
+/// What the last reply came to, from when the chat goes there by itself until its reader does something else, or
+/// all of it shows.
+struct Shows {
+    /// Its first row.
+    key: String,
+    /// Where its words stood as the reply ended, if they were on screen, until a frame shows it.
+    stood: Option<f64>,
+    /// How far up it goes at most, once a frame showed it.
+    least: Option<f64>,
+    /// The chat came to rest there.
+    rests: bool,
+}
+
 /// The last text of the last message, by its first row.
 struct Text {
     key: String,
+    /// What the comments it is made of are called.
+    names: Vec<String>,
     /// How far below the top of the view it begins.
     top: f64,
     /// The chat goes no further than there by itself.
@@ -81,12 +115,19 @@ struct Session {
     held: bool,
     /// The messages that changed out of sight, which nobody looks at again until they show.
     late: HashSet<usize>,
-    /// The texts that were last as their reader asked for the end, and those no frame had shown by then.
-    asked: HashSet<String>,
-    news: HashSet<String>,
     /// The last text while its beginning shows or is yet to come, or was taken out of sight by neither the
     /// reader nor the chat, and how far below the top of the view it has to stay where it is held.
     stays: Option<(String, f64)>,
+    /// The texts its reader went on in, past where they begin, or asked for the end of.
+    read: HashSet<String>,
+    /// The message that was last as they asked for that.
+    asked: String,
+    shows: Option<Shows>,
+    /// The first row of what the last reply came to, while the chat goes there or shows all of it, whatever its
+    /// reader does meanwhile: it follows its end no longer once it stands there, unless the end shows.
+    leaves: Option<String>,
+    /// That of the one after it, which is gone to instead where the first comes to show whole.
+    next: Option<String>,
     /// Something else than the chat itself moved what shows since the last frame.
     moved: bool,
     log: Vec<String>,
@@ -100,11 +141,10 @@ impl Session {
     fn new(seed: u64, follows: Follows) -> Self {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let message = |at: u64, dice: &mut Dice| {
-            let row = |row: u64| Own {
-                key: format!("m{at}/r{row}"),
-                high: dice.between(20., 220.),
-                version: 0,
-                words: row == 0 && dice.one_in(2),
+            let row = |row: u64| {
+                let high = dice.between(20., 220.);
+                let words = row == 0 && dice.one_in(2);
+                Own::new(format!("m{at}/r{row}"), high, words)
             };
             let count = 1 + Dice(at + seed + 1).below(4);
             Message {
@@ -130,9 +170,12 @@ impl Session {
             pressed: String::new(),
             held: false,
             late: HashSet::new(),
-            asked: HashSet::new(),
-            news: HashSet::new(),
             stays: None,
+            read: HashSet::new(),
+            asked: String::new(),
+            shows: None,
+            leaves: None,
+            next: None,
             moved: true,
             log: Vec::new(),
             wrong: None,
@@ -151,12 +194,7 @@ impl Session {
         self.count += 1;
         let key = format!("now{}", self.count);
         let rows = &mut self.messages.last_mut().unwrap().rows;
-        rows.push(Own {
-            key,
-            high,
-            version: 0,
-            words: false,
-        });
+        rows.push(Own::new(key, high, false));
         self.live = true;
     }
 
@@ -192,12 +230,20 @@ impl Session {
         let rows = &self.messages.last()?.rows;
         let last = rows.iter().rposition(|row| row.words)?;
         let before = rows[..last].iter().rposition(|row| !row.words);
-        let begins = before.map_or(0, |at| at + 1);
+        // What is above the answer is work.
+        let answer = rows.iter().rposition(|row| row.answers).unwrap_or(0);
+        if last < answer {
+            return None;
+        }
+        let begins = before.map_or(0, |at| at + 1).max(answer);
         let sum = |rows: &[Own]| rows.iter().map(|row| row.high).sum::<f64>();
         let (high, under) = (sum(&rows[begins..=last]), sum(&rows[last + 1..]) + PAD);
         let shows_whole = BEGINS + high + under.min(UNDER) <= self.view;
         let key = rows[begins].key.clone();
+        let names = rows[begins..=last].iter();
+        let names = names.filter_map(|row| row.text.clone());
         Some(Text {
+            names: names.chain([key.clone()]).collect(),
             top: self.lies(Some(&key)),
             long: self.follows != Follows::AtOnce && !(self.live && shows_whole),
             key,
@@ -215,6 +261,12 @@ impl Session {
     }
 
     fn frame(&mut self) {
+        // What was pressed just now is where it was, wherever the answer comes to stand by that.
+        if let Some(shows) = &mut self.shows
+            && self.column.touch.is_some()
+        {
+            shows.stood = None;
+        }
         let moved = std::mem::take(&mut self.moved) || self.column.rise.is_some();
         let (was, pages) = (self.text().filter(|_| !moved), self.pages());
         self.ms += [4, 8, 16, 33][self.dice.below(4) as usize];
@@ -225,14 +277,13 @@ impl Session {
             now: self.now(),
             live: self.live,
         });
+        self.finds_late();
         for turn in 0.. {
             assert!(turn < 100_000, "the frame never came to its end");
             match self.column.step() {
                 Step::Done => {
-                    let mut shown = self.column.on_screen();
-                    match shown.find(|at| self.late.remove(at)) {
-                        Some(late) => self.column.stale(late),
-                        None => break,
+                    if !self.finds_late() {
+                        break;
                     }
                 }
                 Step::Measure(at) if self.late.remove(&at.message) => self.column.stale(at.message),
@@ -241,8 +292,17 @@ impl Session {
                     let message = &self.messages[at];
                     let pieces = message.rows.iter().map(|row| {
                         let draw = |_: &mut _, _: &mut _| div().into_any_element();
-                        let piece = Piece::new(row.key.clone(), row.version, draw);
-                        if row.words { piece.words() } else { piece }
+                        let mut piece = Piece::new(row.key.clone(), row.version, draw);
+                        if row.words {
+                            piece = piece.words();
+                        }
+                        if row.answers {
+                            piece = piece.answers();
+                        }
+                        match &row.text {
+                            Some(text) => piece.begins(text.clone().into()),
+                            None => piece,
+                        }
                     });
                     self.column.made(at, pieces.collect(), message.made);
                 }
@@ -260,13 +320,34 @@ impl Session {
         }
     }
 
+    /// Has the messages made again that changed out of sight, and show now or came at the end, as the element does.
+    fn finds_late(&mut self) -> bool {
+        let shown = self.column.on_screen().chain(self.column.since());
+        let late: Vec<usize> = shown.filter(|at| self.late.remove(at)).collect();
+        late.iter().for_each(|at| self.column.stale(*at));
+        !late.is_empty()
+    }
+
     /// What is wrong with the frame, before which the last text was where `was` says, unless something else
     /// than the chat moved it. Where that `pages`, it stands wherever its page began.
     fn looks(&mut self, was: Option<Text>, pages: bool) -> Option<String> {
         let (left, stayed) = (self.left(), self.stays.take());
         let text = self.text().filter(|_| self.column.following);
-        if self.column.asks {
-            self.asked.extend(text.iter().map(|text| text.key.clone()));
+        if self.column.asks.is_some()
+            && self.messages.last().is_some_and(|own| own.id == self.asked)
+        {
+            self.read.extend(self.begun().map(|(name, _)| name));
+        }
+        let waits = !self.column.following || self.held || self.column.is_moving();
+        let mut goes = self.leaves.take();
+        if goes.as_ref().is_some_and(|key| self.is_passed(key)) {
+            goes = self.next.take().or(goes);
+        }
+        self.leaves =
+            goes.filter(|key| waits || !self.is_passed(key) && self.lies(Some(key)) >= 0.);
+        let wrong = self.looks_at_answer(left);
+        if wrong.is_some() {
+            return wrong;
         }
         if let Some(text) = &text {
             let was = was.filter(|was| was.key == text.key).map(|was| was.top);
@@ -275,7 +356,7 @@ impl Session {
                 Some((_, least)) => Some(*least),
                 None => (was >= 0.).then_some(was.min(BEGINS)),
             });
-            let holds = text.long && !pages && !self.asked.contains(&text.key);
+            let holds = text.long && !pages && !self.reads(text);
             if let Some(least) = least.filter(|_| holds)
                 && text.top < least - AT_END - 1.5
             {
@@ -295,10 +376,7 @@ impl Session {
         if !self.column.following || waits || left <= AT_END {
             return None;
         }
-        let text = text.filter(|text| {
-            let goes_on = self.asked.contains(&text.key) && !self.news.contains(&text.key);
-            text.long && !goes_on && self.stays.is_some()
-        });
+        let text = text.filter(|text| text.long && !self.reads(text) && self.stays.is_some());
         match text {
             None => Some(format!("it stands {left:.0} short of its end")),
             Some(text) if text.top > BEGINS + 1.5 => {
@@ -307,6 +385,89 @@ impl Session {
             }
             Some(_) => None,
         }
+    }
+
+    /// What is wrong with where what the last reply came to shows, while the chat goes there by itself or stands
+    /// there, with its end `left` below the view.
+    fn looks_at_answer(&mut self, left: f64) -> Option<String> {
+        let mut shows = self.shows.take()?;
+        if self.is_passed(&shows.key) {
+            return None;
+        }
+        let (top, rests) = (
+            self.lies(Some(&shows.key)),
+            !self.held && !self.column.is_moving(),
+        );
+        // It stands where its words did, unless the chat has nothing above that, or no more below it, or is held
+        // where it is.
+        if let Some(stood) = shows.stood.take()
+            && left > AT_END
+            && self.column.rise.is_none()
+            && !self.held
+            && !(stood - 12. ..stood + 1.5).contains(&top)
+        {
+            return Some(format!("it put the answer at {top:.0} from {stood:.0}"));
+        }
+        let least = *shows.least.get_or_insert(top.min(BEGINS));
+        if top < least - AT_END - 1.5 {
+            return Some(format!("it took the answer to {top:.0}, above {least:.0}"));
+        }
+        if left <= AT_END {
+            // All of it shows, and the chat follows its end as ever, unless it turns out higher yet. Where that
+            // was read from its beginning before, it is their place no longer.
+            let stops = !self.column.following && !shows.rests;
+            self.shows = Some(shows).filter(|own| self.column.following && !own.rests);
+            return stops.then(|| "it stopped following at its end".into());
+        }
+        if rests && (top > BEGINS + 1.5 || self.column.following) {
+            let follows = self.column.following;
+            return Some(format!(
+                "it rests with the answer at {top:.0}, follows {follows}"
+            ));
+        }
+        shows.rests |= rests;
+        self.shows = Some(shows);
+        None
+    }
+
+    /// Whether what a reply came to, which begins with the row `key`, is gone, or shows whole above what came after
+    /// it, which passes it then.
+    fn is_passed(&self, key: &str) -> bool {
+        let Some((message, row)) = self.find(key) else {
+            return true;
+        };
+        let own = self.messages[message].rows[row..].iter();
+        let high: f64 = own.map(|row| row.high).sum();
+        message + 1 < self.messages.len() && BEGINS + high + PAD <= self.view + 0.01
+    }
+
+    /// Whether its reader reads on in a comment of the last text.
+    fn reads(&self, text: &Text) -> bool {
+        text.names.iter().any(|name| self.read.contains(name))
+    }
+
+    /// The last text that began, by its name, and how far below the top of the view that is.
+    fn begun(&self) -> Option<(String, f64)> {
+        let text = self.text()?;
+        let rows = &self.messages.last()?.rows;
+        let rows = rows.iter().skip_while(|row| row.key != text.key);
+        let Some(last) = rows.filter(|row| row.text.is_some()).last() else {
+            return Some((text.key, text.top));
+        };
+        Some((last.text.clone()?, self.lies(Some(&last.key))))
+    }
+
+    /// Its reader scrolled. At the end they are past what the last reply came to.
+    fn scrolled(&mut self) {
+        if self.left() <= AT_END {
+            self.leaves = None;
+        }
+    }
+
+    /// Its reader went down, and reads whatever began above the view by now.
+    fn went_down(&mut self) {
+        let past = self.begun().filter(|(_, top)| *top < 0.);
+        self.read.extend(past.map(|(name, _)| name));
     }
 
     fn frames(&mut self, most: u64) {
@@ -372,12 +533,7 @@ impl Session {
             self.count += 1;
             let key = format!("m{message}/{}", self.count);
             let high = self.dice.between(15., most);
-            let own = Own {
-                key,
-                high,
-                version: 0,
-                words,
-            };
+            let own = Own::new(key, high, words);
             self.messages[message].rows.insert(at + next, own);
             sum += high;
         }
@@ -437,7 +593,7 @@ impl Session {
                 };
                 let by = self.dice.between(1., 60.);
                 self.messages[message].rows[row].high += by;
-                self.moved = true;
+                self.moves();
                 return self.note(format!("{key} turned out {by:.0} higher"));
             }
             _ => {
@@ -447,7 +603,7 @@ impl Session {
                 let row = &mut message.rows[0];
                 (row.high, row.version) = ((row.high + by).max(10.), row.version + 1);
                 message.made.changes += 1;
-                self.moved = true;
+                self.moves();
                 self.changes(at);
                 return self.note(format!("m{at} changed by {by:.0}"));
             }
@@ -455,6 +611,14 @@ impl Session {
         self.messages[last].made.changes += 1;
         self.changes(last);
         self.note(what);
+    }
+
+    /// Something moves what shows, a reply that ended before the next frame among it.
+    fn moves(&mut self) {
+        self.moved = true;
+        if let Some(shows) = &mut self.shows {
+            (shows.stood, shows.least) = (None, None);
+        }
     }
 
     /// The text the reply writes is so much higher, where it writes one.
@@ -509,19 +673,113 @@ impl Session {
             self.sync();
             return self.note("another reply began".into());
         }
+        // Whoever just asked for the end is there by then.
+        for _ in 0..2 {
+            if self.column.asks.is_some() {
+                self.frame();
+                self.moved = true;
+            }
+        }
+        // The words it wrote last are its answer, or it has another that nobody has seen yet, or none.
+        let end = self.messages[last].rows.len() - 1;
+        let words = end > 0 && self.messages[last].rows[end - 1].words;
+        let mut answer = None;
+        if words && !self.dice.one_in(4) {
+            answer = Some(self.answers(last, end - 1));
+            if self.dice.one_in(2) {
+                self.messages[last].made.changes += 1;
+                self.changes(last);
+                self.note("its last words are its answer".into());
+                self.frame();
+                self.frames(12);
+                self.moved = true;
+            }
+        }
+        let read = answer.as_ref().is_some_and(|name| self.read.contains(name));
+        // On its way to what the one before came to it goes there first.
+        let may = self.column.following && !read;
+        // Whoever turns the wheel at the end before the next frame has it follow again.
+        let may_yet = !read && self.column.is_at_its_end();
+        let goes_first = self.leaves.as_ref().is_some_and(|key| !self.is_passed(key));
+        let goes = may && !goes_first && self.column.asks.is_none();
+        let mut rows = std::mem::take(&mut self.messages[last].rows);
+        rows.pop();
+        let begins = |row: &Own| answer.is_some() && row.text == answer;
+        let from = rows.iter().position(begins).unwrap_or(rows.len());
+        let stood = rows.get(from).map(|row| row.key.clone());
+        let stood = stood.map(|key| self.top_before(&key));
+        // Its work folds to a line, unless its user has it stay.
+        let folds = !self.dice.one_in(4);
+        if folds {
+            rows.drain(..from);
+        }
         self.live = false;
-        self.messages[last].rows.pop();
-        let folds = self.dice.one_in(2);
-        if folds && let Some(text) = self.text().and_then(|text| self.find(&text.key)) {
-            self.messages[last].rows.drain(..text.1);
+        self.messages[last].rows = rows;
+        if folds {
             self.brings(last, 0, 1, false, 30.);
+        }
+        let from = if folds { 1 } else { from };
+        if answer.is_none() && !self.dice.one_in(3) {
+            let blocks = 1 + self.dice.below(4);
+            self.brings(last, from, blocks, true, 500.);
+            self.messages[last].rows[from + 1..]
+                .iter_mut()
+                .for_each(|row| row.text = None);
         }
         let end = self.messages[last].rows.len();
         let cards = self.dice.below(3);
         self.brings(last, end, 1 + cards, false, 200.);
+        let first = &mut self.messages[last].rows[from];
+        first.answers = true;
+        if (may || may_yet) && !goes_first {
+            (self.leaves, self.next) = (Some(first.key.clone()), None);
+        } else if may {
+            self.next = Some(first.key.clone());
+        }
+        if goes {
+            let glides = self.follows != Follows::AtOnce;
+            let on_screen = |top: &f64| glides && (0. ..self.view).contains(top);
+            self.shows = Some(Shows {
+                key: first.key.clone(),
+                stood: stood.flatten().filter(on_screen),
+                least: None,
+                rests: false,
+            });
+        }
         self.messages[last].made.changes += 1;
         self.changes(last);
-        self.note(format!("the reply ended, folding {folds}"));
+        self.note(format!("the reply ended, folding {folds}, it goes {goes}"));
+    }
+
+    /// How far below the top of the view the row `key` was in the last frame, by the heights it had there.
+    fn top_before(&self, key: &str) -> Option<f64> {
+        let (at, y) = self.column.find_row(key)?;
+        self.column.height(at).map(|_| y)
+    }
+
+    /// The comment that is the row at `at` is the answer now, with a row for each of its blocks, which come to as
+    /// much but for a line. What it is called.
+    fn answers(&mut self, message: usize, at: usize) -> String {
+        let said = self.messages[message].rows.remove(at);
+        let pressed = self.pressed == said.key;
+        let blocks = 1 + self.dice.below(4);
+        let high = (said.high + self.dice.between(-2., 30.)).max(8.) / blocks as f64;
+        for next in 0..blocks as usize {
+            self.count += 1;
+            let mut own = Own::new(format!("answer{}", self.count), high, true);
+            own.text = said.text.clone().filter(|_| next == 0);
+            if let Some((key, _)) = &mut self.stays
+                && *key == said.key
+            {
+                key.clone_from(&own.key);
+            }
+            if pressed && next == 0 {
+                self.pressed.clone_from(&own.key);
+            }
+            self.messages[message].rows.insert(at + next, own);
+        }
+        self.moved = true;
+        said.text.expect("it was a comment")
     }
 
     /// The message box takes room from the view, or gives some back.
@@ -529,9 +787,11 @@ impl Session {
         let (held, stays) = (self.holds(), self.stays.clone());
         let was = self.text().map(|text| text.top);
         let high = (self.dice.between(300., 700.) * 10.).round() / 10.;
+        let shows_end = self.left() <= AT_END;
         // It takes the end along, and what that takes out of sight was read.
         if high < std::mem::replace(&mut self.view, high) && held.is_none() {
             self.stays = None;
+            self.shows = self.shows.take().filter(|_| !shows_end);
         }
         self.note(format!("the view is {high} high"));
         self.moved = true;
@@ -555,6 +815,7 @@ impl Session {
             }
         }
         self.moved = true;
+        self.shows = None;
         self.note(format!("the view is {width:.0} wide"));
         self.frame();
         self.goes_on(3000);
@@ -602,7 +863,13 @@ impl Session {
             }
             1 if at + 3 < rows => {
                 let gone = self.messages[message].rows.drain(at + 1..at + 3);
-                let gone: f64 = gone.map(|row| row.high).sum();
+                let gone: Vec<Own> = gone.collect();
+                // That its reader went on in a text goes with the row they did in.
+                let reads = self.column.reads.as_ref().map(|[_, row]| row.to_string());
+                if gone.iter().any(|row| Some(&row.key) == reads.as_ref()) {
+                    self.read.clear();
+                }
+                let gone: f64 = gone.iter().map(|row| row.high).sum();
                 self.brings(message, at + 1, 1, false, 30.) - gone
             }
             grows => {
@@ -618,7 +885,7 @@ impl Session {
             }
         };
         self.messages[message].made.opened += u64::from(counts);
-        self.moved = true;
+        (self.moved, self.shows) = (true, None);
         self.changes(message);
         self.note(format!("opened {key}, {by:.0} longer"));
         by
@@ -663,10 +930,7 @@ impl Session {
     /// Turns the wheel, which glides for some frames from where the chat stood in 32 bits.
     fn turns(&mut self) -> May {
         let by = self.dice.between(-220., 260.);
-        let may = match by < 0. && self.column.past() > 0. {
-            true => May::Stop,
-            false => May::InLongText,
-        };
+        let mut may = May::InLongText;
         self.note(format!("turned the wheel by {by:.0}"));
         match by > 0. {
             true => self.column.asks_down(self.now()),
@@ -676,14 +940,22 @@ impl Session {
         let mut from = self.column.past() as f32;
         let count = 1 + self.dice.below(12);
         for at in 0..=count {
+            // At its beginning it goes no further up.
+            if by < 0. && self.column.past() > 0. {
+                may = May::Stop;
+            }
             from += self.column.take_drift() as f32;
             let share = (at as f32 / count as f32).powi(2);
             self.column.scroll_to(f64::from(from + by as f32 * share));
             if self.dice.one_in(8) {
                 self.comes();
             }
-            (self.moved, self.stays) = (true, None);
+            (self.moved, self.stays, self.shows) = (true, None, None);
             self.frame();
+            self.scrolled();
+            if by > 0. && at > 0 {
+                self.went_down();
+            }
         }
         may
     }
@@ -699,14 +971,31 @@ impl Session {
         };
         self.note(format!("took the thumb by {by:.0}"));
         let most = (self.column.length() - self.view).max(past).max(0.);
+        // A long text they are in can be the last no more by the time they let go.
+        let mut long = false;
         let count = 1 + self.dice.below(3);
         for at in 1..=count {
             let past = past + by * at as f64 / count as f64;
             self.column.scroll_to(past.clamp(0., most));
             if by != 0. {
-                (self.moved, self.stays) = (true, None);
+                (self.moved, self.stays, self.shows) = (true, None, None);
             }
+            // Pulled against its bottom it goes nowhere.
+            let goes = self.column.goes.is_some();
             self.frame();
+            if goes {
+                self.scrolled();
+            }
+            // Where it goes along a chat that became another length nobody but the chat could tell.
+            let reads = self.column.reads.as_ref().filter(|_| by > 0.);
+            if let Some([_, row]) = reads
+                && let Some((message, at)) = self.find(row)
+            {
+                let own = &self.messages[message].rows[at];
+                self.read.extend([own.key.clone()]);
+                self.read.extend(own.text.clone());
+            }
+            long |= self.has_long_text();
             if self.dice.one_in(3) {
                 self.comes();
                 self.frame();
@@ -721,13 +1010,44 @@ impl Session {
         self.frame();
         match by {
             0. => May::Not,
-            by if by < 0. => May::Stop,
+            by if by < 0. || long => May::Stop,
             _ => May::InLongText,
         }
     }
 
+    /// Goes to a match of Find that shows already, and is done with it a while later. Until then the chat stays, as
+    /// under a button.
+    fn looks_at_a_match(&mut self) {
+        self.frame();
+        let (key, y) = self.some_row();
+        if y > self.view - 2. {
+            return;
+        }
+        let (message, row) = self.find(&key).expect("it shows");
+        self.note(format!("looked at {key}"));
+        self.column
+            .show(At { message, row }, [(-y).max(0.), 1.], 0.);
+        (self.held, self.shows) = (true, None);
+        for _ in 0..self.dice.below(5) {
+            self.comes();
+            // What comes above it goes further up.
+            let stays = self.stays.take();
+            self.moved = true;
+            self.frame();
+            if let Some(((key, _), text)) = stays.zip(self.text())
+                && key == text.key
+            {
+                self.stays = Some((key, text.top.min(BEGINS)));
+            }
+        }
+        self.frame();
+        self.held = false;
+        self.column.looks_away();
+        self.frame();
+    }
+
     fn does(&mut self) -> Outcome<May> {
-        match self.dice.below(25) {
+        match self.dice.below(26) {
             0..9 => self.comes(),
             9..13 => return self.presses(),
             13..15 => return Ok(self.turns()),
@@ -735,13 +1055,13 @@ impl Session {
             16 => {
                 self.note("asked for the end".into());
                 self.column.ride_to_end();
-                if let Some(Text { key, .. }) = self.text() {
-                    let known = self.column.last_text();
-                    if known.is_none_or(|(at, _)| *self.column.piece(at).key != *key) {
-                        self.news.insert(key.clone());
-                    }
-                    self.asked.insert(key);
-                }
+                // What came since the last frame is there as well by now.
+                self.asked = self.messages.last().unwrap().id.clone();
+                (self.shows, self.leaves) = (None, None);
+                let known = self.column.last_begun();
+                let known = known.map(|at| self.column.piece(at).clone());
+                let known = known.map(|piece| piece.text.unwrap_or(piece.key));
+                self.read.extend(known.map(|name| name.to_string()));
                 self.moved = true;
                 self.frame();
             }
@@ -753,6 +1073,7 @@ impl Session {
             }
             19 => self.ms += self.dice.below(6000),
             20..23 => self.writes_on(),
+            25 => self.looks_at_a_match(),
             23 => self.resizes()?,
             _ => self.turns_over(),
         }
@@ -781,8 +1102,8 @@ impl Session {
                 return Err(wrong);
             }
             let may = match may {
-                May::Not => false,
-                May::InLongText => long || self.has_long_text(),
+                May::Not => self.leaves.is_some(),
+                May::InLongText => long || self.has_long_text() || self.leaves.is_some(),
                 May::Stop => true,
             };
             if followed && !self.column.following && !may {
@@ -800,7 +1121,7 @@ impl Session {
         self.frame();
         match self.wrong.take() {
             Some(wrong) => Err(wrong),
-            None if self.column.asks => Err(format!("it asks still\n{}", self.told())),
+            None if self.column.asks.is_some() => Err(format!("it asks still\n{}", self.told())),
             None => Ok(()),
         }
     }
@@ -809,7 +1130,8 @@ impl Session {
 fn sessions(follows: Follows) {
     let count = std::env::var("SESSIONS").ok();
     let count = count.and_then(|own| own.parse().ok()).unwrap_or(300);
-    let failed = (0..count).filter_map(|seed| {
+    let first = std::env::var("FIRST").ok().and_then(|own| own.parse().ok());
+    let failed = (first.unwrap_or(0)..count).filter_map(|seed| {
         let failed = Session::new(seed, follows).plays().err()?;
         Some(format!("session {seed}: {failed}"))
     });

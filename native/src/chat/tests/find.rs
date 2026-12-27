@@ -105,7 +105,7 @@ fn every_piece_of_long_replies_says_what_it_shows(cx: &mut TestAppContext) {
 }
 
 impl Shown<'_> {
-    fn finder(&mut self) -> Option<Entity<Finder>> {
+    pub(super) fn finder(&mut self) -> Option<Entity<Finder>> {
         self.page.read_with(self.cx, |page, cx| {
             page.messages.as_ref()?.read(cx).finder().cloned()
         })
@@ -131,13 +131,13 @@ impl Shown<'_> {
     }
 
     /// Looks for `words`, as someone who presses Ctrl+F and writes them.
-    fn look_for(&mut self, words: &str) {
+    pub(super) fn look_for(&mut self, words: &str) {
         self.opens();
         self.cx.simulate_input(words);
         self.finish();
     }
 
-    fn press(&mut self, key: &str) {
+    pub(super) fn press(&mut self, key: &str) {
         keys(key, self.cx);
         self.finish();
     }

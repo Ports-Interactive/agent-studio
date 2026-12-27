@@ -82,7 +82,9 @@ struct Begun {
     id: SharedString,
     folder: Location,
     apart: bool,
+    /// The branch chosen for it, and the one last chosen in its folder when it began there.
     chosen: Option<SharedString>,
+    last: Option<LastBranch>,
     name: String,
 }
 
@@ -276,18 +278,11 @@ impl Starts {
 
     /// Chooses the branch the new chat starts from, which the next ones in its folder then start from.
     pub fn choose_branch(branch: SharedString, cx: &mut App) {
-        Self::change(|scratch| scratch.branch = Some(branch), cx);
-        Self::remember_branch(cx);
-    }
-
-    /// Keeps the branch chosen for the new chat, if one was, for the next ones in its folder.
-    fn remember_branch(cx: &mut App) {
-        let chosen = Self::scratch(cx).and_then(|scratch| scratch.branch.clone());
         let shown = Self::of(cx).read(cx).repository(cx);
-        if let Some((branch, (folder, known))) = chosen.zip(shown) {
-            let last = known.repository.as_last(branch, Self::apart(&folder, cx));
-            keep_last(&folder, last, cx);
+        if let Some((folder, known)) = shown {
+            keep_last(&folder, known.repository.as_last(branch.clone()), cx);
         }
+        Self::change(|scratch| scratch.branch = Some(branch), cx);
     }
 
     /// Chooses whether the new chat gets a worktree, which the next one in its folder then follows.
@@ -310,7 +305,6 @@ impl Starts {
                 cx,
             )
         });
-        Self::remember_branch(cx);
     }
 
     /// What is being prepared for the new chat the window shows.
@@ -361,8 +355,8 @@ impl Starts {
             return Task::ready(Ok(Some(Prepared::in_place(location))));
         };
         let apart = Self::apart(&folder, cx);
-        let chosen = self.branch(&folder, cx);
-        if !apart && chosen.is_none() {
+        let asked = self.branch(&folder, cx);
+        if !apart && asked.is_none() {
             return Task::ready(Ok(Some(Prepared::in_place(location))));
         }
         let begun = Begun {
@@ -370,10 +364,11 @@ impl Starts {
             id: new_id(),
             folder,
             apart,
-            chosen,
+            chosen: scratch.branch,
+            last: scratch.last_branch,
             name: worktree_name(text),
         };
-        let status = match (&begun.chosen, apart) {
+        let status = match (&asked, apart) {
             (Some(branch), false) => format!("Switching to {branch}…").into(),
             _ => SharedString::from("Making the worktree…"),
         };
@@ -427,8 +422,8 @@ fn keep_last(folder: &Location, last: LastBranch, cx: &mut App) {
     workspace.update(cx, |workspace, cx| workspace.change_settings(keep, cx));
 }
 
-/// A chat put `folder` on the branch chosen for it, whose own branch says from here on where the chats
-/// in it start: the one last chosen is for worktrees alone again (`leaveLastBranch`).
+/// A chat put `folder` on the branch chosen for it. From here on the folder's own branch says where the
+/// chats without a worktree start, wherever it goes next (`leaveLastBranch`).
 pub(super) fn leave_last(folder: &Location, cx: &mut App) {
     let preferences = &cx.model().workspace.read(cx).settings().preferences;
     let last = preferences.last_branch(folder);
@@ -467,8 +462,10 @@ async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) ->
     let Some(repository) = repository.filter(|repository| repository.repository) else {
         return in_place();
     };
-    let chosen = begun.chosen.as_deref();
-    let branch = chosen.and_then(|name| repository.find(name)).cloned();
+    // So the one last chosen may hold no longer.
+    let (chosen, last) = (begun.chosen.as_ref(), begun.last.as_ref());
+    let asked = repository::asked(Some(&repository), begun.apart, chosen, last);
+    let branch = asked.and_then(|name| repository.find(&name).cloned());
     if begun.apart {
         return apart(starts, begun, branch.map(|branch| branch.name), cx).await;
     }

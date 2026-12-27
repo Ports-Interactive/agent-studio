@@ -97,16 +97,15 @@ export const chatWorktreeSchema = z.object({
 export type ChatWorktree = z.infer<typeof chatWorktreeSchema>;
 
 /**
- * The branch last chosen for a new chat in a folder, which the next ones there start from
- * (requested 2026-12-26: "Save/keep the latest branch I selected when creating a new
- * chat/session").
+ * The branch last chosen for a new chat in a folder, which the next ones there start from, in a
+ * worktree or not (requested 2026-12-26: "Save/keep the latest branch I selected when creating a
+ * new chat/session" and "I would like to change the branch even with worktree off").
  */
 export const lastBranchSchema = z.object({
   branch: name,
   /**
-   * What the folder was on when it was itself to be put on that branch, by a chat without a
-   * worktree: for such chats it holds while the folder is still there. Without it, it is for
-   * worktrees alone.
+   * What the folder was on then. A chat without a worktree puts the folder on the branch while it
+   * is still there; without this it has been on the branch since, and goes on from where it is.
    */
   on: name.optional(),
 });
@@ -155,18 +154,18 @@ export const startingBranch = (repository: Repository, chosen?: string) =>
 const standsOn = (repository: Repository) => repository.current ?? repository.commit;
 
 /** What the next new chats in a folder start from, once `branch` was chosen for one there. */
-export function asLastBranch(repository: Repository, branch: string, apart: boolean): LastBranch {
+export function asLastBranch(repository: Repository, branch: string): LastBranch {
   // A folder that is on the branch already has nothing to be put on.
-  const on = apart || branch === repository.current ? undefined : standsOn(repository);
+  const on = branch === repository.current ? undefined : standsOn(repository);
   return { branch, ...(on ? { on } : {}) };
 }
 
 /**
  * The branch a new chat asks for: the one chosen for it, else the one last chosen in its folder,
- * else none, for the folder as it is. One chosen for a worktree is for worktrees alone, and one
- * the folder itself was to be put on holds while the folder stays where it was, so that a chat
- * whose reader chose no branch never moves it from where they, or an agent, have put it since.
- * Without `repository`, which is yet to be read, nobody knows where the folder is.
+ * else none, for the folder as it is. A worktree is made from the one last chosen wherever the
+ * folder is. Without one the folder itself is put on it, while it stays where it was as that was
+ * chosen: never from where its reader, or an agent, has put it since. Without `repository`, which
+ * is yet to be read, it may hold.
  */
 export function askedBranch(
   repository: Repository | undefined,
@@ -175,7 +174,7 @@ export function askedBranch(
   last?: LastBranch,
 ): string | undefined {
   if (chosen || !last) return chosen;
-  if (!repository) return apart ? last.branch : undefined;
+  if (!repository) return apart || last.on ? last.branch : undefined;
   const holds = apart || (!!last.on && last.on === standsOn(repository));
   return holds && has(repository, last.branch) ? last.branch : undefined;
 }

@@ -387,14 +387,14 @@ impl Preferences {
     }
 }
 
-/// The branch last chosen for a new chat in a folder, which the next ones there start from
-/// (requested 2026-12-26: "Save/keep the latest branch I selected when creating a new chat/session").
+/// The branch last chosen for a new chat in a folder, which the next ones there start from, in a
+/// worktree or not (requested 2026-12-26: "Save/keep the latest branch I selected when creating a new
+/// chat/session" and "I would like to change the branch even with worktree off").
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastBranch {
     pub branch: SharedString,
-    /// What the folder was on when it was itself to be put on that branch, by a chat without a
-    /// worktree: for such chats it holds while the folder is still there. Without it, it is for
-    /// worktrees alone.
+    /// What the folder was on then. A chat without a worktree puts the folder on the branch while it is
+    /// still there; without this it has been on the branch since, and goes on from where it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<SharedString>,
 }

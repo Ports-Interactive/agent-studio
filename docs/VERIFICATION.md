@@ -1,5 +1,18 @@
 # Verification — 2026-09-08
 
+## The branch last chosen holds with Worktree off too — 2026-12-26
+
+The user, told of the first version ([below](#a-new-chat-begins-with-the-branch-last-chosen-in-its-folder--2026-12-26)) that a branch chosen for a worktree was not applied with Worktree off, since the next message would then switch their own checkout: "I would like to change the branch even with worktree off".
+
+- Change, in 2.0's window and on the page a phone has ([WORKTREES.md](WORKTREES.md#what-is-remembered)): how a branch was chosen counts no more. Turning Worktree off leaves it as it is, and the chat's first message puts the folder on it, with the questions one chosen for that very chat asks: uncommitted changes in the way, and chats that reply in the folder.
+- What stays: the folder's own branch shows once somebody has put the folder elsewhere since the branch was chosen, or a chat has put it there already.
+- Found on the way: a message sent before the folder's repository was read would have gone without the branch, since only the reading tells where the folder is. It waits for that now, as one with a worktree did, and a folder somebody moved after the last look stays where it is.
+- Tests: the rules in both languages with the same cases, and in the whole window and on the page the ways from one new chat to the next, with a message ahead of the reading. Six rules of the page were broken on purpose, one at a time, and a test failed for each. The 24 browser tests of branches and worktrees pass in Edge, the tagged one in WebKit too.
+- On the merged code: all 1,800 tests of `native`, 22 opt-in ones ignored, Clippy with warnings denied on every target and `cargo fmt --check`; and of the page `npm run check`, the 1,129 unit tests that reach what changed and 59 browser tests. Before the last of three merges, which touched none of this, Clippy with the speed check and for `aarch64-apple-darwin` as well.
+- In the real window, on a desktop nobody sees, over a git repository made for it, before those merges: after a restart a worktree was made from the branch last chosen; with Worktree turned off the message put the folder itself on it, with a file that was not committed still there; once `git switch` had put the folder back a chat started where it was; and one chosen with Worktree off was there after a restart as well. A real Claude (Haiku) answered in the worktree and in the folder. In the first of two runs one start had shown no window after 20 seconds, on a computer at its limit; the 47 starts after it all did, in 0.3 to 10 seconds.
+- Not exercised: a real phone.
+- A choice of mine, not confirmed: what stays, above.
+
 ## The pictures an agent looked at show, on 2.0 — 2026-12-26
 
 The user, on 2.0.2: "I noticed the app isn't showing what the agent saw (images) anymore instead it just shows "read xyz.png" and when expanded it doesn't show the image either".

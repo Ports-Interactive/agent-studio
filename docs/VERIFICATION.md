@@ -1,5 +1,30 @@
 # Verification — 2026-09-08
 
+## A message that was sent and one that came have a mark each, on 2.0 — 2026-12-27
+
+The user, with a picture of the side panel in which Messages with other chats held one row, an arrow and "From the chat about the waiting steps in the inbox (fadacd92): thanks, no collision…": "Is send and receive messages using the same icon, if so can you fix that?"
+
+- Cause, in two places:
+  - The side panel gave the two an icon each, and the message in the picture was sent. But it knew what came only as a message that had the chat answer, and nearly all of it comes while the chat works, where its agent reads it between two calls: 741 messages of the user's chats, and none the other way. So every row they ever saw there had the arrow. Of the 289 chats that wrote to others or heard from them, 127 had done both and showed what they sent alone, and 144 had only heard and showed nothing.
+  - In the steps of a reply both had the envelope, and in the web app both the paper plane.
+- Change in 2.0's window: what was sent has the arrow and what came the envelope, as the message itself has them in the chat, in the steps, their sums and the side panel, which all take them from one place (`Mark::Message`, `Mark::Received`). The panel's list holds what came while the chat worked, what had it answer and what the chat that started it wrote, beside what it sent, and says Sent or Received as the pointer rests on a row. What Agent Studio itself told the agent is recorded in the same way and is left out (636 of those), as is what was refused (27).
+- The core dates such a record with when the message came (`EventSink::heard`), which nothing told until then. An older one goes by the call after it, as its agent went on, or by the end of the one before: of 662 that lie between two calls, 616 have a minute and a half or less between these, and most of the others had waited for that very message.
+- In the web app what came has the envelope, which a message of another chat has there already.
+- GPT-6.3 Astra reviewed it twice at max reasoning before the push, the second time what the first had changed. Mended:
+  - A sender was looked up by the beginning of its id or by a title, whichever came first, and its row could lead to another chat.
+  - The time of a row could move as the next call began, for which the core tells it now, and one that was sent counted from when its agent began to write it, though it may have waited ten minutes for the command before it.
+  - Two rows could share a key, since what comes is numbered anew with each start of the app.
+  - With a time of its own, a message that came was what the reply still did to the line over the message box, until its next call.
+  - A test of the web app passed without the change.
+- Left as they were: what an agent sends with Claude Code's own SendMessage is not in the list, for neither its text nor the chat it went to is kept (16 messages against 783). While one reply of a chat takes over from another that waits, a message that is read in that moment can be recorded with neither, which is older than this change (`take_messages` hands it to whichever of the two it meets first). The times are counted from when the reply was asked for, as all others in the window, and so are early by the seconds its CLI took to start.
+- Checks on the merged code, on Windows 11, beside other chats' builds:
+  - `native`: 1,897 tests, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - The core: 538 tests, those of the runner, the reservations, the protocol, the time report, the records of replies and the turns a parked process begins, as 1.x builds it and with `preserve_order`; Clippy with the server and 1.x's window, and `cargo fmt --check`.
+  - The page: `npm run check`, the 159 unit tests that reach the changed files, and in Edge seven browser tests of messages in a reply. Looked at 390 and 1100 pixels wide.
+  - Looked at in the real window: a new place of the pictures with both kinds (`mails` of `native/pictures/mock/window.mjs`) in the first look, the light one and the one in pixels, and the chat of the user's picture as it stood at 08:56 that morning, where the message of 08:48 it had answered stands beneath its answer now.
+- Choices of mine, not confirmed: the words Sent and Received on hover, and that the first message of a chat an agent started, which that agent wrote, is one that came.
+- Not exercised: two real agents that write to each other in a build of this, and a real phone.
+
 ## Now keeps the chats that were read, on 2.0 — 2026-12-27
 
 The user, on 2.0.3: "I noticed that chats that I had read but still active doesn't show up on the inbox anymore, can you fix that?" The inbox is Now, whose icon that is.

@@ -1,9 +1,9 @@
-//! What calls returned: read from the computer that ran them, which keeps it, once a reader opens a
-//! call (src/lib/tool-output.ts). Never saved, synced or exported.
+//! What calls returned: read from the computer that ran them, which keeps it, as a step shows some of it
+//! or a reader opens a call (src/lib/tool-output.ts). Never saved, synced or exported.
 //!
 //! What was read stays for a while, so that opening a call again asks nothing of that computer.
 //! What shows is never let go of, however large it is.
-use super::opened;
+use super::{lane::Lane, opened};
 use crate::{
     chat::Of,
     client::Host,
@@ -138,9 +138,9 @@ fn outputs(cx: &mut App) -> Entity<Outputs> {
     outputs
 }
 
-/// What the call returned, which is asked for the first time. The message `of` is about is made
-/// again once it arrives.
-pub fn read(asked: &Asked, reads: Reads, of: &Of, cx: &mut App) -> Read {
+/// What the call returned, which is asked for the first time. The message of `lane` is made again once it
+/// arrives.
+pub fn read(asked: &Asked, reads: Reads, lane: &Rc<Lane>, cx: &mut App) -> Read {
     let outputs = outputs(cx);
     let now = cx.background_executor().now();
     if let Some(entry) = outputs.read(cx).entries.get(asked) {
@@ -152,7 +152,7 @@ pub fn read(asked: &Asked, reads: Reads, of: &Of, cx: &mut App) -> Read {
         });
         return read;
     }
-    outputs.update(cx, |outputs, cx| outputs.begin(asked, reads, of, cx));
+    outputs.update(cx, |outputs, cx| outputs.begin(asked, reads, lane, cx));
     Read::Reading
 }
 
@@ -197,7 +197,7 @@ fn lines(stream: &Stream, language: Option<&str>, first: Option<u64>) -> Code {
 }
 
 impl Outputs {
-    fn begin(&mut self, asked: &Asked, reads: Reads, of: &Of, cx: &mut Context<Self>) {
+    fn begin(&mut self, asked: &Asked, reads: Reads, lane: &Rc<Lane>, cx: &mut Context<Self>) {
         let (client, host) = {
             let model = cx.model();
             let workspace = model.workspace.read(cx);
@@ -215,7 +215,7 @@ impl Outputs {
         }
         let turn = (host != Host::Here).then(|| self.turn()).flatten();
         let away = host != Host::Here;
-        let (key, of) = (asked.clone(), of.clone());
+        let (key, lane) = (asked.clone(), lane.clone());
         let reading = cx.spawn(async move |outputs, cx| {
             if let Some(mut turn) = turn {
                 turn.next().await;
@@ -229,7 +229,7 @@ impl Outputs {
                 Ok::<_, String>((output, stdout, stderr))
             });
             let made = made.await;
-            // At once: whoever shows it has to know, as it grows, that its reader waited for it.
+            // At once: whoever shows it has to know, as it grows, whether its reader waited for it.
             cx.update(|cx| {
                 let _ = outputs.update(cx, |outputs, cx| {
                     if away {
@@ -237,7 +237,10 @@ impl Outputs {
                     }
                     outputs.arrived(&key, made, cx);
                 });
-                opened::moved(&of, cx);
+                match key.full || lane.has_opened(&key.tool, cx) {
+                    true => opened::moved(&lane.of, cx),
+                    false => opened::comes(&lane.of, cx),
+                }
             });
         });
         let entry = Entry {

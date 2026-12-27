@@ -3,6 +3,7 @@ import {
   closeShown,
   createReplyOpens,
   docks,
+  followPage,
   leaveChats,
   newestPage,
   showOpened,
@@ -44,6 +45,41 @@ it('finds the newest card of an artifact, a later reply being newer whatever its
   // Publishing again within a reply moves on too.
   const again = { id: 'later', publishedArtifacts: [card('page', 2, 'Renamed')] };
   expect(newestPage([first, again], 'page')?.version).toBe('later:2');
+});
+
+it('loads an artifact again as it is published again, and not for a card its chat had before', () => {
+  const reply = (id: string, revision: number, title: string) => {
+    const url = 'https://claude.ai/artifact/D6UUK2MDNtEQ65Mn61b3ax';
+    return { id, publishedArtifacts: [{ id: 'page', revision, title, url }] };
+  };
+  const first = reply('first', 3, 'Report');
+  const second = reply('second', 1, 'Report, checked');
+  const view: PageView = {
+    page: second.publishedArtifacts[0],
+    version: 'second:1',
+    account: 'work',
+    load: 'once',
+    mode: 'panel',
+    focus: false,
+  };
+  const over = (...messages: Parameters<typeof followPage>[1]) => {
+    followPage(view, messages);
+    return [view.version, view.page.title, view.load === 'once'];
+  };
+  expect(over(first, { id: 'asked' }, second)).toEqual(['second:1', 'Report, checked', true]);
+  // A rewind takes the second reply back, then the first too, and both return as it is undone.
+  expect(over(first)).toEqual(['first:3', 'Report, checked', true]);
+  expect(over()).toEqual(['first:3', 'Report, checked', true]);
+  expect(over(first, second)).toEqual(['second:1', 'Report, checked', true]);
+  // What a later reply publishes is news, heard of with the rewind before it as well.
+  expect(over(first, reply('third', 1, 'Report, again'))).toEqual([
+    'third:1',
+    'Report, again',
+    false,
+  ]);
+  const { load } = view;
+  expect(over(first, reply('third', 2, 'Report, twice'))[0]).toBe('third:2');
+  expect(view.load).not.toBe(load);
 });
 
 it('keeps the side panels of the chats left behind, which no longer take focus', () => {

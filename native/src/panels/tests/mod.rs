@@ -2,6 +2,7 @@
 //! that is never shown (tests/side-panels.spec.ts, artifact-opens.spec.ts, artifact-cards.spec.ts and
 //! subagent-panel.spec.ts).
 mod reader;
+mod rewinds;
 
 use super::*;
 use crate::{

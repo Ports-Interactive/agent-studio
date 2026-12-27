@@ -618,6 +618,7 @@
     closeShown,
     createReplyOpens,
     docks,
+    followPage,
     leaveChats,
     newestPage,
     panelRoom,
@@ -709,7 +710,7 @@
   } from '$lib/usage';
   import { mergeLiveUsage, type AccountUpdate } from '$lib/live-usage';
   import { createVirtualSpace, type VirtualSpace } from '$lib/virtual-space';
-  import { atEnd, createSeenEnd, watchReader } from '$lib/seen-end';
+  import { atEnd, createSeenEnd, scrollsBy, watchReader } from '$lib/seen-end';
   import '$lib/styles.css';
   import { appearance, initAppearance } from '$lib/appearance.svelte';
 
@@ -1339,15 +1340,7 @@
     const opened = artifactView;
     if (!opened) return;
     // A claude.ai artifact published again loads again, by whichever reply and device.
-    if ('page' in opened) {
-      const newest = newestPage(active?.messages ?? [], opened.page.id);
-      if (newest && newest.version !== opened.version) {
-        opened.page = { ...newest.page };
-        opened.version = newest.version;
-        opened.load = crypto.randomUUID();
-      }
-      return;
-    }
+    if ('page' in opened) return followPage(opened, active?.messages ?? []);
     for (const message of active?.messages ?? []) {
       const latest = opened.artifact.visualization
         ? message.visualizations?.find((v) => `${message.id}:visual:${v.id}` === opened.artifact.id)
@@ -1743,8 +1736,10 @@
   // A message sent at the end glides there instead of jumping: each frame covers a share of
   // the distance left, so content arriving meanwhile speeds the glide up rather than making
   // it jump. Until it ends, the paths that keep a followed chat at its end leave the
-  // scrolling to it, and the reader's own wheel, pointer or keys, or any scroll the glide did
-  // not make, end it where it is.
+  // scrolling to it. The reader who turns up, or any scroll the glide did not make, ends it
+  // where it is, and so does what they open on the way. A press alone goes nowhere: the glide
+  // is `held` under it, so that it meets what it was meant for, and then goes on. So does
+  // turning down, which only hastens it.
   let glide:
     | {
         conversation: string;
@@ -1753,6 +1748,8 @@
         start: number;
         top: number;
         range: number;
+        held: boolean;
+        hastened: boolean;
       }
     | undefined;
   const scrollRange = (scroll: HTMLElement) => scroll.scrollHeight - scroll.clientHeight;
@@ -1763,7 +1760,9 @@
   // even in the frame the content changed, as when find in page jumps while a reply adds a row.
   function scrolledElsewhere(current: NonNullable<typeof glide>, scroll: HTMLElement) {
     const changed = Math.abs(scrollRange(scroll) - current.range);
-    return Math.abs(scroll.scrollTop - current.top) >= changed + 1;
+    const moved = scroll.scrollTop - current.top;
+    if (moved > 0 && current.hastened) return false;
+    return Math.abs(moved) >= changed + 1;
   }
   const reducedMotion = () =>
     typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1792,6 +1791,14 @@
       return;
     }
     const range = scrollRange(scroll);
+    if (current.held) {
+      current.start += now - current.at;
+      current.at = now;
+      current.top = scroll.scrollTop;
+      current.range = range;
+      current.frame = requestAnimationFrame(glideFrame);
+      return;
+    }
     const gap = range - scroll.scrollTop;
     // Output that keeps arriving cannot hold the glide open; following takes over from it.
     if (gap < 1 || now - current.start > 700) {
@@ -1821,8 +1828,15 @@
   $effect(() => {
     if (!chatScroll || !chatColumn || !chatSpace) return;
     // Expanding or collapsing content keeps the chat in place.
-    const space = createVirtualSpace(chatScroll, chatColumn, chatSpace, () => {
+    const space = createVirtualSpace(chatScroll, chatColumn, chatSpace, (grew) => {
       seenEnd.toggled();
+      // What one closes on the way to a sent message takes nothing of it out of sight.
+      if (glide?.frame && chatScroll && grew < 1) {
+        glide.top = chatScroll.scrollTop;
+        glide.range = scrollRange(chatScroll);
+        return;
+      }
+      stopGlide();
       readingPosition();
     });
     virtualSpace = space;
@@ -1846,13 +1860,46 @@
     // Passive, so a busy main thread never delays the start of a scroll.
     const wheel = (event: WheelEvent) => {
       if (event.ctrlKey || !event.deltaY) return;
+      if (event.deltaY > 0) return hasten();
       takeOver();
       // A chat that fits its view goes nowhere.
-      if (event.deltaY < 0 && scroll.scrollTop > 0) nearBottom = false;
+      if (scroll.scrollTop > 0) nearBottom = false;
+    };
+    const hasten = () => {
+      holdPlace(undefined);
+      if (glide) glide.hastened = true;
+    };
+    const press = (event: PointerEvent) => {
+      // The scrollbar goes where its reader takes it.
+      if (event.target === scroll && event.offsetX >= scroll.clientWidth) return takeOver();
+      holdPlace(undefined);
+      if (glide) glide.held = true;
+    };
+    const release = () => {
+      if (glide) glide.held = false;
+    };
+    // One that came up where the page does not hear of it.
+    const moved = (event: PointerEvent) => {
+      if (glide?.held && !event.buttons) release();
+    };
+    // The browser scrolls with that finger from here on, or drags what a mouse took.
+    const taken = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') release();
+      else if (glide?.held) takeOver();
+    };
+    const key = (event: KeyboardEvent) => {
+      const way = scrollsBy(event, scroll);
+      if (way === 'up') takeOver();
+      else if (way === 'down') hasten();
+      else holdPlace(undefined);
     };
     scroll.addEventListener('wheel', wheel, { passive: true });
-    scroll.addEventListener('pointerdown', takeOver, { passive: true });
-    scroll.addEventListener('keydown', takeOver);
+    scroll.addEventListener('pointerdown', press, { passive: true });
+    scroll.addEventListener('keydown', key);
+    window.addEventListener('pointerup', release);
+    window.addEventListener('blur', release);
+    window.addEventListener('pointermove', moved, { passive: true });
+    window.addEventListener('pointercancel', taken);
     // A wheel turned up inside a long output, or space held below the end, can leave the chat at
     // its end without following it. Asking to go down there follows it again.
     const unwatch = watchReader(scroll, seenEnd, () => {
@@ -1860,8 +1907,12 @@
     });
     return () => {
       scroll.removeEventListener('wheel', wheel);
-      scroll.removeEventListener('pointerdown', takeOver);
-      scroll.removeEventListener('keydown', takeOver);
+      scroll.removeEventListener('pointerdown', press);
+      scroll.removeEventListener('keydown', key);
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('blur', release);
+      window.removeEventListener('pointermove', moved);
+      window.removeEventListener('pointercancel', taken);
       unwatch();
       stopGlide();
     };
@@ -6426,7 +6477,6 @@
     const id = active.id,
       session = workspaceSession;
     let before: Conversation | undefined,
-      closedArtifact: ShownArtifact | undefined,
       restoreComposer = () => {};
     historyBusy = true;
     try {
@@ -6441,10 +6491,6 @@
       restoreComposer = returning
         ? returnToComposer(before, next, returning)
         : takeBackReturned(before);
-      // Its artifact closes with the change, not once its CLI let go: that took seconds, and
-      // closed an artifact the reader had opened again meanwhile (2026-12-10).
-      closedArtifact = artifactViews[next.id];
-      delete artifactViews[next.id];
       await persistChat(next.id);
       if (session !== workspaceSession) return;
       await releaseConversation(next.id, next.settings.connectionId).catch(() => {});
@@ -6467,8 +6513,6 @@
           c.id === saved.id ? saved : c,
         );
         restoreComposer();
-        // A rewind that could not be saved gives the artifact back, unless another took its place.
-        if (closedArtifact && !artifactViews[saved.id]) artifactViews[saved.id] = closedArtifact;
       }
       throw e;
     } finally {
@@ -9873,7 +9917,16 @@
     if (glides) {
       // Armed before the message renders, so nothing jumps to it first.
       stopGlide();
-      glide = { conversation: conversation.id, frame: 0, at: 0, start: 0, top: 0, range: 0 };
+      glide = {
+        conversation: conversation.id,
+        frame: 0,
+        at: 0,
+        start: 0,
+        top: 0,
+        range: 0,
+        held: false,
+        hastened: false,
+      };
       void tick().then(() => startGlide(conversation.id));
     }
     if (conversation.archived) {

@@ -5,13 +5,21 @@ use super::column::{Handle, Place};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString};
 use std::collections::{HashMap, HashSet};
 
+/// How often something of a chat changed that is none of its messages.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+pub struct Changes {
+    /// As its reader opened or closed it.
+    pub opened: u64,
+    /// By itself.
+    pub came: u64,
+}
+
 #[derive(Default)]
 struct Recall {
     place: Option<Place>,
     /// What is open, by its piece's name.
     open: HashSet<SharedString>,
-    /// How often what is open changed.
-    changes: u64,
+    changes: Changes,
 }
 
 #[derive(Default)]
@@ -70,15 +78,17 @@ impl Recalls {
         self.shown.as_ref().is_some_and(|(shown, _)| shown == chat)
     }
 
-    /// Something of `chat` came or went though none of its messages changed.
+    /// Something of `chat` came or went by itself though none of its messages changed.
     pub fn changed(&mut self, chat: &SharedString, cx: &mut Context<Self>) {
-        self.chats.entry(chat.clone()).or_default().changes += 1;
+        let recall = self.chats.entry(chat.clone()).or_default();
+        recall.changes.came += 1;
         cx.notify();
     }
 
-    /// How often what is open in `chat` changed, or what comes and goes in it.
-    pub fn changes(&self, chat: &str) -> u64 {
-        self.chats.get(chat).map_or(0, |recall| recall.changes)
+    /// How often what is open in `chat` changed, and what comes and goes in it.
+    pub fn changes(&self, chat: &str) -> Changes {
+        let recall = self.chats.get(chat);
+        recall.map_or(Changes::default(), |recall| recall.changes)
     }
 }
 
@@ -98,7 +108,8 @@ pub fn set_open(chat: &SharedString, key: &SharedString, open: bool, cx: &mut Ap
             false => recall.open.remove(key),
         };
         if changed {
-            recalls.changed(chat, cx);
+            recall.changes.opened += 1;
+            cx.notify();
         }
     });
 }

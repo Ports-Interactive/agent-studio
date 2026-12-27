@@ -120,8 +120,8 @@ impl SidePanels {
         own
     }
 
-    /// What draws `at` of the chat `chat`: the same one for as long as the chat is there. None for what
-    /// the chat does not hold.
+    /// What draws `at` of the chat `chat`: the same one for as long as the chat is there, also once a
+    /// rewind took its message back. None for what the chat never held.
     pub fn viewer(
         &mut self,
         chat: &SharedString,
@@ -148,17 +148,16 @@ impl SidePanels {
                 Viewer::Agent(own)
             }
             Beside::Artifact { id, .. } => {
-                Viewer::Artifact(ArtifactViewer::new(chat, Found::of(&message, &id)?, cx))
+                let found = Found::of(&message, &id)?;
+                Viewer::Artifact(ArtifactViewer::new(chat, &held, found, cx))
             }
             Beside::Visual { id, .. } => {
-                Viewer::Artifact(ArtifactViewer::new(chat, Found::visual(&message, &id)?, cx))
+                let found = Found::visual(&message, &id)?;
+                Viewer::Artifact(ArtifactViewer::new(chat, &held, found, cx))
             }
             Beside::Page { message: of, id } => {
                 let account = self.account(chat, &of, cx)?;
-                // Its link shows the latest version, whichever reply's card opened it.
-                let newest = newest_page(&held.read(cx).messages, &id);
-                let (page, version) = newest.map(|(page, version)| (page.clone(), version))?;
-                Viewer::Page(PageViewer::new(page, Some(version), account, cx))
+                Viewer::Page(PageViewer::new(&held, &id, account, cx)?)
             }
             Beside::File {
                 message: of,
@@ -217,7 +216,7 @@ impl SidePanels {
     }
 
     /// Has the pages of a chat that were opened go on to their latest, by whichever reply and device
-    /// that came.
+    /// that came. Each stays as it is through a rewind, whether the chat still has it or not.
     pub(super) fn follow(&mut self, chat: &SharedString, cx: &mut Context<Self>) {
         let Some(held) = cx.model().workspace.read(cx).held(chat) else {
             return;
@@ -230,15 +229,7 @@ impl SidePanels {
                     viewer.update(cx, |viewer, cx| viewer.follow(&held, cx));
                 }
                 Viewer::Page(viewer) => {
-                    let id = viewer.read(cx).page.id.clone();
-                    let newest = newest_page(&held.read(cx).messages, &id);
-                    let newest = newest.map(|(page, version)| (page.clone(), version));
-                    viewer.update(cx, |viewer, cx| match newest {
-                        Some((page, version)) if viewer.version.as_ref() != Some(&version) => {
-                            viewer.renew(page, version, cx);
-                        }
-                        _ => {}
-                    });
+                    viewer.update(cx, |viewer, cx| viewer.follow(&held, cx));
                 }
             }
         }
@@ -303,21 +294,6 @@ impl SidePanels {
         let settings = cx.model().workspace.read(cx).settings();
         let connection = settings.fleet.connection(&connection)?;
         Some(connection.account_id.clone())
-    }
-
-    /// A rewind takes the pages the chat showed with what it takes back.
-    pub fn rewound(&mut self, chat: &SharedString, cx: &mut Context<Self>) {
-        if let Some(own) = self.viewers.get_mut(chat) {
-            own.retain(|_, own| matches!(own, Viewer::Agent(_)));
-        }
-        let frame = cx.model().frame.clone();
-        frame.update(cx, |frame, cx| {
-            let at = frame.panel(chat, cx).at;
-            if at.is_some_and(|at| matches!(at.kind, "result" | "visual")) {
-                frame.change_panel(chat, |panel| panel.at = None, cx);
-            }
-        });
-        cx.notify();
     }
 
     /// Notes whether the window has room for a panel beside its chat.

@@ -555,6 +555,32 @@ fn a_long_log_is_read_whole_as_it_is_opened(cx: &mut TestAppContext) {
     assert!(window.text().contains("3: line 499\n"));
 }
 
+/// A press in a log chooses a place in its text and opens nothing: what is printed next is followed.
+#[gpui_kit::test]
+fn a_log_that_was_pressed_is_followed_still(cx: &mut TestAppContext) {
+    let mut window = open(vec![prs()], cx);
+    window.keeper.starts("prs", "build");
+    let lines = |part: usize| -> String {
+        let line = |line| format!("{part}: line {line}\n");
+        (0..100).map(line).collect()
+    };
+    window.keeper.prints("stdout", &lines(0));
+    window.open_screen("prs", PAGE);
+    click("screen/jobs", window.cx);
+    click("job:job1", window.cx);
+    for part in 1..4 {
+        let text = place("job:job1/printed", window.cx).expect("it shows");
+        window
+            .cx
+            .simulate_click(text.center(), Modifiers::default());
+        window.cx.run_until_parked();
+        window.keeper.prints("stdout", &lines(part));
+        (0..8).for_each(|_| settle(window.cx));
+        let text = window.text();
+        assert!(text.contains(&format!("{part}: line 99\n")), "{text}");
+    }
+}
+
 /// A computer that holds no request until there is more is asked now and then, not without end.
 #[gpui_kit::test]
 fn a_job_with_nothing_new_is_asked_after_now_and_then(cx: &mut TestAppContext) {

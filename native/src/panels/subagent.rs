@@ -206,11 +206,12 @@ impl Messages for Says {
     }
 
     fn changes(&self, _: usize, _: &SharedString, cx: &mut App) -> u64 {
-        self.of.read(cx).map_or(0, |message| message.changes)
+        let own = self.of.read(cx).map_or(0, |message| message.changes);
+        own.wrapping_add(work::came(&self.of.message, cx))
     }
 
     fn opened(&self, _: usize, _: &SharedString, cx: &mut App) -> u64 {
-        work::generation(&self.of.message, cx)
+        work::opens(&self.of.message, cx)
     }
 
     fn arrived(&self, _: usize, _: &SharedString, cx: &mut App) -> u64 {

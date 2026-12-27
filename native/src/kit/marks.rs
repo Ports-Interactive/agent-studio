@@ -1,6 +1,7 @@
 //! The small controls: buttons with an icon, bars, tabs, switches and what stands beside them.
-use super::{Child, El, Press, el, icon, minus};
-use gpui_kit::{App, Hsla, Rgba, SharedString, Window};
+use super::{Child, El, Press, el, icon, minus, sideways_by};
+use crate::ui;
+use gpui_kit::{App, Bounds, Hsla, Pixels, Rgba, ScrollHandle, SharedString, Window};
 use std::rc::Rc;
 
 /// A color as the sheets write one.
@@ -128,13 +129,62 @@ pub fn tabs_marked<T: Clone + PartialEq + 'static>(
     list: Vec<Tab<T>>,
     choose: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> El {
+    row_of(label, value, list, choose, None)
+}
+
+/// As `tabs_marked`, in a head `wide`, which can be too little for them: they scroll sideways then, and the
+/// one chosen comes into view as it is chosen and as the head gets another width.
+pub fn tabs_within<T: Clone + PartialEq + 'static>(
+    (id, wide): (&'static str, Pixels),
+    label: &'static str,
+    value: &T,
+    list: Vec<Tab<T>>,
+    choose: impl Fn(T, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let at = list.iter().position(|own| own.of == *value);
+    let now = Some((at, list.len(), wide));
+    let room = window.use_keyed_state(id, cx, |_, _| (ScrollHandle::new(), None));
+    let (handle, comes) = room.update(cx, |(handle, seen), _| {
+        (handle.clone(), std::mem::replace(seen, now) != now)
+    });
+    let shows = comes.then(|| {
+        let view = handle.clone();
+        let shows = move |bounds, window: &mut Window, cx: &mut App| {
+            // Where the row lies is told before what is in it.
+            let view = view.bounds();
+            window.defer(cx, move |_, cx| ui::bring_into_view(bounds, view, cx));
+        };
+        Box::new(shows) as Lies
+    });
+    let own = row_of(label, value, list, choose, shows).key(id);
+    sideways_by(id, &handle, own, window, cx)
+}
+
+/// Told where something lies.
+type Lies = Box<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
+
+/// The names themselves, of which the one chosen tells `shows` where it lies.
+fn row_of<T: Clone + PartialEq + 'static>(
+    label: impl Into<SharedString>,
+    value: &T,
+    list: Vec<Tab<T>>,
+    choose: impl Fn(T, &mut Window, &mut App) + 'static,
+    mut shows: Option<Lies>,
+) -> El {
     let choose = Rc::new(choose);
     let entries = list.into_iter().map(|own| {
         let (choose, to) = (choose.clone(), own.of.clone());
+        let on = own.of == *value;
         let button = el("button")
             .key(SharedString::from(format!("tab/{}", own.name)))
             .role("tab")
-            .selected(own.of == *value);
+            .selected(on);
+        let button = match shows.take_if(|_| on) {
+            Some(shows) => button.lies(shows),
+            None => button,
+        };
         let button = match own.mark {
             Some((_, says)) => button.says(format!("{}, {says}", own.name)),
             None => button,

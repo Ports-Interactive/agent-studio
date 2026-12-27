@@ -30,10 +30,7 @@ use crate::{
     composer, context, customize,
     format::{self, Millis},
     frame::{self, At, Fit, Lay, Panel, window_keys},
-    kit::{
-        self, Child, El, el, grip, grip_held, ib, item, menu_here, scrolled_by, sideways,
-        tabs_marked,
-    },
+    kit::{self, Child, El, el, grip, grip_held, ib, item, menu_here, scrolled_by, tabs_within},
     look::{
         self, HasLook,
         arranged::{Arranged, PanelAt, Tab},
@@ -414,6 +411,8 @@ pub fn side_box(window: &mut Window, cx: &mut App) -> Option<El> {
         false => div().w(px(lay.right)).h_full().child(panel),
     };
     let place = el("div.panel-box").key("panel-box").class_if(over, "over");
+    // A press on it is none of the page's beneath, whose head moves the window and ends with its buttons.
+    let place = if over { place.occlude() } else { place };
     let place = match below {
         true => {
             let high = px(own.panel.size(lay.made).high);
@@ -512,7 +511,7 @@ impl Side {
     }
 
     /// The row of its tabs, with how much each holds.
-    fn tabs(of: &Of, now: Tab, cx: &mut App) -> El {
+    fn tabs(of: &Of, now: Tab, window: &mut Window, cx: &mut App) -> El {
         let counts = [
             (Tab::Changes, changes::count(of, cx)),
             (Tab::Results, results::count(of, cx)),
@@ -531,9 +530,9 @@ impl Side {
         });
         let list = list.collect();
         let id = of.id.clone();
-        tabs_marked("Side panel", &now, list, move |tab, _, cx| {
-            panels::show(&id, tab, None, cx)
-        })
+        let show = move |tab, _: &mut Window, cx: &mut App| panels::show(&id, tab, None, cx);
+        let place = ("panel/tabs", of.wide);
+        tabs_within(place, "Side panel", &now, list, show, window, cx)
     }
 }
 
@@ -580,18 +579,14 @@ impl Render for View {
                     .child(el("b.named").role("heading").child(inside.name.clone()))
                     .into(),
             ],
-            None => {
-                let tabs = Side::tabs(&of, panel.tab, cx).key("panel/tabs");
-                vec![sideways("panel/tabs", tabs, window, cx).into()]
-            }
+            None => vec![Side::tabs(&of, panel.tab, window, cx).into()],
         };
-        let keys = {
-            let shows = !over && !below && !frame::tabbed(window, cx);
-            let edits = cx.model().frame.read(cx).edit.is_some();
-            (shows && !edits).then(|| window_keys(window)).flatten()
-        };
+        // Beside the page or over it, those that end the head of that are out of sight.
+        let keys = (over || !below) && !frame::tabbed(window, cx);
+        let keys = keys.then(|| window_keys(window)).flatten();
         let head = el("header.head")
             .key("panel/head")
+            .comes_out(px(wide))
             .children(head)
             .child(el("span.gap"))
             .child(

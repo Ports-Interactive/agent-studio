@@ -33,7 +33,7 @@
 .as .tt-tab { position: relative; flex: 0 1 212px; min-width: 74px; display: flex; border-radius: var(--r2); color: var(--text-muted); } .as .tt-tab > button:first-child { flex: 1; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px; min-width: 0; } .as .tt-tab button > span:not(.print, .letter) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .as .tt-tab:hover { background: var(--hover); color: var(--text-secondary); } .as .tt-tab.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--line); font-weight: 500; } .as .tt-tab.passing span:not(.print) { font-style: italic; } .as .tt-tab.moving { opacity: 0.55; }
 .as .tt-x { position: absolute; right: 4px; top: 4px; width: 22px !important; height: 22px !important; opacity: 0; background: var(--bg-sidebar) !important; } .as .tt-tab.on .tt-x { background: var(--bg) !important; } .as .tt-tab:hover .tt-x, .as .tt-x:focus-visible { opacity: 1; } .as .tt-pin { color: var(--text-faint); } .as .tt-tab:hover:has(.tt-x) :is(.light, .letter, .tt-pin) { opacity: 0; animation: none; }
-.as .toptabs .winkeys { padding-right: 16px; } .as[data-frame='full'] .toptabs { height: 37px; padding-top: 3px; box-shadow: inset 0 -1px 0 var(--line); }
+.as[data-frame='full'] .toptabs { height: 37px; padding-top: 3px; box-shadow: inset 0 -1px 0 var(--line); }
 
 /* ---------- lists ---------- */
 .as .side { container: side / inline-size; }

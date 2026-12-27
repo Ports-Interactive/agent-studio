@@ -31,7 +31,7 @@ use super::{
 };
 use crate::{
     frame,
-    kit::{self, Child, El, el, grip, ib, icon, scrolled_by, tabs},
+    kit::{self, Child, El, el, grip, ib, icon, scrolled_by, tabs_within},
     look,
     model::HasModel,
 };
@@ -263,17 +263,17 @@ pub fn draw(
             .child(edge(lay.right, lay.most_right, window, cx)),
         false => whole.class("over").occlude(),
     };
-    let head = head(side, stands, window, cx);
-    if let Some(chat) = chat {
-        return whole
-            .child(head)
-            .child(el("div.w-chat-in").key("chat").child(Child::Any(chat)));
-    }
     let width = match stands.wide {
         true => lay.right,
         false if frame::Fit::of(window).phone() => lay.page,
         false => 380.,
     };
+    let head = head(side, stands, px(width), window, cx);
+    if let Some(chat) = chat {
+        return whole
+            .child(head)
+            .child(el("div.w-chat-in").key("chat").child(Child::Any(chat)));
+    }
     let width = px(width - 2. * SIDES);
     let own = side.read(cx);
     let step = own
@@ -332,7 +332,13 @@ fn edge(at: f32, most: f32, window: &mut Window, cx: &mut App) -> El {
     .draw(window, cx)
 }
 
-fn head(side: &Entity<Side>, stands: Stands, window: &mut Window, cx: &mut App) -> El {
+fn head(
+    side: &Entity<Side>,
+    stands: Stands,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
     let keys = stands.wide && !frame::tabbed(window, cx);
     let whole = el("header.head").key("side-head");
     let whole = match keys {
@@ -372,10 +378,22 @@ fn head(side: &Entity<Side>, stands: Stands, window: &mut Window, cx: &mut App) 
     if stands.chat {
         list.push((Tab::Chat, "Chat".into(), None));
     }
-    let of = id.clone();
-    let list = tabs("Beside the graph", &stands.tab, list, move |tab, _, cx| {
-        going::show_tab(&of, tab, cx);
+    let list = list.into_iter().map(|(of, name, more)| kit::Tab {
+        of,
+        name,
+        more,
+        mark: None,
     });
+    let of = id.clone();
+    let list = tabs_within(
+        ("side/tabs", width),
+        "Beside the graph",
+        &stands.tab,
+        list.collect(),
+        move |tab, _, cx| going::show_tab(&of, tab, cx),
+        window,
+        cx,
+    );
     let back = step.and(editor).map(|editor| {
         ib("arrow-left", "Back to the workflow")
             .key("back")
@@ -383,7 +401,7 @@ fn head(side: &Entity<Side>, stands: Stands, window: &mut Window, cx: &mut App) 
                 editor.update(cx, |editor, cx| editor.select(None, cx));
             })
     });
-    let close = ib("x", "Close").key("close").press(|_, window, cx| {
+    let close = ib("x", "Close").key("side/close").press(|_, window, cx| {
         going::show_beside(false, window, cx);
     });
     whole

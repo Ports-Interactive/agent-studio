@@ -7,6 +7,7 @@ import { mockHostBackground } from './background-helper';
 import { mockDesktop } from './desktop-helper';
 import { chooseTestFolder } from './folder-helper';
 import { signInPwa } from './pwa-helper';
+import { atWork, stands, yours } from './row-helper';
 
 // A chat whose Claude Monitor still runs has not finished though its reply completed (requested
 // 2026-12-08): no alert or chime, no green dot, and no place in the pending counts until the
@@ -165,6 +166,9 @@ test('a failed reply needs its reader whatever its monitor does, and a chat move
   await expect(dot(page, 'Failing chat')).toBeVisible();
   await expect(pulse(page, 'Failing chat')).toBeVisible();
   await expect(pending(page, 1)).toHaveCount(1);
+  await expect
+    .poll(() => stands(row(page, 'Failing chat')))
+    .toEqual({ ...yours, ground: '--danger-soft' });
   await expect.poll(async () => (await notices(page)).map((n) => n.kind)).toEqual(['error']);
 
   // One that was stopped says so at once; its chat goes on by its Monitor, so it does not wait yet.
@@ -175,6 +179,7 @@ test('a failed reply needs its reader whatever its monitor does, and a chat move
   await expect(pulse(page, 'Stopped chat')).toBeVisible();
   await expect(dot(page, 'Stopped chat')).toHaveCount(0);
   await expect(pending(page, 1)).toHaveCount(1);
+  await expect.poll(() => stands(row(page, 'Stopped chat'))).toEqual(atWork);
   await host(page, stopping, [], false);
   await expect(dot(page, 'Stopped chat')).toBeVisible();
   await expect(pending(page, 2)).toHaveCount(1);

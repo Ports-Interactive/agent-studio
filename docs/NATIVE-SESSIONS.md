@@ -30,7 +30,7 @@ While such a reply runs:
 - **Resting** takes the place of Responding, with a moon, until when it rests and what it said it will do then. Its row in the sidebar shows the same moon in place of the elapsed time, unless something of its own still runs here, or it waits for the computer, which that row's one icon says first.
 - **What you send** reaches it at once, by Enter or the send button, and wakes it. Nothing waits in the queue for an end that may be days away, so Steer has no button of its own here. Images, skills and mentions go along; slash commands wait for the next reply.
 - **What it asks** shows as any question does, while it works on. Your answer wakes it. A question it got no answer to closes with the reply.
-- **Alerts:** each thing it tells or asks alerts as a reply's end does, marks its row with the green dot until you open the chat, and reaches phones ([NOTIFICATIONS.md](NOTIFICATIONS.md)).
+- **Alerts:** each thing it tells or asks alerts as a reply's end does, marks its row with the blue dot until you open the chat, and reaches phones ([NOTIFICATIONS.md](NOTIFICATIONS.md)).
 - **Stop** ends it, also while it rests.
 - The computer stays awake for it, with its display free to turn off, except on a server host. The reply runs all along, so **Restart to update** and **Shut down when chats finish** wait until it ends.
 

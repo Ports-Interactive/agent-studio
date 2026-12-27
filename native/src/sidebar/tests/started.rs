@@ -1,7 +1,7 @@
 //! What works for a chat, under its row: the chats its agent started, its sub-agents, and the chats
 //! of the runs it started.
 use super::*;
-use crate::testing::click;
+use crate::{kit::css, look::HasLook, testing::click};
 use std::time::Duration;
 
 const HOST: &str = "Fix the login";
@@ -123,6 +123,25 @@ fn what_lies_under_a_chat_folds_away(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(of_kind("started:", cx), ["review"]);
     assert_eq!(label("chat:mine", cx), waits);
+}
+
+/// What one of them asks is out of sight once they are folded away: the row they lie under says so.
+#[gpui_kit::test]
+fn a_question_folded_away_shows_on_the_row_above(cx: &mut TestAppContext) {
+    let (staged, cx) = open(workspace(with_sub_chats(), json!({})), "other", cx);
+    let question = json!({ "kind": "question", "question": { "id": "q", "revision": 1,
+        "status": "pending", "questions": [] } });
+    staged.says("review-run", vec![question]);
+    settle(cx);
+    let amber = cx.update(|_, cx| cx.look()).warning_soft;
+    let ground = |cx: &mut VisualTestContext| stands_out("chat:mine", cx).0.map(css);
+    assert_eq!(ground(cx), None, "its own row says it");
+    ask_menu("chat:mine", cx);
+    click("menu/Sub-chats", cx);
+    assert_eq!(ground(cx), Some(css(amber)));
+    let says = "Fix the login, waits for Review of the diff, 1 folded below, \
+        Review of the diff waits for you";
+    assert_eq!(label("chat:mine", cx), says);
 }
 
 #[gpui_kit::test]

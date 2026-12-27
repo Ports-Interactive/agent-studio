@@ -1,11 +1,13 @@
 //! What the lists show: their order, the search, History's sessions and what is folded away.
 use super::*;
 use crate::{
+    kit::css,
+    look::HasLook,
     model::Start,
     sidebar::{LightState, state::Scope},
     testing::{click, focused, keys},
 };
-use gpui_kit::App;
+use gpui_kit::{App, Hsla};
 use std::time::Duration;
 
 #[gpui_kit::test]
@@ -361,6 +363,118 @@ fn a_row_says_what_its_chat_does(cx: &mut TestAppContext) {
     assert_eq!(label("chat:quiet", cx), "Quiet");
     let quiet = read("chat:quiet", cx).unwrap();
     assert_eq!(quiet["description"], "Opus · Personal");
+}
+
+/// All of a row goes by what its chat does: one that works by itself steps back, and one whose turn is its
+/// reader's has the color of its light until they saw what that is about.
+#[gpui_kit::test]
+fn a_row_stands_as_its_chat_does(cx: &mut TestAppContext) {
+    let question = json!({ "questions": [{ "id": "q", "revision": 1, "status": "pending",
+        "questions": [] }] });
+    let chats = vec![
+        running("ends", "Ends", "14:47", json!({})),
+        running("fails", "Fails", "14:45", json!({})),
+        running("asks", "Asks", "14:40", question),
+        running("works", "Works", "14:30", json!({})),
+        chat("quiet", "Quiet", "13:00", json!({})),
+        chat("open", "Open", "12:00", json!({})),
+    ];
+    let (staged, cx) = open(workspace(chats, json!({})), "open", cx);
+    let look = cx.update(|_, cx| cx.look());
+    let [seen, faded] = [0., 0.58];
+    let is = |name: &str, ground: Option<Hsla>, veil: f32, cx: &mut VisualTestContext| {
+        let (own, lies) = stands_out(name, cx);
+        assert_eq!(own.map(css), ground.map(css), "what {name} lies on");
+        assert!((lies - veil).abs() < 0.01, "{name} has a veil of {lies}");
+    };
+    is("chat:works", None, faded, cx);
+    is("chat:ends", None, faded, cx);
+    is("chat:asks", Some(look.warning_soft), seen, cx);
+    is("chat:quiet", None, seen, cx);
+    // The mark of each would be drawn apart from all else, at every frame, were it to fade by itself.
+    let apart =
+        |window: &mut gpui_kit::Window, _: &mut App| window.rendered_scene().group_opacities.len();
+    assert_eq!(cx.update(apart), 0);
+    staged.ends("ends-run", "complete");
+    staged.ends("fails-run", "error");
+    settle(cx);
+    is("chat:ends", Some(look.info_soft), seen, cx);
+    is("chat:fails", Some(look.danger_soft), seen, cx);
+    is("chat:works", None, faded, cx);
+    // It was seen, so that it lies on the ground of the one that is open alone.
+    click("chat:ends", cx);
+    is("chat:ends", Some(look.selected), seen, cx);
+    is("chat:open", None, seen, cx);
+    // In History its row looks as it always did, seen or not.
+    point_at("chat:fails", cx);
+    click("chat:fails/archive", cx);
+    click("list/history", cx);
+    point_at("now", cx);
+    is("chat:fails", None, seen, cx);
+    assert_eq!(label("chat:fails", cx), "Fails, failed");
+    click("list/chats", cx);
+    // Whoever wants neither has neither.
+    cx.update(|_, cx| {
+        look::set("row.dim", false, cx);
+        look::set("row.lit", false, cx);
+    });
+    settle(cx);
+    for name in ["chat:works", "chat:asks", "chat:open"] {
+        is(name, None, seen, cx);
+    }
+}
+
+/// As a chat ends its row goes to how it stands from then on, without a leap, and rests there.
+#[gpui_kit::test]
+fn a_row_goes_to_how_its_chat_stands(cx: &mut TestAppContext) {
+    let chats = vec![
+        running("ends", "Ends", "14:47", json!({})),
+        chat("open", "Open", "12:00", json!({})),
+    ];
+    let (staged, cx) = open_unread(workspace(chats, json!({})), "open", cx);
+    let blue = cx.update(|_, cx| cx.look()).info_soft.a;
+    let moves = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        let (ground, veil) = stands_out("chat:ends", cx);
+        (ground.map_or(0., |ground| ground.a), veil)
+    };
+    assert_eq!(moves(cx), (0., 0.58));
+    staged.ends("ends-run", "complete");
+    cx.run_until_parked();
+    let way: Vec<(f32, f32)> = (0..20).map(|_| moves(cx)).collect();
+    let between = way.iter().filter(|(ground, veil)| {
+        (0.001..blue - 0.001).contains(ground) && (0.001..0.579).contains(veil)
+    });
+    assert!((6..=10).contains(&between.count()), "{way:?}");
+    let steps = way.windows(2);
+    let goes_on = |two: &[(f32, f32)]| two[0].0 <= two[1].0 && two[0].1 >= two[1].1;
+    assert!(steps.into_iter().all(goes_on), "{way:?}");
+    assert_eq!(way.last(), Some(&(blue, 0.)));
+}
+
+/// While it is on its way it alone is drawn for each frame, and then nothing is.
+#[gpui_kit::test]
+fn a_row_on_its_way_is_drawn_by_itself(cx: &mut TestAppContext) {
+    let mut chats = vec![running("ends", "Ends", "14:47", json!({}))];
+    let others = ["one", "two", "three", "four", "open"];
+    chats.extend(others.map(|id| chat(id, id, "12:00", json!({}))));
+    let (staged, cx) = open_unread(workspace(chats, json!({})), "open", cx);
+    staged.ends("ends-run", "complete");
+    cx.run_until_parked();
+    let lines: Vec<usize> = (0..20)
+        .map(|_| {
+            crate::ui::drawn();
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+            crate::ui::drawn().remove("sidebar/line").unwrap_or(0)
+        })
+        .collect();
+    assert!(lines[2..].iter().all(|lines| *lines <= 1), "{lines:?}");
+    assert!(lines[2..7].iter().all(|lines| *lines == 1), "{lines:?}");
+    assert!(lines[13..].iter().all(|lines| *lines == 0), "{lines:?}");
 }
 
 /// The steps of a plan stand around the light of its chat, which goes from what it showed to what it is to

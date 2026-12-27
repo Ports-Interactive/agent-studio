@@ -41,7 +41,20 @@ export type AppearanceSettings = {
   resourceMeters: ResourceMeters;
   /** What the sidebar lists under a row (src/lib/subchats.ts). */
   subchats: SubchatsShown;
+  /** How grey the names of the chats get that work by themselves (row-stand.ts). */
+  atWork: AtWork;
+  /** Whether the icons of those chats fade too. */
+  fadedIcons: boolean;
+  /** Whether a chat's row has the colour of its mark while that is about its user. */
+  colouredRows: boolean;
 };
+
+/**
+ * How grey the sidebar's names get while their chats work, white being the ones whose turn is their
+ * user's (requested 2026-12-27: "A lot by default (but customizable)"), or not at all.
+ */
+export const greysAtWork = ['off', 'little', 'medium', 'lot'] as const;
+export type AtWork = (typeof greysAtWork)[number];
 
 /**
  * What the sidebar lists under a row (requested 2026-12-20: "have a option to disable this (keep as
@@ -89,6 +102,9 @@ export const defaultAppearance: AppearanceSettings = {
   sidebarMotion: true,
   resourceMeters: 'compact',
   subchats: 'all',
+  atWork: 'lot',
+  fadedIcons: true,
+  colouredRows: true,
 };
 
 const number = (least: number, most: number) =>
@@ -128,6 +144,9 @@ const savedSchema = z.object({
   sidebarMotion: usual(z.boolean(), defaultAppearance.sidebarMotion),
   resourceMeters: usual(z.enum(resourceMeterStyles), defaultAppearance.resourceMeters),
   subchats: usual(z.enum(subchatsChoices), defaultAppearance.subchats),
+  atWork: usual(z.enum(greysAtWork), defaultAppearance.atWork),
+  fadedIcons: usual(z.boolean(), defaultAppearance.fadedIcons),
+  colouredRows: usual(z.boolean(), defaultAppearance.colouredRows),
 });
 
 /** The settings a device saved, with the app's own look for whatever it did not or cannot say. */

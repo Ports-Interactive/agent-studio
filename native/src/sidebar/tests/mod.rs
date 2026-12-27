@@ -18,7 +18,7 @@ use crate::{
     ui::Measures,
 };
 use gpui_kit::{
-    AppContext as _, IntoElement as _, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    AppContext as _, Hsla, IntoElement as _, Modifiers, MouseButton, Pixels, Point, TestAppContext,
     VisualTestContext, px, size,
 };
 use serde_json::{Value, json};
@@ -279,6 +279,40 @@ fn of_kind(kind: &str, cx: &mut VisualTestContext) -> Vec<String> {
     let lines = lines(cx).into_iter();
     let own = lines.filter_map(|line| line.strip_prefix(kind).map(ToOwned::to_owned));
     own.collect()
+}
+
+/// What the row `name` lies on by itself, and how much its chat's mark is veiled.
+fn stands_out(name: &str, cx: &mut VisualTestContext) -> (Option<Hsla>, f32) {
+    let row = place(name, cx).unwrap();
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let quads = window.rendered_scene().quads.iter();
+        let quads: Vec<_> = quads
+            .filter_map(|quad| {
+                let color = quad.background.as_solid().filter(|color| color.a > 0.)?;
+                let origin = quad.bounds.origin.map(|at| px(at.as_f32() / scale));
+                let size = quad.bounds.size.map(|side| px(side.as_f32() / scale));
+                Some((gpui_kit::Bounds { origin, size }, color))
+            })
+            .collect();
+        let near = |one: Pixels, other: Pixels| (one - other).abs() < px(0.7);
+        let is_row = |at: &gpui_kit::Bounds<Pixels>| {
+            near(at.top(), row.top()) && near(at.bottom(), row.bottom())
+        };
+        let ground = quads
+            .iter()
+            .find(|(at, _)| is_row(at) && near(at.size.width, row.size.width));
+        // The frame of its print, in the color of the account, and what lies over all of that.
+        let marks = quads.iter().filter(|(at, _)| {
+            near(at.size.width, px(17.))
+                && near(at.center().y, row.center().y)
+                && at.left() < row.left() + px(12.)
+        });
+        let marks: Vec<f32> = marks.map(|(_, color)| color.a).collect();
+        assert!(marks.contains(&1.), "its mark is there: {marks:?}");
+        let veil = marks.into_iter().find(|shows| *shows < 1.);
+        (ground.map(|(_, color)| *color), veil.unwrap_or(0.))
+    })
 }
 
 /// The chats that have a row of their own, in their order.

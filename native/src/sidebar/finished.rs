@@ -1,5 +1,5 @@
 //! Chats whose reply finished while their reader looked elsewhere, or whose agent told them
-//! something meanwhile (src/lib/finished-chats.ts, chat-finishes.ts): their rows keep a green dot
+//! something meanwhile (src/lib/finished-chats.ts, chat-finishes.ts): their rows keep a blue disc
 //! until they are opened. Reading belongs to the window that did it: marks are never saved,
 //! exported or synced, and live as long as the app.
 use crate::{

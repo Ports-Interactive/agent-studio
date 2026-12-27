@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 import { chooseTestFolder } from './folder-helper';
+import { stands, yours } from './row-helper';
 
 // Compacting an idle Claude chat before its prompt cache expires (src/lib/idle-compact.ts).
 const minute = 60_000;
@@ -103,6 +104,8 @@ test('an idle Claude chat compacts before its prompt cache expires, without an a
   const row = page.locator('.conversation-item').first();
   await expect(row.locator('.conversation-compacting')).toHaveCSS('color', muted);
   await expect(row.locator('span.conversation-running')).toHaveCSS('color', muted);
+  // Nor does the row step back: it is its user's turn there still.
+  await expect.poll(() => stands(row)).toEqual(yours);
   await page.evaluate(() => {
     const w = window as any;
     w.emitCapability({

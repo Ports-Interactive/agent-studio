@@ -12,6 +12,7 @@ pub(super) use under::{agent, started_chat, waiting_run, worker};
 use super::{
     flights::Shared,
     groups, headings,
+    lights::{Light, State},
     list::{List, Shown},
     marks::Uses,
     menus::{Of, open_menu},
@@ -126,6 +127,22 @@ fn print_of(used: &Used, size: f32, framed: bool) -> El {
     print(&used.mark, size, used.account.filter(|_| framed))
 }
 
+/// Has the look go by how the chat of a row or a peg stands: what works by itself steps back, and what is its
+/// reader's turn stands out, in the color of its light until they saw what that is about. One that does
+/// nothing is their turn where it is `listed` among those in use, and as any other elsewhere. History has
+/// none of it: its rows look as they always did.
+fn stands(own: El, light: &Light, listed: bool) -> El {
+    let (class, is) = match light.state {
+        Some(State::Works) if light.aside => return own.class_if(listed, "yours"),
+        Some(State::Works | State::Waits(_)) => return own.class("at-work"),
+        Some(State::Done) => ("yours", "is-done"),
+        Some(State::Asks) => ("yours", "is-needs"),
+        Some(State::Failed) => ("yours", "is-bad"),
+        None => return own.class_if(listed, "yours"),
+    };
+    own.class(class).class(is)
+}
+
 /// How long something runs since `began`, counted on while it is on screen.
 fn runs(began: Option<format::Millis>, cx: &mut App) -> Option<El> {
     let passed = cx.clock() - began?;
@@ -180,4 +197,83 @@ fn peeked(row: El, id: &SharedString) -> El {
     let own = lies.clone();
     row.lies(move |bounds, _, _| own.set(bounds))
         .on_hover(move |on, window, cx| peek::hovers(&id, lies.get(), *on, window, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        kit::{self, css},
+        look::{self, Tokens},
+        testing::{settle, stage},
+    };
+    use gpui_kit::{IntoElement as _, TestAppContext, canvas};
+    use std::{cell::RefCell, collections::BTreeMap};
+
+    /// What works by itself is as grey as its reader has it, the app's own work beside an idle chat aside. What is
+    /// their turn is white, and a workflow that does nothing is as it always was.
+    #[gpui_kit::test]
+    fn names_are_as_grey_as_their_reader_has_them(cx: &mut TestAppContext) {
+        const WORKS: Option<State> = Some(State::Works);
+        // The name of each, its row, what its chat does, and whether that is listed among those in use.
+        const ROWS: [(&str, &str, Option<State>, bool); 12] = [
+            // It lies under the pointer, which a window of these tests has in its corner.
+            ("pointed", "div.row", WORKS, true),
+            ("works", "div.row", WORKS, true),
+            ("waits", "div.row", Some(State::Waits(None)), true),
+            ("limited", "div.row", Some(State::Waits(Some(0.5))), true),
+            ("open", "div.row.on", WORKS, true),
+            ("below", "div.row.sub", WORKS, true),
+            ("yours", "div.row", None, true),
+            ("done", "div.row", Some(State::Done), true),
+            ("failed", "div.row", Some(State::Failed), true),
+            ("aside", "div.row", WORKS, true),
+            ("asks below", "div.row.sub", Some(State::Asks), true),
+            ("workflow", "div.row", None, false),
+        ];
+        let seen: Rc<RefCell<BTreeMap<&str, String>>> = Rc::default();
+        let told = seen.clone();
+        let (_, cx) = stage(cx, move |_, cx| {
+            let rows = ROWS.map(|(name, sign, state, listed)| {
+                let mut light = Light::works();
+                (light.state, light.aside) = (state, name == "aside");
+                let told = told.clone();
+                let ink = canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        let color = window.text_style().color;
+                        told.borrow_mut().insert(name, css(color));
+                    },
+                );
+                let own = stands(el(sign), &light, listed);
+                own.key(name).child(el("button").put(ink))
+            });
+            kit::page(cx).children(rows).into_any_element()
+        });
+        let look = cx.update(|_, cx| cx.look());
+        let half = crate::look::mix(look.text_secondary, look.text_muted, 0.5);
+        let Tokens {
+            text,
+            text_secondary: soft,
+            text_muted: muted,
+            text_quiet: quiet,
+            ..
+        } = *look;
+        for (fade, [works, open, below, yours]) in [
+            ("off", [soft, text, muted, soft]),
+            ("little", [half, soft, muted, text]),
+            ("medium", [muted, soft, muted, text]),
+            ("lot", [quiet, soft, quiet, text]),
+        ] {
+            cx.update(|_, cx| look::set("row.fade", fade, cx));
+            settle(cx);
+            let asks = if fade == "off" { muted } else { text };
+            let own = [
+                soft, works, works, works, open, below, yours, yours, yours, yours, asks, soft,
+            ];
+            let expected = ROWS.iter().zip(own);
+            let expected = expected.map(|((name, ..), color)| (*name, css(color)));
+            assert_eq!(*seen.borrow(), expected.collect(), "{fade}");
+        }
+    }
 }

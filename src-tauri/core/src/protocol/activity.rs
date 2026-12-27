@@ -1923,8 +1923,10 @@ impl ToolDecoder {
                                 continue;
                             }
                             let result = &v["tool_use_result"];
+                            // Of a task that is not there Claude Code says so without calling it an error.
                             let failed = block["is_error"] == true
-                                || block["content"]["type"] == "web_search_tool_result_error";
+                                || block["content"]["type"] == "web_search_tool_result_error"
+                                || tool.name == "TaskUpdate" && result["success"] == false;
                             // A launch that returns while its task keeps running moved that
                             // task to the background: a shell, or a Monitor watching one. A
                             // sub-agent's result does not say so, but its task did as it started.
@@ -3019,6 +3021,17 @@ mod tests {
             (refused[0].status.as_str(), refused[0].background),
             ("error", false)
         );
+    }
+    #[test]
+    fn a_task_update_claude_code_refuses_has_failed() {
+        let mut d = ToolDecoder::default();
+        for (id, success, status) in [("a", true, "complete"), ("b", false, "error")] {
+            d.decode("claude", &json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":"TaskUpdate","input":{"taskId":"7","status":"completed"}}]}}));
+            // Claude Code 2.1.348 of a task that is not there: no `is_error`.
+            let told = json!({"success":success,"taskId":"7","updatedFields":[]});
+            let events = d.decode("claude", &json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":id,"content":"Told"}]},"tool_use_result":told}));
+            assert_eq!(events[0].status, status);
+        }
     }
     #[test]
     fn claude_agent_result_uses_content_without_harness_usage_or_continuation_instructions() {

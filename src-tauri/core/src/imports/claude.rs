@@ -661,17 +661,19 @@ pub fn convert(path: &Path) -> Result<Conversion, String> {
             cwd = Some(path.to_string());
         }
         if let Some((text, images)) = prompt(&v) {
-            if let Some(building) = current.take() {
-                turns.push(building.finish());
-            }
-            current = Some(Building {
+            let mut next = Building {
                 user: Some(UserInput {
                     text,
                     images,
                     created_at: v["timestamp"].as_str().map(String::from),
                 }),
                 ..Building::default()
-            });
+            };
+            if let Some(building) = current.take() {
+                next.decoder.after_plans(building.decoder.plans());
+                turns.push(building.finish());
+            }
+            current = Some(next);
             continue;
         }
         if v["type"] == "user" && interruption(&text_of(&v["message"]["content"])) {
@@ -911,6 +913,50 @@ mod tests {
         let (text, images) = prompt(&image).unwrap();
         assert_eq!(text, "What is this?");
         assert_eq!(images.len(), 1);
+    }
+
+    /// The tasks of a session are its own, and each prompt's reply has the plan it went on with.
+    #[test]
+    fn a_reply_goes_on_with_the_tasks_of_the_prompt_before() {
+        let calls = |uuid: &str, parent: &str, name: &str, input: Value| {
+            let call = json!([{"type":"tool_use","id":uuid,"name":name,"input":input}]);
+            assistant(uuid, parent, uuid, call, "2026-09-01T10:00:02Z")
+        };
+        let answers = |uuid: &str, call: &str, told: Value| {
+            let result = json!([{"type":"tool_result","tool_use_id":call,"content":"Done"}]);
+            let mut answer = user(uuid, Some(call), result, "2026-09-01T10:00:03Z");
+            answer["toolUseResult"] = told;
+            answer
+        };
+        let file = write(&[
+            user("u1", None, json!("Make two tasks"), "2026-09-01T10:00:00Z"),
+            calls("c1", "u1", "TaskCreate", json!({"subject":"Read"})),
+            answers("r1", "c1", json!({"task":{"id":"1"}})),
+            calls("c2", "r1", "TaskCreate", json!({"subject":"Write"})),
+            answers("r2", "c2", json!({"task":{"id":"2"}})),
+            user("u2", Some("r2"), json!("Go on"), "2026-09-01T10:01:00Z"),
+            calls(
+                "c3",
+                "u2",
+                "TaskUpdate",
+                json!({"taskId":"1","status":"completed"}),
+            ),
+            answers("r3", "c3", json!({"success":true})),
+        ]);
+        let turns = convert(file.path()).unwrap().turns;
+        let plan = |turn: &Turn| {
+            let events = turn.reply.as_ref().unwrap().events.iter().rev();
+            let plan = events.clone().find_map(|event| match event {
+                RunEvent::Plan { plan } => Some(plan),
+                _ => None,
+            });
+            let steps = plan.unwrap().steps.iter();
+            steps
+                .map(|step| format!("{} {}", step.title, step.status))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(plan(&turns[0]), ["Read pending", "Write pending"]);
+        assert_eq!(plan(&turns[1]), ["Read complete", "Write pending"]);
     }
 
     #[test]

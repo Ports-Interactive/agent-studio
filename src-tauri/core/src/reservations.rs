@@ -976,7 +976,7 @@ const READ_SHOWN: Duration = if cfg!(test) {
 };
 /// How long such a message stays unread in the window while its reader does not reply. An idle CLI
 /// takes a message at once and begins a turn with it, so one it has not taken by then was turned
-/// away without a word this app knows (`peers::turned_away`), and its agent never reads it. The CLI
+/// away without a word this app knows (`peers::became`), and its agent never reads it. The CLI
 /// replays it only once its model begins to answer, which can take a while.
 const UNREAD_KEPT: Duration = if cfg!(test) {
     Duration::from_millis(300)
@@ -2446,15 +2446,20 @@ impl Broker {
     }
 
     /// The chat that a message of `from`'s went to, by the sessions its call can mean, as tools name
-    /// it: the one of them that is a chat's here, and none where several are.
+    /// it: the one of them that is a chat's here, and none where several are. Reads that chat for its
+    /// title, so call it from a blocking task.
     pub fn addressee(&self, from: &str, targets: &[peers::Target]) -> Option<String> {
-        let mut chats: Vec<String> = {
-            let state = self.lock();
-            let chats = targets.iter().filter_map(|own| peer_chat(&state, own));
-            chats.map(|(chat, _)| chat).collect()
+        let is_one = |peer: &peers::Peer| {
+            targets.iter().any(|target| match target {
+                peers::Target::Socket(socket) => peer.socket.as_ref() == Some(socket),
+                peers::Target::Session(session) => peer.session == *session,
+            })
         };
-        chats.sort_unstable();
-        chats.dedup();
+        let chats: Vec<String> = {
+            let state = self.lock();
+            let peers = state.peers.iter().filter(|(_, peer)| is_one(peer));
+            peers.map(|(chat, _)| chat.clone()).collect()
+        };
         match chats.as_slice() {
             [chat] if chat != from => Some(self.named(chat)),
             _ => None,

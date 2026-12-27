@@ -8,7 +8,6 @@
 //! answer goes back through `Session::rx`, which the reply's loop writes to the CLI, and never
 //! holds up the loop meanwhile.
 use super::{Asker, Broker, Halt, Refusal, Start};
-use crate::protocol::activity::ToolActivity;
 use crate::providers::Executable;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -47,9 +46,10 @@ const HOLD: Duration = Duration::from_secs(120);
 const GATE_TIMEOUT_SECONDS: u64 = 180;
 /// How long the CLI waits for messages after a call, which a running reply also answers at once.
 const MESSAGES_TIMEOUT_SECONDS: u64 = 10;
-/// How long a reply waits at most to hear whose session a name means (`Session::names_addressee`):
-/// it takes milliseconds on this computer and a tenth of a second inside a WSL distribution.
-const LOOKED_UP: Duration = Duration::from_secs(3);
+/// How long whose session a name means is looked for (`Session::find_addressee`): it takes
+/// milliseconds on this computer and a tenth of a second inside a WSL distribution, and one that
+/// stopped answering leaves nothing running.
+const LOOKED_UP: Duration = Duration::from_secs(30);
 
 pub const GUIDANCE: &str = "Chats run side by side on this computer. To measure performance, reserve it with pc_reserve, and to land on a main branch, use pc_land or pc_reserve with landing: true, reading their descriptions first (Claude: mcp__agent_studio__pc_reserve, mcp__agent_studio__pc_land); never reserve the computer for ordinary builds, tests or runs. When a command or MCP tool call of yours is refused because another chat reserved the computer, or a build because the builds running leave no room for it, call pc_wait, then run it again. When another chat asks you to hand over what you hold, finish what you need, then call pc_release. chat_message writes to another chat, and pc_status shows what runs on the computer now.";
 
@@ -269,6 +269,9 @@ pub fn hooks() -> Value {
 
 /// What a reply waits for in `pc_wait`, as `Broker::wait` tells it, for its time ledger.
 pub type Held = Arc<dyn Fn(Option<&'static str>) + Send + Sync>;
+/// Where a reply hears which chat a message of its agent's went to: the record of the call that sent
+/// it, and the chat as tools name it (`Session::find_addressee`).
+pub type Found = mpsc::UnboundedSender<(String, String)>;
 
 /// Whether the agent that calls `tool` with `input` waits for it to end (`Start::awaited`): a Monitor
 /// watches on.
@@ -550,20 +553,25 @@ impl Session {
             .attach(&self.run_id, &self.conversation, Some(sink));
     }
 
-    /// Has the record of a message that Claude Code's own SendMessage sent say which chat it went to,
-    /// where it is one of this computer's (`peers`). `exe` is the CLI that sent it, whose list of
-    /// sessions tells whom a name means: read off this reply's thread, and for `LOOKED_UP` at most.
-    pub async fn names_addressee(&self, exe: &Executable, sent: &mut ToolActivity) {
-        let Some(to) = sent.take_addressee() else {
-            return;
+    /// Finds out which chat a message of Claude Code's own SendMessage went to, where it is one of this
+    /// computer's (`peers`), and tells `found`: the record of the call that sent it, and the chat as tools
+    /// name it. `sent` is that record with the session the call names, and `exe` the CLI that ran it, whose
+    /// list of sessions tells whom a name means. The reply goes on meanwhile: that list takes time inside
+    /// a WSL distribution, and so does the title of a long chat, which all of it is read for.
+    pub fn find_addressee(&self, exe: &Executable, sent: (String, String), found: &Found) {
+        let (record, to) = sent;
+        let (broker, from) = (self.broker.clone(), self.conversation.clone());
+        let (exe, found) = (exe.clone(), found.clone());
+        let finds = async move {
+            let looked = tokio::time::timeout(LOOKED_UP, super::peers::targets(&exe, &to)).await;
+            let Ok(targets) = looked else { return };
+            let named = crate::panics::spawn_blocking(move || broker.addressee(&from, &targets));
+            if let Ok(Some(chat)) = named.await {
+                let _ = found.send((record, chat));
+            }
         };
-        let targets = tokio::time::timeout(LOOKED_UP, super::peers::targets(exe, &to)).await;
-        let chat = targets
-            .ok()
-            .and_then(|targets| self.broker.addressee(&self.conversation, &targets));
-        if let Some(chat) = chat {
-            sent.went_to(&chat);
-        }
+        // The list is that of the account the reply runs with.
+        crate::runtime::spawn(crate::profiles::scope(crate::profiles::current(), finds));
     }
 
     /// The messages this reply reads at once while it only waits (`Mail`).

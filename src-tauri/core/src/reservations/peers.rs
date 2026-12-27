@@ -15,7 +15,7 @@
 //! different permission modes, as from a chat that builds to one that plans, is held for an
 //! approval nobody can give here and expires after five minutes; a session can refuse them all; and
 //! one that repeats the message before it is dropped. The reader's CLI says nothing of the last
-//! two, but the sender's hears of each and prints it (`turned_away`).
+//! two, but the sender's hears of each and prints it (`became`).
 
 use super::Broker;
 use crate::pool::OutputObserver;
@@ -28,8 +28,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// What follows a message's body when its sender handled content other people wrote, which the
 /// CLI that takes it adds for its model alone.
 const OTHERS_CONTENT: &str = "<artifact-content-authored-by-others/>";
-/// How the line begins in which a sender's CLI tells what became of a message (`turned_away`).
-const TOLD: &str = "Cross-session message ";
+/// How the line begins in which a sender's CLI tells what became of its messages (`became`).
+const TOLD: &str = "Cross-session message";
 /// How a call names a session by its pipe.
 const PIPE: &str = "uds:";
 
@@ -172,7 +172,16 @@ pub fn recipient(input: &Value) -> Option<&str> {
     Some(to.trim()).filter(|to| !its_own && !to.is_empty())
 }
 
-/// Claude Code's id of the message a SendMessage call sent another session, by what it was answered:
+/// What the CLI says of the call that `line` answers, beside the answer its model reads: none of one that
+/// failed, nor where the line answers several, for it says of one alone and not of which.
+pub fn answered(line: &Value) -> Option<&Value> {
+    let content = line["message"]["content"].as_array()?;
+    let mut answers = content.iter().filter(|item| item["type"] == "tool_result");
+    let only = answers.next().filter(|_| answers.next().is_none())?;
+    (only["is_error"] != true).then(|| &line["tool_use_result"])
+}
+
+/// Claude Code's id of the message a SendMessage call sent another session, by what it was `answered`:
 /// none for one to an agent of the session's own, which a name can mean too, nor for one nobody took.
 pub fn message_id(answer: &Value) -> Option<&str> {
     let id = answer["msg_id"].as_str().filter(|id| !id.is_empty());
@@ -219,7 +228,7 @@ fn answers(value: &Value) -> Vec<(String, Option<String>)> {
     let Some(content) = value["message"]["content"].as_array() else {
         return vec![];
     };
-    let id = message_id(&value["tool_use_result"]);
+    let id = answered(value).and_then(message_id);
     content
         .iter()
         .filter(|item| item["type"] == "tool_result")
@@ -228,26 +237,64 @@ fn answers(value: &Value) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-/// Whom a message went to that its session turned away, as the sender's CLI says once it hears:
-/// that session holds it, refuses it or dropped it, so its agent does not read it. A held one that
-/// expires or is declined is told of again, which says nothing new of it.
-fn turned_away(value: &Value) -> Option<&str> {
+/// What another session does with a message.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fate {
+    /// Its agent reads it, as far as anybody told.
+    Read,
+    /// It keeps it from its agent, as that of a chat in Plan does one from a chat in Build, until both
+    /// are in one mode or five minutes have passed.
+    Held,
+    /// It refused or dropped it: nobody reads it.
+    Lost,
+}
+
+/// What became of messages that went to another session.
+#[derive(Debug, PartialEq)]
+pub struct Became<'a> {
+    /// That session, as a call that wrote to it names it.
+    pub to: &'a str,
+    /// How many of the messages it is about.
+    pub count: usize,
+    pub fate: Fate,
+    /// They were held until now, which was told of before.
+    pub were_held: bool,
+    /// The CLI's own words for it.
+    pub says: &'a str,
+}
+
+/// What became of messages, as the sender's CLI says once it hears, half a second after a send for those
+/// their session turned away at once (Claude Code 2.1.358).
+pub fn became(value: &Value) -> Option<Became<'_>> {
     if value["type"] != "system" || value["subtype"] != "informational" {
         return None;
     }
-    let (what, rest) = value["content"]
-        .as_str()?
-        .strip_prefix(TOLD)?
-        .split_once("(recipient: ")?;
-    if !what
-        .split_whitespace()
-        .any(|word| matches!(word, "held" | "refused" | "dropped"))
-    {
-        return None;
-    }
+    let told = value["content"].as_str()?.strip_prefix(TOLD)?;
+    // Of several it says "Cross-session messages (2) released after approval".
+    let several = told.strip_prefix("s (").and_then(|own| own.split_once(')'));
+    let (count, told) = match several {
+        Some((count, told)) => (count.parse().ok()?, told),
+        None => (1, told),
+    };
+    let (what, told) = told.split_once("(recipient: ")?;
+    let what = what.split_whitespace().find_map(|word| match word {
+        "held" => Some((Fate::Held, false)),
+        "refused" | "dropped" => Some((Fate::Lost, false)),
+        "expired" | "declined" => Some((Fate::Lost, true)),
+        "released" => Some((Fate::Read, true)),
+        _ => None,
+    });
+    let (fate, were_held) = what?;
     // As the call addressed it: by its pipe, or by its name after an @.
-    let to = rest.split_once(')')?.0.trim();
-    Some(to.strip_prefix('@').unwrap_or(to))
+    let (to, says) = told.split_once(')')?;
+    let (to, says) = (to.trim(), says.trim_start_matches(['.', ' ']).trim_end());
+    Some(Became {
+        to: to.strip_prefix('@').unwrap_or(to),
+        count,
+        fate,
+        were_held,
+        says: says.strip_prefix("and ").unwrap_or(says),
+    })
 }
 
 /// The sessions a name means in a CLI's list of sessions (`sessions`), by their pipes, else ids.
@@ -358,13 +405,17 @@ impl Follow {
             return;
         }
         let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(to) = turned_away(&value) {
+        if let Some(told) = became(&value) {
+            // One that was held left the window as it was, and travels once it is read after all.
+            let turned_away = if told.were_held { 0 } else { told.count };
             let ids: Vec<&str> = sent
                 .iter()
-                .filter(|(recipient, _)| recipient == to)
+                .filter(|(recipient, _)| recipient == told.to)
                 .map(|(_, id)| id.as_str())
                 .collect();
-            self.broker.native_turned_away(&ids);
+            for _ in 0..turned_away {
+                self.broker.native_turned_away(&ids);
+            }
             return;
         }
         let mut pending = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
@@ -502,20 +553,37 @@ mod tests {
     }
 
     #[test]
-    fn hears_of_a_message_its_session_turned_away() {
-        for (what, to) in [
-            ("Cross-session message held by the receiving session (recipient: uds:\\\\.\\pipe\\LOCAL\\cc-msg-ui). Claude in that session hasn't seen it. The usual cause is that the two sessions are in different permission modes", Some(r"uds:\\.\pipe\LOCAL\cc-msg-ui")),
-            ("Cross-session message refused (recipient: @ui-b5). That session is not accepting cross-session messages (the feature is off there, or a setting or policy there refuses them); it was not delivered.", Some("ui-b5")),
-            ("Cross-session message was dropped at the recipient session's inbox (recipient: uds:/tmp/cc-msg-ui.sock) and not delivered \u{2014} it repeated your previous message.", Some("uds:/tmp/cc-msg-ui.sock")),
+    fn hears_what_became_of_a_message() {
+        for (what, to, fate, were_held) in [
+            ("Cross-session message held by the receiving session (recipient: uds:\\\\.\\pipe\\LOCAL\\cc-msg-ui). Claude in that session hasn't seen it. The usual cause is that the two sessions are in different permission modes", r"uds:\\.\pipe\LOCAL\cc-msg-ui", Fate::Held, false),
+            ("Cross-session message refused (recipient: @ui-b5). That session is not accepting cross-session messages (the feature is off there, or a setting or policy there refuses them); it was not delivered.", "ui-b5", Fate::Lost, false),
+            ("Cross-session message was dropped at the recipient session's inbox (recipient: uds:/tmp/cc-msg-ui.sock) and not delivered \u{2014} it repeated your previous message.", "uds:/tmp/cc-msg-ui.sock", Fate::Lost, false),
             // Its hold was told of before.
-            ("Cross-session message expired without approval (recipient: @ui-b5). It was never approved, so it wasn't delivered and nothing is waiting in that session.", None),
-            ("Context left until auto-compact: 10%", None),
+            ("Cross-session message expired without approval (recipient: @ui-b5). It was never approved, so it wasn't delivered and nothing is waiting in that session.", "ui-b5", Fate::Lost, true),
         ] {
-            assert_eq!(turned_away(&told(what)), to, "{what}");
+            let line = told(what);
+            let told = became(&line).expect(what);
+            assert_eq!((told.to, told.count), (to, 1), "{what}");
+            assert_eq!((told.fate, told.were_held), (fate, were_held), "{what}");
         }
+        // As that of a chat in Plan says of two, once its plan is approved (Claude Code 2.1.358).
+        let released = told("Cross-session messages (2) released after approval (recipient: @ui-b5). It was approved and released to that session (final delivery is up to their queue).");
+        let let_through = Became {
+            to: "ui-b5",
+            count: 2,
+            fate: Fate::Read,
+            were_held: true,
+            says: "It was approved and released to that session (final delivery is up to their queue).",
+        };
+        assert_eq!(became(&released), Some(let_through));
+        let says = |what: &str| became(&told(what)).unwrap().says.to_string();
+        assert_eq!(says("Cross-session message refused (recipient: @ui-b5). That session is not accepting messages (the feature is off there); it was not delivered."), "That session is not accepting messages (the feature is off there); it was not delivered.");
+        assert_eq!(says("Cross-session message was dropped at the recipient session's inbox (recipient: uds:x) and not delivered \u{2014} it repeated your previous message."), "not delivered \u{2014} it repeated your previous message.");
+        // Nothing else tells of one.
+        assert_eq!(became(&told("Context left until auto-compact: 10%")), None);
         let mut other = told("Cross-session message refused (recipient: @ui-b5).");
         other["subtype"] = json!("status");
-        assert_eq!(turned_away(&other), None);
+        assert_eq!(became(&other), None);
     }
 
     /// A chat's SendMessage call and its answer, as its CLI prints them.
@@ -616,6 +684,13 @@ mod tests {
         assert_eq!(chats.shown(1).await, 1);
         (chats.bench)(&refused);
         assert_eq!(chats.shown(0).await, 0);
+        // Two at once, of which the line tells together.
+        chats.sends("call-5", "ui-b5", "m-5");
+        chats.sends("call-6", "ui-b5", "m-6");
+        assert_eq!(chats.shown(2).await, 2);
+        let both = told("Cross-session messages (2) held by the receiving session (recipient: @ui-b5). Claude in that session hasn't seen them.");
+        (chats.bench)(&both.to_string());
+        assert_eq!(chats.shown(0).await, 0);
         // The first one's hold expires: nothing is left to tell of.
         chats.sends("call-4", r"uds:\\.\pipe\LOCAL\cc-msg-ui", "m-4");
         assert_eq!(chats.shown(1).await, 1);
@@ -641,6 +716,17 @@ mod tests {
         let mut failed = answer.clone();
         failed["tool_use_result"] = json!({"success":false,"message":"No session named that"});
         assert_eq!(answers(&failed), vec![("toolu_01YY".to_string(), None)]);
+        // What it says is of one call: not of one that failed, nor of any of several.
+        assert_eq!(answered(&answer).and_then(message_id), Some("14574887"));
+        let results = answer["message"]["content"].as_array().unwrap();
+        let mut wrong = answer.clone();
+        wrong["message"]["content"][0]["is_error"] = json!(true);
+        assert_eq!(answered(&wrong), None);
+        let mut several = answer.clone();
+        several["message"]["content"] =
+            json!([results[0], {"tool_use_id":"toolu_02","type":"tool_result","content":[]}]);
+        assert_eq!(answered(&several), None);
+        assert!(answers(&several).iter().all(|(_, id)| id.is_none()));
     }
 
     #[tokio::test]
@@ -664,13 +750,18 @@ mod tests {
         lists("2.json", "s-gone");
         assert_eq!(went(&lookup(sessions, "ui-b5")), ui);
         // Of two chats that go by one name nobody says which of them it was.
-        let art = Peer {
+        let art = |socket: Option<&str>| Peer {
             session: "s-art".into(),
-            socket: None,
+            socket: socket.map(Into::into),
         };
-        chats.broker.peer("art", art);
+        chats.broker.peer("art", art(None));
         lists("3.json", "s-art");
         assert_eq!(went(&lookup(sessions, "ui-b5")), None);
+        // Nor of two whose sockets have one path, each in a WSL distribution of its own.
+        chats
+            .broker
+            .peer("art", art(Some(r"\\.\pipe\LOCAL\cc-msg-ui")));
+        assert_eq!(went(&pipe("ui")), None);
     }
 
     /// What a WSL distribution answers with (`wsl-sessions.sh`): what each file holds, a line for each.

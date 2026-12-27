@@ -1502,6 +1502,8 @@ async fn take_turn(
         .and_then(|q| q.pc.as_ref())
         .map(|pc| pc.mail());
     let mut handed: Option<String> = None;
+    // The chats that messages of Claude Code's own SendMessage went to, as each is found.
+    let (found, mut addressees) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
     let mut diagnostics = String::new();
     // The mode the CLI last reported: an approved plan decision changes it during a reply.
     let mut planning = request.agent.plan_mode;
@@ -1624,6 +1626,11 @@ async fn take_turn(
                 if stdin_open && process.stdin.write_all(format!("{answer}\n").as_bytes()).await.is_err() {
                     process.healthy = false;
                     break Err(send_failed.into());
+                }
+            },
+            Some((record, chat)) = addressees.recv() => {
+                if let Some(event) = decoder.went_to(&record, &chat) {
+                    if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }
                 }
             },
             // One task of it the user ends alone, while the reply goes on (`background_work::stop`).
@@ -1880,9 +1887,10 @@ async fn take_turn(
                     }
                     let events = if routed { vec![] } else { decoder.decode(&request.agent.provider, &line) };
                     if let Some(channel) = channel { channel.takes(&mut decoder); }
-                    for mut event in events {
-                        // A message Claude Code's own SendMessage sent names the chat it went to.
-                        if let (RunEvent::Tool { tool }, Some(pc)) = (&mut event, questions.as_ref().and_then(|q| q.pc.as_ref())) { pc.names_addressee(&process.exe, tool).await; }
+                    if let Some(pc) = questions.as_ref().and_then(|q| q.pc.as_ref()) {
+                        for sent in decoder.take_letters() { pc.find_addressee(&process.exe, sent, &found); }
+                    }
+                    for event in events {
                         if let (Some(watch), RunEvent::Tool { tool }) = (&process.background, &event) { watch.tool(&request.run_id, tool); }
                         if matches!(event, RunEvent::Plan { .. }) { process.plans = decoder.plans(); }
                         if let Some(channel) = channel { if channel.send(event).is_err() { cancel.cancel(); } }

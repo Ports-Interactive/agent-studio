@@ -469,9 +469,9 @@ pub async fn installations(
         Err("WSL inspection is available from Windows.".into())
     }
 }
-/// What Claude Code keeps of the sessions listed under `name` inside a distribution, a JSON text a line, by the
-/// list of the CLI `profile` runs there. Asked in there, for the list holds hundreds of files of CLIs that are
-/// gone: read through `\\wsl.localhost` 556 of them took 1.6 seconds, and this 0.1 (2026-12-27).
+/// What Claude Code keeps of the sessions that may be listed under `name` inside a distribution, a JSON text a
+/// line, by the list of the CLI `profile` runs there. Asked in there, for the list holds hundreds of files of CLIs
+/// that are gone: read through `\\wsl.localhost` 556 of them took 1.6 seconds, and this 0.1 (2026-12-27).
 pub async fn claude_sessions(
     distribution: &str,
     profile: &crate::profiles::Profile,
@@ -480,12 +480,13 @@ pub async fn claude_sessions(
     #[cfg(windows)]
     {
         let own = if profile.isolated { &*profile.id } else { "" };
+        let part = plain_part(name);
         let script = embedded_script(include_str!("wsl-sessions.sh"));
         let mut command = tokio::process::Command::new("wsl.exe");
         command
             .args(["--distribution", distribution, "--cd", "~", "--exec"])
             .args(["bash", "-lc", &script, "sessions", &profile.namespace])
-            .args([own, name])
+            .args([own, part])
             .creation_flags(0x08000000)
             .kill_on_drop(true)
             .stdin(std::process::Stdio::null())
@@ -498,6 +499,13 @@ pub async fn claude_sessions(
         let _ = (distribution, profile, name);
         None
     }
+}
+/// The longest part of `name` that JSON and a command line write as it is, for what only narrows a search down.
+#[cfg(any(windows, test))]
+fn plain_part(name: &str) -> &str {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    let parts = name.split(|c| !plain(c));
+    parts.max_by_key(|part| part.len()).unwrap_or_default()
 }
 #[cfg(any(windows, test))]
 fn parse_installations(text: &str) -> Result<Vec<crate::providers::CliInstallation>, String> {
@@ -741,6 +749,61 @@ HOME="$home" PATH=/usr/bin:/bin bash -c "$1"
             "{path}"
         );
         assert_eq!(claude(windows), None);
+    }
+    #[test]
+    fn a_name_is_searched_for_by_what_needs_no_quoting() {
+        assert_eq!(plain_part("agent-studio-59"), "agent-studio-59");
+        assert_eq!(plain_part(r#"the "new" one-3a"#), "one-3a");
+        assert_eq!(plain_part("a b"), "b");
+        assert_eq!(plain_part("\u{9879}\u{76ee}"), "");
+    }
+    /// The sessions a Claude CLI lists in a distribution, by the list of the computer's account and by that of a
+    /// separate one, whatever a login shell writes before them.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "Opt-in integration test against an installed WSL distribution; no provider prompts"]
+    async fn a_real_distribution_tells_the_sessions_a_name_may_mean() {
+        let distro = list(&["--list", "--quiet"])
+            .await
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("Install a WSL distribution first");
+        let lists = r#"home="$(mktemp -d /tmp/agent-studio-sessions.XXXXXX)" || exit 1
+trap 'rm -rf -- "$home"' EXIT
+own="$home/.local/share/qa/profiles/claude/7f/sessions"
+mkdir -p "$home/.claude/sessions" "$own"
+printf '{"name":"app-59",\n"sessionId":"one"}' > "$home/.claude/sessions/1.json"
+printf '{"name":"app-60","sessionId":"two"}\n' > "$home/.claude/sessions/2.json"
+printf 'app-59' > "$home/.claude/sessions/1.key"
+printf '{"name":"app-59","sessionId":"three"}\r\n' > "$own/3.json"
+unset CLAUDE_CONFIG_DIR
+export HOME="$home"
+printf 'Welcome'
+"#;
+        let script = format!(
+            "{lists}{}",
+            embedded_script(include_str!("wsl-sessions.sh"))
+        );
+        let told = |account: &'static str, name: &'static str| {
+            let output = std::process::Command::new("wsl.exe")
+                .args(["-d", &distro, "--exec", "bash", "-c", &script, "sessions"])
+                .args(["qa", account, name])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            let told = String::from_utf8(output.stdout).unwrap();
+            let lines = told.lines().map(str::to_string);
+            lines.collect::<Vec<_>>()
+        };
+        let one = r#"{"name":"app-59","sessionId":"one"}"#;
+        assert_eq!(told("", "app-59"), ["Welcome", one]);
+        let three = r#"{"name":"app-59","sessionId":"three"}"#;
+        assert_eq!(told("7f", "app-59"), ["Welcome", three]);
+        assert_eq!(told("", "app-61"), ["Welcome"]);
+        assert_eq!(told("", "").len(), 3);
+        assert_eq!(told("another", "app-59"), ["Welcome"]);
     }
     #[test]
     fn bridge_arguments_are_data_and_windows_shims_are_rejected() {

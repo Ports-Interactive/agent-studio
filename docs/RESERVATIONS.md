@@ -974,12 +974,24 @@ Agents coordinate by themselves, so the user is asked only about the user's own 
     A session can refuse every message (`crossSessionInbound`), and one that repeats the message
     before it is dropped. Only the first of these shows in the reader's output
     (`peer_message_hold`), but half a second later the sender's CLI prints what became of each in an
-    `informational` system line that names whom it wrote to, as the call did. That line takes the
-    first message still unread there out of the window (`turned_away`); one that is let through
-    after all travels once it is read.
+    `informational` system line that names whom it wrote to, as the call did, and how many it is of
+    where it is several. That line takes the first messages still unread there out of the window
+    (`peers::became`); one that is let through after all travels once it is read. A session lets
+    through what it held once both are in one mode, as a chat in Plan is with those in Build when its
+    plan is approved, and the sender's CLI says that too (probed 2026-12-27 with Claude Code 2.1.358).
   - Whatever else becomes of one, a message read takes with it those the same session sent before,
     since a CLI takes them in order, and one still unread leaves once its reader has had no reply
     running for a minute (`UNREAD_KEPT`): an idle CLI takes a message at once.
+
+  Its sender's reply records it as one of `chat_message` (requested 2026-12-27), with its words, the
+  summary its agent wrote for whoever watches, and the chat it went to: that of the pipe its call
+  named, or of the session its name means in the list the sender's CLI keeps. The reply goes on while
+  that is found (`Session::find_addressee`), and until then, as where the session is no chat here, the
+  record names the session, or another Claude session. Inside WSL the list is asked for by a script
+  (`wsl-sessions.sh`), in a tenth of a second, since it holds hundreds of files of CLIs that are gone,
+  whose names repeat: of several sessions by one name it is the one that is a chat here, and nobody
+  says which where two are. A message that was turned away is recorded as failed, with the CLI's words
+  for why, and as sent again once it is let through.
 
   A replying
   reader shows it in its Work history as Message from another chat; a reader whose reply had

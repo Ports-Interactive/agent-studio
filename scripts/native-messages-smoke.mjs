@@ -10,7 +10,7 @@
 // CLAUDE_CONFIG_DIR names where it is set, as native-reply-smoke.mjs does. All else is the check's own.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
@@ -62,6 +62,13 @@ const said = (message) =>
     .filter((block) => block.type === 'markdown')
     .map((block) => block.text)
     .join('\n');
+/** The calls of a chat's replies that did `operation`, and the facts of one. */
+const calls = (chat, operation) =>
+  chat.messages
+    .flatMap(({ blocks }) => blocks)
+    .map(({ tool }) => tool)
+    .filter((tool) => tool?.operation === operation);
+const facts = (tool) => Object.fromEntries(tool.facts.map(({ label, value }) => [label, value]));
 /** The first reply of the chat `at` once it ended, which has to be as it should. */
 const ended = (at) =>
   until(
@@ -85,6 +92,17 @@ const session = (chat) => {
     }
   });
   return sessions.find(({ cwd }) => cwd?.includes(chat.id));
+};
+/** Whom the calls of SendMessage in a session's transcript wrote to, as its agent did. */
+const wroteTo = ({ sessionId }) => {
+  const projects = join(config, 'projects');
+  const files = readdirSync(projects).map((name) => join(projects, name, `${sessionId}.jsonl`));
+  const lines = readFileSync(files.find(existsSync), 'utf8').split('\n').filter(Boolean);
+  const content = lines.map((line) => JSON.parse(line).message?.content).filter(Array.isArray);
+  const sends = content
+    .flat()
+    .filter(({ type, name }) => type === 'tool_use' && name === 'SendMessage');
+  return sends.map(({ input }) => input.to);
 };
 
 const rests =
@@ -121,14 +139,13 @@ try {
   );
   assert.match(said(await ended(1)), /Sent/i);
   const [, writer] = saved();
-  const sent = writer.messages
-    .flatMap(({ blocks }) => blocks)
-    .map(({ tool }) => tool)
-    .filter((tool) => tool?.operation === 'sendMessage' && tool.status === 'complete');
+  // One went by each of the two ways.
+  assert.deepEqual(wroteTo(session(writer)), [its.name, `uds:${its.messagingSocketPath}`]);
+  const sent = calls(writer, 'sendMessage');
   const title = saved()[0].title;
-  const words = (tool) => Object.fromEntries(tool.facts.map(({ label, value }) => [label, value]));
+  assert(sent.every(({ status }) => status === 'complete'));
   assert.deepEqual(
-    sent.map((tool) => ({ name: tool.name, to: tool.detail, ...words(tool) })),
+    sent.map((tool) => ({ name: tool.name, to: tool.detail, ...facts(tool) })),
     [
       {
         name: 'Message a chat',
@@ -145,33 +162,49 @@ try {
   );
   pass('what it wrote is saved with its words and the chat it went to, by name and by pipe');
 
-  const rows = async (says) =>
-    (await window.parts('Button', new RegExp(`^${title} ${says}`))).filter(({ width }) => width);
-  await until('Both in the list of the chat that wrote', async () => {
-    const [named, piped] = [await rows('By its name'), await rows('The second word is Lime')];
-    return named.length === 1 && piped.length === 1;
-  });
+  /** The rows that list a message with the chat `at` whose first line, or summary, is `says`. */
+  const rows = async (at, says) => {
+    const own = `${saved()[at]?.title} ${says}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const all = await window.parts('Button', new RegExp(`^${own}`));
+    return all.filter(({ width }) => width);
+  };
+  const lists = (what, at, all) =>
+    until(what, async () => {
+      for (const says of all) if ((await rows(at, says)).length !== 1) return false;
+      return true;
+    });
+  await lists('Both in the list of the chat that wrote', 0, [
+    'By its name',
+    'The second word is Lime.',
+  ]);
   await picture('sent');
   pass('the chat that wrote lists both');
 
-  // The chat that rested took them at once, each as a message or both as one, and answered.
-  await until(
-    'Its answer',
+  // The chat that rested took the first at once and answered. The second came with it, had it answer
+  // once more, or came while it did.
+  const came = await until(
+    'Its answer to both',
     () => {
-      const { messages } = saved()[0] ?? { messages: [] };
-      const came = messages.filter(({ fromChat }) => fromChat?.chatId === writer.id).map(said);
-      const last = messages.at(-1);
-      const all = came.join('\n');
-      return all.includes('Kiwi') && all.includes('Lime') && last?.status === 'complete';
+      const chat = saved()[0];
+      const last = chat?.messages.at(-1);
+      if (last?.role !== 'assistant' || last.status !== 'complete') return undefined;
+      const by = (tool) => tool.detail?.endsWith(`(id ${writer.id.slice(0, 8)})`);
+      const all = [
+        ...chat.messages.filter(({ fromChat }) => fromChat?.chatId === writer.id).map(said),
+        ...calls(chat, 'receivedMessage')
+          .filter(by)
+          .map((tool) => facts(tool).Message),
+      ];
+      const words = all.join('\n');
+      if (!words.includes('Kiwi') || !words.includes('Lime')) return undefined;
+      assert.match(said(last), /Papaya/i);
+      return all;
     },
     120_000,
   );
-  await window.press((await rows('By its name'))[0]);
-  const from = saved()[1].title;
-  await until('What came in the list of the chat that read it', async () => {
-    const came = await window.parts('Button', new RegExp(`^${from} `));
-    return came.some(({ width, name }) => width && /Kiwi|Lime/.test(name));
-  });
+  await window.press((await rows(0, 'By its name'))[0]);
+  const firsts = came.map((text) => text.trim().split('\n')[0]);
+  await lists('Both in the list of the chat that read them', 1, firsts);
   await picture('received');
   pass('its row leads to the chat it went to, which lists what came and answered it by itself');
 } finally {

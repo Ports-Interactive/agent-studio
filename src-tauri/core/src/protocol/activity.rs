@@ -131,10 +131,6 @@ pub struct ToolActivity {
     /// went (`went`).
     #[serde(skip)]
     letter: Option<letters::Letter>,
-    /// The session such a message went to, as its call names it, until somebody says whose that is
-    /// (`take_addressee`).
-    #[serde(skip)]
-    addressee: Option<String>,
 }
 /// What a reply waits for while a record of its own runs (`time_spent`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -366,7 +362,6 @@ fn fresh(id: String, category: &str, name: &str) -> ToolActivity {
         connected: None,
         looks: false,
         letter: None,
-        addressee: None,
     }
 }
 /// The server and tool of an MCP tool as Claude Code and Codex name it, `mcp__<server>__<tool>`,
@@ -749,6 +744,8 @@ pub struct ToolDecoder {
     /// that rest's record says (`UP_NEXT`).
     up_next: Option<String>,
     done: Option<String>,
+    /// The messages of the reply's agent that went to other sessions (`letters`).
+    posted: Vec<letters::Posted>,
     /// The reply's own agent rests now.
     pub resting: bool,
 }
@@ -1815,7 +1812,7 @@ impl ToolDecoder {
         if self.claude_progress(v, out) {
             return;
         }
-        if self.claude_hook(v, out) {
+        if self.claude_hook(v, out) || self.claude_became(v, out) {
             return;
         }
         let kind = v["type"].as_str().unwrap_or_default();
@@ -1942,12 +1939,14 @@ impl ToolDecoder {
                                 continue;
                             }
                             let result = &v["tool_use_result"];
+                            let answered = crate::reservations::peers::answered(v);
                             // Of a task that is not there, and of a message nobody took, Claude Code says
                             // so without calling it an error.
                             let failed = block["is_error"] == true
                                 || block["content"]["type"] == "web_search_tool_result_error"
-                                || matches!(tool.name.as_str(), "TaskUpdate" | "Message agent")
-                                    && result["success"] == false;
+                                || tool.name == "TaskUpdate" && result["success"] == false
+                                || tool.name == letters::TO_AGENT
+                                    && answered.is_some_and(|own| own["success"] == false);
                             // A launch that returns while its task keeps running moved that
                             // task to the background: a shell, or a Monitor watching one. A
                             // sub-agent's result does not say so, but its task did as it started.
@@ -1973,7 +1972,7 @@ impl ToolDecoder {
                             if tool.operation.as_deref() == Some("listAgents") {
                                 Self::claude_agent_list(&mut tool, result);
                             }
-                            tool.went(result);
+                            self.posted.extend(tool.went(answered));
                             match tool.operation.as_deref() {
                                 Some("read") => {
                                     for (key, label) in [

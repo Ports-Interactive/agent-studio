@@ -679,6 +679,17 @@ impl Decoder {
     pub fn take_printing(&mut self) -> Vec<crate::live_output::Printing> {
         self.tools.take_printing()
     }
+    /// Messages the reply's agent wrote to other sessions, told of since the last call, by the records
+    /// of the calls that sent them, with the session each names (`activity::letters`).
+    pub fn take_letters(&mut self) -> Vec<(String, String)> {
+        self.tools.take_letters()
+    }
+    /// The message that the call of `record` sent went to `chat`, as tools name chats.
+    pub fn went_to(&mut self, record: &str, chat: &str) -> Option<RunEvent> {
+        self.tools.went_to(record, chat).map(|tool| RunEvent::Tool {
+            tool: Box::new(tool),
+        })
+    }
     /// The reply began at `origin`: its calls and sub-agents record when each began from there.
     pub fn time_from(&mut self, origin: std::time::Instant) {
         self.tools.time_from(origin);

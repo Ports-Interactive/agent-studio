@@ -387,7 +387,7 @@ impl ToolDecoder {
     ) -> bool {
         match name {
             "SendMessage" => {
-                tool.name = "Message agent".into();
+                tool.name = letters::TO_AGENT.into();
                 tool.operation = Some("sendMessage".into());
                 if let Some(target) = field(input, "to").or_else(|| field(input, "recipient")) {
                     fact(tool, "Recipient", target);

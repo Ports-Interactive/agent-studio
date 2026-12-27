@@ -143,7 +143,7 @@ const undoes = (undone) => {
 const MORE = {
   ...Object.fromEntries(['document', 'sound', 'model', 'readings', 'lights'].map((name) => [name, kinds()])),
   compared: kinds([others.sides]),
-  ...Object.fromEntries(['one', 'five', 'tables', 'files', 'making'].map((name) => [name, kinds()])),
+  ...Object.fromEntries(['one', 'five', 'tables', 'files', 'making', 'several'].map((name) => [name, kinds()])),
   ...Object.fromEntries(Object.entries(others).map(([name, own]) => [name, kinds([own])])),
   mine: mine(),
   runs: { comparisons: [comparison] },
@@ -209,6 +209,7 @@ const PLACES = {
   lights: [world.names.kinds.files, ['click', `model-bar/${kind('files').messages[1].runId}/sent-lantern/1/0/more`]],
   ...Object.fromEntries(Object.entries(world.names.kinds).map(([name, id]) => [name, [id]])),
   ...Object.fromEntries(Object.keys(others).map((name) => [name, [name]])),
+  several: [world.names.kinds.several, ...[0, 1].map((at) => ['click', `question/${kind('several').messages.at(-1).questions[0].id}/option-${at}`]), ['away']],
   reads: ['reads', ['click', 'reads reply/work//history'], ['away']],
   read: ['reads', ['click', 'reads reply/work//history'], ['click', 'reads reply/work//tool:read-2'], ['away']],
   readall: ['reads', ['click', 'reads reply/work//history'], ['click', 'reads reply/work//looks:read-5'], ['away']],

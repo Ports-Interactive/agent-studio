@@ -195,11 +195,12 @@ fn open(request: &Question, live: Option<&Live>, window: &mut Window, cx: &mut A
                 .child(error)
         }))
         .child(
-            el("div.acts")
-                .child(send)
-                .children(told.map(|told| el("small").child(told)))
-                .child(el("span.gap"))
-                .child(leave),
+            el("div.acts").child(leave).child(
+                el("span.sends")
+                    .key(part("sends"))
+                    .children(told.map(|told| el("small").child(told)))
+                    .child(send),
+            ),
         )
 }
 

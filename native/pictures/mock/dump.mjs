@@ -117,6 +117,7 @@ export const PLACES = {
   readings: `${kind('tables')};viewer("readings",["stations","readings"])`,
   mine: kind('mine'),
   making: kind('making'),
+  several: `${kind('several')};for(const own of ["Below the chart","On the map"])pickIn(chatOf().ask,0,own);draw()`,
   prints: prints.onPage(false),
   printed: prints.onPage(true),
 };

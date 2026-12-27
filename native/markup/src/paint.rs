@@ -2,7 +2,7 @@
 //! pixels, which GPUI's own boxes have none of.
 use crate::{
     computed::{Cells, Computed, Layer, Outline, Paint, Round, places, within},
-    draw::{dots, pulsing_box, round_within},
+    draw::{dots, pulsing_box, round_within, turned_line},
     glow::glow,
     motion::pulsing,
     value::{Length, Sum},
@@ -142,6 +142,10 @@ pub fn beneath(computed: &Computed, bounds: Bounds<Pixels>, window: &mut Window)
         window.paint_inset_shadows(bounds, corners, &computed.shadows);
     }
     if let Some((widths, line)) = border(computed, window) {
+        if computed.turned != 0. {
+            let bounds = bounds + to_whole_pixels(bounds.origin, window);
+            return turned_line(bounds, widths, computed.turned, line, window);
+        }
         let clear = gpui_kit::transparent_black();
         let own = quad(bounds, corners, clear, widths, line, BorderStyle::Solid);
         window.paint_quad(own);

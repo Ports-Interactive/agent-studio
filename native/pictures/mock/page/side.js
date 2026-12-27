@@ -187,9 +187,9 @@ const Under = ({ c }) => {
   return html`${helpers.map((h) => html`<div class="row at-work sub" key=${h.id} data-part="row"><button type="button" title=${helperNow(h)} onClick=${() => { S.chat = c.id; showTab('work', { kind: 'agent', id: h.id }); }}><${Print} m=${h.m} a=${cfg.row.account ? c.a : undefined} s=${15} /><span class="name"><span>${h.name}</span></span><span class="end">${cfg.row.time && html`<time>${time(h.t)}</time>`}<${Goes} /></span></button></div>`)}${more.map((x) => html`<${Row} key=${x.id} c=${x} sub />`)}`;
 };
 const helperNow = (h) => (h.t >= h.secs ? h.found : h.steps[Math.min(h.steps.length - 1, Math.floor((h.t / h.secs) * h.steps.length))]);
-const Group = ({ id, icon, name, note, list, plus, children, open = true, act, days }) => {
+const Group = ({ id, icon, name, note, list, plus, children, open = true, act, days, box }) => {
   const shut_ = S.folded[id] ?? !open;
-  return html`<section class=${cx('group', days && 'by-day')} data-group=${id}><header><button type="button" class="fold" aria-expanded=${!shut_} onClick=${() => { S.folded[id] = !shut_; draw(); }}>${icon && html`<${Icon} n=${icon} s=${15} />`}<span>${name}</span>${note && html`<small>${note}</small>`}<${Icon} n="chevron-right" s=${13} c=${cx('turn', !shut_ && 'down')} /></button>${act}${plus && html`<${IB} n="plus" s=${14} t=${`New chat in ${name}`} c="act" click=${plus} />`}</header>
+  return html`<section class=${cx('group', days && 'by-day', box && 'backs', box && shut_ && 'tight')} data-group=${id}><header><button type="button" class="fold" aria-expanded=${!shut_} onClick=${() => { S.folded[id] = !shut_; draw(); }}>${icon && html`<${Icon} n=${icon} s=${15} />`}<span>${name}</span>${note && html`<small>${note}</small>`}<${Icon} n="chevron-right" s=${13} c=${cx('turn', !shut_ && 'down')} /></button>${act}${plus && html`<${IB} n="plus" s=${14} t=${`New chat in ${name}`} c="act" click=${plus} />`}</header>
     ${!shut_ && (children || list.map((c) => html`<${Row} key=${c.id} c=${c} among />${id !== 'pin' && html`<${Under} c=${c} />`}`))}</section>`;
 };
 const draftName = (d) => d.text.trim().split('\n')[0] || (d.images.length ? many(d.images.length, 'image') : 'New chat');
@@ -217,7 +217,7 @@ function HistoryList() {
   // The folders of some chats, in the order of the projects.
   const folders = (id, list, count) => PROJECTS.map((p) => [p, list.filter((x) => x.p === p.id && !gone_(x))]).filter(([, l]) => l.length).map(([p, l]) => html`<${Group} key=${id + p.id} id=${id + p.id} icon=${p.icon} name=${p.name} note=${count ? l.length : pcOf(p.id)}>${l.map(line)}</${Group}>`), inside = (id, list) => (past === 'both' ? folders(id, list) : list.map(line)), days = SESSIONS.map((d) => ({ ...d, list: d.list.filter(hit) })), short = (day) => day.replace(/,? \d+:\d+.*/, '');
   return html`<label class="seek"><${Icon} n="search" s=${14} /><input type="search" placeholder="Find in history" aria-label="Find in history" value=${S.seek || ''} onInput=${(e) => set({ seek: e.currentTarget.value })} /></label>
-    ${away.length > 0 && html`<${Group} id="haway" icon="alarm-clock" name="Snoozed" note=${away.length}>${away.map(line)}</${Group}>`}
+    ${away.length > 0 && html`<${Group} id="haway" icon="alarm-clock" name="Snoozed" note=${away.length} box>${away.map(line)}</${Group}>`}
     ${past === 'folder' ? folders('hf', [...today.map((c) => ({ id: c.id, p: c.p, m: c.m, a: c.a, title: c.title, day_: 'Today' })), ...days.flatMap((d) => d.list.map((x) => ({ ...x, day_: short(d.day) })))], true) : html`${today.length > 0 && html`<${Group} id="hnow" name="This session" note=${today.length} days>${inside('hn', today)}</${Group}>`}
     ${days.map((d, i) => d.list.length > 0 && html`<${Group} key=${d.id} id=${'h' + d.id} name=${d.day} note=${d.list.length} days open=${i < 2 || !!q}>${inside('h' + d.id, d.list)}</${Group}>`)}`}
     ${!q && html`<button type="button" class="older" onClick=${() => { moreSessions(3); draw(); }}>Show older<small>${(OLDER - SESSIONS.reduce((n, d) => n + d.list.length, 0)).toLocaleString('en-US')}</small></button>`}`;

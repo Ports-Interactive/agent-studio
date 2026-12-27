@@ -1,5 +1,20 @@
 # Verification — 2026-09-08
 
+## Snoozed chats of History stand on the same ground as Back again, on 2.0 — 2026-12-27
+
+The user: "For snoozed chats in the history also show the background like they do on the chats view."
+
+- Reading: Chats lists snoozed chats that are back under **Back again**, a rounded box on the ground of a row under the pointer; History's **Snoozed** (from 2026-12-26) had the same heading but its rows lay bare on the list, one line of the engine each, while Back again's are one line together, the whole box.
+- Change (`native/src/sidebar/lines.rs`, `native/src/sidebar/list/near.rs`): beneath the snoozed rows of History, in the order they show, one box lies behind them as they are drawn, from the heading to 6 px under the last, the room `BACKS` gives Back again too. It is drawn once from where its first and last lines lie, whichever of them are on their way, and so slides and fades with them. Folded, only the heading stands in it, with no room beneath. The page of the design does the same (`side.js`, `parts.css`).
+- Tests: the room beneath the group in the layout, for one project and for two, folded and not (`lines/tests.rs`); the box itself, from its heading to 6 px beneath its last row, the color of Back again's, folded away with none beneath, and none of the pinned chats or of another row alone (`sidebar/tests/chats.rs`); the random lists of `list/changes.rs` and `list/places.rs`, tens of thousands of changes, have the room beneath the snoozed ones too.
+- Reviewed by GPT-6.3 Astra at max reasoning before the push, over four rounds, each finding real and mended, with a test that fails without it (`sidebar/list/near.rs`, `sidebar/list/keeping.rs`, `sidebar/tests/places.rs`):
+  - The box crashed the window (`must call prepaint before paint`) as its heading came in on its own fade, since it was wrapped to fade after it was already placed, not before, as every other row is.
+  - As another device adds a snoozed chat of a project not there before, last of them, the box covered the chats pinned beneath them for the time those took to clear its place, since its own last row, new, is there at once while what gives way below it still slides.
+  - Its end now stops where what follows has cleared, but the first try at that took blank room left by something else for room it had to leave between them, and so could cut the box short of its own last row while that still slides into its place. Where it ends is now one function (`box_end`), of three numbers, tested by itself against what both of these found.
+  - As a chat is snoozed and another is pinned in the same sync, the box ended at the new pinned heading, itself just come and so already in its place, rather than at the folder still on its way beneath that: it now looks past what is itself still coming in for the first time (`Sliding::is_new`), to the first line that is not. A first try at this measured the room between them from however far it had to look, which left the box too short to cover a row already beneath its heading, and once looked for "not yet fully showing" rather than "new", which passed over a line still finishing an earlier fade while it also moves: both are mended too.
+- Checks on the merged code, on Windows 11, beside other chats' builds: all of `native` passes with the fix, 22 opt-in ones ignored, `web::files`'s included once `native-web.mjs` had made what it needs; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+- Beside the design (`dump.mjs` and `window.mjs`, `snoozed` and `back`): the box is on the same ground, color and corner as Back again's in Chats, looked at in the first look.
+
 ## A rounded square shows under the pointer on the window's buttons, on 2.0 — 2026-12-27
 
 The user, once the buttons were as wide as Windows has them (the entry of that is further below): "Can you make the hover effect in a "squared" shape, centered and rounded?"

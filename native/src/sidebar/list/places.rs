@@ -513,27 +513,29 @@ pub(super) mod tests {
     }
 
     /// Those lines as far apart as the sidebar has them (lines.rs): more so after what lies under a row,
-    /// between two folders, between two computers and between the snoozed rows of two projects.
+    /// between two folders, between two computers, between the snoozed rows of two projects, and beneath
+    /// the last of the snoozed ones, the box they stand in, unless only their heading does.
     pub fn spaced(names: &[&str]) -> (Vec<Placed>, f32) {
-        // That of the snoozed row before, while the lines are among those.
+        // That of the snoozed row before, while the lines are among those: none once they end.
         let mut last = None;
         laid(names, |before, own| {
             let after = if before.is_under() { 2. } else { 0. };
-            let parted = match own {
-                Line::Draft(id) if last.is_some() || *before == Line::Snoozed => {
-                    let own = Some(project(id));
-                    let last = std::mem::replace(&mut last, own);
-                    if last.is_some() && last != own {
-                        10.
-                    } else {
-                        0.
-                    }
-                }
-                Line::Section(_) => {
-                    last = None;
+            let parted = if let Line::Draft(id) = own
+                && (last.is_some() || *before == Line::Snoozed)
+            {
+                let own = Some(project(id));
+                let last = std::mem::replace(&mut last, own);
+                if last.is_some() && last != own {
+                    10.
+                } else {
                     0.
                 }
-                _ => 0.,
+            } else if own.is_under() {
+                0.
+            } else if last.take().is_some() {
+                6.
+            } else {
+                0.
             };
             after
                 + parted

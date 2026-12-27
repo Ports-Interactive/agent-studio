@@ -2,6 +2,8 @@
 //! snoozing, pinning and deleting it.
 use super::*;
 use crate::{
+    kit::css,
+    look::HasLook,
     model::Scratch,
     testing::{click, focused, keys},
 };
@@ -244,6 +246,30 @@ fn history_begins_with_the_chats_that_are_snoozed(cx: &mut TestAppContext) {
     assert_eq!(label("chat:voice", cx), "Voice of the guide");
 }
 
+#[gpui_kit::test]
+fn snoozed_chats_of_history_stand_in_the_box_of_those_back(cx: &mut TestAppContext) {
+    let (_, cx) = with_snoozed(cx);
+    let hover = cx.update(|_, cx| cx.look().hover);
+    let first = [
+        "snoozed",
+        "chat:voice",
+        "chat:rain",
+        "chat:roadmap",
+        "chat:idea",
+    ];
+    let (color, beneath) = box_over(&first, cx).expect("a box beneath them");
+    assert_eq!(css(color), css(hover));
+    assert_eq!(beneath, px(6.), "as far beneath the last as Back again's");
+    // Nothing of the kind stands beneath the pinned ones, nor beneath one of the others alone.
+    assert_eq!(box_over(&["pins", "chat:words"], cx), None);
+    assert_eq!(box_over(&["chat:notes"], cx), None);
+    // Folded away, only the heading stands in the box, and no room beneath it.
+    click("snoozed", cx);
+    let (color, beneath) = box_over(&["snoozed"], cx).expect("its heading still has one");
+    assert_eq!(css(color), css(hover));
+    assert_eq!(beneath, px(0.));
+}
+
 /// What the end of the row `name` says of the project of its chat, and whether with its name: nothing where
 /// it stands under that.
 fn project_of(name: &str, cx: &mut VisualTestContext) -> Option<bool> {
@@ -417,8 +443,9 @@ fn the_next_of_a_project_names_it_as_its_first_goes(cx: &mut TestAppContext) {
     let last = all.iter().position(|line| line == "chat:tools1").unwrap();
     assert!(all[last + 1].starts_with("section:"), "{all:?}");
     let [last, next] = [&all[last], &all[last + 1]].map(|name| place(name, cx).unwrap());
-    // What is between two groups, and what a day has above its heading.
-    assert_eq!(next.top() - last.bottom(), px(10. + 5.));
+    // What is between two groups, the box beneath the last of them included, and what a day has above its
+    // heading.
+    assert_eq!(next.top() - last.bottom(), px(6. + 10. + 5.));
 }
 
 #[gpui_kit::test]
@@ -446,7 +473,7 @@ fn the_snoozed_ones_fold_away_until_one_of_them_opens(cx: &mut TestAppContext) {
         let [heading, next] = ["snoozed", "pins"].map(|name| place(name, cx).unwrap());
         next.top() - heading.top()
     };
-    assert_eq!(height(cx), px(30. + 4. * 31. + 10.));
+    assert_eq!(height(cx), px(30. + 4. * 31. + 6. + 10.));
     click("snoozed", cx);
     assert_eq!(read("snoozed", cx).unwrap()["expanded"], false);
     assert_eq!(rows(cx), ["words", "notes", "used", "maps"]);

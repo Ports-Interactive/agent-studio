@@ -315,6 +315,55 @@ fn stands_out(name: &str, cx: &mut VisualTestContext) -> (Option<Hsla>, f32) {
     })
 }
 
+/// The ground a group lies on from its heading `name` down, however far that reaches by now: the
+/// smallest quad that begins right there and is at least as wide.
+fn ground_from(name: &str, cx: &mut VisualTestContext) -> Option<gpui_kit::Bounds<Pixels>> {
+    let start = place(name, cx).unwrap();
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let near = |one: Pixels, other: Pixels| (one - other).abs() < px(0.7);
+        let found = window.rendered_scene().quads.iter().filter_map(|quad| {
+            quad.background.as_solid().filter(|color| color.a > 0.)?;
+            let origin = quad.bounds.origin.map(|at| px(at.as_f32() / scale));
+            let size = quad.bounds.size.map(|side| px(side.as_f32() / scale));
+            let at = gpui_kit::Bounds { origin, size };
+            let begins = near(at.top(), start.top())
+                && at.left() <= start.left() + px(1.)
+                && at.right() >= start.right() - px(1.);
+            begins.then_some(at)
+        });
+        found.min_by(|a, b| a.size.height.partial_cmp(&b.size.height).unwrap())
+    })
+}
+
+/// A quad that spans from the top of `names`' first line to beneath the bottom of its last, at least as
+/// wide as they are: the box they stand in together, its color and how much of it is beneath the last.
+fn box_over(names: &[&str], cx: &mut VisualTestContext) -> Option<(Hsla, Pixels)> {
+    let first = place(names[0], cx).unwrap();
+    let last = place(names[names.len() - 1], cx).unwrap();
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let near = |one: Pixels, other: Pixels| (one - other).abs() < px(0.7);
+        let found = window.rendered_scene().quads.iter().filter_map(|quad| {
+            let color = quad.background.as_solid().filter(|color| color.a > 0.)?;
+            let origin = quad.bounds.origin.map(|at| px(at.as_f32() / scale));
+            let size = quad.bounds.size.map(|side| px(side.as_f32() / scale));
+            let at = gpui_kit::Bounds { origin, size };
+            let spans = near(at.top(), first.top())
+                && at.left() <= first.left() + px(1.)
+                && at.right() >= first.right() - px(1.)
+                && at.bottom() >= last.bottom() - px(0.7);
+            spans.then_some((at, color))
+        });
+        let smallest = |a: &(gpui_kit::Bounds<Pixels>, Hsla),
+                        b: &(gpui_kit::Bounds<Pixels>, Hsla)| {
+            a.0.size.height.partial_cmp(&b.0.size.height).unwrap()
+        };
+        let (at, color) = found.min_by(smallest)?;
+        Some((color, at.bottom() - last.bottom()))
+    })
+}
+
 /// The chats that have a row of their own, in their order.
 fn rows(cx: &mut VisualTestContext) -> Vec<String> {
     of_kind("chat:", cx)

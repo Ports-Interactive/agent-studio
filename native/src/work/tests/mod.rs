@@ -2,6 +2,7 @@
 //! its calls did and returned, and what stands under it. The rules themselves are tested beside them.
 mod after;
 mod live;
+mod looked;
 mod past;
 mod printing;
 mod shown;

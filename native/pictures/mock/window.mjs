@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import * as prints from './prints.mjs';
+import * as saw from './saw.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const world = JSON.parse(readFileSync(join(here, '../workspaces/world.json'), 'utf8'));
@@ -69,6 +70,9 @@ const others = {
     { type: 'activity', text: '', tool: { id: 'codex:t:ig_1', revision: 1, category: 'tool', name: 'Generate image', operation: 'generateImage', status: 'running', facts: [{ label: 'Prompt', value: 'A brass lantern at night with a soft glow, flat colors' }], sources: [], agents: [] } },
   ]),
 };
+/** What an agent looked at on its way, whose reply runs. */
+const looked = shows('saw', 'one', [], { createdAt: world.now }, saw.calls);
+const opened = (id, list) => ['click', saw.lineOf(looked.messages[1].id, id, list)];
 const mine = () => {
   const own = kind('mine'), images = [0, 1].map((at) => ({ id: `own ${at}`, name: `${at}.png`, mediaType: 'image/png', data: picture(five.toolId, at + 2).data }));
   return { conversations: [...world.conversations, { ...own, messages: own.messages.map((one) => (one.role === 'user' ? { ...one, images } : one)) }] };
@@ -100,6 +104,8 @@ const MORE = {
 /** The reply that is at work on a command. */
 const printing = replies.at(-1).id;
 MORE.prints = MORE.printed = prints.inWindow(world, printing);
+MORE.saw = { ...kinds([looked]), answers: saw.answers(world, (index) => picture(five.toolId, index)) };
+MORE.sawone = MORE.sawlist = MORE.sawlook = MORE.saw;
 /** To the end of the accounts, where the buttons for more of them stand. */
 const toEnd = [['wheel', 'account/' + account('harbor.keeper.dev', 'claude'), 60]];
 /** A new chat, begun as its button does. */
@@ -134,6 +140,10 @@ const PLACES = {
   ...Object.fromEntries(Object.entries(world.names.kinds).map(([name, id]) => [name, [id]])),
   ...Object.fromEntries(Object.keys(others).map((name) => [name, [name]])),
   chat: [chat('tide')],
+  saw: ['saw'],
+  sawone: ['saw', opened('before'), ['away']],
+  sawlist: ['saw', opened('after', true), opened('porto-novo'), ['away']],
+  sawlook: ['saw', ['away']],
   prints: [chat('tide')],
   printed: [chat('tide'), ['wait', 3000], ['click', prints.lineOf(printing)], ['away']],
   history: [chat('tide'), ['click', 'list/history']],
@@ -245,12 +255,14 @@ const looks = JSON.parse(readFileSync(join(here, 'looks.json'), 'utf8'));
 const worn = look ? (looks[look] ?? JSON.parse(look)) : {};
 /** The page stands with steps that come as they happen, which is when what a command prints shows unopened. */
 const live = { ...worn, do: { ...worn.do, pace: 'live' } };
+const summed = { ...worn, chat: { ...worn.chat, work: 'steps' } };
+const wears = { prints: live, printed: live, sawlook: summed };
 const [width, height] = size.split('x').map(Number);
 const named = places === 'all' ? Object.keys(PLACES) : places.split(',');
 const { names: _, now, ...workspace } = world;
 const shots = named.map((name) => {
   const [place, ...steps] = PLACES[name];
-  return { file: name, scene: 'window', size: [width, height], window: [width, height], scale: 1.5, theme: 'dark', look: null, own: name.startsWith('print') ? live : worn, steps, workspace: { ...workspace, ...MORE[name] }, place, now };
+  return { file: name, scene: 'window', size: [width, height], window: [width, height], scale: 1.5, theme: 'dark', look: null, own: wears[name] ?? worn, steps, workspace: { ...workspace, ...MORE[name] }, place, now };
 });
 mkdirSync(out, { recursive: true });
 const list = resolve(out, 'shots.json');

@@ -3,6 +3,7 @@
 use super::{
     came, inside,
     items::{Item, Sort, What, summed, words},
+    saw,
     step::{self, Told, flips, opened, sign},
     tree::{Around, Leaf, around, leaf},
 };
@@ -20,6 +21,7 @@ use crate::{
         self, compaction,
         lane::Lane,
         outcome::{self, Outcome},
+        tally::Kind,
     },
 };
 use gpui_kit::{App, SharedString, Window};
@@ -244,13 +246,20 @@ fn looks(
     let runs = told.iter().any(Told::runs);
     let name = SharedString::from(format!("looks:{}", first.tool.id));
     let open = lane.is_open(&name, cx);
-    let names: Vec<String> = told.iter().map(|own| own.name().to_string()).collect();
+    // A picture says below which file it is.
+    let unseen = told.iter().filter(|own| saw::count(&own.tool) == 0);
+    let names: Vec<String> = unseen.map(|own| own.name().to_string()).collect();
     let took: u64 = told.iter().filter_map(|own| own.tool.own_elapsed()).sum();
     let took = took as f64 / 1000.;
-    let verb = if runs { "Reading" } else { "Read" };
+    let images = told.iter().all(|own| Kind::of(&own.tool) == Kind::Image);
+    let (now, done, one, several) = match images {
+        true => ("Viewing", "Viewed", "image", "images"),
+        false => ("Reading", "Read", "file", "files"),
+    };
+    let verb = if runs { now } else { done };
     let what = el("span.st-what")
-        .child(el("span").child(format!("{verb} {}", many(told.len(), "file", "files"))))
-        .children((!open).then(|| el("code").child(names.join(", "))));
+        .child(el("span").child(format!("{verb} {}", many(told.len(), one, several))))
+        .children((!open && !names.is_empty()).then(|| el("code").child(names.join(", "))));
     let head = el("button.st-head")
         .key(lane.key(&name))
         .expanded(open)
@@ -258,6 +267,8 @@ fn looks(
         .child(el("span.st-meta").children((took >= 1.).then(|| el("time").child(time(took)))))
         .press(flips(lane, &name));
     let bad = told.iter().any(|own| own.is_bad());
+    let tools: Vec<&Tool> = told.iter().map(|own| &own.tool).collect();
+    let pictures = saw::beneath(lane, &tools, open, &name, cx);
     let mut rows: Vec<El> = Vec::new();
     for own in told.iter().filter(|_| open) {
         let name = opened(&own.tool);
@@ -278,7 +289,7 @@ fn looks(
     }
     section
         .child(sign(
-            if told.len() > 1 { "files" } else { "file-text" },
+            if images { "images" } else { "files" },
             false,
             runs,
             bad,
@@ -286,6 +297,7 @@ fn looks(
         .child(
             el("div")
                 .child(head)
+                .children(pictures)
                 .children((!rows.is_empty()).then(|| el("ul.looked").children(rows))),
         )
 }

@@ -320,24 +320,31 @@ fn a_press_on_a_count_lists_those_out_of_sight(cx: &mut TestAppContext) {
 /// that does.
 #[gpui_kit::test]
 fn a_count_has_the_light_of_one_that_asks(cx: &mut TestAppContext) {
-    let cx = with_tabs(14, cx);
-    nav(cx, |nav, cx| nav.go(on("0-chat"), cx));
-    let before = strip(cx).after.1.unwrap().size.width;
-    let question = json!([{ "id": "ask", "revision": 1, "status": "pending", "questions": [
-        { "id": "where", "header": "Where", "question": "Where does it keep them?",
-            "options": [{ "label": "Disk", "description": "" }] }] }]);
-    cx.update(|_, cx| {
-        cx.global_mut::<Measures>().0.clear();
-        let workspace = cx.model().workspace.clone();
-        let asks = |raw: &mut serde_json::Map<String, serde_json::Value>| {
-            let reply = &mut raw["messages"][1];
-            (reply["status"], reply["questions"]) = ("running".into(), question);
-        };
-        workspace.update(cx, |workspace, cx| {
-            workspace.change_chat("12-chat", asks, cx)
-        });
+    let names: Vec<String> = (0..14).map(|at| format!("{at}-chat")).collect();
+    let mut chats: Vec<_> = names
+        .iter()
+        .map(|id| chat(id, "14:00", json!({})))
+        .collect();
+    let reply = &mut chats[12]["messages"][1];
+    (reply["status"], reply["durationMs"]) = ("running".into(), json!(null));
+    let live = json!([{ "runId": "12-chat-run", "conversationId": "12-chat" }]);
+    let more = json!({ "answers": { "live_runs": live } });
+    let (staged, cx) = open(chats_of(chats, more), on("0-chat"), cx);
+    nav(cx, |nav, cx| {
+        for id in &names[1..] {
+            nav.go_as(on(id), How { apart: true }, cx);
+        }
+        nav.go(on("0-chat"), cx);
     });
-    // With nothing asking for another frame.
+    let before = strip(cx).after.1.expect("a count").size.width;
+    let question = json!({ "id": "ask", "revision": 1, "status": "pending", "questions": [
+        { "id": "where", "header": "Where", "question": "Where does it keep them?",
+            "multiSelect": false, "options": [{ "label": "Disk", "description": "" }] }] });
+    cx.update(|_, cx| cx.global_mut::<Measures>().0.clear());
+    let asks = json!({ "kind": "question", "question": question });
+    staged.says("12-chat-run", vec![asks]);
+    cx.run_until_parked();
+    // As it was drawn, with nothing asking for another frame.
     let now = cx.update(|_, cx| cx.global::<Measures>().0.get("tabs-after").copied());
     let now = now.expect("the count").size.width;
     assert!(now > before + px(14.), "{now:?} after {before:?}");
@@ -1062,17 +1069,9 @@ fn the_tab_that_shows_comes_back_as_it_is_asked_for(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(shows(cx), 7);
     assert!(is_clear(7, cx));
-    // A second press as it comes holds nothing back.
-    wheel(&own, (tabs(cx)[7].left() - to).as_f32(), cx);
-    let lies = tabs(cx)[7];
-    let at = point(lies.left() + lies.size.width * 0.6, lies.center().y);
-    cx.simulate_mouse_move(at, None, Modifiers::default());
-    cx.simulate_click(at, Modifiers::default());
-    cx.executor().advance_clock(Duration::from_millis(10));
-    cx.update(|window, cx| window.simulate_next_frame(cx));
-    cx.run_until_parked();
-    assert!(!is_clear(7, cx), "it is there already");
+    // Another press has its name changed, with the keyboard in the field for that alone.
     at_once([pressed_twice(at), let_go_twice(at)], cx);
+    assert_eq!(super::on(cx).as_deref(), Some("TextInput Name of the chat"));
     assert!(is_clear(7, cx));
     keys("escape", cx);
     // What is asked of the chat that shows, as of its side panel, moves nothing for whoever scrolled it away.

@@ -63,7 +63,6 @@ pub fn open(id: &str, cx: &mut App) {
 /// that run already.
 pub fn show(chat: &str, cx: &mut App) {
     Comparing::show(chat, cx);
-    crate::sidebar::reads(cx);
 }
 
 /// The chat that stands for `chat` where chats are gone to: the first run's of the comparison it is

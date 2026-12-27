@@ -797,11 +797,23 @@ impl Workspace {
         self.recent.retain(|(id, _)| !gone.contains(id));
         self.deleted.extend(gone.iter().cloned());
         for id in &gone {
-            self.whole.remove(id);
+            self.lose(id, cx);
             self.changes.chats.remove(id);
         }
         cx.emit(Told::Removed(gone));
         cx.notify();
+    }
+
+    /// The chat `id` is gone, which whoever waits until it is read has to hear.
+    fn lose(&mut self, id: &str, cx: &mut Context<Self>) {
+        let chat = self.whole.remove(id).and_then(|chat| chat.upgrade());
+        let Some(chat) = chat.filter(|chat| chat.read(cx).reading == Reading::Reading) else {
+            return;
+        };
+        chat.update(cx, |chat, cx| {
+            chat.reading = Reading::Failed("This chat is gone.".into());
+            cx.notify();
+        });
     }
 
     /// Whether the chat `id` was deleted in this window, rather than on another device.
@@ -918,7 +930,7 @@ impl Workspace {
                 if self.rows.remove(&id).is_some() {
                     self.order.retain(|known| *known != id);
                     self.recent.retain(|(known, _)| *known != id);
-                    self.whole.remove(&id);
+                    self.lose(&id, cx);
                     removed.push(id);
                 }
                 continue;

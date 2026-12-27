@@ -589,6 +589,8 @@ fn a_card_has_its_chat_read_once(cx: &mut TestAppContext) {
         },
     });
     let (staged, cx) = open(chats, more, cx);
+    // A row of two lines says what its chat does as well, and holds it for that.
+    cx.update(|_, cx| look::set("row.lines", 1, cx));
     looks_into("c0", cx);
     let is_held = |id: &str, cx: &mut VisualTestContext| {
         cx.update(|_, cx| cx.model().workspace.read(cx).held(id).is_some())
@@ -604,7 +606,10 @@ fn a_card_has_its_chat_read_once(cx: &mut TestAppContext) {
     let mut synced = staged.chat("b").unwrap();
     let again = json!({ "id": "again", "role": "assistant", "status": "running", "blocks": [],
         "runId": "again-run", "createdAt": NOW, "settings": synced["settings"] });
-    synced["messages"].as_array_mut().unwrap().push(again);
+    synced["messages"]
+        .as_array_mut()
+        .unwrap()
+        .push(again.clone());
     let taken = json!({ "chats": [{ "id": "b", "file": "synced", "chat": synced }] });
     staged.answers("adopt_chats", move |_| Ok(taken.clone()));
     cx.update(|_, cx| {
@@ -631,6 +636,26 @@ fn a_card_has_its_chat_read_once(cx: &mut TestAppContext) {
     let sent = staged.asked("send_message");
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0]["ask"]["conversationId"], "fails");
+
+    // Its reply ended there: no card reads it any more, and none keeps it.
+    let mut synced = staged.chat("b").unwrap();
+    let mut ended = again;
+    with(
+        &mut ended,
+        json!({ "status": "complete", "durationMs": 1000 }),
+    );
+    synced["messages"].as_array_mut().unwrap().push(ended);
+    let taken = json!({ "chats": [{ "id": "b", "file": "later", "chat": synced }] });
+    staged.answers("adopt_chats", move |_| Ok(taken.clone()));
+    cx.update(|_, cx| {
+        let client = cx.model().client.clone();
+        client.tell("studio-sync", &json!({ "chats": ["b"] }), cx);
+    });
+    settle(cx);
+    cx.executor().advance_clock(Duration::from_secs(16));
+    settle(cx);
+    assert_eq!(column("done", cx), ["a"]);
+    assert!(!is_held("b", cx));
 }
 
 /// A comparison stands by the run that speaks for it, whose steps, limit and failure are told, and it is read with
@@ -733,24 +758,36 @@ fn a_chat_opens_in_a_tab_of_its_own_where_that_is_asked(cx: &mut TestAppContext)
     assert_eq!((shown(cx), tabs(cx)), (b.clone(), vec![Place::Now, b, a]));
 }
 
-/// The failed reply goes before the next one is there: the chat has nothing new then, and is not told of as
-/// one that was read.
+/// The failed reply goes before the next one is there: the chat works in between, from the press on, and is not told
+/// of as one that was read. Where that cannot be saved it needs its user again.
 #[gpui_kit::test]
 fn one_that_is_tried_again_goes_straight_to_what_works(cx: &mut TestAppContext) {
     let chats = vec![chat("fails", "Test the store", "14:57", runs(json!({})))];
     let (staged, cx) = open(chats, json!({}), cx);
     staged.ends("fails-run", "error");
     settle(cx);
-    staged.holds("change_workspace");
     staged.holds("send_message");
-    went("fails");
-    click("now/again/fails", cx);
-    assert_eq!(column("needs", cx), ["fails"], "until that is saved");
-    staged.release("change_workspace", Ok(json!(0)));
-    // Before any time passes, though the app has yet to take it.
-    cx.run_until_parked();
-    assert_eq!(column("work", cx), ["fails"]);
-    assert_eq!(went("fails"), ["needs", "work"]);
+    for why in [Some("The disk is full."), None] {
+        staged.holds("change_workspace");
+        went("fails");
+        click("now/again/fails", cx);
+        assert_eq!(column("work", cx), ["fails"]);
+        match why {
+            Some(why) => staged.release("change_workspace", Err(why.into())),
+            // As the app does it, which has the chat without that reply then.
+            None => staged.goes_on("change_workspace"),
+        }
+        // Before any time passes, though the app has yet to take the message.
+        cx.run_until_parked();
+        let (to, sent) = match why {
+            Some(_) => (vec!["needs", "work", "needs"], 0),
+            None => (vec!["needs", "work"], 1),
+        };
+        assert_eq!(went("fails"), to);
+        assert_eq!(staged.asked("send_message").len(), sent);
+        settle(cx);
+        assert_eq!(went("fails"), to[to.len() - 1..]);
+    }
 }
 
 #[gpui_kit::test]

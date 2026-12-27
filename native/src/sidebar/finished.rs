@@ -41,6 +41,16 @@ pub struct Standing {
     updated_at: SharedString,
 }
 
+impl Standing {
+    fn of(state: State, chat: &Row) -> Self {
+        Self {
+            state,
+            archived: chat.archived,
+            updated_at: chat.updated_at.clone(),
+        }
+    }
+}
+
 /// Whether a reply first met now began in the session that started at `started`.
 pub fn began_since(reply: &Message, started: Millis, now: Millis) -> bool {
     let created = format::parse(&reply.created_at);
@@ -67,11 +77,7 @@ pub fn follow(
     monitored: bool,
     fresh: bool,
 ) -> (Standing, bool) {
-    let stands = |state: State| Standing {
-        state,
-        archived: chat.archived,
-        updated_at: chat.updated_at.clone(),
-    };
+    let stands = |state: State| Standing::of(state, chat);
     let was = last.map(|last| last.state);
     if was == Some(State::Finished) {
         return (stands(State::Finished), false);
@@ -111,6 +117,8 @@ struct Seen {
     run: SharedString,
     standing: Standing,
     sent: usize,
+    /// Its end was on screen since, before a look told what came of it.
+    read: bool,
 }
 
 /// The run each chat has not been read since it finished, or told its reader something.
@@ -123,8 +131,6 @@ pub struct Finished {
     /// a rewind brings them back.
     runs: HashMap<SharedString, Vec<Seen>>,
     marks: HashMap<SharedString, SharedString>,
-    /// The runs whose end was seen on screen before a look told what came of it, by their chats.
-    seen: HashMap<SharedString, SharedString>,
 }
 
 impl Finished {
@@ -150,7 +156,17 @@ impl Finished {
         // Its end is no news once that is told, though it is not on screen any more by then. That of a Monitor
         // which keeps it at work comes later.
         if let Some((run, State::Runs)) = self.due(chat, now) {
-            self.seen.insert(chat.id.clone(), run);
+            let seen = self.runs.entry(chat.id.clone()).or_default();
+            match seen.iter_mut().find(|seen| seen.run == run) {
+                Some(seen) => seen.read = true,
+                // It began and ended since the last look.
+                None => seen.push(Seen {
+                    run,
+                    standing: Standing::of(State::Runs, chat),
+                    sent: 0,
+                    read: true,
+                }),
+            }
         }
         self.marks.remove(&chat.id).is_some()
     }
@@ -212,16 +228,15 @@ impl Finished {
                 let stood = before.map(|before| before.state);
                 let was_due = stood.map_or(fresh, State::goes_on) && has_ended(reply);
                 changed |= was_due && !standing.state.goes_on();
-                let was_seen = self.seen.get(&chat.id) == Some(run);
-                if standing.state != State::Runs {
-                    self.seen.remove(&chat.id);
-                }
-                if (finishes || told) && !was_seen && !is_open(&chat.id) {
+                let was_read = last.is_some_and(|at| seen[at].read);
+                if (finishes || told) && !was_read && !is_open(&chat.id) {
                     unread = Some(run);
                 }
                 let run = run.clone();
                 let now = Seen {
                     run,
+                    // Until that is told.
+                    read: was_read && standing.state == State::Runs,
                     standing,
                     sent,
                 };
@@ -248,7 +263,6 @@ impl Finished {
         let before = self.marks.len();
         self.marks.retain(|chat, _| held(chat));
         self.runs.retain(|chat, _| held(chat));
-        self.seen.retain(|chat, _| held(chat));
         self.marks.len() != before
     }
 }
@@ -521,6 +535,30 @@ mod tests {
             talk.set("status", "complete".into());
             assert_eq!(reader.look(&[&talk], None), ["a"]);
         }
+    }
+
+    /// That one was read is remembered of that one alone: another that ran before it was judged is news as it ends,
+    /// and a rewind which brings the first back brings no news.
+    #[test]
+    fn what_was_read_is_no_news_after_a_rewind() {
+        let mut reader = Reader::new();
+        let mut talk = chat("a", "running", TIME);
+        reader.look(&[&talk], None);
+        talk.set("status", "complete".into());
+        reader.monitored = None;
+        reader.look(&[&talk], None);
+        reader.read(&talk);
+        let first = talk.clone();
+        talk.replies.push(reply("next", "running", TIME));
+        reader.monitored = Some(false);
+        assert!(reader.look(&[&talk], None).is_empty());
+        talk.set("status", "complete".into());
+        assert_eq!(reader.look(&[&talk], None), ["a"]);
+        assert!(reader.look(&[&first], None).is_empty());
+        // One that began and ended between two looks, and was read.
+        let quick = chat("quick", "complete", TIME);
+        assert!(!reader.read(&quick));
+        assert!(reader.look(&[&first, &quick], None).is_empty());
     }
 
     /// A chat that was due is drawn anew once it is not, though no mark came: on screen, and marked before.

@@ -21,6 +21,8 @@ use std::collections::{HashMap, HashSet};
 enum Doing {
     Changes,
     Copies,
+    /// Its last message is answered again: the reply that failed goes, and another comes.
+    Answers,
 }
 
 /// The chats whose history changes now, and those being copied.
@@ -38,7 +40,19 @@ pub fn is_busy(chat: &str, cx: &App) -> bool {
 }
 
 pub fn is_changing(chat: &str, cx: &App) -> bool {
-    doing(chat, cx) == Some(Doing::Changes)
+    matches!(doing(chat, cx), Some(Doing::Changes | Doing::Answers))
+}
+
+pub fn is_answering(chat: &str, cx: &App) -> bool {
+    doing(chat, cx) == Some(Doing::Answers)
+}
+
+pub fn answers(chat: &SharedString, cx: &mut App) {
+    begin(chat, Doing::Answers, cx);
+}
+
+pub fn answered(chat: &SharedString, cx: &mut App) {
+    end(chat, cx);
 }
 
 fn begin(chat: &SharedString, doing: Doing, cx: &mut App) {

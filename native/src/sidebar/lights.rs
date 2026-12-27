@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     format::{self, Millis},
+    history,
     kit::{El, el, icon},
     look::{HasLook, arranged::Group},
     model::{
@@ -212,12 +213,15 @@ pub fn voice(id: &SharedString, cx: &mut App) -> Option<Row> {
     let (board, watch) = (board(cx), watch(cx));
     let workspace = cx.model().workspace.read(cx);
     let (row, board) = (workspace.row(id)?, board.borrow());
+    let runs = board.compared.runs(id);
+    if runs.len() == 1 {
+        return Some(row.clone());
+    }
     let voice = board.compared.voice(row, |id| workspace.row(id), cx.now());
     if voice.id != row.id || row.running().is_some() || limits::at_limit(row, cx.now()) {
         return Some(voice.clone());
     }
-    let unseen = board.compared.told_by(id);
-    let unseen = unseen.iter().filter(|run| watch.read(cx).is_unread(run));
+    let unseen = runs.iter().filter(|run| watch.read(cx).is_unread(run));
     let unseen: Vec<&Row> = unseen.filter_map(|run| workspace.row(run)).collect();
     let failed = unseen.iter().find(|run| has_failed(run));
     Some(failed.or(unseen.first()).copied().unwrap_or(row).clone())
@@ -248,10 +252,9 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
     let shows_plan = cx.own().row.plan;
     let board = board.borrow();
     let runs = board.compared.runs(id);
-    let told = board.compared.told_by(id);
     let mail = board.mail.get(id).and_then(|mail| written(mail, workspace));
     drop(board);
-    let unread = told.iter().any(|run| watch.read(cx).is_unread(run));
+    let unread = runs.iter().any(|run| watch.read(cx).is_unread(run));
     let lit = |state: State, why: String| Light::new(Some(state), why, mail.clone());
     let still = |why: String| Light {
         plan: Progress::of_waiting(&voice).filter(|_| shows_plan),
@@ -260,6 +263,10 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
     let reply = voice.running();
     if reply.is_some_and(Message::awaits_answer) {
         return lit(State::Asks, "Waits for you".into());
+    }
+    // What failed is gone from it before its next reply is there: it works from the press that asked for that.
+    if runs.iter().any(|run| history::is_answering(run, cx)) {
+        return lit(State::Works, "Working".into());
     }
     if reply.is_none() && limits::at_limit(&voice, now) {
         let until = limits::limited_until(&voice).unwrap_or(now);

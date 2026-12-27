@@ -14,7 +14,7 @@ use super::{
     standing::{self, can_send},
 };
 use crate::{
-    format,
+    format, history,
     model::{
         Chat, HasModel, Letter, Location, Mention, Message, Place, Provider, Reading, Scratch,
         Sent, SkillReference, names, naming, new_id, settings::Worktree, settings::list_of,
@@ -24,8 +24,8 @@ use crate::{
     workflows::{self, Begun},
 };
 use agent_studio_core::sends::limits::CONTINUE;
-use futures::channel::oneshot;
-use gpui_kit::{App, Entity, SharedString, Task};
+use futures::{channel::oneshot, future::BoxFuture};
+use gpui_kit::{App, AsyncApp, Entity, SharedString, Task};
 use serde_json::{Map, Value, json};
 
 /// What Codex's own app sends as its user has a plan implemented.
@@ -39,6 +39,9 @@ const NO_COMPACTION: &str = "Compaction needs an idle chat without attachments, 
     any account switch or rewind.";
 /// How much of a first message names its chat until a model does.
 const TITLE: usize = 80;
+
+/// A change of a chat that is being saved.
+type Saving = BoxFuture<'static, Result<(), String>>;
 
 /// A message as it goes out.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -489,51 +492,110 @@ pub fn says(sending: Task<Result<Sent, String>>, cx: &mut App) {
     .detach();
 }
 
-/// Does `what` once `chat` is read, for which it is held until then.
-fn once_read(chat: Entity<Chat>, what: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+/// Waits until `chat` is read, which was asked for, and answers why where it cannot be.
+async fn once_read(chat: &Entity<Chat>, cx: &mut AsyncApp) -> Result<(), SharedString> {
     let (tells, told) = oneshot::channel();
     let mut tells = Some(tells);
-    let hears = cx.observe(&chat, move |chat, cx| {
-        if chat.read(cx).reading != Reading::Reading
-            && let Some(tells) = tells.take()
-        {
-            let _ = tells.send(());
+    let mut hears = move |chat: Entity<Chat>, cx: &mut App| {
+        let read = match chat.read(cx).reading.clone() {
+            Reading::Reading => return,
+            Reading::Whole => Ok(()),
+            Reading::Failed(why) => Err(why),
+        };
+        if let Some(tells) = tells.take() {
+            let _ = tells.send(read);
         }
+    };
+    let follows = cx.update(|cx| {
+        hears(chat.clone(), cx);
+        cx.observe(chat, hears)
     });
-    cx.spawn(async move |cx| {
-        if told.await.is_ok() {
-            cx.update(what);
-        }
-        drop((hears, chat));
-    })
-    .detach();
+    let read = told.await;
+    drop(follows);
+    read.unwrap_or(Ok(()))
 }
 
 /// Answers the chat's last message again: after a reply that failed or was stopped, which goes, or
-/// which stays with what it was told while it ran, or already told (`send(true)`).
+/// which stays with what it was told while it ran, or already told (`send(true)`). Nothing else goes to
+/// the chat until its next reply is there, not for a second press either.
 pub fn retry(chat: &SharedString, cx: &mut App) {
     if !can_send(chat, cx) {
         return;
     }
     let workspace = cx.model().workspace.clone();
     let row = workspace.read(cx).row(chat).cloned();
-    let Some(row) = row else { return };
-    let last = row.last().filter(|last| last.is_reply()).cloned();
-    let compact = last.as_ref().is_some_and(|last| last.compact);
-    if compact && !can_compact(chat, cx) {
+    let Some(last) = row.map(|row| row.last().cloned()) else {
+        return;
+    };
+    let compacts = last.as_ref();
+    let compacts = compacts.is_some_and(|last| last.is_reply() && last.compact);
+    if compacts && !can_compact(chat, cx) {
         return tell(NO_COMPACTION, cx);
     }
-    let held = workspace.update(cx, |workspace, cx| workspace.hold(chat, cx));
-    let Some(held) = held else { return };
-    // Nobody may have opened it since it failed, and what it answers is in its messages.
-    match held.read(cx).reading.clone() {
-        Reading::Whole => {}
-        Reading::Reading => {
-            let chat = chat.clone();
-            return once_read(held, move |cx| retry(&chat, cx), cx);
+    let held = workspace.update(cx, |workspace, cx| {
+        let held = workspace.hold(chat, cx)?;
+        if matches!(held.read(cx).reading, Reading::Failed(_)) {
+            // It may be there by now.
+            held.update(cx, |chat, cx| {
+                chat.reading = Reading::Reading;
+                cx.notify();
+            });
+            workspace.read_again(chat);
         }
-        Reading::Failed(why) => return tell(why, cx),
+        Some(held)
+    });
+    let Some(held) = held else { return };
+    history::answers(chat, cx);
+    let chat = chat.clone();
+    cx.spawn(async move |cx| {
+        let letter = again(&chat, &held, last, cx).await;
+        cx.update(|cx| {
+            // Its reply is there in the same moment, or what failed is as it was.
+            let sending = letter.map(|letter| letter.map(|letter| deliver(&chat, letter, cx)));
+            history::answered(&chat, cx);
+            match sending {
+                Ok(Some(sending)) => says(sending, cx),
+                Ok(None) => {}
+                Err(why) => tell(why, cx),
+            }
+        });
+    })
+    .detach();
+}
+
+/// What has the last message of `chat` answered again, once the chat is read, since nobody may have opened it since
+/// `last` failed, and once that is gone from it. Nothing where it went on meanwhile, as on another computer.
+async fn again(
+    chat: &SharedString,
+    held: &Entity<Chat>,
+    last: Option<Message>,
+    cx: &mut AsyncApp,
+) -> Result<Option<Letter>, SharedString> {
+    once_read(held, cx).await?;
+    let goes = cx.update(|cx| goes_again(chat, held, last, cx));
+    let Some((letter, edited)) = goes else {
+        return Ok(None);
+    };
+    if let Some(edited) = edited {
+        edited.await?;
     }
+    Ok(Some(letter))
+}
+
+/// The letter of `again`, and the change that takes `last` out of its chat where that goes.
+fn goes_again(
+    chat: &SharedString,
+    held: &Entity<Chat>,
+    last: Option<Message>,
+    cx: &mut App,
+) -> Option<(Letter, Option<Saving>)> {
+    let workspace = cx.model().workspace.clone();
+    let ends = workspace.read(cx).row(chat)?.last();
+    if ends.map(|ends| &ends.id) != last.as_ref().map(|last| &last.id) {
+        return None;
+    }
+    let last = last.filter(Message::is_reply);
+    let compact = last.as_ref().is_some_and(|last| last.compact);
     let whole = held.read(cx);
     let attempt = last.as_ref().and_then(|last| whole.message(&last.id));
     let again = attempt.and_then(|attempt| {
@@ -579,19 +641,7 @@ pub fn retry(chat: &SharedString, cx: &mut App) {
             })
         })
     });
-    let chat = chat.clone();
-    cx.spawn(async move |cx| {
-        if let Some(edited) = edited
-            && let Err(error) = edited.await
-        {
-            return cx.update(|cx| tell(error, cx));
-        }
-        cx.update(|cx| {
-            let sending = deliver(&chat, letter, cx);
-            says(sending, cx);
-        });
-    })
-    .detach();
+    Some((letter, edited))
 }
 
 /// Sends a chat a usage limit stopped on, as its plan would once the limit resets. What its user queued

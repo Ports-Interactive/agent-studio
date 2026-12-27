@@ -71,23 +71,15 @@ impl Compared {
             .unwrap_or(chat)
     }
 
-    /// The chats the row `chat` stands for: itself, or every run of its comparison.
+    /// The chats the light of `chat` tells of: itself, or every run of the comparison whose row it is. A later run
+    /// has no row and shows by itself alone.
     pub fn runs(&self, chat: &SharedString) -> Vec<SharedString> {
-        match self.of(chat) {
+        match self.of(chat).filter(|_| !self.is_later_run(chat)) {
             Some(comparison) => {
                 let runs = comparison.runs.iter();
                 runs.map(|run| run.conversation_id.clone()).collect()
             }
             None => vec![chat.clone()],
-        }
-    }
-
-    /// The chats whose news the light of `chat` tells: those its row stands for, and of a later run, which has none
-    /// and shows by itself, its own.
-    pub fn told_by(&self, chat: &SharedString) -> Vec<SharedString> {
-        match self.is_later_run(chat) {
-            true => vec![chat.clone()],
-            false => self.runs(chat),
         }
     }
 

@@ -83,8 +83,8 @@ pub fn look_again(cx: &mut App) {
     lists(cx).update(cx, |_, cx| cx.notify());
 }
 
-/// Has what is on screen read, where more of it shows though the window went nowhere: a comparison stands whole again
-/// in the place of its first run alone.
+/// Has what is on screen read, where that is another though the window went nowhere: one run of a comparison shows by
+/// itself in the place of all, or all of them again in its.
 pub fn reads(cx: &mut App) {
     watch(cx).update(cx, |watch, cx| watch.reads(cx));
 }

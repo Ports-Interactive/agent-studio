@@ -875,24 +875,33 @@ fn a_comparison_is_read_as_far_as_it_shows(cx: &mut TestAppContext) {
     let light = |id: &'static str, cx: &mut VisualTestContext| {
         cx.update(|_, cx| light_of(&id.into(), cx).state)
     };
+    // Which of its runs hold something new.
+    let news = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let watch = crate::sidebar::pending_watch(cx).read(cx);
+            ["a", "b", "d"].map(|run| watch.is_unread(run))
+        })
+    };
     let (new, works) = (Some(LightState::Done), Some(LightState::Works));
     click("chat:a", cx);
     click("run-0/open", cx);
-    for run in ["b-run", "d-run"] {
+    for (run, ended) in [
+        ("b-run", [false, true, false]),
+        ("d-run", [false, true, true]),
+    ] {
         staged.ends(run, "complete");
+        settle(cx);
+        assert_eq!(news(cx), ended, "the first alone showed");
     }
-    settle(cx);
-    assert_eq!(light("a", cx), new, "the first alone showed as they ended");
+    assert_eq!(light("a", cx), new);
     click("chat:c", cx);
     assert_eq!(
         light("a", cx),
         new,
         "and is all that was read as it was left"
     );
-    // One that shows by itself tells of itself alone, and is read alone.
     click("chat:a", cx);
-    assert_eq!(light("a", cx), None);
-    assert_ne!(light("b", cx), works);
+    assert_eq!((light("a", cx), news(cx)), (None, [false; 3]));
 
     cx.update(|_, cx| {
         for id in ["b", "d"] {
@@ -900,16 +909,19 @@ fn a_comparison_is_read_as_far_as_it_shows(cx: &mut TestAppContext) {
         }
     });
     settle(cx);
+    // One that shows by itself tells of itself alone, and is read alone.
     click("run-1/open", cx);
     assert_eq!(shown(cx).as_deref(), Some("b"));
     let sent = staged.asked("send_message");
     let run = |at: usize| sent[at]["ask"]["runId"].as_str().unwrap().to_owned();
-    staged.ends(&run(1), "complete");
-    settle(cx);
     assert_eq!((light("a", cx), light("b", cx)), (works, works));
     staged.ends(&run(0), "complete");
     settle(cx);
+    assert_eq!((light("a", cx), light("b", cx)), (works, None));
+    staged.ends(&run(1), "complete");
+    settle(cx);
     assert_eq!((light("a", cx), light("b", cx)), (new, None));
+    assert_eq!(news(cx), [false, false, true]);
     click("of-comparison", cx);
     assert_eq!(light("a", cx), None);
 

@@ -1,5 +1,24 @@
 # Verification — 2026-09-08
 
+## A chat opens in the tab that shows — 2026-12-26
+
+The user, on 2.0.2: "Instead of opening many tabs by default everytime I create or open a new chat, can you "resuse"/swap in place the tab by default?"
+
+- Cause: the design looked into chats in one passing tab, which stayed for good once something was sent in it. So each chat they worked in left a tab, and the next one opened another. Their own window had 17 of them, all kept that way.
+- Change: whatever is gone to takes the room of the tab that shows, whatever was done there: a chat pressed in a list, found, told of by an alert or stepped to by a key, a new one by + or Ctrl+N, the chat its first message makes, and a page (`Nav::show_in_tab`, `native/src/model/nav.rs`). A chat that is open in another tab shows there.
+- A tab of its own is asked for, as before: Ctrl or the middle button on a chat, "Open in a tab", or the + beside the tabs, which is called New tab now, since it is not what Ctrl+N does.
+- Keep open, in a tab's menu, still holds one: it gives its room to none, shows a pin, and the same entry lets go of it, which nothing did. What is gone to from there takes the room of the tab that showed last.
+- A page that took a chat's room gives it back as it closes. Without that the × of Settings, or Ctrl+W there, would have ended at Now, where it led back to the chat until today.
+- The passing tab of before is a choice still (Customize, "A press in the list": The same tab, One passing tab, A tab each), and the device keeps of each tab both that it was kept and that it was used, so that the choice can be changed either way. Tabs saved by 2.0.2 count as used, since nothing told apart which of them were asked to stay.
+- Mended on the way: a chat, screen or workflow that was deleted while what took its place was open in another tab left its own tab behind, called Gone.
+- The design's page has the same tabs, menu and choices (`side.js`, `studio.js`), so that the two are still pictured alike, and two places more to compare: `kept`, a tab that is kept open, and `tabs`, their part of Customize.
+- Tests: in `Nav`, a place that takes the room of the one that shows, a tab that is kept open, a page that gives a chat its room back, what is gone, places looked into in passing, and the tabs of the last start, of 2.0.2 too; in the whole window, a chat that is opened, a new one by its button and by Ctrl+N and the chat its first message makes, all in the one tab after something was queued and sent in it, tabs asked for with the middle button and the +, Keep open and back from the menu, and the three choices one after another. All 1,821 tests of `native` pass on the merged code, 22 opt-in ones ignored.
+- Lint and format: Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; the unit tests that read the documents, the rules and the native sources.
+- Beside the design, `chat`, `kept`, `tabs` and `behavior` of `dump.mjs` and `window.mjs`: 0.3% of the pixels of the tabs differ and 1.0% of Customize's. Looked at as well, in the window: a kept tab under the pointer, its menu, and the same in Paper and in pixels.
+- The real app on a desktop nobody sees: `native-window-smoke` starts now with the three tabs of a window of 2.0.2, each kept. A chat, Ctrl+N and Settings took turns in the one that showed, Ctrl+W gave the chat its room back, and the next start had the same three. `native-reply-smoke`, in which a real Claude answered the first message of a new chat, and `native-composer-smoke` pass too. The last did not come to the message box within its 20 seconds the first time, beside five builds, where its picture shows the window as it should be, and passed on the same build right after.
+- Mine to choose, and not confirmed: pages take a chat's room too, and not only chats; a tab asked for by itself is one like any other and gives its room once it shows; a press twice on a row or a tab keeps nothing any more, but where places are looked into in passing; tabs that are open stay open with the update, where "Close the others" in a tab's menu puts them away.
+- 1.x and the phone's Viewer have no tabs.
+
 ## What its user puts away leaves no room in the sidebar of 2.0 — 2026-12-26
 
 The user: "I noticed that dismissing and closing chats, etc keeps the layout for a long time rather than reducing in size immediatelly, which is related to the virtual space I asked in the past, can you investigate and fix that?"

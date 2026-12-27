@@ -1,5 +1,33 @@
 # Verification — 2026-09-08
 
+## A chat of 2.0 follows its end whatever is pressed in it — 2026-12-26
+
+The user, on 2.0.2: "I noticed that everytime I click anywhere on the chat it stop automatically scrolling even though I'm still "full scrolled" at the bottom".
+
+- Seen as they said it: in the real window of 2.0.2 on a desktop nobody sees, over a real Haiku reply that runs one command after another, the first click in the chat left it standing there while the reply went on below.
+- It had four causes, of which the first three were each seen in a test of a whole window over the code before:
+  - Since 2.0.2 a chat moves up slowly with what is new, so that while its reply works it is on the way to its end, and short of it, nearly all the time. A press, any key in the chat such as Ctrl+C, and the wheel turned down each ended that way, as a press in 1.x ends the glide to a message just sent, and a chat more than 2 pixels short of its end then counted as one its reader had left.
+  - What a reply does shows every 3.2 seconds, and the timer for it told the chat of that as of something its reader had opened. After a click in a chat at rest, the next steps were taken for what the click had opened, and what one opens is read where it is.
+  - The output a step shows of its own is read as the step comes, and was told as something its reader had waited for, in every message they had pressed anything in. So a click in a reply also ended the following long after, with the next search whose results took more room than was kept for them.
+  - The log of a screen's job never said that what it prints comes by itself.
+- Found on the way, in the same code, and mended with it:
+  - A few words said on the way counted as a text longer than the view as soon as the steps after them were longer than that: the chat stayed with those words while the reply went on out of sight, without a way back to its end.
+  - Whoever stood at the end of a text longer than the view, as of an answer still being written, stayed there as it went on.
+  - The way back to the end led nowhere from within such a text, and only to its beginning from above it, also where the text was not known of yet.
+  - "The chat moves on: Slowly, by the page" went on to the very end instead of by a page.
+  - A long text that began while the chat was going fast was run past by up to 50 pixels.
+  - A message box that grew pushed the beginning of a long text out of sight while its reader read that.
+  - Far down a chat, one turn of the wheel in some dozens began with a step a hair up, for a scroll has its place in 32 bits, and so left the end. Holding the scrollbar's thumb still at its bottom did too.
+  - On a display at 100% or 125% a chat at rest could ask for frames for ever, for its end rests up to a pixel lower than its view.
+  - A scrollbar whose button came up while something else showed in its place held on to the pointer.
+- Change (`native/src/chat/column`, `work/opened.rs`, `work/outputs.rs`, `chat/recall.rs`, `ui/scroll.rs`): only scrolling up, and opening something that takes the end out of sight, has a chat stay where it is. While a button of the mouse is down nothing moves under it, as in the design, and then the chat goes on. What a reader opened and what came by itself are counted apart where they come from, and only the first is theirs. A long text is gone along with until it begins at the top of the view, and which of its beginning and its end the reader is at is remembered by its name. The rules are in `.claude/rules/native-app.md`.
+- Review: an agent that had not seen the change traced eight wrong results in the code, four of which the change itself had brought: a long answer ran past its own beginning as it was written, as did one read from there in a view that got wider; a page that turned as its reply ended left the chat short of its end; and opening a step laid out every row above it. Each has a test that failed over the code it had read.
+- Tests: `chat/tests/pressed.rs` clicks, double-clicks, chooses text, copies it, presses the right button, turns the wheel down and scrolls by a key in a whole window, on the way to the end and at rest, writes a long answer line by line, and lets go of a button where the window does not hear of it. `column/state/sessions.rs` plays random sessions of a reply that goes on by itself and a reader who does all kinds of things, 900 with every run: 60,000 more of each of the three ways a chat goes on passed. They found the braking, the message box and the thumb above. Of 28 ways to break the logic on purpose each was noticed by one of its fixed tests.
+- Checks: `cargo fmt --check`, both Clippy runs, the check for macOS and all 1,787 tests of the window on the merged code; `npm run check` and 1,815 unit tests; and, for the page 2.0 has too, 58 browser tests in Edge of following, the end, blank space, places, tool output and snoozing, 41 of them again on the last merge, and 10 of following in WebKit.
+- In a real window: `node scripts/native-follow-smoke.mjs`, which has Haiku write a list longer than the window and then clicks in the chat of its working reply about once a second. The window of 2.0.2 failed it after one to four clicks. With the change it was clicked 74 times, half of them on what the commands had printed, and came to the end; turned up it stayed, and the way back led to the end. That build was from before the last merges, which leave the column as it was.
+- Not exercised: a touchpad and a touch screen; macOS and Linux beyond the type check.
+- Mine to choose, and not confirmed by the user: turning the wheel down on the way keeps following, while going down by hand within a text longer than the view reads on there until its end is reached; and a message box that grows covers the end of such a text rather than push its beginning away, which the design does.
+
 ## A rewind leaves what is open beside the chat in 2.0 — 2026-12-26
 
 The user, on 2.0.2: "On rewind it seems like it's closing the opened artifact, can you investigate that, if that's the case, fix it?"
@@ -316,6 +344,16 @@ The user: "the chat "Unexepcted Images Appearing Before Chat Ends" stuck all oth
   - In real windows on a desktop nobody sees: `native-window-smoke`, and `native-reply-smoke`, where a real Claude runs a command through the gate. The second passed whole four times in eight. Three times a window did not come, or did not answer, within 20 seconds, with the computer at 100% CPU: the app's own report of one shows its window thread inside Windows' UI Automation (`a11y_init`), waiting for another process, which nothing here touches. Once Haiku answered with one of the two words it was asked for.
 - Not exercised: a server inside WSL; a day of several chats with it, which only the next beta brings.
 - Mine to choose, and not confirmed by the user: the 20 seconds and the minute; that builds, tests and pipelines tell nobody, however long they take; that a Monitor which only watches goes on; that a chat that handed over waits before the others do.
+
+## A press leaves a chat with its end, on the way to a message just sent — 2026-12-26
+
+The user reported, of the 2.0 window: "I noticed that everytime I click anywhere on the chat it stop automatically scrolling even though I'm still "full scrolled" at the bottom". There it had four causes, which the branch `2.0` records. One of them is 1.x's as well, though only for the 0.7 seconds in which a chat glides to a message its user sent.
+
+- Cause: any press or key in the conversation ended that glide where it was, and with it the following: the chat stood short of its end, and its reply went on below the view. The wheel turned down did the same, unless it came all the way.
+- Change (`+page.svelte`, `seen-end.ts`): a press holds the glide still while the button is down, so that it meets what it was meant for, and lets it go on after. A key that scrolls nothing does nothing to it, and the wheel or a key turned down hastens it. The wheel or a key turned up, the scrollbar, a touch that scrolls, find in page and something opened on the way end it as before. What was opened is told by how much longer the conversation became since the click (`virtual-space.ts`), so closing something on the way goes on too.
+- Tests: `chat-follow.spec.ts` presses, taps on a phone, turns the wheel down and presses a key within a frame of the glide, and opens a reply's usage, each in Edge and WebKit. On the code before, the press and the key left the chat short of its end in both.
+- Checks: `npm run check`; the unit tests of what changed with the two that read the whole source; and 133 browser tests in Edge and WebKit that scroll a chat, expand something in it or follow it, the Viewer's on its production build among them. One of the Viewer's in WebKit did not show its sign-in page within 5 seconds in 3 of 5 runs, on a computer that 17 chats worked on, and passed otherwise.
+- Not exercised: a real iPhone, for which WebKit with touch stood in.
 
 ## A page server that a build left working for nobody — 2026-12-25
 

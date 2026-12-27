@@ -7,7 +7,7 @@ use super::{
     column::{Follows, Handle, Lies, Messages, Place, column},
     find::{Ask, Finder},
     message, point_at,
-    recall::Recalls,
+    recall::{Changes, Recalls},
     story,
 };
 use crate::{
@@ -374,7 +374,7 @@ impl MessageList {
         cx.notify();
     }
 
-    /// Goes to the end and follows it.
+    /// Shows the end and follows it.
     pub fn jump_to_end(&self) {
         self.handle.with(|column| column.follow_end());
     }
@@ -578,7 +578,7 @@ pub struct Shown {
     /// How many chats its agent started, whose cards its replies show.
     started: usize,
     /// How often something of it was opened or closed, or came and went.
-    recalled: u64,
+    recalled: Changes,
     /// Marks the words it finds.
     finder: Option<Entity<Finder>>,
 }
@@ -627,9 +627,12 @@ impl Messages for Shown {
         hash.finish()
     }
 
-    fn changes(&self, at: usize, _: &SharedString, cx: &mut App) -> u64 {
+    fn changes(&self, at: usize, id: &SharedString, cx: &mut App) -> u64 {
         let messages = &self.chat.read(cx).messages;
-        messages.get(at).map_or(0, |message| message.changes)
+        let own = messages.get(at).map_or(0, |message| message.changes);
+        // Each only ever counts up.
+        own.wrapping_add(work::came(id, cx))
+            .wrapping_add(self.recalled.came)
     }
 
     fn but_words(&self, cx: &App) -> Option<(EntityId, u64)> {
@@ -637,8 +640,7 @@ impl Messages for Shown {
     }
 
     fn opened(&self, _: usize, id: &SharedString, cx: &mut App) -> u64 {
-        // Each only ever counts up.
-        work::generation(id, cx).wrapping_add(self.recalled)
+        work::opens(id, cx).wrapping_add(self.recalled.opened)
     }
 
     fn arrived(&self, _: usize, id: &SharedString, cx: &mut App) -> u64 {

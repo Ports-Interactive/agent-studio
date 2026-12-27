@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     look,
     testing::{focused, keys},
+    work,
 };
 
 fn begun(cx: &mut TestAppContext) -> Shown<'_> {
@@ -70,6 +71,51 @@ fn a_command_shows_what_it_prints_once_it_ended(cx: &mut TestAppContext) {
         ),
         (&json!(RUN), &json!("git"), &json!("c1"))
     );
+}
+
+/// What a step shows of itself is read as well, and is nothing its reader opened: a chat stays where they
+/// opened something, and goes on with anything else.
+#[gpui_kit::test]
+fn what_arrives_is_its_readers_where_they_opened_the_step(cx: &mut TestAppContext) {
+    let mut shown = begun(cx);
+    shown.app.holds("read_tool_output");
+    let ran = |id: &str| vec![tool(command(id, "git log", returned(2)))];
+    fn arrives(shown: &mut Shown) -> [u64; 2] {
+        shown
+            .app
+            .release("read_tool_output", Ok(output("one\ntwo")));
+        settle(shown.cx);
+        let count = |cx: &gpui_kit::App| [work::arrived(REPLY, cx), work::came(REPLY, cx)];
+        shown.cx.update(|_, cx| count(cx))
+    }
+    shown.says(ran("first"));
+    assert_eq!(arrives(&mut shown), [0, 1]);
+    // One that was opened while it was still read.
+    shown.says(ran("second"));
+    shown.click(&part("tool:second"));
+    assert_eq!(arrives(&mut shown), [1, 1]);
+    shown.says(ran("third"));
+    assert_eq!(arrives(&mut shown), [1, 2]);
+}
+
+/// All that a Work history holds shows for its reader opened that.
+#[gpui_kit::test]
+fn what_arrives_in_an_opened_history_is_its_readers(cx: &mut TestAppContext) {
+    let blocks = vec![
+        block(command("git", "git log", returned(2))),
+        answer("Done."),
+    ];
+    let mut shown = open(vec![asked("ask"), reply("complete", blocks, json!({}))], cx);
+    shown.app.holds("read_tool_output");
+    shown.click(&part("history"));
+    shown
+        .app
+        .release("read_tool_output", Ok(output("one\ntwo")));
+    settle(shown.cx);
+    shown.cx.update(|_, cx| {
+        let count = [work::arrived(REPLY, cx), work::came(REPLY, cx)];
+        assert_eq!(count, [1, 0]);
+    });
 }
 
 #[gpui_kit::test]

@@ -152,7 +152,7 @@ fn add_up(
                     cx.background_spawn(async move { drop(before) }).detach();
                 }
             }
-            opened::moved(&of, cx);
+            opened::comes(&of, cx);
         });
     })
     .detach();

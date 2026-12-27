@@ -6,7 +6,7 @@ use crate::{
     model::{ActivityStatus, FilePatch, Message, Tool},
     work::{
         action::{self, Beside},
-        lane::Lane,
+        lane::{self, Lane},
         outcome::{self, Outcome},
     },
 };
@@ -27,7 +27,7 @@ pub fn flips(
 
 /// The name a call is open under.
 pub fn opened(tool: &Tool) -> SharedString {
-    format!("tool:{}", tool.id).into()
+    lane::name_of(&tool.id)
 }
 
 /// The sign of an entry, on the line that runs along them all.

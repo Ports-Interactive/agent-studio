@@ -1,5 +1,42 @@
 # Verification — 2026-09-08
 
+## What its user puts away leaves no room in the sidebar of 2.0 — 2026-12-26
+
+The user: "I noticed that dismissing and closing chats, etc keeps the layout for a long time rather than reducing in size immediatelly, which is related to the virtual space I asked in the past, can you investigate and fix that?"
+
+- Looked for with a sidebar of cards, pinned chats, drafts, sub-agents and sub-chats in three folders, in the whole window: 40 things a user does or that happen by themselves, each followed by what was left blank. Moving a chat to History, snoozing, pinning, deleting and discarding left nothing. What did:
+  - **Each card under Back again** that was put away left its own height blank beneath the box, whichever of its buttons did it: 31 px, 46 with a second line, 242 for five one after another, for as long as the pointer stayed in the list. The box is one line of the list for all its cards, which was known by no chat, so the list took it for something that went by itself.
+  - The sub-agents of a reply its user stops, 84 px for three.
+  - What left by itself while the pointer was elsewhere had nothing to close it: the pointer had to come to the list and leave it, or another chat to show. So did room at the end of a scrolled list, which stayed until that was scrolled.
+- Now (`native/src/sidebar/list`; the rules are in `.claude/rules/sidebar.md`):
+  - What the user does closes up at once: a card with the next one under the pointer, a reply they stop, a run they stop or delete.
+  - What leaves by itself holds its place as before, but not for long: until 0.3 s after the pointer left the list, for a second of calm where it was elsewhere, or for five in which it rests in the list, around the row it is on, which never moves. The room at the end closes with the rest.
+- Why a second: of the 633 sub-agents and sub-chats that ended in the user's chats in two weeks, the next took the room of 0.5% within ten seconds and of 3.8% within a minute, and of 35% never. A list that waits longer moves hardly less: 45 times a day at once, 44 after a second, 42 after ten, 33 after a minute.
+- Seen in the real window's picture of it, and mended before it went out: as the last card goes, the first row comes up with its own button where the card's cross was, so one click too many put a chat away, or would have discarded a draft. Clicks that go on right after ones that put something away act on what is alike alone now.
+- Found on the way, and mended: Undo of Snooze again ended the snooze, so that the card did not come back.
+- Tests: 14 new ones, of the list's own logic, whose random lists now hold cards too and are rested at (2.4 million changes in the long run), and in the whole window: each button of a card, the keyboard and a card's own chat; a reply and a run that are stopped; the calm, the rest, an open menu, the scrolled list, the keyboard's way and its end. Two that held the end of the list to stay after the pointer left say the opposite now. Each of 20 parts of the change switched off by itself fails one, four of which nothing had noticed at first.
+- Checks on the merged code, on Windows 11, beside other chats' builds: all 1,814 of `native`, 22 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; `native-window-smoke`.
+- In the real window, on a desktop nobody sees (`native-window-smoke`, a new step): with the pointer on the cross of the only card, what is beneath came up by 116 pixels of the display at once, and nothing moved in the six seconds after.
+- Choices of mine, not confirmed: the second and the five; that a row under a resting pointer stays, and with it room above it where the list begins; that the end of the list comes down once the pointer left.
+- Not exercised: a Mac, and a day of real work with it. 1.x's page and the phone have none of this room.
+
+## A chat that waits keeps the steps of its plan, on 2.0 — 2026-12-26
+
+The user, once the marks below were in: "Could you also update the waiting icon with the steps as well?"
+
+- Change (`native/src/sidebar/lights.rs`, `marks.rs`, `native/look`): the grey dot of a chat that waits has the ring of its plan around it, in grey, wherever its light shows, and its tile in Now the bar of the steps. That goes for a reply that waits itself, as for a build slot, and for one that ended for now, whose agent goes on by itself: there it is the plan its last reply left. Assistive technology hears the step as well.
+- Working and waiting are one light now. As a chat begins to wait and goes on, the ring stays, its colors glide, and the dot leaves its pulse from what shows of it by then and comes back into it the same way. The engine did only the first: the dot would have leapt from 0.4 to all of it from one frame to the next, which the new test sees without the change.
+- Tried and left out: the ring around the slice of a usage limit or of an agent's rest. At 14 pixels the two circles run into one another. Those marks stay as they were.
+- Found by the pictures alone, with every test passing: the window has a sheet of its own beside the design's, in which the class I had chosen was taken, by what the file viewer shows while it reads. Its padding took the dot away and moved the ring. The class is another one now, and the test of a light holds its place and its dot. On the rail the slice of a usage limit had lost its circle to the edge a mark has there, in the design too; it has both now.
+- Tests: a pulse that leaves and comes at eight moments, twice before it was there, five milliseconds a frame for six seconds; a chat that waits in the middle of its plan and goes on, whose one line is drawn for 0.6 seconds each time and then rests; what its row says; the plan a reply left; the steps in Now.
+- Beside the design (`chat` and `now`) in the first, the light and the pixel look, and 27 moments of a light that begins to wait and goes on, with a plan and without.
+- Checks on the merged code, on Windows 11, beside other chats' builds:
+  - `native`: 1,800 tests, 22 opt-in ones ignored, and the engine's 26; one, of copying a whole chat, failed beside other builds, since it gave a copy that goes by real time so many frames, and waits for the copy now; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - Real windows on a desktop nobody sees: `native-started-chats-smoke`, in which a real agent's chat waits for the one it started, and `native-window-smoke`.
+  - The page of marks the user chose from, in Edge and WebKit: no frame leaps as a chat there waits and goes on.
+- Mine to choose, and not confirmed: a plan whose steps are all done keeps its ring, full, while its chat still waits; the bar in Now stands in the tile of a chat at its limit too.
+- Not exercised: a real agent that waits in the middle of a plan. The phone's Viewer and 1.x keep their marks.
+
 ## The branch last chosen holds with Worktree off too — 2026-12-26
 
 The user, told of the first version ([below](#a-new-chat-begins-with-the-branch-last-chosen-in-its-folder--2026-12-26)) that a branch chosen for a worktree was not applied with Worktree off, since the next message would then switch their own checkout: "I would like to change the branch even with worktree off".

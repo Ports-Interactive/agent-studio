@@ -43,7 +43,7 @@ pub struct Light {
     pub brief: SharedString,
     /// Who wrote the message of another chat that waits in it.
     pub mail: Option<SharedString>,
-    /// How far it is with its plan while it works, once it has one.
+    /// How far it is with its plan while it works, or waits for something, once it has one.
     pub plan: Option<Progress>,
     /// The chat or the workflow it is of.
     of: Option<SharedString>,
@@ -59,9 +59,9 @@ pub fn working() -> El {
     el("i.light.goes").child(el("b.far")).child(el("b.heart"))
 }
 
-/// The light of what waits for something, and nobody knows for how long.
+/// The light of what waits for something, and nobody knows for how long: the same, grey and still.
 pub fn waiting() -> El {
-    el("i.light.still")
+    working().class("still")
 }
 
 impl Light {
@@ -125,23 +125,27 @@ impl Light {
         let light = match self.state? {
             State::Asks => own.class("needs").child("?"),
             State::Failed => own.class("needs").class("bad").child("!"),
-            State::Works => return Some(self.at_work()),
+            State::Works | State::Waits(None) => return Some(self.goes()),
             State::Waits(Some(left)) => {
                 let left = (left.clamp(0., 1.) * 100.).round();
                 own.class("wait").own("--left", format!("{left}%"))
             }
-            State::Waits(None) => waiting(),
             State::Done => finished(),
         };
         Some(light.title(self.why.clone()))
     }
 
     /// A dot, and the steps of its plan around it once it has one: those done and the one under way. Both are
-    /// there from the start, so that the sheet leads from the one to the other as steps come, are added or done.
-    /// It is known by what it is of: where another chat comes to show, its light is there at once.
-    fn at_work(&self) -> El {
+    /// there from the start, so that the sheet leads from the one to the other as steps come, are added or
+    /// done, and as it goes from working to waiting and back. It is known by what it is of: where another chat
+    /// comes to show, its light is there at once.
+    fn goes(&self) -> El {
         let of = self.of.clone().unwrap_or_default();
-        let own = working().key(SharedString::from(format!("light/{of}")));
+        let own = match self.waits() {
+            true => waiting(),
+            false => working(),
+        };
+        let own = own.key(SharedString::from(format!("light/{of}")));
         match self.plan {
             Some(plan) => own
                 .class("planned")
@@ -237,6 +241,10 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
     drop(board);
     let unread = watch.read(cx).is_unread(id);
     let lit = |state: State, why: String| Light::new(Some(state), why, mail.clone());
+    let still = |why: String| Light {
+        plan: Progress::of_waiting(&voice).filter(|_| shows_plan),
+        ..lit(State::Waits(None), why)
+    };
     let reply = voice.running();
     if reply.is_some_and(Message::awaits_answer) {
         return lit(State::Asks, "Waits for you".into());
@@ -260,7 +268,7 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
             .next()
             .unwrap_or_default()
             .to_owned();
-        return lit(State::Waits(None), waits.title.to_string()).in_short(brief);
+        return still(waits.title.to_string()).in_short(brief);
     }
     if let Some(reply) = reply {
         if let Some((until, next)) = reply.rests() {
@@ -291,7 +299,7 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
             several => format!("{several} monitors watch"),
         };
         let watched = runs.iter().filter_map(|run| watched(run, cx)).next();
-        let light = lit(State::Waits(None), why);
+        let light = still(why);
         return match watched.filter(|_| watches == 1) {
             Some(watched) => light.in_short(watched),
             None => light,
@@ -318,7 +326,7 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
             _ => Some(format!("Waits for {} chats", awaited.len())),
         };
         if let Some(why) = why {
-            return lit(State::Waits(None), why);
+            return still(why);
         }
     }
     if unread {

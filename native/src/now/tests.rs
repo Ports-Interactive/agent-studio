@@ -320,9 +320,15 @@ fn one_that_failed_is_tried_again_and_one_that_finished_is_put_away(cx: &mut Tes
 fn a_chat_at_its_limit_goes_on_with_another_account(cx: &mut TestAppContext) {
     let limited = json!({ "status": "error", "error": "You've hit your limit",
         "usageLimit": { "revision": 1, "text": "You've hit your limit" },
-        "autoContinue": { "at": "2026-12-22T18:30:00.000Z", "changedAt": "2026-12-22T14:00:00.000Z" } });
+        "autoContinue": { "at": "2026-12-22T18:30:00.000Z", "changedAt": "2026-12-22T14:00:00.000Z" },
+        "plan": { "revision": 1, "steps": [
+            { "id": "a", "title": "Read", "status": "complete" },
+            { "id": "b", "title": "Empty", "status": "running" },
+        ] } });
     let chats = vec![chat("waits", "Empty the store", "14:00", limited)];
     let (staged, cx) = open(chats, json!({}), cx);
+    // It tells how far it came as one at work does.
+    assert!(place("now/plan/waits", cx).is_some());
     choose("now/account/waits", "Work", cx);
     let sent = staged.asked("send_message");
     assert_eq!(sent.len(), 1, "{sent:?}");

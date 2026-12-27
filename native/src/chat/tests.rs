@@ -363,8 +363,13 @@ fn a_whole_chat_is_chosen_and_copied(cx: &mut TestAppContext) {
         false => "ctrl-c",
     };
     keys(copies, shown.cx);
-    settle(shown.cx);
-    let copied = shown.cx.read_from_clipboard().and_then(|item| item.text());
+    // What is out of sight is gathered for three milliseconds of each frame, and so over more frames the
+    // busier the computer is.
+    let copied = (0..50).find_map(|_| {
+        settle(shown.cx);
+        let copied = shown.cx.read_from_clipboard();
+        copied.and_then(|item| item.text())
+    });
     let copied = copied.expect("something was copied");
     let mut from = 0;
     for turn in 0..30 {

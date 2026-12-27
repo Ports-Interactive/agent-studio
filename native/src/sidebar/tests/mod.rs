@@ -64,6 +64,18 @@ fn running(id: &str, title: &str, since: &str, more: Value) -> Value {
     chat
 }
 
+/// A chat of History that a usage limit let go of at 14:01, so that it waits for its user.
+fn limited(id: &str, title: &str) -> Value {
+    let mut chat = chat(id, title, "2026-12-21T12:00", json!({ "archived": true }));
+    let text = "You've hit your session limit · resets 2pm (UTC)";
+    let stopped = json!({ "status": "error", "error": text,
+        "usageLimit": { "revision": 1, "text": text },
+        "autoContinue": { "at": "2026-12-22T14:01:00.000Z", "held": true,
+            "changedAt": "2026-12-21T12:30:00.000Z" } });
+    with(&mut chat["messages"][1], stopped);
+    chat
+}
+
 fn at_folder(path: &str) -> Value {
     json!({ "computerId": "pc", "environmentId": "win", "path": path })
 }

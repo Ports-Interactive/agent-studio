@@ -51,6 +51,8 @@ native/pictures/mock/all-looks.sh                        # every look that was d
   pixels as boxes do: so both are sharp and have one middle at any scale, wherever a line of the list begins. Colors that
   go around (`conic-gradient`) glide to their places with `transition: background`, for which a page needs an
   `@property`. In the look drawn in pixels a ring is whole pixels.
+- With `transition: opacity` what stops pulsing goes on from what shows of it by then, as in a browser, and so does what
+  begins to, which a page has leap to its animation.
 - `sheet.unread` names what it does not know, and a test holds it to nothing.
 - `:has()` and `:nth-child()` see elements, not what stands in a view of its own. A state that a parent's
   look goes by is a class of the parent.
@@ -173,7 +175,8 @@ user's words on each round decide where the two differ. For the window:
   think you can go with the steps one and remove the steps text, make an animation when going from no steps to steps +
   when the steps grows and when the steps proceed". The page's copy here has them since, and the light and the time of a
   chat under another in its chat's columns, where it had them one and four pixels further right. A wait whose end is
-  known, as a usage limit's, keeps the slice they chose earlier.
+  known, as a usage limit's, keeps the slice they chose earlier. What waits in the middle of its plan has the ring of its
+  steps as well, in grey (asked for later that day), and so has its tile in Now the bar.
 - The message box is Tall from the start, with room for three lines (asked for on 2026-12-26: "Make the tall chat box the
   default style"), where the design began with Card. The page's copy here begins so too (`look.js`), so that the two are
   still pictured alike. A look that names no shape of its own follows: all but Terminal, which has Line.

@@ -121,13 +121,15 @@
 .as .light.bad { background: var(--danger); }
 .as .light.done { background: var(--info); color: var(--bg); } .as .light.done .ic { color: inherit; stroke-width: 3.8; }
 .as .light.wait { background: conic-gradient(var(--text-muted) var(--left, 50%), transparent 0) content-box; padding: 2.5px; box-shadow: inset 0 0 0 1.3px var(--text-muted); }
-.as .light.still { width: 8px; height: 8px; margin: 0 3px; background: var(--text-faint); }
 .as .light.work { width: 10px; height: 10px; margin: 0 2px; background: var(--accent-strong); }
 /* A chat at work: a dot, which draws in as the steps of its plan come to stand around it. */
 .as .light.goes { position: relative; } .as .light b { display: block; }
-.as .light .heart { width: 14px; height: 14px; background: var(--accent-strong); clip-path: circle(35.71%); transition: clip-path 0.45s cubic-bezier(0.3, 0.7, 0.2, 1); }
+.as .light .heart { width: 14px; height: 14px; background: var(--accent-strong); clip-path: circle(35.71%); transition: clip-path 0.45s cubic-bezier(0.3, 0.7, 0.2, 1), background 0.6s cubic-bezier(0.3, 0.7, 0.2, 1), opacity 0.6s cubic-bezier(0.3, 0.7, 0.2, 1); }
 .as .light .far { position: absolute; inset: 0; border-radius: 99px; background: conic-gradient(var(--accent-strong) var(--at, 0%), color-mix(in srgb, var(--accent-strong) 25%, transparent) 0); mask: radial-gradient(farthest-side, transparent 75%, #000 78%); opacity: 0; scale: 0.7; transition: background 0.6s cubic-bezier(0.3, 0.7, 0.2, 1), opacity 0.3s, scale 0.45s cubic-bezier(0.3, 0.7, 0.2, 1); }
 .as .light.planned .heart { clip-path: circle(17.86%); } .as .light.planned .far { opacity: 1; scale: 1; }
+/* The same while it waits, grey and still. */
+.as .light.still .heart { background: var(--text-faint); clip-path: circle(28.57%); } .as .light.still.planned .heart { background: var(--text-muted); clip-path: circle(17.86%); }
+.as .light.still .far { background: conic-gradient(var(--text-muted) var(--at, 0%), color-mix(in srgb, var(--text-muted) 25%, transparent) 0); }
 .as .print { display: inline-block; flex: none; border-radius: 26%; overflow: hidden; }
 .as .print[data-framed] { padding: 2.4px; background: var(--of); }
 .as .print[data-framed] svg { border-radius: 20%; box-shadow: 0 0 0 1px var(--bg-sidebar); }
@@ -148,6 +150,7 @@
 .as .peg:hover { background: var(--hover); }
 .as .peg.on { background: var(--selected); }
 .as .peg .light { position: absolute; right: 1px; bottom: 1px; box-shadow: 0 0 0 2px var(--bg-sidebar); }
+.as .peg .light.wait { background: conic-gradient(var(--text-muted) var(--left, 50%), transparent 0) content-box, var(--bg-sidebar); box-shadow: inset 0 0 0 1.3px var(--text-muted), 0 0 0 2px var(--bg-sidebar); }
 .as .peg .light.goes { bottom: -1px; background: var(--bg-sidebar); } .as .peg .light.goes:not(.planned) { box-shadow: none; }
 
 /* ---------- head ---------- */
@@ -200,7 +203,7 @@
 .as .segs { display: flex; gap: 3px; flex: none; }
 .as .segs i { width: 20px; height: 4px; border-radius: var(--pill); background: var(--active); }
 .as .segs .done { background: var(--accent-strong); opacity: 0.5; }
-.as .segs .now { background: var(--accent-strong); }
+.as .segs .now { background: var(--accent-strong); } .as .is-wait .segs :is(.done, .now) { background: var(--text-muted); }
 .as .ask { display: grid; gap: 10px; padding: 13px 15px; border-radius: var(--r3); background: color-mix(in srgb, var(--warning) 4%, var(--surface-1)); box-shadow: inset 0 0 0 1px var(--warning-border); font: 400 var(--fs) / 1.5 var(--ui); color: var(--text); }
 .as .ask.bad { background: var(--danger-soft); box-shadow: inset 0 0 0 1px var(--danger-border); }
 .as .ask ol { display: grid; gap: 4px; counter-reset: n; }

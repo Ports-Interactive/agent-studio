@@ -3,7 +3,8 @@
 // on seeded chats, unfolds a day at the end of their list, shows one, opens and closes a call near the
 // end of another, has chats and pages take turns in the tab that shows, shows the pictures an agent looked
 // at, hides in the tray as its window closes, comes back for a second launch, builds its window again, and
-// ends once told not to stay in the tray. The chat it snoozed is back at its next start.
+// ends once told not to stay in the tray. The chat it snoozed is back at its next start, where the list
+// closes up at once as its card is put away.
 //
 //   node scripts/native-window-smoke.mjs [--keep]   Builds first; --keep leaves the home and pictures.
 import assert from 'node:assert/strict';
@@ -305,6 +306,23 @@ try {
   await stands(next);
   await next.picture(join(qa, 'pictures', 'snoozed-before.png'));
   pass('a snoozed chat is back at the next start, and stands atop History as before');
+
+  // Another chat stands beneath its card, which is put away with the pointer on it.
+  const other = 'Plan the release';
+  await next.click('Button', new RegExp(`^Move ${other}.* back to Chats$`));
+  await next.click('TabItem', /^Chats/);
+  const card = await next.find('Button', `${first.title}, Standalone, snoozed until now`);
+  const beneath = async () => (await next.find('Button', new RegExp(`^${other}`))).y;
+  const stood = await beneath();
+  await next.picture(join(qa, 'pictures', 'card.png'));
+  await next.click('Button', 'Leave it in History');
+  const came = await beneath();
+  assert(stood - came > 2 * card.height, `what is beneath came up by ${stood - came}`);
+  await next.picture(join(qa, 'pictures', 'card-put-away.png'));
+  // Room that was left would close as the pointer rests there.
+  await sleep(6000);
+  assert.equal(await beneath(), came, 'room was left where its card stood');
+  pass(`the list closes up as a card is put away, by ${stood - came} pixels at once`);
 } finally {
   close();
   await leaveHome(home);

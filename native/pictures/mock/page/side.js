@@ -148,8 +148,8 @@ const justDropped = () => performance.now() - (S.dropped || -999) < 60;
 // ---------- the light of a chat ----------
 const STATE = { needs: 'Needs you', work: 'Working', wait: 'Waiting', done: 'Finished' };
 const Finished = ({ why }) => html`<i class="light done" title=${why}><${Icon} n="check" s=${9} /></i>`;
-/** A dot, and around it the steps of its plan once it has one. */
-const Goes = ({ at, why }) => html`<i class=${cx('light goes', at && 'planned')} style=${at ? `--at:${(at[0] / at[1]) * 100}%` : undefined} title=${why}><b class="far" /><b class="heart" /></i>`;
+/** A dot, and around it the steps of its plan once it has one: green while it works, and grey and still while it waits. */
+const Goes = ({ at, why, waits }) => html`<i class=${cx('light goes', waits && 'still', at && 'planned')} style=${at ? `--at:${(at[0] / at[1]) * 100}%` : undefined} title=${why}><b class="far" /><b class="heart" /></i>`;
 /** The one light of a chat. Its shape says as much as its color. A letter takes its place until it is read. */
 const Light = ({ c }) => {
   if (c.mailed && c.state !== 'needs') return html`<span class="letter" title="A message from another chat"><${Icon} n="mail" s=${14} /></span>`;
@@ -157,7 +157,7 @@ const Light = ({ c }) => {
   if (c.state === 'work') return html`<${Goes} at=${cfg.row.plan && c.run ? stepAt(c) : null} why=${c.why} />`;
   if (c.state === 'done') return html`<${Finished} why=${c.why} />`;
   // Of a limit alone it is known how much of the wait is left.
-  return !c.state ? null : c.limited ? html`<i class="light wait" style=${`--left:${Math.round((c.left ?? 0) * 100)}%`} title=${c.why} />` : html`<i class="light still" title=${c.why} />`;
+  return !c.state ? null : c.limited ? html`<i class="light wait" style=${`--left:${Math.round((c.left ?? 0) * 100)}%`} title=${c.why} />` : html`<${Goes} waits at=${cfg.row.plan ? stepAt(c) : null} why=${c.why} />`;
 };
 
 // ---------- the sidebar ----------

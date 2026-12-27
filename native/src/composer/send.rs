@@ -16,14 +16,16 @@ use super::{
 use crate::{
     format,
     model::{
-        HasModel, Letter, Location, Mention, Message, Place, Provider, Scratch, Sent,
-        SkillReference, names, naming, new_id, settings::Worktree, settings::list_of, user_message,
+        Chat, HasModel, Letter, Location, Mention, Message, Place, Provider, Reading, Scratch,
+        Sent, SkillReference, names, naming, new_id, settings::Worktree, settings::list_of,
+        user_message,
     },
     sidebar,
     workflows::{self, Begun},
 };
 use agent_studio_core::sends::limits::CONTINUE;
-use gpui_kit::{App, SharedString, Task};
+use futures::channel::oneshot;
+use gpui_kit::{App, Entity, SharedString, Task};
 use serde_json::{Map, Value, json};
 
 /// What Codex's own app sends as its user has a plan implemented.
@@ -487,6 +489,26 @@ pub fn says(sending: Task<Result<Sent, String>>, cx: &mut App) {
     .detach();
 }
 
+/// Does `what` once `chat` is read, for which it is held until then.
+fn once_read(chat: Entity<Chat>, what: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    let (tells, told) = oneshot::channel();
+    let mut tells = Some(tells);
+    let hears = cx.observe(&chat, move |chat, cx| {
+        if chat.read(cx).reading != Reading::Reading
+            && let Some(tells) = tells.take()
+        {
+            let _ = tells.send(());
+        }
+    });
+    cx.spawn(async move |cx| {
+        if told.await.is_ok() {
+            cx.update(what);
+        }
+        drop((hears, chat));
+    })
+    .detach();
+}
+
 /// Answers the chat's last message again: after a reply that failed or was stopped, which goes, or
 /// which stays with what it was told while it ran, or already told (`send(true)`).
 pub fn retry(chat: &SharedString, cx: &mut App) {
@@ -503,6 +525,15 @@ pub fn retry(chat: &SharedString, cx: &mut App) {
     }
     let held = workspace.update(cx, |workspace, cx| workspace.hold(chat, cx));
     let Some(held) = held else { return };
+    // Nobody may have opened it since it failed, and what it answers is in its messages.
+    match held.read(cx).reading.clone() {
+        Reading::Whole => {}
+        Reading::Reading => {
+            let chat = chat.clone();
+            return once_read(held, move |cx| retry(&chat, cx), cx);
+        }
+        Reading::Failed(why) => return tell(why, cx),
+    }
     let whole = held.read(cx);
     let attempt = last.as_ref().and_then(|last| whole.message(&last.id));
     let again = attempt.and_then(|attempt| {

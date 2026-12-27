@@ -48,6 +48,8 @@ pub struct Watch {
     counting: bool,
     /// The chat a window in front shows.
     reading: Option<SharedString>,
+    /// The chats on screen, in front or not.
+    shown: Vec<SharedString>,
     view: SharedString,
     revision: u64,
     /// A look that waits for its turn, and whether another was asked for since.
@@ -79,6 +81,12 @@ pub fn watch(cx: &mut App) -> Entity<Watch> {
 pub fn look_again(cx: &mut App) {
     watch(cx).update(cx, |watch, cx| watch.look_soon(cx));
     lists(cx).update(cx, |_, cx| cx.notify());
+}
+
+/// Has what is on screen read, where more of it shows though the window went nowhere: a comparison stands whole again
+/// in the place of its first run alone.
+pub fn reads(cx: &mut App) {
+    watch(cx).update(cx, |watch, cx| watch.reads(cx));
 }
 
 impl Watch {
@@ -113,12 +121,8 @@ impl Watch {
         .detach();
         cx.subscribe(&replies, |watch, _, told, cx| watch.heard(told, cx))
             .detach();
-        cx.observe(&nav, |watch, nav, cx| {
-            let read = |read, chat: &SharedString| watch.finished.read(chat) || read;
-            if on_screen(nav.read(cx).chat(), cx).iter().fold(false, read) {
-                watch.count(cx);
-                cx.notify();
-            }
+        cx.observe(&nav, |watch, _, cx| {
+            watch.reads(cx);
             watch.follow_reader(cx);
         })
         .detach();
@@ -132,6 +136,7 @@ impl Watch {
             pending: 0,
             counting: false,
             reading: None,
+            shown: on_screen(nav.read(cx).chat(), cx),
             view: new_id(),
             revision: 0,
             looking: None,
@@ -144,6 +149,22 @@ impl Watch {
             watch.look(cx);
         }
         watch
+    }
+
+    /// What is on screen is read, and what was until now.
+    fn reads(&mut self, cx: &mut Context<Self>) {
+        let model = cx.model().clone();
+        let shown = on_screen(model.nav.read(cx).chat(), cx);
+        let left = std::mem::replace(&mut self.shown, shown.clone());
+        let (workspace, now) = (model.workspace.read(cx), cx.now());
+        let mut were_marked = false;
+        for row in left.iter().chain(&shown).filter_map(|id| workspace.row(id)) {
+            were_marked |= self.finished.read(row, now);
+        }
+        if were_marked {
+            self.count(cx);
+            cx.notify();
+        }
     }
 
     /// How many chats and runs need the user: what Now and the app's icon count.
@@ -216,14 +237,16 @@ impl Watch {
         if !workspace.is_ready() {
             return;
         }
-        let now = cx.now();
+        // However it came there, as a comparison another computer began does.
+        self.reads(cx);
+        let (workspace, now) = (model.workspace.read(cx), cx.now());
         let compared = Compared::new(&workspace.settings().comparisons);
         let monitored = kept_at_work(cx);
         let background = model.background.read(cx);
         // Whether a chat has finished is known once its computer said so.
         let kept = |id: &str| background.keeps(id).map(|_| monitored.contains(id));
-        let open = on_screen(model.nav.read(cx).chat(), cx);
-        let is_open = |id: &str| open.iter().any(|open| open == id);
+        let shown = &self.shown;
+        let is_open = |id: &str| shown.iter().any(|open| open == id);
         let mut count = 0;
         let changed: Vec<&Row> = workspace
             .rows()

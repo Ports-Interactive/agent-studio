@@ -82,6 +82,15 @@ impl Compared {
         }
     }
 
+    /// The chats whose news the light of `chat` tells: those its row stands for, and of a later run, which has none
+    /// and shows by itself, its own.
+    pub fn told_by(&self, chat: &SharedString) -> Vec<SharedString> {
+        match self.is_later_run(chat) {
+            true => vec![chat.clone()],
+            false => self.runs(chat),
+        }
+    }
+
     /// Whether the end of a run is told by its comparison's last one to end (`quietRun`): another
     /// still runs, has not started, or goes on by its Monitor.
     pub fn quiet<'a>(

@@ -52,7 +52,7 @@ pub use opening::begin;
 pub use peek::peeks;
 pub use rows::used;
 pub use shutdown::shutdown;
-pub use watch::look_again;
+pub use watch::{look_again, reads};
 
 use crate::{
     composer, customize,

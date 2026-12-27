@@ -24,7 +24,10 @@ use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, MouseButton, Render, ScrollHandle, SharedString, Subscription, Task, Window,
 };
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 /// How often the accounts are read while the page shows.
 const AGAIN: Duration = Duration::from_secs(60);
@@ -45,8 +48,9 @@ fn does(chat: &Chat) -> Option<SharedString> {
 
 pub struct Now {
     scroll: ScrollHandle,
-    /// The chats that ask something or work, held whole while they do.
+    /// The chats a card needs whole, as long as one does, and those that did as the board was drawn last.
     held: HashMap<SharedString, Held>,
+    needed: HashSet<SharedString>,
     /// Counts what they went on to do: every word of theirs would have the board drawn again.
     turns: usize,
     /// The chats that ended and can be put away, in their order, and the place for the keyboard on what does that.
@@ -114,6 +118,7 @@ impl Now {
         Self {
             scroll: ScrollHandle::new(),
             held: HashMap::new(),
+            needed: HashSet::new(),
             turns: 0,
             away: Vec::new(),
             places: HashMap::new(),
@@ -123,6 +128,7 @@ impl Now {
 
     /// The chat `id` whole, for what it asks or does.
     fn hold(&mut self, id: &SharedString, cx: &mut Context<Self>) -> Option<&Held> {
+        self.needed.insert(id.clone());
         if !self.held.contains_key(id) {
             let workspace = cx.model().workspace.clone();
             let chat = workspace.update(cx, |workspace, cx| workspace.hold(id, cx))?;
@@ -193,10 +199,7 @@ impl Now {
         let all = sidebar::standings(cx);
         #[cfg(test)]
         tests::films(&all);
-        self.held.retain(|id, _| {
-            let shows = |what| matches!(what, Some(Standing::Needs | Standing::Works));
-            all.iter().any(|(what, own, _)| shows(*what) && own == id)
-        });
+        self.needed.clear();
         let ended = all.iter();
         let ended = ended.filter(|own| matches!(own.0, None | Some(Standing::Done)));
         self.finds_away(ended.map(|own| own.1.clone()).collect(), cx);
@@ -242,6 +245,8 @@ impl Now {
         });
         let ended = columns.pop();
         columns.push(el("div.ended").children(ended).children(read));
+        let needed = &self.needed;
+        self.held.retain(|id, _| needed.contains(id));
         let list = cx.own().now.kind == NowKind::List;
         el("div.board").class_if(list, "as-list").children(columns)
     }

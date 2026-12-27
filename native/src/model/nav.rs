@@ -115,11 +115,13 @@ pub struct How {
     pub apart: bool,
 }
 
-/// Where what is open leads back to: a page by its button, and each tab as its page closes.
+/// Where what is open leads back to: a page by its button, and each tab as its page closes. And how often the
+/// window went somewhere by then.
 #[derive(Clone, Debug)]
 pub struct Ways {
     back: Place,
     behind: Vec<(u64, Option<Place>)>,
+    went: u64,
 }
 
 /// Something that lies over the window, such as a dialog: the last one is in front.
@@ -488,12 +490,16 @@ impl Nav {
         Ways {
             back: self.back.clone(),
             behind: behind.collect(),
+            went: self.went,
         }
     }
 
     /// Something that led from `before` to `after`, as a chat that went, is taken back: all of it leads back to
-    /// where it did then, but for what went another way since.
+    /// where it did then, but for what went another way since. Whoever went anywhere since chose their way.
     pub fn take_back(&mut self, before: &Ways, after: &Ways) {
+        if self.went != after.went {
+            return;
+        }
         if self.back == after.back {
             self.back = before.back.clone();
         }
@@ -897,5 +903,12 @@ mod tests {
         shown.goes(Place::Now);
         shown.does(|nav, _| nav.take_back(&before, &after));
         assert_eq!(behind(&mut shown), (chat("d"), Some(chat("d"))));
+        // And to the very one that took its place, which they opened themselves.
+        let (before, after) = goes("d", &mut shown);
+        assert_eq!(behind(&mut shown), (chat("c"), Some(chat("c"))));
+        shown.goes(chat("c"));
+        shown.goes(Place::Now);
+        shown.does(|nav, _| nav.take_back(&before, &after));
+        assert_eq!(behind(&mut shown), (chat("c"), Some(chat("c"))));
     }
 }

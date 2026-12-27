@@ -216,7 +216,7 @@ pub fn voice(id: &SharedString, cx: &mut App) -> Option<Row> {
     if voice.id != row.id || row.running().is_some() || limits::at_limit(row, cx.now()) {
         return Some(voice.clone());
     }
-    let unseen = board.compared.runs(id);
+    let unseen = board.compared.told_by(id);
     let unseen = unseen.iter().filter(|run| watch.read(cx).is_unread(run));
     let unseen: Vec<&Row> = unseen.filter_map(|run| workspace.row(run)).collect();
     let failed = unseen.iter().find(|run| has_failed(run));
@@ -248,9 +248,10 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
     let shows_plan = cx.own().row.plan;
     let board = board.borrow();
     let runs = board.compared.runs(id);
+    let told = board.compared.told_by(id);
     let mail = board.mail.get(id).and_then(|mail| written(mail, workspace));
     drop(board);
-    let unread = runs.iter().any(|run| watch.read(cx).is_unread(run));
+    let unread = told.iter().any(|run| watch.read(cx).is_unread(run));
     let lit = |state: State, why: String| Light::new(Some(state), why, mail.clone());
     let still = |why: String| Light {
         plan: Progress::of_waiting(&voice).filter(|_| shows_plan),
@@ -347,7 +348,10 @@ fn of_chat(id: &SharedString, cx: &mut App) -> Light {
         row.is_some_and(|row| watch.read(cx).is_due(row, now))
     };
     if runs.iter().any(is_due) {
-        return lit(State::Works, "Working".into());
+        return Light {
+            plan: Progress::of_waiting(&voice).filter(|_| shows_plan),
+            ..lit(State::Works, "Working".into())
+        };
     }
     if unread {
         let failed = voice.last().filter(|_| has_failed(&voice));

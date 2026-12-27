@@ -152,8 +152,10 @@ impl Now {
         drawn.collect()
     }
 
-    /// What went wrong in the chat `voice`, which tells of `row`, with going over it again.
-    fn failed(row: &Row, voice: &Row) -> El {
+    /// What went wrong in the chat `voice`, which tells of `row`, with going over it again: it is read by when that
+    /// is pressed.
+    fn failed(&mut self, row: &Row, voice: &Row, cx: &mut Context<Self>) -> El {
+        self.hold(&voice.id, cx);
         let last = voice.last().and_then(|last| last.error.clone());
         let says = last
             .filter(|says| !says.is_empty())
@@ -286,7 +288,7 @@ impl Now {
             LightState::Failed => tile
                 .class("is-needs")
                 .class("is-bad")
-                .child(Self::failed(&row, &voice)),
+                .child(self.failed(&row, &voice, cx)),
             LightState::Works => tile
                 .class("is-work")
                 .children(self.works(&voice, light, cx)),

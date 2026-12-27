@@ -539,6 +539,50 @@ fn a_reply_that_was_stopped_is_tried_again(cx: &mut TestAppContext) {
     assert!(stand.last_text().contains("including my steering"));
 }
 
+/// What a chat answers is in its messages, which the window has of the few that were shown last alone: another one is
+/// read first, and says so where it cannot be.
+#[gpui_kit::test]
+fn a_chat_nobody_opened_is_tried_again_once_it_is_read(cx: &mut TestAppContext) {
+    let ids = ["c0", "c1", "c2", "c3", "c4", "gone", "there"];
+    let failed = json!({ "status": "error", "error": "No" });
+    let chats = ids.map(|id| chat(id, "Failed", claude(), failed.clone()));
+    let mut stand = open(workspace(chats.to_vec()), at("c0"), cx);
+    stand.cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |workspace, cx| {
+            let chat = workspace.held("c0").unwrap();
+            workspace.shown(&chat, cx);
+        });
+    });
+    let retry = |stand: &mut Stand, id: &'static str| {
+        let held = stand.cx.update(|_, cx| {
+            let workspace = cx.model().workspace.read(cx);
+            workspace.held(id).is_some()
+        });
+        assert!(!held, "{id} is whole already");
+        stand.cx.update(|_, cx| composer::retry(&id.into(), cx));
+        settle(stand.cx);
+    };
+    stand.app.holds("adopt_chats");
+    retry(&mut stand, "there");
+    assert!(stand.sent().is_empty(), "it is still read");
+    stand.app.goes_on("adopt_chats");
+    settle(stand.cx);
+    let sent = stand.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["conversationId"], "there");
+    assert!(sent[0].get("message").is_none());
+    let kept = stand.app.chat("there").unwrap();
+    assert_eq!(kept["messages"][0]["id"], "there-u");
+    assert_ne!(kept["messages"][1]["id"], "there-a");
+
+    let why = "The disk is gone.";
+    stand.app.answers("adopt_chats", move |_| Err(why.into()));
+    retry(&mut stand, "gone");
+    assert_eq!(stand.told().as_deref(), Some(why));
+    assert_eq!(stand.sent().len(), 1);
+}
+
 #[gpui_kit::test]
 fn a_plan_is_implemented_in_build_mode(cx: &mut TestAppContext) {
     let mut settings = codex();

@@ -1,5 +1,26 @@
 # Verification — 2026-09-08
 
+## The line beside a reply's work, and the last sentence of one that waits, on 2.0 — 2026-12-27
+
+The user, on 2.0.3, with a picture of a reply that waits: "I noticed this case where the left line was cut (didn't reached the "waiting for background work"), can you fix that?"
+
+- Cause of the line: the blocks of an answer are pieces of the chat's column, each drawn by itself within the elements around it. What the sheet puts before an element (`::before`) the engine drew where that begins and in no other piece. That is right for a mark at its top, but the line is one that runs along all of it, so an answer had it beside its first paragraph alone. A comment is one piece, and an answer below its work has no line: it took a running reply with an answer of several paragraphs, or a comment that places something. The design's page has one paragraph in each of its samples, so no picture beside it showed this.
+- Change: what runs along an element, by a `top` and a `bottom`, is in every piece of it (`runs_along` in `native/markup/src/el.rs`). Of all the sheets put before or after an element that is drawn in pieces, that is the line alone.
+- Found in the same picture, where its reader could not see it: the reply had gone on. After "The quick checks are running." it said what it would do once they passed, and the window kept that out of sight for the 11 minutes it waited. The answer of a running reply showed up to where its last sentence ended, so that no half of one was read, and one of a single sentence showed nothing. But no agent writes its answer a few words at a time: that is how comments come, and Claude's, Codex's and Gemini's answers come whole, as a turn ends. Three replies waited on the user's computer just then, and each had its last sentence out of sight. An answer shows whole now, as in 1.x.
+- Reviewed by GPT-6.3-Astra at max reasoning, from the request and the diff. It found the fix of the line right across the sheets and the elements drawn in pieces. Mended: the test of the line took strokes in any column for one, and did not look whether the paragraphs stand beside it; a comment in `tree.rs` still said the old rule; and the tests left out the note the core sends as a turn ends.
+- Left as they are, older than this:
+  - While Codex pursues a goal, what an earlier turn of it said stands below the steps of the next one until that has an answer of its own. The core begins the answer again where Claude goes on after a wait (`Decoder::turn_started`), and not there.
+  - A reply that waits for the first time has a note, "Waiting for background work to finish", above the text it waits with, beside the entry at its end that says the same.
+  - What an agent writes as a comment has the side panel drawn again with every few words, which its answer has not (`Chat::hear` takes comments for no words of the reply's).
+  - The icon for a picture that cannot be read fills all of the small tile beneath a look at pictures, where it is meant to be 16 pixels: `.as .drawn svg` reaches it.
+- Left on purpose: an answer Codex gives as JSON shows for the moment before it is checked, as it does once the reply ended.
+- Tests, new: what runs along an element is in every part of it, from its top to its foot, while what stands at one of its ends is there alone; the line is one stroke in one column from the first entry of a reply's work to its last, past an answer with paragraphs, a list and code; and a reply that waits shows all it said, once. Each failed with its fix switched off, the line's with the gap of the user's picture.
+- Pictured, by the program of the window without a window: the reported reply itself, as it stood then, before and after; and a new place, `waiting`, at 100%, 125%, 150%, 175%, 200% and 225%, and in the looks Paper, Pixels, Terminal and Control at 125% and 150%. Pixel by pixel its line has no break but where the two signs lie on it.
+- Checks on Windows 11, beside other chats' builds:
+  - `native`: all 1,964 tests, 22 opt-in ones ignored, and the 31 of the engine; after what the review had mended in tests and comments alone, the 699 around the change again; Clippy with warnings denied on every target, with the speed check, for the engine alone and for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - The page: 71 unit tests of those that read the documents and the window's sources.
+- Not exercised: an agent that waits in a real window of a build of this, whose saved reply was pictured instead, and a Mac.
+
 ## Send at the end of a question, and a check mark that stood upright, on 2.0 — 2026-12-27
 
 The user, on 2.0.3, with a picture of a question that takes several answers, one of them ticked: "Swap the "send" and the "decide yourself" buttons, also the "check" icon looks weird (seem like wrong rotation)"

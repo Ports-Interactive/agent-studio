@@ -883,6 +883,38 @@ mod tests {
         );
     }
 
+    /// An element that is drawn in parts has what runs down its side in each of them, from the top of that part
+    /// to its foot, so that no part leaves a gap in it, and what stands at one of its own ends there alone.
+    #[gpui_kit::test]
+    fn what_runs_along_an_element_is_in_every_part_of_it(cx: &mut TestAppContext) {
+        let part = |high: f32, above: bool, below: bool| {
+            let holds = el("b").style(format!("display: block; height: {high}px"));
+            el("div.lined").child(holds).goes_on(above, below)
+        };
+        let cx = window(
+            move || {
+                el("div")
+                    .child(part(20., false, true))
+                    .child(part(30., true, true))
+                    .child(part(40., true, false))
+            },
+            cx,
+        );
+        cx.update(|window, _| window.set_scale_factor(1.));
+        passes(cx, 0);
+        let mut drawn = |color: gpui_kit::Hsla| -> Vec<[f32; 2]> {
+            cx.update(|window, _| {
+                let quads = window.rendered_scene().quads.iter();
+                let quads = quads.filter(|quad| quad.background.as_solid() == Some(color));
+                let sides = quads.map(|quad| [quad.bounds.top(), quad.bounds.bottom()]);
+                sides.map(|own| own.map(|side| side.as_f32())).collect()
+            })
+        };
+        // Its own room is at its two ends alone.
+        assert_eq!(drawn(gpui_kit::red()), [[0., 25.], [25., 55.], [55., 100.]]);
+        assert_eq!(drawn(gpui_kit::blue()), [[98., 100.]]);
+    }
+
     /// What is kept as it was drawn goes by the room it is in as anything else does.
     #[gpui_kit::test]
     fn what_is_kept_is_drawn_again_as_its_room_changes(cx: &mut TestAppContext) {

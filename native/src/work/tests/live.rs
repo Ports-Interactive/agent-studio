@@ -2,7 +2,7 @@
 //! wrong, and how what is done folds.
 use super::*;
 use crate::{
-    look,
+    look::{self, HasLook},
     testing::{focused, keys},
     work,
 };
@@ -207,6 +207,102 @@ fn the_last_line_says_what_no_step_does(cx: &mut TestAppContext) {
     assert!(shown.has("reply/now"));
     shown.ends("complete");
     assert!(!shown.has("reply/now"));
+}
+
+impl Shown<'_> {
+    /// Its turn `turn` ended with `text`, and what it left in the background goes on: as the app tells of that.
+    fn waits_with(&mut self, turn: u64, text: &str) {
+        let wait = |wait: Option<u64>| json!({ "kind": "backgroundwait", "wait": wait });
+        let answer = |text: &str| json!({ "kind": "text", "text": text });
+        if turn > 1 {
+            // What it left there told of itself, and the answer begins again.
+            self.says(vec![wait(None), answer("")]);
+        }
+        self.says(vec![
+            comment(&format!("turn-{turn}"), text),
+            json!({ "kind": "activity", "text": "Waiting for background work to finish" }),
+            wait(Some(turn)),
+            answer(text),
+        ]);
+        assert!(self.has("reply/now"));
+    }
+
+    /// Where the line down the side of the work runs, from its top to its foot, in as many stretches as it has.
+    fn line(&mut self) -> Vec<[f32; 2]> {
+        let mut parts = self.cx.update(|window, cx| {
+            let (color, scale) = (cx.look().border_strong, window.scale_factor());
+            let quads = window.rendered_scene().quads.iter();
+            let quads = quads.filter(|quad| quad.background.as_solid() == Some(color));
+            let bounds = quads.map(|quad| quad.bounds.map(|side| side.as_f32() / scale));
+            let upright = bounds.filter(|at| at.size.width < 2. && at.size.height > 2.);
+            upright.collect::<Vec<_>>()
+        });
+        parts.sort_by(|a, b| a.origin.y.total_cmp(&b.origin.y));
+        let column = |at: &gpui_kit::Bounds<f32>| (at.origin.x, at.size.width);
+        let one = parts.iter().all(|at| column(at) == column(&parts[0]));
+        assert!(one, "it leaves its column: {parts:?}");
+        let mut runs: Vec<[f32; 2]> = Vec::new();
+        for at in parts {
+            let (top, foot) = (at.origin.y, at.origin.y + at.size.height);
+            match runs.last_mut() {
+                Some(run) if top <= run[1] + 0.1 => run[1] = run[1].max(foot),
+                _ => runs.push([top, foot]),
+            }
+        }
+        runs
+    }
+}
+
+/// Reported on 2026-12-27: "the left line was cut (didn't reached the "waiting for background work")". It ran beside
+/// the first paragraph of an answer and no other, each of which is a piece of the chat by itself.
+#[gpui_kit::test]
+fn the_line_beside_the_work_runs_down_to_its_last_entry(cx: &mut TestAppContext) {
+    let mut shown = begun(cx);
+    shown.says(vec![tool(command("git", "git fetch", done(1)))]);
+    let said = [
+        "The first of it.",
+        "The second.",
+        "An item",
+        "The checks run.",
+    ];
+    let [first, second, item, last] = said;
+    let text = format!("{first}\n\n{second}\n\n- {item}\n\n```text\ncode\n```\n\n{last}");
+    shown.waits_with(1, &text);
+    let line = shown.line();
+    assert_eq!(line.len(), 1, "it is cut: {line:?}");
+    let [begins, ends] = line[0];
+    let top = |name: &str, shown: &mut Shown| place(name, shown.cx).unwrap().top().as_f32();
+    let entry = top(&part("call:git"), &mut shown);
+    assert!((begins - entry).abs() < 1., "{line:?} from {entry}");
+    let now = top("reply/now", &mut shown);
+    assert!(ends > now + 20., "{line:?} to {now}");
+    // All of the answer stands between the two.
+    let texts = shown.cx.update(|window, _| window.drawn_texts());
+    for said in said {
+        let at = texts.iter().find(|(text, _)| text.contains(said));
+        let (_, at) = at.unwrap_or_else(|| panic!("{said} is not drawn: {texts:?}"));
+        let (top, foot) = (at.top().as_f32(), at.bottom().as_f32());
+        assert!(entry < top && foot < now, "{said} from {top} to {foot}");
+    }
+}
+
+/// What a turn ended with is whole, however long the reply waits then: for hours the window left out its last
+/// sentence, or all of it where that was the only one, as if that were still being written.
+#[gpui_kit::test]
+fn a_reply_that_waits_shows_all_that_it_said(cx: &mut TestAppContext) {
+    let mut shown = begun(cx);
+    let texts = [
+        "The checks are running.",
+        "The first of them passed. When the others do, I put the films on the page.",
+    ];
+    for turns in 1..=texts.len() {
+        shown.waits_with(turns as u64, texts[turns - 1]);
+        let lines = shown.lines();
+        for text in &texts[..turns] {
+            let said = lines.iter().filter(|line| line.contains(text)).count();
+            assert_eq!(said, 1, "{text}: {lines:#?}");
+        }
+    }
 }
 
 #[gpui_kit::test]

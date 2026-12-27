@@ -271,7 +271,8 @@ impl Leaf {
 }
 
 /// `own` within the elements around it. Each has its own room, and what the sheet has stand before and
-/// after its children, only where it begins and ends with this one.
+/// after its children, only where it begins and ends with this one, but for what runs along all of it
+/// (`El::goes_on`).
 fn within(levels: &[Level], own: El) -> El {
     let (mut above, mut below) = (false, false);
     levels.iter().rev().fold(own, |own, level| {

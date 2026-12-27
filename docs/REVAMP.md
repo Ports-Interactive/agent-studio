@@ -58,6 +58,10 @@ native/pictures/mock/all-looks.sh                        # every look that was d
 - `sheet.unread` names what it does not know, and a test holds it to nothing.
 - `:has()` and `:nth-child()` see elements, not what stands in a view of its own. A state that a parent's
   look goes by is a class of the parent.
+- An element whose children the chat's column draws apart, as the paragraphs of an answer, is drawn around each of them
+  (`El::goes_on`). What its sheet puts before or after them stands where it begins or ends alone, but for what runs along
+  all of it, by a `top` and a `bottom`, as the line beside the work does: every part has as much of that. The page's
+  samples have one paragraph each, so `node native/pictures/mock/window.mjs <out> waiting` pictures an answer of several.
 - What an entity of its own draws takes its look from where it stands: a kept view has to be drawn again
   as that changes (`kit::kept`, `kit::kept_but_for`, `kit::sliding`, which see to it).
 - Text is told to assistive technology wherever it stands, unless what it is in is called by it: a button, a

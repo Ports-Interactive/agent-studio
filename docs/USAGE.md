@@ -145,13 +145,14 @@ A reply's timing row opens a summary above its tokens and cost: the total, the m
 
 | Section | What it shows |
 | --- | --- |
-| Total | The time, the model requests, and who spent it: **Model**, **Commands and tools**, **On hold** (waiting for you or for background work, or resting) and **Overhead** (starting, compacting, the rest), as one bar and a tile each |
+| Total | The time, the model requests, and who spent it: **Model**, **Reading** (files, searches, folders and what Git was asked), **Commands and tools**, **On hold** (waiting for you or for background work, or resting) and **Overhead** (starting, compacting, the rest), as one bar and a tile each |
 | Timeline | One response's time in order, coloured by who spent it, with the steps of its plan and its sub-agents drawn under it; the pointer names the moment, what the reply waited on and the step |
 | Responses | Each reply of the chat with its time and what it was made of; a row opens that reply |
 | Steps | **Plan**: each step of the reply's plan with the time it was in progress, in how many stretches, and what that time was made of, then what no step covered. **Notes**: the stretches between the agent's own progress comments, each named by the comment's first line, longest first |
 | Sub-agents | Each sub-agent with how long it ran, its calls, and how much of its time was its own calls rather than its model |
 | What it waited on | The rows of the summary, with the family each belongs to, then each measurement the replies made with the computer reserved: clean, or what ran beside it |
-| Commands | The reply's commands by what they did: tests, builds and checks, Git, packages, scripts and the like, judged from each command's own text |
+| Reading | What the reply read by what it looked at: files, searches, folders and Git, whether by a tool or by a command that only reads ([below](#reading)) |
+| Commands | The reply's other commands by what they did: tests, builds and checks, Git, packages, scripts and the like, judged from each command's own text |
 | Longest calls, Longest to write | Calls by their own run time, and by the time the model took to write them, calls that did the same counted together |
 
 What a reply waited on:
@@ -162,7 +163,8 @@ What a reply waited on:
 | Waiting for the model | Each request, from when it went out until its answer began |
 | Thinking, Writing | The model's reasoning and its text |
 | Writing calls | The model writing commands, file contents and other calls |
-| Commands, Tools, Sub-agents, Hooks | The reply's own calls while the model waited for them |
+| Reading | Files, searches, folders and what Git was asked, by a tool or by a command that only reads |
+| Commands, Tools, Sub-agents, Hooks | The reply's other calls while the model waited for them |
 | Waiting for you | A question, an MCP form or a plan decision waiting for an answer |
 | Background work | The reply's turn ended and it waited for work it left running |
 | Resting | A Codex agent in Persistent mode slept between two checks, using no model |
@@ -175,6 +177,12 @@ What a reply waited on:
 **Copy report** copies the shown scope as Markdown, with twenty rows of each list, to paste into a chat and ask what to change. An agent needs no copy: it reads the report itself ([below](#agents-read-the-report-themselves)).
 
 The computer running the reply keeps the ledger while it runs (`src-tauri/core/src/protocol/time_spent.rs`), because only it sees the provider's lines as they happen: every moment goes to exactly one row, so the rows add up to the reply's elapsed time. When several things hold at once, the user comes first, then a compaction, then the model while it answers, then hooks, calls and sub-agents, then background work. Claude Code runs a call as soon as the model has written it, while the model writes the next one, so a call running meanwhile holds nothing up and the time is the model's; a sub-agent's own thinking and calls count as the sub-agent; kinds of calls running side by side share the time; a command left in the background counts for nothing until the reply waits for it.
+
+#### Reading
+
+Requested 2026-12-26: "many chats are actually read but show as command, could you handle and consider these as read action (and have a time category just for them)". Agents read files with commands as often as with their tools: in the month before, 127,000 of the 240,000 commands of Claude's chats did nothing else. Such a command counts as Reading, beside the tools that read and search files and show pictures. Which ones do is told from their text ([Commands that only read](CAPABILITIES.md#commands-that-only-read)); a command left in the background, and a Monitor, stay commands.
+
+Replies saved before that day counted all of it as Commands and Tools. The report of a chat takes the reading out of those by the times their own calls took, so the two together stay what they were; where calls ran side by side that is an estimate. The time of all chats together, on 2.0's Usage page, has only each reply's saved rows to go by, so there the older ones count their reading as Commands.
 
 Steps come from what the agent itself says it is doing. A plan step's time runs from the moment the plan marks it in progress (Claude's task and todo tools, Codex's plan updates) until another step, or none, is; a step taken up again adds to its time. Replies without a plan still have their notes: each comment the model writes between its calls begins a stretch that lasts until the next one. Neither is a guess from the calls.
 
@@ -204,7 +212,7 @@ Requested 2026-12-24: "Can you allow the agents read the time report themself?" 
 
 The app of the computer that runs the reply answers it, with or without a window, from the saved chat (`src-tauri/core/src/time_report.rs`). It works the report out by the rules of the window's (`src/lib/time-report.ts`, and `native/src/usage/time` in 2.0's), and is held to them on the same chats: `src/lib/time-report-cases.test.ts` records what Copy report answers for every kind of call and for chats made at random, and `time_report/differential_tests.rs` compares it.
 
-The window's four colours are tokens of their own (`--time-model`, `--time-work`, `--time-hold`, `--time-overhead`): blue, green and orange that a validator of colour-blind separation passed against both themes' surfaces for every pair, and gray. They are never the status colours, and every bar is labelled, so no reading depends on colour alone.
+The window's five colours are tokens of their own (`--time-model`, `--time-reading`, `--time-work`, `--time-hold`, `--time-overhead`): blue, purple, green and orange that a validator of colour-blind separation passed against both themes' surfaces for every pair, and gray. They are never the status colours, and every bar is labelled, so no reading depends on colour alone.
 
 ## Subscription limits
 

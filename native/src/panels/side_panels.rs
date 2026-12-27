@@ -248,6 +248,23 @@ impl SidePanels {
         }
     }
 
+    /// Has the other chats that have the claude.ai artifact `id` open load it again, which a reply of
+    /// `chat` published (reported on 2026-12-27: "if I have the artifact opened and then the agent updates
+    /// it, it keeps showing the older version"). An artifact is private to the account that published it, so
+    /// an agent on another account has a chat it starts there publish it, and several chats can work on one
+    /// page. claude.ai's own page follows for a reader who has not used it, and otherwise holds the version
+    /// it has for up to 20 minutes.
+    pub(super) fn renew_elsewhere(&self, chat: &SharedString, id: &str, cx: &mut Context<Self>) {
+        let others = self.viewers.iter().filter(|(of, _)| *of != chat);
+        for shown in others.flat_map(|(_, own)| own.values()) {
+            if let Viewer::Page(viewer) = shown
+                && viewer.read(cx).page.id == id
+            {
+                viewer.update(cx, |viewer, cx| viewer.outdated(cx));
+            }
+        }
+    }
+
     /// Of each account's claude.ai pages one stays loaded: the one the window shows. The others show
     /// their last picture until they load again.
     pub(super) fn keep_one_page(&mut self, cx: &mut Context<Self>) {

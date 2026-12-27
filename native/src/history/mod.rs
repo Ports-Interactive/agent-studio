@@ -27,6 +27,21 @@ pub fn is_changing(chat: &str, cx: &App) -> bool {
     acts::is_changing(chat, cx)
 }
 
+/// Whether the last message of the chat `chat` is about to be answered again: what failed may be gone from it, and
+/// its next reply is not there yet.
+pub fn is_answering(chat: &str, cx: &App) -> bool {
+    acts::is_answering(chat, cx)
+}
+
+/// Has nothing else go to the chat `chat` or change it from now on, until its last message was `answered` again.
+pub fn answers(chat: &SharedString, cx: &mut App) {
+    acts::answers(chat, cx);
+}
+
+pub fn answered(chat: &SharedString, cx: &mut App) {
+    acts::answered(chat, cx);
+}
+
 /// Copies the chat `chat` into a new one, up to the reply `message`, or whole, and opens that unless
 /// the user went on elsewhere.
 pub fn fork(chat: &SharedString, message: Option<&SharedString>, cx: &mut App) {

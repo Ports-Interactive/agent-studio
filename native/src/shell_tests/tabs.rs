@@ -316,6 +316,33 @@ fn a_press_on_a_count_lists_those_out_of_sight(cx: &mut TestAppContext) {
     assert!(place("menu", cx).is_none());
 }
 
+/// What counts those out of sight has the light of one that asks for its reader, from the frame on in which
+/// that does.
+#[gpui_kit::test]
+fn a_count_has_the_light_of_one_that_asks(cx: &mut TestAppContext) {
+    let cx = with_tabs(14, cx);
+    nav(cx, |nav, cx| nav.go(on("0-chat"), cx));
+    let before = strip(cx).after.1.unwrap().size.width;
+    let question = json!([{ "id": "ask", "revision": 1, "status": "pending", "questions": [
+        { "id": "where", "header": "Where", "question": "Where does it keep them?",
+            "options": [{ "label": "Disk", "description": "" }] }] }]);
+    cx.update(|_, cx| {
+        cx.global_mut::<Measures>().0.clear();
+        let workspace = cx.model().workspace.clone();
+        let asks = |raw: &mut serde_json::Map<String, serde_json::Value>| {
+            let reply = &mut raw["messages"][1];
+            (reply["status"], reply["questions"]) = ("running".into(), question);
+        };
+        workspace.update(cx, |workspace, cx| {
+            workspace.change_chat("12-chat", asks, cx)
+        });
+    });
+    // With nothing asking for another frame.
+    let now = cx.update(|_, cx| cx.global::<Measures>().0.get("tabs-after").copied());
+    let now = now.expect("the count").size.width;
+    assert!(now > before + px(14.), "{now:?} after {before:?}");
+}
+
 /// The next has its own × where the pointer is, until that leaves them.
 #[gpui_kit::test]
 fn the_others_wait_for_the_pointer_after_it_closed_one(cx: &mut TestAppContext) {
@@ -1041,9 +1068,10 @@ fn the_tab_that_shows_comes_back_as_it_is_asked_for(cx: &mut TestAppContext) {
     let at = point(lies.left() + lies.size.width * 0.6, lies.center().y);
     cx.simulate_mouse_move(at, None, Modifiers::default());
     cx.simulate_click(at, Modifiers::default());
-    cx.executor().advance_clock(Duration::from_millis(40));
+    cx.executor().advance_clock(Duration::from_millis(10));
     cx.update(|window, cx| window.simulate_next_frame(cx));
     cx.run_until_parked();
+    assert!(!is_clear(7, cx), "it is there already");
     at_once([pressed_twice(at), let_go_twice(at)], cx);
     assert!(is_clear(7, cx));
     keys("escape", cx);

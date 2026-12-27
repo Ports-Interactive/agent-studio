@@ -197,8 +197,8 @@ fn chats(cx: &mut App) -> Vec<Found> {
     let found = |group: &'static str, row: &crate::model::Row, cx: &mut App| {
         let used = sidebar::used(row, row, cx);
         let light = sidebar::light_of(&row.id, cx);
-        let folder = row.location.as_ref();
-        let folder = folder.map(|own| crate::model::folder_name(&own.path));
+        let folder = row.project();
+        let folder = folder.map(|own| crate::model::folder_name(&own.path).to_owned());
         let id = row.id.clone();
         let run = move |apart: bool, window: &mut Window, cx: &mut App| {
             let focuses = look::acts(cx).found && !frame::Fit::of(window).phone();

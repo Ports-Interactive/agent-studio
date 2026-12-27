@@ -137,7 +137,8 @@ impl Peeks {
         let said = said.map(|line| el("p.peek-says").children(rich(&line)));
         let settings = model.workspace.read(cx).settings().clone();
         let fleet = &settings.fleet;
-        let place = row.location.as_ref().filter(|own| own.has_folder());
+        let place = row.project().filter(|own| own.has_folder());
+        let place = place.as_ref();
         let folder = place.map_or("No folder", |own| folder_name(&own.path));
         let on = row.location.as_ref().map(|own| fleet.computer_of(own));
         let here = model
@@ -165,7 +166,10 @@ impl Peeks {
             .account
             .map(|color| el("i.dot").style(format!("background:{}", css(color))));
         let list = el("dl")
-            .child(pair(el("dt").child(SharedString::from(folder)), computer))
+            .child(pair(
+                el("dt").child(SharedString::from(folder.to_owned())),
+                computer,
+            ))
             .child(pair(
                 el("dt").children(dot).child(format!(" {name}")),
                 limit.unwrap_or_default(),

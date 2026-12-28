@@ -273,6 +273,7 @@ const PLACES = {
   alarm: [flow('alarm'), ['click', 'card/n5'], ['away']],
   flowsteps: [flow('ship'), ['click', 'card/n3'], ['click', 'w-more'], ['away']],
   flowruns: [flow('ship'), ['click', 'tab/Runs'], ['away']],
+  flowchat: [flow('issues'), ['click', 'tab/Chat'], ['away']],
   flownew: [chat('tide'), ['click', 'list/flows'], ['click', 'new-workflow'], ['away']],
   screens: [chat('tide'), ['click', 'list/screens'], screen('Road to 2.0'), ['away']],
   screenmenu: [chat('tide'), ['click', 'list/screens'], screen('Road to 2.0'), ['click', 'screen/more'], ['away']],

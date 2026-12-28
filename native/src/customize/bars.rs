@@ -224,11 +224,20 @@ fn place_at(piece: &str, at: Point<Pixels>, own: &Arranged) -> Option<(Bar, Opti
         return Some((bar, all.get(after).cloned()));
     }
     let next = LIE.with_borrow(|all| {
-        let after = |own: &&Lie| own.0 == bar && own.1 != piece && own.2.center().x >= at.x;
-        let all = all.iter().filter(after);
-        let next =
-            all.min_by(|one, other| one.2.left().as_f32().total_cmp(&other.2.left().as_f32()));
-        next.map(|own| own.1.clone())
+        let others = || {
+            let others = bar.pieces(own).iter().filter(|id| *id != piece);
+            others.filter_map(|id| all.iter().find(|own| own.0 == bar && own.1 == *id))
+        };
+        // A bar can take several lines: the pointer is on the one nearest to it.
+        let far = |own: &Lie| (own.2.center().y - at.y).abs().as_f32();
+        let line = others()
+            .min_by(|one, other| far(one).total_cmp(&far(other)))?
+            .2;
+        let after = |own: &&Lie| {
+            let beside = own.2.bottom() > line.top() && own.2.center().x >= at.x;
+            own.2.top() >= line.bottom() || beside
+        };
+        others().find(after).map(|own| own.1.clone())
     });
     Some((bar, next))
 }

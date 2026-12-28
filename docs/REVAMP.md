@@ -154,7 +154,9 @@ el("div.row").class_if(on, "on").attr("data-part", "row").key(id.clone())
   show). `panels::open(&chat, Beside::…, cx)` opens a page, a file or a sub-agent by its message.
 - `Fit::of(window)`: `phone()` below 640, `slim()` below 900. `frame::lay(window, cx)` tells how wide the
   sidebar, the right side and the page are before they are laid out; `frame::page_wide`. The right side is as wide
-  as what it shows was made (`Panel::size`): what a reply made, by `At::is_made`, or all else.
+  as what it shows was made (`Panel::size`): what a reply made, by `At::is_made`, or all else. The panel of a
+  workflow is as wide as `workflows::panel_wide` says, beside its graph and over it, and what lies in it goes by
+  that: its settings, and the chat, whose page is then none of its own.
 - What is gone to shows once it can be seen, and what was there stands until then (`Shown::turn`). A frame stands
   only in the room it was drawn in, so what takes room beside a place goes by `nav.on_screen()` and not by
   `nav.place()`, as the side panel does.

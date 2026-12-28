@@ -161,7 +161,11 @@ impl Composer {
             .key(key(""))
             .role("listitem")
             .says(format!("{says}: {}", item.text))
-            .child(el("small").child(says))
+            .child(
+                el("small")
+                    .class_if(item.held == Some(true), "unsent")
+                    .child(says),
+            )
             .child(
                 el("span")
                     .title(item.text.clone())

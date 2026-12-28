@@ -256,6 +256,15 @@ impl ChatPage {
         el("div.dropping").put(own)
     }
 
+    /// How wide the column is that its message box stands in, as the sheet has it: `.col` on the page, and
+    /// `.w-side .col` in the panel beside a workflow's graph.
+    fn column(&self, window: &Window, cx: &App) -> f32 {
+        match self.beside {
+            true => (workflows::panel_wide(window, cx) - 24.).max(0.),
+            false => frame::column_wide(frame::page_wide(window, cx), window, cx),
+        }
+    }
+
     /// What is under the messages: what is over the message box, that box, and what is left of its
     /// account.
     fn below(&mut self, chat: &Entity<Chat>, window: &mut Window, cx: &mut Context<Self>) -> El {
@@ -264,7 +273,7 @@ impl ChatPage {
             let chat = chat.read(cx);
             return el("div.below").child(column.child(self.owned(chat, cx)));
         }
-        let wide = frame::column_wide(frame::page_wide(window, cx), window, cx);
+        let wide = self.column(window, cx);
         let strip = super::strip::strip(chat, self.messages.as_ref(), wide, window, cx);
         let below = composer::below(wide, window, cx);
         el("div.below").child(column.children(strip).children(below))
@@ -303,18 +312,10 @@ impl Render for ChatPage {
             return view.children(head).put(grid);
         }
         let Some(chat) = self.shown_chat(cx).cloned() else {
+            let (composer, wide) = (&self.composer, self.column(window, cx));
             return match self.beside {
-                true => {
-                    let wide = frame::page_wide(window, cx);
-                    view.child(start::begin(
-                        &self.composer,
-                        wide,
-                        &self.welcome,
-                        window,
-                        cx,
-                    ))
-                }
-                false => start::start(&self.composer, &self.welcome, window, cx),
+                true => view.child(start::begin(composer, wide, &self.welcome, window, cx)),
+                false => start::start(composer, wide, &self.welcome, window, cx),
             };
         };
         let id = chat.read(cx).id.clone();

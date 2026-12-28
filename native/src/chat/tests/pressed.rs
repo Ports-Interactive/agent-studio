@@ -291,14 +291,15 @@ fn a_chat_is_held_by_the_bar_of_something_in_it(cx: &mut TestAppContext) {
     shown.cx.simulate_mouse_move(to, left, none);
     passes(24, shown.cx);
     let now = bar(&mut shown);
-    assert_eq!(now.top(), held.top(), "it went on under the pointer");
+    assert_eq!(now.bottom(), held.bottom(), "it went on under the pointer");
     let by = (now.left() - held.left()).as_f32();
     assert!((by - 30.).abs() < 0.6, "it went by {by}");
     // It is held as long as any button is down.
     shown.cx.simulate_mouse_down(to, MouseButton::Right, none);
     shown.cx.simulate_mouse_up(to, MouseButton::Right, none);
     passes(600, shown.cx);
-    assert_eq!(bar(&mut shown).top(), held.top(), "the left one is down");
+    let foot = bar(&mut shown).bottom();
+    assert_eq!(foot, held.bottom(), "the left one is down");
     shown.cx.simulate_mouse_down(to, MouseButton::Right, none);
     // Let go of over another message, it is that one's turn without another move.
     let messages = shown.place("messages").expect("they show");
@@ -310,7 +311,8 @@ fn a_chat_is_held_by_the_bar_of_something_in_it(cx: &mut TestAppContext) {
     let now = pointed(&mut shown);
     assert!(now.is_some() && now != on_lines, "{now:?}");
     passes(600, shown.cx);
-    assert_eq!(bar(&mut shown).top(), held.top(), "the right one is down");
+    let foot = bar(&mut shown).bottom();
+    assert_eq!(foot, held.bottom(), "the right one is down");
     shown.cx.simulate_mouse_up(up, MouseButton::Right, none);
     shown.comes_to_its_end("it was let go of");
 }

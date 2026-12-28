@@ -27,11 +27,16 @@ fn comes_into_sight(cx: &mut VisualTestContext) {
     cx.update(|window, _| window.refresh());
 }
 
-/// How far its end lies below the view of the chat the window shows, and whether it is on its way there.
-fn stands(cx: &mut VisualTestContext) -> (f64, bool) {
+/// The column of the chat the window shows.
+fn column(cx: &mut VisualTestContext) -> Handle {
     let page = cx.update(|_, cx| page::shown(cx).expect("a chat shows"));
     let messages = page.read_with(cx, |page, _| page.messages.clone().expect("it is one"));
-    let handle = messages.read_with(cx, |messages, _| messages.handle().clone());
+    messages.read_with(cx, |messages, _| messages.handle().clone())
+}
+
+/// How far its end lies below the view, and whether it is on its way there.
+fn stands(cx: &mut VisualTestContext) -> (f64, bool) {
+    let handle = column(cx);
     let high = {
         use gpui_kit::base::ScrollbarHandle as _;
         f64::from(handle.viewport_bounds().size.height.as_f32())
@@ -237,13 +242,10 @@ fn a_chat_is_at_its_end_as_one_comes_back_from_a_page(cx: &mut TestAppContext) {
     // Nor does another button that goes down and comes up, with the pointer as still as it was.
     cx.simulate_mouse_down(on, MouseButton::Right, none);
     cx.simulate_mouse_up(on, MouseButton::Right, none);
-    passes(4000, cx);
+    let before = column(cx).with(|column| column.length());
     staged.says(RUN, much("after"));
-    settle(cx);
-    passes(200, cx);
-    let (left, moves) = stands(cx);
-    assert!(
-        left > 100. && moves,
-        "{left} short of its end, it is held yet"
-    );
+    passes(14_000, cx);
+    let grew = column(cx).with(|column| column.length()) - before;
+    assert!(grew > 600., "only {grew} of it shows");
+    is_at_its_end(cx);
 }

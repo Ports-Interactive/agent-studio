@@ -428,3 +428,17 @@ fn the_agents_memory_stands_apart() {
     assert_eq!(memories.files.len(), memory.len() + instructions.len());
     assert!(memories.recorded && !memories.limited);
 }
+
+#[test]
+fn a_path_is_written_as_its_own_computer_does() {
+    for (path, written) in [
+        ("C:/repo/CLAUDE.md", "C:\\repo\\CLAUDE.md"),
+        ("C:\\repo\\CLAUDE.md", "C:\\repo\\CLAUDE.md"),
+        ("//server/share/a.md", "\\\\server\\share\\a.md"),
+        ("/home/me/CLAUDE.md", "/home/me/CLAUDE.md"),
+        // Git Bash calls a drive so, and a computer of Linux a folder of its own.
+        ("/p/harbour/CLAUDE.md", "/p/harbour/CLAUDE.md"),
+    ] {
+        assert_eq!(native_path(path), written);
+    }
+}

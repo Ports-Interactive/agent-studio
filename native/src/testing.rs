@@ -8,9 +8,9 @@ use crate::{
 };
 use gpui_kit::{
     AnyElement, AnyView, App, AppContext, Bounds, Context, ElementId, Entity, IntoElement,
-    KeyUpEvent, Keystroke, Modifiers, OperatingSystem, ParentElement, Pixels, Render, ScrollDelta,
-    ScrollEvent, SharedString, Styled, TestAppContext, VisualTestContext, Window, base::Root, div,
-    point, px, size,
+    KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, OperatingSystem,
+    ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, SharedString, Styled, TestAppContext,
+    VisualTestContext, Window, base::Root, div, point, px, size,
 };
 use std::{collections::BTreeMap, time::Duration};
 
@@ -269,6 +269,35 @@ pub fn place(name: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     cx.update(|window, _| window.refresh());
     comes_to_rest(cx);
     cx.update(|_, cx| cx.global::<Measures>().0.get(name).copied())
+}
+
+/// Has all of the text that is called `name` chosen by three clicks, and answers what is copied of it.
+pub fn chosen(name: &str, cx: &mut VisualTestContext) -> Option<String> {
+    let at = place(&format!("{name}/0"), cx).unwrap_or_else(|| panic!("there is no {name}"));
+    let position = at.origin + point(px(4.), px(6.));
+    let button = MouseButton::Left;
+    cx.simulate_mouse_move(position, None, Modifiers::default());
+    for click_count in 1..=3 {
+        cx.simulate_event(MouseDownEvent {
+            position,
+            button,
+            click_count,
+            ..MouseDownEvent::default()
+        });
+        cx.simulate_event(MouseUpEvent {
+            position,
+            button,
+            click_count,
+            ..MouseUpEvent::default()
+        });
+    }
+    settle(cx);
+    let copies = match cfg!(target_os = "macos") {
+        true => "cmd-c",
+        false => "ctrl-c",
+    };
+    keys(copies, cx);
+    cx.read_from_clipboard().and_then(|copied| copied.text())
 }
 
 /// Where everything is whose name begins with `names`.

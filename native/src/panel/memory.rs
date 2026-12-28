@@ -12,10 +12,10 @@ use crate::{
     look::{HasLook as _, arranged::Tab},
     model::HasModel,
     panels,
-    text::markdown,
+    text::{markdown, selectable},
     ui::made_of,
     work::{
-        changes::{ChangeKind, path_key, relative_path},
+        changes::{ChangeKind, native_path, path_key, relative_path},
         known::{self, Given, Known, Memory, Skill, Used, Whole, Written},
     },
 };
@@ -45,6 +45,8 @@ const AGAIN: i64 = 30_000;
 #[serde(default)]
 struct File {
     path: SharedString,
+    /// Where it lies, as its own system writes that. An app of before says nothing of it.
+    lies: Option<SharedString>,
     about: Option<SharedString>,
     text: Option<SharedString>,
     version: Option<SharedString>,
@@ -100,6 +102,8 @@ pub struct Shows {
 struct Home {
     host: Host,
     environment: SharedString,
+    /// Whether it is Windows, where Git Bash calls a drive by a folder.
+    is_windows: bool,
 }
 
 impl Home {
@@ -117,7 +121,13 @@ impl Home {
         let own = own.or_else(|| runs(chat.settings.connection_id.as_deref()));
         let environment = own.unwrap_or_default();
         let host = workspace.host_of_environment(&environment);
-        Self { host, environment }
+        let mut places = workspace.settings().fleet.environments.iter();
+        let place = places.find(|own| own.id == environment);
+        Self {
+            host,
+            is_windows: place.is_none_or(|own| own.platform == "windows"),
+            environment,
+        }
     }
 
     fn of_reply(of: &Of, reply: &str, cx: &App) -> Self {
@@ -128,7 +138,10 @@ impl Home {
     }
 
     fn key(&self, path: &str) -> Key {
-        let path = memories::watch::from_git_bash(path);
+        let path = match self.is_windows {
+            true => memories::watch::from_git_bash(path),
+            false => path.to_owned(),
+        };
         (self.environment.clone(), path_key(&path).into())
     }
 
@@ -602,7 +615,9 @@ fn about(of: &Of, own: &Key, cx: &App) -> Option<SharedString> {
         return Some("Deleted".into());
     }
     let file = shows.files.get(own)?;
-    let gone = file.error.is_some().then(|| "Deleted".into());
+    // One that is there and cannot be read says why once it is opened.
+    let is_gone = file.error.as_deref() == Some(memories::files::GONE);
+    let gone = is_gone.then(|| "Deleted".into());
     file.about.clone().or(gone)
 }
 
@@ -1120,6 +1135,29 @@ fn begins(of: &Of, own: &Key, window: &mut Window, cx: &mut App) {
     });
 }
 
+/// What a file says it is about, and where it lies in full, above its text: to be chosen and copied as
+/// that is. A reply names it by `path`, which may lead there through an account's own folder, and shows
+/// where nothing says better.
+fn heads(file: &File, path: &str) -> Vec<Child> {
+    let part = |name: &str, own: El, text: SharedString| {
+        let id = SharedString::from(format!("memory/{name}/{path}"));
+        Child::from(own.put(selectable(id, text)))
+    };
+    let lies = file.lies.clone();
+    let lies = lies.unwrap_or_else(|| native_path(path).into());
+    let lies = (!lies.is_empty()).then(|| part("path", el("p.knew-path"), lies));
+    let about = file.about.clone();
+    let about = about.map(|about| part("about", el("p.knew-about"), about));
+    about.into_iter().chain(lies).collect()
+}
+
+/// The version a file is known to have of which nothing was read but what it is about: the text there was
+/// is of another.
+fn lacks(of: &Of, own: &Key, cx: &App) -> Option<SharedString> {
+    let known = of.side.read(cx).memory.files.get(own)?;
+    known.version.clone().filter(|_| known.text.is_none())
+}
+
 fn inside_memory(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<Inside> {
     let (reply, path) = at.id.split_once('/')?;
     let (reply, path) = (
@@ -1132,10 +1170,7 @@ fn inside_memory(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<
     let own = home.key(&path);
     let shown = SharedString::from(format!("{}/memory/{path}", home.environment));
     let request = json!({ "op": "read", "paths": [path], "whole": true });
-    let known = of.side.read(cx).memory.files.get(&own);
-    // Another version is known of than the text that was read.
-    let lacks = known.filter(|own| own.text.is_none());
-    let lacks = lacks.and_then(|own| own.version.clone());
+    let lacks = lacks(of, &own, cx);
     // Read again as the chat writes it.
     let version = made_of((Rc::as_ptr(&whole_of(of, cx)).addr(), lacks.as_deref()));
     let asks = (shown.clone(), version);
@@ -1161,11 +1196,7 @@ fn inside_memory(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<
     if let Some(typed) = editor(of, &home, &own, &name, cx) {
         all.extend(typed);
     } else if let Some(text) = &known.text {
-        all.extend(
-            known
-                .about
-                .map(|about| Child::from(el("p.knew-about").child(about))),
-        );
+        all.extend(heads(&known, &path));
         let row = Row {
             home: &home,
             reply: &reply,
@@ -1198,6 +1229,10 @@ fn inside_memory(of: &Of, at: &At, window: &mut Window, cx: &mut App) -> Option<
             all.push(el("div.acts").child(change).children(forget).into());
         }
     } else {
+        // One that is gone, or that nobody can read, is still told by where it lies.
+        if trouble.is_some() {
+            all.extend(heads(&known, &path));
+        }
         let says = trouble.unwrap_or("Reading\u{2026}".into());
         all.push(el("p.none").child(says).into());
     }
@@ -1224,14 +1259,9 @@ fn inside_skill(of: &Of, at: &At, cx: &mut App) -> Option<Inside> {
         // The very file it read.
         Some(path) => {
             let request = json!({ "op": "read", "paths": [path], "whole": true });
-            read(
-                of,
-                &home,
-                (shown.clone(), 0),
-                vec![own.clone()],
-                request,
-                cx,
-            );
+            let version = made_of(lacks(of, &own, cx));
+            let asks = (shown.clone(), version);
+            read(of, &home, asks, vec![own.clone()], request, cx);
         }
         None => read_skills(of, &home, &place, &[&skill], cx),
     }
@@ -1239,11 +1269,11 @@ fn inside_skill(of: &Of, at: &At, cx: &mut App) -> Option<Inside> {
     let file = shows.files.get(&own).cloned();
     let trouble = shows.troubles.get(&shown).cloned().or_else(|| home.lacks());
     let mut all: Vec<Child> = Vec::new();
+    let told = file.is_some() || trouble.is_some();
     let file = file.unwrap_or_default();
-    all.extend(
-        file.about
-            .map(|about| Child::from(el("p.knew-about").child(about))),
-    );
+    if told {
+        all.extend(heads(&file, skill.path.as_deref().unwrap_or(&file.path)));
+    }
     if let Some(at) = skill.at {
         let when = when(of, &reply, &name, at);
         let head = el("h4").child("Used").child(el("span.gap")).child(when);
@@ -1312,6 +1342,23 @@ mod tests {
         shows.is_now(key.clone(), file("4", Some("Four.")));
         assert!(!answers(&mut shows, about, file("3", None)));
         assert_eq!(shows.files[&key], file("4", Some("Four.")));
+    }
+
+    #[test]
+    fn a_folder_of_one_letter_is_a_drive_on_windows_alone() {
+        let key = |is_windows: bool, path: &str| {
+            let home = Home {
+                host: Host::Here,
+                environment: "here".into(),
+                is_windows,
+            };
+            home.key(path)
+        };
+        // Two files that differ by their case alone, as Linux has them.
+        assert_ne!(key(false, "/p/QA/a.md"), key(false, "/p/qa/a.md"));
+        if cfg!(windows) {
+            assert_eq!(key(true, "/c/Me/a.md"), key(true, "C:\\me\\A.md"));
+        }
     }
 
     #[test]

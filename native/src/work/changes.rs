@@ -95,6 +95,15 @@ fn is_windows(path: &str) -> bool {
     has_drive(path) || path.starts_with("//")
 }
 
+/// A path as the programs of its own computer write it: one of Windows with backslashes, any other as
+/// it is. That computer need not be this one.
+pub fn native_path(path: &str) -> String {
+    match is_windows(path) {
+        true => path.replace('/', "\\"),
+        false => path.to_owned(),
+    }
+}
+
 /// `path` within `base`, or whole where it lies elsewhere (`relativeFilePath`).
 pub fn relative_path(path: &str, base: Option<&str>) -> String {
     let path = slashed(path);

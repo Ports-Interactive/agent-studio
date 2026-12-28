@@ -674,6 +674,15 @@ fn a_file_opens_with_what_it_says_and_how_it_came_to_be(cx: &mut TestAppContext)
         desk.is_read(text);
     }
     desk.is_told();
+    // What it says of itself and where it lies in full are chosen as its text is.
+    let own = format!("{KEPT}/wind.md");
+    for (part, text) in [
+        ("about", "When the wind turns".to_owned()),
+        ("path", own.replace('/', "\\")),
+    ] {
+        let copied = crate::testing::chosen(&format!("context/{part}/{own}"), desk.cx);
+        assert_eq!(copied, Some(text));
+    }
     // What it says tells why already.
     assert_eq!(
         reads(desk.cx)

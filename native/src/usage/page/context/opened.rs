@@ -15,7 +15,7 @@ use crate::{
     model::HasModel,
     panel::each_link,
     sidebar,
-    text::markdown,
+    text::{markdown, selectable},
 };
 use agent_studio_core::memories;
 use gpui_kit::{
@@ -192,7 +192,11 @@ fn facts(look: &Look, item: &Item, cx: &App) -> El {
     let flags =
         (!flags.is_empty()).then(|| fact("Mind", el("span.cx-warned").child(flags.join(", "))));
     // Many are called the same, and a skill that comes with its agent lies nowhere.
-    let lies = (!item.path.starts_with("skill:")).then(|| fact("File", words::native(&item.path)));
+    let lies = (!item.path.starts_with("skill:")).then(|| {
+        let id = SharedString::from(format!("context/path/{}", item.path));
+        let path = el("dd").put(selectable(id, words::native(&item.path)));
+        el("div").child(el("dt").child("File")).child(path)
+    });
     el("dl.cx-facts")
         .child(fact("For", words::of(item, look)))
         .child(fact("Loaded", loads))
@@ -279,7 +283,10 @@ fn is_long(body: &str) -> bool {
 
 /// What it says, from its beginning, and all of it once that is asked for.
 fn says(files: &Entity<Files>, item: &Item, opened: &Opened, cx: &mut App) -> Vec<Child> {
-    let about = item.about.clone().map(|about| el("p.none").child(about));
+    let about = item.about.clone().map(|about| {
+        let id = SharedString::from(format!("context/about/{}", item.path));
+        el("p.none").put(selectable(id, about))
+    });
     let Some(text) = &opened.text else {
         let none = match item.of {
             super::data::Of::Yours => "It has no text.",

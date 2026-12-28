@@ -1,5 +1,17 @@
 # Verification — 2026-09-08
 
+## A memory's full path, and its grey line can be selected, on 2.0 — 2026-12-28
+
+The user: "For the memory I also would like to see it's full path (because I think memories are per repository, right?) I don't like that I can't select the text gray on top of the memory text/content". A memory or skill opened in a chat's Memory tab now has its full path below the line that says what it is about, and both can be selected and copied, as the text always could. So can both on the page Usage, Context, where the path stood already.
+
+Claude's memories of a project are per repository: all worktrees of one share the folder of its main checkout. (Codex's are one set for all projects, and stay with each account.) An agent names a memory through its account's own folder, `…\com.vinicius.agentstudio\profiles\claude\<account>\projects\…`, which is a link to `~\.claude\projects` for every account that shares the computer's context, as all of the user's do. The path that shows is where the file lies once those links are followed, which the computer that has it finds as it reads it (`lies` in the answer to `manage_memories`); an app of before says none, and then the path the reply named shows. One that is gone is told by where it lay.
+
+- `native`: 2,257 tests, 25 opt-in ones ignored. `a_memory_opens_with_its_text_and_leads_to_others` and `a_file_opens_with_what_it_says_and_how_it_came_to_be` now press three times on each line in a test window, copy, and read the clipboard: the path is the whole one, with the backslashes Windows writes, and the real one where the reply named a link. Clippy with warnings denied on every target and with the speed check, and `cargo fmt --check`.
+- `src-tauri`: the core's 192 tests of memories, of the page Context and of the interface API, in one of which an account that shares its folder by a link is told of the real place, and the opt-in `the_memories_of_a_distribution` in a real Ubuntu of WSL, where paths are the ones Ubuntu writes; Clippy on the core and the server, and `cargo fmt --check`.
+- Looked at in the window over the sample world, at 150%: a memory opened in a chat, where its path takes two lines, and a file opened on the page.
+- Reviewed by Astra 6.3 at max reasoning, in four looks. Mended after them: a path of a Linux computer such as `/p/…` was written as a drive of Git Bash, in the question before a file is deleted too; a choice in a text that becomes another could end within a letter, which closes the window, as it could before in any text; a file that is a link is told by its own name, which is the one changed here; a memory that is gone keeps its path; a skill read again beside others came without its text; a skill that is no text is not called deleted. Left as it was: seen from Windows, two memories of a Linux computer below a folder of one letter whose paths differ by their case alone count as one in the lists, and a skill that its permissions keep from being read is taken for one that is not there.
+- The rest of the same message, one tab for context and memory with a chat and its replies in one picture, waits for the user's pick.
+
 ## History without a search field, on 2.0 — 2026-12-28
 
 The user: "Can you remove the "find in history" search bar?"

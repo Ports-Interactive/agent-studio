@@ -15,7 +15,8 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-const GONE: &str = "This file is not there any more.";
+/// What is said of a file that is not there, which any other trouble with one is not.
+pub const GONE: &str = "This file is not there any more.";
 const NO_MEMORY: &str = "This file is no memory.";
 pub(crate) const CHANGED: &str = "This memory was changed meanwhile.";
 const LISTED: &str = "MEMORY.md still names it.";
@@ -87,6 +88,10 @@ pub struct Forgotten {
 pub struct File {
     /// As it was asked for.
     pub path: String,
+    /// Where it lies, as the system that has it writes that, with the links on the way to its folder
+    /// followed: accounts that share their projects each name one memory by a folder of their own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lies: Option<String>,
     /// What it says of itself in its head.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub about: Option<String>,
@@ -185,6 +190,31 @@ pub(crate) fn real(folder: &Path) -> Option<PathBuf> {
         true => Some(folder.to_owned()),
         false => std::fs::canonicalize(folder).ok(),
     }
+}
+
+/// Where a file lies, or would, with the links on the way to its folder followed. One that is a link
+/// itself keeps its own name: that is what is written over and deleted here, and not what it leads to.
+fn lies(place: &Path) -> Option<String> {
+    let folder = real(place.parent()?)?;
+    let own = folder.join(place.file_name()?);
+    Some(as_written(&own.to_string_lossy()))
+}
+
+/// A path without the mark Windows puts before a long one.
+fn as_written(path: &str) -> String {
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+    }
+}
+
+/// A path as a distribution writes it, whose files Windows reads as those of a share. One it reaches on
+/// a disk of Windows stays as Windows names it.
+fn from_its_root(path: String) -> String {
+    let inside = path.strip_prefix(r"\\wsl.localhost\");
+    let inside = inside.and_then(|rest| rest.split_once('\\'));
+    let inside = inside.map(|(_, inside)| format!("/{}", inside.replace('\\', "/")));
+    inside.unwrap_or(path)
 }
 
 /// Whether a file lies in the folder that is really `root`.
@@ -410,6 +440,7 @@ impl File {
         let since = modified.map(|at| at.duration_since(std::time::UNIX_EPOCH));
         Self {
             path,
+            lies: lies(place),
             about: told(&text).0,
             version: Some(version(&text)),
             text: whole.then_some(text),
@@ -421,9 +452,19 @@ impl File {
         }
     }
 
+    /// As it is told whoever asked for it of the distribution `wsl`, if of any.
+    fn of(self, wsl: Option<&str>) -> Self {
+        let lies = match wsl {
+            Some(_) => self.lies.map(from_its_root),
+            None => self.lies,
+        };
+        Self { lies, ..self }
+    }
+
     fn fails(path: String, error: &str) -> Self {
         Self {
             path,
+            lies: None,
             about: None,
             text: None,
             version: None,
@@ -442,7 +483,11 @@ fn read(path: String, place: Option<PathBuf>, whole: bool) -> File {
     };
     match text_of(&place) {
         Ok(text) => File::says(path, text, whole, &place),
-        Err(error) => File::fails(path, &error),
+        // One that is gone is still told by where it lay.
+        Err(error) => File {
+            lies: lies(&place),
+            ..File::fails(path, &error)
+        },
     }
 }
 
@@ -815,7 +860,9 @@ async fn skills(
             let mut each = paths.into_iter().zip(places);
             let own = each.find_map(|(path, place)| {
                 let own = read(path, Some(place?), true);
-                own.error.is_none().then_some(own)
+                // One that is there and is no text is the one its agent had, and no other.
+                let is_there = !matches!(own.error.as_deref(), Some(GONE | NO_MEMORY));
+                is_there.then_some(own)
             });
             // One that comes with its CLI has no file.
             let none = File::fails(String::new(), "");
@@ -859,9 +906,13 @@ pub(super) async fn answer(wsl: Option<&str>, request: Request) -> Result<Value,
             });
             let files: Vec<_> = files.collect();
             let files = crate::panics::spawn_blocking(move || read_each(files, whole));
-            Ok(json!(files.await.map_err(ran)?))
+            let files = files.await.map_err(ran)?.into_iter();
+            Ok(json!(files.map(|file| file.of(wsl)).collect::<Vec<_>>()))
         }
-        Request::Skills { names, folder } => Ok(json!(skills(wsl, names, folder).await?)),
+        Request::Skills { names, folder } => {
+            let files = skills(wsl, names, folder).await?.into_iter();
+            Ok(json!(files.map(|file| file.of(wsl)).collect::<Vec<_>>()))
+        }
         Request::Write { path, text, was } => {
             let place = Place::of(wsl, &path).await?;
             let saved = crate::panics::spawn_blocking(move || {
@@ -870,7 +921,7 @@ pub(super) async fn answer(wsl: Option<&str>, request: Request) -> Result<Value,
                 // What it says from here on another may have written.
                 Ok::<File, String>(File::says(path, text, true, &place.file))
             });
-            Ok(json!(saved.await.map_err(ran)??))
+            Ok(json!(saved.await.map_err(ran)??.of(wsl)))
         }
         Request::Forget { path, was } => {
             // The list itself says where all others are.
@@ -905,7 +956,11 @@ pub(super) async fn answer(wsl: Option<&str>, request: Request) -> Result<Value,
                     trouble: back.err().map(|_| UNLISTED),
                 })
             });
-            Ok(json!(back.await.map_err(ran)??))
+            let back = back.await.map_err(ran)??;
+            Ok(json!(Back {
+                file: back.file.of(wsl),
+                ..back
+            }))
         }
     }
 }
@@ -914,6 +969,35 @@ pub(super) async fn answer(wsl: Option<&str>, request: Request) -> Result<Value,
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn a_path_is_told_as_the_system_that_has_it_writes_it() {
+        let shared = r"\\wsl.localhost\Ubuntu\home\me\a.md";
+        for (path, written, inside) in [
+            (r"\\?\C:\me\a.md", r"C:\me\a.md", r"C:\me\a.md"),
+            (
+                r"\\?\UNC\server\me\a.md",
+                r"\\server\me\a.md",
+                r"\\server\me\a.md",
+            ),
+            // An agent of Windows calls one of a distribution as Windows does, and which one it is.
+            (
+                r"\\?\UNC\wsl.localhost\Ubuntu\home\me\a.md",
+                shared,
+                "/home/me/a.md",
+            ),
+            (shared, shared, "/home/me/a.md"),
+            ("/home/me/a.md", "/home/me/a.md", "/home/me/a.md"),
+        ] {
+            let file = |wsl: Option<&str>| {
+                let lies = Some(as_written(path));
+                let file = File::fails(String::new(), "");
+                File { lies, ..file }.of(wsl).lies
+            };
+            assert_eq!(file(None).as_deref(), Some(written));
+            assert_eq!(file(Some("Ubuntu")).as_deref(), Some(inside));
+        }
+    }
 
     #[test]
     fn a_list_an_agent_writes_meanwhile_keeps_what_it_wrote() {

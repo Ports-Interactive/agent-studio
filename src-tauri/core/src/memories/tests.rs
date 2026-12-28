@@ -501,6 +501,34 @@ mod of_files {
         std::fs::create_dir_all(&own).unwrap();
         crate::linking::make_link(&whole, &own.join("memory"), true).unwrap();
         let shared = named(&own.join("memory"));
+        // It is told by the one place it has, and so is one that is gone.
+        let gone = shared.replace("a.md", "gone.md");
+        let read = ask(json!({"op":"read","paths":[shared, gone]}))
+            .await
+            .unwrap();
+        let there = std::fs::canonicalize(&whole).unwrap();
+        for (at, (asked, name)) in [(&shared, "a.md"), (&gone, "gone.md")].iter().enumerate() {
+            let there = there.join(name);
+            let there = there.to_string_lossy().replace(r"\\?\", "");
+            assert_eq!(read[at]["path"], json!(asked));
+            assert_eq!(read[at]["lies"], json!(there));
+        }
+        assert!(read[0]["error"].is_null() && read[1]["error"].is_string());
+        // One that is a link to another of its folder is told by its own name, which is what a change
+        // is written over. Windows alone lets not everyone make such a link.
+        let made = crate::linking::make_link(&whole.join("a.md"), &whole.join("same.md"), false);
+        assert!(made.is_ok() || cfg!(windows), "{made:?}");
+        if made.is_ok() {
+            let same = shared.replace("a.md", "same.md");
+            let read = ask(json!({"op":"read","paths":[same]})).await.unwrap();
+            let own = there.join("same.md");
+            let own = own.to_string_lossy().replace(r"\\?\", "");
+            assert_eq!(
+                (&read[0]["error"], &read[0]["lies"]),
+                (&Value::Null, &json!(own))
+            );
+            std::fs::remove_file(whole.join("same.md")).unwrap();
+        }
         ask(write(&shared)).await.unwrap();
         assert_eq!(
             std::fs::read_to_string(whole.join("a.md")).unwrap(),
@@ -616,8 +644,14 @@ mod of_files {
             for at in 0..3 {
                 assert_eq!(read[at]["about"], "About a", "{read:#}");
                 assert_eq!(read[at]["version"], read[0]["version"]);
+                assert_eq!(
+                    read[at]["lies"],
+                    json!(format!("{folder}/a.md")),
+                    "{read:#}"
+                );
             }
             assert!(read[3]["error"].is_string());
+            assert_eq!(read[3]["lies"], json!(format!("{folder}/gone.md")));
 
             // Changed by the name another account gives it, and never over what is newer.
             let path = format!("{linked}/a.md");
@@ -747,5 +781,12 @@ mod of_files {
             (&found[1]["path"], &found[2]["path"]),
             (&json!(""), &json!(""))
         );
+        // One that is there and is no text says so, and where it lies.
+        std::fs::write(skill.join("SKILL.md"), b"How\xff\n").unwrap();
+        let asked = json!({"op":"skills","names":["draws"],"folder":folder});
+        let found = ask(asked).await.unwrap();
+        assert_eq!(found[0]["error"], "This file is no text.");
+        assert_eq!(found[0]["path"], path);
+        assert!(found[0]["lies"].as_str().unwrap().ends_with("SKILL.md"));
     }
 }

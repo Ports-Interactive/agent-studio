@@ -47,13 +47,7 @@ pub fn day(at: i64, now: i64) -> String {
     format::time(at * 1000, look)
 }
 
-/// `path` as its computer's own programs write it, which chats name their folders by.
-pub fn native(path: &str) -> String {
-    match path.get(1..2) == Some(":") {
-        true => path.replace('/', "\\"),
-        false => path.to_owned(),
-    }
-}
+pub use crate::work::changes::native_path as native;
 
 pub fn icon_of(kind: Kind) -> &'static str {
     match kind {

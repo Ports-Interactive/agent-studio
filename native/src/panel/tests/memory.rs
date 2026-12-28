@@ -7,6 +7,7 @@ use std::{
 
 /// Where the chat's agent keeps its memories.
 const KEPT: &str = "C:\\Users\\me\\.claude\\projects\\C--harbour\\memory";
+const LIES: &str = "D:\\kept\\C--harbour\\memory";
 
 type Disk = Arc<Mutex<Files<String, String>>>;
 
@@ -84,13 +85,16 @@ fn disk() -> Disk {
 
 /// A file as the app answers it: its version is its text.
 fn file(disk: &Files<String, String>, path: &str, whole: bool) -> Value {
+    // The folder a reply names is a link to where they are kept. Of others an app of before says nothing.
+    let lies = path.strip_prefix(KEPT).map(|name| format!("{LIES}{name}"));
     let Some(text) = disk.get(path) else {
-        return json!({ "path": path, "error": "This file is not there any more." });
+        return json!({ "path": path, "lies": lies, "error": "This file is not there any more." });
     };
     let mut own = json!({ "path": path, "version": text, "modified": 1 });
     if let (Some(about), _) = agent_studio_core::memories::told(text) {
         own["about"] = about.into();
     }
+    own["lies"] = lies.into();
     if whole {
         own["text"] = text.as_str().into();
     }
@@ -119,6 +123,7 @@ fn answers(disk: Disk) -> impl Fn(&Value) -> Result<Value, String> + Send + Sync
                 names
                     .map(|name| {
                         json!({ "path": "C:\\skills\\draw\\SKILL.md", "version": "1",
+                            "lies": "D:\\kept\\draw\\SKILL.md",
                             "about": format!("How to {}", name.as_str().unwrap()),
                             "text": "---\nname: draw\n---\n# Pens\n\nTake a soft one." })
                     })
@@ -229,6 +234,12 @@ fn a_memory_opens_with_its_text_and_leads_to_others(cx: &mut TestAppContext) {
     desk.is_seen("Where it blows");
     desk.is_seen("Ask tides or lost.");
     desk.is_told("a memory");
+    // What it says of itself and where it really lies in full are chosen as its text is.
+    let (path, lies) = (format!("{KEPT}\\wind.md"), format!("{LIES}\\wind.md"));
+    for (part, text) in [("about", "Where it blows"), ("path", lies.as_str())] {
+        let own = crate::testing::chosen(&format!("memory/{part}/{path}"), desk.cx);
+        assert_eq!(own.as_deref(), Some(text));
+    }
     // The one that is there is a link, and what is gone a word.
     let links = |desk: &mut Desk| {
         let read = reads(desk.cx).into_iter();
@@ -248,14 +259,32 @@ fn a_memory_opens_with_its_text_and_leads_to_others(cx: &mut TestAppContext) {
     keys("escape", desk.cx);
     assert_eq!(desk.at().1, Some(At::of("reply", "two")));
 
+    // One that is gone is still told by where it lay.
+    desk.cx.update(|_, cx| {
+        crate::frame::show_in_panel(Tab::Memory, Some(memory("two", "gone")), cx);
+    });
+    settle(desk.cx);
+    desk.is_seen("This file is not there any more.");
+    let (gone, lies) = (format!("{KEPT}\\gone.md"), format!("{LIES}\\gone.md"));
+    let own = crate::testing::chosen(&format!("memory/path/{gone}"), desk.cx);
+    assert_eq!(own.as_deref(), Some(lies.as_str()));
+
     // A skill has its own text, and says when it was used.
     desk.cx.update(|_, cx| {
         crate::frame::show_in_panel(Tab::Memory, Some(At::of("reply", "one")), cx);
     });
     settle(desk.cx);
     desk.click("knew/skill/draw");
-    for text in ["How to draw", "6s in", "Take a soft one."] {
+    for text in ["6s in", "Take a soft one."] {
         desk.is_seen(text);
+    }
+    let lies = "D:\\kept\\draw\\SKILL.md";
+    for (part, text) in [("about", "How to draw"), ("path", lies)] {
+        let part = format!("memory/{part}/C:\\skills\\draw\\SKILL.md");
+        assert_eq!(
+            crate::testing::chosen(&part, desk.cx).as_deref(),
+            Some(text)
+        );
     }
     desk.is_told("a skill");
     desk.click("panel/back");
@@ -266,6 +295,69 @@ fn a_memory_opens_with_its_text_and_leads_to_others(cx: &mut TestAppContext) {
     desk.click("knew/CLAUDE.md");
     desk.is_seen("Be kind.");
     assert!(!desk.is_shown("memory/edit") && !desk.is_shown("memory/forget"));
+    // Where nobody says better it lies as its reply named it.
+    let own = crate::testing::chosen("memory/path/D:\\other\\CLAUDE.md", desk.cx);
+    assert_eq!(own.as_deref(), Some("D:\\other\\CLAUDE.md"));
+}
+
+/// A skill that is there and that nobody can read says why, and where it lies, and is none that went.
+#[gpui_kit::test]
+fn a_skill_that_is_no_text_is_not_called_deleted(cx: &mut TestAppContext) {
+    let chats = vec![chat("first", "First", chat_that_knew())];
+    let nothing: Rc<Main> = Rc::new(|_, _, _| Vec::new());
+    let lies = "D:\\kept\\draw\\SKILL.md";
+    let answers = move |staged: &Staged| {
+        let others = answers(disk());
+        staged.answers("manage_memories", move |asked| {
+            if asked["request"]["op"] != "skills" {
+                return others(asked);
+            }
+            Ok(json!([{ "path": "C:\\skills\\draw\\SKILL.md", "lies": lies,
+                "error": "This file is no text." }]))
+        })
+    };
+    let mut desk = open_with(workspace(chats, json!({})), "first", answers, nothing, cx);
+    desk.cx.update(|_, cx| {
+        crate::frame::show_in_panel(Tab::Memory, Some(At::of("reply", "one")), cx);
+    });
+    settle(desk.cx);
+    let told = lines(&mut desk);
+    assert!(told.contains(&"draw".to_owned()), "{told:#?}");
+    desk.click("knew/skill/draw");
+    desk.is_seen("This file is no text.");
+    let own = crate::testing::chosen("memory/path/C:\\skills\\draw\\SKILL.md", desk.cx);
+    assert_eq!(own.as_deref(), Some(lies));
+}
+
+/// What a skill is about was read again beside others, with its file another by then: its text was not,
+/// and nothing asked for it for half a minute.
+#[gpui_kit::test]
+fn a_skill_that_became_another_is_read_as_it_is_opened_again(cx: &mut TestAppContext) {
+    let path = "C:\\Users\\me\\.claude\\skills\\ink\\SKILL.md";
+    let says = |about: &str, text: &str| format!("---\ndescription: {about}\n---\n{text}\n");
+    let disk = disk();
+    let writes = |text: String| disk.lock().unwrap().insert(path.to_owned(), text);
+    writes(says("Old ink", "Slow."));
+    let done = json!({ "type": "markdown", "text": "Done." });
+    let opened = call("i", 1_000, json!({ "category": "skill", "path": path }));
+    let reply = reply("one", json!({ "blocks": [opened, done] }));
+    let mut desk = open_over(&disk, json!([reply]), cx);
+    let at = |desk: &mut Desk, seconds: i64| {
+        desk.cx.update(|_, cx| {
+            let clock = cx.model().clock.clone();
+            clock.update(cx, |clock, cx| clock.put(NOW + seconds * 1_000, cx));
+        });
+        settle(desk.cx);
+    };
+    at(&mut desk, 20);
+    desk.click("knew/skill/ink");
+    desk.is_seen("Slow.");
+    writes(says("New ink", "Quick."));
+    at(&mut desk, 31);
+    desk.click("panel/back");
+    desk.is_seen("New ink");
+    desk.click("knew/skill/ink");
+    desk.is_seen("Quick.");
 }
 
 #[gpui_kit::test]

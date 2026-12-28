@@ -1,5 +1,19 @@
 # Verification — 2026-09-08
 
+## A reply that failed makes the badge on the app's icon amber too, on 2.0 — 2026-12-28
+
+Since the evening before, the badge was amber only while something asked, and blue for a reply that failed. Told so, with the offer to count that as waiting for them, the user: "Yes I think it should be amber as well".
+
+- Change (`native/src/sidebar/waiting.rs`, `lights.rs`, `native/src/badge.rs`): a reply that failed makes the badge amber until its user has seen that, also one that fails on screen while they are in another program, and in a comparison whichever of its runs failed, once all have ended. The number is as it was, since such a chat counted already. Assistive technology hears the words the window has beside Now, such as 54 chats waiting, 1 needs you, 3 unread.
+- Tests: three more over the whole window, 19 by now of what waits. Each of six parts was left out in turn, and a test failed each time.
+- GPT-6.3 Astra reviewed it twice at max reasoning, from the user's words and the diff, and found nothing wrong with the color. Mended: two cases the tests held no more, and two sentences that were not exact.
+- Left as they are, both older:
+  - Where the runs of a comparison take turns, it counts for the moment between two of them, as in 1.x, and is amber for that long after a run that failed. A mend that left it out there was taken back after the second review: it would have lost a comparison whose next run could not begin, which waits for Start now, or one of whose runs was rewound to its beginning. A test holds that it counts.
+  - A chat an agent started counts by itself once the chat above it is in History, as in 1.x and on phones.
+- Checks before the push, on the commit on top of `2.0` (7479fd45), on Windows 11 beside other chats' builds: the window's 2,255 tests, 25 opt-in ones left out; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; and the 55 unit tests of the page that read these documents or count chats, of which `performance-guards`, which reads the whole source, took longer than its 5 seconds while those builds had the processor, and passed with more time.
+- Mine, not confirmed: the amber of a failure ends as they saw it, while a question keeps it until it is answered. A failed chat they leave in Chats would hold it for good otherwise.
+- Not run again: the badge on the real taskbar, since how it is set and drawn is as it was, and a test holds its new words.
+
 ## Templates stands beside + from the start, on 2.0 — 2026-12-28
 
 The user: "Show the template button by default (rather than being under the + button only)".
@@ -166,7 +180,7 @@ Shown five ways to count and four looks (the entry below), the user picked: "1A 
 - On the real taskbar (`badge::tests::the_taskbar_shows_it`): amber, blue, blue again after its window was hidden as in the tray and shown, dark, and gone.
 - GPT-6.3 Astra reviewed it at max reasoning, from the pick and the diff, and found nothing wrong in what the app does. A test had held the amber against itself, and a document said the sidebar always shows the badge's number, which that of 2.0 does not: both mended.
 - Checks before the push, on Windows 11 beside other chats' builds: the window's 2,097 tests, 24 opt-in ones left out; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; and the 54 unit tests of the page that read these documents or count chats.
-- Mine, not confirmed: a failed reply is not amber. It needs its user as well, but asks nothing.
+- Mine, not confirmed: a failed reply is not amber. It needs its user as well, but asks nothing. (They wanted it amber: the entry of 2026-12-28.)
 
 ## The badge on the app's icon is back, blue while a chat was never read, on 2.0 — 2026-12-27
 

@@ -1,7 +1,8 @@
 //! What waits for the user, which the badge on the app's icon tells of: each chat of Chats whose turn is theirs, as
 //! `listedPendingCount` (src/lib/comparisons.ts) counts them, and each run of a workflow that asks them something.
-//! Reading a chat says no more than that it was read: it leaves as it works again, or is moved to History, and what it
-//! asks waits until it is answered. Where one stands in Now goes by its light instead, which goes out as it is read.
+//! Reading a chat says no more than that it was read, or seen to have failed: it leaves as it works again, or is moved
+//! to History, and what it asks waits until it is answered. Where one stands in Now goes by its light instead, which
+//! goes out as it is read.
 use super::{
     faces::failed_last,
     lights::{self, Light, State},
@@ -24,7 +25,8 @@ enum Has {
     Seen,
     /// Something they have never read.
     News,
-    Question,
+    /// A question they have yet to answer, or a reply that failed, which they have never seen.
+    Need,
 }
 
 /// What waits. `lit` are the chats of Chats with their lights in Now, and `runs` those that stand there.
@@ -41,15 +43,18 @@ pub fn counted(
         let has = match host {
             // What it did is that chat's to tell, wherever it has a row. What it asks is its user's to answer, for
             // which that chat counts, once however many ask.
-            Some(_) => asks.then_some(Has::Question),
+            Some(_) => asks.then_some(Has::Need),
             None => {
                 let light = lit.remove(&id);
                 let light = light.unwrap_or_else(|| lights::in_now(&id, cx));
                 match light.state {
-                    Some(State::Asks) => Some(Has::Question),
+                    Some(State::Asks) => Some(Has::Need),
                     _ if !is_turn(&id, &light, cx) => None,
-                    _ if lights::is_new(&id, cx) => Some(Has::News),
-                    _ => Some(Has::Seen),
+                    _ => Some(match lights::news(&id, cx) {
+                        Some(State::Failed) => Has::Need,
+                        Some(_) => Has::News,
+                        None => Has::Seen,
+                    }),
                 }
             }
         };
@@ -61,7 +66,7 @@ pub fn counted(
     let count = |what: Has| waits.values().filter(|has| **has == what).count();
     let asking = runs.iter().filter(|own| own.0 == Standing::Needs).count();
     Waiting {
-        asks: count(Has::Question) + asking,
+        needs: count(Has::Need) + asking,
         unread: count(Has::News),
         read: count(Has::Seen),
     }

@@ -282,14 +282,17 @@ pub fn if_unread(id: &SharedString, cx: &mut App) -> Light {
     of_chat(id, For::Unread, cx)
 }
 
-/// Whether the chat `id`, or any run of the comparison it stands for, ended with something its user has never read. The
-/// chat on screen has no light for that, though they may have left it there for another program.
-pub fn is_new(id: &SharedString, cx: &mut App) -> bool {
+/// What its user has yet to read of how the chat `id` ended, or any run of the comparison it stands for: that it failed,
+/// else that it is done. The chat on screen has no light for that, though they may have left it there for another
+/// program.
+pub fn news(id: &SharedString, cx: &mut App) -> Option<State> {
     let runs = board(cx).borrow().compared.runs(id);
     let watch = watch(cx);
     let (watch, workspace) = (watch.read(cx), cx.model().workspace.read(cx));
-    let mut runs = runs.iter().filter_map(|run| workspace.row(run));
-    runs.any(|run| watch.has_news(&run.id) && !started::works_for_starter(run, None))
+    let runs = runs.iter().filter_map(|run| workspace.row(run));
+    let new = runs.filter(|run| watch.has_news(&run.id) && !started::works_for_starter(run, None));
+    let failed = new.map(has_failed).reduce(|one, other| one || other)?;
+    Some(if failed { State::Failed } else { State::Done })
 }
 
 fn of_chat(id: &SharedString, what: For, cx: &mut App) -> Light {

@@ -472,18 +472,15 @@ impl Element for Lines {
         let list = self.list.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             let held = list.read(cx);
-            if phase.capture() && (held.press.is_some() || held.drag.is_some()) {
+            let is_held = held.press.is_some() || held.drag.is_some();
+            // One that is down no more is List::points' to hear.
+            if phase.capture() && is_held && event.pressed_button.is_some() {
                 list.update(cx, |list, cx| list.pointer(event.position, window, cx));
             }
         });
-        let list = self.list.clone();
         window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-            let held = list.read(cx);
             if !phase.capture() {
                 return;
-            }
-            if held.press.is_some() || held.drag.is_some() {
-                list.update(cx, |list, cx| list.end_drag(true, cx));
             }
             // A chat is read as its row is pressed. By now the press opened it, or never will.
             cx.defer(|cx| {

@@ -31,6 +31,7 @@ use std::{
 };
 
 /// A chat as the board last read it, by which it knows that it changed.
+#[derive(Clone)]
 struct Seen {
     head: Arc<Head>,
     newest: Option<Arc<Message>>,
@@ -68,7 +69,7 @@ struct Inputs {
     drafts: Vec<Draft>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Board {
     seen: HashMap<SharedString, Seen>,
     by: Inputs,

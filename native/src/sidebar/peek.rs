@@ -8,7 +8,7 @@ use crate::{
     usage,
 };
 use gpui_kit::{
-    App, AppContext as _, Bounds, Context, Entity, Global, IntoElement, Pixels, Render,
+    App, AppContext as _, Bounds, Context, Entity, Global, IntoElement, Pixels, Point, Render,
     SharedString, Task, Window, point, px,
 };
 use std::time::Duration;
@@ -24,10 +24,12 @@ const LEAVES: Duration = Duration::from_millis(60);
 pub struct Peeks {
     /// The chat, and where its row lies.
     shows: Option<(SharedString, Bounds<Pixels>)>,
-    /// What is about to show, or to go.
-    waits: Option<Task<()>>,
+    /// What is about to show, or to go, and the chat of which that is.
+    waits: Option<(SharedString, Task<()>)>,
     /// The chat whose row was pressed, which is told of no more until the pointer leaves it.
     pressed: Option<SharedString>,
+    /// Where the pointer rested as the list moved under it by itself.
+    rested: Option<Point<Pixels>>,
 }
 
 struct Shared(Entity<Peeks>);
@@ -65,6 +67,28 @@ pub(super) fn pressed(chat: &SharedString, cx: &mut App) {
     peeks(cx).update(cx, |peeks, _| peeks.pressed = Some(chat.clone()));
 }
 
+/// The list moved by itself while the pointer is over it, `at` which it has the row of the chat `under` that
+/// now. Where that came to a pointer that rests nobody went there, and none is told of over what its reader
+/// looks at for that. A look at a chat whose row is gone from there goes too.
+pub(super) fn rests(under: Option<&SharedString>, at: Point<Pixels>, cx: &mut App) {
+    peeks(cx).update(cx, |peeks, cx| {
+        peeks.rested = Some(at);
+        peeks.pressed.take_if(|chat| Some(&*chat) != under);
+        peeks.waits.take_if(|(chat, _)| Some(&*chat) != under);
+        let shown = peeks.shows.take_if(|(chat, _)| Some(&*chat) != under);
+        if shown.is_some() {
+            cx.notify();
+        }
+    });
+}
+
+/// Its reader scrolls the list, and so goes to what comes under the pointer.
+pub(super) fn goes_on(cx: &mut App) {
+    peeks(cx).update(cx, |peeks, _| {
+        (peeks.rested, peeks.pressed) = (None, None);
+    });
+}
+
 /// The pointer came to rest on the row of a chat, which lies at `row`, or left it.
 pub(super) fn hovers(
     chat: &SharedString,
@@ -81,12 +105,26 @@ pub(super) fn hovers(
         }
         return;
     }
+    let rested = peeks.update(cx, |peeks, _| {
+        let at = window.mouse_position();
+        peeks.rested = peeks.rested.filter(|rested| *rested == at);
+        peeks.rested.is_some()
+    });
+    if on && rested {
+        peeks.update(cx, |peeks, _| peeks.pressed = Some(chat.clone()));
+        return;
+    }
     if !on {
-        if is_open || peeks.read(cx).waits.is_some() {
+        // The next row may have been told of first, as what lies above this one is.
+        let own = peeks.read(cx);
+        let shown = own.shows.as_ref().map(|(chat, _)| chat);
+        let waits = own.waits.as_ref().map(|(chat, _)| chat);
+        if waits.or(shown) == Some(chat) {
             let leaves = cx.spawn(async move |cx| {
                 cx.background_executor().timer(LEAVES).await;
                 cx.update(shut);
             });
+            let leaves = (chat.clone(), leaves);
             peeks.update(cx, |peeks, _| peeks.waits = Some(leaves));
         }
         return;
@@ -96,7 +134,7 @@ pub(super) fn hovers(
         return;
     }
     let rests = if is_open { NEXT } else { RESTS };
-    let (chat, own) = (chat.clone(), peeks.downgrade());
+    let (about, chat, own) = (chat.clone(), chat.clone(), peeks.downgrade());
     let shows = window.spawn(cx, async move |cx| {
         cx.background_executor().timer(rests).await;
         let _ = cx.update(|_, cx| {
@@ -109,7 +147,7 @@ pub(super) fn hovers(
             });
         });
     });
-    peeks.update(cx, |peeks, _| peeks.waits = Some(shows));
+    peeks.update(cx, |peeks, _| peeks.waits = Some((about, shows)));
 }
 
 impl Peeks {

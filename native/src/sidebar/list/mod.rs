@@ -110,6 +110,8 @@ pub struct List {
     puts_away: Option<Discriminant<Line>>,
     /// Escape puts what is dragged back, wherever the keyboard is meanwhile.
     escape: Option<Subscription>,
+    /// Hears each key before whatever takes it.
+    _keys: Subscription,
     /// The last press became a drag, whose click means nothing.
     dragged: bool,
     drags: usize,
@@ -143,21 +145,19 @@ impl List {
         draws_with(&next, cx);
         draws_with(&reservations, cx);
         draws_with(&clock, cx);
-        cx.observe(&nav, |list, nav, cx| {
-            let place = nav.read(cx).place().clone();
-            list.comes_to(&place, cx);
-        })
-        .detach();
         let board = known.update(cx, |lists, cx| lists.board(cx));
+        let own = cx.weak_entity();
+        let keys = cx.intercept_keystrokes(move |_, window, cx| {
+            let _ = own.update(cx, |list, cx| list.hears_key(window, cx));
+        });
         cx.observe_window_activation(window, |list, window, cx| {
             // A drag whose release goes to another window is put back.
             if !window.is_window_active() {
                 list.end_drag(false, cx);
+                list.is_left(cx);
             }
-            list.goes_elsewhere(cx);
         })
         .detach();
-        let keeps = Keeping::new(nav.read(cx).place().clone());
         let seek = cx.new(|cx| InputState::new(window, cx).placeholder("Find in history"));
         let looks = known.clone();
         cx.observe(&seek, move |_, seek, cx| {
@@ -196,12 +196,13 @@ impl List {
             panel: cx.focus_handle(),
             wanted: None,
             menu: None,
-            keeps,
+            keeps: Keeping::new(),
             seek,
             press: None,
             drag: None,
             puts_away: None,
             escape: None,
+            _keys: keys,
             dragged: false,
             drags: 0,
         }
@@ -252,7 +253,7 @@ impl List {
 
     /// Brings a line into view: one out of sight to the middle, one half in sight by its nearer
     /// edge, as a browser does for what takes the keyboard.
-    fn reveal(&self, at: usize) {
+    fn reveal(&self, at: usize, window: &mut Window) {
         let placed = &self.shown.lines[at];
         let view = self.scroll.bounds().size.height.as_f32();
         let past = -self.scroll.offset().y.as_f32();
@@ -270,6 +271,8 @@ impl List {
         let to = to.clamp(0., most);
         self.scroll
             .set_offset(point(self.scroll.offset().x, px(-to)));
+        // Room that is out of sight by that closes with the next frame.
+        window.request_animation_frame();
     }
 
     // ---- The menu of a row -------------------------------------------------------------------------
@@ -333,7 +336,10 @@ impl List {
             cx.notify();
             return;
         }
-        let Some(press) = self.press.as_ref().filter(|press| press.lifts(to)) else {
+        // One whose lines are of what the lists held before something changed lifts nothing before they are
+        // laid out anew: they are known by their places there.
+        let press = self.press.as_ref().filter(|_| self.laid_with.is_some());
+        let Some(press) = press.filter(|press| press.lifts(to)) else {
             return;
         };
         let (line, from) = (press.line.clone(), press.at());
@@ -346,6 +352,12 @@ impl List {
         };
         // Blank room among the items would be taken for theirs.
         self.close_around(at, window);
+        // They are drawn as they were for as long as it is held, whatever the lists hold by then.
+        let board = self.shown.board.borrow().clone();
+        self.shown = Rc::new(Shown {
+            board: Rc::new(RefCell::new(board)),
+            ..self.shown.as_ref().clone()
+        });
         let origin = self.scroll.bounds().top() + window.pixel_snap(self.scroll.offset().y);
         let start = (from.y - origin).as_f32();
         let items = {
@@ -374,8 +386,7 @@ impl List {
 
     /// Lets go of what is dragged, which settles into its place or goes back.
     fn end_drag(&mut self, moves: bool, cx: &mut Context<Self>) {
-        self.press = None;
-        self.escape = None;
+        (self.press, self.escape) = (None, None);
         if let Some(drag) = &mut self.drag {
             drag.let_go(moves, cx.background_executor().now());
             cx.notify();
@@ -407,6 +418,10 @@ impl List {
         let Some(at) = self.shown.find(key) else {
             return false;
         };
+        if self.laid_with.is_none() {
+            // As in `pointer`.
+            return true;
+        }
         let items = {
             let board = self.shown.board.borrow();
             lines::items_of(&self.shown.lines, at, &board, self.shown.scope)
@@ -466,6 +481,8 @@ impl List {
             return;
         }
         let Some(drag) = self.drag.take() else { return };
+        // What changed meanwhile shows with the next frame, by which the room left around it closes too.
+        window.request_animation_frame();
         if let Settled::At(to) = settled {
             let ids: Vec<SharedString> = drag.items.iter().map(|item| item.id.clone()).collect();
             let id = ids[drag.index].clone();
@@ -503,60 +520,90 @@ fn draws_with<T: 'static>(what: &Entity<T>, cx: &mut Context<List>) {
     .detach();
 }
 
-/// How often the list was drawn, which a test counts.
+/// The list that was drawn last and how often it was, which tests look at.
 #[cfg(test)]
 #[derive(Default)]
-struct Drawings(usize);
+struct Drawings {
+    times: usize,
+    list: Option<gpui_kit::WeakEntity<List>>,
+}
+
+/// How the list stands beside what its lines alone make it.
+#[cfg(test)]
+#[derive(Debug)]
+pub struct Stands {
+    /// What each line is known by, and how far below its place among the lines alone it is.
+    pub lines: Vec<(SharedString, f32)>,
+    /// How high they are alone.
+    pub high: f32,
+    /// How far the view is past its beginning, and how much there is beneath the last of the lines.
+    pub past: f32,
+    pub more: f32,
+    /// What it keeps its lines where they are by.
+    pub keeps: String,
+}
 
 #[cfg(test)]
 impl gpui_kit::Global for Drawings {}
 
 #[cfg(test)]
 pub fn drawn(cx: &mut App) -> usize {
-    cx.default_global::<Drawings>().0
+    cx.default_global::<Drawings>().times
+}
+
+#[cfg(test)]
+fn drawn_last(cx: &App) -> Entity<List> {
+    let list = cx.global::<Drawings>().list.as_ref();
+    list.and_then(|list| list.upgrade()).expect("a list shows")
+}
+
+#[cfg(test)]
+pub fn stands(cx: &App) -> Stands {
+    drawn_last(cx).read(cx).stands(cx)
+}
+
+/// Its reader goes to another window with the pointer where it is, which a test's window has in its corner
+/// then.
+#[cfg(test)]
+pub fn leave(cx: &mut App) {
+    drawn_last(cx).update(cx, |list, cx| list.is_left(cx));
+}
+
+/// Something it is laid out by changed, and it was not drawn since.
+#[cfg(test)]
+pub fn outdate(cx: &mut App) {
+    drawn_last(cx).update(cx, |list, _| list.laid_with = None);
+}
+
+#[cfg(test)]
+impl List {
+    fn note_drawing(&self, cx: &mut Context<Self>) {
+        let list = cx.weak_entity();
+        let drawings = cx.default_global::<Drawings>();
+        (drawings.times, drawings.list) = (drawings.times + 1, Some(list));
+    }
+
+    fn stands(&self, cx: &App) -> Stands {
+        let shown = &self.shown;
+        let lines = shown.lines.iter().zip(shown.flow.iter()).enumerate();
+        let lines = lines.map(|(at, (placed, own))| (shown.key(at), placed.top - own.top));
+        Stands {
+            lines: lines.collect(),
+            high: shown.flow_height,
+            past: -self.scroll.offset().y.as_f32(),
+            more: shown.height - shown.flow_height,
+            keeps: self.told_keeping(cx),
+        }
+    }
 }
 
 impl Render for List {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::ui::draws("sidebar/list");
-        #[cfg(test)]
-        {
-            cx.default_global::<Drawings>().0 += 1;
-        }
         let look = cx.look();
         let laid = self.laid_with.as_ref().is_some_and(|(with, scale)| {
             Rc::ptr_eq(with, &look) && *scale == window.scale_factor().to_bits()
         });
-        if self.drag.is_none() {
-            self.keep(laid, window, cx);
-        }
-        self.drag_on(window, cx);
-        self.settle(window, cx);
-        let focused = self
-            .handles
-            .iter()
-            .find(|(_, handle)| handle.contains_focused(window, cx))
-            .map(|(key, _)| key.clone());
-        if focused != self.focused {
-            self.focused = focused.clone();
-            if let Some(key) = &focused {
-                self.comes_with_keyboard(key);
-            }
-            if let Some(key) = &focused
-                && shows_focus(&self.handles[key], window)
-                && let Some(at) = self.shown.find(key)
-            {
-                self.reveal(at);
-            }
-            // Only the lines near the screen keep theirs.
-            let shown = &self.shown;
-            if self.handles.len() > 400 {
-                let keys: HashSet<SharedString> =
-                    (0..shown.lines.len()).map(|at| shown.key(at)).collect();
-                self.handles
-                    .retain(|key, _| keys.contains(key) || focused.as_ref() == Some(key));
-            }
-        }
         // The menu of a row goes as the list is scrolled away under it.
         let scrolled = self.scroll.offset();
         let open = kit::open_menu(cx).is_some_and(|menu| menu.read(cx).kind() == "chat");
@@ -566,6 +613,39 @@ impl Render for List {
             }
             if !open || *opened != scrolled {
                 self.menu = None;
+                self.uses(cx);
+            }
+        }
+        if self.drag.is_none() {
+            self.keep(laid, window, cx);
+        }
+        self.drag_on(window, cx);
+        self.settle(window, cx);
+        #[cfg(test)]
+        self.note_drawing(cx);
+        let focused = self
+            .handles
+            .iter()
+            .find(|(_, handle)| handle.contains_focused(window, cx))
+            .map(|(key, _)| key.clone());
+        if focused != self.focused {
+            self.focused = focused.clone();
+            if let Some(key) = &focused {
+                self.comes_with_keyboard(key, cx);
+            }
+            if let Some(key) = &focused
+                && shows_focus(&self.handles[key], window)
+                && let Some(at) = self.shown.find(key)
+            {
+                self.reveal(at, window);
+            }
+            // Only the lines near the screen keep theirs.
+            let shown = &self.shown;
+            if self.handles.len() > 400 {
+                let keys: HashSet<SharedString> =
+                    (0..shown.lines.len()).map(|at| shown.key(at)).collect();
+                self.handles
+                    .retain(|key, _| keys.contains(key) || focused.as_ref() == Some(key));
             }
         }
         let lists = lists(cx);

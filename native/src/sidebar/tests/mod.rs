@@ -7,6 +7,7 @@ mod many;
 mod motion;
 mod moves;
 mod places;
+mod rests;
 mod started;
 mod waiting;
 

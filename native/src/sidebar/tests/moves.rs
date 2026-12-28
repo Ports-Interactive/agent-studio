@@ -1,7 +1,10 @@
 //! Moving chats and folders, with the pointer and with the keyboard.
 use super::*;
-use crate::testing::{click, focused, keys};
-use gpui_kit::point;
+use crate::{
+    sidebar::list,
+    testing::{click, focused, keys},
+};
+use gpui_kit::{Keystroke, MouseMoveEvent, PlatformInput, point};
 
 /// Just above or beneath the middle of the line `name`.
 fn past(name: &str, above: bool, cx: &mut VisualTestContext) -> Point<Pixels> {
@@ -164,6 +167,41 @@ fn the_keyboard_moves_a_chat_which_keeps_it(cx: &mut TestAppContext) {
     assert_eq!(rows(cx), ["second", "first", "third"]);
     let read = read("chat:first", cx).unwrap();
     assert_eq!(read["keyboard_shortcut"], "Alt+ArrowUp Alt+ArrowDown");
+}
+
+/// Lines are known by their places in what the lists hold, which may have others there by the next frame.
+#[gpui_kit::test]
+fn nothing_moves_before_the_list_shows_what_changed(cx: &mut TestAppContext) {
+    let (_, cx) = three(cx);
+    click("list/chats", cx);
+    tab_to("chat:first", cx);
+    let key = || Keystroke::parse("alt-down").unwrap();
+    cx.update(|window, cx| {
+        list::outdate(cx);
+        window.dispatch_keystroke(key(), cx);
+    });
+    settle(cx);
+    assert_eq!(rows(cx), ["first", "second", "third"]);
+    // Nor by a pointer that has it already.
+    let held = Modifiers::default();
+    let at = place("chat:first", cx).unwrap().center();
+    cx.simulate_mouse_move(at, None, held);
+    cx.simulate_mouse_down(at, MouseButton::Left, held);
+    let before = place("chat:second", cx);
+    cx.update(|window, cx| {
+        list::outdate(cx);
+        let event = MouseMoveEvent {
+            position: at + point(px(0.), px(60.)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: held,
+        };
+        window.dispatch_event(PlatformInput::MouseMove(event), cx);
+    });
+    settle(cx);
+    assert_eq!(place("chat:second", cx), before);
+    cx.simulate_mouse_up(at, MouseButton::Left, held);
+    settle(cx);
+    assert_eq!(rows(cx), ["first", "second", "third"]);
 }
 
 #[gpui_kit::test]

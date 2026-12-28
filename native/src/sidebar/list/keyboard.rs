@@ -90,7 +90,7 @@ impl List {
         let handle = match at {
             Some(at) => {
                 if reveal {
-                    self.reveal(at);
+                    self.reveal(at, window);
                 }
                 let key = card.unwrap_or_else(|| self.shown.key(at));
                 self.handle(&key, cx)

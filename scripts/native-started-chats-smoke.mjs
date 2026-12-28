@@ -2,8 +2,8 @@
 // with a real agent: in a QA build on a Windows desktop nobody sees (native-app.mjs), a Claude chat
 // starts another and ends its reply, which then names it in its Work history alone. While that one
 // works it lies under the chat's row, which waits for it, and neither has finished. As it ends its row
-// leaves, its chat goes on by itself with what it answered, and the side panel's Work still lists it
-// and opens it.
+// leaves and the chat beneath comes up to its place, with the pointer over the chat all the while; its
+// chat goes on by itself with what it answered, and the side panel's Work still lists it and opens it.
 //
 //   node scripts/native-started-chats-smoke.mjs [--built] [--keep]
 //
@@ -21,6 +21,8 @@ import {
   freshHome,
   leaveHome,
   pass,
+  seedChats,
+  sleep,
   stage,
   until,
   windowOf,
@@ -36,7 +38,8 @@ assert(claude, 'The Claude CLI is installed.');
 
 if (!process.argv.includes('--built')) build();
 const { home, data } = freshHome(qa);
-writeWorkspace(data, [], {
+const [beside] = seedChats(data, 1);
+writeWorkspace(data, [beside], {
   ...emptyWorkspace,
   preferences: {
     lastProvider: 'claude',
@@ -49,9 +52,10 @@ writeWorkspace(data, [], {
 function saved() {
   try {
     const list = JSON.parse(readFileSync(join(data, 'workspace.json'), 'utf8'));
-    const chats = list.chats.map((entry) =>
+    const all = list.chats.map((entry) =>
       JSON.parse(readFileSync(join(data, 'chats', entry.file), 'utf8')),
     );
+    const chats = all.filter(({ id }) => id !== beside.id);
     return {
       starter: chats.find((chat) => !chat.startedBy),
       started: chats.find((chat) => chat.startedBy),
@@ -106,6 +110,21 @@ try {
 
   await until('The window', window.shown);
   await window.activate();
+  // Another chat stands beneath, from History, where the start of the app moved it.
+  await window.click('TabItem', /^History/);
+  await window.click('Button', new RegExp(`^Move ${beside.title}.* back to Chats$`));
+  await window.click('TabItem', /^Chats/);
+  /** Where the row beneath begins once nothing moves, and how high it is. */
+  const beneath = async () => {
+    let last;
+    return until('The rest of the row beneath', async () => {
+      const [own] = await window.parts('Button', new RegExp(`^${beside.title}(, |$)`));
+      const rests = own?.width && own.y === last;
+      last = own?.y;
+      await sleep(150);
+      return rests && own;
+    });
+  };
   await window.press(await window.find('Edit', 'Message'));
   await window.type(ask);
   await window.click('Button', 'Send');
@@ -128,6 +147,8 @@ try {
   );
   assert.equal(await now(), 'Now, 0 need you, 0 working, 1 waiting, 0 finished');
   await picture('works');
+  const pushed = await beneath();
+  assert(pushed.y > (await row()).y, 'the other chat stands beneath it');
   pass('while it works it lies under the chat’s row, which waits for it');
 
   // The reply that started it ended, so it has no card of it: a card says its state after a space.
@@ -159,6 +180,10 @@ try {
   pass('its answer woke the chat, which went on with it by itself');
 
   await until('The end of its row', async () => !(await row()));
+  // Nobody is in the list: until 2.0.3 the room of what left it stood there until the pointer came by.
+  const up = pushed.y - (await beneath()).y;
+  assert(up > pushed.height * 0.7 && up < pushed.height * 1.1, `the row beneath came up by ${up}`);
+  pass(`the chat beneath came up by ${up} pixels as its row left`);
   assert.equal(await now(), 'Now, 0 need you, 0 working, 0 waiting, 0 finished', 'it is read');
   await picture('ended');
   pass('its row left as it ended, and its chat waits no more');

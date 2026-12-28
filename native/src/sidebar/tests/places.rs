@@ -1,8 +1,9 @@
-//! What the reader of the list sees stays where it is while chats and sub-chats come, go and move by
-//! themselves, over blank room, and closes up at once for what they do themself.
+//! What the reader of the list sees stays where it is while they use it and chats and sub-chats come, go and
+//! move by themselves, over blank room, and closes up at once for what they do themself. For whoever does
+//! something else no room is left at all.
 use super::*;
 use crate::{
-    sidebar::state::Scope,
+    sidebar::{list, state::Scope},
     testing::{self, click, focused, keys, places},
 };
 use gpui_kit::{
@@ -10,7 +11,7 @@ use gpui_kit::{
     point,
 };
 use serde_json::Map;
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, fmt::Debug, time::Duration};
 
 /// How high a sub-chat's row is with the room above it, and what is beneath the last of them.
 const UNDER: f32 = 28.;
@@ -34,7 +35,7 @@ fn agents(names: &[&str], staged: &Staged, cx: &mut VisualTestContext) {
     settle(cx);
 }
 
-fn says_agents(names: &[&str], staged: &Staged) {
+pub(super) fn says_agents(names: &[&str], staged: &Staged) {
     thread_local!(static REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
     let revision = REVISION.get() + 1;
     REVISION.set(revision);
@@ -73,7 +74,7 @@ fn chats(cx: &mut VisualTestContext) -> BTreeMap<String, f32> {
 }
 
 fn top(name: &str, cx: &mut VisualTestContext) -> f32 {
-    let at = place(name, cx).unwrap_or_else(|| panic!("there is no {name}"));
+    let at = place(name, cx).unwrap_or_else(|| panic!("there is no {name} of {:?}", lines(cx)));
     at.top().as_f32()
 }
 
@@ -93,9 +94,59 @@ fn assert_still(before: &BTreeMap<String, f32>, after: &BTreeMap<String, f32>, w
     assert!(kept > 1, "{why}: {before:?} became {after:?}");
 }
 
-/// Has that many sub-agents of the running chat come and be done, which leave their room under it.
+/// Every line in sight, and where it begins.
+pub(super) fn all_tops(cx: &mut VisualTestContext) -> BTreeMap<String, f32> {
+    let view = view(cx);
+    let all = lines(cx).into_iter();
+    let measures = cx.update(|_, cx| cx.global::<Measures>().0.clone());
+    let all = all.filter_map(|name| Some((measures.get(name.as_str()).copied()?, name)));
+    let seen = all.filter(|(at, _)| at.bottom() > view.top() && at.top() < view.bottom());
+    seen.map(|(at, name)| (name, at.top().as_f32())).collect()
+}
+
+/// Has `change` happen, for which each line that shows before it and after goes straight from the one place to
+/// the other, in every frame. The cards of a box are none: they go with that, and are elsewhere in it at once.
+#[track_caller]
+pub(super) fn goes_straight<T: Debug>(
+    why: &str,
+    change: impl FnOnce(&mut VisualTestContext) -> T,
+    cx: &mut VisualTestContext,
+) -> T {
+    let mut before = all_tops(cx);
+    before.retain(|name, _| !name.starts_with("card:"));
+    let what = change(cx);
+    cx.run_until_parked();
+    let mut frames = vec![all_tops(cx)];
+    for _ in 0..24 {
+        pass(10, cx);
+        frames.push(all_tops(cx));
+    }
+    let after = frames.last().unwrap().clone();
+    for (name, from) in &before {
+        let Some(to) = after.get(name) else { continue };
+        let ways: Vec<Option<f32>> = frames.iter().map(|own| own.get(name).copied()).collect();
+        // Within a pixel, by which what moves goes.
+        let is_on_way = |at: f32| (from.min(*to) - 1.1..=from.max(*to) + 1.1).contains(&at);
+        let mut left = (from - to).abs();
+        let is_straight = ways.iter().all(|at| {
+            let is_nearer = at.is_some_and(|at| is_on_way(at) && (at - to).abs() < left + 1.1);
+            left = at.map_or(left, |at| left.min((at - to).abs()));
+            is_nearer
+        });
+        assert!(
+            is_straight,
+            "{why}, {what:?}: {name} went from {from} to {to} by {ways:?}"
+        );
+    }
+    what
+}
+
+/// Has that many sub-agents of the running chat come and be done while its reader is in the list, which
+/// leave their room under it.
+#[track_caller]
 fn leaves_room(count: usize, staged: &Staged, cx: &mut VisualTestContext) {
     agents(&["a", "b", "c", "d"][..count], staged, cx);
+    stir(cx);
     agents(&[], staged, cx);
     let room = count as f32 * UNDER + AFTER_UNDER;
     let next = top("chat:mine", cx) + ROW + room;
@@ -116,8 +167,31 @@ fn point_elsewhere(cx: &mut VisualTestContext) {
     settle(cx);
 }
 
+/// Has the pointer do something in the list, for the next three seconds of which nothing its reader sees
+/// moves for what happens by itself: beneath the last line, so that it is at none of them.
+fn stir(cx: &mut VisualTestContext) {
+    let view = view(cx);
+    let beneath = point(view.center().x, view.bottom() - px(6.));
+    nudge(beneath, cx);
+}
+
+/// Moves the pointer to `to`, or a pixel beside it where it is there already.
+pub(super) fn nudge(to: Point<Pixels>, cx: &mut VisualTestContext) {
+    let at = cx.update(|window, _| window.mouse_position());
+    let beside = if at == to { px(1.) } else { px(0.) };
+    let to = to + point(beside, px(0.));
+    cx.simulate_mouse_move(to, None, Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// Moves the pointer by a pixel where it is.
+pub(super) fn goes_on(cx: &mut VisualTestContext) {
+    let at = cx.update(|window, _| window.mouse_position());
+    nudge(at, cx);
+}
+
 /// Another device moves the chat to History, or back.
-fn put_away(id: &str, away: bool, cx: &mut App) {
+pub(super) fn put_away(id: &str, away: bool, cx: &mut App) {
     let workspace = cx.model().workspace.clone();
     workspace.update(cx, |workspace, cx| {
         let put = |raw: &mut Map<String, Value>| {
@@ -155,6 +229,10 @@ fn a_sub_agent_that_comes_or_goes_moves_no_other_chat(cx: &mut TestAppContext) {
     let (staged, cx) = at_work(8, cx);
     agents(&["a", "b", "c"], &staged, cx);
     let before = chats(cx);
+    let agents = |names: &[&str], staged: &Staged, cx: &mut VisualTestContext| {
+        stir(cx);
+        agents(names, staged, cx);
+    };
     let under = top("chat:mine", cx) + ROW;
     let own = |cx: &mut VisualTestContext| tops("agent:", cx).into_values().collect::<Vec<_>>();
     let at = |lines: usize| (0..lines).map(|line| under + line as f32 * UNDER);
@@ -184,6 +262,7 @@ fn a_reply_that_ends_leaves_the_list_as_it_is(cx: &mut TestAppContext) {
     let (staged, cx) = at_work(8, cx);
     agents(&["a", "b"], &staged, cx);
     let before = chats(cx);
+    stir(cx);
     staged.ends("mine-run", "complete");
     settle(cx);
     assert!(tops("agent:", cx).is_empty());
@@ -215,6 +294,7 @@ fn a_scrolled_list_stays_while_rows_above_it_come_and_go(cx: &mut TestAppContext
 fn a_chat_that_leaves_by_itself_leaves_its_room(cx: &mut TestAppContext) {
     let (_, cx) = at_work(8, cx);
     let before = chats(cx);
+    stir(cx);
     away_elsewhere("c4", true, cx);
     let after = chats(cx);
     assert!(!after.contains_key("chat:c4"));
@@ -271,30 +351,43 @@ fn room_goes_as_its_reader_goes_elsewhere(cx: &mut TestAppContext) {
     assert_eq!(top("chat:c1", cx), first + ROW + 2. * UNDER + AFTER_UNDER);
     point_elsewhere(cx);
     is_tidy("the pointer left", cx);
-    // It rests on a chat as its user writes to that, for whom what comes atop shows again.
-    point_at("chat:c5", cx);
+    // It rests on a chat as its user writes to that, for whom what came atop shows again.
     leaves_room(2, &staged, cx);
+    point_at("chat:c5", cx);
     keys("a", cx);
     is_tidy("they write", cx);
+    // A key that writes nothing has nobody tell the list, which looks once no more was done in it for a
+    // while, and waits no longer then.
+    leaves_room(2, &staged, cx);
+    point_at("chat:c5", cx);
+    cx.simulate_keystrokes("right");
+    pass(2700, cx);
+    is_tidy("they went on in what they wrote", cx);
+    // Who goes on there after a while is not waited for at all.
+    agents(&["a", "b"], &staged, cx);
+    point_at("chat:c5", cx);
+    pass(3100, cx);
+    cx.simulate_keystrokes("right");
+    says_agents(&[], &staged);
+    cx.run_until_parked();
+    pass(200, cx);
+    is_tidy("they had rested in it for long", cx);
+    point_at("chat:c5", cx);
     agents(&["a"], &staged, cx);
+    assert_eq!(top("chat:mine", cx), first - UNDER);
+    keys("b", cx);
     assert_eq!(top("chat:mine", cx), first);
     agents(&[], &staged, cx);
-    point_at("chat:c5", cx);
-    point_elsewhere(cx);
+    is_tidy("they go on writing", cx);
     // Or it left the window from there, which macOS only tells once.
-    point_at("chat:c5", cx);
     leaves_room(2, &staged, cx);
+    point_at("chat:c5", cx);
     cx.simulate_event(MouseExitEvent {
         position: point(px(-1.), px(400.)),
         ..MouseExitEvent::default()
     });
     settle(cx);
     is_tidy("the pointer left the window", cx);
-    // Another chat shows.
-    leaves_room(2, &staged, cx);
-    cx.update(|_, cx| go(Place::Chat("c4".into()), cx));
-    settle(cx);
-    is_tidy("another chat shows", cx);
     // The list of another tab was looked at, also while the row under the pointer had others go up.
     leaves_room(2, &staged, cx);
     click("list/history", cx);
@@ -310,14 +403,838 @@ fn room_goes_as_its_reader_goes_elsewhere(cx: &mut TestAppContext) {
     assert_eq!(top("chat:mine", cx), first);
     point_elsewhere(cx);
     agents(&[], &staged, cx);
-    cx.update(|_, cx| go(Place::Chat("c1".into()), cx));
-    settle(cx);
-    is_tidy("yet another chat showed", cx);
-    // Its user went to another program.
+    is_tidy("nobody was in it", cx);
+    // Its user went to another program, with the pointer where it was.
     leaves_room(2, &staged, cx);
     cx.deactivate_window();
-    settle(cx);
+    pass(300, cx);
     is_tidy("the window was left", cx);
+}
+
+/// Reported on 2026-12-27: "the left panel still keeping the layout wrong or with big holes for a long time
+/// before correcting itself". Three days of the user's own chats had room in the list for half of the time,
+/// since nothing closed what came to be blank while the pointer was over the chat.
+#[gpui_kit::test]
+fn what_leaves_by_itself_closes_up_for_whoever_does_something_else(cx: &mut TestAppContext) {
+    let (staged, cx) = at_work(8, cx);
+    let first = chats(cx);
+    let below = |of: &BTreeMap<String, f32>, by: f32| -> BTreeMap<String, f32> {
+        let down = |name: &String| if name == "chat:mine" { 0. } else { by };
+        let moved = of
+            .iter()
+            .map(|(name, top)| (name.clone(), top + down(name)));
+        moved.collect()
+    };
+    point_elsewhere(cx);
+    agents(&["a", "b", "c"], &staged, cx);
+    assert_eq!(chats(cx), below(&first, 3. * UNDER));
+    // Those beneath set off from where they were, and are there within a fifth of a second.
+    says_agents(&["c"], &staged);
+    cx.run_until_parked();
+    assert_eq!(chats(cx), below(&first, 3. * UNDER));
+    pass(50, cx);
+    let on_its_way = top("chat:c1", cx) - first["chat:c1"];
+    assert!((UNDER..3. * UNDER).contains(&on_its_way), "{on_its_way}");
+    pass(150, cx);
+    assert_eq!(chats(cx), below(&first, UNDER));
+    // So with the reply itself, and with a chat another device puts away.
+    staged.ends("mine-run", "complete");
+    cx.run_until_parked();
+    pass(400, cx);
+    assert_eq!(chats(cx), first);
+    cx.update(|_, cx| put_away("c4", true, cx));
+    cx.run_until_parked();
+    pass(200, cx);
+    let after = chats(cx);
+    assert_eq!(after["chat:c3"], first["chat:c3"]);
+    assert_eq!(after["chat:c5"], first["chat:c4"]);
+    assert_eq!(after["chat:c8"], first["chat:c7"]);
+}
+
+#[gpui_kit::test]
+fn room_stays_while_the_pointer_goes_on_in_the_list_and_closes_once_it_rests(
+    cx: &mut TestAppContext,
+) {
+    let (staged, cx) = at_work(8, cx);
+    let first = chats(cx);
+    agents(&["a", "b", "c"], &staged, cx);
+    let before = chats(cx);
+    point_at("chat:c4", cx);
+    agents(&["b"], &staged, cx);
+    away_elsewhere("c6", true, cx);
+    // However long it goes on.
+    for _ in 0..8 {
+        goes_on(cx);
+        pass(2500, cx);
+        assert_still(&before, &chats(cx), "its reader looks for something there");
+    }
+    // Windows tells of a pointer that did not move as well, which is none that goes on.
+    let at = cx.update(|window, _| window.mouse_position());
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    pass(400, cx);
+    assert_still(&before, &chats(cx), "it rests for a moment");
+    pass(300, cx);
+    let after = chats(cx);
+    assert_eq!(after["chat:mine"], first["chat:mine"]);
+    assert_eq!(after["chat:c1"], first["chat:c1"] + UNDER);
+    assert_eq!(after["chat:c7"], first["chat:c6"] + UNDER);
+    // What happens from then on closes at once, for the pointer rests still.
+    says_agents(&[], &staged);
+    cx.run_until_parked();
+    pass(200, cx);
+    assert_eq!(top("chat:c1", cx), first["chat:c1"]);
+    // As it moves again its reader is back.
+    goes_on(cx);
+    let before = chats(cx);
+    away_elsewhere("c2", true, cx);
+    assert_still(&before, &chats(cx), "they use it again");
+}
+
+#[gpui_kit::test]
+fn what_came_atop_the_row_under_the_pointer_shows_once_that_rests(cx: &mut TestAppContext) {
+    let (staged, cx) = at_work(8, cx);
+    let first = chats(cx);
+    point_at("chat:c3", cx);
+    agents(&["a", "b"], &staged, cx);
+    let after = chats(cx);
+    assert_eq!(after["chat:c3"], first["chat:c3"]);
+    assert_eq!(after["chat:mine"], first["chat:mine"] - 2. * UNDER);
+    pass(3000, cx);
+    let after = chats(cx);
+    assert_eq!(
+        after["chat:mine"], first["chat:mine"],
+        "it is at its beginning"
+    );
+    assert_eq!(after["chat:c3"], first["chat:c3"] + 2. * UNDER);
+    // While it rests what comes shows at once.
+    says_agents(&["a", "b", "c"], &staged);
+    cx.run_until_parked();
+    pass(200, cx);
+    assert_eq!(top("chat:mine", cx), first["chat:mine"]);
+    assert_eq!(top("chat:c3", cx), first["chat:c3"] + 3. * UNDER);
+}
+
+#[gpui_kit::test]
+fn a_scrolled_list_closes_around_the_row_the_pointer_rests_at(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(60, cx);
+    wheel(400., cx);
+    let seen = rows(cx);
+    let own = format!("chat:{}", seen[9]);
+    point_at(&own, cx);
+    let before = chats(cx);
+    for gone in [&seen[4], &seen[6], &seen[12]] {
+        away_elsewhere(gone, true, cx);
+        assert_still(&before, &chats(cx), "it is used");
+        goes_on(cx);
+    }
+    let closes = |cx: &mut VisualTestContext| {
+        let after = chats(cx);
+        assert_eq!(after[&own], before[&own], "the row at hand stays");
+        let mut tops: Vec<f32> = after.values().copied().collect();
+        tops.sort_by(f32::total_cmp);
+        let apart = tops.windows(2).map(|two| two[1] - two[0]);
+        let apart: Vec<f32> = apart.filter(|apart| (apart - ROW).abs() > 0.01).collect();
+        assert_eq!(apart, [0.; 0], "no room is left");
+    };
+    pass(3300, cx);
+    closes(cx);
+    // At rest too, whatever goes above it or beneath.
+    for gone in [&seen[7], &seen[11]] {
+        cx.update(|_, cx| put_away(gone, true, cx));
+        cx.run_until_parked();
+        pass(200, cx);
+        closes(cx);
+    }
+}
+
+#[gpui_kit::test]
+fn room_at_the_end_keeps_the_row_the_pointer_rests_at(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(60, cx);
+    to_the_end(cx);
+    let first = chats(cx);
+    // Chats are put away one after another, with a long look at each: the next is under the pointer.
+    for own in 50..=54 {
+        point_at(&format!("chat:c{own}"), cx);
+        click(&format!("chat:c{own}/archive"), cx);
+        pass(4000, cx);
+        let after = chats(cx);
+        assert_eq!(after["chat:c49"], first["chat:c49"], "c{own} went");
+        assert_eq!(after[&format!("chat:c{}", own + 1)], first["chat:c50"]);
+    }
+    // So it is as one goes by itself, long after they did anything.
+    away_elsewhere("c60", true, cx);
+    pass(500, cx);
+    assert_eq!(chats(cx)["chat:c55"], first["chat:c50"]);
+    // Once the pointer left, the list ends where the view does.
+    cx.simulate_mouse_move(point(px(800.), px(500.)), None, Modifiers::default());
+    pass(600, cx);
+    assert_eq!(chats(cx)["chat:c59"], first["chat:c60"]);
+}
+
+#[gpui_kit::test]
+fn nothing_moves_while_something_in_it_is_held(cx: &mut TestAppContext) {
+    let (staged, cx) = at_work(8, cx);
+    let first = chats(cx);
+    let (left, held) = (MouseButton::Left, Modifiers::default());
+    for name in ["chat:c4", "chat:c4/archive"] {
+        point_elsewhere(cx);
+        agents(&["a", "b"], &staged, cx);
+        let before = chats(cx);
+        point_at("chat:c4", cx);
+        let at = place(name, cx).unwrap().center();
+        cx.simulate_mouse_move(at, None, held);
+        cx.simulate_mouse_down(at, left, held);
+        says_agents(&[], &staged);
+        cx.run_until_parked();
+        pass(8000, cx);
+        assert_still(&before, &chats(cx), "a button of the mouse is down on it");
+        if name == "chat:c4" {
+            cx.simulate_mouse_up(at, left, held);
+            pass(2500, cx);
+            assert_still(&before, &chats(cx), "it was let go a moment ago");
+            pass(900, cx);
+        } else {
+            // Let go of elsewhere it puts no chat away.
+            let beside = point(px(800.), px(500.));
+            cx.simulate_mouse_move(beside, left, held);
+            pass(4000, cx);
+            assert_still(&before, &chats(cx), "it is down still");
+            cx.simulate_mouse_up(beside, left, held);
+            pass(700, cx);
+        }
+        assert_eq!(chats(cx), first, "{name} was let go of");
+    }
+}
+
+/// What the lists hold may change while something of them is held: it is drawn as it was until that is let go
+/// of, and right after shows what came of the rest.
+#[gpui_kit::test]
+fn what_changes_during_a_drag_shows_once_that_is_over(cx: &mut TestAppContext) {
+    let (_, cx) = open(two_folders(), "", cx);
+    let (left, held) = (MouseButton::Left, Modifiers::default());
+    let before = lines(cx);
+    let at = place("chat:a2", cx).unwrap().center();
+    drag("chat:a2", at + point(px(0.), px(8.)), cx);
+    // The other folder goes with the last of its chats, and one goes from where the drag is.
+    cx.update(|_, cx| {
+        for gone in ["b1", "b2", "a3"] {
+            put_away(gone, true, cx);
+        }
+    });
+    settle(cx);
+    assert_eq!(lines(cx), before);
+    for by in [20., 90., 160., 8.] {
+        cx.simulate_mouse_move(at + point(px(0.), px(by)), left, held);
+        pass(50, cx);
+    }
+    // Back in its place already, it is over with the next frame.
+    cx.simulate_mouse_move(at, left, held);
+    pass(50, cx);
+    cx.simulate_mouse_up(at, left, held);
+    pass(20, cx);
+    let shown = cx.update(|_, cx| list::stands(cx)).lines;
+    let shown: Vec<_> = shown.iter().map(|(name, _)| name.as_ref()).collect();
+    assert_eq!(shown[1..], ["chat:a1", "chat:a2"]);
+}
+
+/// The button may be let go of where nobody tells of it, as over a window of the system's.
+#[gpui_kit::test]
+fn a_pointer_with_no_button_down_drags_nothing(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(8, cx);
+    let (left, held) = (MouseButton::Left, Modifiers::default());
+    let before = chats(cx);
+    let at = place("chat:c3", cx).unwrap().center();
+    let to = at + point(px(0.), px(3. * ROW));
+    // Before it became a drag, and amid one.
+    for drags in [false, true] {
+        cx.simulate_mouse_move(at, None, held);
+        cx.simulate_mouse_down(at, left, held);
+        if drags {
+            cx.simulate_mouse_move(at + point(px(0.), px(2. * ROW)), left, held);
+            pass(200, cx);
+            assert_ne!(chats(cx), before, "others make way");
+        }
+        cx.simulate_mouse_move(to, None, held);
+        pass(500, cx);
+        assert_eq!(chats(cx), before, "amid a drag: {drags}");
+    }
+    assert_eq!(rows(cx)[..5], ["mine", "c1", "c2", "c3", "c4"]);
+}
+
+/// A Mac tells of a press with Control as the right button's, and of its end as the other's where Control changed
+/// meanwhile: it is over all the same.
+#[gpui_kit::test]
+fn a_press_that_ends_as_another_buttons_is_over(cx: &mut TestAppContext) {
+    let (staged, cx) = at_work(8, cx);
+    let (left, right, held) = (MouseButton::Left, MouseButton::Right, Modifiers::default());
+    let first = chats(cx);
+    // What was dragged lands where it is.
+    let to = place("chat:c3", cx).unwrap().center() - point(px(0.), px(4.));
+    drag("chat:c5", to, cx);
+    cx.simulate_mouse_up(to, right, held);
+    settle(cx);
+    assert_eq!(rows(cx)[..6], ["mine", "c1", "c2", "c5", "c3", "c4"]);
+    // And nothing holds the list from then on, whichever of the two went down.
+    for [down, up] in [[left, right], [right, left]] {
+        point_elsewhere(cx);
+        agents(&["a", "b"], &staged, cx);
+        stir(cx);
+        let at = cx.update(|window, _| window.mouse_position());
+        cx.simulate_mouse_down(at, down, held);
+        says_agents(&[], &staged);
+        cx.run_until_parked();
+        pass(3500, cx);
+        assert!(top("chat:c1", cx) > first["chat:c1"], "it is held");
+        cx.simulate_mouse_up(at, up, held);
+        pass(3500, cx);
+        assert_eq!(
+            top("chat:c1", cx),
+            first["chat:c1"],
+            "{down:?} was let go of"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_drag_that_goes_back_leaves_no_room(cx: &mut TestAppContext) {
+    let (staged, cx) = at_work(8, cx);
+    let first = chats(cx);
+    let (left, held) = (MouseButton::Left, Modifiers::default());
+    for escapes in [false, true] {
+        leaves_room(2, &staged, cx);
+        let at = place("chat:c5", cx).unwrap().center() + point(px(0.), px(6.));
+        drag("chat:c5", at, cx);
+        if escapes {
+            cx.simulate_keystrokes("escape");
+        }
+        cx.simulate_mouse_up(at, left, held);
+        // It settles, after which nothing else has the list drawn again.
+        pass(3700, cx);
+        assert_eq!(chats(cx), first, "by Escape: {escapes}");
+        point_elsewhere(cx);
+    }
+}
+
+/// The keyboard may have other things show in the sidebar before the button comes up, which is heard there too.
+#[gpui_kit::test]
+fn a_drag_is_over_as_its_button_comes_up_whatever_shows(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(8, cx);
+    let shows = |scope: Scope, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| lists(cx).update(cx, |lists, cx| lists.show(scope, cx)));
+        settle(cx);
+    };
+    let at = place("chat:c3", cx).unwrap().center();
+    drag("chat:c5", at, cx);
+    shows(Scope::Screens, cx);
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    settle(cx);
+    let drawn = |cx: &mut VisualTestContext| cx.update(|_, cx| list::drawn(cx));
+    let before = drawn(cx);
+    pass(1000, cx);
+    assert!(drawn(cx) - before < 4, "it is drawn on and on");
+    shows(Scope::Active, cx);
+    let before = chats(cx);
+    cx.simulate_mouse_move(at + point(px(0.), px(3. * ROW)), None, Modifiers::default());
+    settle(cx);
+    assert_eq!(chats(cx), before, "nothing is held");
+}
+
+/// Whatever has the list lie elsewhere, nothing goes there by another way: what stays was never seen to move.
+#[gpui_kit::test]
+fn every_row_goes_straight_to_its_place(cx: &mut TestAppContext) {
+    let (staged, cx) = at_work(60, cx);
+    let works = |names: &'static [&'static str]| {
+        let staged = staged.clone();
+        move |_: &mut VisualTestContext| says_agents(names, &staged)
+    };
+    let away = |id: &'static str| {
+        move |cx: &mut VisualTestContext| cx.update(|_, cx| put_away(id, true, cx))
+    };
+    // From its beginning, with the pointer resting further down, elsewhere, and in use.
+    for (rests, waits) in [(true, 4000), (true, 0), (false, 0)] {
+        match rests {
+            true => point_at("chat:c8", cx),
+            false => point_elsewhere(cx),
+        }
+        for names in [&["a", "b", "c"][..], &["c", "d"], &[]] {
+            pass(waits, cx);
+            goes_straight(
+                &format!("{names:?} work, {rests} {waits}"),
+                works(names),
+                cx,
+            );
+        }
+        pass(4000, cx);
+    }
+    // Scrolled, and at its end.
+    for by in [400., 9000.] {
+        wheel(by, cx);
+        for (at, waits) in [(3, 4000), (9, 0)] {
+            let row = format!("chat:{}", rows(cx)[at]);
+            point_at(&row, cx);
+            pass(waits, cx);
+            goes_straight("three work above", works(&["a", "b", "c"]), cx);
+            goes_straight("they are done", works(&[]), cx);
+        }
+    }
+    point_elsewhere(cx);
+    for id in ["c44", "c60", "c52"] {
+        goes_straight(id, away(id), cx);
+    }
+    // What its user does from elsewhere is there at once.
+    let toolbar = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| _ = super::super::archive(&"c55".into(), cx));
+    };
+    goes_straight("by its toolbar", toolbar, cx);
+    let before = all_tops(cx);
+    cx.update(|_, cx| _ = super::super::archive(&"c57".into(), cx));
+    cx.run_until_parked();
+    let after = all_tops(cx);
+    pass(300, cx);
+    assert_eq!(all_tops(cx), after, "nothing is on its way");
+    assert_eq!(after["chat:c59"], before["chat:c59"]);
+    // The last goes from under the pointer as one comes back above it, for which the end stays where it was.
+    wheel(9000., cx);
+    point_at("chat:c59", cx);
+    pass(4000, cx);
+    let at_once = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            put_away("c52", false, cx);
+            put_away("c59", true, cx);
+        });
+    };
+    goes_straight("one for another", at_once, cx);
+}
+
+/// Where all of it shows by the window's measure and not by the display's pixels, or the other way around, it would
+/// close up again with each frame.
+#[gpui_kit::test]
+fn a_list_about_as_high_as_its_view_comes_to_rest(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(20, cx);
+    cx.simulate_scale_factor_change(1.25);
+    // Three go, or come back, as one does the other above them.
+    let put = |from: usize, away: bool, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            (from..from + 3).for_each(|at| put_away(&format!("c{at}"), away, cx));
+            put_away("c5", !away, cx);
+        });
+        settle(cx);
+    };
+    let drawn = |cx: &mut VisualTestContext| cx.update(|_, cx| list::drawn(cx));
+    put(18, true, cx);
+    // Each row that is left out has it end at another part of a pixel of the display.
+    for last in (14..=17).rev() {
+        let resize = |high: f32, cx: &mut VisualTestContext| {
+            cx.simulate_resize(size(px(1200.), px(high)));
+            settle(cx);
+            view(cx).size.height.as_f32()
+        };
+        let high = cx.update(|_, cx| list::stands(cx)).high;
+        let more = resize(900., cx) - high;
+        assert!((resize(900. - more, cx) - high).abs() < 0.01);
+        // It scrolls as long as the three are there, which go from beneath the pointer's row.
+        put(last + 1, false, cx);
+        to_the_end(cx);
+        point_at(&format!("chat:c{}", last - 4), cx);
+        pass(3100, cx);
+        put(last + 1, true, cx);
+        pass(1000, cx);
+        let before = drawn(cx);
+        pass(1000, cx);
+        let draws = drawn(cx) - before;
+        assert!(draws < 4, "{draws} a second with {last}");
+        // All of it shows then, and so it does from its beginning.
+        let list::Stands { past, more, .. } = cx.update(|_, cx| list::stands(cx));
+        assert_eq!([past, more], [0., 0.], "with {last}");
+        cx.update(|_, cx| put_away(&format!("c{last}"), true, cx));
+        settle(cx);
+    }
+}
+
+/// Room at the end is for a row under the pointer, and for no more than half of what shows.
+#[gpui_kit::test]
+fn room_at_the_end_goes_where_there_is_no_row_to_keep(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(60, cx);
+    let ends = |last: &str, why: &str, cx: &mut VisualTestContext| {
+        let beneath = view(cx).bottom().as_f32() - top(last, cx) - ROW;
+        assert!((0. ..20.).contains(&beneath), "{why}: {beneath}");
+    };
+    // The last rows go one after another, from under a pointer that is over none then.
+    to_the_end(cx);
+    for own in 56..=60 {
+        point_at(&format!("chat:c{own}"), cx);
+        click(&format!("chat:c{own}/archive"), cx);
+    }
+    pass(2000, cx);
+    assert!(view(cx).bottom().as_f32() - top("chat:c55", cx) > 5. * ROW);
+    pass(1600, cx);
+    ends("chat:c55", "nothing is under the pointer", cx);
+    // It rests at a row that stays for it, as its user goes to another program, and then leaves that.
+    to_the_end(cx);
+    point_at("chat:c50", cx);
+    away_elsewhere("c55", true, cx);
+    pass(4000, cx);
+    cx.update(|_, cx| list::leave(cx));
+    pass(500, cx);
+    assert!(view(cx).bottom().as_f32() - top("chat:c54", cx) > 1.5 * ROW);
+    cx.simulate_mouse_move(point(px(800.), px(500.)), None, Modifiers::default());
+    pass(500, cx);
+    ends("chat:c54", "the pointer left a window that was left", cx);
+    away_elsewhere("c55", false, cx);
+    // So much goes beneath the one it is at that hardly anything else shows.
+    to_the_end(cx);
+    point_at("chat:c35", cx);
+    let own = top("chat:c35", cx);
+    for gone in (36..=55).rev() {
+        goes_on(cx);
+        away_elsewhere(&format!("c{gone}"), true, cx);
+    }
+    assert_eq!(top("chat:c35", cx), own, "it is used");
+    pass(3600, cx);
+    ends("chat:c35", "it is bare", cx);
+}
+
+/// A row the keyboard is on goes with the list, and needs no room at its end.
+#[gpui_kit::test]
+fn the_keyboard_keeps_no_room_at_the_end(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(60, cx);
+    to_the_end(cx);
+    click("list/chats", cx);
+    tab_to("chat:c46", cx);
+    to_the_end(cx);
+    let before = chats(cx);
+    for gone in ["c60", "c59", "c58"] {
+        away_elsewhere(gone, true, cx);
+    }
+    assert_eq!(top("chat:c46", cx), before["chat:c46"], "it is used");
+    pass(3300, cx);
+    let beneath = view(cx).bottom().as_f32() - top("chat:c57", cx) - ROW;
+    assert!((0. ..20.).contains(&beneath), "{beneath}");
+}
+
+/// What the keyboard comes to is brought into view, for which the room its reader had seen is out of sight.
+#[gpui_kit::test]
+fn room_closes_as_the_keyboard_leaves_it_behind(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(60, cx);
+    click("list/chats", cx);
+    wheel(400., cx);
+    stir(cx);
+    let gone = rows(cx)[22].clone();
+    away_elsewhere(&gone, true, cx);
+    let stands = |cx: &mut VisualTestContext| cx.update(|_, cx| list::stands(cx));
+    assert!(stands(cx).more > 0.9 * ROW, "{gone} left its room");
+    // It is drawn as it is by then, for as long as nothing else happens.
+    keys("tab", cx);
+    let now = stands(cx);
+    assert!(now.past < 100. && now.more == 0., "{now:?}");
+}
+
+/// A trackpad scrolls by parts of a pixel, by which the list is at its beginning and is not.
+#[gpui_kit::test]
+fn a_part_of_a_pixel_from_its_beginning_the_list_comes_to_rest(cx: &mut TestAppContext) {
+    let (staged, cx) = at_work(60, cx);
+    let drawn = |cx: &mut VisualTestContext| cx.update(|_, cx| list::drawn(cx));
+    for scale in [1., 1.25, 1.5] {
+        cx.simulate_scale_factor_change(scale);
+        settle(cx);
+        wheel(-9000., cx);
+        let first = top("chat:mine", cx);
+        let atop = top(&heading(STUDIO, cx), cx);
+        wheel(0.25, cx);
+        point_elsewhere(cx);
+        pass(1000, cx);
+        // Nothing of it is still to be done, for which a pointer that moves elsewhere would have it drawn.
+        let before = drawn(cx);
+        for by in 1..40 {
+            nudge(point(px(800. + by as f32), px(500.)), cx);
+        }
+        assert!(drawn(cx) - before < 3, "at {scale} it is drawn for others");
+        says_agents(&["a"], &staged);
+        cx.run_until_parked();
+        pass(1000, cx);
+        // But for the time its reply takes, which goes on.
+        let before = drawn(cx);
+        pass(900, cx);
+        assert!(drawn(cx) - before < 3, "at {scale} it is drawn on and on");
+        assert_eq!(top("chat:mine", cx), first, "at {scale}");
+        agents(&[], &staged, cx);
+        // It is at its beginning to whoever looks at it, where what comes atop shows.
+        wheel(0.25, cx);
+        point_elsewhere(cx);
+        for pins in [json!([{ "conversationId": "c30", "at": NOW }]), json!([])] {
+            let is_pinned = pins != json!([]);
+            cx.update(|_, cx| {
+                let workspace = cx.model().workspace.clone();
+                workspace.update(cx, |workspace, cx| {
+                    let put = |raw: &mut Map<String, Value>| {
+                        raw.insert("pins".into(), pins);
+                    };
+                    workspace.change_settings(put, cx);
+                });
+            });
+            settle(cx);
+            let leads = if is_pinned {
+                "pins".to_owned()
+            } else {
+                heading(STUDIO, cx)
+            };
+            assert_eq!(top(&leads, cx), atop, "{leads} at {scale}");
+        }
+        assert_eq!(top("chat:mine", cx), first, "at {scale}");
+    }
+}
+
+/// Scrolled to a part of a pixel, as by a trackpad, it is put back to a whole one, which is nobody's doing.
+#[gpui_kit::test]
+fn what_the_list_corrects_itself_is_no_use_of_it(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(60, cx);
+    for scale in [1., 1.25, 1.5] {
+        cx.simulate_scale_factor_change(scale);
+        settle(cx);
+        // Room at the end keeps the row under the pointer where it is.
+        wheel(9000., cx);
+        wheel(-0.75, cx);
+        point_at("chat:c50", cx);
+        pass(4000, cx);
+        away_elsewhere("c60", true, cx);
+        let goes = |id: &str, away: bool, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| put_away(id, away, cx));
+            cx.run_until_parked();
+            pass(300, cx);
+        };
+        // What goes a moment later leaves none of its own.
+        goes("c55", true, cx);
+        let apart = top("chat:c56", cx) - top("chat:c54", cx);
+        assert!((apart - ROW).abs() < 0.01, "{apart} at {scale}");
+        for back in ["c60", "c55"] {
+            goes(back, false, cx);
+        }
+    }
+}
+
+/// Whoever writes where the pointer rests and then turns the wheel is at the row under it again, until the next
+/// key or until they leave.
+#[gpui_kit::test]
+fn the_wheel_has_the_pointer_over_the_list_after_a_key(cx: &mut TestAppContext) {
+    let (staged, cx) = at_work(60, cx);
+    // Down where that is more than nothing.
+    let types_and_turns = |by: f32, cx: &mut VisualTestContext| {
+        point_at("chat:c5", cx);
+        pass(4000, cx);
+        cx.simulate_keystrokes("right");
+        let position = cx.update(|window, _| window.mouse_position());
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
+            ..ScrollEvent::default()
+        });
+        pass(700, cx);
+    };
+    // Where it goes on, and where it does not.
+    for by in [10., -10.] {
+        wheel(-9000., cx);
+        agents(&[], &staged, cx);
+        types_and_turns(by, cx);
+        let own = top("chat:c5", cx);
+        agents(&["a", "b", "c"], &staged, cx);
+        assert_eq!(top("chat:c5", cx), own, "three came above it, {by}");
+    }
+    // A key has nobody there, for which the list is at its beginning again.
+    let own = top("chat:c5", cx);
+    cx.simulate_keystrokes("right");
+    pass(600, cx);
+    assert_eq!(top("chat:c5", cx), own + 3. * UNDER + AFTER_UNDER);
+    // So has a pointer that leaves.
+    types_and_turns(-10., cx);
+    agents(&[], &staged, cx);
+    assert!(top("chat:c1", cx) - top("chat:mine", cx) > 2. * ROW);
+    point_elsewhere(cx);
+    assert_eq!(top("chat:c1", cx) - top("chat:mine", cx), ROW);
+    // And a key that the list takes itself, at whose end no room stays for the pointer then.
+    click("list/chats", cx);
+    point_at("chat:c5", cx);
+    keys("tab", cx);
+    let position = cx.update(|window, _| window.mouse_position());
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-10.))),
+        ..ScrollEvent::default()
+    });
+    keys("end", cx);
+    pass(1000, cx);
+    let beneath =
+        |last: &str, cx: &mut VisualTestContext| view(cx).bottom().as_f32() - top(last, cx) - ROW;
+    let least = beneath("chat:c60", cx);
+    away_elsewhere("c60", true, cx);
+    pass(3500, cx);
+    assert_eq!(beneath("chat:c59", cx), least);
+}
+
+/// The pointer rests at one place, and its reader goes on with its button, with the wheel or elsewhere.
+#[gpui_kit::test]
+fn a_press_and_the_wheel_are_use_without_a_move(cx: &mut TestAppContext) {
+    let (staged, cx) = at_work(60, cx);
+    let (left, held) = (MouseButton::Left, Modifiers::default());
+    // A press, the wheel, and the wheel where the list goes on no further, also after a key was pressed elsewhere,
+    // since when the pointer is over nothing.
+    let by = [None, Some(-10.), Some(10.)].map(|by| (by, false));
+    for (turns, has_typed) in by
+        .into_iter()
+        .chain([(Some(-10.), true), (Some(10.), true)])
+    {
+        wheel(-9000., cx);
+        point_elsewhere(cx);
+        agents(&["a", "b"], &staged, cx);
+        point_at("chat:c4", cx);
+        let at = place("chat:c4", cx).unwrap().center();
+        if has_typed {
+            cx.simulate_keystrokes("right");
+        }
+        pass(4000, cx);
+        if let Some(by) = turns {
+            cx.simulate_event(ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..ScrollEvent::default()
+            });
+        } else {
+            cx.simulate_mouse_down(at, left, held);
+            cx.simulate_mouse_up(at, left, held);
+        }
+        pass(700, cx);
+        let before = chats(cx);
+        says_agents(&[], &staged);
+        cx.run_until_parked();
+        pass(1500, cx);
+        assert_still(&before, &chats(cx), "it was used a moment ago");
+        pass(1500, cx);
+        let apart = top("chat:c1", cx) - top("chat:mine", cx);
+        assert_eq!(apart, ROW, "by the wheel: {turns:?}, {has_typed}");
+    }
+    // A button that was let go of where nobody told of it holds nothing.
+    wheel(-9000., cx);
+    agents(&["a", "b"], &staged, cx);
+    let at = place("chat:c4", cx).unwrap().center();
+    cx.simulate_mouse_move(at, None, held);
+    cx.simulate_mouse_down(at, left, held);
+    says_agents(&[], &staged);
+    cx.run_until_parked();
+    pass(500, cx);
+    cx.simulate_mouse_move(point(px(800.), px(500.)), None, held);
+    pass(700, cx);
+    assert_eq!(top("chat:c1", cx) - top("chat:mine", cx), ROW);
+}
+
+#[gpui_kit::test]
+fn a_list_nobody_saw_is_there_at_once(cx: &mut TestAppContext) {
+    use gpui_kit::WindowVisibility::{Hidden, Visible};
+    let (staged, cx) = at_work(8, cx);
+    let first = chats(cx);
+    agents(&["a", "b", "c"], &staged, cx);
+    cx.simulate_visibility_change(Hidden);
+    says_agents(&[], &staged);
+    cx.update(|_, cx| put_away("c4", true, cx));
+    cx.run_until_parked();
+    cx.simulate_visibility_change(Visible);
+    cx.update(|window, _| window.refresh());
+    let after = chats(cx);
+    assert_eq!(after["chat:c1"], first["chat:c1"]);
+    assert_eq!(after["chat:c5"], first["chat:c4"]);
+    pass(100, cx);
+    assert_eq!(chats(cx), after, "and stays");
+}
+
+#[gpui_kit::test]
+fn no_look_opens_at_a_row_that_comes_under_a_resting_pointer(cx: &mut TestAppContext) {
+    let (staged, cx) = at_work(8, cx);
+    agents(&["a", "b", "c"], &staged, cx);
+    let own = place("chat:c3", cx).unwrap();
+    // The look at the chat it came to rest on shows, and goes as that moves on.
+    cx.simulate_mouse_move(own.center(), None, Modifiers::default());
+    pass(700, cx);
+    assert!(has("peek", cx), "it was gone to");
+    says_agents(&["c"], &staged);
+    cx.run_until_parked();
+    pass(3000, cx);
+    let under = |cx: &mut VisualTestContext| {
+        let chats = places("chat:", cx).into_iter();
+        let mut rows = chats.filter(|(name, _)| name.split('/').count() == 1);
+        let own = rows.find(|(_, at)| at.contains(&own.center()));
+        own.expect("a row is under the pointer").0
+    };
+    let next = under(cx);
+    assert_ne!(next, "chat:c3", "another row came there");
+    for _ in 0..4 {
+        assert!(!has("peek", cx), "nobody went to {next}");
+        pass(500, cx);
+    }
+    // Who goes to a row is told of its chat again, that one too.
+    let beside = place("chat:c7", cx).unwrap().center();
+    for at in [beside, own.center()] {
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        pass(700, cx);
+        assert!(has("peek", cx));
+    }
+    // It goes with its row, which another device puts away.
+    pass(3000, cx);
+    let next = under(cx);
+    let id = next.strip_prefix("chat:").unwrap().to_owned();
+    cx.update(|_, cx| put_away(&id, true, cx));
+    cx.run_until_parked();
+    for _ in 0..3 {
+        pass(400, cx);
+        assert!(!has("peek", cx), "{next} is gone");
+    }
+}
+
+#[gpui_kit::test]
+fn a_look_goes_with_the_chat_its_user_puts_away(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(4, cx);
+    let tells_of = |title: &str, cx: &mut VisualTestContext| {
+        let look = place("peek", cx).expect("a look shows");
+        let texts = cx.update(|window, _| window.drawn_texts());
+        let mut within = texts.iter().filter(|(_, at)| look.contains(&at.center()));
+        assert!(within.any(|(text, _)| text == title), "{title}: {texts:?}");
+    };
+    // The next one is told of in its place, also where the list had moved by itself since the pointer came there.
+    point_at("chat:c1", cx);
+    let at = place("chat:c1/archive", cx).unwrap().center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    for own in 1..=3 {
+        pass(700, cx);
+        tells_of(&format!("Chat {own}"), cx);
+        if own == 2 {
+            away_elsewhere("c4", true, cx);
+            tells_of("Chat 2", cx);
+        }
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    }
+    // After the last nobody is.
+    pass(200, cx);
+    assert!(!has("peek", cx), "none is there");
+}
+
+#[gpui_kit::test]
+fn a_look_opens_at_what_is_scrolled_to_a_resting_pointer(cx: &mut TestAppContext) {
+    let (staged, cx) = at_work(60, cx);
+    let at = place("chat:c5", cx).unwrap().center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    pass(3500, cx);
+    says_agents(&["a"], &staged);
+    cx.run_until_parked();
+    pass(1000, cx);
+    assert!(!has("peek", cx), "another row came there by itself");
+    // Down and up again: what comes from above is told of before what it takes the place of.
+    for by in [-3. * ROW, 3. * ROW] {
+        cx.simulate_event(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+            ..ScrollEvent::default()
+        });
+        pass(1200, cx);
+        assert!(has("peek", cx), "they scrolled to it by {by}");
+    }
 }
 
 #[gpui_kit::test]
@@ -335,9 +1252,9 @@ fn what_its_user_does_to_a_row_closes_up(cx: &mut TestAppContext) {
     assert_eq!(after["chat:c8"], before["chat:c7"]);
     point_elsewhere(cx);
     assert_eq!(chats(cx), after);
-    // From its toolbar too, with the pointer elsewhere.
+    // From its toolbar too, with the pointer elsewhere, where what goes by itself would slide.
     cx.update(|_, cx| _ = super::super::archive(&"c5".into(), cx));
-    settle(cx);
+    cx.run_until_parked();
     assert_eq!(chats(cx)["chat:c6"], before["chat:c4"]);
 }
 
@@ -450,7 +1367,7 @@ fn a_card_leaves_no_room_whatever_puts_it_away(cx: &mut TestAppContext) {
     point_elsewhere(cx);
     let first = top("card:s1", cx);
     cx.update(|_, cx| super::super::end_snooze(&"s1".into(), cx));
-    settle(cx);
+    cx.run_until_parked();
     assert_eq!(top("card:s2", cx), first);
     assert_eq!(beneath_cards(cx), 10.);
     // The keyboard, while the pointer rests on another row.
@@ -477,25 +1394,32 @@ fn a_card_that_goes_by_itself_leaves_its_room(cx: &mut TestAppContext) {
     // What its user did to another of them does not show yet.
     cx.update(|_, cx| super::super::state::acts_on(&["l1".into()], cx));
     // Another device ends the snooze of one.
-    cx.update(|_, cx| {
-        let workspace = cx.model().workspace.clone();
-        workspace.update(cx, |workspace, cx| {
-            let ends = |raw: &mut Map<String, Value>| {
-                let snoozes = raw["snoozes"].as_array_mut().unwrap();
-                snoozes.retain(|snooze| snooze["conversationId"] != "s2");
-            };
-            workspace.change_settings(ends, cx);
+    let ends = |own: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let workspace = cx.model().workspace.clone();
+            workspace.update(cx, |workspace, cx| {
+                let ends = |raw: &mut Map<String, Value>| {
+                    let snoozes = raw["snoozes"].as_array_mut().unwrap();
+                    snoozes.retain(|snooze| snooze["conversationId"] != own);
+                };
+                workspace.change_settings(ends, cx);
+            });
         });
-    });
-    settle(cx);
+        settle(cx);
+    };
+    stir(cx);
+    ends("s2", cx);
     assert_eq!(of_kind("card:", cx), ["s1", "l1", "l2"]);
-    wait(60., cx);
-    assert_eq!(chats(cx), before, "nothing moves by itself");
+    assert_eq!(chats(cx), before, "its reader is in the list");
     assert_eq!(beneath_cards(cx), 10. + ROW);
-    cx.update(|_, cx| go(Place::Chat("c4".into()), cx));
-    settle(cx);
+    wait(3., cx);
     assert_eq!(beneath_cards(cx), 10.);
     assert_eq!(top("chat:c1", cx), before["chat:c1"] - ROW);
+    // And none where they are not.
+    point_elsewhere(cx);
+    ends("s1", cx);
+    assert_eq!(of_kind("card:", cx), ["l1", "l2"]);
+    assert_eq!(beneath_cards(cx), 10.);
 }
 
 /// Has the first of the snoozed chats of History come to be, as another device says it, before the
@@ -750,6 +1674,8 @@ fn what_ends_with_a_reply_its_user_stops_leaves_no_room(cx: &mut TestAppContext)
     // Its agent has twenty seconds to end.
     wait(19., cx);
     assert_eq!(tops("agent:", cx).len(), 3);
+    // What ends by itself would leave its room now.
+    stir(cx);
     staged.ends("mine-run", "cancelled");
     settle(cx);
     assert!(tops("agent:", cx).is_empty());
@@ -777,6 +1703,8 @@ fn the_chats_of_a_run_its_user_ends_leave_no_room(cx: &mut TestAppContext) {
             "store": "local" });
         staged.answers("workflow_store", move |_| Ok(listed.clone()));
         let told = json!({ "mode": "local", "revision": at });
+        // The list is used meanwhile.
+        stir(cx);
         tell("studio-workflows", told, cx);
         settle(cx);
         let works = if status == "running" { 2 } else { 0 };
@@ -799,29 +1727,6 @@ fn wait(seconds: f32, cx: &mut VisualTestContext) {
     cx.executor()
         .advance_clock(Duration::from_secs_f32(seconds));
     settle(cx);
-}
-
-/// Asked for on 2026-12-24: "so the left menu doesn't have layout shift or scroll shift everytime a
-/// chat/subchat is removed".
-#[gpui_kit::test]
-fn nothing_moves_by_itself_however_long_room_was_left(cx: &mut TestAppContext) {
-    let (staged, cx) = at_work(8, cx);
-    agents(&["a", "b", "c"], &staged, cx);
-    let before = chats(cx);
-    // Nobody is in the list, then the pointer rests in it.
-    agents(&["c"], &staged, cx);
-    agents(&[], &staged, cx);
-    away_elsewhere("c6", true, cx);
-    wait(60., cx);
-    assert_still(&before, &chats(cx), "its reader does something else");
-    point_at("chat:c4", cx);
-    wait(60., cx);
-    assert_still(&before, &chats(cx), "the pointer rests in it");
-    // As its reader goes on, all of it closes.
-    point_elsewhere(cx);
-    let first = before["chat:mine"];
-    assert_eq!(top("chat:c1", cx), first + ROW);
-    assert_eq!(top("chat:c8", cx), first + 7. * ROW);
 }
 
 #[gpui_kit::test]
@@ -870,8 +1775,51 @@ fn nothing_closes_under_an_open_menu(cx: &mut TestAppContext) {
     assert_still(&before, &chats(cx), "a menu of it is open");
     keys("escape", cx);
     assert_still(&before, &chats(cx), "the keyboard is on the row again");
-    cx.simulate_click(point(px(800.), px(500.)), Modifiers::default());
-    settle(cx);
+    // Which is no more than a pointer that rests there.
+    pass(3000, cx);
+    assert_eq!(top("chat:c1", cx), before["chat:mine"] + ROW);
+    assert_eq!(top("chat:c7", cx), before["chat:mine"] + 6. * ROW);
+}
+
+/// The list is scrolled for what goes above it, which its reader did not do: by how far is no number to add, of
+/// which a part of a pixel is lost.
+#[gpui_kit::test]
+fn a_menu_stays_as_many_rows_above_it_go(cx: &mut TestAppContext) {
+    let (_, cx) = at_work(60, cx);
+    let put = |away: bool, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| (1..=15).for_each(|at| put_away(&format!("c{at}"), away, cx)));
+        settle(cx);
+    };
+    for scale in [1., 1.25, 1.5] {
+        cx.simulate_scale_factor_change(scale);
+        settle(cx);
+        wheel(-9000., cx);
+        wheel(600., cx);
+        ask_menu("chat:c25", cx);
+        let own = top("chat:c25", cx);
+        put(true, cx);
+        assert!(has("menu/Pin", cx), "at {scale}");
+        assert!((top("chat:c25", cx) - own).abs() < 0.01, "at {scale}");
+        keys("escape", cx);
+        put(false, cx);
+    }
+}
+
+/// The menu goes at a press beside it, after which nothing else happens in the list.
+#[gpui_kit::test]
+fn room_closes_after_the_menu_that_kept_it(cx: &mut TestAppContext) {
+    let (staged, cx) = at_work(8, cx);
+    agents(&["a", "b"], &staged, cx);
+    ask_menu("chat:c4", cx);
+    let before = chats(cx);
+    agents(&[], &staged, cx);
+    assert_still(&before, &chats(cx), "a menu of it is open");
+    let beside = point(px(800.), px(500.));
+    cx.simulate_mouse_move(beside, None, Modifiers::default());
+    cx.simulate_mouse_down(beside, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(beside, MouseButton::Left, Modifiers::default());
+    pass(700, cx);
+    assert!(!has("menu/Pin", cx));
     assert_eq!(top("chat:c1", cx), before["chat:mine"] + ROW);
 }
 
@@ -900,7 +1848,7 @@ fn the_next_row_comes_under_the_pointer_beneath_room_too(cx: &mut TestAppContext
 }
 
 /// A chat of the folder at `folder`.
-fn of(id: &str, used: &str, folder: &str) -> Value {
+pub(super) fn of(id: &str, used: &str, folder: &str) -> Value {
     let more = json!({ "location": at_folder(folder) });
     chat(id, &format!("Chat {id}"), used, more)
 }
@@ -1202,10 +2150,11 @@ fn settings_leave_no_room(cx: &mut TestAppContext) {
 fn room_at_the_top_edge_closes_from_above(cx: &mut TestAppContext) {
     let (_, cx) = at_work(60, cx);
     wheel(400., cx);
-    point_elsewhere(cx);
     let seen = rows(cx);
+    point_at(&format!("chat:{}", seen[8]), cx);
     // Of these the first shows in part at most, and the ones after it are gone from sight's top.
     for gone in &seen[2..5] {
+        goes_on(cx);
         away_elsewhere(gone, true, cx);
     }
     let after = chats(cx);
@@ -1257,25 +2206,35 @@ fn the_end_of_the_list_stays_as_rows_leave(cx: &mut TestAppContext) {
     // Once they left it is where the view ends again.
     point_elsewhere(cx);
     assert_eq!(chats(cx)["chat:c60"], before["chat:c60"]);
-    // One that leaves by itself moves nothing either.
+    // As one leaves by itself nothing moves for whoever uses it, and else it ends there still.
     let before = chats(cx);
+    point_at("chat:c50", cx);
     away_elsewhere("c52", true, cx);
-    wait(60., cx);
     assert_still(&before, &chats(cx), "one went to History elsewhere");
+    point_elsewhere(cx);
+    let after = chats(cx);
+    assert_eq!(after["chat:c60"], before["chat:c60"]);
+    assert_eq!(after["chat:c51"], before["chat:c52"]);
+    away_elsewhere("c54", true, cx);
+    let after = chats(cx);
+    assert_eq!(after["chat:c60"], before["chat:c60"]);
+    assert_eq!(after["chat:c53"], before["chat:c54"]);
 }
 
 #[gpui_kit::test]
 fn the_end_of_the_list_stays_as_the_window_gets_higher(cx: &mut TestAppContext) {
     let (_, cx) = at_work(60, cx);
     to_the_end(cx);
+    point_at("chat:c50", cx);
     for gone in ["c58", "c59", "c60"] {
+        goes_on(cx);
         away_elsewhere(gone, true, cx);
     }
     let before = chats(cx);
     let (first, _) = first_of(&before);
     let is_hidden = view(cx).top().as_f32() - before[&first];
     cx.simulate_resize(size(px(1200.), px(1040.)));
-    settle(cx);
+    cx.run_until_parked();
     assert_eq!(
         chats(cx),
         before,
@@ -1293,6 +2252,7 @@ fn a_list_that_fits_again_is_at_its_beginning_once_it_is_left(cx: &mut TestAppCo
     assert_eq!(top("chat:mine", cx), first - 20.);
     // From the last on, so that no room is left between two of them.
     for gone in (5..=12).rev() {
+        goes_on(cx);
         away_elsewhere(&format!("c{gone}"), true, cx);
     }
     assert_eq!(rows(cx), ["mine", "c1", "c2", "c3", "c4"]);
@@ -1405,10 +2365,14 @@ fn whatever_its_reader_folds_closes_up_at_once(cx: &mut TestAppContext) {
     folds("doing:Some(Works)", "doing:None", cx);
     arranged("side.past", "folder", cx);
     click("list/history", cx);
-    let folders = places("folder:", cx).into_iter();
-    let mut folders: Vec<_> = folders.filter(|own| !own.0.ends_with("/new")).collect();
-    folders.sort_by(|a, b| a.1.top().partial_cmp(&b.1.top()).unwrap());
-    folds(&folders[0].0, &folders[1].0, cx);
+    let [studio, tools] = [STUDIO, TOOLS].map(|path| heading(path, cx));
+    folds(&tools, &studio, cx);
+    // Also once the folders changed places, each known by what it is and not by where it stands.
+    point_elsewhere(cx);
+    placed_elsewhere(&[STUDIO, TOOLS], cx);
+    assert_eq!(top(&studio, cx) + 3. * ROW + 9., top(&tools, cx));
+    click(&tools, cx);
+    folds(&studio, &tools, cx);
 }
 
 #[gpui_kit::test]
@@ -1457,13 +2421,13 @@ fn what_comes_atop_the_list_shows(cx: &mut TestAppContext) {
     assert!(is_atop(cx), "it stands atop the list");
     let moved = top("chat:c3", cx);
     assert!(moved > own);
-    // As it ends, nothing comes up under it.
+    // As it ends, nothing comes up under it while the list is used.
+    stir(cx);
     backs(false, cx);
     assert!(!has("backs", cx));
     assert_eq!(top("chat:c3", cx), moved);
     // While the pointer is on a row, that stays, and what came shows once the pointer left.
-    cx.update(|_, cx| go(Place::Chat("c4".into()), cx));
-    settle(cx);
+    point_elsewhere(cx);
     assert_eq!(top("chat:c3", cx), own);
     point_at("chat:c3", cx);
     backs(true, cx);
@@ -1473,24 +2437,36 @@ fn what_comes_atop_the_list_shows(cx: &mut TestAppContext) {
     assert_eq!(top("chat:c3", cx), moved);
 }
 
+/// The chat was used last at `at`.
+pub(super) fn used_at(id: &str, at: &str, cx: &mut App) {
+    let workspace = cx.model().workspace.clone();
+    workspace.update(cx, |workspace, cx| {
+        let put = |raw: &mut Map<String, Value>| {
+            raw.insert("updatedAt".into(), at.into());
+        };
+        workspace.change_chat(id, put, cx);
+    });
+}
+
 /// The chat is the most recently used by now.
 fn use_again(id: &str, cx: &mut VisualTestContext) {
-    cx.update(|_, cx| {
-        let workspace = cx.model().workspace.clone();
-        workspace.update(cx, |workspace, cx| {
-            let put = |raw: &mut Map<String, Value>| {
-                raw.insert("updatedAt".into(), "2026-12-22T14:59:30.000Z".into());
-            };
-            workspace.change_chat(id, put, cx);
-        });
-    });
+    cx.update(|_, cx| used_at(id, "2026-12-22T14:59:30.000Z", cx));
     settle(cx);
 }
 
+/// Where the pointer is as a folder goes elsewhere.
+#[derive(Clone, Copy, PartialEq)]
+enum At {
+    Folder,
+    Another,
+    Nowhere,
+}
+
 /// Another device puts the second of three folders of so many chats each above the others, in a list
-/// scrolled so far: it goes out of sight, and nothing else moves.
+/// scrolled so far: it goes out of sight, and nothing else moves, but what was beneath it comes up to what was
+/// above it where nobody uses the list.
 #[track_caller]
-fn second_folder_goes(counts: [usize; 3], by: f32, pointed: bool, cx: &mut TestAppContext) {
+fn second_folder_goes(counts: [usize; 3], by: f32, pointer: At, cx: &mut TestAppContext) {
     let paths = [STUDIO, TOOLS, "C:\\Projects\\garden"];
     let of = |folder: usize| {
         let more = json!({ "location": at_folder(paths[folder]) });
@@ -1503,37 +2479,46 @@ fn second_folder_goes(counts: [usize; 3], by: f32, pointed: bool, cx: &mut TestA
     let listed: Vec<Value> = (0..3).flat_map(of).collect();
     let (_, cx) = open(workspace(listed, json!({})), "a0", cx);
     wheel(by, cx);
-    match pointed {
-        true => {
-            let tools = heading(TOOLS, cx);
-            point_at(&tools, cx);
-        }
-        false => point_elsewhere(cx),
+    let tools = heading(TOOLS, cx);
+    let last = format!("chat:a{}", counts[0] - 1);
+    match pointer {
+        At::Folder => point_at(&tools, cx),
+        At::Another => point_at(&last, cx),
+        At::Nowhere => point_elsewhere(cx),
     }
-    let before = chats(cx);
+    let (before, was) = (chats(cx), top(&tools, cx));
     assert!(before.contains_key("chat:b1") && before.contains_key("chat:c0"));
     placed_elsewhere(&[TOOLS, STUDIO, paths[2]], cx);
     let after = chats(cx);
     for (name, top) in &before {
-        if !name.starts_with("chat:b") {
+        if name.starts_with("chat:a") || (name.starts_with("chat:c") && pointer != At::Nowhere) {
             assert_eq!(after.get(name), Some(top), "{name}");
         }
+    }
+    if pointer == At::Nowhere {
+        let garden = heading(paths[2], cx);
+        assert_eq!(top(&garden, cx), was, "the next is in its place");
     }
 }
 
 #[gpui_kit::test]
 fn a_small_folder_that_goes_to_the_top_takes_no_other_along(cx: &mut TestAppContext) {
-    second_folder_goes([20, 3, 30], 400., false, cx);
+    second_folder_goes([20, 3, 30], 400., At::Another, cx);
 }
 
 #[gpui_kit::test]
 fn a_small_folder_that_goes_from_under_the_pointer_takes_none_along(cx: &mut TestAppContext) {
-    second_folder_goes([20, 3, 30], 400., true, cx);
+    second_folder_goes([20, 3, 30], 400., At::Folder, cx);
 }
 
 #[gpui_kit::test]
 fn a_folder_that_goes_above_a_shorter_one_takes_no_other_along(cx: &mut TestAppContext) {
-    second_folder_goes([10, 8, 30], 150., false, cx);
+    second_folder_goes([10, 8, 30], 150., At::Another, cx);
+}
+
+#[gpui_kit::test]
+fn a_folder_that_goes_while_nobody_is_there_leaves_no_room(cx: &mut TestAppContext) {
+    second_folder_goes([20, 3, 30], 400., At::Nowhere, cx);
 }
 
 #[gpui_kit::test]
@@ -1543,6 +2528,7 @@ fn an_act_does_not_outlive_its_moment(cx: &mut TestAppContext) {
     // Nothing of it shows in this list.
     cx.update(|_, cx| super::super::end_snooze(&"c4".into(), cx));
     cx.executor().advance_clock(Duration::from_secs(31));
+    stir(cx);
     away_elsewhere("c4", true, cx);
     assert_still(&before, &chats(cx), "another device put it away later");
     // Nor once it showed: back from there, the same chat goes by itself right after.
@@ -1552,6 +2538,7 @@ fn an_act_does_not_outlive_its_moment(cx: &mut TestAppContext) {
     away_elsewhere("c4", false, cx);
     let before = chats(cx);
     assert!(before.contains_key("chat:c4"));
+    stir(cx);
     away_elsewhere("c4", true, cx);
     assert_still(
         &before,
@@ -1795,7 +2782,7 @@ fn the_row_with_the_keyboard_stays_there(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_list_in_its_place_is_not_drawn_for_its_reader(cx: &mut TestAppContext) {
     let (staged, cx) = at_work(8, cx);
-    let drawn = |cx: &mut VisualTestContext| cx.update(|_, cx| super::super::list::drawn(cx));
+    let drawn = |cx: &mut VisualTestContext| cx.update(|_, cx| list::drawn(cx));
     let goes = |to: Point<Pixels>, cx: &mut VisualTestContext| {
         let before = drawn(cx);
         cx.simulate_mouse_move(to, None, Modifiers::default());
@@ -1808,8 +2795,21 @@ fn a_list_in_its_place_is_not_drawn_for_its_reader(cx: &mut TestAppContext) {
     let (within, beside) = (view(cx).center(), point(px(800.), px(500.)));
     goes(within, cx);
     assert_eq!(goes(beside, cx), 0, "nothing of it closes");
-    agents(&["a"], &staged, cx);
-    agents(&[], &staged, cx);
+    // Neither does it as the pointer comes and goes, nor as it rests.
+    let before = drawn(cx);
     goes(within, cx);
+    cx.executor().advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+    let row = drawn(cx) - before;
+    cx.executor().advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+    assert_eq!(
+        drawn(cx) - before,
+        row,
+        "nothing has it drawn as time passes"
+    );
+    agents(&["a"], &staged, cx);
+    goes_on(cx);
+    agents(&[], &staged, cx);
     assert!(goes(beside, cx) > 0, "its room does");
 }

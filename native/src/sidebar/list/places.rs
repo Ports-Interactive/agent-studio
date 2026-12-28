@@ -2,9 +2,10 @@
 //! moves that does not have to (.claude/rules/sidebar.md). Worked out from the lines as they follow one
 //! another (`lines.rs`), in pixels below the top of the view. Which of them stay is changes.rs's to say.
 //!
-//! What leaves leaves blank room, and what comes takes such room first. Where there is none, as few
-//! lines give way as can, away from what stays for sure. What lies under a row goes along with it and
-//! closes up there: its room is after the last of it. Room out of sight is none.
+//! For whoever uses the list what leaves leaves blank room, and what comes takes such room first. Where
+//! there is none, as few lines give way as can, away from what stays for sure. What lies under a row goes
+//! along with it and closes up there: its room is after the last of it. Room out of sight is none. For
+//! everybody else the lines follow one another alone, with no room at all.
 use super::super::lines::Placed;
 use std::cmp::Reverse;
 
@@ -232,16 +233,43 @@ impl Flow<'_> {
         Some(self.place(stays, &kept, view))
     }
 
-    /// From where the lines are laid out as the room left among them closes: the first in sight, or the
-    /// beginning, where its reader was there, all of the lines show from there or they would begin
-    /// further down than that.
-    pub fn closes(&self, seen: &[Seen], begins: bool, view: View) -> Stays {
-        let begins = begins || self.height <= view.height + HAIR;
+    /// From where the lines are laid out as the room left among them closes, where that is not their
+    /// beginning: the first in sight.
+    pub fn first(&self, seen: &[Seen]) -> Stays {
         // The one before it may only bound room that shows.
         let shows = |seen: &&Seen| seen.y + self.lines[seen.line].height > HAIR;
         let first = seen.iter().find(shows).or(seen.last());
-        let first = first.filter(|first| !begins && first.y <= self.lines[first.line].top);
         first.map_or(Stays::Beginning, |first| Stays::Line(first.line, first.y))
+    }
+
+    /// The lines with no room among them, for whoever does nothing in the list: what `stays` is where they
+    /// have it to a part of a pixel, as far as the list goes on above it. Where it does not, or all of it
+    /// shows from its beginning, it begins where the view does. Where it goes on no further beneath it ends
+    /// where the view does, unless the `pointer`, so far below the top of the view, is at a line then: blank
+    /// room at its end keeps that there, as long as it is no more than half of the view.
+    pub fn closed_up(&self, stays: Stays, pointer: Option<f32>, view: View) -> Lies {
+        let Stays::Line(line, y) = stays else {
+            return self.alone(stays, view);
+        };
+        let begins = y > self.lines[line].top + HAIR;
+        if begins || self.fits(view) {
+            return self.alone(Stays::Beginning, view);
+        }
+        let lies = self.place(stays, &[], view);
+        let keeps_line = pointer.is_some_and(|y| {
+            let at = lies.past + y;
+            let line = lies.tops.partition_point(|top| *top <= at).checked_sub(1);
+            line.is_some_and(|line| at < lies.tops[line] + self.lines[line].height)
+        });
+        match lies.has_end && !(keeps_line && self.blank(&lies, view) <= view.height / 2.) {
+            true => self.alone(stays, view),
+            false => lies,
+        }
+    }
+
+    /// Whether all of the lines show at the list's beginning, by whole pixels of the display as the view.
+    pub fn fits(&self, view: View) -> bool {
+        view.snapped(self.height) <= view.height + HAIR
     }
 
     /// The lines alone, with no room among them nor at their end, scrolled so that what `stays` is
@@ -368,6 +396,12 @@ pub struct Slides {
     fades: Vec<(usize, Option<f32>)>,
 }
 
+/// How far the line sets off that goes along with those of `from`: with the last of them that is not after it.
+fn along(from: &[(usize, f32)], line: usize) -> f32 {
+    let after = from.partition_point(|(known, _)| *known <= line);
+    from[after.saturating_sub(1)].1
+}
+
 impl Slides {
     /// Those of a list whose reader sees `now` and saw what of it is in `before`, by the places the
     /// lines have now, in the order they had then. `came` tells how the others came into sight, and
@@ -402,6 +436,7 @@ impl Slides {
         let mut from: Vec<(usize, f32)> = still.chain(rest).collect();
         from.sort_by_key(|(line, _)| *line);
         let (first, last) = (from.first()?.0, from.last()?.0);
+        let goes_along = |line: usize| along(&from, line) != 0.;
         let was_seen = |line: usize| before.iter().any(|seen| seen.line == line);
         let is_known = |line: usize| from.iter().any(|(known, _)| *known == line);
         let fades = |seen: &Seen| {
@@ -413,7 +448,8 @@ impl Slides {
                 // It passed those that are.
                 _ if was_seen(line) => true,
                 Came::Anew => true,
-                Came::Instead => false,
+                // Nor would it be in the place of the other on its way there with those that move.
+                Came::Instead => goes_along(line),
                 // It comes in along with its neighbours, past either end of them.
                 Came::Aside => (first..=last).contains(&line),
             };
@@ -438,8 +474,7 @@ impl Slides {
         if self.fades(line) == Some(None) {
             return 0.;
         }
-        let after = self.from.partition_point(|(known, _)| *known <= line);
-        self.from[after.saturating_sub(1)].1
+        along(&self.from, line)
     }
 
     /// The furthest any of them set off.
@@ -597,20 +632,77 @@ pub(super) mod tests {
         let lies = flow.place(Stays::Line(2, 150.), &[], VIEW);
         assert_eq!(lies.tops, [88., 119., 150., 181.]);
         // Once its reader left, they begin where the list does, or as far above it as they were.
-        let seen = [seen(0, 88.), seen(1, 119.), seen(2, 150.), seen(3, 181.)];
+        let below = [seen(0, 88.), seen(1, 119.), seen(2, 150.), seen(3, 181.)];
         let small = View {
             height: 100.,
             ..VIEW
         };
-        assert_eq!(flow.closes(&seen, false, small), Stays::Beginning);
+        let first = flow.first(&below);
+        assert_eq!(first, Stays::Line(0, 88.));
+        assert_eq!(flow.closed_up(first, None, small).past, 0.);
         let above = [Seen { line: 0, y: -40. }, Seen { line: 1, y: 20. }];
-        assert_eq!(flow.closes(&above, false, small), Stays::Line(1, 20.));
-        assert_eq!(flow.closes(&above, true, small), Stays::Beginning);
-        assert_eq!(
-            flow.closes(&above, false, VIEW),
-            Stays::Beginning,
-            "it fits"
-        );
+        let first = flow.first(&above);
+        assert_eq!(first, Stays::Line(1, 20.));
+        let closed = |stays, pointer, view| flow.closed_up(stays, pointer, view);
+        assert_eq!(closed(first, None, small).past, 15.);
+        assert_eq!(closed(Stays::Beginning, None, small).past, 0.);
+        assert_eq!(closed(first, None, VIEW).past, 0., "it fits");
+        // At its end the line under the pointer stays over blank room, which goes with that.
+        let last = Stays::Line(3, 30.);
+        let rests = closed(last, Some(40.), small);
+        assert_eq!([rests.past, rests.height], [67., 167.]);
+        assert!(rests.has_end && !rests.has_room);
+        let left = closed(last, None, small);
+        assert_eq!([left.past, left.height], [height - 100., height]);
+        assert!(!left.has_end);
+        // So it does where the pointer is at none by then, beneath the last or between two.
+        for none in [90., 29.5] {
+            assert_eq!(closed(last, Some(none), small), left);
+        }
+        // More than half of the view would look like no list, whoever is at what is left of it.
+        assert_eq!(closed(Stays::Line(3, 4.), Some(14.), small), left);
+    }
+
+    #[test]
+    fn a_list_fits_by_the_pixels_of_the_display() {
+        // Both the lines and the view end with a whole one of those, where 473 are 591 and a quarter.
+        let view = View {
+            height: 472.8,
+            scale: 1.25,
+        };
+        let (lines, _) = lines(&["a", "b"]);
+        let flow = |height: f32| Flow {
+            lines: &lines,
+            height,
+        };
+        assert!(flow(473.).fits(view));
+        assert!(!flow(473.5).fits(view));
+        let closed = flow(473.).closed_up(Stays::Line(1, -60.), Some(-50.), view);
+        assert_eq!([closed.past, closed.height], [0., 473.]);
+    }
+
+    #[test]
+    fn what_a_closed_list_begins_with_stays_to_a_part_of_a_pixel() {
+        // On a display at 150% a row is 46 and a half of its pixels high.
+        let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+        let (lines, height) = lines(&names);
+        let flow = Flow {
+            lines: &lines,
+            height,
+        };
+        let view = View {
+            height: 100.,
+            scale: 1.5,
+        };
+        for y in [0., 10. / 3., 7.5, -11.2] {
+            let lies = flow.closed_up(Stays::Line(4, y), None, view);
+            assert!(
+                (lies.tops[4] - lies.past - y).abs() < 0.001,
+                "{y}: {lies:?}"
+            );
+            assert!((lies.past * 1.5).fract() < 0.01, "{lies:?}");
+            assert!(!lies.has_room && !lies.has_end, "{lies:?}");
+        }
     }
 
     #[test]
@@ -756,6 +848,16 @@ pub(super) mod tests {
         // One in the place of another is there at once.
         let one_less = [seen(4, 10.), seen(6, 72.)];
         assert_eq!(Slides::new(&one_less, &now, |_| Came::Instead, all), None);
+        // Not among those that move, with which it would come over the next.
+        let before = [seen(0, 4.), seen(1, 128.), seen(3, 159.)];
+        let now = [seen(0, 4.), seen(1, 35.), seen(2, 66.), seen(3, 95.)];
+        let instead = |seen: &Seen| match seen.line {
+            2 => Came::Instead,
+            _ => Came::Aside,
+        };
+        let slides = Slides::new(&before, &now, instead, all).unwrap();
+        assert_eq!(slides.fades(2), Some(None));
+        assert_eq!([1, 2, 3].map(|line| slides.set_off(line)), [93., 0., 64.]);
         // One that passed others fades in where it went.
         let before = [seen(1, 4.), seen(2, 35.), seen(0, 66.)];
         let now = [seen(0, 4.), seen(1, 35.), seen(2, 66.)];

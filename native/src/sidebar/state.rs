@@ -401,6 +401,12 @@ impl Lists {
 
 #[cfg(test)]
 impl Lists {
+    /// Something the lists are of changed, whatever that is.
+    pub fn changed(&mut self, cx: &mut Context<Self>) {
+        self.look_again();
+        cx.notify();
+    }
+
     pub fn fold_silently(&mut self, key: &str) {
         self.folded.insert(key.to_owned().into());
     }

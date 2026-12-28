@@ -104,6 +104,14 @@ fn picture(
                 staged.says(on, news);
                 stage.frame()?;
             }
+            // The end of a running reply, by its run.
+            "ends" => {
+                let staged = stage
+                    .cx
+                    .update(|cx| cx.global::<scenes::Staging>().0.clone());
+                staged.ends(on, "complete");
+                stage.frame()?;
+            }
             // What the app tells the window, under the name it does.
             "tell" => {
                 let news = step.get(2).context("tells what?")?;

@@ -131,9 +131,12 @@ fn draw(id: &SharedString, card: El, window: &mut Window, cx: &mut App) -> El {
     };
     let chat = id.clone();
     let title = el("b").child(row.title.clone());
-    let does = does.map(|does| el("small").child(does));
+    let says = match does {
+        Some(does) => el("span.both").child(title).child(el("small").child(does)),
+        None => title,
+    };
     card.child(print(&used.mark, 18., used.account))
-        .child(el("span.both").child(title).children(does))
+        .child(says)
         .children(runs.map(|runs| el("time").child(time(runs))))
         .children(light.draw())
         .press(move |_: &crate::kit::Press, _: &mut Window, cx| open_chat(chat.clone(), cx))

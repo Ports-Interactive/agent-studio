@@ -53,7 +53,7 @@ fn edited(id: &str, from: u64, path: &str) -> Value {
 }
 
 /// Chats in which everything is called `name`: the steps of a plan and what was done for them, the agents that help
-/// with it, a chat and a run they started, and the computer, the account and the branch they work with.
+/// with it, the chats and the run they started, and the computer, the account and the branch they work with.
 fn workspace(name: &str) -> Value {
     let path = format!("C:\\atlas\\{name}\\{name}.rs");
     // Of three steps the last is worked at.
@@ -75,13 +75,16 @@ fn workspace(name: &str) -> Value {
         blocks.push(call(id, 5_200_000, with(read, more)));
     }
     let why = json!({ "detail": name });
-    blocks.push(ran("why", 5_300_000, name, why));
-    blocks.push(ran("bad", 5_500_000, name, bad));
+    blocks.push(ran("why", 5_300_000, name, why.clone()));
+    blocks.push(ran("bad", 5_500_000, name, bad.clone()));
+    blocks.push(ran("worse", 5_600_000, name, with(why, bad)));
     let helps = json!({ "id": "helper-agent", "name": name, "status": "running", "messages": [
         { "id": "m", "text": "Reads it", "complete": true, "after": 0 }] });
     let started = json!({ "category": "agent", "name": "Sub-agents", "status": "running",
         "agents": [helps] });
     blocks.push(call("agents", 5_700_000, started));
+    let runs = json!({ "name": "mcp__agent_studio__workflow_run" });
+    blocks.push(call("runs", 5_800_000, runs));
     let now = json!({ "status": "running" });
     blocks.push(ran("now", 5_900_000, name, now));
     let hunk = json!({ "oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 2,
@@ -131,12 +134,24 @@ fn workspace(name: &str) -> Value {
         helper["messages"][1].take(),
         json!({ "status": "running", "durationMs": null, "blocks": [does] }),
     );
+    let done = chat(
+        "done",
+        "14:20",
+        json!({ "title": name, "startedBy": { "chatId": "busy", "runId": RUN } }),
+    );
+    let run = json!({ "id": "flow", "kind": "run", "revision": 1, "mode": "static", "caller": "busy",
+        "title": name, "status": "running", "detail": "Step 2 of 5",
+        "createdAt": "2026-12-22T14:10:00.000Z", "updatedAt": "2026-12-22T14:10:00.000Z" });
+    let state = json!({ "mode": "local", "standIn": false, "revision": 1, "error": "" });
+    let flows = json!({ "revision": 1, "now": 0, "docs": [run], "removed": [], "leases": {},
+        "store": "local" });
     let first = chat("first", "12:00", json!({ "title": name }));
     let live = [(RUN, "busy"), ("helper-run", "helper")]
         .map(|(run, chat)| json!({ "runId": run, "conversationId": chat }));
     let mut workspace = chats_of(
-        vec![busy, helper, first],
-        json!({ "answers": { "live_runs": live, "manage_pulls": { "branch": name, "pulls": [] } } }),
+        vec![busy, helper, done, first],
+        json!({ "answers": { "live_runs": live, "workflows_state": state, "workflow_store": flows,
+            "manage_pulls": { "branch": name, "pulls": [] } } }),
     );
     let fleet = &mut workspace["fleet"];
     fleet["computers"][0]["name"] = name.into();
@@ -151,6 +166,9 @@ fn gives_way(text: &str) -> bool {
         ["Edited 1 file", "as fast as last time", "2 agents", "atlas"].contains(&text)
     }
 }
+
+/// What `Shown::words` has for each time.
+const TIME: &str = "a time";
 
 /// Whether `text` says how long something took.
 fn is_time(text: &str) -> bool {
@@ -168,6 +186,10 @@ fn lie_on(one: &Bounds<Pixels>, other: &Bounds<Pixels>) -> bool {
     wide > px(1.) && high > px(4.)
 }
 
+/// The cards of what the reply started, a chat at work, one that is done and a run, each with how many texts it has: what
+/// it is called, how it stands and, of the first, for how long.
+const CARDS: [(&str, usize); 3] = [("helper", 3), ("done", 2), ("flow", 2)];
+
 /// What a window shows at one moment.
 struct Shown {
     called: String,
@@ -177,8 +199,10 @@ struct Shown {
     /// is all this says of them.
     words: Vec<String>,
     /// What is not as it should be: a time that leaves the part of the window it is in, or that another text lies on, a
-    /// word that is broken, and what leaves the card of a chat.
+    /// word or a time that is broken, a text that ends in the middle of a letter, and what leaves a card or is not on it.
     wrong: Vec<String>,
+    /// How many times in the side panel have nothing before them on their line, as one has that went below its name.
+    alone: usize,
 }
 
 impl Shown {
@@ -187,7 +211,9 @@ impl Shown {
         let mut at = |name: &str| place(name, cx);
         let chat = at("message-box").expect("the chat");
         let messages = at("messages/box").expect("its messages");
-        let card = at("busy-said/started/helper").expect("the chat it started");
+        let cards = CARDS.map(|(id, _)| {
+            at(&format!("busy-said/started/{id}")).unwrap_or_else(|| panic!("no card of {id}"))
+        });
         let panel = at("panel");
         let texts = cx.update(|window, _| window.drawn_texts());
         let mut shown = Self {
@@ -195,30 +221,47 @@ impl Shown {
             beside: BTreeMap::new(),
             words: Vec::new(),
             wrong: Vec::new(),
+            alone: 0,
         };
         for (nth, (text, at)) in texts.iter().enumerate() {
-            let end = card.bottom_right() + point(px(0.5), px(0.5));
-            let leaves = at.right() > end.x || at.bottom() > end.y;
-            if card.contains(&at.center()) && leaves {
-                shown
-                    .wrong
-                    .push(format!("{text} at {at:?} leaves {card:?}"));
+            let is_line = at.size.height < px(2.2 * letters);
+            // All letters are as wide as one another here, and the smallest six tenths as large as the others.
+            let least = text.chars().count() as f32 * 0.6 * 0.6 * letters;
+            if is_line && !text.contains('…') && at.size.width < px(least - 1.) {
+                let own = format!("{text} has less room than it takes: {at:?}");
+                shown.wrong.push(own);
+            }
+            if let Some(card) = cards.iter().find(|card| card.contains(&at.center())) {
+                let end = card.bottom_right() + point(px(0.5), px(0.5));
+                if at.right() > end.x || at.bottom() > end.y {
+                    let own = format!("{text} at {at:?} leaves {card:?}");
+                    shown.wrong.push(own);
+                }
             }
             // What was cut is what gave way.
             if !text.contains(NAMED) && !text.contains('…') {
                 let size = [at.size.width.as_f32(), at.size.height.as_f32()];
                 shown.beside.entry(text.clone()).or_default().push(size);
                 if messages.contains(&at.center()) && !gives_way(text) {
-                    let word = if is_time(text) { "a time" } else { text };
+                    let word = if is_time(text) { TIME } else { text };
                     shown.words.push(word.to_owned());
                     let is_word = text.chars().all(char::is_alphabetic);
-                    if is_word && at.size.height > px(2.2 * letters) {
+                    if is_word && !is_line {
                         shown.wrong.push(format!("{text} is broken at {at:?}"));
                     }
                 }
             }
             if !is_time(text) {
                 continue;
+            }
+            if let Some(panel) = panel.filter(|panel| panel.contains(&at.center())) {
+                let line = at.center().y;
+                let is_before = |own: &Bounds<Pixels>| {
+                    let within = own.left() >= panel.left() && own.right() <= at.left();
+                    within && own.top() < line && line < own.bottom()
+                };
+                let before = texts.iter().any(|(_, own)| is_before(own));
+                shown.alone += usize::from(!before);
             }
             let end = match panel {
                 Some(panel) if at.left() >= panel.left() => panel.right(),
@@ -228,13 +271,27 @@ impl Shown {
             let others = texts.iter().enumerate().filter(|(other, _)| *other != nth);
             let mut on = others.map(|(_, own)| own).filter(|own| lie_on(at, &own.1));
             let on = on.next();
-            if at.right() > end + px(0.5) || on.is_some() {
+            if at.right() > end + px(0.5) || on.is_some() || !is_line {
                 let own = format!("{text} at {at:?} ends at {end}, with {on:?} on it");
                 shown.wrong.push(own);
             }
         }
         shown.words.sort();
+        for ((id, count), card) in CARDS.into_iter().zip(cards) {
+            let held = texts.iter().filter(|(_, at)| card.contains(&at.center()));
+            let held: Vec<_> = held.map(|(text, _)| text).collect();
+            if held.len() != count {
+                shown.wrong.push(format!("the card {id} has {held:?}"));
+            }
+        }
         shown
+    }
+
+    /// Its times alone, as of a chat so narrow that nothing else has room for sure.
+    fn times(mut self) -> Self {
+        self.beside.retain(|text, _| is_time(text));
+        self.words.retain(|word| word == TIME);
+        self
     }
 }
 
@@ -250,9 +307,18 @@ fn shown(name: &str) -> Vec<Shown> {
         settle(cx);
     };
     is_wide(1200., cx);
-    // Its entries are there at once whenever they show another way.
-    cx.update(|_, cx| look::set("do.pace", "live", cx));
     cx.update(|_, cx| go(Place::Chat("busy".into()), cx));
+    settle(cx);
+    // What comes shows at the end of the work, until some seconds later its own line does.
+    let search = json!({ "category": "search", "name": "Search the web", "query": name,
+        "status": "running" });
+    let came = call("came", 6_100_000, search);
+    staged.says(RUN, vec![json!({ "kind": "tool", "tool": came["tool"] })]);
+    settle(cx);
+    assert!(place("busy-said/now", cx).is_some());
+    all.push(Shown::of("what came just now", 13., cx));
+    // From here on each is there at once, whichever way the work shows.
+    cx.update(|_, cx| look::set("do.pace", "live", cx));
     settle(cx);
     click("busy-said/work//looks:read", cx);
     for (wide, letters) in [(1500., 13.), (1000., 13.), (680., 13.), (1100., 18.)] {
@@ -265,10 +331,22 @@ fn shown(name: &str) -> Vec<Shown> {
             all.push(Shown::of(called, letters, cx));
         }
     }
-    // As narrow as a chat gets, when it was gives way to who answers.
+    // Chats so narrow that their words end early.
     let side = cx.update(|_, cx| cx.own().side.width);
+    for (letters, aside) in [(13., 440.), (18., 400.), (18., 420.)] {
+        cx.update(|_, cx| look::set("text", letters, cx));
+        cx.update(|_, cx| look::set("side.width", aside, cx));
+        is_wide(900., cx);
+        for work in ["read", "steps"] {
+            cx.update(|_, cx| look::set("chat.work", work, cx));
+            settle(cx);
+            let called = format!("{work} beside {aside}, {letters} high");
+            all.push(Shown::of(called, letters, cx).times());
+        }
+    }
+    // When it was gives way to who answers.
     cx.update(|_, cx| look::set("side.width", 440., cx));
-    is_wide(900., cx);
+    settle(cx);
     let who = place("busy-said/who", cx).expect("who answers");
     let texts = cx.update(|window, _| window.drawn_texts()).into_iter();
     let texts: Vec<_> = texts.filter(|(_, at)| who.contains(&at.center())).collect();
@@ -276,22 +354,18 @@ fn shown(name: &str) -> Vec<Shown> {
     cx.update(|_, cx| look::set("side.width", side, cx));
     cx.update(|_, cx| look::set("text", 13., cx));
     cx.update(|_, cx| look::set("chat.work", "read", cx));
-    cx.update(|_, cx| look::set("do.pace", "calm", cx));
     is_wide(1200., cx);
-    // What comes shows at the end of the work until its own line does.
-    let search = json!({ "category": "search", "name": "Search the web", "query": name,
-        "status": "running" });
-    let came = call("came", 6_100_000, search);
-    staged.says(RUN, vec![json!({ "kind": "tool", "tool": came["tool"] })]);
-    settle(cx);
-    all.push(Shown::of("what came just now", 13., cx));
     click("tab/Details", cx);
-    all.push(Shown::of("Details", 13., cx));
-    let panel = place("panel", cx).unwrap();
+    let mut details = Shown::of("Details", 13., cx);
+    let end = place("panel", cx).unwrap().right();
     for link in ["worktree", "account", "started-by"] {
-        let link = place(&format!("details/{link}"), cx).unwrap();
-        assert!(link.right() <= panel.right(), "{link:?} leaves {panel:?}");
+        let at = place(&format!("details/{link}"), cx).unwrap();
+        if at.right() > end {
+            let own = format!("the link {link} at {at:?} ends beyond {end}");
+            details.wrong.push(own);
+        }
     }
+    all.push(details);
     click("tab/Work", cx);
     click("tile/time", cx);
     for more in ["chat", "reply"] {
@@ -332,6 +406,10 @@ fn what_stands_beside_a_name_is_the_same_however_long_that_is() {
     for long in long {
         for (short, long) in short.iter().zip(long) {
             let place = &short.called;
+            if long.alone != short.alone {
+                let (own, was) = (long.alone, short.alone);
+                wrong.push(format!("{place}: {own} times stand alone, and {was} did"));
+            }
             for (text, own) in &long.beside {
                 let as_short = short.beside.get(text).map_or(&[][..], Vec::as_slice);
                 let differs = |size: &&[f32; 2]| !as_short.iter().any(|one| is_same(one, *size));
@@ -360,12 +438,14 @@ fn what_stands_beside_a_name_is_the_same_however_long_that_is() {
             assert!(own.contains_key(*text), "{place} has no {text}: {keys:?}");
         }
     };
-    let steps = ["33m 51s", "49m 46s", "30m 00s", "2m 05s", "failed"];
+    has("what came", &["Searching the web for"]);
+    let steps = ["33m 51s", "49m 46s", "2m 05s", "failed"];
     has("read, 1500 wide", &steps);
     has("read, 1500 wide", &["49m 46s slower than last time"]);
-    has("steps, 1000 wide", &["Running", "2h 0m", "30m 00s"]);
+    has("read, 1500 wide", &["Finished", "Step 2 of 5"]);
+    has("read beside 440", &["33m 51s", "51m 51s", "2m 05s"]);
+    has("steps, 1000 wide", &["Searching the web for"]);
     has("all, 1000 wide", &["Edited", "Ran", "Running", "2m 05s"]);
-    has("what came", &["Searching the web for"]);
     let labels = ["Computer", "Branch", "Worktree", "Account", "Started by"];
     has("Details", &labels);
     has("Time and cost", &["33m 51s", "Longest calls"]);
@@ -385,6 +465,7 @@ fn a_name_is_cut_only_once_what_gives_way_before_it_is_gone() {
     const BRANCH: &str = "forecast-of-the-harbour-7c0360";
     const STEP: &str = "Draw the wind under the tide at each station";
     const WHY: &str = "Read how the chart is drawn, and by which scale";
+    const LESS: &str = "as fast as last time";
     const COMMAND: &str = "node scripts/readings.mjs --stations all --hours 168 --with-gaps";
     const FILE: &str = "TheWindUnderTheTideOfEveryStation.svelte";
     const FOLDERS: &str = "src/charts-by-the-hour-with-gaps/";
@@ -415,13 +496,14 @@ fn a_name_is_cut_only_once_what_gives_way_before_it_is_gone() {
     let sum = "Edited 1 file and ran 1 command";
     let pairs = [
         (STEP, sum),
-        (WHY, COMMAND),
+        (WHY, LESS),
+        (LESS, COMMAND),
         (FILE, FOLDERS),
         (TITLE, "atlas"),
         ("atlas", BRANCH),
     ];
     // How often each is whole beside what is cut, and how often it is cut itself.
-    let mut times = [[0; 2]; 5];
+    let mut times = [[0; 2]; 6];
     for wide in (640..1300).step_by(7) {
         cx.simulate_resize(size(px(wide as f32), px(1200.)));
         settle(cx);
@@ -448,25 +530,25 @@ fn a_name_is_cut_only_once_what_gives_way_before_it_is_gone() {
     assert!(times.iter().flatten().all(|times| *times > 0), "{times:?}");
 }
 
-/// Where a number leaves its label little room, both are broken between their words alone.
+/// A number that leaves its label no room stands below that, and neither is broken within a word.
 #[gpui_kit::test]
-fn a_label_and_its_number_keep_their_words(cx: &mut TestAppContext) {
+fn a_number_stands_below_a_label_it_leaves_no_room(cx: &mut TestAppContext) {
+    const WIDE: [f32; 2] = [170., 400.];
     let (_, cx) = stage(cx, |_, cx| {
-        let label = el("dt").child("Account credit balance");
-        let number = el("dd.nums").child("-123.456789 credits");
-        let list = el("dl").style("width:170px");
-        let list = list.child(el("div").child(label).child(number));
-        kit::page(cx).child(list).into_any_element()
+        let lists = WIDE.map(|wide| {
+            let label = el("dt").child("Account credit balance");
+            let number = el("dd.nums").child("-123.456789 credits");
+            let list = el("dl").style(format!("width:{wide}px"));
+            list.child(el("div").child(label).child(number))
+        });
+        kit::page(cx).children(lists).into_any_element()
     });
     let texts = cx.update(|window, _| window.drawn_texts());
-    let of = |begins: &str| {
-        let own = texts.iter().find(|(text, _)| text.starts_with(begins));
-        own.unwrap_or_else(|| panic!("no {begins}: {texts:?}")).1
-    };
-    let (label, number) = (of("Account"), of("-123"));
-    // So wide are the longest words of the two, in letters that are all alike.
-    let letter = 13. * 0.6;
-    assert!(label.size.width >= px(7. * letter - 0.1), "{label:?}");
-    assert!(number.size.width >= px(11. * letter - 0.1), "{number:?}");
-    assert!(label.right() <= number.left() && number.right() <= px(170.5));
+    let [label, number, whole, beside] = [0, 1, 2, 3].map(|at| texts[at].1);
+    let line = whole.size.height;
+    // In letters that are all alike, `Account credit` is the most a line of 170 pixels has room for.
+    assert!(label.size.width >= px(14. * 13. * 0.6 - 0.1) && label.size.height == line * 2.);
+    assert!(number.top() >= label.bottom() && number.size.height == line);
+    assert!((number.right() - px(WIDE[0])).abs() < px(0.5), "{number:?}");
+    assert!(beside.top() == whole.top() && beside.left() > whole.right());
 }

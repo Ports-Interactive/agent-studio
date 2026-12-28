@@ -294,9 +294,9 @@ user's words on each round decide where the two differ. For the window:
 - What says how long something took keeps its room at the end of its line (reported on 2026-12-27: "I noticed these cases
   where the time doesn't has space on the right and it gets stretched"). In the page the name of a step keeps all of its
   width, beside which the time broke into its letters, or left the chat. In the heading of a step what that came to gives
-  way first, then its name. In a line of the work the command or the path does, before the words and numbers by it, and
-  how it did against the last time before what it was is gone. Of two texts either of which can be long, as a chat's title
-  and what it does, each has half of the line at least. In the head of a chat its branch goes first, then its project,
+  way first, then its name. In a line of the work the command or the path does, then how that did against the last time,
+  then what it was for. Of two texts either of which can be long, as a chat's title and what it does, each has half of the
+  room at least. In the head of a chat its branch goes first, then its project,
   then its title, each only once nothing is left of the one before, where the page has all three lose letters at once.
   The page's sample has short names alone, so `node native/pictures/mock/window.mjs <out> long,longruns` pictures the
   window's own.

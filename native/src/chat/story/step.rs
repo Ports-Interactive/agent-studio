@@ -283,10 +283,19 @@ pub fn line(told: &Told, all: &[&Tool], lane: &Lane, message: &Message, open: bo
             all.sum::<u64>() as f64 / 1000.
         }
     };
+    // How it did against the last time gives way before what it is for does: so both stand together, with how it
+    // went between them.
+    let mut failed = told.failed();
+    let what = match against(told) {
+        Some(less) => {
+            let how = failed.take().map(|own| own.class("how"));
+            what.children(how).child(el("span.less").child(less))
+        }
+        None => what,
+    };
     let meta = el("span.st-meta")
         .children(changed.map(|(add, del)| nums(add, del)))
-        .children(told.failed())
-        .children(against(told).map(|less| el("span.less").child(less)))
+        .children(failed)
         .children((took >= 1.).then(|| el("time").child(time(took))));
     el("button.st-head").expanded(open).child(what).child(meta)
 }

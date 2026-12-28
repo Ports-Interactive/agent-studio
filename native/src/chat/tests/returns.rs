@@ -222,4 +222,28 @@ fn a_chat_is_at_its_end_as_one_comes_back_from_a_page(cx: &mut TestAppContext) {
         passes(400, cx);
         is_at_its_end(cx);
     }
+    // A press in it that ended on the page, of which it heard nothing, holds it no longer.
+    passes(4000, cx);
+    let messages = place("messages", cx).expect("they show");
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    let on = point(messages.left() + px(4.), messages.center().y);
+    cx.simulate_mouse_move(on, None, none);
+    cx.simulate_mouse_down(on, left, none);
+    goes(Place::Now, cx);
+    settle(cx);
+    cx.simulate_mouse_up(on, left, none);
+    goes(one, cx);
+    is_at_its_end(cx);
+    // Nor does another button that goes down and comes up, with the pointer as still as it was.
+    cx.simulate_mouse_down(on, MouseButton::Right, none);
+    cx.simulate_mouse_up(on, MouseButton::Right, none);
+    passes(4000, cx);
+    staged.says(RUN, much("after"));
+    settle(cx);
+    passes(200, cx);
+    let (left, moves) = stands(cx);
+    assert!(
+        left > 100. && moves,
+        "{left} short of its end, it is held yet"
+    );
 }

@@ -442,6 +442,30 @@ fn a_press_that_is_held_pages_to_the_pointer(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Modifiers::default());
 }
 
+/// Its bar may go on meanwhile, as that of a box in a chat that still glides does.
+#[gpui_kit::test]
+fn a_press_that_is_held_pages_to_the_pointer_wherever_its_bar_goes(cx: &mut TestAppContext) {
+    let (handle, above) = (ScrollHandle::new(), Shared::new(100.));
+    let (own, top) = (handle.clone(), above.clone());
+    let (view, cx) = stage(cx, move |_, _| {
+        let own = scroll_box("goes on").track(&own).w(px(300.)).h(px(200.));
+        let own = own.child(div().h(px(1000.)));
+        div().pt(px(top.get())).child(own).into_any_element()
+    });
+    let at = point(px(295.), px(210.));
+    let left = gpui_kit::MouseButton::Left;
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_mouse_down(at, left, Modifiers::default());
+    cx.update(|_, cx| above.set(&view, 45., cx));
+    for _ in 0..4 {
+        half_a_second(cx);
+    }
+    let past = -handle.offset().y.as_f32();
+    let begins = 45. + 12. + past * 140.8 / 800.;
+    assert!((begins..begins + 35.2).contains(&210.), "it is at {begins}");
+    cx.simulate_mouse_up(at, left, Modifiers::default());
+}
+
 #[gpui_kit::test]
 fn keys_scroll_the_box_the_reader_pressed_in(cx: &mut TestAppContext) {
     let (outer, _, cx) = boxes(cx);

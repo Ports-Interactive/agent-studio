@@ -171,6 +171,25 @@ fn a_press_right_beside_a_thumb_takes_it(cx: &mut TestAppContext) {
     assert!(matches!(thumbs(cx)[..], [(_, true)]), "{:?}", thumbs(cx));
 }
 
+/// Once a key was pressed nothing shows with the pointer until that moves, and a press where it stands is of what
+/// lies there.
+#[gpui_kit::test]
+fn a_press_where_no_bar_shows_is_none_of_a_bar(cx: &mut TestAppContext) {
+    let (handle, cx) = wide(Rc::new(Cell::new(900.)), |own| own, cx);
+    let own = place("wide", cx).unwrap();
+    let on = point(own.left() + px(20.), own.bottom() - px(4.));
+    does([moves(on, false)], cx);
+    assert!(matches!(thumbs(cx)[..], [(_, true)]));
+    keys("escape", cx);
+    assert_eq!(thumbs(cx), []);
+    let to = on + point(px(80.), px(0.));
+    does([presses(on, 1), moves(to, true), lets_go(to, 1)], cx);
+    assert_eq!(past(&handle), 0.);
+    does([moves(on, false)], cx);
+    does([presses(on, 1), moves(to, true), lets_go(to, 1)], cx);
+    assert!(past(&handle) > 100., "{}", past(&handle));
+}
+
 /// What is wider than its box may fit while its bar is held, as the lines of a command that runs do once shorter
 /// ones have their place.
 #[gpui_kit::test]

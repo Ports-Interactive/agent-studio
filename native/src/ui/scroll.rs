@@ -21,6 +21,7 @@ use gpui_kit::{
     px, size,
 };
 use std::{
+    cell::Cell,
     collections::HashMap,
     rc::Rc,
     time::{Duration, Instant},
@@ -152,6 +153,8 @@ struct Scroller {
     /// Where on the thumb it was taken, from its start.
     grip: Pixels,
     repeats: Option<Task<()>>,
+    /// Where its bars were drawn last.
+    bars: Cell<[Bounds<Pixels>; 2]>,
     drifts: Option<Drifts>,
     /// The wheel moves it sideways whichever way it turns.
     across: bool,
@@ -212,6 +215,7 @@ impl Scroller {
             held: None,
             grip: px(0.),
             repeats: None,
+            bars: Cell::default(),
             drifts: None,
             across: false,
             clear: px(0.),
@@ -525,7 +529,7 @@ fn bar(
                 axis,
                 bounds,
                 lies,
-                hitbox,
+                hitbox: Some(hitbox),
             }
         },
         move |bounds, bar, window, cx| {
@@ -609,7 +613,8 @@ struct Bar {
     axis: Axis,
     bounds: Bounds<Pixels>,
     lies: Lies,
-    hitbox: Hitbox,
+    /// None while it is not there to be seen.
+    hitbox: Option<Hitbox>,
 }
 
 impl Bar {
@@ -624,7 +629,8 @@ impl Bar {
     /// The part of it that has the pointer, which is at `at`.
     fn part(&self, at: Point<Pixels>, window: &Window) -> Option<(Axis, Part)> {
         let part = || self.lies.part(self.along(at), self.length());
-        let has_it = self.hitbox.is_hovered(window);
+        let hitbox = self.hitbox.as_ref();
+        let has_it = hitbox.is_some_and(|hitbox| hitbox.is_hovered(window));
         has_it.then(|| (self.axis, part()))
     }
 }
@@ -632,6 +638,10 @@ impl Bar {
 /// Answers the pointer on a scrollbar.
 fn hears(bar: Bar, kept: &Entity<Scroller>, handle: &Handle, window: &mut Window, cx: &mut App) {
     let axis = bar.axis;
+    let bars = &kept.read(cx).bars;
+    let mut lie = bars.get();
+    lie[at(axis)] = bar.bounds;
+    bars.set(lie);
     // Asked of each frame as well: it may come under a pointer that is still, or go from there.
     let now = bar.part(window.mouse_position(), window);
     if is_news(axis, now, kept.read(cx).over) {
@@ -664,7 +674,11 @@ fn hears(bar: Bar, kept: &Entity<Scroller>, handle: &Handle, window: &mut Window
                         cx.background_executor().timer(wait).await;
                         wait = REPEATS;
                         let went_on = this.update_in(cx, |this, window, cx| {
-                            // Paging stops where the thumb comes under the pointer.
+                            // Paging stops where the thumb comes under the pointer, wherever the bar is by now.
+                            let own = Bar {
+                                bounds: this.bars.get()[at(axis)],
+                                ..own.clone()
+                            };
                             let (to, scale) = (this.aims(axis, &handle), window.scale_factor());
                             let then = lies_at(axis, own.length(), to, &handle, scale);
                             let at = own.along(window.mouse_position());
@@ -1101,8 +1115,10 @@ fn thumb(
             tells(axis, &id, own, window, cx);
             let over = comes
                 .then(|| window.insert_hitbox(handle.viewport_bounds(), HitboxBehavior::Normal));
+            // Where none shows a press is of what lies there.
+            let answers = !comes || is_held || by_mouse(window);
             let behavior = HitboxBehavior::BlockMouseExceptScroll;
-            let hitbox = window.insert_hitbox(own.dilate(px(2.)), behavior);
+            let hitbox = answers.then(|| window.insert_hitbox(own.dilate(px(2.)), behavior));
             let bar = Bar {
                 axis,
                 bounds,
@@ -1128,13 +1144,15 @@ fn thumb(
     .into_any_element()
 }
 
+/// Whether the pointer is a mouse's, and did something since the last key.
+fn by_mouse(window: &Window) -> bool {
+    !window.last_input_was_keyboard() && !window.last_input_was_touch()
+}
+
 /// Whether the pointer is over `area` now: where the wheel would turn what is there, as it does over a thumb and
 /// over a button that lies on the box. The view is drawn again as that changes.
 fn comes_over(area: Hitbox, window: &mut Window) -> bool {
-    let is_over = move |window: &Window| {
-        let by_mouse = !window.last_input_was_keyboard() && !window.last_input_was_touch();
-        by_mouse && area.should_handle_scroll(window)
-    };
+    let is_over = move |window: &Window| by_mouse(window) && area.should_handle_scroll(window);
     let (view, before) = (window.current_view(), is_over(window));
     window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
         if phase.capture() && is_over(window) != before {

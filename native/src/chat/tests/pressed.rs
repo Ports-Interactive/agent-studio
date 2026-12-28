@@ -273,10 +273,13 @@ fn a_chat_is_held_by_the_bar_of_something_in_it(cx: &mut TestAppContext) {
     let before = bar(&mut shown);
     // What shows with the message that has the pointer does so there too.
     let above = before.center() - point(px(0.), px(12.));
-    let [on_lines, on_bar] = [above, before.center()].map(|at| {
-        shown.cx.simulate_mouse_move(at, None, none);
+    let pointed = |shown: &mut Shown| {
         let pointed = |cx: &App| cx.global::<crate::chat::Pointed>().0.clone();
         shown.cx.update(|_, cx| pointed(cx))
+    };
+    let [on_lines, on_bar] = [above, before.center()].map(|at| {
+        shown.cx.simulate_mouse_move(at, None, none);
+        pointed(&mut shown)
     });
     assert!(on_lines.is_some() && on_bar == on_lines, "{on_bar:?}");
     shown.cx.simulate_mouse_down(before.center(), left, none);
@@ -291,7 +294,24 @@ fn a_chat_is_held_by_the_bar_of_something_in_it(cx: &mut TestAppContext) {
     assert_eq!(now.top(), held.top(), "it went on under the pointer");
     let by = (now.left() - held.left()).as_f32();
     assert!((by - 30.).abs() < 0.6, "it went by {by}");
-    shown.cx.simulate_mouse_up(to, left, none);
+    // It is held as long as any button is down.
+    shown.cx.simulate_mouse_down(to, MouseButton::Right, none);
+    shown.cx.simulate_mouse_up(to, MouseButton::Right, none);
+    passes(600, shown.cx);
+    assert_eq!(bar(&mut shown).top(), held.top(), "the left one is down");
+    shown.cx.simulate_mouse_down(to, MouseButton::Right, none);
+    // Let go of over another message, it is that one's turn without another move.
+    let messages = shown.place("messages").expect("they show");
+    let up = point(to.x, messages.top() + px(20.));
+    shown.cx.simulate_mouse_move(up, left, none);
+    passes(24, shown.cx);
+    assert_eq!(pointed(&mut shown), on_lines);
+    shown.cx.simulate_mouse_up(up, left, none);
+    let now = pointed(&mut shown);
+    assert!(now.is_some() && now != on_lines, "{now:?}");
+    passes(600, shown.cx);
+    assert_eq!(bar(&mut shown).top(), held.top(), "the right one is down");
+    shown.cx.simulate_mouse_up(up, MouseButton::Right, none);
     shown.comes_to_its_end("it was let go of");
 }
 

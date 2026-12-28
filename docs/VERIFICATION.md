@@ -1,5 +1,26 @@
 # Verification — 2026-09-08
 
+## The badge on the app's icon is back, blue while a chat was never read, on 2.0 — 2026-12-27
+
+The user, with a picture of the app's button on the taskbar: "I noticed the app doesn't has the badge on the app icon anymore, can you fix that? Experiment using a blue color for when there is a never read chat and gray/dark when there is a read pending chat".
+
+- Cause: the redesign of 2.0.2 had the icon count what Now has under Needs you, so a question, or a failure nobody had seen, and no chat that finished. Its entry below names that as a choice nobody had confirmed. As the user wrote this, 54 chats that had finished stood in their Chats, and the icon showed nothing.
+- Change (`native/src/sidebar/waiting.rs`, `native/src/badge.rs`, `badge/drawn.rs`): the badge counts what 1.x's does again, and the runs of workflows that ask something. It is blue while one of them was never read, and dark with a grey ring once all were: reading changes the color and never the number. A chat that ends on screen while its user is in another program is never read until they come back, and gets its blue disc in the list if the window goes elsewhere before that, where until now it counted as read and had none. The disc and its number, in the app's own letters, are drawn at the pixels the taskbar has for them, instead of a picture of 32 by 32 that Windows made smaller. Assistive technology hears what it says, such as 54 chats waiting, 3 unread. What Explorer refuses is tried again.
+- Shown to the user: five ways to count and four looks, over their own taskbar and with their numbers, on [an artifact](https://claude.ai/artifact/7tEZaGAybFgW2qZ5gp7yNA). Built is the one nearest to what they wrote, the count the badge had, in their two colors (1A with 2B). They have yet to pick. The one I would take counts the never read ones in blue, and once there are none those read in grey (1B).
+- On the real taskbar, for the first time since 2.0 is there (`badge::tests::the_taskbar_shows_it`, Windows 11 26300 at 150%): 24 pixels a side at the top right of the app's own button, there again after its window was hidden as in the tray and shown, dark once all were read, and gone once nothing waits. The test reads what the taskbar tells assistive technology, and takes no picture of the screen.
+- Tests: 16 over the whole window of what waits, and 10 of the badge, one of which holds what Windows paints of it against what was drawn. Each of 35 parts of the change was left out in turn, and a test failed each time.
+- GPT-6.3 Astra reviewed it three times at max reasoning, from the request and the diff, and found nothing the last time. Mended after the first two, each with a test, the likeliest first:
+  - A sub-chat that asked counted by itself, and so did each of several, where the chat above them is to count, once.
+  - Reading a chat that failed took it off the number while a Monitor of it still ran.
+  - A question of another run of a comparison came up as read.
+  - A comparison counted though the Monitor of one of its runs went on, and a failed sub-chat did once it was put away by itself.
+  - What Explorer refused once stayed away until the count changed, and a refused clearing was forgotten as the display got another scale.
+  - Which questions of a workflow its user had seen was guessed from its summary, which cannot tell. A run that asks is blue until it is answered instead.
+- Checks before the push, on the commit on top of `2.0` (06180563), on Windows 11 beside other chats' builds: the window's 2,096 tests, 24 opt-in ones left out; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; the 54 unit tests of the page that read these documents or count chats; and `native-window-smoke.mjs`, the real window on a desktop nobody sees.
+- Left as it is: opening a chat is what reads it, also where it is left again within the quarter of a second in which it loads; who goes to another program within a tenth of a second of a chat's end finds it unread; a taskbar on a display whose scale alone changed, or on a second display of another scale, has the badge blurred until the next count.
+- Choices of mine, not confirmed: the number is that of all of them, read or not; a question or a failure is blue as any other until its chat was on screen; a workflow that asks counts too; phones and 1.x keep their badge as it was.
+- Not exercised: the Dock of a Mac; a second taskbar; an Explorer that really starts again under the app, whose message a test sends itself.
+
 ## The app's own updates are in About, on 2.0 — 2026-12-27
 
 The user: "Can you move the agent-studio updates controls to the "About" page?"

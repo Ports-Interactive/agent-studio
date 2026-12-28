@@ -17,7 +17,13 @@ struct Look {
     number: u32,
 }
 
-/// While something was never read: the blue of what finished, as the lights of the window have it.
+/// While something waits for an answer, and the others, as the lights of the window have them: the amber of what needs
+/// its user, and while something was never read the blue of what finished.
+const ASKS: Look = Look {
+    disc: 0xf2bd6b,
+    ring: None,
+    number: 0x111113,
+};
 const UNREAD: Look = Look {
     disc: 0x8ebdf5,
     ring: None,
@@ -33,9 +39,10 @@ const READ: Look = Look {
 /// The badge's pixels, `side` a side, as straight RGBA from the top left, or none where nothing waits.
 pub fn drawn(waiting: Waiting, side: u32) -> Option<Vec<u8>> {
     let look = match waiting {
-        Waiting { unread: 0, read: 0 } => return None,
-        Waiting { unread: 0, .. } => READ,
-        _ => UNREAD,
+        _ if waiting.all() == 0 => return None,
+        Waiting { asks: 1.., .. } => ASKS,
+        Waiting { unread: 1.., .. } => UNREAD,
+        _ => READ,
     };
     let mut picture = Pixmap::new(side, side)?;
     let middle = side as f32 / 2.;
@@ -148,8 +155,8 @@ impl OutlineBuilder for Pen {
 mod tests {
     use super::*;
 
-    fn of(unread: usize, read: usize) -> Waiting {
-        Waiting { unread, read }
+    fn of(asks: usize, unread: usize, read: usize) -> Waiting {
+        Waiting { asks, unread, read }
     }
 
     /// The color at a point of a badge `side` pixels a side.
@@ -163,6 +170,20 @@ mod tests {
         [red, green, blue, 255]
     }
 
+    /// What asks and what was never read have the colors of the window's own lights for them, as the app comes.
+    #[test]
+    fn its_colors_are_those_of_the_lights() {
+        use crate::look::sheet::{Mode, sheet};
+        for (own, token) in [
+            (ASKS.disc, "--warning"),
+            (ASKS.number, "--bg"),
+            (UNREAD.disc, "--info"),
+            (UNREAD.number, "--bg"),
+        ] {
+            assert_eq!(format!("#{own:06x}"), sheet(Mode::Dark)[token], "{token}");
+        }
+    }
+
     /// How many pixels are of the very color.
     fn count(picture: &[u8], of: u32) -> usize {
         let pixels = picture.as_chunks::<4>().0.iter();
@@ -170,18 +191,27 @@ mod tests {
     }
 
     #[test]
-    fn it_is_blue_while_something_was_never_read_and_dark_after() {
-        assert_eq!(drawn(of(0, 0), 24), None, "nothing waits");
+    fn it_is_amber_for_a_question_blue_for_what_was_never_read_and_dark_after() {
+        assert_eq!(drawn(of(0, 0, 0), 24), None, "nothing waits");
         for side in [16, 20, 24, 28, 32, 40] {
-            let [unread, both, read] =
-                [of(3, 0), of(3, 51), of(0, 3)].map(|waiting| drawn(waiting, side).unwrap());
-            for picture in [&unread, &both, &read] {
+            let states = [
+                of(1, 0, 0),
+                of(1, 3, 51),
+                of(0, 3, 0),
+                of(0, 3, 51),
+                of(0, 0, 3),
+            ];
+            let [asks, all, unread, both, read] =
+                states.map(|waiting| drawn(waiting, side).unwrap());
+            for picture in [&asks, &all, &unread, &both, &read] {
                 assert_eq!(picture.len() as u32, side * side * 4);
                 assert_eq!(at(picture, side, 0, 0)[3], 0, "its corners are clear");
                 assert_eq!(at(picture, side, side - 1, side - 1)[3], 0);
             }
             // Above the number, within the ring.
             let above = |picture| at(picture, side, side / 2, side / 6);
+            assert_eq!(above(&asks), color(ASKS.disc));
+            assert_eq!(above(&all), color(ASKS.disc), "it comes first");
             assert_eq!(above(&unread), color(UNREAD.disc));
             assert_eq!(above(&both), color(UNREAD.disc));
             assert_eq!(above(&read), color(READ.disc));
@@ -193,16 +223,19 @@ mod tests {
                     assert!(is.abs_diff(*own) <= 2, "{side}: {edge:?}");
                 }
             }
-            assert!(count(&unread, UNREAD.number) > 0 && count(&read, READ.number) > 0);
+            for (picture, own) in [(&asks, ASKS), (&unread, UNREAD), (&read, READ)] {
+                assert!(count(picture, own.number) > 0, "its number shows");
+            }
         }
     }
 
     #[test]
     fn its_number_is_that_of_all_and_stands_in_the_middle() {
-        assert_eq!(drawn(of(3, 4), 24), drawn(of(7, 0), 24));
-        assert_ne!(drawn(of(3, 4), 24), drawn(of(3, 0), 24));
-        assert_eq!(drawn(of(1, 99), 24), drawn(of(5_000, 0), 24), "99+");
-        assert_ne!(drawn(of(0, 99), 24), drawn(of(0, 100), 24));
+        assert_eq!(drawn(of(0, 3, 4), 24), drawn(of(0, 7, 0), 24));
+        assert_eq!(drawn(of(1, 2, 4), 24), drawn(of(7, 0, 0), 24));
+        assert_ne!(drawn(of(0, 3, 4), 24), drawn(of(0, 3, 0), 24));
+        assert_eq!(drawn(of(0, 1, 99), 24), drawn(of(0, 5_000, 0), 24), "99+");
+        assert_ne!(drawn(of(0, 0, 99), 24), drawn(of(0, 0, 100), 24));
         let unit = 2.;
         for count in [1, 4, 7, 11, 28, 99, 100] {
             let number = number(count, 16., unit).unwrap().bounds();

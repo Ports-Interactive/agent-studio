@@ -1,5 +1,5 @@
-//! How many chats wait for the user, on the app's own icon: blue while one of them says something they have
-//! never read, and dark once they have read them all (drawn.rs).
+//! How many chats wait for the user, on the app's own icon: amber while one of them waits for their answer, else
+//! blue while one says something they have never read, and dark once they have read them all (drawn.rs).
 //!
 //! On Windows the badge is a taskbar overlay set through Explorer's taskbar (ITaskbarList3), which
 //! waits for Explorer to answer. The window's thread never makes that call: while it waits, the
@@ -21,7 +21,9 @@ use std::{
 /// The chats, and the runs of workflows, that wait for the user (`sidebar::waiting_chats`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Waiting {
-    /// Those that say something they have never read.
+    /// Those that ask them something, until it is answered.
+    pub asks: usize,
+    /// Of the others, those that say something they have never read.
     pub unread: usize,
     /// Those they have read, and left there.
     pub read: usize,
@@ -29,18 +31,27 @@ pub struct Waiting {
 
 impl Waiting {
     pub fn all(self) -> usize {
-        self.unread + self.read
+        self.asks + self.unread + self.read
     }
 
     /// What the badge is called for whoever does not see it.
     #[cfg(any(windows, test))]
     fn says(self) -> String {
-        let of = |count| many(count, "chat", "chats");
-        match self {
-            Self { unread: 0, read: 0 } => String::new(),
-            Self { unread: 0, read } => format!("{} waiting, all read", of(read)),
-            Self { unread, .. } => format!("{} waiting, {unread} unread", of(self.all())),
+        let Self { asks, unread, .. } = self;
+        if self.all() == 0 {
+            return String::new();
         }
+        let mut says = format!("{} waiting", many(self.all(), "chat", "chats"));
+        if asks > 0 {
+            says += &format!(", {}", many(asks, "needs your answer", "need your answer"));
+        }
+        if unread > 0 {
+            says += &format!(", {unread} unread");
+        }
+        if asks + unread == 0 {
+            says += ", all read";
+        }
+        says
     }
 }
 
@@ -449,8 +460,12 @@ mod tests {
     /// How long a test waits before it tries again.
     const SOON: Duration = Duration::from_millis(1);
 
+    fn of(asks: usize, unread: usize, read: usize) -> Waiting {
+        Waiting { asks, unread, read }
+    }
+
     fn unread(unread: usize) -> Waiting {
-        Waiting { unread, read: 0 }
+        of(0, unread, 0)
     }
 
     fn until(what: impl Fn() -> bool) {
@@ -494,9 +509,8 @@ mod tests {
         rests_on(2, unread(9));
         assert_eq!(set().last(), Some(&(2, unread(9))));
         // As many, now read, are another color.
-        let read = Waiting { unread: 0, read: 9 };
-        overlay.show(read);
-        rests_on(2, read);
+        overlay.show(of(0, 0, 9));
+        rests_on(2, of(0, 0, 9));
         // A new window's button is clear already.
         overlay.show(Waiting::default());
         rests_on(2, Waiting::default());
@@ -677,11 +691,16 @@ mod tests {
     #[test]
     fn it_says_how_many_wait_and_whether_they_were_read() {
         crate::format::set_locale("en-US");
-        let says = |unread, read| Waiting { unread, read }.says();
-        assert_eq!(says(3, 51), "54 chats waiting, 3 unread");
-        assert_eq!(says(1, 0), "1 chat waiting, 1 unread");
-        assert_eq!(says(0, 2), "2 chats waiting, all read");
-        assert_eq!(says(0, 0), "");
+        let says = |asks, unread, read| of(asks, unread, read).says();
+        assert_eq!(says(0, 3, 51), "54 chats waiting, 3 unread");
+        assert_eq!(says(0, 1, 0), "1 chat waiting, 1 unread");
+        assert_eq!(says(0, 0, 2), "2 chats waiting, all read");
+        assert_eq!(says(0, 0, 0), "");
+        assert_eq!(says(1, 0, 4), "5 chats waiting, 1 needs your answer");
+        assert_eq!(
+            says(2, 3, 49),
+            "54 chats waiting, 2 need your answer, 3 unread"
+        );
     }
 
     /// Windows draws the icon as the badge was drawn, its soft edges over whatever lies beneath among it.
@@ -697,13 +716,7 @@ mod tests {
         };
         const BENEATH: [u8; 3] = [0x20, 0x90, 0xe0];
         for side in [16u32, 20, 24, 32] {
-            for waiting in [
-                unread(3),
-                Waiting {
-                    unread: 0,
-                    read: 54,
-                },
-            ] {
+            for waiting in [unread(3), of(0, 0, 54), of(1, 3, 50)] {
                 let drawn = drawn::drawn(waiting, side).unwrap();
                 let icon = taskbar::icon(&drawn, side).unwrap();
                 let (across, count) = (side as i32, (side * side) as usize);
@@ -847,10 +860,10 @@ foreach ($button in $bar.FindAll('Descendants', (& $is 'Taskbar.TaskListButtonAu
         // As the app's own button is now, which may say something by itself.
         let before = shows();
         badge.attach(window.0 as isize);
-        badge.show(Waiting {
-            unread: 3,
-            read: 51,
-        });
+        badge.show(of(1, 3, 50));
+        waits(700);
+        let asks = shows();
+        badge.show(of(0, 3, 51));
         waits(700);
         let first = shows();
         // To the tray and back, for which the taskbar makes another button.
@@ -859,10 +872,7 @@ foreach ($button in $bar.FindAll('Descendants', (& $is 'Taskbar.TaskListButtonAu
         let _ = shown(SW_SHOWNOACTIVATE);
         waits(700);
         let again = shows();
-        badge.show(Waiting {
-            unread: 0,
-            read: 54,
-        });
+        badge.show(of(0, 0, 54));
         waits(700);
         let read = shows();
         badge.show(Waiting::default());
@@ -876,6 +886,8 @@ foreach ($button in $bar.FindAll('Descendants', (& $is 'Taskbar.TaskListButtonAu
             let has_size = |over: &str| over.parse::<f32>().is_ok_and(|over| over >= 16.);
             buttons.any(|(over, own)| own == says && has_size(over))
         };
+        let both = "54 chats waiting, 1 needs your answer, 3 unread";
+        assert!(is_there(&asks, both), "{asks}");
         assert!(is_there(&first, "54 chats waiting, 3 unread"), "{first}");
         assert!(is_there(&again, "54 chats waiting, 3 unread"), "{again}");
         assert!(is_there(&read, "54 chats waiting, all read"), "{read}");

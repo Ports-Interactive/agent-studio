@@ -282,18 +282,14 @@ pub fn if_unread(id: &SharedString, cx: &mut App) -> Light {
     of_chat(id, For::Unread, cx)
 }
 
-/// Whether the chat `id`, or any run of the comparison it stands for, says something its user has never read: a question
-/// nobody had on screen, or how a reply ended. The chat on screen has no light for that, though they may have left it
-/// there for another program.
+/// Whether the chat `id`, or any run of the comparison it stands for, ended with something its user has never read. The
+/// chat on screen has no light for that, though they may have left it there for another program.
 pub fn is_new(id: &SharedString, cx: &mut App) -> bool {
     let runs = board(cx).borrow().compared.runs(id);
     let watch = watch(cx);
     let (watch, workspace) = (watch.read(cx), cx.model().workspace.read(cx));
     let mut runs = runs.iter().filter_map(|run| workspace.row(run));
-    runs.any(|run| {
-        let ended = watch.has_news(&run.id) && !started::works_for_starter(run, None);
-        ended || !watch.has_met(&run.id, &watch::asked(run))
-    })
+    runs.any(|run| watch.has_news(&run.id) && !started::works_for_starter(run, None))
 }
 
 fn of_chat(id: &SharedString, what: For, cx: &mut App) -> Light {

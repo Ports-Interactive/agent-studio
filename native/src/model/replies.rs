@@ -43,7 +43,8 @@ pub enum ReplyTold {
 
 impl EventEmitter<ReplyTold> for Replies {}
 
-/// The window sends a message in this chat, which shows it and its reply at once.
+/// The window sends a message in this chat, which shows it and its reply at once, or as soon as a reply that only
+/// waits there gave way to it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sends {
     pub chat: SharedString,

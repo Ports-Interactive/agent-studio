@@ -10,6 +10,7 @@ mod offers;
 mod page;
 mod pressed;
 mod returns;
+mod sent;
 mod who;
 
 use super::{ChatPage, column::Handle};
@@ -430,10 +431,7 @@ fn a_message_sent_from_the_end_glides_into_view(cx: &mut TestAppContext) {
     let run = shown.send("one", "Go on");
     let glides = shown.column().with(|column| column.is_moving());
     assert!(glides, "it is on its way");
-    // Slowly, so that it can be followed.
-    for _ in 0..8 {
-        settle(shown.cx);
-    }
+    settle(shown.cx);
     let ended = shown.column().with(|column| column.is_moving());
     assert!(!ended && shown.follows());
     shown.app.ends(&run, "complete");
@@ -441,9 +439,7 @@ fn a_message_sent_from_the_end_glides_into_view(cx: &mut TestAppContext) {
     shown.wheel(-900.);
     assert!(!shown.follows());
     shown.send("one", "And on");
-    for _ in 0..8 {
-        settle(shown.cx);
-    }
+    settle(shown.cx);
     assert!(shown.follows());
 }
 

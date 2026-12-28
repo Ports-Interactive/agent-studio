@@ -2646,6 +2646,17 @@ fn what_turns_out_lower_by_itself_leaves_no_space_beneath_it() {
     chat.frame();
     assert_eq!(chat.at("r19"), 410.);
     assert!(chat.follows());
+    // Nor does it on the way to the end, as in a window that became wider.
+    let mut chat = on_its_way();
+    while chat.left() > 40. {
+        chat.frame();
+    }
+    chat.high("call2", 60. - chat.left());
+    chat.width = 900.;
+    chat.frame();
+    assert!(chat.left().abs() < 0.7, "{} left", chat.left());
+    assert_eq!(chat.column.space, 0.);
+    assert!(chat.follows());
 }
 
 #[test]
@@ -2660,42 +2671,582 @@ fn a_chat_that_became_shorter_brings_its_reader_to_the_end() {
     assert!(chat.follows());
 }
 
-#[test]
-fn a_message_sent_from_the_end_glides_there() {
-    let mut chat = Chat::new(20);
-    chat.column.ride_to_end();
-    chat.says("m20", &["mine"]);
-    chat.says("m21", &["reply"]);
-    let mut places = Vec::new();
-    for _ in 0..1200 {
+/// How many frames the chat moves for by itself, and it turns back in none.
+fn moves_for(chat: &mut Chat) -> usize {
+    let mut past = chat.column.past();
+    for frame in 0..4000 {
         chat.frame();
-        places.push(chat.at("r19"));
-        if chat.column.glide.is_none() {
-            break;
+        let before = std::mem::replace(&mut past, chat.column.past());
+        assert!(past >= before - 0.01, "it turned from {before} to {past}");
+        if !chat.column.is_moving() {
+            return frame;
         }
     }
-    assert!(places.len() > 10, "it takes its time: {places:?}");
-    assert!(
-        places.is_sorted_by(|a, b| a >= b),
-        "and never turns: {places:?}"
-    );
+    panic!("it never rests");
+}
+
+/// The chat is where it goes by itself within so many frames of 8 ms, and no sooner than one sees it go.
+#[track_caller]
+fn is_quick(chat: &mut Chat) {
+    let frames = moves_for(chat);
+    assert!((15..75).contains(&frames), "{frames} frames");
+    assert!(chat.left().abs() < 0.01, "{} left", chat.left());
+}
+
+#[track_caller]
+fn is_slow(chat: &mut Chat) {
+    let frames = moves_for(chat);
+    assert!(frames > 250, "{frames} frames");
+    assert!(chat.left().abs() < 0.01, "{} left", chat.left());
+}
+
+impl Chat {
+    /// Its reader sends something, which shows with the next frame.
+    fn sends(&mut self) {
+        self.column.hurry_to_end(self.now());
+    }
+
+    /// What they sent a while ago shows with the next frame, or what they told the reply that runs.
+    fn shows_sent(&mut self) {
+        self.column.hurries(self.now());
+    }
+}
+
+#[test]
+fn a_message_sent_from_the_end_glides_there_quickly() {
+    let mut chat = Chat::new(20);
+    chat.sends();
+    chat.says("m20", &["mine"]);
+    chat.says("m21", &["reply"]);
+    is_quick(&mut chat);
     assert_eq!(chat.at("reply"), 400.);
     assert!(chat.follows());
-    // Turned up, the wheel takes it over where it is.
-    chat.column.ride_to_end();
+    // Turned up, the wheel takes it over where it is, however late the first frame with it was.
+    chat.sends();
     chat.says("m22", &["again"]);
-    for _ in 0..20 {
-        chat.frame();
-    }
+    chat.ms += 700;
+    chat.frames(8);
     let at = chat.at("reply");
+    assert!((320. ..390.).contains(&at), "{at}");
     chat.scroll(-1.);
     chat.frame();
     assert_eq!(chat.at("reply"), at + 1.);
     assert!(!chat.follows());
-    // From above the end it goes there too: what its reader sent comes into view.
-    chat.column.ride_to_end();
-    chat.rest();
+    // From above the end it goes there too, however far that is: what its reader sent comes into view.
+    for by in [-20., -300., -1500.] {
+        chat.scroll(by);
+        chat.sends();
+        is_quick(&mut chat);
+        assert_eq!(chat.at("again"), 400.);
+    }
+    // Whoever asks for the end by the button is taken there slowly, as ever, however soon after that.
+    for waits in [2, 100] {
+        chat.sends();
+        chat.frames(waits);
+        chat.scroll(-300.);
+        chat.column.ride_to_end();
+        is_slow(&mut chat);
+        assert_eq!(chat.at("again"), 400.);
+    }
+}
+
+/// It is quick for what was sent alone, whether the chat is there by the time more comes or on its way still.
+#[test]
+fn what_comes_after_a_message_that_was_sent_is_followed_slowly() {
+    for waits in [45, 80, 400] {
+        let mut chat = Chat::new(20);
+        chat.live = true;
+        chat.sends();
+        chat.says("m20", &["mine", "more", "most"]);
+        chat.comes("m21", &["reply"]);
+        chat.frames(waits);
+        assert!(chat.left() < 12., "{} left", chat.left());
+        let quickly = chat.column.past();
+        chat.comes("m21", &["reply", "call1", "call2", "call3"]);
+        chat.frames(40);
+        let gone = chat.column.past() - quickly;
+        assert!((4. ..60.).contains(&gone), "{gone} after {waits} frames");
+        is_slow(&mut chat);
+        assert!(chat.follows());
+    }
+    // What comes with it is a part of that.
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    chat.sends();
+    chat.says("m20", &["mine"]);
+    chat.frames(12);
+    chat.comes("m21", &["reply", "call1"]);
+    is_quick(&mut chat);
+}
+
+/// Neither is what came while its window was out of sight, or while something was pressed, be that before it set off.
+#[test]
+fn what_comes_while_the_way_to_what_was_sent_is_held_up_is_followed_slowly() {
+    let holds = [Some(0), Some(12)].map(|held| [(held, false), (held, true)]);
+    for (held, comes_first) in [vec![(None, false)], holds.concat()].concat() {
+        let is_held = held.is_some();
+        let mut chat = Chat::new(20);
+        chat.live = true;
+        if held == Some(0) {
+            chat.column.press(180.);
+            chat.frame();
+        }
+        chat.sends();
+        chat.says("m20", &["mine"]);
+        chat.comes("m21", &["reply"]);
+        chat.frames(12);
+        let sent = chat.left();
+        assert!(sent > 40., "it is on its way");
+        if held == Some(12) {
+            chat.column.press(180.);
+            chat.frame();
+        }
+        chat.ms += 3000;
+        let more = ["reply", "call1", "call2", "call3"];
+        if comes_first {
+            chat.comes("m21", &more);
+            chat.frames(3);
+        }
+        if is_held {
+            chat.column.touched(Some(180.));
+            assert!(chat.column.let_go());
+            chat.frames(4);
+        } else {
+            chat.frame();
+        }
+        if !comes_first {
+            chat.comes("m21", &more);
+        }
+        chat.frames(36);
+        let left = chat.left();
+        assert!(
+            (230. ..312.).contains(&left),
+            "{left} left of {sent} and 300"
+        );
+        is_slow(&mut chat);
+    }
+    // Nor is what comes to one that had nowhere to go for it, and so drew no frame since.
+    let (mut chat, _) = at_work(3, Follows::End);
+    chat.high("mine", 65.);
+    chat.runs(&["who".into(), "history".into()], &["mine", "now"]);
+    chat.shows_sent();
+    chat.frame();
+    assert!(!chat.column.is_moving());
+    chat.ms += 1500;
+    let more = ["mine", "call1", "call2", "call3", "call4", "now"];
+    chat.runs(&["who".into(), "history".into()], &more);
+    is_slow(&mut chat);
+}
+
+/// Nor is there more of it for what its reader goes through themselves under a press, or for a view that gets higher
+/// by a message box that went, before more comes or after.
+#[test]
+fn what_brings_what_was_sent_nearer_leaves_less_to_hurry_for() {
+    let more = ["reply", "call1", "call2", "call3"];
+    let cases = [(true, false), (true, true), (false, true)].map(|case| (case, false));
+    for ((is_held, grows), comes_first) in cases.into_iter().chain([((true, false), true)]) {
+        let mut chat = Chat::new(20);
+        chat.live = true;
+        chat.sends();
+        chat.says("m20", &["mine", "more", "most"]);
+        chat.comes("m21", &["reply"]);
+        chat.frames(4);
+        if is_held {
+            chat.column.press(180.);
+            chat.ms += 400;
+            chat.frame();
+        }
+        if comes_first {
+            chat.comes("m21", &more);
+            chat.frame();
+        }
+        let left = chat.left();
+        assert!(left > 300.);
+        if grows {
+            chat.view += 200.;
+        } else {
+            chat.column.asks_down(chat.now());
+            chat.column.scroll_to(chat.column.past() + 200.);
+        }
+        chat.frame();
+        assert!(chat.left() > 60. && chat.left() < left - 199.);
+        // Before another frame.
+        chat.ms += 400;
+        chat.comes("m21", &more);
+        if is_held {
+            chat.column.touched(Some(180.));
+            assert!(chat.column.let_go());
+            chat.frames(4);
+        }
+        chat.frames(36);
+        let left = chat.left();
+        let case = format!("{left}: {is_held}, {grows}, {comes_first}");
+        assert!((230. ..312.).contains(&left), "{case}");
+        is_slow(&mut chat);
+    }
+}
+
+/// The thumb pulled down once some of what is below folded takes the chat up, for it is shorter by then. Nothing is
+/// hurried for after that.
+#[test]
+fn a_thumb_that_is_pulled_down_as_the_work_folds_hurries_nothing() {
+    let (mut chat, rows) = at_work(9, Follows::End);
+    let more = ["last1", "last2", "last3", "last4", "now"];
+    chat.runs(&rows, &more);
+    chat.frames(4);
+    chat.column.start_drag();
+    chat.frame();
+    let (past, stood) = (chat.column.past(), chat.at("step4"));
+    chat.runs(&rows, &["history", "last4", "now"]);
+    chat.frame();
+    assert_eq!(chat.at("step4"), stood);
+    chat.column.scroll_to(past + 5.);
+    chat.frame();
+    assert!(chat.at("step4") > stood + 200.);
+    assert!(chat.column.let_go() && chat.follows());
+    let left = chat.left();
+    chat.frames(36);
+    let gone = left - chat.left();
+    assert!(left > 300. && gone < 70., "{gone} of {left}");
+    is_slow(&mut chat);
+}
+
+/// Whoever turns the wheel in the very frame that shows it, and holds the chat then, gets there as quickly after.
+#[test]
+fn what_was_sent_is_hurried_for_though_its_first_frame_was_scrolled() {
+    let mut chat = Chat::new(20);
+    chat.scroll(-400.);
+    chat.sends();
+    chat.says("m20", &["mine"]);
+    chat.scroll(100.);
+    assert!(chat.follows() && chat.left() > 350.);
+    chat.column.press(180.);
+    chat.ms += 500;
+    chat.frame();
+    chat.column.touched(Some(180.));
+    assert!(chat.column.let_go());
+    is_quick(&mut chat);
+    assert_eq!(chat.at("mine"), 400.);
+}
+
+/// What a reply that works is told shows only as that took it. That is no reason to leave what is read by then.
+#[test]
+fn what_a_reply_is_told_hurries_who_goes_there() {
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    chat.comes("m20", &["r20"]);
+    chat.frames(60);
+    assert!(chat.left() > 10., "it is on its way there");
+    chat.comes("m20", &["r20", "mine"]);
+    chat.shows_sent();
+    is_quick(&mut chat);
+    assert_eq!(chat.at("mine"), 400.);
+    chat.comes("m20", &["r20", "mine", "call1"]);
+    is_slow(&mut chat);
+    chat.comes("m20", &["r20", "mine", "call1", "more"]);
+    chat.shows_sent();
+    is_quick(&mut chat);
+    // A page stays for its time, and is turned no quicker.
+    for turns in [false, true] {
+        let [other, own] = [false, true].map(|told| {
+            let mut chat = Chat::new(20);
+            chat.live = true;
+            chat.column.follow_as(Follows::Page);
+            let rows: Vec<String> = (0..12).map(|at| format!("call{at}")).collect();
+            let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+            chat.comes("m20", &rows);
+            chat.rest();
+            if turns {
+                chat.ms += 13_000;
+                chat.frames(40);
+                assert!(chat.column.is_moving());
+            }
+            if told {
+                chat.shows_sent();
+            }
+            chat.frames(40);
+            chat.shows()
+        });
+        assert_eq!(own, other, "while it turns: {turns}");
+    }
+}
+
+/// The work before it folds into a line, and its reader's place stays where it is, over blank space: at the end of
+/// the chat, on the way there, and under a press or a match of Find.
+#[test]
+fn what_a_reply_is_told_leaves_the_view_in_place_as_the_work_folds() {
+    for steps in [2, 9] {
+        for on_its_way in [false, true] {
+            for (is_held, looks) in [(false, false), (true, false), (false, true)] {
+                let (mut chat, mut rows) = at_work(steps, Follows::End);
+                if on_its_way {
+                    rows.extend(["last1".to_owned(), "last2".to_owned()]);
+                    chat.runs(&rows, &["now"]);
+                    chat.frame();
+                    while chat.left() > 120. {
+                        chat.frame();
+                    }
+                    assert!(chat.column.is_moving() && chat.left() > 80.);
+                }
+                let who = chat.column.row(20, "who").unwrap();
+                let shown = chat.column.shown().iter().any(|(at, _)| *at == who);
+                let stood = if shown { chat.at("who") } else { 0. };
+                if is_held {
+                    chat.column.press(stood.max(0.) + 5.);
+                }
+                if looks {
+                    let first = chat.column.shown()[1].0;
+                    chat.column.show(first, [1., 2.], 0.);
+                    assert!(chat.column.is_looked_at());
+                }
+                let before = chat.shows();
+                chat.high("mine", 65.);
+                chat.runs(&["who".into(), "history".into()], &["mine", "now"]);
+                chat.shows_sent();
+                for frame in 0..60 {
+                    chat.frame();
+                    let now = chat.shows();
+                    let both = before.iter().find_map(|(row, was)| {
+                        let (_, now) = now.iter().find(|(own, _)| own == row)?;
+                        Some((*was, *now))
+                    });
+                    let case = format!("{steps} steps, {on_its_way}, {is_held}, {looks}, {frame}");
+                    if let Some((was, now)) = both {
+                        assert!((now - was).abs() < 0.7, "{was}, then {now}: {case}");
+                    }
+                    assert!(chat.follows(), "{case}");
+                }
+                // Where nothing is left of what showed, it may have come below the view.
+                chat.column.let_go();
+                chat.column.looks_away();
+                chat.rest();
+                let mine = chat.at("mine");
+                assert!((0. ..=VIEW - 115.).contains(&mine), "{mine}");
+                assert!(chat.follows());
+            }
+        }
+    }
+}
+
+/// The end comes to lie a hair from the bottom of the view as the work folds, on either side of it.
+#[test]
+fn work_that_folds_to_the_very_end_of_the_view_leaves_it_in_place() {
+    for scale in [0.75, 1., 1.25, 1.5] {
+        for high in 0..80 {
+            let mut chat = Chat::new(5);
+            chat.live = true;
+            chat.column.set_pads([0., 10.]);
+            chat.becomes("r3", 90.);
+            (chat.scale, chat.view) = (scale, 499.375);
+            chat.frame();
+            chat.high("more", 82.);
+            chat.comes("m4", &["r4", "more"]);
+            chat.frames(9);
+            assert!(chat.column.is_moving());
+            let stood = chat.at("r3");
+            let high = 96. + f64::from(high) / 10.;
+            chat.high("line", high);
+            chat.comes("m4", &["line"]);
+            chat.shows_sent();
+            for _ in 0..40 {
+                chat.frame();
+                let by = chat.at("r3") - stood;
+                assert!((-9. ..1.7).contains(&by), "by {by}: {high} at {scale}");
+            }
+            assert!(chat.follows() && !chat.column.is_moving());
+        }
+    }
+}
+
+/// The message box gives back more room than there is left to go, as it does once what was in it went: the chat is at
+/// its end then, and sets off for it no second time, whatever comes or folds away above in that frame.
+#[test]
+fn a_message_box_that_gives_room_back_on_the_way_brings_the_end() {
+    for case in ["", "sends", "comes", "folds"] {
+        let mut chat = Chat::new(20);
+        chat.live = true;
+        chat.high("line", 30.);
+        let steps = ["r20", "call1", "call2", "call3", "call4", "call5", "call6"];
+        chat.comes("m20", &steps);
+        chat.rest();
+        chat.comes("m20", &[&steps[..], &["last"]].concat());
+        chat.frame();
+        while chat.left() > 60. {
+            chat.frame();
+        }
+        let (left, last) = (chat.left(), chat.at("last"));
+        match case {
+            "sends" => {
+                chat.says("m21", &["line"]);
+                chat.sends();
+            }
+            "comes" => chat.comes("m20", &[&steps[..], &["last", "line"]].concat()),
+            // What did stand above the view.
+            "folds" => chat.comes("m20", &[&["line"], &steps[3..], &["last"]].concat()),
+            _ => {}
+        }
+        chat.view += 140.;
+        let comes = matches!(case, "sends" | "comes");
+        let down = 140. - left - if comes { 30. } else { 0. };
+        for _ in 0..40 {
+            chat.frame();
+            assert!(chat.left().abs() < 0.7, "{} left: {case}", chat.left());
+            let by = chat.at("last") - last;
+            assert!((by - down).abs() < 0.7, "by {by}, not {down}: {case}");
+        }
+        assert!(chat.follows() && !chat.column.is_moving());
+    }
+}
+
+/// A press holds it still, and it goes on as quickly after that.
+#[test]
+fn a_press_holds_the_way_to_what_was_sent() {
+    let mut chat = Chat::new(20);
+    chat.sends();
+    chat.says("m20", &["mine", "more"]);
+    chat.frames(8);
+    let shows = chat.shows();
+    chat.column.press(120.);
+    chat.frames(200);
+    assert_eq!(chat.shows(), shows);
+    chat.column.touched(Some(120.));
+    assert!(chat.column.let_go() && chat.follows());
+    is_quick(&mut chat);
+    assert_eq!(chat.at("more"), 400.);
+    // So does one that was there before.
+    chat.column.press(120.);
+    chat.frame();
+    chat.sends();
+    chat.says("m21", &["again"]);
+    chat.frames(60);
+    assert_eq!(chat.at("more"), 400.);
+    chat.column.let_go();
+    is_quick(&mut chat);
     assert_eq!(chat.at("again"), 400.);
+}
+
+/// Where nothing is to move it is there at once.
+#[test]
+fn a_message_that_was_sent_is_there_at_once_where_nothing_moves() {
+    let mut chat = Chat::new(20);
+    chat.column.follow_as(Follows::AtOnce);
+    chat.sends();
+    chat.says("m20", &["mine"]);
+    chat.frame();
+    assert_eq!(chat.at("mine"), 400.);
+    assert!(chat.follows() && !chat.column.is_moving());
+    // So it is in one that does not go on by itself, and so is the end that is asked for.
+    let mut chat = Chat::new(20);
+    chat.live = true;
+    chat.column.follow_as(Follows::Off);
+    chat.column.keep_still(true);
+    chat.sends();
+    chat.says("m20", &["mine"]);
+    chat.frame();
+    assert_eq!(chat.at("mine"), 400.);
+    chat.comes("m20", &["mine", "more"]);
+    chat.frames(3);
+    assert_eq!(chat.at("mine"), 400.);
+    assert!(!chat.column.is_moving() && chat.column.offers_end());
+    chat.column.ride_to_end();
+    chat.frame();
+    assert_eq!(chat.at("more"), 400.);
+    // And in one that goes by the page, or not at all by itself, it comes into view as well.
+    for follows in [Follows::Page, Follows::Off] {
+        let mut chat = Chat::new(20);
+        chat.live = true;
+        chat.column.follow_as(follows);
+        chat.sends();
+        chat.says("m20", &["mine", "more"]);
+        is_quick(&mut chat);
+        assert_eq!(chat.at("more"), 400.);
+    }
+}
+
+/// A reply that only waits gives way to what was sent a moment later, and ends before that shows or after. Its answer
+/// was there by then, short or long, and what was sent comes into view below that, as quickly.
+#[test]
+fn what_a_reply_gives_way_to_comes_into_view_as_it_shows() {
+    for high in [96., 960.] {
+        for ends_first in [false, true] {
+            let (mut chat, rows) = at_work(1, Follows::End);
+            chat.writes_last(&rows, high, 1);
+            chat.rest();
+            chat.sends();
+            chat.frames(100);
+            assert!(chat.left().abs() < 0.01, "{} left", chat.left());
+            if ends_first {
+                chat.ends(high, &["after"]);
+                chat.frames(100);
+            }
+            chat.live = true;
+            chat.says("m21", &["mine", "more"]);
+            chat.says("m22", &["who2", "now2"]);
+            chat.shows_sent();
+            if !ends_first {
+                chat.frames(4);
+                chat.ends(high, &["after"]);
+                chat.live = true;
+            }
+            chat.frames(75);
+            let (mine, now) = (chat.at("mine"), chat.at("now2"));
+            let case = format!("{mine}, {now}: {high}, {ends_first}");
+            assert!(mine >= 0. && now <= VIEW - 100., "{case}");
+            assert!(chat.follows() && !chat.column.is_moving(), "{case}");
+        }
+    }
+}
+
+/// It takes nobody anywhere else than they go: whoever left the end since, in that very frame as well, stays there.
+#[test]
+fn what_shows_a_while_after_it_was_sent_brings_nobody_back() {
+    type Does = fn(&mut Chat);
+    let does: [(&str, Does); 6] = [
+        ("scrolls up", |chat| {
+            chat.column.turns_up();
+            chat.column.scroll_to(chat.column.past() - 160.);
+        }),
+        ("pulls the thumb up", |chat| {
+            chat.column.start_drag();
+            chat.column.scroll_to(chat.column.past() - 200.);
+        }),
+        ("opens something", |chat| {
+            chat.column.touched(Some(chat.at("r19") + 1.));
+            chat.opens("m19", &["r19", "deep1", "deep2", "deep3", "deep4", "deep5"]);
+        }),
+        ("goes to something", |chat| {
+            chat.column.seek("m9".into(), "r9".into());
+        }),
+        ("goes to a match", |chat| {
+            chat.make(9);
+            let at = chat.column.row(9, "r9").unwrap();
+            chat.column.show(at, [1., 2.], 0.);
+        }),
+        ("looks at one that shows", |chat| {
+            let at = chat.column.row(18, "r18").unwrap();
+            chat.column.show(at, [1., 2.], 0.);
+        }),
+    ];
+    for (what, does) in does {
+        let left = [false, true].map(|at_once| {
+            let mut chat = Chat::new(20);
+            chat.sends();
+            chat.frames(100);
+            does(&mut chat);
+            if !at_once {
+                chat.frame();
+            }
+            chat.says("m20", &["mine", "more"]);
+            chat.shows_sent();
+            chat.frames(60);
+            chat.shows()[0].clone()
+        });
+        let mut chat = Chat::new(20);
+        does(&mut chat);
+        chat.frames(60);
+        let read = chat.shows()[0].clone();
+        assert_eq!(left, [read.clone(), read], "whoever {what}");
+    }
 }
 
 /// Nobody saw what came while the window was covered, minimized or hidden: the first frame its reader sees again
@@ -2999,11 +3550,10 @@ fn what_is_sent_just_after_a_chat_came_back_glides_into_view() {
     let mut chat = Chat::new(20);
     chat.returns();
     chat.comes("m20", &["r20", "call1", "call2"]);
-    chat.column.ride_to_end();
+    chat.sends();
     chat.frames(3);
     assert!(chat.column.is_moving() && chat.left() > 100.);
-    chat.rest();
-    assert!(chat.left().abs() < 0.01);
+    is_quick(&mut chat);
 }
 
 /// What stood above a reader went, and the rest was coming up into its place as the window went, or had yet to.

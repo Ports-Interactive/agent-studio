@@ -2,7 +2,7 @@
 use super::{
     super::{
         super::seen_end::AT_END,
-        glide::{Glide, Rise},
+        glide::{Glide, JOINS, Rise},
     },
     Asks, At, BEGINS, Back, Blank, CATCHES_UP, Column, FAR, Follows, Frame, Goes, Group, HAIR,
     LEAST, Laid, Place, Row, STAYS, Spot, Step, Touch, UNDER,
@@ -25,6 +25,8 @@ impl Column {
         self.live = frame.live;
         let is_over = |until| frame.now >= until;
         self.back = self.back.filter(|back| !back.until.is_some_and(is_over));
+        self.sent
+            .take_if(|sent| sent.drawn && is_over(sent.at + JOINS));
         // A reply that ended has no more pages.
         if self.is_tied() {
             self.turn = None;
@@ -110,7 +112,7 @@ impl Column {
     fn falls(&self, laid: &Laid) -> bool {
         let still = self.goes.is_none() && self.touch.is_none() && self.rise.is_none();
         let seen = self.back.is_none_or(|back| !back.unseen) && !self.catches_up();
-        still && laid.shift < -3. && seen && self.follows != Follows::AtOnce && self.brings
+        still && laid.shift < -3. && seen && !self.is_still() && self.brings
     }
 
     /// How far all of it is drawn from where it lies, so that it moves by whole pixels of the display
@@ -480,7 +482,7 @@ impl Column {
             let following = self.following && goes_nowhere;
             return Ok(Laid {
                 following,
-                rests: following && self.rides(),
+                rests: self.rests().filter(|_| following),
                 ..laid
             });
         }
@@ -507,13 +509,18 @@ impl Column {
     /// the chat goes on by itself from here. Where it had come to rest before that, as at the beginning
     /// of a long text, they read on, and it stays where they are.
     fn went_down(&self, by: f64, laid: Laid) -> Result<Laid, Step> {
-        if !self.following || self.far(&laid, by)?.0 <= by {
+        if !self.following {
             return Ok(laid);
         }
-        let rests = self.rides();
+        let left = self.far(&laid, by)?.0 - by;
+        if left <= 0. {
+            return Ok(laid);
+        }
+        let (glide, sent) = (self.glide.unwrap_or_default(), self.hurries_now(self.turn));
+        let rests = self.rides().then(|| glide.held(left, by, sent));
         Ok(Laid {
             // A page it was not about to leave stays for its time, and is left by itself then.
-            following: rests || self.follows == Follows::Page,
+            following: rests.is_some() || self.follows == Follows::Page,
             rests,
             turn: self.turn.map(|turn| turn - by),
             ..laid
@@ -537,6 +544,18 @@ impl Column {
     /// Whether it goes on by itself now: tied to its end, or sent there, or a page is turning.
     fn rides(&self) -> bool {
         self.is_tied() || self.glide.is_some()
+    }
+
+    /// How it goes on from a frame in which something else moved it, where it does by itself.
+    fn rests(&self) -> Option<Glide> {
+        let glide = self.glide.unwrap_or_default();
+        self.rides().then(|| glide.rests())
+    }
+
+    /// Whether it goes quickly to all that is there by now, for its reader has just sent something. A page is turned
+    /// no quicker for what shows further down.
+    fn hurries_now(&self, turn: Option<f64>) -> bool {
+        self.sent.is_some() && turn.is_none()
     }
 
     /// Something was opened or closed, which made the chat `longer` by so much: what is read stays, or
@@ -564,7 +583,7 @@ impl Column {
         };
         Ok(Laid {
             following,
-            rests: following && !shows_all && self.rides(),
+            rests: self.rests().filter(|_| following && !shows_all),
             turn: self.turn,
             ..laid
         })
@@ -771,37 +790,50 @@ impl Column {
         }
     }
 
+    /// How much of what a running reply folds away, or what gave way, leaves its room below the end of a chat that is
+    /// on its way there (`followed`): by how much nearer the end came to the top of the view.
+    fn folded(&self, at: At, y: f64) -> Result<f64, Step> {
+        if !self.brings {
+            return Ok(0.);
+        }
+        let end = self.from(at, y, Blank::Any)?.end;
+        let nearer = end.map(|end| self.was_long - self.past - end);
+        Ok(nearer.unwrap_or(0.).max(0.))
+    }
+
     /// The chat is on its way to its end.
     fn glided(&self, glide: &Glide, turn: Option<f64>, at: At, y: f64) -> Result<Laid, Step> {
-        let (is_held, at_once) = (self.is_held(), self.follows == Follows::AtOnce);
+        let (is_held, at_once) = (self.is_held(), self.is_still());
         if at_once && !is_held && self.answer_at().is_none() {
             return self.at_its_end();
         }
-        let laid = self.from(at, y, Blank::UpTo(self.space))?;
+        let space = self.space + self.folded(at, y)?;
+        let laid = self.from(at, y, Blank::UpTo(space))?;
+        let (left, begins) = match turn {
+            Some(turn) => (self.left(&laid)?.min(turn), None),
+            None => self.far(&laid, 0.)?,
+        };
+        let sent = self.hurries_now(turn);
         // What was just pressed may open yet, where it is.
         if self.is_pressed() {
             return Ok(Laid {
                 following: true,
-                rests: true,
+                rests: Some(glide.held(left.max(0.), 0., sent)),
                 turn,
                 ..laid
             });
         }
         // The chat may have too little above it for it to stand as far down as it was to.
         let (y, shift) = (self.lies(&laid, at).unwrap_or(y), laid.shift);
-        let (left, begins) = match turn {
-            Some(turn) => (self.left(&laid)?.min(turn), None),
-            None => self.far(&laid, 0.)?,
-        };
         let now = self.now.expect("a frame began");
-        let step = glide.step(left.max(0.), self.view, now);
+        let step = glide.step(left.max(0.), self.view, now, sent);
         // A page that was turning as nobody saw it has turned by now.
         let is_back = |back: Back| back.unseen && back.frame == self.frame;
         let turned = turn.is_some() && self.back.is_some_and(is_back);
         let step = step.filter(|_| !at_once && !turned);
         let Some(own) = step else {
             // As good as there, where the end rests on a whole pixel of the display from now on.
-            let laid = self.from(at, y - left.max(0.), Blank::UpTo(self.space))?;
+            let laid = self.from(at, y - left.max(0.), Blank::UpTo(space))?;
             if laid.space == 0. && self.is_at_end(&laid) {
                 return self.at_its_end();
             }
@@ -813,7 +845,7 @@ impl Column {
                 ..laid
             });
         };
-        let laid = self.from(at, y - own.by, Blank::UpTo(self.space))?;
+        let laid = self.from(at, y - own.by, Blank::UpTo(space))?;
         Ok(Laid {
             following: true,
             shift: shift + laid.shift,
@@ -921,8 +953,10 @@ impl Column {
         }
         match laid.step.filter(|_| !laid.at_end) {
             Some(step) => self.glide.get_or_insert_default().took(step, now),
-            None if laid.rests => self.glide.get_or_insert_default().rests(),
-            None => self.glide = None,
+            None => self.glide = laid.rests,
+        }
+        if let Some(sent) = &mut self.sent {
+            sent.drawn = true;
         }
         // A page that was turned stays.
         self.turn = laid.turn.filter(|_| self.glide.is_some());
@@ -979,7 +1013,7 @@ impl Column {
             let until = back.until.unwrap_or(now + CATCHES_UP);
             back.until = (!presses).then_some(until);
         }
-        (self.end, self.was_high) = (laid.end, self.view);
+        (self.end, self.was_high, self.was_long) = (laid.end, self.view, self.content());
         self.space = laid.space;
         self.following = laid.following;
         self.brings = false;

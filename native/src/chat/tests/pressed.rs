@@ -169,6 +169,8 @@ pub(super) fn running(cx: &mut TestAppContext) -> (Shown<'_>, String) {
     let mut shown = open(workspace, Place::Chat("one".into()), cx);
     let run = shown.send("one", "Go on");
     shown.reports(&run, vec![ran("first")]);
+    // Which shows a few seconds after what was sent.
+    passes(4000, shown.cx);
     shown.rests();
     assert!(shown.follows() && shown.left().abs() < 2.);
     (shown, run)

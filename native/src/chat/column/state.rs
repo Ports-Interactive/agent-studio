@@ -230,6 +230,13 @@ struct Drag {
     moved: bool,
 }
 
+/// Its reader sent something that shows by now, since when, and whether a frame had it: the first has all of it,
+/// however late it is.
+struct Sent {
+    at: Instant,
+    drawn: bool,
+}
+
 /// Its reader asked for the end, while which text is last there is yet to be seen: since which frame, and the message
 /// that was last then, up to which all is passed on the way there.
 struct Asks {
@@ -253,8 +260,8 @@ struct Laid {
     /// The frame of a glide it is, and how much of a page's turn is left.
     step: Option<super::glide::Step>,
     turn: Option<f64>,
-    /// It is on its way to its end and stays here for this frame.
-    rests: bool,
+    /// It is on its way to its end and stays here for this frame, from which it goes on so.
+    rests: Option<Glide>,
     /// The text whose beginning it goes to, or stands at, and no further.
     begins: Option<At>,
 }
@@ -300,6 +307,8 @@ pub struct Column {
     /// is theirs as well, once it comes.
     opened_in: HashSet<SharedString>,
     pub(super) glide: Option<Glide>,
+    /// Its reader has just sent something: where that leads the chat it goes quickly.
+    sent: Option<Sent>,
     /// The last text while its beginning is yet to come or shows, by its first row. It stays that until its
     /// reader or the chat itself goes on below the beginning, or the end of all shows without that: whatever
     /// else takes it out of sight, such as what gives way above, is no reason to go on.
@@ -323,10 +332,13 @@ pub struct Column {
     rise: Option<Rise>,
     back: Option<Back>,
     follows: Follows,
+    /// Nothing is to move: it is at once wherever it goes.
+    still: bool,
     /// Since when the view stands as it does, by which a page of it stays a while.
     stands: Option<Instant>,
-    /// How high the view was as it was last laid out.
+    /// How high the view was as it was last laid out, and how long all of the column.
     was_high: f64,
+    was_long: f64,
     drag: Option<Drag>,
     shown: Vec<Spot>,
     /// How far from the beginning the view is, as far as that is known.
@@ -362,6 +374,7 @@ impl Default for Column {
             looks: false,
             opened_in: HashSet::new(),
             glide: None,
+            sent: None,
             stays: None,
             asks: None,
             reads: None,
@@ -372,8 +385,10 @@ impl Default for Column {
             rise: None,
             back: None,
             follows: Follows::End,
+            still: false,
             stands: None,
             was_high: 0.,
+            was_long: 0.,
             drag: None,
             shown: Vec::new(),
             past: 0.,
@@ -577,8 +592,7 @@ impl Column {
         }
     }
 
-    /// Goes on to its very end from wherever it is, and follows it: its reader asked for that, or sends
-    /// something, which comes into view there.
+    /// Goes on to its very end from wherever it is, slowly, and follows it: its reader asked for that.
     pub fn ride_to_end(&mut self) {
         if self.anchor.is_none() {
             return;
@@ -587,12 +601,27 @@ impl Column {
         (self.waits, self.goes, self.touch, self.turn) = (None, None, None, None);
         (self.answer, self.comes, self.looks) = (None, false, false);
         // Whoever asks looks on.
-        self.back = None;
+        (self.back, self.sent) = (None, None);
         self.glide = Some(Glide::default());
         let last = self.groups.last().map(|group| group.id.clone());
         let since = self.frame;
         (self.following, self.asks) = (true, Some(Asks { since, last }));
         self.opened_in.clear();
+    }
+
+    /// Does so quickly, for its reader sends something at `now`, which comes into view there.
+    pub fn hurry_to_end(&mut self, now: Instant) {
+        self.ride_to_end();
+        self.hurries(now);
+    }
+
+    /// What its reader sent shows as of `now`. That leads the chat nowhere it does not go by itself, but quickly
+    /// where it does. What comes after it is followed as slowly as ever.
+    pub fn hurries(&mut self, now: Instant) {
+        self.sent = Some(Sent {
+            at: now,
+            drawn: false,
+        });
     }
 
     /// The row at `at` by its name.
@@ -639,6 +668,16 @@ impl Column {
     /// How it goes on by itself from now on.
     pub fn follow_as(&mut self, follows: Follows) {
         self.follows = follows;
+    }
+
+    /// Whether nothing is to move from now on, for one that does not go on by itself either.
+    pub fn keep_still(&mut self, still: bool) {
+        self.still = still;
+    }
+
+    /// Whether it is at once wherever it goes.
+    fn is_still(&self) -> bool {
+        self.still || self.follows == Follows::AtOnce
     }
 
     /// Whether its reader has just asked for the end, and passes the message at `message`, which was there by then.

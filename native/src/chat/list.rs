@@ -76,6 +76,10 @@ pub struct MessageList {
     left: Option<(SharedString, usize)>,
     /// When what is out of sight was folded last.
     folded: Option<std::time::Instant>,
+    /// Its last message, and how much that was told by then where it is a reply.
+    last: Option<(SharedString, usize)>,
+    /// Its user sent something that has yet to show.
+    sends: bool,
     /// It was read whole once.
     opened: bool,
     /// Where its top lies in the window.
@@ -178,6 +182,8 @@ impl MessageList {
             offers: false,
             left: None,
             folded: None,
+            last: None,
+            sends: false,
             opened: false,
             lies_at: Rc::default(),
             _hears: hears,
@@ -226,9 +232,29 @@ impl MessageList {
         self.handle.with(|column| column.is_at_its_end())
     }
 
-    /// What its reader sent comes into view.
-    pub fn arm_glide(&self) {
-        self.handle.with(|column| column.ride_to_end());
+    /// Its reader sends a message, for which the chat goes to its end, quickly.
+    pub fn arm_glide(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        self.handle.with(|column| column.hurry_to_end(now));
+        self.sends = true;
+        cx.notify();
+    }
+
+    /// What its reader sent is followed quickly as it shows, which takes a moment where the reply that runs has to
+    /// take it, or to give way to it. A message the app sends by itself is followed as slowly as what a reply brings.
+    fn follows_sent(&mut self, cx: &App) {
+        let last = self.chat.read(cx).messages.last();
+        let last = last.map(|message| (message.id.clone(), message.steering.len()));
+        let before = std::mem::replace(&mut self.last, last);
+        let shows = match (&before, &self.last) {
+            (Some((was, before)), Some((id, told))) if was == id => told > before,
+            (_, Some(_)) => std::mem::take(&mut self.sends),
+            (_, None) => false,
+        };
+        if shows {
+            let now = cx.background_executor().now();
+            self.handle.with(|column| column.hurries(now));
+        }
     }
 
     /// Does what a key of Find asks. One that goes on to a match opens the bar too where that is
@@ -493,7 +519,8 @@ impl MessageList {
             }
             column.look_again();
         });
-        if chat.reading != Reading::Whole {
+        self.follows_sent(cx);
+        if self.chat.read(cx).reading != Reading::Whole {
             return;
         }
         let begins = self.begins.take();
@@ -658,7 +685,10 @@ impl Render for MessageList {
             finder,
             ..shown(&self.chat, cx)
         };
-        self.handle.with(|column| column.follow_as(follows(cx)));
+        self.handle.with(|column| {
+            column.follow_as(follows(cx));
+            column.keep_still(cx.reduce_motion());
+        });
         let id = SharedString::from(format!("messages/{}", self.id));
         let messages = column(id, &self.handle, Rc::new(shown), self.lies, live);
         let list = cx.weak_entity();

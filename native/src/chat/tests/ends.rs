@@ -15,7 +15,7 @@ const LONG: usize = 30;
 const SHORT: usize = 4;
 
 /// Some lines of an answer, each a paragraph.
-fn lines(count: usize) -> String {
+pub(super) fn lines(count: usize) -> String {
     let line = |at: usize| format!("Line {at} of what it came to.");
     let lines: Vec<String> = (1..=count).map(line).collect();
     lines.join("\n\n")
@@ -27,12 +27,12 @@ fn comments(revision: usize, text: &str) -> Value {
 }
 
 /// What a reply reports as its answer once its turn is over.
-fn answers(text: &str) -> Value {
+pub(super) fn answers(text: &str) -> Value {
     json!({ "kind": "text", "text": text })
 }
 
 /// What the app has saved of a reply that said `text` as `id` after its `steps`, and came to `answer`.
-fn saved(steps: usize, id: &str, text: &str, answer: &str) -> Value {
+pub(super) fn saved(steps: usize, id: &str, text: &str, answer: &str) -> Value {
     let step = |at: usize| {
         let own = ran(&format!("step-{at}"));
         json!({ "type": "activity", "text": "", "tool": own["tool"] })

@@ -16,7 +16,7 @@ things stand is the design of the revamp, whose page is the reference for every 
 | `src/model/` | What the window holds of the app, typed. `cx.model()` reaches it from anywhere (`HasModel`) |
 | `model.workspace` | Every chat as a `Row` (its fields and newest messages without their work), the settings (`settings()`: fleet, preferences, pins, snoozes, order, colors, comparisons, queue, …), and changes to both |
 | `Workspace::hold(id)` | A chat whole, as an `Entity<Chat>`, read if it is not. Whoever keeps the entity keeps it whole |
-| `model.replies` | The replies that run here, followed: `send`, `stop`, and `ReplyTold` for what each reports |
+| `model.replies` | The replies that run here, followed: `send`, `stop`, `ReplyTold` for what each reports, and `Sends` as what the user sends goes |
 | `model.accounts` | How each account stands, the models it offers, its limits, and the other computers |
 | `model.link` | The pairing with the relay: how it stands, its last poll, connecting and leaving |
 | `model.rounds` | What is looked at again by itself: the limits of the account shown, and the accounts and the relay as the window comes back |

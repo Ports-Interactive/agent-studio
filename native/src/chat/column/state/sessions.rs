@@ -2,7 +2,8 @@
 //! The chat follows its end until they scroll up, or open something that takes the end out of sight. A text
 //! longer than the view shows from where it begins, until they go on in it or ask for the end. As a reply ends,
 //! so does what it came to, which nothing but they move from then on. The chat asks for frames until it is
-//! there, and for none after that; and what they press stays where it is.
+//! there, and for none after that; and what they press stays where it is. What they send comes into view
+//! quickly, and all else slowly.
 //!
 //! `SESSIONS=20000 cargo test --release sessions` plays more of them than every run does.
 use super::*;
@@ -11,6 +12,10 @@ use std::time::Duration;
 
 /// The room under the last row.
 const PAD: f64 = 28.;
+/// How long the way to what its reader sent takes at most, in milliseconds, while nothing holds it.
+const QUICK: u64 = 800;
+/// How many pixels a second it goes elsewhere by itself.
+const SLOW: f64 = 260.;
 
 /// As random as this needs (xorshift*).
 struct Dice(u64);
@@ -103,6 +108,8 @@ struct Session {
     dice: Dice,
     start: Instant,
     ms: u64,
+    /// When the last frame was.
+    drawn: u64,
     view: f64,
     width: f64,
     scale: f64,
@@ -122,6 +129,8 @@ struct Session {
     read: HashSet<String>,
     /// The message that was last as they asked for that.
     asked: String,
+    /// For how many milliseconds more it may go quickly, since they sent something.
+    quick: u64,
     shows: Option<Shows>,
     /// The first row of what the last reply came to, while the chat goes there or shows all of it, whatever its
     /// reader does meanwhile: it follows its end no longer once it stands there, unless the end shows.
@@ -165,10 +174,11 @@ impl Session {
             column: Column::default(),
             follows,
             messages,
-            scale: [1., 1.25, 1.5, 1.75][dice.below(4) as usize],
+            scale: [0.75, 1., 1.1, 1.25, 1.5, 1.75][dice.below(6) as usize],
             dice,
             start: Instant::now(),
             ms: 0,
+            drawn: 0,
             view: 500.,
             width: 800.,
             live: true,
@@ -179,6 +189,7 @@ impl Session {
             stays: None,
             read: HashSet::new(),
             asked: String::new(),
+            quick: 0,
             shows: None,
             leaves: None,
             next: None,
@@ -289,7 +300,16 @@ impl Session {
         let is_there = rests && self.left() <= AT_END;
         let first = self.shows().into_iter().next();
         let glides = is_there && !moved && self.column.space == 0. && self.ms > self.came + 600;
+        // What is gone to at once is so from the frame on in which nothing was pressed any more.
+        let jumps = moved || self.column.comes || self.column.goes.is_some();
+        let rises = self.column.rise.is_some();
+        let (stood, left) = (self.shows(), self.left());
+        if self.quick > 0 && (self.column.is_pressed() || self.column.goes.is_some()) {
+            self.quick = QUICK;
+        }
         self.ms += [4, 8, 16, 33][self.dice.below(4) as usize];
+        // However long nothing was drawn, it goes no further than in a long frame.
+        let took = (self.ms - std::mem::replace(&mut self.drawn, self.ms)).min(40);
         self.column.begin(Frame {
             width: self.width as f32,
             height: self.view,
@@ -341,11 +361,34 @@ impl Session {
             self.wrong = Some(format!("it jumped by {by:.0}\n{}", self.told()));
         }
         let pages = pages && self.pages();
-        if let Some(wrong) = self.looks(was, pages)
+        let wrong = self.looks(was, pages);
+        let wrong = wrong.or_else(|| self.leaps(&stood, left, took).filter(|_| !jumps));
+        if let Some(wrong) = wrong
             && self.wrong.is_none()
         {
             self.wrong = Some(format!("{wrong}\n{}", self.told()));
         }
+        self.quick = self.quick.saturating_sub(took);
+        // Whoever scrolls as it comes up into its place has it there with the next one.
+        self.moved |= rises && self.column.rise.is_none();
+    }
+
+    /// Whether it went further in the frame that took so many milliseconds than one can follow, though it had no
+    /// more than a view to go, and its reader sent nothing just before and looked on. Until then its rows `stood` so.
+    fn leaps(&self, stood: &[(String, f64)], left: f64, took: u64) -> Option<String> {
+        let goes = self.column.following && self.follows != Follows::AtOnce;
+        let is_slow = goes && self.quick == 0 && self.ms > self.came + 600;
+        if !is_slow || !(0. ..=self.view).contains(&left) {
+            return None;
+        }
+        let shows = self.shows();
+        let mut both = stood.iter().filter_map(|(key, was)| {
+            let (_, now) = shows.iter().find(|(own, _)| own == key)?;
+            Some(was - now)
+        });
+        let by = both.next()?;
+        let most = SLOW.max(left - self.view * 0.7) * took as f64 / 1000.;
+        (by > most + 1.5).then(|| format!("it went by {by:.0} in {took} ms, of {left:.0}"))
     }
 
     /// Has the messages made again that changed out of sight, and show now or came at the end, as the element does.
@@ -427,10 +470,11 @@ impl Session {
             !self.held && !self.column.is_moving(),
         );
         // It stands where its words did, unless the chat has nothing above that, or no more below it, or is held
-        // where it is, or its reader is only just back.
+        // where it is, or goes there quickly, or its reader is only just back.
         if let Some(stood) = shows.stood.take()
             && self.column.back.is_none()
             && left > AT_END
+            && self.quick == 0
             && self.column.rise.is_none()
             && !self.held
             && !(stood - 12. ..stood + 1.5).contains(&top)
@@ -578,11 +622,7 @@ impl Session {
             0..7 if !self.live => return,
             // Out of sight nothing is drawn, and so nothing finds its size.
             7 if self.away => return,
-            0..3 => {
-                let count = 1 + self.dice.below(4);
-                self.brings(last, end, count, false, 160.);
-                format!("{count} steps came")
-            }
+            0..3 => return self.does_more(),
             3 => {
                 let most = if self.dice.one_in(4) { 1400. } else { 200. };
                 let high = self.brings(last, end, 1, true, most);
@@ -642,6 +682,17 @@ impl Session {
         self.messages[last].made.changes += 1;
         self.changes(last);
         self.note(what);
+    }
+
+    /// The reply that runs does some steps more.
+    fn does_more(&mut self) {
+        let last = self.messages.len() - 1;
+        let end = self.messages[last].rows.len() - 1;
+        let count = 1 + self.dice.below(4);
+        self.brings(last, end, count, false, 160.);
+        self.messages[last].made.changes += 1;
+        self.changes(last);
+        self.note(format!("{count} steps came"));
     }
 
     /// Something moves what shows, a reply that ended before the next frame among it.
@@ -942,10 +993,10 @@ impl Session {
             self.frames(12);
         }
         self.frame();
-        // What lies under the pointer by now is what it lets go of.
-        let shown = self.shows().into_iter().rev();
-        let under = shown.into_iter().find(|(_, top)| *top <= y);
-        let (key, top) = under.expect("something lies there");
+        // What lies under the pointer by now is what it lets go of, or the first row as that comes up into its place.
+        let shown = self.shows();
+        let under = shown.iter().rev().find(|(_, top)| *top <= y);
+        let (key, top) = under.unwrap_or(&shown[0]).clone();
         self.pressed = key.clone();
         self.column.touched(Some(y));
         // What is opened is drawn before anything else comes: nobody could tell the two apart in one frame.
@@ -1106,10 +1157,11 @@ impl Session {
         if self.column.is_moving() {
             return Err(format!("it was seen to go there\n{}", self.told()));
         }
-        // From there it would go nowhere else by itself.
+        // From there it would go nowhere else by itself, but for a pixel of the display, which is more than one
+        // of the page where that is drawn smaller.
         self.ms += 1000;
         self.frame();
-        match self.column.is_moving() {
+        match self.column.is_moving() && self.left() > AT_END {
             true => Err(format!("it went elsewhere from there\n{}", self.told())),
             false => Ok(()),
         }
@@ -1149,7 +1201,7 @@ impl Session {
     }
 
     fn does(&mut self) -> Outcome<May> {
-        match self.dice.below(28) {
+        match self.dice.below(29) {
             0..9 => self.comes(),
             9..13 => return self.presses(),
             13..15 => return Ok(self.turns()),
@@ -1157,16 +1209,10 @@ impl Session {
             16 => {
                 self.note("asked for the end".into());
                 self.column.ride_to_end();
-                // What came since the last frame is there as well by now.
-                self.asked = self.messages.last().unwrap().id.clone();
-                (self.shows, self.leaves) = (None, None);
-                let known = self.column.last_begun();
-                let known = known.map(|at| self.column.piece(at).clone());
-                let known = known.map(|piece| piece.text.unwrap_or(piece.key));
-                self.read.extend(known.map(|name| name.to_string()));
-                self.moved = true;
+                self.goes_to_its_end();
                 self.frame();
             }
+            26 => return self.sends(),
             17 => self.grows()?,
             18 => {
                 let most = self.dice.below(400);
@@ -1181,6 +1227,93 @@ impl Session {
             _ => self.returns()?,
         }
         Ok(May::Not)
+    }
+
+    /// Its reader asked for the end, or sent something, which passes all there is by now.
+    fn goes_to_its_end(&mut self) {
+        // What came since the last frame is there as well by now.
+        self.asked = self.messages.last().unwrap().id.clone();
+        (self.shows, self.leaves) = (None, None);
+        let known = self.column.last_begun();
+        let known = known.map(|at| self.column.piece(at).clone());
+        let known = known.map(|piece| piece.text.unwrap_or(piece.key));
+        // What they read before is new again where it comes to be the last text once more.
+        self.read = known.map(|name| name.to_string()).into_iter().collect();
+        self.moved = true;
+    }
+
+    /// Its reader sends something, which shows with the reply it gets, or in the one that runs. That comes into view
+    /// in a moment, wherever they were, unless they do something else meanwhile.
+    fn sends(&mut self) -> Outcome<May> {
+        let mut may = May::Not;
+        // What they told the reply that runs shows as that took it, for whoever follows it still.
+        if self.live && self.dice.one_in(3) {
+            self.does_more();
+            self.note("it took what it was told".into());
+            self.column.hurries(self.now());
+            self.quick = QUICK;
+            self.frame();
+            return Ok(may);
+        }
+        let later = self.live && self.dice.one_in(2);
+        self.note(format!("sent something, later {later}"));
+        self.column.hurry_to_end(self.now());
+        self.quick = QUICK;
+        self.goes_to_its_end();
+        if later {
+            // The reply that runs gives way to it a moment later, whatever they do until then.
+            for _ in 0..3 {
+                self.frame();
+            }
+            for _ in 0..self.dice.below(4) {
+                self.frames(30);
+                match self.dice.below(6) {
+                    0 if may != May::Stop => {
+                        let long = self.has_long_text();
+                        may = self.turns();
+                        // A long text they are in can be gone by the time all of this is over.
+                        if may == May::InLongText && (long || self.has_long_text()) {
+                            may = May::Stop;
+                        }
+                    }
+                    1 => self.looks_at_a_match(),
+                    _ => self.comes(),
+                }
+            }
+            self.frame();
+            self.turns_over();
+            self.frames(20);
+            self.turns_over();
+            self.column.hurries(self.now());
+            self.quick = QUICK;
+        } else if !self.live {
+            self.turns_over();
+        }
+        self.frame();
+        // By then they may be elsewhere, or read what that reply came to.
+        let goes = self.follows == Follows::End && self.column.following && self.leaves.is_none();
+        if later && !goes || self.dice.one_in(2) {
+            return Ok(may);
+        }
+        // Whatever the reply does meanwhile is no reason for that to take longer. It is above what it does now.
+        let rows = self.messages.iter().flat_map(|own| &own.rows);
+        let last = rows.rev().nth(1).expect("something was sent").key.clone();
+        let until = self.ms + QUICK;
+        while self.column.is_moving() && self.ms < until {
+            if self.dice.one_in(8) {
+                self.does_more();
+            }
+            self.frame();
+        }
+        let (message, row) = self.find(&last).expect("nothing took it away");
+        let ends = self.lies(Some(&last)) + self.messages[message].rows[row].high;
+        match ends > self.view + AT_END {
+            true => {
+                let short = ends - self.view;
+                Err(format!("{last} is {short:.0} short of it\n{}", self.told()))
+            }
+            false => Ok(may),
+        }
     }
 
     /// The frames it asks for by itself, `most` at most. Whether it came to rest.

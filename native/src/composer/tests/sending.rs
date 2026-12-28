@@ -1,7 +1,7 @@
 //! Sending, queuing, steering and stopping (tests/queue.spec.ts, steering.spec.ts,
 //! composer-stop.spec.ts, codex-goals.spec.ts and persistent-mode.spec.ts).
 use super::*;
-use crate::{composer, history, testing::reads};
+use crate::{composer, history, model::replies::Sends, testing::reads};
 use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point};
 
 /// A chat whose reply runs.
@@ -116,6 +116,44 @@ fn messages_typed_during_a_reply_wait_for_it_in_order(cx: &mut TestAppContext) {
     settle(stand.cx);
     assert_eq!(stand.text(), "Second follow-up");
     assert_eq!(stand.queued(), waiting[..1]);
+}
+
+/// A reply that only waits for its background work gives way to what is sent at once, from beside the chat as well,
+/// so that is told of as any other message is that goes. One that waits for the end of its reply is not.
+#[gpui_kit::test]
+fn a_message_to_a_reply_that_waits_is_told_of_as_it_goes(cx: &mut TestAppContext) {
+    let mut stand = open(workspace(vec![running(ONE, claude())]), at(ONE), cx);
+    let told: Rc<RefCell<Vec<String>>> = Rc::default();
+    let hears = told.clone();
+    let _hears = stand.cx.update(|_, cx| {
+        let replies = cx.model().replies.clone();
+        cx.subscribe(&replies, move |_, sends: &Sends, _| {
+            hears.borrow_mut().push(sends.chat.to_string())
+        })
+    });
+    let where_to = |stand: &mut Stand| {
+        let composer = stand.composer.clone();
+        composer.read_with(stand.cx, |composer, cx| composer.goes_where(cx))
+    };
+    assert_eq!(where_to(&mut stand), "Goes out after this reply");
+    stand.fill("After that");
+    stand.press("enter");
+    assert!(told.borrow().is_empty());
+    let waits = json!({ "kind": "backgroundwait", "wait": 1 });
+    stand.app.says(&format!("run-{ONE}"), vec![waits]);
+    settle(stand.cx);
+    assert_eq!(where_to(&mut stand), "Goes out now");
+    stand.fill("And now ");
+    stand.press("enter");
+    assert_eq!(*told.borrow(), [ONE]);
+    stand.cx.update(|_, cx| {
+        composer::say(&ONE.into(), "Ask for a review", cx);
+    });
+    settle(stand.cx);
+    assert_eq!(*told.borrow(), [ONE, ONE]);
+    let queued = ["After that", "And now", "Ask for a review"];
+    assert_eq!(stand.queued(), queued);
+    assert!(stand.sent().is_empty(), "the app sends them");
 }
 
 #[gpui_kit::test]

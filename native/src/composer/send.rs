@@ -17,8 +17,8 @@ use crate::{
     format, history,
     model::{
         Chat, HasModel, Letter, Location, Mention, Message, Place, Provider, Reading, Row, Scratch,
-        Sent, SkillReference, Status, names, naming, new_id, settings::Worktree, settings::list_of,
-        user_message,
+        Sent, SkillReference, Status, names, naming, new_id, replies::Sends, settings::Worktree,
+        settings::list_of, user_message,
     },
     sidebar,
     workflows::{self, Begun},
@@ -242,7 +242,12 @@ fn this_computer(cx: &App) -> Option<SharedString> {
 pub fn queue(chat: &SharedString, post: Post, cx: &mut App) -> Result<(), &'static str> {
     let from = this_computer(cx).ok_or(UNKNOWN)?;
     let sending = goes(&Key::chat(chat), &post, beside(chat, cx), cx);
+    let goes_now = standing::gives_way(chat, cx);
     enqueue(chat, post, from, sending, cx);
+    if goes_now {
+        let (chat, replies) = (chat.clone(), cx.model().replies.clone());
+        replies.update(cx, |_, cx| cx.emit(Sends { chat }));
+    }
     Ok(())
 }
 

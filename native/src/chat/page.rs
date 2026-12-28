@@ -79,7 +79,7 @@ impl ChatPage {
                 if let Some(messages) = &page.messages
                     && *messages.read(cx).id() == sends.chat
                 {
-                    messages.read(cx).arm_glide();
+                    messages.update(cx, |messages, cx| messages.arm_glide(cx));
                 }
             }),
             cx.subscribe(&model.workspace, |page, _, told: &Told, cx| {

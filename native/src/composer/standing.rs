@@ -120,6 +120,14 @@ fn same_process(last: &ChatSettings, next: &ChatSettings) -> bool {
     part(last) == part(next)
 }
 
+/// Whether the reply that runs in the chat `chat` only waits for background work, and gives way at once to what is
+/// sent there.
+pub(super) fn gives_way(chat: &str, cx: &App) -> bool {
+    let row = cx.model().workspace.read(cx).row(chat);
+    let running = row.and_then(|row| Running::of(row, false));
+    running.is_some_and(|running| running.waits)
+}
+
 impl Running {
     fn of(row: &Row, stopping: bool) -> Option<Self> {
         let messages = row.tail().rev();

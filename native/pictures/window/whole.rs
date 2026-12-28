@@ -180,6 +180,12 @@ async fn the_frame_is_the_systems(
         ("new-tab", HTCLIENT),
         ("search", HTCLIENT),
         ("message", HTCLIENT),
+        // These lie in the head of the chat, which moves the window as well.
+        ("project", HTCLIENT),
+        ("name", HTCLIENT),
+        ("branch", HTCLIENT),
+        ("more", HTCLIENT),
+        ("side-panel", HTCLIENT),
     ] {
         let is = stage.part_at(middle(*place(name)?));
         ensure!(is == part, "the system takes {name} for {is}, not {part}");

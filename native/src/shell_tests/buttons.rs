@@ -1,21 +1,22 @@
 //! The window's own buttons (`frame/window_keys.rs`) at the end of whatever is at its top: how wide each is,
 //! what the system takes it for, and that what stands beside them gives way to them. macOS draws its own, at
-//! the other end.
-use super::{go, open, workspace};
+//! the other end. And that the system takes nothing else that can be pressed there for its own.
+use super::{chat, chats_of, go, open, scene, tree, workspace};
 use crate::{
     frame,
-    look::{self, arranged::Tab},
+    look::{self, HasLook, arranged::Tab},
     model::Place,
     panels,
     testing::{click, focused, keys, place, places, reads, settle},
+    ui::Measures,
     workflows,
 };
 use gpui_kit::{
-    Bounds, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, SharedString, TestAppContext,
-    VisualTestContext, WindowControlArea, point, px, size,
+    Bounds, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, SharedString,
+    TestAppContext, VisualTestContext, WindowControlArea, point, px, size,
 };
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 /// As wide as Windows has those of its own captions, which 1.x's are too.
 const WIDE: Pixels = px(46.);
@@ -283,6 +284,213 @@ fn a_side_panel_over_the_page_ends_with_them(cx: &mut TestAppContext) {
         assert!(near(buttons(cx)[2].right(), sheet.right()));
         are_told_once(at, cx);
     }
+}
+
+/// The middle of a control and next to two of its corners, where what it holds may leave it free.
+fn within(own: Bounds<Pixels>) -> [Point<Pixels>; 3] {
+    let edge = point(px(2.), px(2.));
+    [own.center(), own.origin + edge, own.bottom_right() - edge]
+}
+
+/// The controls of the window which the system takes for something of its own: the pointer comes onto each as the
+/// keyboard does.
+fn the_systems(cx: &mut VisualTestContext) -> Vec<(String, WindowControlArea)> {
+    let (mut seen, mut all) = (BTreeSet::new(), Vec::new());
+    for _ in 0..600 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        cx.update(|_, cx| cx.global_mut::<Measures>().0.clear());
+        let tree = tree(cx);
+        let Some(at) = tree["gpui_focus"].as_str() else {
+            continue;
+        };
+        if !seen.insert(tree["nodes"][at]["accesskit_id"].to_string()) {
+            return all;
+        }
+        let ring = cx.update(|_, cx| {
+            let mut lie = cx.global::<Measures>().0.iter();
+            lie.find_map(|(name, at)| Some((name.strip_prefix("focus on ")?.to_owned(), *at)))
+        });
+        // A field shows no ring around itself.
+        let Some((name, at)) = ring else { continue };
+        for to in within(at) {
+            match area(to, cx) {
+                Some(WindowControlArea::Drag) => {
+                    all.push((
+                        format!("{name} at {to:?} of {at:?}"),
+                        WindowControlArea::Drag,
+                    ));
+                }
+                Some(is) if all.last().is_none_or(|(last, _)| *last != name) => {
+                    all.push((name.clone(), is));
+                }
+                _ => {}
+            }
+        }
+    }
+    panic!("the keyboard never comes back");
+}
+
+/// A chat with a branch of its own that another one started, which its head says.
+const STARTED: &str = "started";
+/// So wide that all a head can have stands in it, with some to spare.
+const WHOLE: f32 = 2400.;
+
+fn started() -> Value {
+    let more = json!({ "worktree": { "branch": "wind", "folder": "C:\\worktrees\\atlas" },
+        "startedBy": { "chatId": "first", "runId": "first-run" } });
+    let chats = vec![
+        chat("first", "12:00", json!({})),
+        chat(STARTED, "13:00", more),
+    ];
+    chats_of(chats, json!({}))
+}
+
+/// The system takes a press on a control for one on the bar that moves the window wherever that shows through, and
+/// moves the window by it, for which the control may do nothing. It takes none for that but the window's own buttons
+/// for theirs.
+fn takes_no_other(wide: f32, cx: &mut VisualTestContext) {
+    cx.simulate_resize(size(px(wide), px(900.)));
+    cx.update(|_, cx| {
+        let head = ["archive", "snooze", "pin", "flow", "fork", "time"];
+        let more = ["context", "instructions", "find", "more", "panel"];
+        let head = head.into_iter().chain(more);
+        look::set("head", json!(head.collect::<Vec<_>>()), cx);
+    });
+    settle(cx);
+    let own = BUTTONS.map(|(name, is)| (name.to_owned(), is));
+    let side = cx.read(|cx| cx.own().side.kind);
+    assert_eq!(the_systems(cx), own, "{wide} wide, {side:?}");
+}
+
+#[gpui_kit::test]
+fn no_control_of_a_chat_is_taken_for_the_bar_that_moves_the_window(cx: &mut TestAppContext) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let (_, cx) = open(started(), Place::Chat(STARTED.into()), cx);
+    // As wide as all that a head can have needs, and as narrow as a phone, where a button leads back to the list.
+    takes_no_other(WHOLE, cx);
+    takes_no_other(560., cx);
+    assert!(place("to-list", cx).is_some());
+    // A sidebar of icons moves the window with all that is free of it.
+    for side in ["rail", "hidden"] {
+        cx.update(|_, cx| look::set("side.kind", side, cx));
+        takes_no_other(WHOLE, cx);
+    }
+    // The list lies over the head then, and over what the keyboard still comes to in it.
+    click("to-list", cx);
+    let [now, head] = ["now", "chat/head"].map(|name| place(name, cx).expect(name));
+    assert!(head.contains(&now.center()), "{now:?} is not over {head:?}");
+    for at in within(now) {
+        assert_eq!(area(at, cx), None, "{at:?} of {now:?}");
+    }
+    keys("escape", cx);
+    settle(cx);
+    assert!(place("now", cx).is_none(), "the list stays");
+    // Nor while the buttons of the head are moved by hand.
+    cx.update(|_, cx| frame::customize("header", cx));
+    settle(cx);
+    for name in ["project", "name", "archive", "more", "side-panel"] {
+        let at = place(name, cx).expect(name).center();
+        assert_eq!(area(at, cx), None, "{name}");
+    }
+    cx.update(|_, cx| frame::customize("", cx));
+    settle(cx);
+    click("name", cx);
+    let field = place("naming", cx).expect("the field").center();
+    assert_eq!(area(field, cx), None);
+}
+
+/// Where no tabs stand above, the head of a page moves the window.
+#[test]
+fn no_control_of_a_page_is_taken_for_the_bar_that_moves_the_window() {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let flow = "workflow:6a097e88-2598-4aca-8643-94cc05aa806a";
+    for (app, at) in [
+        ("world", None),
+        ("world", Some("now")),
+        ("world", Some("usage/costs")),
+        ("workflows", Some(flow)),
+    ] {
+        let mut cx = TestAppContext::single();
+        let (_, cx) = scene(app, at, &mut cx);
+        cx.update(|_, cx| look::set("top.tabs", false, cx));
+        takes_no_other(WHOLE, cx);
+        // The field a workflow is called in shows no ring.
+        if at == Some(flow) {
+            let field = place("flow-name", cx).expect("the field").center();
+            assert_eq!(area(field, cx), None);
+        }
+    }
+    let mut cx = TestAppContext::single();
+    let screen = Place::Screen {
+        environment: "00000000-0000-4000-8000-000000000102".into(),
+        id: "00000000-0000-4000-8000-000000000501".into(),
+    };
+    let (_, cx) = open(workspace("screens"), screen, &mut cx);
+    cx.update(|_, cx| look::set("top.tabs", false, cx));
+    takes_no_other(WHOLE, cx);
+    assert!(place("screen/more", cx).is_some(), "no screen shows");
+}
+
+/// What is free of the head of a chat moves the window, and the other button of the mouse opens the menu of the chat
+/// on all of it, whatever it is pressed on.
+#[gpui_kit::test]
+fn the_head_of_a_chat_moves_the_window_and_has_its_menu_everywhere(cx: &mut TestAppContext) {
+    let (_, cx) = open(started(), Place::Chat(STARTED.into()), cx);
+    cx.simulate_resize(size(px(1900.), px(900.)));
+    settle(cx);
+    let menu_at = |at: Point<Pixels>, cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        settle(cx);
+        // What was pressed can be customized from that menu, and not from the one of the button "…".
+        let opened = reads(cx)
+            .iter()
+            .any(|line| line == "MenuItem Customize this");
+        keys("escape", cx);
+        opened
+    };
+    let [by, first] = ["of-chat", "archive"].map(|name| place(name, cx).expect(name));
+    let free = point((by.right() + first.left()) / 2., first.center().y);
+    assert_eq!(area(free, cx), Some(WindowControlArea::Drag), "{free:?}");
+    assert!(menu_at(free, cx), "the free part has no menu");
+    let controls = [
+        "project",
+        "name",
+        "branch",
+        "of-chat",
+        "archive",
+        "more",
+        "side-panel",
+    ];
+    for name in controls {
+        let at = place(name, cx).expect(name).center();
+        assert_eq!(area(at, cx), None, "{name}");
+        assert!(menu_at(at, cx), "{name} has no menu");
+    }
+    click("name", cx);
+    let field = place("naming", cx).expect("the field").center();
+    assert_eq!(area(field, cx), None);
+    keys("escape", cx);
+    // Where no sidebar stands beside it a button there shows the list, and in a narrow window it leads back to it.
+    cx.update(|_, cx| {
+        look::set("side.kind", "hidden", cx);
+        look::set("top.tabs", false, cx);
+    });
+    for wide in [1900., 560.] {
+        cx.simulate_resize(size(px(wide), px(900.)));
+        settle(cx);
+        let list = place("to-list", cx).expect("the way to the list").center();
+        assert_eq!(area(list, cx), None, "{wide} wide");
+        assert!(menu_at(list, cx), "it has no menu, {wide} wide");
+    }
+    click("to-list", cx);
+    assert!(place("chat/head", cx).is_none(), "it leads nowhere");
 }
 
 /// A head that has a row of tabs beside the window's buttons, with what closes what it is of.

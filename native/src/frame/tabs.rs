@@ -317,12 +317,14 @@ fn tab_menu(id: u64, at: gpui_kit::Point<Pixels>, window: &mut Window, cx: &mut 
     );
 }
 
-/// The button that shows the list where none stands at the side.
+/// The button that shows the list where none stands at the side. A head that moves the window occludes it, as its
+/// other controls.
 pub fn to_list(window: &Window, cx: &App) -> Option<El> {
     let fit = Fit::of(window);
     let frame = cx.model().frame.clone();
     if fit.phone() {
-        return Some(ib("arrow-left", "Back").press(move |_, _, cx| {
+        let back = ib("arrow-left", "Back").key("to-list");
+        return Some(back.press(move |_, _, cx| {
             frame.update(cx, |frame, cx| {
                 frame.deep = false;
                 cx.notify();
@@ -334,7 +336,6 @@ pub fn to_list(window: &Window, cx: &App) -> Option<El> {
         ib("menu", "Chats")
             .key("to-list")
             .class_if(on, "is-on")
-            .occlude()
             .press(move |_, _, cx| {
                 frame.update(cx, |frame, cx| {
                     frame.drawer = !frame.drawer;
@@ -419,7 +420,7 @@ impl Render for TopTabs {
         let laid = self.laid.clone();
         el("div.toptabs-in")
             .lies(move |bounds, _, _| laid.borrow_mut().bar = bounds)
-            .children(to_list(window, cx))
+            .children(to_list(window, cx).map(|own| own.occlude()))
             .child(
                 el("div.tt-strip")
                     .key("tabs-strip")

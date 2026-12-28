@@ -327,6 +327,7 @@ impl Render for ChatPage {
                 (fit.phone(), fit.slim()),
                 frame::tabbed(window, cx),
                 window.is_maximized(),
+                cx.has_active_drag(),
             );
             let draw = move |page: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 let row = cx.model().workspace.read(cx).row(&id).cloned();

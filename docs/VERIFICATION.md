@@ -1,5 +1,30 @@
 # Verification — 2026-09-08
 
+## The sidebar closes up right away, on 2.0 — 2026-12-28
+
+The user, on 2.0.3: "I noticed that the left panel still keeping the layout wrong or with big holes for a long time before correcting itself, can you investigate and fix that?"
+
+- Cause: what left the list by itself, as a sub-agent or a started chat that ended, left its room blank until its reader went elsewhere: the pointer left the list, another chat showed, or the window was left. With the pointer over the chat none of that came, so nothing closed what ended meanwhile, and a pointer that rested in the list kept such room as well, and with it what had come atop out of sight. That it lasted was a choice of an earlier session, which even had a test hold it ("nothing moves by itself however long room was left"), and not the user's.
+- Measured on their own chats: the list of 24 to 27 December, 972 states in 81.5 hours, went through its own code with the pointer over the chat, and another chat shown whenever they wrote in one. Room was blank 54, 74 and 48% of the time in the three stretches, 42 to 62 pixels on average and up to 336, half of the times for more than 5 to 7 minutes and once for more than 6 hours. Pictured as it was at 10:29 on 25 December, 15 sub-agents later, the hole is seven rows high.
+- Now (`native/src/sidebar/list`; the rules are in `.claude/rules/sidebar.md`) the list keeps its lines where they are for whoever uses it alone: for three seconds from the last they did in it with the pointer, the wheel or the keyboard, 0.3 seconds after they left it, and as long as they hold a button down in it or a menu of it is open. At any other moment it is as its lines alone have it. What ends closes up right away, in the 180 ms in which rows slide as ever, from the beginning of the list, or in one that was scrolled around the row at hand, else the first in sight.
+- What that costs, in the same three days: no room is left, and rows move by themselves 13 to 25 times an hour, where it was 9 to 15. Room had spared one movement in three.
+- Found on the way, and mended, all older:
+  - In History by folders a heading was still known by the folder that had stood in its place, so that folding it left a hole.
+  - At 125 and 150%, a list about as high as its view could keep up to half of that blank for good, and one that was scrolled shifted by a part of a pixel as rows above the view came and went.
+  - A row that came under a pointer that rests opened a look at its chat, which nobody had asked for, and a look stayed as the last chat was put away from under it.
+  - What changed during a drag showed only with whatever came next, a drag whose button came up where nobody told of it went on, and a folder that went just before a chat was lifted could end the app.
+  - A window nobody could see slid its rows with its first frame, where it shows the list as it is now.
+- Tests: 51 new ones of the sidebar's 327. One of them has whatever may happen happen by chance to a sidebar with something of each kind, in the whole window at 100, 125 and 150%, looks at every frame whether each row goes straight to its place, and a moment later whether the list is what its lines alone make it, is drawn no more, and stays so laid out anew: 24 runs of 300 such things on the code as it lands, after some 60 on the versions before it. The logic alone went through 2.4 million changes. Each part of the change was left out in turn, and a test noticed all but two, whose work another part does as well.
+- Reviewed by GPT-6.3 Astra at max reasoning, from the request and the diff, and again after each round of mends, seven times: six findings, then eight, nine, eight, eight, five and one. What came with this change is mended, most of it only in versions in between: rows that jumped out of sight and slid back, since the list closed in a second step; a list drawn without end, by a part of a pixel; and room that stayed for good after the window was left. In the last look there was "no new endless redraw or permanent gap".
+- Left as they are, all rare, and all but the last older:
+  - Within the 180 ms in which rows slide, a press may miss the row it was meant for, and a second change may have a row at the edge of the view jump.
+  - During a drag the line of a chat that is deleted meanwhile, or of a sub-agent that ends, is blank, and another button that comes up drops what is dragged.
+  - Another button that is pressed and let go of while the scrollbar is held still lets the list close under that after three seconds.
+- Checks before the push, on Windows 11 beside other chats' builds: all 2,180 tests of `native`, 25 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; and the 439 unit tests that read documents, rules and the window's sources.
+- In real windows, on a desktop nobody sees: `native-window-smoke.mjs`, and `native-started-chats-smoke.mjs` with three real replies of Claude (Haiku), which now has the pointer over the chat as a started chat ends: the chat beneath came up by 42 pixels, a row, as its row left.
+- Choices of mine, not confirmed by the user: three seconds for a pointer that rests, after which the row under it may move where the list is at its beginning; that what ends closes at once and not after a moment, since waiting spares hardly a movement; and that room at the end of a scrolled list stays as long as the pointer is at a row, for whoever puts one chat after another away.
+- Not exercised: a Mac, and a day of real work with it. 1.x's page and the phone have none of this room.
+
 ## What one sends comes into view quickly, on 2.0 — 2026-12-28
 
 The user: "When sending a new message can you scroll quickly rather than slowly (the rest keeps slow as now)".

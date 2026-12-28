@@ -11,6 +11,7 @@
 mod branches;
 pub mod chats;
 pub mod files;
+pub mod making;
 pub mod pulls;
 mod room;
 
@@ -295,6 +296,48 @@ async fn exists(place: &Place, path: &str) -> bool {
     }
 }
 
+async fn is_file(place: &Place, path: &str) -> bool {
+    match place {
+        Place::Here => Path::new(path).is_file(),
+        Place::Wsl(distribution) => wsl_run(distribution, "test", &["-f", path]).await,
+    }
+}
+
+/// What a small file says, where it is there.
+async fn contents(place: &Place, path: &str) -> Option<String> {
+    match place {
+        Place::Here => std::fs::read_to_string(path).ok(),
+        Place::Wsl(_) => {
+            let mut command = command(place, "cat", &[]);
+            command.arg("--").arg(path).stdin(Stdio::null());
+            let output = command.output().await.ok()?;
+            let said = output.status.success().then_some(output.stdout)?;
+            String::from_utf8(said).ok()
+        }
+    }
+}
+
+/// Whether a program works in the folder `path` or below it, as far as Linux tells. Windows moves no such
+/// folder, which tells by itself.
+async fn is_in_use(place: &Place, path: &str) -> bool {
+    const LOOKS: &str = r#"for own in /proc/[0-9]*/cwd; do case "$(readlink "$own")/" in "$1"/*) exit 0;; esac; done; exit 1"#;
+    if cfg!(windows) && *place == Place::Here {
+        return false;
+    }
+    let mut command = command(place, "sh", &[]);
+    command.args(["-c", LOOKS, "sh", path]).stdin(Stdio::null());
+    let output = command.output().await;
+    output.is_ok_and(|output| output.status.success())
+}
+
+/// Removes a folder that holds nothing, and no other.
+async fn remove_empty(place: &Place, path: &str) -> bool {
+    match place {
+        Place::Here => std::fs::remove_dir(path).is_ok(),
+        Place::Wsl(distribution) => wsl_run(distribution, "rmdir", &["--", path]).await,
+    }
+}
+
 async fn copy_file(place: &Place, from: &str, to: &str) -> bool {
     match place {
         Place::Here => std::fs::copy(from, to).is_ok(),
@@ -520,11 +563,27 @@ fn copy_included(top: &Path, roots: &[String], files: &[u8]) -> Result<(), Strin
                 std::fs::create_dir_all(parent)
                     .map_err(|_| format!("Cannot copy {name} into a worktree."))?;
             }
-            std::fs::copy(&source, &target)
+            copy_whole(&source, root, &target)
                 .map_err(|_| format!("Cannot copy {name} into a worktree."))?;
         }
     }
     Ok(())
+}
+
+/// Where a file is copied to first that goes to the worktree at `root`, as worktree-include.sh has it.
+fn beside(root: &str) -> String {
+    format!("{root}.copying")
+}
+
+/// Copies a file to `target` in the worktree at `root` so that no half of it is ever there, whatever ends
+/// the app meanwhile: it is written beside the worktree, on the same disk, and moved in whole.
+fn copy_whole(source: &Path, root: &str, target: &Path) -> std::io::Result<()> {
+    let beside = beside(root);
+    let copied = std::fs::copy(source, &beside).and_then(|_| std::fs::rename(&beside, target));
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    copied
 }
 
 fn record_file(records: &Path, comparison_id: &str) -> Result<PathBuf, String> {
@@ -1033,38 +1092,55 @@ async fn remove_trees(place: &Place, base: &str, record: &mut Record) -> Option<
     failed
 }
 
+/// Has the worktree a reply's chat works in there, which is made beside whatever else the reply waits for
+/// first, and answers what the reply learns about it. None for one that works in no folder.
+pub fn for_reply(
+    app: &crate::App,
+    request: &crate::providers::RunRequest,
+) -> Option<tokio::task::JoinHandle<Result<Option<String>, String>>> {
+    if !request.tools_enabled() || request.conversation_id.is_none() {
+        return None;
+    }
+    let (app, location, own) = (
+        app.clone(),
+        request.location.clone()?,
+        request.own_worktree.clone(),
+    );
+    Some(crate::runtime::spawn(crate::panics::caught(async move {
+        chats::restore(&app, &location, own.as_ref()).await?;
+        Ok(note(&data(&app)?, &location))
+    })))
+}
+
 /// What a reply learns when it works in a worktree this app made, a comparison's or its chat's
 /// own, read from this computer's record of them, never from the window.
-pub fn note(data: &Path, location: &crate::folders::ChatLocation) -> Option<String> {
+fn note(data: &Path, location: &crate::folders::ChatLocation) -> Option<String> {
     comparison_note(data, location).or_else(|| chats::note(data, location))
 }
 
 fn comparison_note(data: &Path, location: &crate::folders::ChatLocation) -> Option<String> {
-    let entries = std::fs::read_dir(data.join("worktrees")).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
-        let Ok(Some(record)) = read(&path) else {
-            continue;
-        };
-        if record.environment_id != location.environment_id {
-            continue;
-        }
-        let place = Place::of(&record);
-        if let Some(tree) = record
-            .worktrees
-            .iter()
-            .find(|tree| !tree.removed && place.inside(&location.path, &tree.root))
-        {
-            return Some(format!(
-                "This conversation is one run of a comparison: the same task runs several times, each in a git worktree of its own. This one works on branch {}, made from a snapshot of {} with its uncommitted changes. Keep all work in this worktree: don't push, merge, rebase or switch branches, and don't change {} or other worktrees.",
-                tree.branch, record.source, record.source
-            ));
-        }
-    }
-    None
+    let records = data.join("worktrees");
+    let (source, tree) = run_at(&records, &location.environment_id, &location.path)?;
+    (!tree.removed).then(|| format!(
+        "This conversation is one run of a comparison: the same task runs several times, each in a git worktree of its own. This one works on branch {}, made from a snapshot of {source} with its uncommitted changes. Keep all work in this worktree: don't push, merge, rebase or switch branches, and don't change {source} or other worktrees.",
+        tree.branch
+    ))
+}
+
+/// The worktree a comparison's run works in at `path`, or did, with the folder that was compared.
+fn run_at(records: &Path, environment_id: &str, path: &str) -> Option<(String, Tree)> {
+    let entries = std::fs::read_dir(records).ok()?;
+    let files = entries.flatten().map(|entry| entry.path());
+    files
+        .filter(|file| file.extension().and_then(|e| e.to_str()) == Some("json"))
+        .filter_map(|file| read(&file).ok().flatten())
+        .filter(|record| record.environment_id == environment_id)
+        .find_map(|record| {
+            let place = Place::of(&record);
+            let mut trees = record.worktrees.into_iter();
+            let own = trees.find(|tree| place.inside(path, &tree.root))?;
+            Some((record.source, own))
+        })
 }
 
 #[cfg(test)]

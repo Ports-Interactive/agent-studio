@@ -570,6 +570,7 @@ pub async fn manage(
         .map(|l| crate::folders::environment_distribution(&app, &l.environment_id))
         .transpose()?
         .flatten();
+    crate::worktrees::making::ready_at(&app, location.as_ref()).await;
     crate::profiles::scope(profile, async move {
         let scope = format!(
             "{}:{}",

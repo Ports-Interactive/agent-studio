@@ -1,6 +1,6 @@
 //! The files of a chat's project, for the map of where it read and wrote, and one of them whole. Both
 //! are read where the chat runs, and only within its folder.
-use super::{command, git, Place};
+use super::{command, git, making, Place};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::process::Stdio;
@@ -127,10 +127,12 @@ pub async fn manage(
     match request {
         Request::List { path } => {
             crate::folders::validate_path(&path, linux)?;
+            making::ready(&app, &environment_id, &path).await;
             Ok(json!(lines(&place, &path).await?))
         }
         Request::Read { path, file } => {
             crate::folders::validate_path(&path, linux)?;
+            making::ready(&app, &environment_id, &path).await;
             Ok(json!(read(&place, path, file).await?))
         }
     }

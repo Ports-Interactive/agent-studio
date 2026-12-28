@@ -11,7 +11,8 @@ The controls are `src/lib/components/ChatStart.svelte`, in the composer's row, t
 `src/routes/+page.svelte`, and what devices and computers say to each other
 `src/lib/chat-worktrees.ts`. The computer that has the folder does the work, in
 `src-tauri/core/src/worktrees/branches.rs` and `chats.rs`, over the git and WSL handling that comparisons
-use (`src-tauri/core/src/worktrees.rs`, [COMPARISONS.md](COMPARISONS.md)).
+use (`src-tauri/core/src/worktrees.rs`, [COMPARISONS.md](COMPARISONS.md)). In 2.0's window they are
+`native/src/worktrees/`.
 
 ## Choosing
 
@@ -64,7 +65,8 @@ sent, by its name. One the repository has no more gives way to the folder's own 
   the folder's own branch says where the chats without a worktree start.
 
 A message sent before the folder's repository was read waits for the reading, which alone tells where
-the folder is.
+the folder is. Where that fails, a branch or a worktree that was asked for is not passed over: the
+message stays in the composer, with the reason.
 
 A draft goes on from the branch it began with (`lastBranch` of its scratch chat), whatever is chosen
 for others meanwhile, through a restart and on other devices too.
@@ -93,19 +95,63 @@ a program holds one of them open, are brought back, and so is what was stashed o
 
 ## Starting in a worktree
 
-With Worktree on, sending the first message makes a `git worktree` on a branch of its own, called
+With Worktree on, the first message starts its chat in a `git worktree` on a branch of its own, called
 `agent-studio/` and the message's first words with the start of the chat's id, such as
 `agent-studio/fix-the-login-1a2b3c`. It starts at the branch chosen, or where its remote has it when
 that is further along as last fetched, and follows no remote branch. The folder keeps its branch and
 its uncommitted changes. Files the repository's `.worktreeinclude` names, such as `.env`, are
-copied, as Claude Code copies them.
+copied, as Claude Code copies them, each beside the worktree first, so that no half of one is ever in
+it.
 
 Worktrees live in app data, `worktrees/<repository>/<name>` (`~/.local/share/<identifier>/worktrees/`
 inside a WSL distribution), never in the repository, where a dev server watching it would react.
 Settings → Worktrees can keep new ones on another disk instead (below).
 
-While it is made, the composer says so, with Cancel, which removes what was made. The reader may
-leave the chat meanwhile: it starts out of sight. A failure keeps the message and says why.
+### The chat shows at once
+
+A press on Send shows a chat in a worktree as any other, with its message and its reply under way
+(requested 2026-12-28: "When creating a worktree or a chat, can it be immediate, so it feels more
+responsive? (you can still create the worktree in the background, and just show it as loading (doesn't
+even need to show a special status, it should be similar to the booting up a new session))"). Until
+then the message stayed in the composer, under Making the worktree…, for as long as git took: seconds
+for a repository of a few thousand files, minutes for one of many GB. Its reply says nothing of a
+worktree, and looks like any whose CLI starts.
+
+- **The chat is an ordinary one from its first moment.** Beside its branches, the computer that has
+  the folder tells where a chat's worktree of it goes (`apart`: what stands before and after its
+  name), and a window knows that name, from the message and the chat's id (`named` in `chats.rs`, which
+  2.0's window calls, and `worktreeAt` in `src/lib/chat-worktrees.ts`). So the chat has its folder and its
+  `worktree` as it is made, for good, and is saved, synced and sent as every other.
+- **Its first reply has the worktree made.** The reply's request says what the chat asked for
+  (`own_worktree`), and the computer that runs it makes it before the CLI starts, beside what a reply
+  reads first (`worktrees::for_reply`): it counts as the reply's start-up. It makes one only under the
+  name of that id and in the folders the app keeps worktrees in, the ones it removes them from, and
+  finds out about the branch, the folder in it and the room before it writes anything (`plan`).
+  Whatever reads the chat's folder there meanwhile, such as its files, a console, Model context or its
+  branch, waits for it (`making::ready`).
+- **It is made once**, however many wait for it, and goes on though none does. Stop ends the reply at
+  once and leaves the worktree to the chat's next message; a chat that is deleted takes it along as
+  soon as git let go of it.
+- **One that could not be made** ends the reply with the reason: git's, that its branch is gone, or
+  that it does not fit. Retry or the next message has it made anew.
+- **An app that ends while git works** goes on at the chat's next message with a worktree that git
+  finished by itself, waits for one git is still at, and makes anew what it left half done. What stands
+  there is the app's only while the worktree's record says that it was being made (`making`) and git
+  answers there for that repository and branch (`stands`). Anything else, as what somebody put where a
+  worktree was removed, stays: the chat's next message says that it is there, and deleting the chat
+  leaves it, another worktree of the same repository with its files too.
+
+An app of before 2.0.5 does not tell where a worktree goes, so a chat on such a computer starts as
+every one did: the composer says that the worktree is being made, with Cancel, which removes what was
+made. The reader may leave the chat meanwhile, which then starts out of sight, and a failure keeps the
+message and says why. A folder that is put on another branch still comes before its chat as well,
+since that may have a question for its reader, and so does Move to a worktree, in the menu of a chat's
+branch in 2.0: a chat that cannot have one stays where it is.
+
+The window that would hold a new chat until its computer said where it works was tried first that day
+and given up: a chat that shows, but is neither saved nor synced and has no folder yet, met everything
+else a chat can do in the meantime (its drafts, its queue, Stop, Retry, a fork, a restart), and two
+reviews found 38 faults, nearly all of them there.
 
 ## Room for worktrees
 
@@ -180,8 +226,9 @@ app and the relay to know of them.
 
 ## Not yet
 
-- Making a new branch to start on, or fetching before a start.
+- Fetching before a start.
 - Submodules, which git leaves empty in a new worktree.
 - A setup command, such as `npm ci`, before a chat starts.
-- Moving a chat that has begun into a worktree.
 - Workflow steps that start in worktrees.
+- In 1.x's window and the Viewer: making a new branch to start on, and moving a chat that has begun
+  into a worktree, both of which 2.0's window does.

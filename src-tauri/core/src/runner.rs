@@ -557,6 +557,11 @@ async fn run_reply(
     connection_id: Option<String>,
     adopted: Option<crate::pool::Process>,
 ) -> Result<String, String> {
+    // A turn the CLI began by itself runs in its folder already.
+    let worktree = match adopted {
+        Some(_) => None,
+        None => crate::worktrees::for_reply(&app, &request),
+    };
     let usage_revision = AtomicU64::new(0);
     let changes = Arc::new(Mutex::new(None));
     let recorded_changes = changes.clone();
@@ -759,19 +764,33 @@ async fn run_reply(
             .await
         }
         None => {
-            crate::wsl::waiting(
-                note,
-                crate::panics::caught(execute(
-                    app.clone(),
+            let turn = async {
+                let mut request = request;
+                if let Some(worktree) = worktree {
+                    // Stopped, the reply leaves it to its chat's next one.
+                    request.worktree = tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => {
+                            return Ok(("cancelled".into(), String::new()));
+                        }
+                        made = worktree => made.map_err(|_| "Git stopped unexpectedly.")??,
+                    };
+                }
+                let (app, cancel) = (app.clone(), cancel.clone());
+                let output = Some(output.clone());
+                let questions = Some(questions);
+                execute(
+                    app,
                     request,
-                    Some(output.clone()),
-                    cancel.clone(),
+                    output,
+                    cancel,
                     "chat-runtime",
-                    Some(questions),
+                    questions,
                     adopter,
-                )),
-            )
-            .await
+                )
+                .await
+            };
+            crate::wsl::waiting(note, crate::panics::caught(turn)).await
         }
     }
     .map(|(status, _)| status);
@@ -900,13 +919,6 @@ pub(crate) async fn execute(
         .join(directory);
     std::fs::create_dir_all(&root)
         .map_err(|_| "Cannot create the conversation runtime directory")?;
-    // A chat's worktree, or a comparison run's, is there before the reply, which learns about it.
-    if request.tools_enabled() && request.conversation_id.is_some() {
-        if let (Some(data), Some(location)) = (root.parent(), &request.location) {
-            crate::worktrees::chats::restore(data, location).await?;
-            request.worktree = crate::worktrees::note(data, location);
-        }
-    }
     // Stop ends a reply still waiting for its CLI to be found, as in a WSL distribution that
     // starts nothing (`wsl::answered`).
     let exe = tokio::select! {

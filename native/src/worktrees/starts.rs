@@ -1,7 +1,8 @@
 //! Where new chats start (docs/WORKTREES.md): the repositories of their folders as their computers last
 //! read them (src/lib/repositories.svelte.ts), the branch and the worktree chosen for the new chat
 //! being written, and what is prepared before its first message goes (`prepareStart` in
-//! src/routes/+page.svelte).
+//! src/routes/+page.svelte). A chat in a worktree of its own goes at once: it works where that will be,
+//! which its computer makes as the chat's first reply begins.
 use super::{
     removal::Leaving,
     repository::{self, Changes, Repository, Switched, worktree_name},
@@ -16,6 +17,7 @@ use crate::{
         settings::{LastBranch, Worktree, list_of, object_of},
     },
 };
+use agent_studio_core::worktrees::chats::{BRANCHES, named};
 use futures::{FutureExt, channel::oneshot, future::Shared};
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Task, WeakEntity,
@@ -86,6 +88,30 @@ struct Begun {
     chosen: Option<SharedString>,
     last: Option<LastBranch>,
     name: String,
+}
+
+impl Begun {
+    /// Its start in a worktree of its own, where what is known of its repository says where that goes.
+    fn in_its_own(&self, known: &Repository) -> Option<Prepared> {
+        let goes = known.apart.as_ref()?;
+        let called = named(&self.name, &self.id).ok()?;
+        let (chosen, last) = (self.chosen.as_ref(), self.last.as_ref());
+        let asked = repository::asked(Some(known), true, chosen, last);
+        let path = format!("{}{called}{}", goes.before, goes.after);
+        Some(Prepared {
+            id: Some(self.id.clone()),
+            location: Location {
+                path: path.into(),
+                ..self.folder.clone()
+            },
+            worktree: Some(Worktree {
+                id: Some(self.id.clone()),
+                folder: self.folder.path.clone(),
+                branch: format!("{BRANCHES}{called}").into(),
+                base: known.starting(asked.as_deref()).cloned(),
+            }),
+        })
+    }
 }
 
 pub(super) struct Starts {
@@ -368,6 +394,10 @@ impl Starts {
             last: scratch.last_branch,
             name: worktree_name(text),
         };
+        let known = self.known.get(&begun.folder.key()).filter(|_| apart);
+        if let Some(prepared) = known.and_then(|known| begun.in_its_own(&known.repository)) {
+            return Task::ready(Ok(Some(prepared)));
+        }
         let status = match (&asked, apart) {
             (Some(branch), false) => format!("Switching to {branch}…").into(),
             _ => SharedString::from("Making the worktree…"),
@@ -455,13 +485,26 @@ async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) ->
         let wanted = starts.update(cx, |starts, _| starts.wants(begun));
         wanted.unwrap_or(false)
     };
+    let in_place = || Ok(Some(Prepared::in_place(folder.clone())));
+    let repository = match repository {
+        Some(repository) => repository,
+        // A worktree or a branch that was chosen is not passed over where it could not be read: its
+        // computer is asked again, and says why.
+        None if begun.apart || begun.chosen.is_some() => {
+            let again = cx.update(|cx| repository::read(&folder.environment_id, &folder.path, cx));
+            Arc::new(again.await?)
+        }
+        None => return in_place(),
+    };
     if !wanted(cx) {
         return Ok(None);
     }
-    let in_place = || Ok(Some(Prepared::in_place(folder.clone())));
-    let Some(repository) = repository.filter(|repository| repository.repository) else {
+    if !repository.repository {
         return in_place();
-    };
+    }
+    if let Some(prepared) = begun.in_its_own(&repository).filter(|_| begun.apart) {
+        return Ok(Some(prepared));
+    }
     // So the one last chosen may hold no longer.
     let (chosen, last) = (begun.chosen.as_ref(), begun.last.as_ref());
     let asked = repository::asked(Some(&repository), begun.apart, chosen, last);

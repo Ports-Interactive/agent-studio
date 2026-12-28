@@ -4,7 +4,16 @@
 //! user chose for worktrees, never in the repository, and stays until its chat is deleted or its
 //! reader removes it. This computer records the worktrees it made, so a window names one by its
 //! id, never by a path.
-use super::{branches, exists, git, remove_folder, text, Place};
+//!
+//! A chat shows as soon as it is sent, before its worktree is there. The window knows where that goes
+//! from what it read of the folder (`apart`), so the chat works there from the start and keeps what it
+//! asked for, and the reply that finds nothing there has it made first (`restore`), as it has one made
+//! again that was removed while its chat stayed.
+use super::{
+    beside, branches, contents, exists, git, is_file, is_in_use, made_here,
+    making::{self, Makings},
+    remove_empty, remove_file, remove_folder, room, text, Place,
+};
 use crate::folders::ChatLocation;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -77,16 +86,43 @@ struct Record {
     root: String,
     /// The branch made with it.
     branch: String,
-    /// Removed while its chat stays: the chat's next reply makes it again, on the branch it was
-    /// on by then.
+    /// It is not there, or not whole: it was removed while its chat stays, or is yet to be made.
+    /// The chat's next reply makes it, on the branch it was on by then.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     removed: bool,
+    /// It is being made, or was as the app ended: only then is what stands at its folder this app's
+    /// though it is `removed`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    making: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     on: Option<String>,
     /// Its chat is gone, but something still used its folder: the next start of the app removes
     /// it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     ending: bool,
+}
+
+/// The worktree a chat works in, as the chat keeps it (`worktree` in src/lib/domain.ts).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Own {
+    /// None for a worktree of the user's own.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The folder the chat was started in.
+    pub folder: String,
+    pub branch: String,
+    /// The branch it starts from: none for a folder on no branch.
+    #[serde(default)]
+    pub base: Option<String>,
+}
+
+/// Where a chat's worktree of a folder goes: what that is called stands between the two, which makes the
+/// folder the chat works in.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Apart {
+    pub before: String,
+    pub after: String,
 }
 
 impl Record {
@@ -196,7 +232,14 @@ pub async fn manage(
     let answer = match request {
         Request::Branches { path } => {
             folder(&path)?;
-            serde_json::to_value(branches::list(&place, &path).await?)
+            making::ready(&app, &environment_id, &path).await;
+            let (listed, apart) = tokio::join!(branches::list(&place, &path), async {
+                let base = super::new_base(&app, &place).await.ok()?;
+                apart(&place, &base, &path).await
+            });
+            let mut listed = listed?;
+            listed.apart = apart.filter(|_| listed.repository);
+            serde_json::to_value(listed)
         }
         Request::Switch {
             path,
@@ -204,6 +247,7 @@ pub async fn manage(
             changes,
         } => {
             folder(&path)?;
+            making::ready(&app, &environment_id, &path).await;
             let switched = branches::switch(&place, &path, &branch, changes).await?;
             let mut answer = serde_json::to_value(&switched);
             // A chat on a branch another chat's worktree has shares that worktree.
@@ -218,6 +262,7 @@ pub async fn manage(
         }
         Request::Branch { path, name } => {
             folder(&path)?;
+            making::ready(&app, &environment_id, &path).await;
             branches::begin(&place, &path, &name).await?;
             serde_json::to_value(())
         }
@@ -228,20 +273,17 @@ pub async fn manage(
             name,
         } => {
             folder(&path)?;
+            making::ready(&app, &environment_id, &path).await;
             let base = super::new_base(&app, &place).await?;
-            let made = create(
-                &records,
-                &base,
-                place,
-                New {
-                    environment_id,
-                    folder: path,
-                    id,
-                    branch,
-                    name,
-                },
-            )
-            .await?;
+            let new = New {
+                environment_id,
+                folder: path,
+                called: named(&name, &id)?,
+                id,
+                branch,
+                goes: Goes::In(base.clone()),
+            };
+            let made = create(&Makings::of(&app), &records, &base, place, new).await?;
             serde_json::to_value(made)
         }
         Request::Inspect { id } => {
@@ -257,7 +299,9 @@ pub async fn manage(
             forget,
         } => {
             let base = super::base(&app, &place).await?;
-            remove(&records, &base, &environment_id, &id, discard, forget).await?;
+            let makings = Makings::of(&app);
+            let asked = Removal { discard, forget };
+            remove(&makings, &records, &base, &environment_id, &id, asked).await?;
             Ok(serde_json::Value::Null)
         }
     };
@@ -270,75 +314,75 @@ struct New {
     folder: String,
     id: String,
     branch: Option<String>,
-    name: String,
+    /// What its folder is called, and its branch after `agent-studio/`.
+    called: String,
+    goes: Goes,
 }
 
-async fn create(records: &Path, base: &str, place: Place, new: New) -> Result<Created, String> {
-    let file = record_file(records, &new.id)?;
+/// Where it goes.
+enum Goes {
+    /// To the worktrees of its repository in this folder.
+    In(String),
+    /// Where its chat works, which is within one of the app's own folders, such as `base`.
+    To { folder: String, base: String },
+}
+
+/// What the branches of chats' worktrees begin with.
+pub const BRANCHES: &str = "agent-studio/";
+
+/// What the worktree `id` is called after `name`, as its folder and its branch are: a window tells by it
+/// where the chat works (`Apart`; `worktreeAt` in src/lib/chat-worktrees.ts, change both together).
+pub fn named(name: &str, id: &str) -> Result<String, String> {
+    uuid::Uuid::parse_str(id).map_err(|_| "Invalid worktree id")?;
     let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
-    if new.name.is_empty() || !new.name.chars().all(plain) || new.name.starts_with('-') {
+    if name.is_empty() || !name.chars().all(plain) || name.starts_with('-') {
         return Err("Invalid worktree name".into());
     }
-    std::fs::create_dir_all(records).map_err(|_| "Cannot prepare the worktrees folder.")?;
-    if file.exists() {
-        return Err("This chat already has its worktree.".into());
-    }
-    let repository = branches::read(&place, &new.folder)
-        .await?
-        .ok_or(branches::NOT_A_REPOSITORY)?;
-    let (start, base_name) = start(&place, &repository, new.branch.as_deref()).await?;
-    let named = base_name.clone().unwrap_or_else(|| start[..7].to_string());
-    repository.check_folder(&place, &start, &named).await?;
-    let git_folder = text(
-        &place,
-        &repository.top,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        &[],
-    )
-    .await?;
-    let called = format!(
-        "{}-{}",
-        new.name.trim_end_matches('-'),
-        &new.id.replace('-', "").to_lowercase()[..6]
-    );
-    let record = Record {
-        version: VERSION,
-        environment_id: new.environment_id,
-        distribution: match &place {
-            Place::Here => None,
-            Place::Wsl(distribution) => Some(distribution.clone()),
-        },
-        root: place.join(base, &format!("{}/{called}", repository_name(&git_folder))),
-        branch: format!("agent-studio/{called}"),
-        folder: new.folder,
-        prefix: repository.prefix,
-        repository: git_folder,
-        base: base_name,
-        start,
-        removed: false,
-        on: None,
-        ending: false,
-    };
-    // A folder or branch of that name is someone else's: nothing of it is touched.
-    if exists(&place, &record.root).await
-        || is_branch(&place, &record.repository, &record.branch).await
-    {
-        return Err(format!("{} or its branch already exists.", record.root));
-    }
-    // Recorded before it is made, so a removal finds whatever a failure leaves.
-    save(&file, &record)?;
-    if let Err(error) = add(&place, &record).await {
+    let digits = &id.replace('-', "").to_lowercase()[..6];
+    Ok(format!("{}-{digits}", name.trim_end_matches('-')))
+}
+
+/// Where a chat's worktree of `folder` goes, in a folder of its repository's within `base`.
+async fn apart(place: &Place, base: &str, folder: &str) -> Option<Apart> {
+    let asked = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+        "--show-prefix",
+    ];
+    let said = text(place, folder, &asked, &[]).await.ok()?;
+    let mut lines = said.lines();
+    let repository = repository_name(lines.next()?);
+    let called = "\0";
+    let root = place.join(base, &format!("{repository}/{called}"));
+    let whole = place.join(&root, lines.next().unwrap_or_default());
+    let (before, after) = whole.split_once(called)?;
+    Some(Apart {
+        before: before.into(),
+        after: after.into(),
+    })
+}
+
+/// Makes a worktree for a window that asks for one, before it answers.
+async fn create(
+    makings: &Makings,
+    records: &Path,
+    base: &str,
+    place: Place,
+    new: New,
+) -> Result<Created, String> {
+    let (file, record) = plan(records, &place, new).await?;
+    let made = make(makings, base, &file, &record, true).await;
+    if let Err(error) = made {
         // A chat that could not start leaves nothing behind.
         if dismantle(&place, base, &record).await.is_ok() {
             let _ = std::fs::remove_file(&file);
         } else {
-            let _ = save(
-                &file,
-                &Record {
-                    ending: true,
-                    ..record
-                },
-            );
+            let ending = Record {
+                ending: true,
+                ..record
+            };
+            let _ = save(&file, &ending);
         }
         return Err(error);
     }
@@ -347,6 +391,201 @@ async fn create(records: &Path, base: &str, place: Place, new: New) -> Result<Cr
         branch: record.branch,
         base: record.base,
     })
+}
+
+/// What the worktree `new` starts from and where it goes, recorded as one that is yet to be made: all
+/// that can keep it from being made is found out before anything of it is.
+async fn plan(records: &Path, place: &Place, new: New) -> Result<(PathBuf, Record), String> {
+    let file = record_file(records, &new.id)?;
+    std::fs::create_dir_all(records).map_err(|_| "Cannot prepare the worktrees folder.")?;
+    if file.exists() {
+        return Err("This chat already has its worktree.".into());
+    }
+    let repository = branches::read(place, &new.folder)
+        .await?
+        .ok_or(branches::NOT_A_REPOSITORY)?;
+    let (start, base_name) = start(place, &repository, new.branch.as_deref()).await?;
+    let named = base_name.clone().unwrap_or_else(|| start[..7].to_string());
+    repository.check_folder(place, &start, &named).await?;
+    let git_folder = text(
+        place,
+        &repository.top,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        &[],
+    )
+    .await?;
+    let called = new.called;
+    let root = match new.goes {
+        Goes::In(base) => place.join(&base, &format!("{}/{called}", repository_name(&git_folder))),
+        Goes::To { folder, base } => {
+            let root = root_of(place, &folder, &called, &repository.prefix);
+            root.filter(|root| made_here(place, &base, root))
+                .ok_or_else(|| format!("{folder} is no place for this chat's worktree."))?
+        }
+    };
+    let record = Record {
+        version: VERSION,
+        environment_id: new.environment_id,
+        distribution: match place {
+            Place::Here => None,
+            Place::Wsl(distribution) => Some(distribution.clone()),
+        },
+        root,
+        branch: format!("{BRANCHES}{called}"),
+        folder: new.folder,
+        prefix: repository.prefix,
+        repository: git_folder,
+        base: base_name,
+        start,
+        removed: true,
+        making: true,
+        on: None,
+        ending: false,
+    };
+    // A folder or branch of that name is someone else's: nothing of it is touched.
+    if exists(place, &record.root).await
+        || is_branch(place, &record.repository, &record.branch).await
+    {
+        return Err(format!("{} or its branch already exists.", record.root));
+    }
+    room::check(place, &record.repository, &record.start, 1, &record.root).await?;
+    // Recorded before it is made, so a removal finds whatever a failure leaves.
+    save(&file, &record)?;
+    Ok((file, record))
+}
+
+/// The top folder of the worktree `called` so, where `folder` is the folder `prefix` of it.
+fn root_of(place: &Place, folder: &str, called: &str, prefix: &str) -> Option<String> {
+    let end = folder.find(called)? + called.len();
+    let root = &folder[..end];
+    let whole = place.join(root, prefix);
+    (place.inside(folder, &whole) && place.inside(&whole, folder)).then(|| root.to_owned())
+}
+
+/// Has the worktree of `record` made, unless it is being made already: for the `first` time, where
+/// nothing of it is there, or again.
+fn make(makings: &Makings, base: &str, file: &Path, record: &Record, first: bool) -> making::Made {
+    let own = (
+        record.environment_id.as_str(),
+        record.place(),
+        &*record.root,
+    );
+    let (base, file_of) = (base.to_owned(), file.to_owned());
+    makings.make(file, own, async move {
+        // As it is recorded by now: forgotten, nothing is to be made.
+        let Some(mut record) = read(&file_of)? else {
+            return Ok(());
+        };
+        let place = record.place();
+        if first {
+            add(&place, &base, &record).await?;
+        } else {
+            add_again(&place, &base, &file_of, &mut record).await?;
+        }
+        made(&file_of, record)
+    })
+}
+
+/// It is there, all of it.
+fn made(file: &Path, mut record: Record) -> Result<(), String> {
+    (record.removed, record.making, record.on) = (false, false, None);
+    save(file, &record)
+}
+
+/// Makes a worktree again. What git left of one that was being made as the app ended goes first, unless
+/// it is whole: git goes on with it by itself, which this waits for. What somebody else put there since
+/// stays.
+async fn add_again(
+    place: &Place,
+    base: &str,
+    file: &Path,
+    record: &mut Record,
+) -> Result<(), String> {
+    let mut waits = WAITS.into_iter();
+    loop {
+        let Some(wait) = waits.next() else {
+            return Err(format!("Something still uses {}.", record.root));
+        };
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        match stands(place, record).await {
+            Stands::Nothing => break,
+            Stands::Whole => return bring_included(place, record).await,
+            Stands::Half => {
+                let is_over = !is_in_use(place, &record.root).await;
+                if is_over && take_away(place, base, &record.root).await {
+                    break;
+                }
+            }
+            // An empty folder is in nobody's way.
+            Stands::Other if remove_empty(place, &record.root).await => break,
+            Stands::Other => return Err(format!("{} holds something else now.", record.root)),
+        }
+    }
+    // A folder deleted by hand leaves git's record of it.
+    forget(place, record).await;
+    let from = match branch_to_add(place, record).await {
+        Some(branch) => format!("refs/heads/{branch}"),
+        None => record.start.clone(),
+    };
+    room::check(place, &record.repository, &from, 1, &record.root).await?;
+    if !record.making {
+        (record.removed, record.making) = (true, true);
+        save(file, record)?;
+    }
+    add(place, base, record).await
+}
+
+/// What stands where a worktree is that its record says is not there, or not whole.
+enum Stands {
+    Nothing,
+    /// The worktree, all of it: git finished it, and the app ended before it wrote that down.
+    Whole,
+    /// What git left of it as it was ended itself.
+    Half,
+    /// Something of somebody else's, or that cannot be told from it.
+    Other,
+}
+
+async fn stands(place: &Place, record: &Record) -> Stands {
+    if !exists(place, &record.root).await {
+        return Stands::Nothing;
+    }
+    // Git begins with the file that names the repository. Without one, another repository around the
+    // folder would answer for it.
+    if !record.making || !is_file(place, &place.join(&record.root, ".git")).await {
+        return Stands::Other;
+    }
+    let asked = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+        "--git-path",
+        "locked",
+    ];
+    let Ok(said) = text(place, &record.root, &asked, &[]).await else {
+        return Stands::Other;
+    };
+    let (repository, lock) = said.split_once('\n').unwrap_or((&said, ""));
+    let repository = repository.trim_end();
+    if !place.inside(repository, &record.repository)
+        || !place.inside(&record.repository, repository)
+    {
+        return Stands::Other;
+    }
+    // Git locks a worktree until it has checked it out, and says that this is why. Whoever else locks one
+    // has their own reasons.
+    if contents(place, lock.trim_end())
+        .await
+        .is_some_and(|why| why.trim() == "initializing")
+    {
+        return Stands::Half;
+    }
+    let on = branches::on(place, &record.root).await;
+    let is_its_own = on.is_some_and(|on| on == record.branch || Some(&on) == record.on.as_ref());
+    match is_its_own {
+        true => Stands::Whole,
+        false => Stands::Other,
+    }
 }
 
 /// The commit a chat's worktree starts at, and the branch it comes from. A branch the remote has
@@ -430,26 +669,28 @@ async fn is_branch(place: &Place, repository: &str, branch: &str) -> bool {
     .is_ok()
 }
 
-/// Makes the worktree's folder: on its branch, new at the commit it starts from unless it was
-/// made before, with the files its repository's `.worktreeinclude` names.
-async fn add(place: &Place, record: &Record) -> Result<(), String> {
-    let mut branch = &record.branch;
-    if let Some(on) = &record.on {
-        if is_branch(place, &record.repository, on).await {
-            branch = on;
+/// The branch a worktree goes on with, where it was made before: the one it was on last, or its own.
+async fn branch_to_add<'a>(place: &Place, record: &'a Record) -> Option<&'a String> {
+    for branch in record.on.iter().chain([&record.branch]) {
+        if is_branch(place, &record.repository, branch).await {
+            return Some(branch);
         }
     }
+    None
+}
+
+/// Makes the worktree's folder, where nothing stands yet: on its branch, new at the commit it starts
+/// from unless it was made before, with the files its repository's `.worktreeinclude` names.
+async fn add(place: &Place, base: &str, record: &Record) -> Result<(), String> {
+    let existing = branch_to_add(place, record).await;
+    let branch = existing.unwrap_or(&record.branch);
     let mut args = Vec::new();
     if cfg!(windows) && *place == Place::Here {
         // Worktrees in app data sit deeper than the repository the user chose.
         args.extend(["-c", "core.longpaths=true"]);
     }
     args.extend(["worktree", "add", "--quiet"]);
-    let existing = is_branch(place, &record.repository, branch).await;
-    let reference = format!("refs/heads/{branch}");
-    let from = if existing { &reference } else { &record.start };
-    super::room::check(place, &record.repository, from, 1, &record.root).await?;
-    if existing {
+    if existing.is_some() {
         args.extend([record.root.as_str(), branch]);
     } else {
         args.extend(["-b", branch, &record.root, &record.start]);
@@ -457,9 +698,16 @@ async fn add(place: &Place, record: &Record) -> Result<(), String> {
     if let Err(error) = git(place, &record.repository, &args, &[], None).await {
         // Git removes what it could not finish, so one on its branch only met a hook that failed.
         if branches::on(place, &record.root).await.as_ref() != Some(branch) {
+            // Not always all of it, as where a program looked at a file just then.
+            clear(place, base, &record.root).await;
             return Err(error);
         }
     }
+    bring_included(place, record).await
+}
+
+/// Copies the files the repository's `.worktreeinclude` names into a worktree.
+async fn bring_included(place: &Place, record: &Record) -> Result<(), String> {
     let top = text(
         place,
         &record.folder,
@@ -506,7 +754,11 @@ async fn inspect(record: &Record) -> Result<Held, String> {
     )
     .await
     .is_ok_and(|commits| commits > 0);
-    if record.removed || !exists(&place, &record.root).await {
+    let is_there = match record.removed {
+        true => matches!(stands(&place, record).await, Stands::Whole),
+        false => exists(&place, &record.root).await,
+    };
+    if !is_there {
         return Ok(Held {
             kept,
             ..Held::default()
@@ -523,15 +775,28 @@ async fn inspect(record: &Record) -> Result<Held, String> {
     })
 }
 
+/// How a worktree is removed.
+#[derive(Clone, Copy)]
+struct Removal {
+    /// With work that is not committed.
+    discard: bool,
+    /// For good, as its chat is gone.
+    forget: bool,
+}
+
 async fn remove(
+    makings: &Makings,
     records: &Path,
     base: &str,
     environment_id: &str,
     id: &str,
-    discard: bool,
-    forget: bool,
+    Removal { discard, forget }: Removal,
 ) -> Result<(), String> {
     let file = record_file(records, id)?;
+    // One that is being made is there as a whole first, or not at all.
+    if let Some(made) = makings.under_way(&file) {
+        let _ = made.await;
+    }
     let Some(mut record) = read(&file)? else {
         return Ok(());
     };
@@ -560,7 +825,7 @@ async fn remove(
             _ => {}
         },
         Ok(()) => {
-            record.removed = true;
+            (record.removed, record.making) = (true, false);
             save(&file, &record)?;
         }
         Err(_) if forget => {
@@ -587,20 +852,30 @@ async fn take_away(place: &Place, base: &str, root: &str) -> bool {
         || (std::fs::rename(root, &aside).is_ok() && remove_folder(place, base, &aside).await)
 }
 
-/// Removes a worktree's folder and, when no commit would go with it, its branch.
-async fn dismantle(place: &Place, base: &str, record: &Record) -> Result<(), String> {
-    let mut gone = false;
+/// Takes the folder at `root` away once nothing uses it any more, and tells whether it is gone.
+async fn clear(place: &Place, base: &str, root: &str) -> bool {
     for wait in WAITS {
         tokio::time::sleep(Duration::from_secs(wait)).await;
-        gone = take_away(place, base, &record.root).await;
-        if gone {
-            break;
+        if take_away(place, base, root).await {
+            return true;
         }
     }
-    if !gone {
-        return Err(format!("Something still uses {}.", record.root));
+    false
+}
+
+/// Removes a worktree's folder and, when no commit would go with it, its branch. What somebody else put
+/// where one was that is gone stays, a worktree of theirs too.
+async fn dismantle(place: &Place, base: &str, record: &Record) -> Result<(), String> {
+    let is_other = record.removed && matches!(stands(place, record).await, Stands::Other);
+    if !is_other {
+        if !clear(place, base, &record.root).await {
+            return Err(format!("Something still uses {}.", record.root));
+        }
+        if record.making {
+            remove_file(place, &beside(&record.root)).await;
+        }
+        forget(place, record).await;
     }
-    forget(place, record).await;
     let reference = format!("refs/heads/{}", record.branch);
     if unique(place, &record.repository, &reference, &record.branch).await == Ok(0) {
         let _ = git(
@@ -627,26 +902,136 @@ async fn forget(place: &Place, record: &Record) {
     .await;
 }
 
-/// Makes a chat's worktree again, before a reply works in it, when it was removed and its chat
-/// stayed.
-pub async fn restore(data: &Path, location: &ChatLocation) -> Result<(), String> {
-    let Some((file, mut record)) =
-        find(&data.join(FOLDER), &location.environment_id, &location.path)
-    else {
-        return Ok(());
+/// Has a chat's worktree there before a reply works in it. One that is being made is waited for, and one
+/// that is not there is made now: the chat asked for it (`own`) and this is its first reply, it was
+/// removed while the chat stayed, or it could not be made before. It is made whether or not anybody goes
+/// on waiting for it.
+pub(super) async fn restore(
+    app: &crate::App,
+    location: &ChatLocation,
+    own: Option<&Own>,
+) -> Result<(), String> {
+    let place = async {
+        let place = crate::folders::environment_distribution(app, &location.environment_id)?;
+        let place = place.map_or(Place::Here, Place::Wsl);
+        let base = super::base(app, &place).await?;
+        Ok((place, base))
     };
-    let place = record.place();
-    if !record.removed && (place != Place::Here || Path::new(&record.root).exists()) {
+    restored(&Makings::of(app), &records(app)?, (location, own), place).await
+}
+
+/// The same with the worktrees `records` tells of. `place` is where the chat runs, and what keeps the
+/// app's worktrees there.
+async fn restored(
+    makings: &Makings,
+    records: &Path,
+    (location, own): (&ChatLocation, Option<&Own>),
+    place: impl std::future::Future<Output = Result<(Place, String), String>>,
+) -> Result<(), String> {
+    let made = async {
+        match (find(records, &location.environment_id, &location.path), own) {
+            (Some((file, _)), _) => again(makings, &file, place).await,
+            (None, Some(own)) if own.id.is_some() => {
+                begin(makings, records, location, own, place).await
+            }
+            (None, _) => Ok(()),
+        }
+    };
+    made.await
+        .map_err(|error| format!("This chat's worktree could not be made. {error}"))
+}
+
+/// Has the worktree a new chat asks for made where the chat works.
+async fn begin(
+    makings: &Makings,
+    records: &Path,
+    location: &ChatLocation,
+    own: &Own,
+    place: impl std::future::Future<Output = Result<(Place, String), String>>,
+) -> Result<(), String> {
+    let id = own.id.clone().unwrap_or_default();
+    let file = record_file(records, &id)?;
+    if let Some(made) = makings.under_way(&file) {
+        return made.await;
+    }
+    // A chat that went on in a worktree of another branch asked for none by that name.
+    let called = own.branch.strip_prefix(BRANCHES).unwrap_or_default();
+    let name = called.rsplit_once('-').map_or("", |(name, _)| name);
+    if named(name, &id).as_deref() != Ok(called) {
         return Ok(());
     }
-    // A folder deleted by hand leaves git's record of it.
-    forget(&place, &record).await;
-    add(&place, &record)
-        .await
-        .map_err(|error| format!("This chat's worktree could not be made again. {error}"))?;
-    record.removed = false;
-    record.on = None;
-    save(&file, &record)
+    let (place, base) = place.await?;
+    // The app lost its record, and its folder is there.
+    if exists(&place, &location.path).await {
+        return Ok(());
+    }
+    crate::folders::validate_path(&own.folder, place != Place::Here || !cfg!(windows))?;
+    let new = New {
+        environment_id: location.environment_id.clone(),
+        folder: own.folder.clone(),
+        called: called.to_owned(),
+        id,
+        branch: own.base.clone(),
+        goes: Goes::To {
+            folder: location.path.clone(),
+            base: base.clone(),
+        },
+    };
+    let end = location.path.find(called).map(|at| at + called.len());
+    let root = &location.path[..end.unwrap_or(location.path.len())];
+    let at = (&*location.environment_id, place.clone(), root);
+    let records = records.to_owned();
+    let made = makings.make(&file, at, async move {
+        let (file, record) = plan(&records, &place, new).await?;
+        add(&place, &base, &record).await?;
+        made(&file, record)
+    });
+    made.await
+}
+
+/// Waits for the worktree `file` records while that is being made, and has it made again where it is not
+/// there. A folder deleted by hand counts as one that was removed.
+async fn again(
+    makings: &Makings,
+    file: &Path,
+    place: impl std::future::Future<Output = Result<(Place, String), String>>,
+) -> Result<(), String> {
+    if let Some(made) = makings.under_way(file) {
+        return made.await;
+    }
+    // It may have been made since it was looked for.
+    let Some(record) = read(file)? else {
+        return Ok(());
+    };
+    let is_there = record.place() != Place::Here || Path::new(&record.root).exists();
+    if is_there && !record.removed {
+        return Ok(());
+    }
+    let (_, base) = place.await?;
+    make(makings, &base, file, &record, false).await
+}
+
+/// Whether nothing is at `path` yet though a chat's worktree goes there: the chat shows before its first
+/// reply has that made, which begins a moment later.
+pub(super) async fn is_to_come(app: &crate::App, environment_id: &str, path: &str) -> bool {
+    let place = crate::folders::environment_distribution(app, environment_id);
+    let (Ok(records), Ok(base), Ok(place)) = (records(app), super::records(app), place) else {
+        return false;
+    };
+    let place = place.map_or(Place::Here, Place::Wsl);
+    let is_ours = match &place {
+        Place::Here => made_here(&place, &base.to_string_lossy(), path),
+        Place::Wsl(_) => {
+            let base = format!("/.local/share/{}/worktrees/", app.config().identifier);
+            path.contains(&base)
+        }
+    };
+    let is_there = place == Place::Here && Path::new(path).exists();
+    is_ours
+        && !is_there
+        && find(&records, environment_id, path).is_none()
+        && super::run_at(&base, environment_id, path).is_none()
+        && !exists(&place, path).await
 }
 
 /// Removes the worktrees of deleted chats that something still used when they were to go.
@@ -700,7 +1085,14 @@ pub async fn prune(app: crate::App, open: Vec<ChatLocation>) {
             continue;
         }
         if let Ok(base) = super::base(&app, &record.place()).await {
-            let _ = remove(&records, &base, &record.environment_id, id, false, true).await;
+            let (makings, gone) = (
+                Makings::of(&app),
+                Removal {
+                    discard: false,
+                    forget: true,
+                },
+            );
+            let _ = remove(&makings, &records, &base, &record.environment_id, id, gone).await;
         }
     }
 }
@@ -738,6 +1130,7 @@ mod tests {
         repo: PathBuf,
         data: PathBuf,
         base: String,
+        makings: Makings,
     }
 
     impl Test {
@@ -755,6 +1148,7 @@ mod tests {
                 repo,
                 data,
                 base,
+                makings: Makings::default(),
             })
         }
         fn records(&self) -> PathBuf {
@@ -766,22 +1160,51 @@ mod tests {
             folder: &Path,
             branch: Option<&str>,
         ) -> Result<Created, String> {
-            create(
-                &self.records(),
-                &self.base,
-                Place::Here,
-                New {
-                    environment_id: "e".into(),
-                    folder: folder.to_string_lossy().into_owned(),
-                    id: id.into(),
-                    branch: branch.map(String::from),
-                    name: "fix-login".into(),
-                },
-            )
-            .await
+            self.create_in(&self.base, id, folder, branch).await
+        }
+        async fn create_in(
+            &self,
+            base: &str,
+            id: &str,
+            folder: &Path,
+            branch: Option<&str>,
+        ) -> Result<Created, String> {
+            let new = New {
+                environment_id: "e".into(),
+                folder: folder.to_string_lossy().into_owned(),
+                called: named("fix-login", id)?,
+                id: id.into(),
+                branch: branch.map(String::from),
+                goes: Goes::In(base.into()),
+            };
+            let records = self.records();
+            create(&self.makings, &records, base, Place::Here, new).await
+        }
+        /// A chat with the worktree `id` of `folder`, as its window shows it before that is made.
+        async fn chat(&self, id: &str, folder: &Path, branch: Option<&str>) -> Chat {
+            let folder = folder.to_string_lossy().into_owned();
+            chat(&Place::Here, &self.base, id, folder, branch).await
         }
         async fn remove(&self, id: &str, discard: bool, forget: bool) -> Result<(), String> {
-            remove(&self.records(), &self.base, "e", id, discard, forget).await
+            let asked = Removal { discard, forget };
+            remove(&self.makings, &self.records(), &self.base, "e", id, asked).await
+        }
+        /// Has the worktree of a chat there, as before its reply.
+        async fn replies(&self, chat: &Chat) -> Result<(), String> {
+            self.readies(&chat.at, Some(&chat.own)).await
+        }
+        /// The same for a chat that tells nothing of its worktree but where it works.
+        async fn restore(&self, location: &ChatLocation) -> Result<(), String> {
+            self.readies(location, None).await
+        }
+        async fn readies(&self, location: &ChatLocation, own: Option<&Own>) -> Result<(), String> {
+            let place = async { Ok((Place::Here, self.base.clone())) };
+            restored(&self.makings, &self.records(), (location, own), place).await
+        }
+        /// The worktree of `id` while it is being made.
+        fn making(&self, id: &str) -> Option<making::Made> {
+            self.makings
+                .under_way(&record_file(&self.records(), id).unwrap())
         }
         async fn held(&self, id: &str) -> Held {
             inspect(&self.record(id).unwrap()).await.unwrap()
@@ -796,6 +1219,32 @@ mod tests {
 
     fn id() -> String {
         uuid::Uuid::new_v4().to_string()
+    }
+
+    /// Where a chat works and the worktree it asked for.
+    struct Chat {
+        at: ChatLocation,
+        own: Own,
+    }
+
+    async fn chat(
+        place: &Place,
+        base: &str,
+        id: &str,
+        folder: String,
+        branch: Option<&str>,
+    ) -> Chat {
+        let Apart { before, after } = apart(place, base, &folder).await.unwrap();
+        let called = named("fix-login", id).unwrap();
+        Chat {
+            at: location(&format!("{before}{called}{after}")),
+            own: Own {
+                id: Some(id.into()),
+                folder,
+                branch: format!("{BRANCHES}{called}"),
+                base: branch.map(String::from),
+            },
+        }
     }
 
     #[tokio::test]
@@ -859,8 +1308,13 @@ mod tests {
             .unwrap_err()
             .contains("not committed"));
         assert!(folder.exists());
+        let asked = Removal {
+            discard: true,
+            forget: true,
+        };
+        let records = test.records();
         assert!(
-            remove(&test.records(), &test.base, "other", &id, true, true)
+            remove(&test.makings, &records, &test.base, "other", &id, asked)
                 .await
                 .is_err()
         );
@@ -900,25 +1354,21 @@ mod tests {
         let base = super::super::made_in(&chosen.to_string_lossy());
         assert!(base.ends_with(super::super::MADE), "{base}");
         let id = id();
-        let made = create(
-            &test.records(),
-            &base,
-            Place::Here,
-            New {
-                environment_id: "e".into(),
-                folder: test.repo.to_string_lossy().into_owned(),
-                id: id.clone(),
-                branch: None,
-                name: "elsewhere".into(),
-            },
-        )
-        .await
-        .unwrap();
+        let made = test.create_in(&base, &id, &test.repo, None).await.unwrap();
         assert!(Place::Here.inside(&made.path, &base), "{}", made.path);
         // Removed later, from this app's own folder for worktrees, it still goes.
         test.remove(&id, true, true).await.unwrap();
         assert!(!Path::new(&made.path).exists());
         assert_eq!(test.branches(), "");
+        // So does one its chat's first reply made there, wherever new ones go by then.
+        let id = super::tests::id();
+        let folder = test.repo.to_string_lossy().into_owned();
+        let chat = chat(&Place::Here, &base, &id, folder, None).await;
+        test.replies(&chat).await.unwrap();
+        assert!(Place::Here.inside(&chat.at.path, &base));
+        assert!(Path::new(&chat.at.path).join("app/main.txt").exists());
+        test.remove(&id, true, true).await.unwrap();
+        assert!(!Path::new(&chat.at.path).exists() && test.branches().is_empty());
     }
 
     #[tokio::test]
@@ -1034,7 +1484,7 @@ mod tests {
         let place = location(&made.path);
         let folder = Path::new(&made.path);
         // Nothing to do while it is there.
-        restore(&test.data, &place).await.unwrap();
+        test.restore(&place).await.unwrap();
 
         // Without commits its branch went too: it starts again where it started.
         test.remove(&id, true, false).await.unwrap();
@@ -1042,7 +1492,7 @@ mod tests {
         assert_eq!(test.branches(), "");
         assert!(test.record(&id).unwrap().removed);
         assert_eq!(test.held(&id).await, Held::default());
-        restore(&test.data, &place).await.unwrap();
+        test.restore(&place).await.unwrap();
         assert_eq!(run(folder, &["branch", "--show-current"]), made.branch);
         assert!(folder.parent().unwrap().join(".env").exists());
         assert!(!test.record(&id).unwrap().removed);
@@ -1053,37 +1503,361 @@ mod tests {
         run(folder, &["commit", "-q", "-m", "done"]);
         test.remove(&id, false, false).await.unwrap();
         assert!(!folder.exists());
-        restore(&test.data, &place).await.unwrap();
+        test.restore(&place).await.unwrap();
         assert!(folder.join("done.txt").exists());
 
         // So does one whose folder was deleted by hand.
         std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
-        restore(&test.data, &place).await.unwrap();
+        test.restore(&place).await.unwrap();
         assert!(folder.join("done.txt").exists());
 
         // One whose chat went on to another branch goes on there.
         run(folder, &["switch", "-q", "-c", "topic"]);
         test.remove(&id, false, false).await.unwrap();
         assert!(!folder.exists());
-        restore(&test.data, &place).await.unwrap();
+        test.restore(&place).await.unwrap();
         assert_eq!(run(folder, &["branch", "--show-current"]), "topic");
         // One whose branch the user has checked out meanwhile says so.
         test.remove(&id, false, false).await.unwrap();
         run(&test.repo, &["stash", "-q", "-u"]);
         run(&test.repo, &["switch", "-q", "topic"]);
-        let error = restore(&test.data, &place).await.unwrap_err();
+        let error = test.restore(&place).await.unwrap_err();
         assert!(
-            error.starts_with("This chat's worktree could not be made again. Git:"),
+            error.starts_with("This chat's worktree could not be made. Git:"),
             "{error}"
         );
         run(&test.repo, &["switch", "-q", "main"]);
-        restore(&test.data, &place).await.unwrap();
+        test.restore(&place).await.unwrap();
         assert_eq!(run(folder, &["branch", "--show-current"]), "topic");
         // A folder that is no chat's worktree is left alone.
-        restore(&test.data, &location(&test.repo.to_string_lossy()))
+        test.restore(&location(&test.repo.to_string_lossy()))
             .await
             .unwrap();
         test.remove(&id, true, true).await.unwrap();
+    }
+
+    /// Has git take a while over a checkout: until the file it answers with is there.
+    fn slow_checkout(test: &Test) -> PathBuf {
+        let goes_on = test.data.parent().unwrap().join("goes-on");
+        std::fs::write(
+            test.repo.join(".git/info/attributes"),
+            "app/main.txt filter=slow\n",
+        )
+        .unwrap();
+        let waits = format!(
+            "while [ ! -e '{}' ]; do sleep 0.05; done; cat",
+            goes_on.to_string_lossy().replace('\\', "/")
+        );
+        run(&test.repo, &["config", "filter.slow.smudge", &waits]);
+        goes_on
+    }
+
+    #[tokio::test]
+    async fn a_window_knows_where_a_chats_worktree_goes() {
+        let Some(test) = Test::new() else { return };
+        run(&test.repo, &["worktree", "add", "-q", "../linked"]);
+        let linked = test.repo.parent().unwrap().join("linked");
+        for folder in [&test.repo, &test.repo.join("app"), &linked.join("app")] {
+            let id = id();
+            let chat = test.chat(&id, folder, None).await;
+            let made = test.create(&id, folder, None).await.unwrap();
+            assert_eq!((made.path, made.branch), (chat.at.path, chat.own.branch));
+        }
+        let nowhere = apart(&Place::Here, &test.base, &test.base);
+        assert!(nowhere.await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_chats_first_reply_makes_its_worktree_where_the_chat_works() {
+        let Some(test) = Test::new() else { return };
+        let goes_on = slow_checkout(&test);
+        let id = id();
+        let folder = test.repo.join("app");
+        let chat = test.chat(&id, &folder, Some("main")).await;
+        let folder = PathBuf::from(&chat.at.path);
+        let short = &id.replace('-', "")[..6];
+        assert!(folder.ends_with(format!("worktrees/project/fix-login-{short}/app")));
+        // Nothing of it is there before a reply asks for it.
+        assert!(test.record(&id).is_none() && test.branches().is_empty());
+
+        // One that is stopped meanwhile leaves it be, and all that ask wait for the same one.
+        let stopped = tokio::time::timeout(Duration::from_millis(50), test.replies(&chat));
+        assert!(stopped.await.is_err());
+        let goes = async {
+            while test.record(&id).is_none() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert!(test.making(&id).is_some() && test.record(&id).unwrap().removed);
+            assert!(!folder.join("main.txt").exists());
+            // It holds nothing yet, and its replies are told where they work all the same.
+            assert_eq!(test.held(&id).await, Held::default());
+            assert!(super::super::note(&test.data, &chat.at).is_some());
+            std::fs::write(&goes_on, "").unwrap();
+        };
+        let (one, other, ()) = tokio::join!(test.replies(&chat), test.replies(&chat), goes);
+        one.unwrap();
+        other.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(folder.join("main.txt")).unwrap(),
+            "one\n"
+        );
+        assert!(folder.parent().unwrap().join(".env").exists());
+        assert_eq!(run(&folder, &["branch", "--show-current"]), chat.own.branch);
+        let record = test.record(&id).unwrap();
+        assert!(!record.removed && !record.making && test.making(&id).is_none());
+        assert_eq!(record.base.as_deref(), Some("main"));
+        assert_eq!(record.folder, chat.own.folder);
+
+        // The replies after it find it there, whatever their chat says of it.
+        std::fs::write(folder.join("mine.txt"), "mine").unwrap();
+        test.replies(&chat).await.unwrap();
+        test.restore(&chat.at).await.unwrap();
+        // So do those of a chat whose worktree this computer forgot.
+        std::fs::remove_file(record_file(&test.records(), &id).unwrap()).unwrap();
+        test.replies(&chat).await.unwrap();
+        assert!(folder.join("mine.txt").exists() && test.record(&id).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_worktree_that_is_removed_as_it_is_made_goes_whole() {
+        let Some(test) = Test::new() else { return };
+        let goes_on = slow_checkout(&test);
+        for forget in [true, false] {
+            let _ = std::fs::remove_file(&goes_on);
+            let id = id();
+            let chat = test.chat(&id, &test.repo, None).await;
+            let stopped = tokio::time::timeout(Duration::from_millis(50), test.replies(&chat));
+            assert!(stopped.await.is_err());
+            let (removed, ()) = tokio::join!(test.remove(&id, true, forget), async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                std::fs::write(&goes_on, "").unwrap();
+            });
+            removed.unwrap();
+            let folder = Path::new(&chat.at.path);
+            assert!(!folder.exists() && test.branches().is_empty());
+            // One whose chat stays is made for its next reply.
+            assert_eq!(test.record(&id).is_some(), !forget);
+            if !forget {
+                test.replies(&chat).await.unwrap();
+                assert!(folder.join("app/main.txt").exists());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_worktree_that_could_not_be_made_is_made_by_the_chats_next_reply() {
+        let Some(test) = Test::new() else { return };
+        let attributes = test.repo.join(".git/info/attributes");
+        std::fs::write(&attributes, "app/main.txt filter=broken\n").unwrap();
+        // What the filter left running works in the folder still as git gives up on it.
+        let fails = "sleep 1.2 > /dev/null 2>&1 & false";
+        run(&test.repo, &["config", "filter.broken.smudge", fails]);
+        run(&test.repo, &["config", "filter.broken.required", "true"]);
+        let id = id();
+        let chat = test.chat(&id, &test.repo, None).await;
+        let folder = Path::new(&chat.at.path);
+        let says = "This chat's worktree could not be made. ";
+        for _ in 0..2 {
+            let error = test.replies(&chat).await.unwrap_err();
+            assert!(error.starts_with(&format!("{says}Git:")), "{error}");
+            assert!(test.record(&id).unwrap().removed && !folder.exists());
+        }
+        std::fs::remove_file(&attributes).unwrap();
+        test.replies(&chat).await.unwrap();
+        assert!(folder.join("app/main.txt").exists());
+        assert_eq!(run(folder, &["branch", "--show-current"]), chat.own.branch);
+
+        // What keeps one from being made at all is known before anything of it is.
+        let second = super::tests::id();
+        let chat = test.chat(&second, &test.repo, Some("later")).await;
+        let error = test.replies(&chat).await.unwrap_err();
+        assert_eq!(error, format!("{says}The branch later no longer exists."));
+        assert!(test.record(&second).is_none() && test.making(&second).is_none());
+        run(&test.repo, &["branch", "later"]);
+        test.replies(&chat).await.unwrap();
+        assert!(Path::new(&chat.at.path).join("app/main.txt").exists());
+    }
+
+    /// A request names the folder: none is made but where this app keeps them, under the name it gives
+    /// the worktree of that id.
+    #[tokio::test]
+    async fn a_chats_worktree_goes_nowhere_else() {
+        let Some(test) = Test::new() else { return };
+        let id = id();
+        let chat = test.chat(&id, &test.repo, None).await;
+        let called = named("fix-login", &id).unwrap();
+        let elsewhere = test.data.parent().unwrap().join(&called);
+        let elsewhere = elsewhere.to_string_lossy().into_owned();
+        let within = Place::Here.join(&chat.at.path, "app");
+        let above = format!("{}/x/../../../{called}", test.base);
+        for path in [&elsewhere, &within, &above] {
+            let error = test.readies(&location(path), Some(&chat.own)).await;
+            assert_eq!(
+                error.unwrap_err(),
+                format!("This chat's worktree could not be made. {path} is no place for this chat's worktree.")
+            );
+            assert!(!Path::new(path).exists());
+        }
+        // One that went on in another chat's worktree, on a branch of that, asks for none by it.
+        for branch in ["main", "agent-studio/fix-login-000000", "agent-studio/-x"] {
+            let own = Own {
+                branch: branch.into(),
+                ..chat.own.clone()
+            };
+            test.readies(&chat.at, Some(&own)).await.unwrap();
+        }
+        // Nor does one of its user's own worktrees.
+        let own = Own {
+            id: None,
+            ..chat.own.clone()
+        };
+        test.readies(&chat.at, Some(&own)).await.unwrap();
+        // The folder it was started in is gone, or in no repository.
+        for folder in [test.repo.join("gone"), test.data.clone()] {
+            let own = Own {
+                folder: folder.to_string_lossy().into_owned(),
+                ..chat.own.clone()
+            };
+            assert!(test.readies(&chat.at, Some(&own)).await.is_err());
+        }
+        assert!(!Path::new(&chat.at.path).exists() && test.branches().is_empty());
+        assert!(all(&test.records()).is_empty());
+    }
+
+    /// Of a window's words and ids nothing leads out of the worktrees folder.
+    #[test]
+    fn a_worktree_is_called_after_its_chat() {
+        // The same example as in src/lib/chat-worktrees.test.ts.
+        let id = "3F2A9C1E-5b7d-4e21-9a40-c1d2e3f4a5b6";
+        assert_eq!(named("fix-the-login", id).unwrap(), "fix-the-login-3f2a9c");
+        for name in ["", "..", "a/b", "-x", "A b"] {
+            assert!(named(name, id).is_err(), "{name}");
+        }
+        assert!(named("x", "../x").is_err());
+    }
+
+    /// The app ended while git made one, which goes on by itself, or ended with it.
+    #[tokio::test]
+    async fn what_an_app_that_ended_left_of_a_worktree_is_gone_on_with() {
+        let Some(test) = Test::new() else { return };
+        let id = id();
+        let made = test.create(&id, &test.repo, None).await.unwrap();
+        let (folder, place) = (PathBuf::from(&made.path), location(&made.path));
+        let file = record_file(&test.records(), &id).unwrap();
+        let ended = |record: Record| {
+            let ended = Record {
+                removed: true,
+                making: true,
+                ..record
+            };
+            save(&file, &ended).unwrap();
+        };
+        // Git finished it: it stays as it is, with the files that were yet to be copied, one of which
+        // was half copied.
+        ended(test.record(&id).unwrap());
+        std::fs::write(folder.join("mine.txt"), "mine").unwrap();
+        std::fs::remove_file(folder.join(".env")).unwrap();
+        let half = PathBuf::from(beside(&made.path));
+        std::fs::write(&half, "S").unwrap();
+        // What somebody did there is told, and goes only with whoever was told.
+        assert_eq!(test.held(&id).await.files, 1);
+        let error = test.remove(&id, false, true).await.unwrap_err();
+        assert!(error.contains("not committed"), "{error}");
+        test.restore(&place).await.unwrap();
+        assert!(folder.join("mine.txt").exists());
+        let copied = std::fs::read_to_string(folder.join(".env")).unwrap();
+        assert_eq!(
+            copied,
+            std::fs::read_to_string(test.repo.join(".env")).unwrap()
+        );
+        assert!(!half.exists());
+        let record = test.record(&id).unwrap();
+        assert!(!record.removed && !record.making);
+        // Half of one is made anew: git keeps it locked until it checked everything out.
+        ended(test.record(&id).unwrap());
+        let asks = [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "locked",
+        ];
+        let lock = run(&folder, &asks);
+        // A program that works there, as git does, for a second and a half.
+        let works = |does: &str| {
+            let alias = format!("alias.works=!sleep 1.5; {does}");
+            let mut git = std::process::Command::new("git");
+            git.arg("-C").arg(&folder).args(["-c", &alias, "works"]);
+            git.spawn().unwrap()
+        };
+        std::fs::write(&lock, "initializing").unwrap();
+        // One git is still at is waited for, and stays.
+        let mut git = works(&format!("rm '{}'", lock.replace('\\', "/")));
+        test.restore(&place).await.unwrap();
+        assert!(git.wait().unwrap().success() && folder.join("mine.txt").exists());
+        ended(test.record(&id).unwrap());
+        std::fs::write(&lock, "initializing").unwrap();
+        std::fs::remove_file(folder.join("app/main.txt")).unwrap();
+        let mut git = works("true");
+        test.restore(&place).await.unwrap();
+        assert!(
+            git.try_wait().unwrap().is_some(),
+            "nothing works there any more"
+        );
+        assert!(folder.join("app/main.txt").exists() && !folder.join("mine.txt").exists());
+        assert_eq!(run(&folder, &["branch", "--show-current"]), made.branch);
+        // So is one git had only begun with.
+        ended(test.record(&id).unwrap());
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        test.restore(&place).await.unwrap();
+        assert_eq!(run(&folder, &["status", "--porcelain"]), "");
+        // Nothing is left of it with its chat.
+        ended(test.record(&id).unwrap());
+        std::fs::write(&half, "S").unwrap();
+        test.remove(&id, false, true).await.unwrap();
+        assert!(!folder.exists() && !half.exists() && test.branches().is_empty());
+    }
+
+    /// A chat stays without its worktree, and somebody puts something else where that was.
+    #[tokio::test]
+    async fn what_somebody_put_where_a_worktree_was_stays() {
+        let Some(test) = Test::new() else { return };
+        for making in [false, true] {
+            let id = id();
+            let made = test.create(&id, &test.repo, None).await.unwrap();
+            let (folder, place) = (PathBuf::from(&made.path), location(&made.path));
+            test.remove(&id, true, false).await.unwrap();
+            // Also where the app ended as it made it again.
+            let record = Record {
+                making,
+                ..test.record(&id).unwrap()
+            };
+            save(&record_file(&test.records(), &id).unwrap(), &record).unwrap();
+            let refused = |error: String| {
+                assert!(error.ends_with("holds something else now."), "{error}");
+                assert!(folder.join("notes.txt").exists() && !folder.join(".env").exists());
+            };
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("notes.txt"), "mine").unwrap();
+            refused(test.restore(&place).await.unwrap_err());
+            // Another repository is none of it either, though git answers there.
+            run(&folder, &["init", "--quiet"]);
+            refused(test.restore(&place).await.unwrap_err());
+            // Nor is a worktree of this one that somebody made there themselves.
+            std::fs::remove_dir_all(&folder).unwrap();
+            let own = format!("own-{making}");
+            run(
+                &test.repo,
+                &["worktree", "add", "-q", "-b", &own, &made.path],
+            );
+            std::fs::write(folder.join("notes.txt"), "mine").unwrap();
+            refused(test.restore(&place).await.unwrap_err());
+            // And it is not removed with the chat.
+            assert_eq!(test.held(&id).await, Held::default());
+            test.remove(&id, true, true).await.unwrap();
+            assert!(folder.join("notes.txt").exists() && test.record(&id).is_none());
+            assert_eq!(run(&folder, &["branch", "--show-current"]), own);
+        }
     }
 
     #[tokio::test]
@@ -1143,19 +1917,6 @@ mod tests {
         let made = test.create(&third, &test.repo, None).await.unwrap();
         assert!(Path::new(&made.path).join("app/main.txt").exists());
         test.remove(&third, false, true).await.unwrap();
-        // Names and ids come from a window: neither leaves the worktrees folder.
-        for name in ["", "..", "a/b", "-x", "A b"] {
-            let new = New {
-                environment_id: "e".into(),
-                folder: test.repo.to_string_lossy().into_owned(),
-                id: id(),
-                branch: None,
-                name: name.into(),
-            };
-            assert!(create(&test.records(), &test.base, Place::Here, new)
-                .await
-                .is_err());
-        }
         assert!(test.create("../x", &test.repo, None).await.is_err());
     }
 
@@ -1249,47 +2010,81 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let records = data.path().join(FOLDER);
         let base = format!("{root}/worktrees");
-        let id = id();
-        let made = create(
-            &records,
-            &base,
-            place.clone(),
-            New {
-                environment_id: "e".into(),
-                folder: folder.clone(),
-                id: id.clone(),
-                branch: Some("topic".into()),
-                name: "fix-login".into(),
-            },
-        )
-        .await
-        .unwrap();
+        let (id, makings) = (id(), Makings::default());
+        let made = chat(&place, &base, &id, folder.clone(), Some("topic")).await;
+        let at = made.at.path.clone();
+        let comes = || async {
+            let place = async { Ok((place.clone(), base.clone())) };
+            restored(&makings, &records, (&made.at, Some(&made.own)), place).await
+        };
         assert_eq!(
-            made.path,
+            at,
             format!("{base}/repo/fix-login-{}/app", &id.replace('-', "")[..6])
         );
+        comes().await.unwrap();
         assert_eq!(
-            shell(&format!("cat {0}/a.txt {0}/../.env", made.path)),
-            "topic\nS=1"
+            shell(&format!("cat {at}/a.txt {at}/../.env; ls {base}/repo")),
+            format!("topic\nS=1\nfix-login-{}", &id.replace('-', "")[..6])
         );
         let Ok(branches::Switched::Elsewhere { path }) =
-            branches::switch(&place, &folder, &made.branch, None).await
+            branches::switch(&place, &folder, &made.own.branch, None).await
         else {
             panic!("expected the chat's worktree")
         };
-        assert_eq!(path, made.path);
-        shell(&format!("echo more > {}/more.txt", made.path));
+        assert_eq!(path, at);
+        shell(&format!("echo more > {at}/more.txt"));
         let record = read(&record_file(&records, &id).unwrap()).unwrap().unwrap();
         assert_eq!(inspect(&record).await.unwrap().files, 1);
-        assert!(remove(&records, &base, "e", &id, false, true)
-            .await
-            .is_err());
-        remove(&records, &base, "e", &id, true, false)
-            .await
+        let removes = |discard, forget| {
+            let asked = Removal { discard, forget };
+            remove(&makings, &records, &base, "e", &id, asked)
+        };
+        assert!(removes(false, true).await.is_err());
+        removes(true, false).await.unwrap();
+        comes().await.unwrap();
+        assert_eq!(shell(&format!("cat {at}/a.txt")), "topic");
+        // As one git finished after the app ended.
+        let record = read(&record_file(&records, &id).unwrap()).unwrap().unwrap();
+        let ended = Record {
+            removed: true,
+            making: true,
+            ..record
+        };
+        save(&record_file(&records, &id).unwrap(), &ended).unwrap();
+        shell(&format!("echo mine > {at}/mine.txt"));
+        comes().await.unwrap();
+        assert_eq!(shell(&format!("cat {at}/mine.txt")), "mine");
+        // As one git was only half way through, which it says itself.
+        save(&record_file(&records, &id).unwrap(), &ended).unwrap();
+        shell(&format!(
+            "cd {at} && rm a.txt && printf initializing > $(git rev-parse --path-format=absolute --git-path locked)"
+        ));
+        // While a program works there it is waited for.
+        let mut works = std::process::Command::new("wsl.exe")
+            .args(["--distribution", &distribution, "--cd", "~", "--exec"])
+            .args(["bash", "-c"])
+            .arg(format!(
+                "cd {at} && touch {root}/begun && sleep 2 && touch {root}/over"
+            ))
+            .spawn()
             .unwrap();
-        restore(data.path(), &location(&made.path)).await.unwrap();
-        assert_eq!(shell(&format!("cat {}/a.txt", made.path)), "topic");
-        remove(&records, &base, "e", &id, true, true).await.unwrap();
+        shell(&format!("until [ -e {root}/begun ]; do sleep 0.1; done"));
+        comes().await.unwrap();
+        shell(&format!("test -e {root}/over"));
+        assert!(works.wait().unwrap().success());
+        assert_eq!(shell(&format!("cat {at}/a.txt")), "topic");
+        assert_eq!(shell(&format!("ls {at}")), "a.txt");
+        // What somebody puts where it was stays, and an empty folder is in nobody's way.
+        removes(true, false).await.unwrap();
+        shell(&format!("mkdir -p {at} && echo other > {at}/mine.txt"));
+        let refused = comes().await.unwrap_err();
+        assert!(refused.ends_with("holds something else now."), "{refused}");
+        assert_eq!(shell(&format!("cat {at}/mine.txt")), "other");
+        let top = ended.root.clone();
+        shell(&format!("rm -rf {top} && mkdir {top}"));
+        comes().await.unwrap();
+        assert_eq!(shell(&format!("cat {at}/a.txt")), "topic");
+        removes(true, true).await.unwrap();
         assert_eq!(
             shell(&format!(
                 "ls {base}/repo | wc -l; git -C {root}/repo branch --list 'agent-studio/*' | wc -l"
@@ -1381,6 +2176,64 @@ mod tests {
         ] {
             assert!(parse(wrong.clone()).is_err(), "{wrong}");
         }
+    }
+
+    /// The app from what a window reads of a folder to the reply that works in its chat's worktree.
+    #[tokio::test]
+    async fn the_app_has_a_chats_worktree_there_for_its_reply() {
+        let Some(test) = Test::new() else { return };
+        let theater = crate::sends::tests::Theater::open();
+        theater.save(&[], |_| {});
+        let (app, place) = (theater.app.clone(), theater.computer.clone());
+        let folder = test.repo.join("app").to_string_lossy().into_owned();
+        let id = id();
+        let asks = |request| manage(app.clone(), place.clone(), request);
+        let read = asks(Request::Branches {
+            path: folder.clone(),
+        });
+        let read = read.await.unwrap();
+        assert_eq!(read["current"], "main");
+        let called = named("fix-login", &id).unwrap();
+        let end = |end: &str| read["apart"][end].as_str().unwrap().to_owned();
+        let path = format!("{}{called}{}", end("before"), end("after"));
+        assert!(Path::new(&path).starts_with(theater.data.path()), "{path}");
+        let request = |worktree: serde_json::Value| -> crate::providers::RunRequest {
+            serde_json::from_value(serde_json::json!({
+                "runId": super::tests::id(), "conversationId": super::tests::id(), "messages": [],
+                "agent": {"provider": "claude", "model": "", "instructions": ""},
+                "location": {"computerId": place, "environmentId": place, "path": path},
+                "worktree": worktree,
+            }))
+            .unwrap()
+        };
+
+        // Whoever reads the chat's folder before its reply asked for the worktree waits for that.
+        assert!(is_to_come(&app, &place, &path).await);
+        assert!(!is_to_come(&app, &place, &folder).await);
+        let reads = asks(Request::Branches { path: path.clone() });
+        let replies = async {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let asked = request(serde_json::json!({
+                "id": id, "folder": folder, "branch": format!("{BRANCHES}{called}"), "base": "main",
+            }));
+            let made = crate::worktrees::for_reply(&app, &asked).unwrap();
+            made.await.unwrap().unwrap().unwrap()
+        };
+        let (read, told) = tokio::join!(reads, replies);
+        assert_eq!(read.unwrap()["current"], format!("{BRANCHES}{called}"));
+        assert!(told.contains("started from main"), "{told}");
+        assert!(!is_to_come(&app, &place, &path).await);
+        // A reply that says nothing of it, as another device's of before, finds it too.
+        let made = crate::worktrees::for_reply(&app, &request(serde_json::Value::Null));
+        assert_eq!(made.unwrap().await.unwrap().unwrap(), Some(told));
+        asks(Request::Remove {
+            id,
+            discard: true,
+            forget: true,
+        })
+        .await
+        .unwrap();
+        assert!(!Path::new(&path).exists() && test.branches().is_empty());
     }
 
     #[test]

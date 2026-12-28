@@ -130,6 +130,7 @@ node scripts/native-reply-smoke.mjs               # a real Claude (Haiku): a new
 node scripts/native-follow-smoke.mjs              # a real Claude (Haiku) works on while somebody clicks in its chat, which follows its end
 node scripts/native-started-chats-smoke.mjs       # a real Claude (Haiku) starts a chat, which wakes it as it ends
 node scripts/native-messages-smoke.mjs            # a real Claude (Haiku) writes to the chat of another, which answers by itself
+node scripts/native-worktree-smoke.mjs            # a real Claude (Haiku) works in worktrees that take git seconds, in chats that show at once
 node scripts/native-updates-smoke.mjs             # 1.x updates to 2.0, 2.0 to the next, and 1.x over it again
 node scripts/native-macos-check.mjs clippy -- -D warnings   # what only a Mac builds
 npx vitest run src/lib/native-*.test.ts            # what 1.x answers, which the tests here compare

@@ -138,6 +138,7 @@ pub async fn open(
     }
     uuid::Uuid::parse_str(&conversation).map_err(|_| "Invalid conversation id")?;
     let code = checked(&code)?;
+    crate::worktrees::making::ready_at(&app, location.as_ref()).await;
     let profile = crate::profiles::current();
     let folder = crate::mcp::working_folder(
         &app,

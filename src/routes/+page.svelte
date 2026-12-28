@@ -511,10 +511,12 @@
     lostWork,
     movedMentions,
     startingBranch,
+    worktreeAt,
     worktreeName,
     type ChatWorktree,
     type HeldWork,
     type LastBranch,
+    type Repository,
     type Switched,
   } from '$lib/chat-worktrees';
   import { Repositories } from '$lib/repositories.svelte';
@@ -7892,8 +7894,10 @@
     close: (switched?: Switched) => void;
   } | null>(null);
   /**
-   * Prepares where a new chat starts, as its composer shows: its worktree is made, or its folder
-   * put on the branch chosen. Nothing when that failed or was given up, which keeps the draft.
+   * Prepares where a new chat starts, as its composer shows: its folder is put on the branch chosen.
+   * One in a worktree of its own starts at once where that is to be, which its computer makes as the
+   * chat's first reply begins; one that does not say where that is makes it first. Nothing when that
+   * failed or was given up, which keeps the draft.
    */
   async function prepareStart(location: ChatLocation, text: string): Promise<ChatStart | undefined> {
     const id = crypto.randomUUID();
@@ -7904,6 +7908,15 @@
     const [own, last] = [draftBranch, draftLastBranch];
     const chosen = startBranch;
     if (!apart && !chosen) return { id, location: folder };
+    const inItsOwn = (known?: Repository): ChatStart | undefined => {
+      if (!apart || !known?.apart) return;
+      const { path, branch } = worktreeAt(known.apart, id, text);
+      const base = startingBranch(known, askedBranch(known, true, own, last));
+      const worktree = { id, folder: folder.path, branch, ...(base ? { base } : {}) };
+      return { id, location: { ...folder, path }, worktree };
+    };
+    const atOnce = inItsOwn(repositories.at(folder));
+    if (atOnce) return atOnce;
     starting[key] = {
       id,
       status: apart ? 'Making the worktree…' : `Switching to ${chosen}…`,
@@ -7914,8 +7927,14 @@
     try {
       // The folder may have been put on another branch since it was read.
       const repository =
-        (apart && repositories.at(folder)) || (await repositories.read(folder));
+        (apart && repositories.at(folder)) ||
+        (await repositories.read(folder)) ||
+        // A worktree or a branch that was chosen is not passed over where it could not be read: its
+        // computer is asked again, and says why.
+        (apart || own ? await readRepository(folder) : undefined);
       if (!wanted()) return;
+      const ready = inItsOwn(repository);
+      if (ready) return ready;
       // So the one last chosen may hold no longer.
       const asked = askedBranch(repository, apart, own, last);
       const branch = asked && repository?.branches.find((known) => known.name === asked);
@@ -10649,6 +10668,7 @@
                 historyRevision: conversation.historyRevision,
                 assistantId,
                 location: conversation.location?.path ? { ...conversation.location } : undefined,
+                ...(conversation.worktree ? { worktree: { ...conversation.worktree } } : {}),
                 ...(accountSwitch ? { accountSwitch: true } : {}),
                 ...(conversation.forked ? { forked: true } : {}),
                 ...(conversation.forkedFrom?.length

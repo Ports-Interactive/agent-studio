@@ -62,7 +62,7 @@ import { snoozesSchema } from './snoozes.ts';
 import { pinsSchema } from './pins.ts';
 import { sidebarOrderSchema } from './sidebar-order.ts';
 import { comparisonsSchema } from './comparisons.ts';
-import { chatWorktreeSchema, lastBranchSchema } from './chat-worktrees.ts';
+import { chatWorktreeSchema, lastBranchSchema, type ChatWorktree } from './chat-worktrees.ts';
 import { sendersSchema, startedBySchema } from './started-by.ts';
 import {
   workflowSchema,
@@ -589,6 +589,8 @@ export type RunEvent = TokenUsage & {
 export type RunRequest = {
   compact?: boolean;
   location?: ChatLocation;
+  // The git worktree the conversation asked for, which its computer makes there before its first reply.
+  worktree?: ChatWorktree;
   conversationId?: string;
   historyRevision?: number;
   assistantId?: string;

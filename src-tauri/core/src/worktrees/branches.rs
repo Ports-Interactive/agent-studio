@@ -26,6 +26,10 @@ pub struct Branches {
     pub default: Option<String>,
     /// The most recently committed first.
     pub branches: Vec<Branch>,
+    /// Where a chat's worktree of the folder goes, by which a window shows the chat there before that is
+    /// made (chats.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub apart: Option<super::chats::Apart>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -347,6 +351,7 @@ pub(super) async fn list(place: &Place, folder: &str) -> Result<Branches, String
         commit: repository.commit,
         default: repository.default,
         branches,
+        apart: None,
     })
 }
 

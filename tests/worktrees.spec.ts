@@ -39,7 +39,13 @@ const calls = async (page: Page, op: string) =>
   );
 const requests = (page: Page) =>
   page.evaluate(() => (window as any).runRequests ?? []) as Promise<
-    { runId: string; conversationId: string; location?: { path: string }; mentions?: unknown }[]
+    {
+      runId: string;
+      conversationId: string;
+      location?: { path: string };
+      worktree?: unknown;
+      mentions?: unknown;
+    }[]
   >;
 const saved = (page: Page) =>
   page.evaluate(() => JSON.parse(localStorage.getItem('test-workspace')!));
@@ -181,6 +187,55 @@ test('a new chat starts in a worktree of its own, made from the branch chosen', 
   await folder(page).click();
   await page.getByRole('option', { name: 'Standalone', exact: true }).click();
   await expect(branch(page)).toHaveCount(0);
+});
+
+test('a new chat shows as it is sent, before its worktree is there', async ({ page }) => {
+  // Its computer says where a worktree goes, as every one from 2.0.5 on.
+  const apart = { before: `${worktrees}\\`, after: '\\app' };
+  await open(page, { ...repository, apart });
+  await chooseBranch(page, 'develop');
+  await chooseWorktree(page);
+  // Nothing is asked of the folder from here on, or it would wait for good.
+  await page.evaluate(() => ((window as any).holdRepository = ['branches', 'create', 'switch']));
+  const asked = (await calls(page, 'branches')).length;
+  await composer(page).fill('Fix the login page, please!');
+  await send(page).click();
+  await expect(page.getByTestId('message').first()).toContainText('Fix the login page, please!');
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  await expect(page.getByText('Making the worktree…')).toHaveCount(0);
+  expect(await calls(page, 'create')).toEqual([]);
+  expect((await calls(page, 'branches')).length).toBe(asked);
+  // Its reply goes with what it is to have, and has it made where the chat works.
+  const [request] = await requests(page);
+  const called = `fix-the-login-page-please-${request.conversationId.slice(0, 6)}`;
+  const made = {
+    id: request.conversationId,
+    folder: studio,
+    branch: `agent-studio/${called}`,
+    base: 'develop',
+  };
+  expect(request.location?.path).toBe(`${worktrees}\\${called}\\app`);
+  expect(request.worktree).toEqual(made);
+  await finish(page, request.runId);
+  await expect.poll(async () => (await saved(page)).conversations[0]?.worktree).toEqual(made);
+  expect((await saved(page)).conversations[0].location.path).toBe(request.location?.path);
+  // The list has it under the folder it was started in.
+  expect(await folders(page)).toEqual(['studio']);
+});
+
+test('a worktree chosen is not passed over where its folder could not be read', async ({ page }) => {
+  await open(page);
+  await chooseWorktree(page);
+  // Nothing is known of another folder, whose computer cannot read it.
+  await keep(page, 'test-repository-errors', { branches: 'Git is not installed on this computer.' });
+  await page.reload();
+  await expect(composer(page)).toBeVisible();
+  await chooseTestFolder(page);
+  await composer(page).fill('At once');
+  await send(page).click();
+  await expect(page.getByText('Git is not installed on this computer.')).toBeVisible();
+  await expect(composer(page)).toHaveValue('At once');
+  expect(await requests(page)).toEqual([]);
 });
 
 test('a chat on another branch puts its folder on it, with its changes stashed or not', async ({

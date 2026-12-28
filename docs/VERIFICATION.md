@@ -1,5 +1,18 @@
 # Verification — 2026-09-08
 
+## History without a search field, on 2.0 — 2026-12-28
+
+The user: "Can you remove the "find in history" search bar?"
+
+- Change: History begins with its snoozed chats, or with its first day, right under the row of lists. Its chats are found with Ctrl K, as they were before too: by title and folder, then by agent, model, account, path, worktree and computer. With the field went what it alone served in `native/src/sidebar` and `screens`: what the lists were searched for and all that went by it, its look, and the filter of Screens. That list has no field and took whatever was last looked for in History, so that `/screens` could show a part of the screens while nothing said why. The design's page here has the field no more either (`side.js`, `parts.css`).
+- The box behind the snoozed chats was drawn from the second line of the list on, since the field was the first. It begins with the first one now: at 150% it takes the same rows of pixels as Back again does in Chats, 201 to 518, and begins where Edge has it in the design's page.
+- What nothing does any more: acting on the chats a search leaves in History from their rows, without opening them, and looking for several words as one phrase. Ctrl K opens what it finds, and looks for each word by itself.
+- Tests: the six that searched went. What they held beside the search has tests of its own: a started chat is deleted by itself beside another that stays, a fork or an import shows in its list with its folder unfolded, and a chat of History is found with Ctrl K and opens.
+- Reviewed by GPT-6.3 Astra at max reasoning, from the request and the diff: it found nothing that broke. Two of the new tests could have passed with the wrong chat deleted, or with nothing unfolded, and a rule and a comment still spoke of a search; all four are mended. The two things it named beside those are the filter of Screens and what nothing does any more, above.
+- Checks before the push, on Windows 11 beside other chats' builds: all 2,252 tests of `native`, 25 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; 1,958 unit tests, seven of which first ran out of their 5 seconds on the loaded computer and passed by themselves. In the real app, on a desktop nobody sees, `native-window-smoke`: a chat snoozed in History stands atop it, then and after the next start.
+- 1.x and the phone keep their own field, Search conversations, over Active and History alike.
+- Not exercised: a Mac, for which nothing here differs.
+
 ## A reply that failed makes the badge on the app's icon amber too, on 2.0 — 2026-12-28
 
 Since the evening before, the badge was amber only while something asked, and blue for a reply that failed. Told so, with the offer to count that as waiting for them, the user: "Yes I think it should be amber as well".

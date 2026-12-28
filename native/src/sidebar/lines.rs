@@ -23,7 +23,6 @@ use std::{
 /// What stands in the place of an empty list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Empty {
-    Unmatched,
     Active,
     History,
     Workflows,
@@ -31,8 +30,6 @@ pub enum Empty {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Line {
-    /// The field that finds in History.
-    Seek,
     /// The chats that are back, by project: snoozed until now, or marked as let go of by a usage limit.
     Backs(Rc<[Vec<(SharedString, bool)>]>),
     /// The heading of the snoozed chats, which lead History.
@@ -107,7 +104,6 @@ impl Line {
     pub fn key(&self, board: &Board, scope: Scope) -> SharedString {
         let group = board.group_of(scope);
         match self {
-            Self::Seek => "seek".into(),
             Self::Backs(_) => "backs".into(),
             Self::Snoozed => "snoozed".into(),
             Self::Pins => "pins".into(),
@@ -210,8 +206,6 @@ const UNDER: f32 = 3.;
 const DAY: f32 = 5.;
 const DAYS: f32 = 7.;
 const IN_DAY: f32 = 2.;
-/// The field that finds, with the room above and beneath it.
-const SEEK: [f32; 3] = [2., 30., 8.];
 /// Beneath the chats that are back, and the snoozed ones of History, within their box and after it.
 pub(super) const BACKS: [f32; 2] = [6., 10.];
 /// Between the chats of two projects that stand out of their folders, with the line that parts them.
@@ -244,7 +238,6 @@ impl Sizes {
         let _ = kind;
         let heading = self.row - 1.;
         match line {
-            Line::Seek => SEEK.iter().sum(),
             Line::Backs(projects) => {
                 // One that was snoozed says no more than its name.
                 let rows = projects.iter().flatten();
@@ -357,10 +350,7 @@ impl Laid<'_> {
             }));
         }
         let started = board.under.rows.get(id).into_iter().flatten();
-        let shows = |row: &&Row| {
-            let found = || self.lists.searches() && board.matched.contains(&row.id);
-            self.works(row) || (self.unread)(row) || found()
-        };
+        let shows = |row: &&Row| self.works(row) || (self.unread)(row);
         let started = started.filter_map(|id| (self.find)(id)).filter(shows);
         lines.extend(started.map(|row| Line::Started(row.id.clone())));
         let runs = board.places.by_chat.get(id).filter(|_| self.runs);
@@ -430,10 +420,9 @@ impl Laid<'_> {
         laying.put(Line::NewWorkflow);
     }
 
-    /// The room before another group. The field that finds has its own beneath it.
+    /// The room before another group.
     fn next_group(&self, laying: &mut Laying) {
-        let last = laying.placed.last();
-        if last.is_some_and(|last| last.line != Line::Seek) {
+        if !laying.placed.is_empty() {
             laying.margin(GROUPS * self.sizes.air);
         }
     }
@@ -542,8 +531,6 @@ impl Laid<'_> {
     }
 
     fn history(&self, group: &Group, laying: &mut Laying) {
-        laying.put(Line::Seek);
-        let begins = laying.placed.len();
         self.snoozed(group, laying);
         self.pinned(group, laying);
         let past = self.own.side.past;
@@ -579,11 +566,8 @@ impl Laid<'_> {
                 }
             }
         }
-        if laying.placed.len() == begins {
-            laying.put(Line::Empty(match self.lists.searches() {
-                true => Empty::Unmatched,
-                false => Empty::History,
-            }));
+        if laying.placed.is_empty() {
+            laying.put(Line::Empty(Empty::History));
         }
     }
 

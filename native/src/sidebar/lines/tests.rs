@@ -293,18 +293,17 @@ fn history_stands_by_day_and_folder() {
             section("before", &[("one", &["d"])]),
         ]
     };
-    let (board, mut lists) = past(days());
+    let (board, lists) = past(days());
     let mut own = Arranged::default();
-    let shown = |lists: &Lists, own: &Arranged| {
-        let (lines, _) = arranged(&board, lists, own, &|_| None);
+    let shown = |own: &Arranged| {
+        let (lines, _) = arranged(&board, &lists, own, &|_| None);
         (said(&lines, &board, Scope::History), tops(&lines))
     };
     assert_eq!(own.side.past, Past::Both);
-    let (lines, tops) = shown(&lists, &own);
+    let (lines, tops) = shown(&own);
     assert_eq!(
         lines,
         [
-            "seek",
             "section:history/today",
             "folder:history/today/one",
             "chat:a",
@@ -317,22 +316,15 @@ fn history_stands_by_day_and_folder() {
             "section:history/before",
         ]
     );
-    assert_eq!(
-        tops,
-        [0., 40., 77., 107., 140., 170., 208., 245., 275., 313.]
-    );
-    // What a search finds shows wherever it is.
-    lists.search_silently("d");
-    assert_eq!(shown(&lists, &own).0.last().unwrap(), "chat:d");
-    lists.search_silently("");
+    assert_eq!(tops, [0., 37., 67., 100., 130., 168., 205., 235., 273.]);
     // By day alone, and by folder alone, each with its chats of every day.
     own.side.past = Past::Sessions;
-    let (lines, _) = shown(&lists, &own);
-    assert_eq!(lines[1..4], ["section:history/today", "chat:a", "chat:b"]);
+    let (lines, _) = shown(&own);
+    assert_eq!(lines[..3], ["section:history/today", "chat:a", "chat:b"]);
     own.side.past = Past::Folders;
-    let (lines, _) = shown(&lists, &own);
+    let (lines, _) = shown(&own);
     assert_eq!(
-        lines[1..],
+        lines,
         [
             "folder:one",
             "chat:a",
@@ -362,27 +354,27 @@ fn snoozed_chats_stand_atop_history_however_that_is_arranged() {
         (said(&lines, &board, Scope::History), tops(&lines))
     };
     let (lines, at) = shown(&lists, &own);
-    let atop = ["seek", "snoozed", "chat:x", "chat:y", "pins", "chat:p"];
-    assert_eq!(lines[..6], atop);
-    assert_eq!(lines[6], "section:history/today");
-    // Right beneath the field, in a box six higher and ten above what follows it, and seven between two days.
-    let beneath = [219., 256., 286., 324.];
-    let expected = [&[0., 40., 70., 101., 148., 178.][..], &beneath].concat();
-    assert_eq!(at[..10], expected);
+    let atop = ["snoozed", "chat:x", "chat:y", "pins", "chat:p"];
+    assert_eq!(lines[..5], atop);
+    assert_eq!(lines[5], "section:history/today");
+    // In a box six higher and ten above what follows it, and seven between two days.
+    let beneath = [179., 216., 246., 284.];
+    let expected = [&[0., 30., 61., 108., 138.][..], &beneath].concat();
+    assert_eq!(at[..9], expected);
     for past in [Past::Sessions, Past::Folders] {
         own.side.past = past;
-        assert_eq!(shown(&lists, &own).0[..6], atop, "{past:?}");
+        assert_eq!(shown(&lists, &own).0[..5], atop, "{past:?}");
     }
     // When each was snoozed is their order, which nobody gives them by hand.
     let (lines, _) = arranged(&board, &lists, &own, &|_| None);
-    assert!(items_of(&lines, 2, &board, Scope::History).is_none());
-    let (space, items, at) = items_of(&lines, 5, &board, Scope::History).unwrap();
+    assert!(items_of(&lines, 1, &board, Scope::History).is_none());
+    let (space, items, at) = items_of(&lines, 4, &board, Scope::History).unwrap();
     assert_eq!((space, items.len(), at), (Space::Pinned, 1, 0));
     // Folded away, they leave their heading.
     lists.fold_silently("snoozed");
     let (lines, at) = shown(&lists, &own);
-    assert_eq!(lines[..3], ["seek", "snoozed", "pins"]);
-    assert_eq!(at[..3], [0., 40., 80.]);
+    assert_eq!(lines[..2], ["snoozed", "pins"]);
+    assert_eq!(at[..2], [0., 40.]);
 }
 
 #[test]
@@ -471,15 +463,15 @@ fn snoozed_chats_of_two_projects_stand_apart() {
         (said(&lines, &board, Scope::History), tops(&lines))
     };
     let (lines, at) = shown(&lists);
-    let atop = ["seek", "snoozed", "chat:x", "chat:y", "chat:z"];
-    assert_eq!(lines[..5], atop);
+    let atop = ["snoozed", "chat:x", "chat:y", "chat:z"];
+    assert_eq!(lines[..4], atop);
     // Eleven between the two, no more than before beneath the heading, and six more after the last, the
     // box they stand in.
-    assert_eq!(at[..6], [0., 40., 70., 101., 143., 190.]);
+    assert_eq!(at[..5], [0., 30., 61., 103., 150.]);
     lists.fold_silently("snoozed");
     let (lines, at) = shown(&lists);
-    assert_eq!(lines[..3], ["seek", "snoozed", "section:history/today"]);
-    assert_eq!(at[2], 80.);
+    assert_eq!(lines[..2], ["snoozed", "section:history/today"]);
+    assert_eq!(at[1], 40.);
 }
 
 fn ids(ids: &[&str]) -> Vec<SharedString> {
@@ -517,7 +509,7 @@ fn only_what_works_now_lies_under_a_row() {
     let shown = |rows: &[Row], lists: &Lists, open: Option<&str>, kept: &[&str]| {
         under(&laid_with(&board, lists, rows, open, kept).0)
     };
-    let mut lists = Lists::default();
+    let lists = Lists::default();
     let rows = all(at_work("works"));
     assert_eq!(
         shown(&rows, &lists, None, &[]),
@@ -534,14 +526,9 @@ fn only_what_works_now_lies_under_a_row() {
             "started:open"
         ]
     );
-    // While searching, those it finds show too.
-    lists.search_silently("do");
-    board.matched.insert("done".into());
-    let found = under(&laid(&board, &lists, &rows).0);
-    assert_eq!(found, ["started:works", "started:done", "started:unread"]);
     // With nothing at work, nothing lies there.
     let rows = [at_rest("a"), at_rest("works")];
-    let whole = laid(&board, &Lists::default(), &rows).0;
+    let whole = laid(&board, &lists, &rows).0;
     assert_eq!((under(&whole).len(), whole.len()), (0, 2));
 }
 

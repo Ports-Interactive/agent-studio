@@ -61,6 +61,26 @@ fn a_chat_is_found_by_its_agent_its_account_and_where_it_is(cx: &mut TestAppCont
     );
 }
 
+/// The lists have no field of their own: what is in History is found here, once it is looked for.
+#[gpui_kit::test]
+fn a_chat_of_history_is_found_by_its_name_and_opens(cx: &mut TestAppContext) {
+    let away = json!({ "archived": true, "title": "Voice of the guide" });
+    let chats = vec![
+        chat("tide", "14:00", json!({})),
+        chat("voice", "13:00", away),
+    ];
+    let (_, cx) = open(chats_of(chats, json!({})), Place::Chat("tide".into()), cx);
+    cx.update(super::toggle);
+    settle(cx);
+    let before = found(cx);
+    assert!(!before.iter().any(|own| own.starts_with("Voice")));
+    assert_eq!(look_for("the guide", cx), ["Voice of the guide atlas"]);
+    keys("enter", cx);
+    settle(cx);
+    let place = cx.update(|_, cx| cx.model().nav.read(cx).place().clone());
+    assert_eq!(place, Place::Chat("voice".into()));
+}
+
 /// The app's own updates are in About, and those of the CLIs with this computer.
 #[gpui_kit::test]
 fn updates_are_found_on_the_page_they_are_on(cx: &mut TestAppContext) {

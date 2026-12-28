@@ -50,7 +50,6 @@ const CLEARED: f32 = 0.35;
 struct Which {
     mode: Mode,
     scope: Scope,
-    search: SharedString,
     /// Whether sub-agents, and the chats of runs, are listed under rows.
     under: [bool; 2],
     /// What its chats stand under.
@@ -666,7 +665,6 @@ impl List {
         let of = Which {
             mode: lists.mode(),
             scope,
-            search: lists.search().clone(),
             under: [agents, runs],
             by: (own.side.group, own.side.past),
             sizes,

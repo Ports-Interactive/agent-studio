@@ -105,7 +105,7 @@ pub struct Under {
 
 /// Puts each under the row of the chat it was started for, the topmost one `listed` (`startedRows`).
 /// A chat in use while those above it are in History stands on its own, as does one that is `alone`,
-/// such as a pinned one, and one none of whose starters is listed, as while a search finds it alone.
+/// such as a pinned one, and one none of whose starters is listed.
 /// `row` names the chat whose row stands for another, such as a comparison's first run.
 pub fn under<'a>(
     chats: impl Iterator<Item = &'a Head> + Clone,
@@ -283,7 +283,7 @@ mod tests {
         let workflow = HashSet::from(["1".into()]);
         assert_eq!(starters.with_theirs(workflow).len(), 4);
         assert!(starters.with_theirs(HashSet::new()).is_empty());
-        // One a search finds without its chat stands by itself, with what it started.
+        // One whose chat is not listed stands by itself, with what it started.
         assert_eq!(places(&chats, |id| id == "2", &[]), ["2: 3"]);
         // What a pinned one started stays with the chat above them all.
         assert_eq!(places(&chats, |_| true, &["2"]), ["1: 3 4"]);

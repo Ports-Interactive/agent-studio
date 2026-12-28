@@ -246,6 +246,9 @@ user's words on each round decide where the two differ. For the window:
   that?"), where the design let go of it as it was opened. All of Chats that has nothing new is there, whatever became of
   it, in the order of the list, each a small card with Move to history. Finished and its number still tell what is new
   alone, as the lights of the sidebar's line do. The page's copy here does the same (`pages.js`).
+- History has no field of its own that finds in it (asked for on 2026-12-28: "Can you remove the "find in history" search
+  bar?"), where the design had one on top: Ctrl K finds the chats there by the same words, and by their model and account.
+  The page's copy here has none either (`side.js`, `parts.css`).
 - Snoozed, on top of History, holds the chats that are back since the last start of the app beside those that wait for
   the next one, and pinned ones too. The page has only those that wait, so that after a start nothing in its History says
   which chats were snoozed.

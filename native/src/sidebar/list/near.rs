@@ -89,10 +89,6 @@ fn draw(
     let scope = shown.scope;
     let is_folded = |key: &str, cx: &mut App| lists(cx).read(cx).is_folded(key);
     match &placed.line {
-        Line::Seek => {
-            let field = list.read(cx).seek().clone();
-            headings::seek(&field)
-        }
         Line::Empty(what) => {
             // Nothing is known of them until they were read.
             let model = cx.model().clone();
@@ -333,18 +329,16 @@ impl Element for Lines {
             element
         };
         let (mut drawn, mut lifted) = (Vec::new(), Vec::new());
-        // The snoozed chats of History stand in a box, as those that are back atop Active do, however
-        // many lines of theirs show and wherever some of them are on their way: one picture behind them
-        // all, since each line is drawn by itself.
-        if let Some(start) = (self.shown.lines.get(1))
-            .filter(|placed| placed.line == Line::Snoozed)
-            .map(|_| 1_usize)
-        {
+        // The snoozed chats, which lead History, stand in a box, as those that are back atop Active do,
+        // however many lines of theirs show and wherever some of them are on their way: one picture behind
+        // them all, since each line is drawn by itself.
+        let first = self.shown.lines.first();
+        if first.is_some_and(|placed| placed.line == Line::Snoozed) {
             let lines = &self.shown.lines;
-            let end = lines[start + 1..]
+            let end = lines[1..]
                 .iter()
                 .position(|placed| placed.line.is_heading())
-                .map_or(lines.len(), |at| start + 1 + at);
+                .map_or(lines.len(), |at| 1 + at);
             let by = |at: usize, cx: &App| match &sliding {
                 Some(sliding) => sliding.by(at, now, &look),
                 None => slide(at, cx).unwrap_or(0.),
@@ -354,10 +348,10 @@ impl Element for Lines {
                     .as_ref()
                     .map_or(1., |sliding| sliding.shows(at, now, &look))
             };
-            let (top_by, bottom_by) = (by(start, cx), by(end - 1, cx));
+            let (top_by, bottom_by) = (by(0, cx), by(end - 1, cx));
             // Folded away, only its heading stands in the box.
-            let extra = if end > start + 1 { BACKS[0] } else { 0. };
-            let box_top = lines[start].top;
+            let extra = if end > 1 { BACKS[0] } else { 0. };
+            let box_top = lines[0].top;
             let settled_bottom = lines[end - 1].bottom() + extra;
             // One that is new to the list is already where it belongs, whatever still keeps it from
             // showing whole, so it says nothing of what has yet to clear: what does is the first after
@@ -376,8 +370,8 @@ impl Element for Lines {
                 let shade = el("div.backs").style("width:100%;height:100%;margin:0;padding:0");
                 // Faded first: what `place` was given is already laid out and drawn, so that nothing
                 // may wrap it again after.
-                let shade = match shows(start) < 1. {
-                    true => faded(shade.into_any_element(), shows(start)).into_any_element(),
+                let shade = match shows(0) < 1. {
+                    true => faded(shade.into_any_element(), shows(0)).into_any_element(),
                     false => shade.into_any_element(),
                 };
                 let shade = place(shade, (0., box_top, height), top_by, window, cx);

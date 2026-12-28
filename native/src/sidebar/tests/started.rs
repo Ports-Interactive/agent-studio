@@ -227,27 +227,18 @@ fn one_snoozed_by_itself_leaves_its_chat_for_history(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_search_finds_a_started_chat_by_its_own_name(cx: &mut TestAppContext) {
+fn one_is_deleted_by_itself(cx: &mut TestAppContext) {
     let mut chats = with_sub_chats();
-    for chat in &mut chats {
-        chat["archived"] = true.into();
-        chat["messages"][1]["status"] = "complete".into();
-    }
-    let (staged, cx) = open(workspace(chats, json!({})), "", cx);
-    seek("review of", cx);
-    // Its chat does not match, so it has a row of its own.
-    assert_eq!(rows(cx), ["review"]);
-    // Where both do, it lies under its chat, at work or not.
-    testing::choose_all(cx);
-    cx.simulate_input("i");
-    settle(cx);
-    assert_eq!(rows(cx), ["mine", "other"]);
-    assert_eq!(of_kind("started:", cx), ["review", "icon"]);
-    ask_menu("started:icon", cx);
+    chats[1]["messages"][1]["status"] = "complete".into();
+    let (staged, cx) = open(workspace(chats, json!({})), "review", cx);
+    ask_menu("started:review", cx);
     click("menu/Delete", cx);
     click("delete-confirm", cx);
-    assert_eq!(of_kind("started:", cx), ["review"]);
-    assert!(staged.chat("mine").is_some());
+    assert_eq!(of_kind("started:", cx), [""; 0]);
+    assert!(staged.chat("review").is_none());
+    for stays in ["mine", "icon"] {
+        assert!(staged.chat(stays).is_some(), "{stays} is gone too");
+    }
 }
 
 #[gpui_kit::test]

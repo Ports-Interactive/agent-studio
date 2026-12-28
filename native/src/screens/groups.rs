@@ -100,58 +100,42 @@ pub fn with_those_above(groups: &[Group], id: &str) -> Vec<SharedString> {
 struct Held<'a> {
     groups: HashMap<&'a str, Vec<&'a Group>>,
     screens: HashMap<&'a str, Vec<&'a Listed>>,
-    search: String,
 }
 
 impl Held<'_> {
-    fn finds(&self, screen: &Listed) -> bool {
-        let text = [&*screen.title, &*screen.description, &*screen.project];
-        self.search.is_empty() || text.join(" ").to_lowercase().contains(&self.search)
-    }
-
-    /// The group with what the search finds in it: all it holds where its own name or that of one it
-    /// is in is found, or none where nothing is.
-    fn node(&self, group: &Group, path: &[SharedString], found: bool) -> Option<Node> {
-        let found = found || group.name.to_lowercase().contains(&self.search);
+    /// The group with what it holds.
+    fn node(&self, group: &Group, path: &[SharedString]) -> Node {
         let path: Vec<SharedString> = path.iter().chain([&group.name]).cloned().collect();
         let screens = self.screens.get(&*group.id).into_iter().flatten();
-        let screens = screens.filter(|screen| found || self.finds(screen));
-        let screens: Vec<Listed> = screens.map(|screen| (*screen).clone()).collect();
         let groups = self.groups.get(&*group.id).map(Vec::as_slice);
-        let groups = self.nodes(groups.unwrap_or_default(), &path, found);
-        (found || !groups.is_empty() || !screens.is_empty()).then(|| Node {
+        Node {
             group: group.clone(),
+            groups: self.nodes(groups.unwrap_or_default(), &path),
+            screens: screens.map(|screen| (*screen).clone()).collect(),
             path,
-            groups,
-            screens,
-        })
+        }
     }
 
-    fn nodes(&self, groups: &[&Group], path: &[SharedString], found: bool) -> Vec<Node> {
+    fn nodes(&self, groups: &[&Group], path: &[SharedString]) -> Vec<Node> {
         let mut groups = groups.to_vec();
         groups.sort_by(|one, other| by_name(&one.name, &other.name));
         let nodes = groups.into_iter();
-        nodes
-            .filter_map(|group| self.node(group, path, found))
-            .collect()
+        nodes.map(|group| self.node(group, path)).collect()
     }
 }
 
 /// Each computer's groups and screens, the computers by name. A screen whose group is gone, or holds
 /// another environment's screens, shows at the top of its computer, and so does a group whose parent
-/// is. With a `search`, what stays are the screens it finds, and the groups that hold one or that it
-/// finds, with all those hold.
+/// is.
 pub fn tree(
     groups: &[Group],
     screens: &[Listed],
     computer_of: impl Fn(&str) -> Option<Computer>,
-    search: &str,
 ) -> Vec<Section> {
     let known = Known::of(groups);
     let mut held = Held {
         groups: HashMap::new(),
         screens: HashMap::new(),
-        search: search.trim().to_lowercase(),
     };
     let mut tops: Vec<(Computer, Vec<&Group>, Vec<&Listed>)> = Vec::new();
     let mut top = |environment: &str| {
@@ -182,17 +166,12 @@ pub fn tree(
             None => tops[at].2.push(screen),
         }
     }
-    let sections = tops.into_iter().map(|(computer, groups, screens)| {
-        let screens = screens.into_iter().filter(|screen| held.finds(screen));
-        Section {
-            computer,
-            groups: held.nodes(&groups, &[], false),
-            screens: screens.cloned().collect(),
-        }
+    let sections = tops.into_iter().map(|(computer, groups, screens)| Section {
+        computer,
+        groups: held.nodes(&groups, &[]),
+        screens: screens.into_iter().cloned().collect(),
     });
-    let mut sections: Vec<Section> = sections
-        .filter(|section| !section.groups.is_empty() || !section.screens.is_empty())
-        .collect();
+    let mut sections: Vec<Section> = sections.collect();
     sections.sort_by(|one, other| by_name(&one.computer.name, &other.computer.name));
     sections
 }
@@ -352,7 +331,7 @@ mod tests {
 
     #[test]
     fn each_computer_shows_its_groups_by_name_and_then_its_screens() {
-        let shown = tree(&groups(), &screens(), computer, "");
+        let shown = tree(&groups(), &screens(), computer);
         let names: Vec<_> = shown
             .iter()
             .map(|section| &*section.computer.name)
@@ -368,6 +347,8 @@ mod tests {
         );
         let linear = &shown[0].groups[0].groups[1];
         assert_eq!(linear.path, ["Edvisor", "Linear"]);
+        // Computers that are no longer the user's show nothing.
+        assert!(tree(&groups(), &screens(), |_| None).is_empty());
     }
 
     #[test]
@@ -380,32 +361,15 @@ mod tests {
             screen("Lost", Some("99"), "desk"),
             screen("Crossed", Some("1"), "desk"),
         ];
-        let shown = tree(&groups, &screens, computer, "");
+        let shown = tree(&groups, &screens, computer);
         assert_eq!(outline(&shown), ["Orphan(), Lost, Crossed", "Elsewhere()"]);
         // A circle of parents, which no change makes, begins at the top rather than vanishing.
         let circle = [
             group("1", "A", Some("2"), "desk"),
             group("2", "B", Some("1"), "desk"),
         ];
-        assert_eq!(outline(&tree(&circle, &[], computer, "")), ["A(), B()"]);
+        assert_eq!(outline(&tree(&circle, &[], computer)), ["A(), B()"]);
         assert!(is_inside(&circle, "1", "2") && !is_inside(&circle, "1", "3"));
-    }
-
-    #[test]
-    fn a_search_keeps_what_it_finds_with_the_groups_around_it() {
-        let found = |search: &str| outline(&tree(&groups(), &screens(), computer, search));
-        assert_eq!(found("ticket"), ["Edvisor(Linear(Ticket queue))"]);
-        assert_eq!(
-            found("unreal "),
-            ["Unreal editors(NationGame editor, Bluevox editor)"]
-        );
-        assert_eq!(
-            found("LINEAR"),
-            ["Edvisor(Linear(Ticket queue, Daily work log))"]
-        );
-        assert!(found("nothing").is_empty());
-        // Computers that are no longer the user's show nothing.
-        assert!(tree(&groups(), &screens(), |_| None, "").is_empty());
     }
 
     #[test]
@@ -471,7 +435,7 @@ mod tests {
         }));
         assert!(!change(Regroup::Delete { group: "2".into() }));
         assert_eq!(
-            outline(&tree(&groups, &screens, computer, ""))[0],
+            outline(&tree(&groups, &screens, computer))[0],
             "Edvisor(archive(), Linear(Daily work log), Edvisor PR ranking), \
              Unreal editors(Later(Scratch), NationGame editor, Bluevox editor), Ticket queue"
         );

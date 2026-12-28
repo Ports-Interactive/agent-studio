@@ -56,8 +56,6 @@ enum Wanted {
 }
 
 pub struct Tree {
-    /// What the user searches the list for.
-    search: SharedString,
     /// The groups folded away.
     folded: HashSet<SharedString>,
     naming: Option<Naming>,
@@ -114,7 +112,6 @@ impl Tree {
             cx.observe(&model.nav, |_, _, cx| cx.notify()).detach();
             cx.observe(&model.accounts, |_, _, cx| cx.notify()).detach();
             Self {
-                search: SharedString::default(),
                 folded: HashSet::new(),
                 naming: None,
                 named: 0,
@@ -131,18 +128,6 @@ impl Tree {
         });
         cx.set_global(Own(tree.clone()));
         tree
-    }
-
-    /// Shows what `search` finds.
-    pub fn look_for(&mut self, search: &str, cx: &mut Context<Self>) {
-        if self.search != search {
-            self.search = search.to_owned().into();
-            cx.notify();
-        }
-    }
-
-    fn searches(&self) -> bool {
-        !self.search.trim().is_empty()
     }
 
     fn fold(&mut self, group: &SharedString, cx: &mut Context<Self>) {

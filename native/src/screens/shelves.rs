@@ -340,11 +340,11 @@ impl Shelves {
         self.computers.iter().any(|(_, shelf)| shelf.loading)
     }
 
-    /// The tree of what `search` finds, a part for each computer.
-    pub fn tree(&self, search: &str, cx: &App) -> Vec<Shown> {
+    /// The tree of all of them, a part for each computer.
+    pub fn tree(&self, cx: &App) -> Vec<Shown> {
         let screens: Vec<Listed> = self.screens().cloned().collect();
         let of = |environment: &str| computer_of(environment, cx);
-        let sections = groups::tree(&self.groups(), &screens, of, search);
+        let sections = groups::tree(&self.groups(), &screens, of);
         let workspace = cx.model().workspace.read(cx);
         let fleet = &workspace.settings().fleet;
         let here = workspace.installation().and_then(|own| of(&own.id));

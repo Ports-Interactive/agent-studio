@@ -166,7 +166,7 @@ impl Tree {
     ) -> Child {
         let group = node.group.clone();
         let item = Item::Group(group.id.clone());
-        let expanded = self.searches() || !self.folded.contains(&group.id);
+        let expanded = !self.folded.contains(&group.id);
         let names = self.naming.as_ref();
         let names = names.is_some_and(|naming| naming.renames(&group.id));
         let field = names.then(|| self.field(format!("Rename {}", group.name), cx));
@@ -335,7 +335,7 @@ impl Listed {
 impl Render for Tree {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shelves = Shelves::of(cx);
-        let all = shelves.read(cx).tree(&self.search, cx);
+        let all = shelves.read(cx).tree(cx);
         let all: Vec<Rc<Shown>> = all.into_iter().map(Rc::new).collect();
         self.keep_menu(window, cx);
         self.drag_on(window, cx);
@@ -361,10 +361,7 @@ impl Render for Tree {
             .into_iter()
             .map(|(shown, screen)| self.screen(screen, shown.beside(), shown, cx))
             .collect();
-        let new = match self.searches() {
-            true => None,
-            false => self.new_group(&all, cx),
-        };
+        let new = self.new_group(&all, cx);
         let tree = cx.entity();
         let wants = self.wanted.is_some();
         let settles = cx.weak_entity();

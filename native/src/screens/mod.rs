@@ -23,10 +23,7 @@ mod tree;
 pub use page::page;
 pub use tree::scrolled_by;
 
-use crate::{
-    kit::{El, el, icon},
-    sidebar,
-};
+use crate::kit::{El, el, icon};
 use gpui_kit::{AnyElement, App, Context, IntoElement as _, SharedString, Window};
 use shelves::Shelves;
 use tree::Tree;
@@ -74,13 +71,6 @@ pub fn works(id: &str, cx: &App) -> bool {
     page::listed(id, cx).is_some_and(|listed| listed.running > 0)
 }
 
-/// The screens of every computer in their groups, as the list at the side holds them, or what stands in
-/// their place: that they are being read, that there are none, or what could not be read.
-pub fn tree(window: &mut Window, cx: &mut App) -> AnyElement {
-    let search = sidebar::search(cx);
-    found(&search, window, cx)
-}
-
 /// A quiet line that says `text`, read aloud by its `role`.
 fn quiet(role: &str, text: impl Into<SharedString>) -> El {
     let text = text.into();
@@ -116,31 +106,27 @@ impl Visit {
     }
 }
 
-/// As `tree`, of what `search` finds.
-fn found(search: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The screens of every computer in their groups, as the list at the side holds them, or what stands in
+/// their place: that they are being read, that there are none, or what could not be read.
+pub fn tree(window: &mut Window, cx: &mut App) -> AnyElement {
     window.use_keyed_state("screens-tab", cx, Visit::new);
     let shelves = Shelves::of(cx);
     let shown = shelves.read(cx);
-    let (nothing, reads) = (shown.tree(search, cx).is_empty(), shown.is_loading());
+    let (nothing, reads) = (shown.tree(cx).is_empty(), shown.is_loading());
     let problems = shown.problems(cx).into_iter().map(|problem| {
         let (computer, error) = (problem.computer, problem.error);
         format!("Could not read the screens of {computer}: {error}")
     });
     let whole = el("div");
     let whole = if !nothing {
-        let tree = Tree::of(cx);
-        tree.update(cx, |tree, cx| tree.look_for(search, cx));
-        whole.put(tree)
+        whole.put(Tree::of(cx))
     } else if reads {
         whole.child(quiet("status", "Reading screens…").class("in-group"))
     } else {
-        let (glyph, says) = match search.trim().is_empty() {
-            true => ("layout-dashboard", "No screens"),
-            false => ("search", "Nothing found"),
-        };
         let empty = el("div.empty").key("screens/empty");
+        let says = "No screens";
         let says = el("p").role("status").says(says).child(says);
-        whole.child(empty.child(icon(glyph, 20.)).child(says))
+        whole.child(empty.child(icon("layout-dashboard", 20.)).child(says))
     };
     let problems = problems.map(|says| quiet("alert", says).class("in-group"));
     whole.children(problems).into_any_element()

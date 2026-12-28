@@ -130,22 +130,14 @@ pub fn acts_on(ids: &[SharedString], cx: &mut App) {
     state::acts_on(ids, cx);
 }
 
-/// Shows where the lists have the chat, and ends a search: for one that was forked or imported.
+/// Shows where the lists have the chat: for one that was forked or imported.
 pub fn show(chat: &SharedString, cx: &mut App) {
-    lists(cx).update(cx, |lists, cx| {
-        lists.search_for("", cx);
-        lists.reveal(chat, cx);
-    });
+    lists(cx).update(cx, |lists, cx| lists.reveal(chat, cx));
 }
 
 /// Shows the list of screens, as `/screens` does.
 pub fn show_screens(cx: &mut App) {
     lists(cx).update(cx, |lists, cx| lists.show(Scope::Screens, cx));
-}
-
-/// What the user searches the lists for, or nothing.
-pub fn search(cx: &mut App) -> SharedString {
-    lists(cx).read(cx).search().clone()
 }
 
 /// All that waits for the user, by whether they have read it, which the badge on the app's icon shows. Whoever shows it

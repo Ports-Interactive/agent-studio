@@ -53,12 +53,6 @@ fn workspace() -> Value {
     })
 }
 
-/// What the tab is searched for, for a test to say.
-#[derive(Default)]
-struct Search(SharedString);
-
-impl gpui_kit::Global for Search {}
-
 /// The window over a computer that keeps `screens`, in front of the chat that made them.
 fn open(screens: Vec<Value>, cx: &mut TestAppContext) -> Window_<'_> {
     let keeper = Keeper::new(screens);
@@ -66,7 +60,6 @@ fn open(screens: Vec<Value>, cx: &mut TestAppContext) -> Window_<'_> {
     keeper.stand(&staged);
     let browsing = cx.update(|cx| {
         let browsing = Browsing::stand_in(cx);
-        cx.set_global(Search::default());
         let nav = cx.model().nav.clone();
         nav.update(cx, |nav, cx| nav.go(Place::Chat("chat".into()), cx));
         crate::testing::shows_at_once(cx);
@@ -85,8 +78,7 @@ fn open(screens: Vec<Value>, cx: &mut TestAppContext) -> Window_<'_> {
             _ => button("write", "Write").into_any_element(),
         };
         let over: Vec<_> = nav.read(cx).over().map(|(_, view)| view.clone()).collect();
-        let search = cx.global::<Search>().0.clone();
-        let tree = found(&search, window, cx);
+        let tree = super::tree(window, cx);
         let list = crate::ui::scroll_box("list")
             .track(&scroll)
             .w(px(260.))

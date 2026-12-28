@@ -169,8 +169,8 @@ pub fn by_project<T>(chats: impl Iterator<Item = (SharedString, T)>, order: &Ord
 }
 
 /// Where each folder stands while nobody placed it, by its id. `chats` tell where each chat that the
-/// lists may show works and when it began, archived, pinned and searched for or not: none of that has a
-/// folder go elsewhere.
+/// lists may show works and when it began, archived and pinned or not: none of that has a folder go
+/// elsewhere.
 pub fn came(
     chats: impl Iterator<Item = (Option<Location>, Millis)>,
     drafts: &[Draft],

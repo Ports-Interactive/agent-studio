@@ -62,7 +62,6 @@ struct Inputs {
     comparisons: Vec<Comparison>,
     icons: Vec<FolderIcon>,
     today: Millis,
-    search: String,
     /// Chats lie under the row of the chat they were started for.
     nests: bool,
     hidden: HashSet<SharedString>,
@@ -73,8 +72,6 @@ struct Inputs {
 pub struct Board {
     seen: HashMap<SharedString, Seen>,
     by: Inputs,
-    /// Which chats are listed, by the search.
-    pub matched: HashSet<SharedString>,
     pub groups: Groups,
     /// The folders of Active as one list, whichever computer each is on, by the places of its section and
     /// its own there. And those of History, each with its chats of every session.
@@ -115,15 +112,9 @@ fn snoozed(workspace: &Workspace) -> Vec<(SharedString, Standing)> {
     all.into_iter().map(|(_, own)| own).collect()
 }
 
-/// Whether `search`, in lowercase, is in one of these or runs from one into the next.
-fn holds(search: &str, parts: &[&str]) -> bool {
-    parts.join(" ").to_lowercase().contains(search)
-}
-
 impl Board {
-    /// Takes in what changed, with `search` looked for in History. Everything but the grouping is read
-    /// anew, which costs little.
-    pub fn look(&mut self, search: &SharedString, cx: &App) {
+    /// Takes in what changed. Everything but the grouping is read anew, which costs little.
+    pub fn look(&mut self, cx: &App) {
         let model = cx.model().clone();
         let workspace = model.workspace.read(cx);
         let settings = workspace.settings();
@@ -140,7 +131,6 @@ impl Board {
             .filter(|draft| draft.filled && draft.flow.is_none())
             .collect();
         drafts.sort_by_key(|draft| std::cmp::Reverse(draft.created_at));
-        let query = search.to_lowercase();
         let snoozed = snoozed(workspace);
         let drafts: Vec<Draft> = drafts
             .into_iter()
@@ -163,14 +153,13 @@ impl Board {
             comparisons: settings.comparisons.clone(),
             icons: settings.folder_icons.clone(),
             today: format::start_of_day(now),
-            search: query.clone(),
             nests,
             hidden,
             drafts,
         };
         if changed || inputs != self.by {
             self.by = inputs;
-            self.group(&query, now, cx);
+            self.group(now, cx);
         }
         self.runs(cx);
         self.cards(&snoozed, now, cx);
@@ -201,15 +190,13 @@ impl Board {
             let is = Seen::of(row);
             let (before, after) = (&seen.head, &is.head);
             changed |= seen.used != is.used
-                || before.title != after.title
                 || before.archived != after.archived
                 || before.updated_at != after.updated_at
                 || before.created_at != after.created_at
                 || before.location != after.location
                 || before.worktree != after.worktree
                 || before.started_by != after.started_by
-                || before.settings.connection_id != after.settings.connection_id
-                || before.settings.provider != after.settings.provider;
+                || before.settings.connection_id != after.settings.connection_id;
             *seen = is;
         }
         if count != self.seen.len() {
@@ -220,7 +207,7 @@ impl Board {
         changed
     }
 
-    fn group(&mut self, query: &str, now: Millis, cx: &App) {
+    fn group(&mut self, now: Millis, cx: &App) {
         self.grouped += 1;
         let model = cx.model().clone();
         let workspace = model.workspace.read(cx);
@@ -241,36 +228,10 @@ impl Board {
             came: groups::came(began, &self.by.drafts, &self.icons),
             ..Order::new(&settings.sidebar_order)
         };
-        let views = fleet.computer_views();
-        let mut listed: Vec<&Row> = workspace
-            .rows()
-            .filter(|row| !self.compared.is_later_run(&row.id) && !self.hidden.contains(&row.id))
-            .filter(|row| {
-                !row.archived || query.is_empty() || {
-                    let location = self.location(row, cx);
-                    let place = location.as_ref().filter(|_| row.location.is_some());
-                    let id = place.map(|location| fleet.computer_of(location));
-                    let view = views.iter().find(|view| Some(&view.id) == id.as_ref());
-                    let folder = row.worktree.as_ref().map(|worktree| &worktree.folder);
-                    let path = row.location.as_ref().map(|location| &location.path);
-                    let text = |part: Option<&SharedString>| {
-                        part.map(|part| part.to_string()).unwrap_or_default()
-                    };
-                    holds(
-                        query,
-                        &[
-                            &row.title,
-                            row.settings.provider.name(),
-                            &text(path),
-                            &text(folder),
-                            &text(view.map(|view| &view.name)),
-                        ],
-                    )
-                }
-            })
-            .collect();
+        let is_listed =
+            |row: &Row| !self.compared.is_later_run(&row.id) && !self.hidden.contains(&row.id);
+        let mut listed: Vec<&Row> = workspace.rows().filter(|row| is_listed(row)).collect();
         listed.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-        self.matched = listed.iter().map(|row| row.id.clone()).collect();
         // Those that lead a tab have a row of their own there, whoever started them.
         let pinned = settings.pins.iter().map(|pin| &pin.conversation_id);
         let leads = pinned.chain(&self.by.snoozed).map(|id| id.as_ref());
@@ -279,7 +240,7 @@ impl Board {
             started::under(
                 heads,
                 &self.starters,
-                |id| self.matched.contains(id),
+                |id| workspace.row(id).is_some_and(is_listed),
                 |id| leads.contains(id) || self.hidden.contains(id),
                 |id| self.compared.row(id),
             )
@@ -465,8 +426,7 @@ pub struct PlaceOf {
 }
 
 impl Board {
-    /// Where the lists show the chat `id`, whatever is searched for or folded now: nowhere for a
-    /// workflow's own.
+    /// Where the lists show the chat `id`, whatever is folded now: nowhere for a workflow's own.
     pub fn place_of(&self, id: &SharedString, cx: &App) -> Option<PlaceOf> {
         let workspace = cx.model().workspace.read(cx);
         let settings = workspace.settings();

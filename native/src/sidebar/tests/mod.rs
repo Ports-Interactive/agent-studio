@@ -407,14 +407,6 @@ fn has_all(cx: &mut VisualTestContext) {
     settle(cx);
 }
 
-/// Looks for `words` in History, as its reader writes them there.
-fn seek(words: &str, cx: &mut VisualTestContext) {
-    testing::click("list/history", cx);
-    testing::click("find-in-history", cx);
-    cx.simulate_input(words);
-    settle(cx);
-}
-
 /// Goes to the entry `name` of the menu that is open by the keyboard, and presses it.
 fn choose(name: &str, cx: &mut VisualTestContext) {
     let name = format!("menu/{name}");

@@ -1,5 +1,5 @@
-//! What stands above the rows of the lists: the field that finds in History, the heading of a folder, of
-//! a session, of the pinned chats or of those that do the same, and what is said of an empty list.
+//! What stands above the rows of the lists: the heading of a folder, of a session, of the pinned chats or
+//! of those that do the same, and what is said of an empty list.
 use super::{
     actions,
     groups::{Folder, Section},
@@ -9,26 +9,14 @@ use super::{
     state::lists,
 };
 use crate::{
-    kit::{Child, El, el, folder_icon, ib, icon, typed},
+    kit::{Child, El, el, folder_icon, ib, icon},
     model::{HasModel, Location, folder_icons::FolderIcons},
 };
 use gpui_kit::{
     App, Entity, FocusHandle, InteractiveElement as _, KeyDownEvent, MouseButton, MouseDownEvent,
-    SharedString, StatefulInteractiveElement as _, base::input::InputState,
+    SharedString, StatefulInteractiveElement as _,
 };
 use std::rc::Rc;
-
-/// The field that finds in History.
-pub(super) fn seek(field: &Entity<InputState>) -> El {
-    el("label.seek")
-        .key("seek")
-        .child(icon("search", 14.))
-        .child(
-            el("input")
-                .key("find-in-history")
-                .child(typed(field, "Find in history")),
-        )
-}
 
 type Begins = Rc<dyn Fn(&mut App)>;
 
@@ -220,7 +208,6 @@ pub(super) fn doing(what: Option<Standing>) -> (&'static str, &'static str) {
 /// What stands in an empty list's place.
 pub(super) fn empty(what: Empty) -> El {
     let (glyph, says) = match what {
-        Empty::Unmatched => ("search", "Nothing found"),
         Empty::Active => ("message-square", "No chats"),
         Empty::History => ("rotate-ccw-clock", "No chats"),
         Empty::Workflows => ("workflow", "No workflows"),

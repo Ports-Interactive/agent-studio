@@ -35,7 +35,7 @@ impl Window_<'_> {
     fn tree(&mut self) -> String {
         self.cx.update(|_, cx| {
             let shelves = Shelves::of(cx);
-            let shown = shelves.read(cx).tree("", cx);
+            let shown = shelves.read(cx).tree(cx);
             let sections: Vec<Section> = shown.into_iter().map(|shown| shown.section).collect();
             outline(&sections)
         })
@@ -100,12 +100,6 @@ impl Window_<'_> {
         let at = place(over, self.cx).unwrap().center();
         self.cx
             .simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
-        settle(self.cx);
-    }
-
-    fn searches(&mut self, text: &str) {
-        self.cx
-            .update(|_, cx| cx.global_mut::<Search>().0 = text.to_owned().into());
         settle(self.cx);
     }
 
@@ -270,7 +264,7 @@ fn a_drag_lands_in_the_group_under_the_pointer(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn what_is_folded_shows_while_a_search_finds_something_in_it(cx: &mut TestAppContext) {
+fn what_goes_into_a_folded_group_unfolds_it(cx: &mut TestAppContext) {
     let mut window = open(editors(), cx);
     window.new_group("Unreal editors");
     let unreal = window.group("Unreal editors");
@@ -278,13 +272,6 @@ fn what_is_folded_shows_while_a_search_finds_something_in_it(cx: &mut TestAppCon
     window.chooses("Unreal editors");
     click(&unreal, window.cx);
     assert!(!window.is("screen:Bluevox editor"));
-    window.searches("bluevox");
-    assert!(window.is("screen:Bluevox editor") && !window.is("screen:Ticket queue"));
-    window.searches("nothing");
-    assert!(window.text().contains("Nothing found"));
-    window.searches("");
-    assert!(!window.is("screen:Bluevox editor"));
-    // What goes into a folded group unfolds it.
     window.asks("screen:NationGame editor");
     window.chooses("Unreal editors");
     assert!(window.is("screen:NationGame editor") && window.is("screen:Bluevox editor"));

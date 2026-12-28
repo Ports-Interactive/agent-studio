@@ -205,23 +205,6 @@ fn nothing_moves_before_the_list_shows_what_changed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn nothing_moves_while_a_search_hides_part_of_history(cx: &mut TestAppContext) {
-    let away = || json!({ "archived": true });
-    let chats = vec![
-        chat("first", "First chat", "14:00", away()),
-        chat("second", "Second chat", "13:00", away()),
-        chat("third", "Third", "12:00", away()),
-    ];
-    let (staged, cx) = open(workspace(chats, json!({})), "", cx);
-    seek("chat", cx);
-    tab_to("chat:first", cx);
-    keys("alt-down", cx);
-    move_to("chat:second", "chat:first", true, cx);
-    assert_eq!(rows(cx), ["first", "second"]);
-    assert!(places(&staged, "chats").is_empty());
-}
-
-#[gpui_kit::test]
 fn pinned_chats_keep_an_order_of_their_own(cx: &mut TestAppContext) {
     let pin = |id: &str, at: &str| json!({ "conversationId": id, "at": at });
     let chats = vec![

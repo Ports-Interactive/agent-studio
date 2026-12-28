@@ -6,7 +6,7 @@ function startOver(all) {
   for (const [o, from] of [[ACCOUNTS, was.ACCOUNTS], [PRS, was.PRS], [RESULTS, was.RESULTS], [PLACES, was.PLACES]]) { for (const k of Object.keys(o)) delete o[k]; Object.assign(o, from); }
   for (const [l, from] of [[FLOWS, was.FLOWS], [SCREEN_LIST, was.SCREEN_LIST], [TEMPLATES, was.TEMPLATES], [SKILLS, was.SKILLS], [SERVERS, was.SERVERS], [PLUGINS, was.PLUGINS], [PROJECTS, was.PROJECTS], [SESSIONS, was.SESSIONS], [TICKETS, was.TICKETS], [TREES, was.TREES]]) into(l, from);
   OUTSIDE.forEach((x) => delete x.in); GONE.clear(); JOBS.splice(1); drawn.clear(); const looks = S.opts.looks;
-  Object.assign(S, { page: 'chat', chat: 'tide', list: 'chats', deep: true, menu: null, dialogs: [], palette: null, edit: null, picking: false, spot: null, toast: null, peek: null, folded: {}, shown: {}, find: null, naming: false, opts: { looks }, power: false, update: '', run: '', node: '', seek: '', scope: 'reply', scopeOf: undefined, off: false, tabs: [{ id: 't0', page: 'chat', chat: 'tide', used: true }, { id: 't1', page: 'chat', chat: 'map', used: true }], tab: 't0' });
+  Object.assign(S, { page: 'chat', chat: 'tide', list: 'chats', deep: true, menu: null, dialogs: [], palette: null, edit: null, picking: false, spot: null, toast: null, peek: null, folded: {}, shown: {}, find: null, naming: false, opts: { looks }, power: false, update: '', run: '', node: '', scope: 'reply', scopeOf: undefined, off: false, tabs: [{ id: 't0', page: 'chat', chat: 'tide', used: true }, { id: 't1', page: 'chat', chat: 'map', used: true }], tab: 't0' });
   if (all) { own = clone(DEFAULT); past = []; ahead = []; looked(); } makeWorld(); draw();
 }
 /** What a key does. The names are those the reader chose. */

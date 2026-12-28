@@ -80,7 +80,7 @@ fn how_long_it_takes(cx: &mut TestAppContext) {
     let lists = cx.update(|_, cx| lists(cx));
     cx.update(|_, cx| {
         time("everything worked out", 50, || {
-            Board::default().look(&"".into(), cx);
+            Board::default().look(cx);
         });
         time("a look that finds nothing new", 200, || {
             lists.update(cx, |lists, cx| lists.board(cx));

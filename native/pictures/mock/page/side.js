@@ -210,17 +210,15 @@ const Entry = ({ on, icon, name, why, end, click, m, a, id, ctx, acts, sub, stan
 // ---------- the other lists ----------
 /** Every session of the app, newest first, with its chats under their folders, as in Chats. Or only one of the two. */
 function HistoryList() {
-  const q = (S.seek || '').toLowerCase(), hit = (x) => !q || `${x.title} ${projectOf(x.p).name} ${ACCOUNTS[x.a]?.name} ${MODELS[x.m]?.name}`.toLowerCase().includes(q);
-  const today = CHATS.filter((c) => c.in === 'history' && !c.seed_ && c.when === 'Today' && !c.asleep && !c.under && hit(c)), away = CHATS.filter((c) => c.asleep && hit(c));
+  const today = CHATS.filter((c) => c.in === 'history' && !c.seed_ && c.when === 'Today' && !c.asleep && !c.under), away = CHATS.filter((c) => c.asleep);
   const past = cfg.side.past, gone_ = (x) => { const c = chatOf(x.id); return GONE.has(x.id) || (c && c.in !== 'history'); };
   const line = (x) => { const c = chatOf(x.id); if (gone_(x)) return null; return html`<${Entry} key=${x.id} m=${x.m} a=${x.a} name=${c?.title || x.title} why=${past === 'session' && projectOf(x.p).name} end=${past === 'folder' && x.day_ && html`<small>${x.day_}</small>`} on=${S.page === 'chat' && S.chat === x.id} click=${() => seeOld(x, { focus: false })} ctx=${(e) => { oldChat(x); menuHere('chat', e, { c: x.id }); }} acts=${html`<${IB} n="inbox" s=${14} t="Back to Chats" c="act" click=${() => { bringBack(oldChat(x)); }} />`} />`; };
   // The folders of some chats, in the order of the projects.
-  const folders = (id, list, count) => PROJECTS.map((p) => [p, list.filter((x) => x.p === p.id && !gone_(x))]).filter(([, l]) => l.length).map(([p, l]) => html`<${Group} key=${id + p.id} id=${id + p.id} icon=${p.icon} name=${p.name} note=${count ? l.length : pcOf(p.id)}>${l.map(line)}</${Group}>`), inside = (id, list) => (past === 'both' ? folders(id, list) : list.map(line)), days = SESSIONS.map((d) => ({ ...d, list: d.list.filter(hit) })), short = (day) => day.replace(/,? \d+:\d+.*/, '');
-  return html`<label class="seek"><${Icon} n="search" s=${14} /><input type="search" placeholder="Find in history" aria-label="Find in history" value=${S.seek || ''} onInput=${(e) => set({ seek: e.currentTarget.value })} /></label>
-    ${away.length > 0 && html`<${Group} id="haway" icon="alarm-clock" name="Snoozed" note=${away.length} box>${away.map(line)}</${Group}>`}
-    ${past === 'folder' ? folders('hf', [...today.map((c) => ({ id: c.id, p: c.p, m: c.m, a: c.a, title: c.title, day_: 'Today' })), ...days.flatMap((d) => d.list.map((x) => ({ ...x, day_: short(d.day) })))], true) : html`${today.length > 0 && html`<${Group} id="hnow" name="This session" note=${today.length} days>${inside('hn', today)}</${Group}>`}
-    ${days.map((d, i) => d.list.length > 0 && html`<${Group} key=${d.id} id=${'h' + d.id} name=${d.day} note=${d.list.length} days open=${i < 2 || !!q}>${inside('h' + d.id, d.list)}</${Group}>`)}`}
-    ${!q && html`<button type="button" class="older" onClick=${() => { moreSessions(3); draw(); }}>Show older<small>${(OLDER - SESSIONS.reduce((n, d) => n + d.list.length, 0)).toLocaleString('en-US')}</small></button>`}`;
+  const folders = (id, list, count) => PROJECTS.map((p) => [p, list.filter((x) => x.p === p.id && !gone_(x))]).filter(([, l]) => l.length).map(([p, l]) => html`<${Group} key=${id + p.id} id=${id + p.id} icon=${p.icon} name=${p.name} note=${count ? l.length : pcOf(p.id)}>${l.map(line)}</${Group}>`), inside = (id, list) => (past === 'both' ? folders(id, list) : list.map(line)), short = (day) => day.replace(/,? \d+:\d+.*/, '');
+  return html`${away.length > 0 && html`<${Group} id="haway" icon="alarm-clock" name="Snoozed" note=${away.length} box>${away.map(line)}</${Group}>`}
+    ${past === 'folder' ? folders('hf', [...today.map((c) => ({ id: c.id, p: c.p, m: c.m, a: c.a, title: c.title, day_: 'Today' })), ...SESSIONS.flatMap((d) => d.list.map((x) => ({ ...x, day_: short(d.day) })))], true) : html`${today.length > 0 && html`<${Group} id="hnow" name="This session" note=${today.length} days>${inside('hn', today)}</${Group}>`}
+    ${SESSIONS.map((d, i) => d.list.length > 0 && html`<${Group} key=${d.id} id=${'h' + d.id} name=${d.day} note=${d.list.length} days open=${i < 2}>${inside('h' + d.id, d.list)}</${Group}>`)}`}
+    <button type="button" class="older" onClick=${() => { moreSessions(3); draw(); }}>Show older<small>${(OLDER - SESSIONS.reduce((n, d) => n + d.list.length, 0)).toLocaleString('en-US')}</small></button>`;
 }
 const runLight = { needs: { state: 'needs', why: 'Waits for you' }, work: { state: 'work', why: 'Running' }, bad: { state: 'needs', bad: true, why: 'Failed' }, held: { state: 'wait', why: 'Paused' } };
 const LISTED = {
@@ -248,7 +246,7 @@ function Side() {
       ${cfg.side.find === 'field' ? html`<button type="button" class="find" onClick=${() => palette()}><${Icon} n="search" s=${15} /><span>Search or run</span><kbd>${keyOf('search')}</kbd></button>` : html`<span class="wordmark"><b>agent</b>studio</span><${IB} n="search" t=${`Search or run (${keyOf('search')})`} click=${() => palette()} />`}
       <${IB} n="plus" t=${`New chat (${keyOf('new')})`} on=${S.page === 'start' ? true : undefined} click=${() => newStart()} /></div>
     ${cfg.side.lights && html`<${Fleet} />`}
-    <div class="lists" role="tablist" aria-label="Lists" data-part="lists">${cfg.lists.map((id) => html`<button type="button" role="tab" key=${id} data-key=${id} aria-selected=${S.list === id} title=${LISTS[id].name} onClick=${() => set({ list: id, peek: null, seek: '' })}><span>${LISTS[id].name}</span><${Icon} n=${LISTS[id].icon} s=${15} /></button>`)}</div>
+    <div class="lists" role="tablist" aria-label="Lists" data-part="lists">${cfg.lists.map((id) => html`<button type="button" role="tab" key=${id} data-key=${id} aria-selected=${S.list === id} title=${LISTS[id].name} onClick=${() => set({ list: id, peek: null })}><span>${LISTS[id].name}</span><${Icon} n=${LISTS[id].icon} s=${15} /></button>`)}</div>
     <div class="scroll" onScroll=${() => S.peek && set({ peek: null })}><div class="rows"><${Wires} /><${List} /></div></div>
     ${foot}<footer class="foot" data-part="footer"><${Bar} id="foot" list=${cfg.foot} /></footer></aside>`;
 }

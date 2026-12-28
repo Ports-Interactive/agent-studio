@@ -1,6 +1,5 @@
-//! What the sidebar shows and remembers while the app runs: which list, what is looked for in History
-//! and what is folded. A window built again finds it as it was, and any screen moves it along by where
-//! it goes (`Nav`).
+//! What the sidebar shows and remembers while the app runs: which list, and what is folded. A window built
+//! again finds it as it was, and any screen moves it along by where it goes (`Nav`).
 use super::{board::Board, groups::folder_id};
 use crate::{
     format::{self, Millis},
@@ -52,7 +51,6 @@ impl Scope {
 pub struct Lists {
     mode: Mode,
     scope: Scope,
-    search: SharedString,
     /// The groups folded away, by tab, section and folder (`active/pc/…`), and the older sessions of
     /// History that were opened.
     folded: HashSet<SharedString>,
@@ -148,7 +146,7 @@ pub fn under_key(id: &str) -> SharedString {
 impl Lists {
     /// What the lists hold now, whatever changed a moment ago: for what is done, not for what is drawn.
     pub fn board(&mut self, cx: &App) -> Rc<RefCell<Board>> {
-        self.board.borrow_mut().look(&self.search, cx);
+        self.board.borrow_mut().look(cx);
         self.board.clone()
     }
 
@@ -162,7 +160,7 @@ impl Lists {
         let today = format::start_of_day(cx.now());
         let looks = (today, look::settings(cx).subchats != "off");
         if self.looked.replace(looks) != Some(looks) {
-            self.board.borrow_mut().look(&self.search, cx);
+            self.board.borrow_mut().look(cx);
         }
         self.board.clone()
     }
@@ -175,26 +173,9 @@ impl Lists {
         self.scope
     }
 
-    pub fn search(&self) -> &SharedString {
-        &self.search
-    }
-
-    pub fn searches(&self) -> bool {
-        !self.search.is_empty()
-    }
-
     pub fn show(&mut self, scope: Scope, cx: &mut Context<Self>) {
         if self.scope != scope {
             self.scope = scope;
-            cx.notify();
-        }
-    }
-
-    pub fn search_for(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        let text = text.into();
-        if self.search != text {
-            self.search = text;
-            self.look_again();
             cx.notify();
         }
     }
@@ -204,9 +185,9 @@ impl Lists {
     }
 
     /// Whether the session or day `key` of History is folded away, which stands `at` there: those before
-    /// the last ones are until their reader opens them, but for what a search finds in them.
+    /// the last ones are until their reader opens them.
     pub fn is_away(&self, key: &str, at: usize) -> bool {
-        match at < LATEST || self.searches() {
+        match at < LATEST {
             true => self.folded.contains(key),
             false => !self.opened.contains(key),
         }
@@ -225,7 +206,7 @@ impl Lists {
         } else {
             self.opened.insert(key.clone());
         }
-        if at < LATEST || self.searches() {
+        if at < LATEST {
             return self.fold(key, folded, cx);
         }
         self.folds.insert(key.clone());
@@ -252,8 +233,6 @@ impl Lists {
         };
         if (self.mode, self.scope) != (mode, scope) {
             (self.mode, self.scope) = (mode, scope);
-            self.search = SharedString::default();
-            self.look_again();
             cx.notify();
         }
     }
@@ -380,14 +359,13 @@ impl Lists {
     }
 
     /// A new chat shows among the chats in use, and one begun where its user chose in that folder of
-    /// theirs, whatever was searched for.
+    /// theirs.
     fn follow_new(&mut self, went: &WentToNew, cx: &mut Context<Self>) {
         self.follow(cx);
         if !went.flow {
             self.scope = Scope::Active;
         }
         if let Some((computer, location)) = &went.placed {
-            self.search = SharedString::default();
             let section = section_key(Scope::Active, computer);
             if let Some(location) = location {
                 let folder = folder_key(&section, &folder_id(Some(location)));
@@ -413,10 +391,6 @@ impl Lists {
 
     pub fn show_silently(&mut self, scope: Scope) {
         self.scope = scope;
-    }
-
-    pub fn search_silently(&mut self, text: &str) {
-        self.search = text.to_owned().into();
     }
 }
 

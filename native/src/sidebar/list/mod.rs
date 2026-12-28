@@ -27,8 +27,8 @@ use crate::{
 };
 use gpui_kit::{
     App, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseDownEvent, Pixels, Point,
-    Render, ScrollHandle, SharedString, Styled, Subscription, Window, base::input::InputState,
-    canvas, point, prelude::*, px,
+    Render, ScrollHandle, SharedString, Styled, Subscription, Window, canvas, point, prelude::*,
+    px,
 };
 use keeping::Keeping;
 use keyboard::Wanted;
@@ -102,8 +102,6 @@ pub struct List {
     /// The row whose menu is open, by its key, and how far the list was scrolled as that opened.
     menu: Option<(SharedString, Point<Pixels>)>,
     keeps: Keeping,
-    /// What is looked for in History.
-    seek: Entity<InputState>,
     press: Option<Press>,
     drag: Option<Drag>,
     /// What the clicks of the pointer that follow one another put away, by the kind of its line.
@@ -158,22 +156,6 @@ impl List {
             }
         })
         .detach();
-        let seek = cx.new(|cx| InputState::new(window, cx).placeholder("Find in history"));
-        let looks = known.clone();
-        cx.observe(&seek, move |_, seek, cx| {
-            let text = seek.read(cx).value();
-            looks.update(cx, |lists, cx| lists.search_for(text, cx));
-        })
-        .detach();
-        cx.observe_in(&known, window, |list, lists, window, cx| {
-            // What opens a chat elsewhere, or another list, ends the search.
-            let text = lists.read(cx).search().clone();
-            if list.seek.read(cx).value() != text {
-                let seek = list.seek.clone();
-                seek.update(cx, |seek, cx| seek.set_value(text, window, cx));
-            }
-        })
-        .detach();
         let scroll = ScrollHandle::new();
         screens::scrolled_by(&scroll, cx);
         Self {
@@ -197,7 +179,6 @@ impl List {
             wanted: None,
             menu: None,
             keeps: Keeping::new(),
-            seek,
             press: None,
             drag: None,
             puts_away: None,
@@ -206,10 +187,6 @@ impl List {
             dragged: false,
             drags: 0,
         }
-    }
-
-    pub fn seek(&self) -> &Entity<InputState> {
-        &self.seek
     }
 
     /// Notes whether what the list holds has more than the room there is, once it is laid out:
@@ -310,11 +287,6 @@ impl List {
 
     // ---- Moving an item ----------------------------------------------------------------------------
 
-    /// Whether what the reader moves stays: a search shows only part of each list.
-    fn can_move(cx: &mut Context<Self>) -> bool {
-        !lists(cx).read(cx).searches()
-    }
-
     /// The pointer went down on what moves the line `key`.
     pub fn press(&mut self, key: &SharedString, event: &MouseDownEvent) {
         self.dragged = false;
@@ -344,7 +316,7 @@ impl List {
         };
         let (line, from) = (press.line.clone(), press.at());
         self.press = None;
-        if !Self::can_move(cx) || self.stage.borrow().laid.is_none() {
+        if self.stage.borrow().laid.is_none() {
             return;
         }
         let Some(at) = self.shown.find(&line) else {
@@ -429,7 +401,7 @@ impl List {
         let Some((space, items, index)) = items else {
             return false;
         };
-        if !Self::can_move(cx) || self.drag.is_some() {
+        if self.drag.is_some() {
             return true;
         }
         let to = if up {

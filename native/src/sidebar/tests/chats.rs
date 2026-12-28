@@ -157,22 +157,6 @@ fn what_shows_after_a_chat_is_put_away_is_its_reader_s_to_say(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-fn what_is_looked_for_in_history_says_nothing_of_the_next_chat(cx: &mut TestAppContext) {
-    let chats = vec![
-        chat("list", "Deploy checklist", "14:00", json!({})),
-        chat("other", "Unrelated", "13:00", json!({})),
-        chat("notes", "Deploy notes", "12:00", json!({})),
-        chat("old", "Deploy again", "11:00", json!({ "archived": true })),
-    ];
-    let (_, cx) = open(workspace(chats, json!({})), "list", cx);
-    seek("deploy", cx);
-    assert_eq!(rows(cx), ["old"]);
-    cx.update(|_, cx| super::super::archive(&"list".into(), cx));
-    settle(cx);
-    assert_eq!(shown(cx).as_deref(), Some("other"));
-}
-
-#[gpui_kit::test]
 fn a_running_chat_stays_in_active(cx: &mut TestAppContext) {
     let chats = vec![
         running("busy", "Running chat", "14:00", json!({})),
@@ -494,24 +478,6 @@ fn the_next_of_a_project_names_it_as_its_first_goes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_search_of_history_looks_among_the_snoozed_ones_too(cx: &mut TestAppContext) {
-    let (_, cx) = with_snoozed(cx);
-    seek("of the", cx);
-    assert_eq!(lines(cx), ["snoozed", "chat:voice", "chat:rain"]);
-    assert_eq!(label("snoozed", cx), "Snoozed 2");
-    testing::choose_all(cx);
-    cx.simulate_input("old");
-    settle(cx);
-    assert_eq!(lines(cx)[..2], ["snoozed", "chat:idea"]);
-    assert_eq!(rows(cx), ["idea", "plan"]);
-    testing::choose_all(cx);
-    cx.simulate_input("release");
-    settle(cx);
-    assert!(!has("snoozed", cx), "it finds none of them");
-    assert_eq!(rows(cx), ["notes"]);
-}
-
-#[gpui_kit::test]
 fn the_snoozed_ones_fold_away_until_one_of_them_opens(cx: &mut TestAppContext) {
     let (_, cx) = with_snoozed(cx);
     let height = |cx: &mut VisualTestContext| {
@@ -526,7 +492,8 @@ fn the_snoozed_ones_fold_away_until_one_of_them_opens(cx: &mut TestAppContext) {
     // Another chat leaves them so.
     click("chat:notes", cx);
     assert_eq!(rows(cx).len(), 4);
-    // One of them shows where it stands, and the day it was used last stays as it was.
+    // One of them opened elsewhere shows where it stands, and the day it was used last stays as it was.
+    point_at("now", cx);
     cx.update(|_, cx| go(Place::Chat("idea".into()), cx));
     settle(cx);
     assert_eq!(rows(cx)[..4], ["voice", "rain", "roadmap", "idea"]);

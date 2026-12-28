@@ -1,4 +1,4 @@
-//! What the lists show: their order, the search, History's sessions and what is folded away.
+//! What the lists show: their order, History's sessions and what is folded away.
 use super::*;
 use crate::{
     kit::css,
@@ -89,39 +89,17 @@ fn a_new_chat_the_window_begins_by_itself_leaves_the_list(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn history_is_searched_by_name_folder_and_agent(cx: &mut TestAppContext) {
-    let away = |path: &str| json!({ "archived": true, "location": at_folder(path) });
+fn a_chat_that_comes_from_elsewhere_shows_in_its_list(cx: &mut TestAppContext) {
     let chats = vec![
-        chat("deploy", "Deploy notes", "14:00", json!({})),
-        chat("water", "Water the plants", "12:00", away(TOOLS)),
-        chat("list", "Deploy checklist", "11:00", away(STUDIO)),
+        chat("open", "Open chat", "14:00", json!({})),
+        chat("fork", "Its fork", "12:00", json!({ "archived": true })),
     ];
-    let (_, cx) = open(workspace(chats, json!({})), "deploy", cx);
-    seek("deploy", cx);
-    assert_eq!(rows(cx), ["list"]);
-    let writes = |words: &str, cx: &mut VisualTestContext| {
-        testing::choose_all(cx);
-        cx.simulate_input(words);
-        settle(cx);
-        lines(cx)
-            .into_iter()
-            .filter(|line| !line.contains('/'))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(writes("projects\\tools", cx), ["chat:water"]);
-    assert_eq!(writes("claude", cx), ["chat:list", "chat:water"]);
-    assert_eq!(writes("zebra", cx), ["empty"]);
-    // What brings a chat in from elsewhere shows it.
-    cx.update(|_, cx| super::super::show(&"list".into(), cx));
+    let (_, cx) = open(workspace(chats, json!({})), "open", cx);
+    assert_eq!(rows(cx), ["open"]);
+    cx.update(|_, cx| super::super::show(&"fork".into(), cx));
     settle(cx);
-    assert_eq!(rows(cx), ["list", "water"]);
-    assert!(!kept(cx, |lists| lists.searches()));
-    // Another list has nothing of what was looked for.
-    seek("deploy", cx);
-    click("list/chats", cx);
-    assert_eq!(rows(cx), ["deploy"]);
-    click("list/history", cx);
-    assert_eq!(rows(cx), ["list", "water"]);
+    assert_eq!(rows(cx), ["fork"]);
+    assert_eq!(shown(cx).as_deref(), Some("open"));
 }
 
 #[gpui_kit::test]
@@ -240,14 +218,6 @@ fn history_goes_by_the_session_a_chat_was_last_used_in(cx: &mut TestAppContext) 
     click(&all[0], cx);
     assert_eq!(rows(cx), ["review", "plan"]);
     click(&all[0], cx);
-    // A search shows the sessions of its matches, whatever is folded.
-    click("find-in-history", cx);
-    cx.simulate_input("chat");
-    settle(cx);
-    assert_eq!(rows(cx), ["late", "old"]);
-    assert_eq!(sections(cx).len(), 2);
-    testing::choose_all(cx);
-    keys("backspace", cx);
     // By folder alone, each has its chats of every session.
     cx.update(|_, cx| look::set("side.past", "folder", cx));
     settle(cx);

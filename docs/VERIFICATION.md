@@ -1,5 +1,17 @@
 # Verification — 2026-09-08
 
+## Templates stands beside + from the start, on 2.0 — 2026-12-28
+
+The user: "Show the template button by default (rather than being under the + button only)".
+
+- Change: `Arranged::default` (`native/src/look/arranged.rs`) has Templates beside the + of the message box, where it had + alone. It is the button Customize → Message box → Buttons had already, and the menu of + keeps its entry. Every look follows but As in 2.0, which has it among buttons of its own. The design's page here (`look.js`) has it too, for the two to be pictured alike. 1.x and the phone show theirs all along.
+- Whom it reaches: every device whose reader never arranged the buttons of that box, the user's own among them, since a device keeps only what differs from the default. Whoever arranged them keeps their own.
+- Tests: from the start the box has + and Templates and none of the others, and the button and the entry of the menu open the same dialog. With Tab one comes to it right after +, which the test of the keyboard's way through the window now says. That of Customize pressed it into the bar, and takes other buttons for that.
+- All 2,252 tests of `native` pass, 25 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check; `cargo fmt --check`; 1,958 unit tests. In the real app, over a fresh home on a desktop nobody sees, `native-composer-smoke`, which opens the templates by the button now.
+- In pictures of a chat, a new chat and one that is written in while its reply runs, nothing changed but the 215 pixels of the icon. In all eight looks it lies where Edge has it in the design's page, but for the one pixel the lines of the text above were off before. In windows of 390, 480, 560 and 760 px everything of its row stands in one line with room between, Steer too, and so it does in a workflow's chat over its graph.
+- Found on the way, and left as it is, since it is older and has nothing to do with this: where a workflow's chat stands beside its graph, as in a wide window, its message box is wider than its column, 700 px in one of 400 or, as the user has theirs, of 601, so that Send lies out of the window. `ChatPage` takes `frame::page_wide` for the width there too, which is that of the page and not of the column.
+- Not exercised: a Mac, for which nothing here differs.
+
 ## 2.0.4, the fifth beta of 2.0 — 2026-12-28
 
 The user: "There are some agent-studio agents running right now, can you watch all of them and then when all of them finish you make a new beta release?" Seven chats were at work. The last of them, which made the tab Context, landed 14 hours after the request. `49487bff`, with all that landed on `2.0` since 2.0.3 (the entries below, down to that one), was pushed to `2.0` and to `beta`. `development` was merged first: each of its ten commits had its twin on `2.0` already, so that the merge changed no file.

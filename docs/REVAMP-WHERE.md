@@ -115,7 +115,8 @@ be lost on the way: a part is done once each of its lines works.
 | New: what the window does, and its keys | Customize, Behavior |
 | Notifications | Settings, Alerts |
 | Background, Reservations, Worktrees | Settings, This computer |
-| App updates, CLI updates | Settings, This computer, Updates |
+| App updates | Settings, About: beside the version |
+| CLI updates | Settings, This computer |
 | New chats: the least used account | Settings, Agents |
 | Claude and Codex chat instructions | Settings, Agents: one field, two tabs |
 | Auto-compaction, Idle compaction | Settings, Agents |

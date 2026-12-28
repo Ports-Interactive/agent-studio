@@ -24,22 +24,23 @@ test compares them), and [reinstall the VPS updater](DEPLOYMENT.md#automatic-upd
   installations show that updates are unavailable; install the next release manually or switch
   to the AppImage. MSI installations are per-machine, so Windows asks for administrator approval
   while installing. Copies older than 0.2.0 have no updater: install 0.2.0 once by hand.
-- **Channel.** **Settings → App updates** has **Stable** and **Beta**, chosen per device and kept
-  in app data as `updates.json`, never synced. Stable installs GitHub's latest release, which is
-  never a beta; Beta installs the newest release, beta or stable. Choosing a channel checks it at
-  once and drops an update the other channel had found or downloaded, so **Restart to update**
-  never installs it. Updates never go back: a copy that leaves Beta keeps its version, saying
-  **Stays on x.y.z until a newer stable release**, until Stable passes it. A build whose feed is
-  not laid out like GitHub Releases has no beta feed and follows Stable. A copy on Beta follows
-  Stable as well while the newest release has no package for its system, as a beta for Windows
-  alone has none for a Mac; up to 1.5.10 it only says that there is no update for this computer
-  yet. Copies up to 1.4.8 have no channel and follow Stable.
+- **Channel.** **Settings → App updates**, in 2.0 the heading of **Settings → About**, has
+  **Stable** and **Beta**, chosen per device and kept in app data as `updates.json`, never
+  synced. Stable installs GitHub's latest release, which is never a beta; Beta installs the
+  newest release, beta or stable. Choosing a channel checks it at once and drops an update the
+  other channel had found or downloaded, so **Restart to update** never installs it. Updates
+  never go back: a copy that leaves Beta keeps its version, saying that it **stays** on it **until a
+  newer stable release**, until Stable passes it. A build whose feed is not laid out like GitHub
+  Releases has no beta feed and follows Stable. A copy on Beta follows Stable as well while the
+  newest release has no package for its system, as a beta for Windows alone has none for a Mac;
+  up to 1.5.10 it only says that there is no update for this computer yet. Copies up to 1.4.8
+  have no channel and follow Stable.
 - **Checking and downloading.** The first check runs 30 seconds after startup, then every six
-  hours, or an hour after a failed check. **Settings → App updates** shows the current version and
-  status and has **Check for updates**. A newer release downloads in the background and waits in
-  memory; nothing is installed yet.
+  hours, or an hour after a failed check. The same place shows the current version and status and
+  has **Check for updates**, in 2.0 **Check**. A newer release downloads in the background and
+  waits in memory; nothing is installed yet.
 - **Restart to update.** When an update is ready, the sidebar footer and Settings offer
-  **Restart to update**. It is disabled while a reply runs on this computer, and the native side
+  **Restart to update**, which is **Restart** on 2.0's About. It is disabled while a reply runs on this computer, and the native side
   refuses it too. The app saves the workspace, stops background work, and releases parked CLI
   processes (as Quit does), then starts the installer. On Windows, the installer
   closes the app, shows a progress bar without questions, and reopens it. macOS and Linux replace
@@ -98,14 +99,16 @@ the other two. An agy inside WSL keeps its own updater, which opens no window th
   for a chat's next message; a parked process stays until its chat is moved to History or deleted,
   or the app quits. The standalone installer adds each release beside the running one and never
   waits, and Linux keeps running files open while they are replaced.
-- **Settings.** **Settings → CLI updates** has **Update Claude Code automatically**, **Update
-  Codex automatically** and **Update Antigravity CLI automatically** (all on by default, stored per
-  device in `cli-updates.json` in app data, where a file saved before Antigravity CLI was added
-  reads it as on), each installation's last result, and **Check for updates**, which checks every
-  installation at once. `DISABLE_AUTOUPDATER` in the app's environment, Claude Code's own switch,
-  also stops its automatic checks. Turning Antigravity CLI's off leaves agy as it is when run
-  through Agent Studio; agy run from a terminal still updates itself. **Connections** shows the
-  version on this computer's Claude, Codex and Gemini cards.
+- **Settings.** **Settings → CLI updates**, in 2.0 a part of **This computer**, has **Update
+  Claude Code automatically**, **Update Codex automatically** and **Update Antigravity CLI
+  automatically** (all on by default, stored per device in `cli-updates.json` in app data, where
+  a file saved before Antigravity CLI was added reads it as on), each installation's last result,
+  and **Check for updates**, which checks every installation at once. 2.0 names them **Update
+  Codex by itself** and so on, and **Look for updates**. `DISABLE_AUTOUPDATER` in
+  the app's environment, Claude Code's own switch, also stops its automatic checks. Turning
+  Antigravity CLI's off leaves agy as it is when run through Agent Studio; agy run from a
+  terminal still updates itself. **Connections** shows the version on this computer's Claude,
+  Codex and Gemini cards.
 - **Results.** Up to date, or held by a channel or version policy with the CLI's reason; updated
   from one version to another; waiting for Codex to be free; another update running; managed (a
   Claude Code installed with Homebrew, winget or apk prints its own upgrade command, which Agent

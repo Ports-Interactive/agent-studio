@@ -1,10 +1,10 @@
 //! The pages of Settings but for the accounts of new chats.
 use super::*;
 use crate::{
-    identity::VERSION,
+    identity::{PRODUCT_NAME, VERSION},
     model::{Place, next::Start},
     settings::{Tells, changelog, tells_of},
-    testing::{dead, silent},
+    testing::{dead, focused, silent},
     updates::{Channel, Phase},
 };
 use std::time::Duration;
@@ -143,6 +143,10 @@ fn updates_follow_the_channel_and_restart_when_asked(cx: &mut TestAppContext) {
     workspace["answers"]["app_update_status"] =
         json!({ "phase": "current", "channel": "stable", "ahead": true });
     let (Behind { window, .. }, cx) = open("computer", workspace, cx);
+    let looks = |what, cx: &mut VisualTestContext| is_there(what, cx);
+    assert!(looks("check-clis", cx) && !looks("check-for-updates", cx));
+    go("about", cx);
+    assert!(looks("check-for-updates", cx) && !looks("check-clis", cx));
     let stands =
         |stands: &str, cx: &mut VisualTestContext| is_there(&format!("status: {stands}"), cx);
     assert!(stands("Stays until a newer stable release", cx));
@@ -181,12 +185,77 @@ fn updates_follow_the_channel_and_restart_when_asked(cx: &mut TestAppContext) {
     assert!(!is_there("channel", cx));
 }
 
+/// Each state of an update is told under the version, beside what can be done in it.
+#[gpui_kit::test]
+fn every_state_of_an_update_says_where_it_stands(cx: &mut TestAppContext) {
+    const WHY: &str = "The server did not answer.";
+    let (Behind { window, .. }, cx) = open("about", computer(), cx);
+    for (phase, stands, does, usable) in [
+        (Phase::Unavailable, WHY, "", false),
+        (Phase::Idle, "Has not looked for updates yet", "check", true),
+        (Phase::Checking, "Looks for updates…", "check", false),
+        (Phase::Current, "Up to date", "check", true),
+        (Phase::Downloading, "Loads 3.0.0, 25%", "check", false),
+        (Phase::Ready, "3.0.0 is ready", "restart", true),
+        (Phase::Installing, "Installs 3.0.0…", "restart", false),
+        (Phase::Failed, "The update failed", "check", true),
+    ] {
+        window.updates.update(cx, |status, cx| {
+            let reason = matches!(phase, Phase::Unavailable | Phase::Failed);
+            (status.phase, status.message) = (phase, reason.then_some(WHY));
+            status.version = Some("3.0.0".parse().unwrap());
+            (status.downloaded, status.total) = (Some(25), Some(100));
+            cx.notify();
+        });
+        settle(cx);
+        let read = reads(cx);
+        assert!(read.iter().any(|line| line.ends_with(stands)), "{read:#?}");
+        assert_eq!(says(WHY, cx), phase == Phase::Failed, "{stands}");
+        assert_eq!(is_there("channel", cx), !does.is_empty(), "{stands}");
+        assert_eq!(dead(cx), Vec::<String>::new(), "{stands}");
+        for (name, asks) in [
+            ("check-for-updates", "check"),
+            ("restart-to-update", "restart"),
+        ] {
+            assert_eq!(is_there(name, cx), does == asks, "{stands}");
+            if does == asks {
+                window.asked.borrow_mut().clear();
+                click(name, cx);
+                assert_eq!(window.asked.borrow().contains(&asks), usable, "{stands}");
+            }
+        }
+    }
+}
+
+/// The keyboard stays on a control, whatever an update tells of itself meanwhile.
+#[gpui_kit::test]
+fn the_keyboard_stays_where_it_is_as_an_update_goes_on(cx: &mut TestAppContext) {
+    let (Behind { window, .. }, cx) = open("about", computer(), cx);
+    for _ in 0..20 {
+        if focused(cx).as_deref() == Some("channel") {
+            break;
+        }
+        keys("tab", cx);
+    }
+    for percent in [1, 2] {
+        window.updates.update(cx, |status, cx| {
+            status.phase = Phase::Downloading;
+            (status.downloaded, status.total) = (Some(percent), Some(100));
+            cx.notify();
+        });
+        settle(cx);
+        assert_eq!(focused(cx).as_deref(), Some("channel"));
+    }
+}
+
 #[gpui_kit::test]
 fn an_update_waits_for_the_replies_of_this_computer(cx: &mut TestAppContext) {
     let mut workspace = computer();
     workspace["answers"]["app_update_status"] =
         json!({ "phase": "ready", "version": "3.0.0", "repliesRunning": true });
-    let (Behind { window, .. }, cx) = open("computer", workspace, cx);
+    let (Behind { window, .. }, cx) = open("about", workspace, cx);
+    let why = "3.0.0 is ready. Once the replies running here have finished";
+    assert!(reads(cx).iter().any(|line| line.contains(why)));
     click("restart-to-update", cx);
     assert!(window.asked.borrow().is_empty());
 }
@@ -413,12 +482,14 @@ fn assistive_technology_reads_what_the_pages_say(cx: &mut TestAppContext) {
     workspace["answers"]["cli_update_status"]["statuses"] = json!([{ "provider": "codex",
         "environmentId": "win", "phase": "updated", "previous": "1.0.0", "version": "1.1.0" }]);
     let (_, cx) = open("computer", workspace, cx);
+    let title = format!("{PRODUCT_NAME} {VERSION}");
     for (page, lines) in [
         (
             "computer",
             &[
                 "This computer",
                 "C:\\Data\\worktrees",
+                "CLI updates",
                 "Update Codex by itself",
                 "1.1.0",
             ][..],
@@ -429,7 +500,7 @@ fn assistive_technology_reads_what_the_pages_say(cx: &mut TestAppContext) {
         ),
         ("alerts", &["Tell me on this computer", "A chat needs me"]),
         ("data", &["Sync", "Bring chats in", "Export everything"]),
-        ("about", &[VERSION]),
+        ("about", &[&title, "Up to date"]),
     ] {
         go(page, cx);
         let read = reads(cx);

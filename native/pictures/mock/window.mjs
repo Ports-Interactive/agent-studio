@@ -160,6 +160,7 @@ const MORE = {
 /** The reply that is at work on a command. */
 const printing = replies.at(-1).id;
 MORE.prints = MORE.printed = prints.inWindow(world, printing);
+MORE.update = { answers: { ...world.answers, app_update_status: { ...world.answers.app_update_status, phase: 'ready', version: '2.1.1', notes: '- The tide of the week on one sheet.' } } };
 MORE.reads = { ...kinds([others.reads]), answers: { ...world.answers, read_tool_output: { $by: [[{ toolId: 'read-4' }, printed(found.join('\n'))], [{ toolId: 'read-9' }, printed(found.join('\n'))], [{}, printed(lines.join('\n'))]] } } };
 MORE.read = MORE.readall = MORE.readtime = MORE.reads;
 MORE.saw = { ...kinds([looked]), answers: saw.answers(world, (index) => picture(five.toolId, index)) };
@@ -309,6 +310,7 @@ const PLACES = {
   machine: ['settings/computer'],
   data: ['settings/data'],
   about: ['settings/about'],
+  update: ['settings/about', ['click', 'notes'], ['away']],
   account: ['settings/accounts', ['click', 'account/' + account('harbor.keeper.dev', 'claude')]],
   signed: ['settings/accounts', ['click', `cell/${account('harbor.keeper.dev', 'claude')}/${computer('Desktop')}`]],
   signin: ['settings/accounts', ['click', `cell/${account('Northwind', 'claude')}/${computer('Desktop')}`]],

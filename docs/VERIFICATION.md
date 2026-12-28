@@ -1,5 +1,29 @@
 # Verification — 2026-09-08
 
+## What one sends comes into view quickly, on 2.0 — 2026-12-28
+
+The user: "When sending a new message can you scroll quickly rather than slowly (the rest keeps slow as now)".
+
+- Cause: since the redesign a chat goes up to all that is new in one way, softly and by 260 pixels a second at most, a message one sent among it. The 180 px of a short message and the head of its reply were 95% there after two seconds and at rest after 3.3. The page of 1.x, which the phone uses, goes to a sent message in about a quarter of a second, and stays as it is.
+- Change (`native/src/chat/column`): what is sent is a part of the way with a pace of its own, 95% there after 0.24 s and at rest after 0.4, however far it is. What comes within 0.3 s joins it, as a picture in the message does. What the reply brings after that is followed slowly beside it, so that one which writes without a stop never keeps the chat quick.
+- As quick is what shows only a moment after it was sent (`MessageList::follows_sent`): what a running reply is told, once that took it, and a message to a reply that only waits for its background work ("Goes out now"), which goes by the queue. As that is sent the chat goes to its end from wherever its reader is, as it does for any other message; until then it stayed where it was, and the message showed out of sight.
+- As slow as before: what a reply does and says, "To the end", and what the app sends by itself, a message that waited for the end of a reply among it.
+- Mended with it: as a running reply takes what it was told, its work folds into a line, and a chat on its way to its end was pulled down by up to 229 px in one frame. It keeps its place over blank space now, as one at its end did already. And where no motion is wanted, a chat that does not go on by itself is at once where it was sent to, as any other is.
+- In a real window over real replies (Haiku, a development build on a desktop nobody sees), filmed: a message is in place about half a second after the click on Send, that click among it, from the end of a long chat as from far up in it. "To the end" takes 2.3 s, as before. `native-follow-smoke.mjs` passed whole.
+- Tests, 30 new: 7 of the pace, 13 of the column, 9 over the whole window and one of the message box. The random readers of the column send things as well now, at six zooms instead of four, and hold every other step of their chats to the slow pace: the last 150,000 sessions passed. Each of 26 parts of the change was left out in turn, and a test noticed each time. Three older tests had counted on the three seconds a chat took to come to rest after a message, and wait for the first step of its reply now.
+- Reviewed by GPT-6.3-Astra at max reasoning, from the request and the diff, and again after each round of mends, six times, until it found nothing. All of what it found was in versions in between, but for the jump of 229 px. Mended, each with a test, the heaviest first:
+  - At a zoom of 75% the column asked itself the same without an end as work folded to a fraction of a pixel, which ends the app.
+  - A message that showed later took its reader along, who had gone elsewhere by then, or past the beginning of its own answer. It sets the pace alone now.
+  - What a reply brought under a press, after a turn of the wheel or by a pull of the thumb was gone to quickly, though nobody had sent it, and so was "To the end" just after a message.
+  - A message whose text another had, or that took long to show, was not known for the one that was sent. No text is compared any more, and no time runs out.
+- Left as it is:
+  - Of two messages to a reply that waits, both sent before either shows, the second waits for the end of a reply, and so comes slowly. Whoever goes to another chat and back before their message shows is followed there slowly, and one that is taken back before that leaves the next one quick.
+  - The queue of a computer whose app is older than the queue is sent by this window, as if its user had.
+  - Older than this change: a message told to a reply in the very frame in which one turns the wheel up a little, or within half a second of coming back to the window, still moves the chat as its work folds; and where a reply that waits ends with a long answer nobody has seen yet, that is shown from its beginning, above what was sent to it.
+- Checks before the push, on Windows 11 beside other chats' builds: all 2,146 tests of `native`, 24 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; and the unit tests that read documents, rules and the window's sources.
+- Choices of mine, not confirmed: a quarter of a second, as in 1.x; the 0.3 s in which what comes belongs to it; and that what a reply is told is as quick, while a message that waited for the end of a reply comes slowly.
+- Not exercised: a Mac.
+
 ## Every scrollbar can be taken by the pointer, on 2.0 — 2026-12-28
 
 The user, with a picture of two lines a command printed and the bar beneath them: "I noticed I can't scroll many parts of the app, the movement I hover the scrollbar, the scrollbar disappears"

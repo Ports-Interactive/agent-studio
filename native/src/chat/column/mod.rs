@@ -12,4 +12,6 @@ mod state;
 
 pub use element::{Handle, Lies, Messages, column};
 pub use goal::Goal;
+#[cfg(feature = "checks")]
+pub(super) use state::Column;
 pub use state::{Follows, Place};

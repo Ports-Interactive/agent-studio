@@ -1,0 +1,225 @@
+//! What comes to a chat that follows its end while nobody sees it, for its window is out of sight or another page
+//! in its place: the first frame its reader sees again shows where that led, and nothing of the way there
+//! (reported on 2026-12-27: "it still on the place I leaved there (scroll) then it slowly scroll to the bottom").
+use super::{
+    pressed::{passes, ran, running, said},
+    *,
+};
+use crate::{chat::page, shell_tests};
+use gpui_kit::WindowVisibility::{Hidden, Visible};
+
+/// More steps than a view of the chat holds, after a word on them.
+fn much(name: &str) -> Vec<Value> {
+    let steps = (0..30).map(|step| ran(&format!("{name}-{step}")));
+    [said(name)].into_iter().chain(steps).collect()
+}
+
+impl Shown<'_> {
+    /// How long all of the chat is, as far as that is known.
+    fn long(&mut self) -> f64 {
+        self.column().with(|column| column.length())
+    }
+}
+
+/// The window can be seen again, for which the system asks it for a frame, and that draws all of it.
+fn comes_into_sight(cx: &mut VisualTestContext) {
+    cx.simulate_visibility_change(Visible);
+    cx.update(|window, _| window.refresh());
+}
+
+/// How far its end lies below the view of the chat the window shows, and whether it is on its way there.
+fn stands(cx: &mut VisualTestContext) -> (f64, bool) {
+    let page = cx.update(|_, cx| page::shown(cx).expect("a chat shows"));
+    let messages = page.read_with(cx, |page, _| page.messages.clone().expect("it is one"));
+    let handle = messages.read_with(cx, |messages, _| messages.handle().clone());
+    let high = {
+        use gpui_kit::base::ScrollbarHandle as _;
+        f64::from(handle.viewport_bounds().size.height.as_f32())
+    };
+    handle.with(|column| {
+        let left = column.length() - column.past() - high;
+        (left, column.is_moving())
+    })
+}
+
+#[track_caller]
+fn is_at_its_end(cx: &mut VisualTestContext) {
+    let (left, moves) = stands(cx);
+    assert!(left.abs() < 2., "{left} short of its end");
+    assert!(!moves, "it is on its way");
+}
+
+#[gpui_kit::test]
+fn a_chat_is_at_its_end_as_its_window_comes_back(cx: &mut TestAppContext) {
+    let (mut shown, run) = running(cx);
+    for name in ["first", "second"] {
+        shown.cx.simulate_visibility_change(Hidden);
+        // What is new in a reply shows every few seconds.
+        shown.cx.executor().advance_clock(Duration::from_secs(20));
+        shown.reports(&run, much(name));
+        shown.cx.simulate_visibility_change(Visible);
+        is_at_its_end(shown.cx);
+        passes(400, shown.cx);
+        is_at_its_end(shown.cx);
+        // What comes from then on is gone along with as ever.
+        passes(4000, shown.cx);
+        shown.reports(&run, much(&format!("{name}-seen")));
+        passes(200, shown.cx);
+        let (left, moves) = stands(shown.cx);
+        assert!(left > 100. && moves, "{left} short of its end");
+        shown.comes_to_its_end("it came back");
+    }
+}
+
+/// What came shows at once, though it would wait for some seconds before a reader who had just read what came
+/// before it. So it does for one who had left as it waited already, and for one who was in another window beside.
+#[gpui_kit::test]
+fn what_waits_for_its_time_shows_as_its_reader_comes_back(cx: &mut TestAppContext) {
+    let (mut shown, run) = running(cx);
+    for (at, (beside, waits)) in [(false, false), (false, true), (true, false), (true, true)]
+        .into_iter()
+        .enumerate()
+    {
+        // The first shows at once, and what comes within some seconds after it waits.
+        passes(4000, shown.cx);
+        shown.reports(&run, vec![said(&format!("read-{at}"))]);
+        passes(100, shown.cx);
+        let steps = much(&format!("unread-{at}"));
+        if waits {
+            shown.reports(&run, steps.clone());
+            passes(100, shown.cx);
+        }
+        let before = shown.long();
+        match beside {
+            true => shown.cx.deactivate_window(),
+            false => shown.cx.simulate_visibility_change(Hidden),
+        }
+        let while_away = Duration::from_millis(300);
+        shown.cx.executor().advance_clock(while_away);
+        if !waits {
+            shown.reports(&run, steps);
+        }
+        if beside {
+            passes(300, shown.cx);
+            assert_eq!(shown.long(), before, "it waits in a window in sight");
+            shown.cx.update(|window, _| window.activate_window());
+        } else {
+            comes_into_sight(shown.cx);
+        }
+        shown.cx.run_until_parked();
+        let grew = shown.long() - before;
+        assert!(grew > 600., "only {grew} of it came, {beside} and {waits}");
+        is_at_its_end(shown.cx);
+        passes(4000, shown.cx);
+        is_at_its_end(shown.cx);
+    }
+}
+
+/// Nothing came while the window was out of sight: what does just after waits for its time as ever.
+#[gpui_kit::test]
+fn what_comes_just_after_a_window_came_back_waits_for_its_time(cx: &mut TestAppContext) {
+    let (mut shown, run) = running(cx);
+    passes(4000, shown.cx);
+    shown.cx.simulate_visibility_change(Hidden);
+    shown.cx.executor().advance_clock(Duration::from_secs(20));
+    comes_into_sight(shown.cx);
+    passes(100, shown.cx);
+    let before = shown.long();
+    shown.reports(&run, much("next"));
+    passes(2000, shown.cx);
+    assert_eq!(shown.long(), before, "it came at once");
+    passes(1400, shown.cx);
+    assert!(shown.long() > before + 600. && shown.moves(), "nor later");
+}
+
+/// A window that stays in sight beside another goes on, and is at its end as its reader comes back to it.
+#[gpui_kit::test]
+fn a_chat_is_at_its_end_as_its_window_is_gone_back_to(cx: &mut TestAppContext) {
+    let (mut shown, run) = running(cx);
+    shown.cx.deactivate_window();
+    passes(4000, shown.cx);
+    shown.reports(&run, much("beside"));
+    passes(200, shown.cx);
+    let (left, moves) = stands(shown.cx);
+    assert!(left > 100. && moves, "it goes on before who looks at it");
+    shown.cx.update(|window, _| window.activate_window());
+    shown.cx.run_until_parked();
+    is_at_its_end(shown.cx);
+}
+
+/// The press that brings its window to the front, of which that is told after it, meets what it was meant for:
+/// the chat stays under the pointer until it is let go of, and is at its end then.
+#[gpui_kit::test]
+fn a_press_that_goes_back_to_a_window_meets_what_it_was_meant_for(cx: &mut TestAppContext) {
+    let (mut shown, run) = running(cx);
+    shown.cx.deactivate_window();
+    passes(4000, shown.cx);
+    shown.reports(&run, much("beside"));
+    passes(200, shown.cx);
+    let messages = shown.place("messages").expect("they show");
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    // Beside its text, where a press opens nothing.
+    let on = point(messages.left() + px(4.), messages.center().y);
+    shown.cx.simulate_mouse_down(on, left, none);
+    let before = shown.rows();
+    shown.cx.update(|window, _| window.activate_window());
+    shown.cx.run_until_parked();
+    passes(120, shown.cx);
+    assert_eq!(shown.rows(), before, "it went on under the press");
+    shown.cx.simulate_mouse_up(on, left, none);
+    passes(40, shown.cx);
+    is_at_its_end(shown.cx);
+}
+
+/// Whoever went up to read is there still.
+#[gpui_kit::test]
+fn a_reader_is_where_they_were_as_the_window_comes_back(cx: &mut TestAppContext) {
+    let (mut shown, run) = running(cx);
+    shown.wheel(-900.);
+    let read = shown.rows()[0].clone();
+    shown.cx.simulate_visibility_change(Hidden);
+    shown.cx.executor().advance_clock(Duration::from_secs(20));
+    shown.reports(&run, much("unseen"));
+    shown.cx.simulate_visibility_change(Visible);
+    passes(400, shown.cx);
+    assert_eq!(shown.rows()[0], read);
+    assert!(!shown.follows());
+}
+
+/// A page keeps the chat before it, which goes on out of sight and shows again as one comes back.
+#[gpui_kit::test]
+fn a_chat_is_at_its_end_as_one_comes_back_from_a_page(cx: &mut TestAppContext) {
+    const RUN: &str = "works";
+    let mut chat = long("one", 20);
+    let works = json!({ "status": "running", "runId": RUN, "blocks": [] });
+    chat["messages"][39] = message("one-a19", "assistant", "", works);
+    let live = json!([{ "runId": RUN, "conversationId": "one", "ended": false }]);
+    let more = json!({ "answers": { "live_runs": live } });
+    let workspace = shell_tests::chats_of(vec![chat], more);
+    let one = Place::Chat("one".into());
+    let (staged, cx) = shell_tests::open(workspace, one.clone(), cx);
+    let goes = |to: Place, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let nav = cx.model().nav.clone();
+            nav.update(cx, |nav, cx| nav.go(to, cx));
+        });
+        cx.run_until_parked();
+    };
+    staged.says(RUN, vec![said("begins")]);
+    settle(cx);
+    is_at_its_end(cx);
+    for (at, page) in [Place::Settings, Place::Now, Place::Usage]
+        .into_iter()
+        .enumerate()
+    {
+        goes(page, cx);
+        settle(cx);
+        staged.says(RUN, much(&format!("unseen-{at}")));
+        settle(cx);
+        cx.executor().advance_clock(Duration::from_secs(20));
+        goes(one.clone(), cx);
+        is_at_its_end(cx);
+        passes(400, cx);
+        is_at_its_end(cx);
+    }
+}

@@ -6,6 +6,7 @@ use super::{
     *,
 };
 use crate::look;
+use gpui_kit::WindowVisibility::{Hidden, Visible};
 
 /// How far below the top of the view an answer begins that is longer than that.
 const BEGINS: f64 = 24.;
@@ -175,6 +176,27 @@ fn a_reply_that_ends_shows_its_answer_from_where_it_begins(cx: &mut TestAppConte
         // What is sent then comes into view.
         run = shown.works("And on", 6);
         assert!(!shown.offers_the_end());
+    }
+}
+
+/// So does that of one that ended while the window was out of sight, with the first frame its reader sees again.
+#[gpui_kit::test]
+fn a_reply_that_ended_out_of_sight_shows_its_answer_at_once(cx: &mut TestAppContext) {
+    let (mut shown, mut run) = at_work(6, cx);
+    for (count, ends) in [
+        (LONG, Ends::Unseen),
+        (LONG, Ends::AtOnce),
+        (SHORT, Ends::Unseen),
+    ] {
+        shown.cx.simulate_visibility_change(Hidden);
+        shown.comes_to(&run, &lines(count), 6, ends);
+        shown.cx.simulate_visibility_change(Visible);
+        assert!(!shown.moves(), "it is on its way");
+        match count {
+            LONG => assert_eq!(shown.answer(), Some(BEGINS), "{ends:?}"),
+            _ => assert!(shown.left().abs() < 2., "{} short", shown.left()),
+        }
+        run = shown.works("And on", 6);
     }
 }
 

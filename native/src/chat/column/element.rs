@@ -51,6 +51,9 @@ pub trait Messages {
     fn arrived(&self, _at: usize, _id: &SharedString, _: &mut App) -> u64 {
         0
     }
+    /// Has everything show that came by now, where some of it waits for its time: its reader was away, and none of
+    /// that is to come before their eyes.
+    fn shows_all(&self, _: &mut App) {}
     /// What is marked in the text of the piece `key` of a message.
     fn found(&self, _message: &SharedString, _key: &SharedString, _: &App) -> Option<Found> {
         None
@@ -506,7 +509,7 @@ impl Element for ColumnElement {
 
     fn prepaint(
         &mut self,
-        _: Option<&GlobalElementId>,
+        id: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
@@ -537,10 +540,20 @@ impl Element for ColumnElement {
             now: cx.background_executor().now(),
             live: self.live,
         };
-        handle.with(|column| {
+        // Its reader is back at it: another page was in its place, its window out of sight, or another one theirs.
+        let id = id.expect("it has a name");
+        let is_active = window.is_window_active();
+        let was_active = window.with_element_state(id, |was: Option<bool>, _| (was, is_active));
+        let unseen = was_active.is_none() || window.was_unseen();
+        let comes = unseen || is_active && was_active == Some(false);
+        let is_back = handle.with(|column| {
             column.set_pads([above, below].map(|pad| f64::from(pad.as_f32())));
             column.begin(frame);
+            comes && column.comes_back(unseen)
         });
+        if is_back {
+            self.messages.shows_all(cx);
+        }
         // What has the keyboard keeps it, on screen or not.
         let held = focuses
             .iter()

@@ -136,19 +136,24 @@
 /* What the page's short sample never shows: long names give way before their word, a path before its end, and a step's
    dot never does. How long something took gives way to nothing: beside it what a step came to does first, then its
    name, and a command or a path before each word and number by it. What gives way first does so a million times as much:
-   with ten thousand the rest was a thirtieth of a pixel short, for which a name was cut though there was room. A bar to
-   go sideways by comes with the pointer. */
+   with ten thousand the rest was a thirtieth of a pixel short, for which a name was cut though there was room. So a
+   chat's title is whole while its project shows, and that while the branch does. How a command did against the last time
+   gives way before what it was is gone. A bar to go sideways by comes with the pointer. */
 .as time { flex: none; }
-.as .ch-head b { flex-shrink: 1; } .as :is(.ch-head > span, .en-sum code, .step code, .call code, .looked code) { flex-shrink: 1000000; }
-.as .crew-name { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.as .steps i { flex: none; margin-top: 4px; } .as .steps li { align-items: flex-start; }
+.as .ch-head b { flex-shrink: 1; } .as :is(.ch-head > span, .en-sum code, .step code, .call code, .looked code, .plan .more, .where) { flex-shrink: 1000000; } .as .branch-chip { flex-shrink: 1000000000000; }
+.as .st-what { min-width: min(7em, 40%); } .as .st-meta { flex: 0 1 auto; } .as .st-meta > * { flex: none; } .as .st-meta > .less { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as .who :is(b, time) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .as .who time { flex: 0 1000000 auto; }
+/* Two texts of which either can be long: both are whole while there is room for them, else each has half of it at least. */
+.as .both { flex: 1; display: grid; grid-template-columns: minmax(0, max-content) minmax(0, max-content); justify-content: space-between; align-items: center; gap: 9px; } .as .both > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.as .card .both + time { margin-left: -2px; } .as .looked .both { justify-content: start; align-items: baseline; gap: 8px; } .as .peek .both { gap: 12px; }
+.as .look-plan i { flex: none; } .as .steps i { flex: none; margin-top: 4px; } .as .steps li { align-items: flex-start; }
 .as .st-what > span { flex: none; } .as .st-what b { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; } .as .st-what code { flex-shrink: 1000000; }
 .as .st-read { color: var(--text-secondary) !important; } .as .st-read i { font-style: normal; color: var(--text-faint); }
 .as .st-path { display: flex; min-width: 0; } .as .st-path i { flex: 0 1000000 auto; overflow: hidden; text-overflow: ellipsis; } .as .st-path span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .as .path { display: flex; justify-content: flex-end; max-width: none; direction: ltr; } .as .path i { flex: 0 1000000 auto; overflow: hidden; text-overflow: ellipsis; font-style: normal; } .as .path span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; } .as .keyed dd.path { flex: 1; min-width: 0; margin-left: 24px; }
-/* Of a name and what stands at the other end of its line a number gives way to nothing, nor does the name of anything
-   else. A link there ends with the panel. */
-.as dl dt { flex: none; } .as dl > div:has(> .nums) > dt, .as .peek dt { flex: 0 1 auto; } .as dd.nums, .as .peek dd { flex: none; } .as dd:has(> .link) { display: flex; }
+/* What something is called gives way to nothing but a number, and neither is broken within a word. A step, a call or an
+   agent of a list can be called by one long word, which is. A link ends with the panel. */
+.as dl dt { flex: none; } .as dl > div:has(> .nums) > :is(dt, dd) { flex: 0 1 auto; min-width: auto; } .as dl > div:has(> .nums) > dt { flex-shrink: 1000000; } .as dl > div:has(> .nums) > dt:has(> span) { min-width: 0; } .as dd:has(> .link) { display: flex; }
 .as .title em { flex: none; }
 .as .look-in.ends { display: flex; flex-direction: column; justify-content: flex-end; } .as .look-in.ends > .look-think { flex: none; min-height: 100%; white-space: pre-line; overflow-wrap: anywhere; } .as .call-in > .look-think { background: none; }
 .as .by-steps { display: grid; gap: calc(11px * var(--air)); } .as .reply > div:not(.story) .en { display: block; padding: 0; } .as .reply > div:not(.story) .en::before { display: none; } .as .reply > div:not(.story) .en > .sg, .as .reply > div:not(.story) .en > span:empty { display: none; }
@@ -203,7 +208,7 @@
 /* Files side by side, in the box a visual has. */
 .as .compared { padding: 9px 12px 12px; } .as .compared > header { padding-left: 4px; } .as .compared h4 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .as .compared.works { box-shadow: inset 0 0 0 1px var(--border-hover); } .as .compared .v-acts .ib { color: var(--text-muted); } .as .compared .v-acts .ib:hover { color: var(--text); }
 .as .cmp-pane { display: flex; flex-direction: column; gap: 4px; width: 100%; height: 100%; min-width: 0; } .as .cmp-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: var(--r2); background: var(--code-bg); } .as .cmp-stage > :is(.waits, .cmp-in) { position: absolute; inset: 0; } .as .cmp-stage .m3-stage { inset: 0; }
-.as .cmp-says { flex: none; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 3px; color: var(--text-muted); font: 400 var(--fs-s) / 1.4 var(--ui); } .as .cmp-says > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); } .as .cmp-says > small { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .as .cmp-says > .soft { flex: none; margin-left: auto; min-height: 22px; padding: 0 8px; }
+.as .cmp-says { flex: none; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 3px; color: var(--text-muted); font: 400 var(--fs-s) / 1.4 var(--ui); } .as .cmp-says > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); } .as .cmp-says > small { flex: 0 1000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .as .cmp-says > .soft { flex: none; margin-left: auto; min-height: 22px; padding: 0 8px; }
 .as .cmp-large { display: flex; flex-direction: column; gap: 10px; width: 100%; height: 100%; min-height: 0; } .as .cmp-large > .cmp-bar { flex: none; display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 30px; } .as .cmp-large > .cmp-all { flex: 1; min-height: 0; }
 /* A file whole: a table no larger than what is in it, and a document as a page to read. */
 .as .v-whole > .sheet-all, .as .beside-in > .sheet-all { display: flex; flex-direction: column; max-height: 100%; overflow: hidden; background: var(--surface-1); } .as .sheet-all > .tabs { flex: none; padding: 5px 6px; } .as .sheet-in { position: relative; flex: 1; min-height: 0; width: 100%; } .as .sheet-in:focus-visible { outline-offset: -2px; } .as .sheet-in > .sheet-over { position: absolute; }

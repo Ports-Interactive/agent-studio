@@ -161,7 +161,8 @@ impl Peeks {
         let name = account.map(|own| own.name.clone()).unwrap_or_default();
         let limit = usage::tightest(&row, cx);
         let context = usage::context_line(&row);
-        let pair = |term: El, says: SharedString| el("div").child(term).child(el("dd").child(says));
+        let pair =
+            |term: El, says: SharedString| el("div.both").child(term).child(el("dd").child(says));
         let dot = used
             .account
             .map(|color| el("i.dot").style(format!("background:{}", css(color))));

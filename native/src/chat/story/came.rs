@@ -490,8 +490,11 @@ fn crew(lane: &Rc<Lane>, tool: &Tool, cx: &App) -> Option<El> {
             el("button")
                 .key("agent")
                 .child(print(&mark, 14., None))
-                .child(el("span.crew-name").child(agent.name.clone()))
-                .child(el("small").child(helper_now(lane, agent, cx)))
+                .child(
+                    el("span.both")
+                        .child(el("span.crew-name").child(agent.name.clone()))
+                        .child(el("small").child(helper_now(lane, agent, cx))),
+                )
                 .press(press),
         )
     });

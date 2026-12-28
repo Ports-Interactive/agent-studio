@@ -105,9 +105,10 @@ fn draw_run(id: &SharedString, card: El, cx: &mut App) -> El {
     }
     let light = sidebar::flow_light_of(id, cx);
     let opened = id.clone();
+    let title = el("b").child(run.title.clone());
+    let says = el("small").child(run.says());
     card.child(icon(if run.dynamic { "target" } else { "workflow" }, 17.))
-        .child(el("b").child(run.title.clone()))
-        .child(el("small").child(run.says()))
+        .child(el("span.both").child(title).child(says))
         .children(light.draw())
         .press(move |_: &crate::kit::Press, _: &mut Window, cx| workflows::open(&opened, cx))
 }
@@ -129,9 +130,10 @@ fn draw(id: &SharedString, card: El, window: &mut Window, cx: &mut App) -> El {
         stands => Some(words(stands).into()),
     };
     let chat = id.clone();
+    let title = el("b").child(row.title.clone());
+    let does = does.map(|does| el("small").child(does));
     card.child(print(&used.mark, 18., used.account))
-        .child(el("b").child(row.title.clone()))
-        .children(does.map(|does| el("small").child(does)))
+        .child(el("span.both").child(title).children(does))
         .children(runs.map(|runs| el("time").child(time(runs))))
         .children(light.draw())
         .press(move |_: &crate::kit::Press, _: &mut Window, cx| open_chat(chat.clone(), cx))

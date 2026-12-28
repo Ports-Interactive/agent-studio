@@ -291,12 +291,15 @@ user's words on each round decide where the two differ. For the window:
   and their rules in `parts.css` as the window has them, but no reply of its world used any:
   `node native/pictures/mock/window.mjs <out> knew,knewread,knewall,knewlines,knewmemory,knewskill,knewedit` pictures the
   window's own (`knew.mjs`).
-- What says how long something took keeps its room at the end of its line, whatever stands before it (reported on
-  2026-12-27: "I noticed these cases where the time doesn't has space on the right and it gets stretched"). In the page
-  the name of a step keeps all of its width, beside which the time broke into its letters, or left the chat. What the
-  step came to gives way first, then its name, and so does a command or a path before every word and number by it, and
-  the title of a chat before what it does. Of a label and what it is of the longer gives way as well. The page's sample
-  has short names alone, so `node native/pictures/mock/window.mjs <out> long,longruns` pictures the window's own.
+- What says how long something took keeps its room at the end of its line (reported on 2026-12-27: "I noticed these cases
+  where the time doesn't has space on the right and it gets stretched"). In the page the name of a step keeps all of its
+  width, beside which the time broke into its letters, or left the chat. In the heading of a step what that came to gives
+  way first, then its name. In a line of the work the command or the path does, before the words and numbers by it, and
+  how it did against the last time before what it was is gone. Of two texts either of which can be long, as a chat's title
+  and what it does, each has half of the line at least. In the head of a chat its branch goes first, then its project,
+  then its title, each only once nothing is left of the one before, where the page has all three lose letters at once.
+  The page's sample has short names alone, so `node native/pictures/mock/window.mjs <out> long,longruns` pictures the
+  window's own.
 - Artifacts, visuals and screens stay web content in the sandboxed views, drawn with the kit of the
   page (`made.js`, `made.css`).
 

@@ -1009,7 +1009,11 @@ fn reply(
         let to = marks.get(at + 1).map_or(took, |next| next.at as f64);
         let title = step.title.clone()?;
         let row = el("div")
-            .child(el("dt").child(icon("flag", 13.)).child(title))
+            .child(
+                el("dt")
+                    .child(icon("flag", 13.))
+                    .child(el("span").child(title)),
+            )
             .child(el("dd.nums").child(time(((to - step.at as f64) / 1000.).max(1.))));
         Some(row)
     });

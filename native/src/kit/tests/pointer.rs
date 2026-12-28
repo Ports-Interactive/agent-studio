@@ -132,6 +132,45 @@ fn a_bar_that_comes_with_the_pointer_is_there_to_be_taken(cx: &mut TestAppContex
     assert!(matches!(thumbs(cx)[..], [(_, false)]), "{:?}", thumbs(cx));
 }
 
+/// Beside a thumb that lies alone over its box there is no bar to press: what comes near it takes it, and the box
+/// goes nowhere by itself.
+#[gpui_kit::test]
+fn a_press_right_beside_a_thumb_takes_it(cx: &mut TestAppContext) {
+    let (handle, cx) = wide(Rc::new(Cell::new(900.)), |own| own, cx);
+    let own = place("wide", cx).unwrap();
+    does([moves(own.center(), false)], cx);
+    let [(rests, _)] = thumbs(cx)[..] else {
+        panic!("it has no bar");
+    };
+    let beside = point(rests.right() + px(1.), rests.center().y);
+    does([moves(beside, false), presses(beside, 1)], cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    settle(cx);
+    assert_eq!(past(&handle), 0.);
+    // Another button that comes up meanwhile is none of its own.
+    let by = point(px(50.), px(0.));
+    let other = MouseUpEvent {
+        position: beside,
+        modifiers: NONE,
+        button: MouseButton::Right,
+        click_count: 1,
+    };
+    does(
+        [PlatformInput::MouseUp(other), moves(beside + by, true)],
+        cx,
+    );
+    assert!(past(&handle) > 100., "{}", past(&handle));
+    assert!(matches!(thumbs(cx)[..], [(_, true)]));
+    // However far it went before the next frame, it is under the pointer then, and says so.
+    does([lets_go(beside + by, 1)], cx);
+    let on = beside + by - point(px(20.), px(0.));
+    let far = on + point(px(110.), px(0.));
+    does([moves(on, false)], cx);
+    does([presses(on, 1), moves(far, true), lets_go(far, 1)], cx);
+    assert!(matches!(thumbs(cx)[..], [(_, true)]), "{:?}", thumbs(cx));
+}
+
 /// What is wider than its box may fit while its bar is held, as the lines of a command that runs do once shorter
 /// ones have their place.
 #[gpui_kit::test]
@@ -267,6 +306,12 @@ fn an_edge_that_is_pressed_twice_goes_back(cx: &mut TestAppContext) {
         does([presses(at, count), lets_go(at, count)], cx);
     }
     assert_eq!(cx.update(|_, cx| width(cx)), 520.);
+    // Nor is one that is let go of elsewhere.
+    does([moves(away(), false)], cx);
+    let off = edge + point(px(0.), px(250.));
+    does([presses(edge, 1), lets_go(edge, 1)], cx);
+    does([presses(edge, 2), moves(off, true), lets_go(off, 2)], cx);
+    assert_eq!(cx.update(|_, cx| width(cx)), 520.);
     does([moves(away(), false)], cx);
     does([presses(edge, 1), lets_go(edge, 1)], cx);
     let to = edge + point(px(50.), px(0.));
@@ -283,8 +328,10 @@ fn an_edge_is_held_as_long_as_its_button_is_down(cx: &mut TestAppContext) {
     let edge = made(520., cx);
     let to = edge + point(px(50.), px(0.));
     does([presses(edge, 1), lets_go(edge, 1)], cx);
-    does([moves(to, false)], cx);
+    // Something else is dragged, by which nothing tells of a button that is up.
+    does([presses(away(), 1), moves(to, true), lets_go(to, 1)], cx);
     assert_eq!(cx.update(|_, cx| width(cx)), 520.);
+    // Its end was told to nobody.
     does([presses(edge, 1)], cx);
     does([moves(to, false)], cx);
     does([moves(to + point(px(9.), px(0.)), true)], cx);

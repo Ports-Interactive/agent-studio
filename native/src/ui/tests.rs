@@ -424,6 +424,24 @@ fn a_scrollbar_is_dragged_paged_and_stepped(cx: &mut TestAppContext) {
     assert_eq!(past(&outer), 615., "let go, it stays");
 }
 
+/// Beside the thumb it goes on by a page for as long as the button is down, until the thumb is under the pointer.
+#[gpui_kit::test]
+fn a_press_that_is_held_pages_to_the_pointer(cx: &mut TestAppContext) {
+    let (outer, _, cx) = boxes(cx);
+    let past = |handle: &ScrollHandle| (-handle.offset().y.as_f32()).round();
+    let at = point(px(295.), px(110.));
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Modifiers::default());
+    for _ in 0..4 {
+        half_a_second(cx);
+    }
+    // Between the arrows the thumb takes 35 of 176 pixels, and goes 141 as the content goes 800.
+    let begins = 12. + past(&outer) * 140.8 / 800.;
+    assert!((begins..begins + 35.2).contains(&110.), "it is at {begins}");
+    assert_eq!(past(&outer), 525., "three pages");
+    cx.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Modifiers::default());
+}
+
 #[gpui_kit::test]
 fn keys_scroll_the_box_the_reader_pressed_in(cx: &mut TestAppContext) {
     let (outer, _, cx) = boxes(cx);

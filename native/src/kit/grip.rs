@@ -123,9 +123,9 @@ impl Grip {
                 }
                 // Heard always, and not as it is held alone: a press, where it goes from there and the release
                 // may all come before the next frame.
-                let own = state.clone();
+                let (own, area) = (state.clone(), hitbox.clone());
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                    if !hitbox.is_hovered(window) {
+                    if !area.is_hovered(window) {
                         // A press elsewhere lies between two of its own.
                         if phase.capture() && own.read(cx).pressed {
                             own.update(cx, |own, _| own.pressed = false);
@@ -167,7 +167,7 @@ impl Grip {
                     put(want.clamp(low, high).round(), cx);
                 });
                 let own = state.clone();
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     let Held {
                         from,
                         moved,
@@ -177,12 +177,12 @@ impl Grip {
                     if !is_own || event.button != MouseButton::Left {
                         return;
                     }
-                    // Pressed twice, and not dragged the second time.
-                    let twice = pressed && !moved && event.click_count >= 2;
+                    let is_press = !moved && hitbox.is_hovered(window);
+                    let twice = is_press && pressed && event.click_count >= 2;
                     if twice {
                         back(first, cx);
                     }
-                    lets_go(&own, !moved && !twice, cx);
+                    lets_go(&own, is_press && !twice, cx);
                 });
             },
         )

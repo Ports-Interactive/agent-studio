@@ -132,6 +132,8 @@ fn note(text: impl Into<SharedString>) -> El {
 fn copies(text: SharedString) -> El {
     ib("copy", "Copy")
         .class("in-copy")
+        // It lies over the lines, and over the end of their bar where there is but one of them.
+        .block_mouse_except_scroll()
         .press(move |_, _, cx| copy(text.to_string(), cx))
 }
 

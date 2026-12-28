@@ -11,7 +11,7 @@ use crate::{
 };
 use gpui_kit::{
     Along, AnyElement, App, Axis, Bounds, Context, Div, Edges, ElementId, Entity, FocusHandle,
-    Global, Hitbox, HitboxBehavior, HitboxId, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
+    Global, Hitbox, HitboxBehavior, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels,
     Point, RenderOnce, Role, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement, StyleRefinement, Styled, Task, WeakEntity, Window,
@@ -82,6 +82,8 @@ struct Lies {
     length: Pixels,
     /// How far it can go.
     free: Pixels,
+    /// There is nothing else of the bar that answers.
+    alone: bool,
 }
 
 /// A scrollbar as long as `bar` for `content` of which `shown` shows, `past` of it scrolled past, on
@@ -96,12 +98,26 @@ fn lies(bar: Pixels, shown: Pixels, content: Pixels, past: Pixels, scale: f32) -
         start: px(END) + free * share,
         length,
         free,
+        alone: false,
     }
+}
+
+/// How the thumb lies on a bar `length` long, with what `handle` moves scrolled to `past`.
+fn lies_at(axis: Axis, length: Pixels, past: Pixels, handle: &Handle, scale: f32) -> Lies {
+    let shown = handle.viewport_bounds().size.along(axis);
+    lies(
+        length,
+        shown,
+        handle.content_size().along(axis),
+        past,
+        scale,
+    )
 }
 
 impl Lies {
     fn part(&self, at: Pixels, bar: Pixels) -> Part {
         match at {
+            _ if self.alone => Part::Thumb,
             at if at < px(END) => Part::Back,
             at if at >= bar - px(END) => Part::On,
             at if at < self.start => Part::Before,
@@ -145,8 +161,6 @@ struct Scroller {
     turns: Option<Turns>,
     /// What it moves, and along which axes, as last drawn.
     moves: Option<(Handle, [bool; 2])>,
-    /// Where its bars answer the pointer, as each was drawn last.
-    bars: [Option<HitboxId>; 2],
 }
 
 /// Which pages had more than fits as they were drawn last, along each axis: one that is drawn after it
@@ -204,7 +218,6 @@ impl Scroller {
             guesses: false,
             turns: None,
             moves: None,
-            bars: [None, None],
         }
     }
 
@@ -242,6 +255,12 @@ impl Scroller {
         let (past, most) = reach(handle, Axis::Vertical);
         let moves = self.glides[at(Axis::Vertical)].is_some() || self.held.is_some();
         !moves && most - past <= px(0.5)
+    }
+
+    /// How far along `axis` it is on its way to be.
+    fn aims(&self, axis: Axis, handle: &Handle) -> Pixels {
+        let glide = self.glides[at(axis)].as_ref();
+        glide.map_or(reach(handle, axis).0, |glide| px(glide.end() as f32))
     }
 
     /// Goes to `past`, at once.
@@ -495,14 +514,11 @@ fn bar(
         color(&[Part::On]),
     ];
     let (measured, drawn) = (handle.clone(), handle.clone());
-    let (id, kept, own) = (id.clone(), kept.clone(), kept.clone());
+    let (id, kept) = (id.clone(), kept.clone());
     canvas(
         move |bounds, window, cx| {
-            let shown = measured.viewport_bounds().size.along(axis);
-            let content = measured.content_size().along(axis);
-            let past = reach(&measured, axis).0;
-            let bar = bounds.size.along(axis);
-            let lies = lies(bar, shown, content, past, window.scale_factor());
+            let (past, length) = (reach(&measured, axis).0, bounds.size.along(axis));
+            let lies = lies_at(axis, length, past, &measured, window.scale_factor());
             let wide = bounds.size.along(axis.invert());
             let thumb = Bounds::from_corners(
                 place(axis, &bounds, lies.start, px(0.)),
@@ -510,12 +526,16 @@ fn bar(
             );
             tells(axis, &id, thumb, window, cx);
             let hitbox = window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
-            own.update(cx, |own, _| own.bars[at(axis)] = Some(hitbox.id));
-            (lies, hitbox)
+            Bar {
+                axis,
+                bounds,
+                lies,
+                hitbox,
+            }
         },
-        move |bounds, (lies, hitbox), window, _| {
-            draw(axis, bounds, lies, colors, window);
-            hears(axis, bounds, lies, hitbox, &kept, &drawn, window);
+        move |bounds, bar, window, cx| {
+            draw(axis, bounds, bar.lies, colors, window);
+            hears(bar, &kept, &drawn, window, cx);
         },
     )
     .absolute()
@@ -583,32 +603,56 @@ fn draw(
     }
 }
 
-/// Answers the pointer on a scrollbar.
-fn hears(
+/// Where a scrollbar answers the pointer.
+#[derive(Clone)]
+struct Bar {
     axis: Axis,
     bounds: Bounds<Pixels>,
     lies: Lies,
     hitbox: Hitbox,
-    kept: &Entity<Scroller>,
-    handle: &Handle,
-    window: &mut Window,
-) {
-    let length = bounds.size.along(axis);
-    let along = move |at: Point<Pixels>| at.along(axis) - bounds.origin.along(axis);
-    let (state, scrolled, over) = (kept.clone(), handle.clone(), hitbox.clone());
+}
+
+impl Bar {
+    fn length(&self) -> Pixels {
+        self.bounds.size.along(self.axis)
+    }
+
+    fn along(&self, at: Point<Pixels>) -> Pixels {
+        at.along(self.axis) - self.bounds.origin.along(self.axis)
+    }
+
+    /// The part of it that has the pointer, which is at `at`.
+    fn part(&self, at: Point<Pixels>, window: &Window) -> Option<(Axis, Part)> {
+        let part = || self.lies.part(self.along(at), self.length());
+        let has_it = self.hitbox.is_hovered(window);
+        has_it.then(|| (self.axis, part()))
+    }
+}
+
+/// Answers the pointer on a scrollbar.
+fn hears(bar: Bar, kept: &Entity<Scroller>, handle: &Handle, window: &mut Window, cx: &mut App) {
+    let axis = bar.axis;
+    // Asked of each frame as well: it may come under a pointer that is still, or go from there.
+    let now = bar.part(window.mouse_position(), window);
+    if is_news(axis, now, kept.read(cx).over) {
+        let state = kept.clone();
+        window.defer(cx, move |_, cx| comes_to(&state, axis, now, cx));
+    }
+    let (own, state, scrolled) = (bar.clone(), kept.clone(), handle.clone());
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-        if !phase.bubble() || event.button != MouseButton::Left || !over.is_hovered(window) {
+        if !phase.bubble() || event.button != MouseButton::Left {
             return;
         }
+        let Some((_, part)) = own.part(event.position, window) else {
+            return;
+        };
         // The keyboard stays where it is.
         window.prevent_default();
         cx.stop_propagation();
-        let at = along(event.position);
-        let part = lies.part(at, length);
-        let handle = scrolled.clone();
+        let (own, handle) = (own.clone(), scrolled.clone());
         state.update(cx, |this, cx| {
             this.held = Some((axis, part));
-            this.grip = at - lies.start;
+            this.grip = own.along(event.position) - own.lies.start;
             if part == Part::Thumb {
                 this.glides = [None, None];
                 handle.start_drag();
@@ -619,9 +663,14 @@ fn hears(
                     loop {
                         cx.background_executor().timer(wait).await;
                         wait = REPEATS;
-                        // Paging stops where the thumb comes under the pointer.
                         let went_on = this.update_in(cx, |this, window, cx| {
-                            let goes = this.held == Some((axis, part)) && this.over == this.held;
+                            // Paging stops where the thumb comes under the pointer.
+                            let (to, scale) = (this.aims(axis, &handle), window.scale_factor());
+                            let then = lies_at(axis, own.length(), to, &handle, scale);
+                            let at = own.along(window.mouse_position());
+                            let goes = this.held == Some((axis, part))
+                                && this.over.is_some_and(|(on, _)| on == axis)
+                                && then.part(at, own.length()) == part;
                             if goes {
                                 this.press(axis, part, &handle, window, cx);
                             }
@@ -636,56 +685,52 @@ fn hears(
             cx.notify();
         });
     });
-    // The part of it that has the pointer.
-    let part = move |at: Point<Pixels>, window: &Window| {
-        let has_it = hitbox.is_hovered(window);
-        has_it.then(|| (axis, lies.part(along(at), length)))
-    };
-    let (state, scrolled, now) = (kept.clone(), handle.clone(), part.clone());
+    let (state, scrolled) = (kept.clone(), handle.clone());
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
         if !phase.bubble() {
             return;
         }
-        let now = now(event.position, window);
         // Its button came up where nobody heard of it, as while something else showed here.
         if event.pressed_button.is_none() {
-            lets_go(&state, axis, now, &scrolled, cx);
+            lets_go(&state, axis, &scrolled, cx);
         }
-        let at = along(event.position);
-        let held = state.read(cx).held;
-        if held == Some((axis, Part::Thumb)) {
+        if state.read(cx).held == Some((axis, Part::Thumb)) {
             let (_, most) = reach(&scrolled, axis);
+            let at = bar.along(event.position);
             state.update(cx, |this, cx| {
-                let share = (at - this.grip - px(END)) / lies.free.max(px(1.));
+                let share = (at - this.grip - px(END)) / bar.lies.free.max(px(1.));
                 this.put(axis, most * share.clamp(0., 1.), &scrolled, cx);
             });
             return cx.stop_propagation();
         }
-        let before = state.read(cx).over;
-        // Each of two bars speaks for itself.
-        if now != before && (now.is_some() || before.is_some_and(|(on, _)| on == axis)) {
-            state.update(cx, |this, cx| {
-                this.over = now;
-                cx.notify();
-            });
-        }
+        comes_to(&state, axis, bar.part(event.position, window), cx);
     });
     let (state, scrolled) = (kept.clone(), handle.clone());
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-        if phase.bubble() {
-            lets_go(&state, axis, part(event.position, window), &scrolled, cx);
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase.bubble() && event.button == MouseButton::Left {
+            lets_go(&state, axis, &scrolled, cx);
         }
     });
 }
 
-/// The button that held the scrollbar along `axis` came up, with the pointer on the part `now` of it.
-fn lets_go(
-    state: &Entity<Scroller>,
-    axis: Axis,
-    now: Option<(Axis, Part)>,
-    scrolled: &Handle,
-    cx: &mut App,
-) {
+/// Whether the pointer on the part `now` of the bar along `axis`, or on none, is news to a box that had it on
+/// `before`: each of two bars speaks for itself.
+fn is_news(axis: Axis, now: Option<(Axis, Part)>, before: Option<(Axis, Part)>) -> bool {
+    now != before && (now.is_some() || before.is_some_and(|(on, _)| on == axis))
+}
+
+/// The pointer came to the part `now` of the bar along `axis`, or left that.
+fn comes_to(state: &Entity<Scroller>, axis: Axis, now: Option<(Axis, Part)>, cx: &mut App) {
+    if is_news(axis, now, state.read(cx).over) {
+        state.update(cx, |this, cx| {
+            this.over = now;
+            cx.notify();
+        });
+    }
+}
+
+/// The button that held the scrollbar along `axis` came up.
+fn lets_go(state: &Entity<Scroller>, axis: Axis, scrolled: &Handle, cx: &mut App) {
     if state.read(cx).held.is_none_or(|(on, _)| on != axis) {
         return;
     }
@@ -693,19 +738,9 @@ fn lets_go(
         if this.held.take() == Some((axis, Part::Thumb)) {
             scrolled.end_drag();
         }
-        (this.over, this.repeats) = (now, None);
+        this.repeats = None;
         cx.notify();
     });
-}
-
-/// Whether the pointer is on the bar of a box, as of one in a message, and not on that of a column.
-pub(crate) fn is_on_bar(window: &Window, cx: &App) -> bool {
-    let all = cx.try_global::<Scrollers>().into_iter();
-    let mut all = all.flat_map(|all| &all.0).filter_map(WeakEntity::upgrade);
-    all.any(|own| {
-        let own = own.read(cx);
-        !own.guesses && own.bars.iter().flatten().any(|bar| bar.is_hovered(window))
-    })
 }
 
 /// How far a box that shows `view` along an axis scrolls on for `part` to show, by no more than it
@@ -1018,8 +1053,8 @@ pub fn scrolls(
 }
 
 /// A thumb alone, over the edge of what it is of: it takes no room there, and what is under the rest of
-/// the edge answers the pointer. One that `comes` shows while the pointer is over the box or on the thumb,
-/// under which nothing of the box has it, and as long as it is held, wherever the pointer goes with it.
+/// the edge answers the pointer. One that `comes` shows while the pointer is over the box, on the thumb as well,
+/// and as long as it is held, wherever the pointer goes with it.
 fn thumb(
     axis: Axis,
     id: &ElementId,
@@ -1038,18 +1073,19 @@ fn thumb(
         look.scrollbar
     };
     let (id, kept, handle) = (id.clone(), kept.clone(), handle.clone());
-    let (measured, laid) = (handle.clone(), kept.clone());
+    let measured = handle.clone();
     canvas(
         move |bounds, window, cx| {
             let handle = measured;
-            let shown = handle.viewport_bounds().size.along(axis);
-            let content = handle.content_size().along(axis);
             let past = reach(&handle, axis).0;
             // From one end to the other, but for a hair at each.
             let whole = bounds.size.along(axis) + px(END * 2. - 4.);
-            let lies = lies(whole, shown, content, past, window.scale_factor());
+            let lies = Lies {
+                alone: true,
+                ..lies_at(axis, whole, past, &handle, window.scale_factor())
+            };
             let from = place(axis, &bounds, px(2. - END), px(0.));
-            let bar = Bounds::new(
+            let bounds = Bounds::new(
                 from,
                 match axis {
                     Axis::Vertical => size(bounds.size.width, whole),
@@ -1059,24 +1095,29 @@ fn thumb(
             let wide = if on { THUMB + 2. } else { THUMB };
             let beside = WIDTH - 1. - wide;
             let own = Bounds::from_corners(
-                place(axis, &bar, lies.start, px(beside)),
-                place(axis, &bar, lies.start + lies.length, px(beside + wide)),
+                place(axis, &bounds, lies.start, px(beside)),
+                place(axis, &bounds, lies.start + lies.length, px(beside + wide)),
             );
             tells(axis, &id, own, window, cx);
             let over = comes
                 .then(|| window.insert_hitbox(handle.viewport_bounds(), HitboxBehavior::Normal));
             let behavior = HitboxBehavior::BlockMouseExceptScroll;
             let hitbox = window.insert_hitbox(own.dilate(px(2.)), behavior);
-            laid.update(cx, |laid, _| laid.bars[at(axis)] = Some(hitbox.id));
-            (own, bar, lies, over, hitbox)
+            let bar = Bar {
+                axis,
+                bounds,
+                lies,
+                hitbox,
+            };
+            (own, over, bar)
         },
-        move |_, (own, bar, lies, over, hitbox), window, _| {
-            let shows = over.is_none_or(|over| comes_over([over, hitbox.clone()], window));
+        move |_, (own, over, bar), window, cx| {
+            let shows = over.is_none_or(|over| comes_over(over, window));
             if shows || is_held {
                 let round = own.size.width.min(own.size.height) / 2.;
                 window.paint_quad(fill(own, color).corner_radii(round));
             }
-            hears(axis, bar, lies, hitbox, &kept, &handle, window);
+            hears(bar, &kept, &handle, window, cx);
         },
     )
     .absolute()
@@ -1087,10 +1128,12 @@ fn thumb(
     .into_any_element()
 }
 
-/// Whether the pointer is on one of `areas` now. The view is drawn again as that changes.
-fn comes_over(areas: [Hitbox; 2], window: &mut Window) -> bool {
+/// Whether the pointer is over `area` now: where the wheel would turn what is there, as it does over a thumb and
+/// over a button that lies on the box. The view is drawn again as that changes.
+fn comes_over(area: Hitbox, window: &mut Window) -> bool {
     let is_over = move |window: &Window| {
-        !window.last_input_was_touch() && areas.iter().any(|area| area.is_hovered(window))
+        let by_mouse = !window.last_input_was_keyboard() && !window.last_input_was_touch();
+        by_mouse && area.should_handle_scroll(window)
     };
     let (view, before) = (window.current_view(), is_over(window));
     window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
@@ -1521,6 +1564,7 @@ pub struct ScrollColumn {
     handle: Handle,
     drifts: Drifts,
     hears: Option<AnyElement>,
+    over: Option<AnyElement>,
     keys: Option<Keys>,
     turns: Option<Turns>,
     focus: Option<FocusHandle>,
@@ -1543,6 +1587,7 @@ pub fn scroll_column(
         handle: Rc::new(handle.clone()),
         drifts: Rc::new(drifts),
         hears: None,
+        over: None,
         keys: None,
         turns: None,
         focus: None,
@@ -1556,6 +1601,12 @@ impl ScrollColumn {
     /// and before the other.
     pub fn hears(mut self, hears: impl IntoElement) -> Self {
         self.hears = Some(hears.into_any_element());
+        self
+    }
+
+    /// Lies over all that the column holds, and beneath its bar.
+    pub fn over(mut self, over: impl IntoElement) -> Self {
+        self.over = Some(over.into_any_element());
         self
     }
 
@@ -1634,7 +1685,8 @@ impl RenderOnce for ScrollColumn {
                     .min_h(px(0.))
                     .child(wheel(&kept, &self.handle, axes, Some(shown)))
                     .children(self.hears)
-                    .child(self.column),
+                    .child(self.column)
+                    .children(self.over),
             )
             .children(bar)
     }

@@ -332,7 +332,8 @@ async fn a_bar_goes_with_the_pointer(
     scale: f32,
     cx: &mut AsyncApp,
 ) -> Result<()> {
-    const BY: [f32; 2] = [30., -120.];
+    // Below the bar the box is at its end.
+    const BY: [f32; 2] = [30., 60.];
     let mut world = world()?;
     let mut chats = world["conversations"].as_array_mut().into_iter().flatten();
     let chat = chats.find(|chat| chat["id"] == CHANGED);
@@ -350,19 +351,19 @@ async fn a_bar_goes_with_the_pointer(
     let [x, y, wide, high] = stage.places(cx).await?[&name];
     let at = [x + wide / 2., y + high / 2.];
     // How much lighter it is there than beside the bar, on the ground of the same box.
-    let stands_out = async |cx: &mut AsyncApp| {
+    let stands_out = async |by: f32, cx: &mut AsyncApp| {
         let size = WINDOW.map(|length| (length * scale) as u32);
         let whole = stage.picture(size, cx).await?;
         let light = |across: f32| {
-            let [across, down] = [across, at[1]].map(|at| (at * scale) as u32);
+            let [across, down] = [across + by, at[1]].map(|at| (at * scale) as u32);
             i32::from(whole.get_pixel(across, down).0[1])
         };
         anyhow::Ok(light(at[0]) - light(x + wide + 20.))
     };
-    let away = stands_out(cx).await?;
+    let away = stands_out(0., cx).await?;
     stage.point_at(at, cx).await;
     stage.rest(100, cx).await;
-    let shows = stands_out(cx).await?;
+    let shows = stands_out(0., cx).await?;
     ensure!(
         away.abs() < 4 && shows > 60,
         "it stands out by {away} without the pointer, and by {shows} with that on it"
@@ -375,9 +376,16 @@ async fn a_bar_goes_with_the_pointer(
     }
     stage.rest(60, cx).await;
     let taken = stage.places(cx).await?[&name][0];
+    let held = stands_out(BY[0], cx).await?;
+    // Nothing but the release tells that it is over.
     stage.button([at[0] + BY[0], at[1] + BY[1]], false);
-    stage.rest(60, cx).await;
-    stage.moves([at[0], at[1] + BY[1]], false);
+    stage.rest(100, cx).await;
+    let left = stands_out(BY[0], cx).await?;
+    ensure!(
+        held > 60 && left.abs() < 4,
+        "it stands out by {held} while it is held, and by {left} once it was let go of"
+    );
+    stage.moves([at[0], at[1] + BY[1]], true);
     let stays = stage.places(cx).await?[&name][0];
     ensure!(
         (taken - x - BY[0]).abs() < 1.5 && (stays - taken).abs() < 0.1,

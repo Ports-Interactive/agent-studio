@@ -123,6 +123,12 @@ fn is_pointed(id: &str, cx: &App) -> bool {
     pointed.is_some_and(|own| own.0.as_deref() == Some(id))
 }
 
+/// Whether it rests on any.
+fn is_any_pointed(cx: &App) -> bool {
+    let pointed = cx.try_global::<Pointed>();
+    pointed.is_some_and(|own| own.0.is_some())
+}
+
 /// The pointer rests on the message `id` now, or on none: whether that is another than before.
 fn point_at(id: Option<SharedString>, cx: &mut App) -> bool {
     let pointed = cx.default_global::<Pointed>();

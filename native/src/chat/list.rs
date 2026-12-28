@@ -6,7 +6,7 @@ use super::{
     changed,
     column::{Follows, Handle, Lies, Messages, Place, column},
     find::{Ask, Finder},
-    message, point_at,
+    is_any_pointed, message, point_at,
     recall::{Changes, Recalls, Seen},
     story,
 };
@@ -22,9 +22,8 @@ use crate::{
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EntityId, EventEmitter, FocusHandle,
-    InteractiveElement as _, IntoElement, Keystroke, MouseMoveEvent, ParentElement, Pixels, Render,
-    SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task, Window, canvas, div,
-    px,
+    InteractiveElement as _, IntoElement, Keystroke, MouseExitEvent, MouseMoveEvent, ParentElement,
+    Pixels, Render, SharedString, Styled, Subscription, Task, Window, canvas, div, px,
 };
 use std::{
     cell::Cell,
@@ -585,6 +584,45 @@ pub fn way_back(list: &Entity<MessageList>, cx: &App) -> Option<El> {
     }))
 }
 
+impl MessageList {
+    /// Follows which message has the pointer, on whatever of it that is. It lies beneath them, so that a bar in one
+    /// that is dragged hears first where it goes.
+    fn points(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (list, handle) = (cx.weak_entity(), self.handle.clone());
+        let lies_at = self.lies_at.clone();
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, cx| {
+                let tells = move |on: Option<SharedString>, cx: &mut App| {
+                    if point_at(on, cx) {
+                        let _ = list.update(cx, |_, cx| cx.notify());
+                    }
+                };
+                // What opens over the chat takes it from there, however still it is.
+                if !handle.has_pointer(window) && is_any_pointed(cx) {
+                    let tells = tells.clone();
+                    window.defer(cx, move |_, cx| tells(None, cx));
+                }
+                let leaves = tells.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase.bubble() {
+                        let y = f64::from((event.position.y - lies_at.get()).as_f32());
+                        let on = handle.has_pointer(window);
+                        let on = on.then(|| handle.with(|column| column.message_at(y)));
+                        tells(on.flatten(), cx);
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                    if phase.bubble() {
+                        leaves(None, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+    }
+}
+
 impl Render for MessageList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         draws("messages");
@@ -624,31 +662,11 @@ impl Render for MessageList {
                 });
             },
         );
-        // Over all of it: a bar in a message, which keeps the pointer from what lies beneath, is of that too.
-        let points = div()
-            .id("messages/pointed")
-            .absolute()
-            .inset_0()
-            .on_mouse_move(cx.listener(|list, event: &MouseMoveEvent, _, cx| {
-                let y = event.position.y - list.lies_at.get();
-                let on = list
-                    .handle
-                    .with(|column| column.message_at(y.as_f32() as f64));
-                if point_at(on, cx) {
-                    cx.notify();
-                }
-            }))
-            .on_hover(cx.listener(|_, on: &bool, _, cx| {
-                if !on && point_at(None, cx) {
-                    cx.notify();
-                }
-            }));
         div()
-            .relative()
             .size_full()
+            .child(self.points(cx))
             .child(measured("messages", messages))
             .child(tells.absolute().top_0().left_0().size(px(0.)))
-            .child(points)
             .into_any_element()
     }
 }

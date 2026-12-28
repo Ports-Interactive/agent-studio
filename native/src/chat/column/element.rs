@@ -8,11 +8,11 @@ use super::{
 use crate::{
     kit::standing,
     text::{self, Found, InRegion},
-    ui::{is_on_bar, kept_but_for, made_of, scroll_column, sliding_but_for, typing},
+    ui::{kept_but_for, made_of, scroll_column, sliding_but_for, typing},
 };
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, EntityId,
-    FocusHandle, GlobalElementId, HitboxBehavior, InspectorElementId, InteractiveElement,
+    FocusHandle, GlobalElementId, HitboxBehavior, HitboxId, InspectorElementId, InteractiveElement,
     IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Role, ScrollDelta, ScrollEvent,
     SharedString, Size, Style, Styled, Window, base::ScrollbarHandle, canvas, div, point,
@@ -84,6 +84,8 @@ pub(super) struct Shared {
     pub(super) goal: RefCell<Option<Goal>>,
     /// What lies over it, for those not to be beneath.
     pub(super) covered: Cell<Bounds<Pixels>>,
+    /// Where it has the pointer, over all that is in it.
+    area: Cell<Option<HitboxId>>,
     /// Its text, for whoever asks what its reader chose there.
     region: RefCell<Option<InRegion>>,
 }
@@ -193,6 +195,13 @@ impl Handle {
         });
     }
 
+    /// Whether the pointer is on the column, on whatever in it that is: the bar of a box and a web page, which keep
+    /// it from all that lies beneath, are in it too. Its own bar is not.
+    pub fn has_pointer(&self, window: &Window) -> bool {
+        let area = self.0.area.get();
+        area.is_some_and(|area| area.is_hovered(window))
+    }
+
     /// Whether a scrollbar and a way back to the end stand beside the rows.
     fn beside(&self) -> [bool; 2] {
         self.with(|column| [column.scrolls(), column.offers_end()])
@@ -265,6 +274,14 @@ pub fn column(
             }
         })
         .draws(move |after, window, cx| draws.next_piece(after, &*asks, window, cx));
+    let laid = handle.clone();
+    let area = canvas(
+        move |bounds, window, _| {
+            let area = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+            laid.0.area.set(Some(area.id));
+        },
+        |_, (), _, _| {},
+    );
     let (keys, turned) = (handle.clone(), handle.clone());
     let scrolls = scroll_column(id, handle, move || drifts.drift(), element)
         .turns(move |down, cx| {
@@ -275,6 +292,7 @@ pub fn column(
             });
         })
         .hears(listens(hears))
+        .over(area.absolute().inset_0())
         .keys(move |event, cx| {
             let (key, now) = (event.keystroke.key.as_str(), cx.background_executor().now());
             keys.with(|column| match key {
@@ -314,7 +332,7 @@ fn listens(handle: Handle) -> impl IntoElement {
         },
         move |_, hitbox, window, _| {
             let view = window.current_view();
-            let (wheel, over) = (handle.clone(), hitbox.clone());
+            let (wheel, over) = (handle.clone(), hitbox);
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if !phase.bubble() || event.modifiers.control || !over.should_handle_scroll(window)
                 {
@@ -334,12 +352,9 @@ fn listens(handle: Handle) -> impl IntoElement {
             let down = |handle: &Handle, at: Point<Pixels>| {
                 f64::from((at.y - handle.viewport_bounds().top()).as_f32())
             };
-            let (pressed, over) = (handle.clone(), hitbox.clone());
+            let pressed = handle.clone();
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                // The bar of something in it keeps the pointer from all that lies beneath, and is in it too.
-                let is_in_it = over.is_hovered(window)
-                    || over.should_handle_scroll(window) && is_on_bar(window, cx);
-                if !phase.capture() || !is_in_it {
+                if !phase.capture() || !pressed.has_pointer(window) {
                     return;
                 }
                 let y = down(&pressed, event.position);
@@ -356,12 +371,12 @@ fn listens(handle: Handle) -> impl IntoElement {
                     cx.notify(view);
                 }
             };
-            let (released, over) = (handle.clone(), hitbox);
+            let released = handle.clone();
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                 if !phase.capture() {
                     return;
                 }
-                if over.is_hovered(window) {
+                if released.has_pointer(window) {
                     let y = down(&released, event.position);
                     released.with(|column| column.touched(Some(y)));
                 }

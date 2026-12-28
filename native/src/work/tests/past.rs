@@ -2,6 +2,7 @@
 //! computer that ran them as a call opens, once.
 use super::*;
 use crate::text::links;
+use gpui_kit::{ClipboardItem, Modifiers, MouseButton, Pixels, Point, point};
 use std::cell::Cell;
 
 /// What a computer answers of a call it ran.
@@ -63,6 +64,52 @@ fn an_answer_alone_has_no_history(cx: &mut TestAppContext) {
     let mut shown = open(vec![asked("ask"), reply("complete", blocks, json!({}))], cx);
     assert!(shown.entries().is_empty());
     shown.is_read("Forty-two.");
+}
+
+/// Of one line that is longer than its box Copy lies over the end of the bar. A press there is Copy's alone, and one
+/// on the rest of the bar moves the line and copies nothing.
+#[gpui_kit::test]
+fn a_press_on_a_bar_beneath_copy_is_of_one_of_them(cx: &mut TestAppContext) {
+    let mut shown = ended(cx);
+    let long = output(&"It goes on for a while. ".repeat(20));
+    shown
+        .app
+        .answers("read_tool_output", move |_| Ok(long.clone()));
+    shown.click(&part("history"));
+    shown.click(&part("tool:git"));
+    let bar = |shown: &mut Shown| {
+        let name = format!("thumb/across/{}", part("in/git/output"));
+        place(&name, shown.cx).expect("the line is longer than its box")
+    };
+    let copied = |shown: &mut Shown| {
+        let item = shown.cx.read_from_clipboard();
+        item.and_then(|item| item.text()).unwrap_or_default()
+    };
+    let drags = |from: Point<Pixels>, by: f32, shown: &mut Shown| {
+        let (to, none) = (from + point(px(by), px(0.)), Modifiers::default());
+        shown.cx.simulate_mouse_move(from, None, none);
+        settle(shown.cx);
+        shown.cx.simulate_mouse_down(from, MouseButton::Left, none);
+        shown.cx.simulate_mouse_move(to, MouseButton::Left, none);
+        shown.cx.simulate_mouse_up(to, MouseButton::Left, none);
+        settle(shown.cx);
+    };
+    let before = ClipboardItem::new_string("before".into());
+    shown.cx.write_to_clipboard(before);
+    let begins = bar(&mut shown);
+    drags(begins.center(), 2000., &mut shown);
+    let ends = bar(&mut shown);
+    assert!(ends.left() > begins.left() + px(100.));
+    // Beside Copy, and then beneath it.
+    let along = |left: f32| point(ends.right() - px(left), ends.center().y);
+    drags(along(50.), -12., &mut shown);
+    assert_eq!(bar(&mut shown).left(), ends.left() - px(12.));
+    assert_eq!(copied(&mut shown), "before");
+    drags(along(50.), 40., &mut shown);
+    assert_eq!(bar(&mut shown), ends);
+    drags(along(20.), -6., &mut shown);
+    assert_eq!(bar(&mut shown), ends);
+    assert!(copied(&mut shown).starts_with("It goes on"));
 }
 
 #[gpui_kit::test]

@@ -5,6 +5,54 @@ each GitHub release uses its section as release notes. `npm run release:version`
 version's section from the commit subjects since the previous release; edit it before committing.
 See [automatic updates](docs/UPDATES.md#publishing-a-release).
 
+## 2.0.4 - 2026-12-28
+
+The fifth beta of 2.0, for Windows alone.
+
+### Added
+
+- Context, a new tab of Usage, has every CLAUDE.md, AGENTS.md, rule, skill and memory of a computer in
+  one place: what a chat of each project starts with, how large each file is and how many chats used
+  it. Files can be edited, moved, turned off, deleted and brought back there, and an agent can look
+  into them and propose changes, which are made only once you say so
+- A line under a reply names the skills it used and the memories it wrote. Memory, a new tab beside the
+  chat, lists those it read too, and what its model was given
+- Settings → About has the app's own updates beside the version, with the channel, Check and Restart.
+  The updates of the CLIs stay on This computer
+- Messages with other chats, beside the chat, lists those that came as well as those that were sent,
+  each with a mark of its own, and what agents write with Claude Code's own SendMessage
+
+### Changed
+
+- As a reply ends, its answer shows from where it begins, on the phone as well
+- What you send comes into view quickly, and all else as slowly as before
+- A chat's row is grey while it works and white once it is your turn, on the phone as well. Customize
+  has how grey it gets
+- The app's icon counts every chat that waits for you again: amber while one waits for your answer, blue
+  while one was never read, dark once you have read them all
+- Now keeps the chats you have read, under Read, until they go to History
+- The tabs above are as wide as one another, and scroll once they have no room
+- Send stands at the end of a question, and Decide yourself at its beginning
+- The window's own buttons are as wide as Windows has them, with a rounded square under the pointer
+- The snoozed chats of History stand on the same ground as the ones that are back in Chats
+
+### Fixed
+
+- A chat that follows its end is there as you come back to it, and no longer scrolls there before your
+  eyes
+- An open artifact loads again whichever chat changes it, and one you closed opens again as the reply
+  changes it or makes another
+- The sidebar closes up right away as something leaves it, where holes stayed for minutes
+- Scrollbars stay as the pointer goes to them, and the edges you drag no longer lie over them
+- How long something took keeps its room beside a long name
+- A chat keeps its steps while it waits, whichever of its replies made them
+- A compaction leaves the last reply its time
+- Two messages that reach a chat at once both show, each with its answer
+- Stop goes to the reply that runs, also while the one before it is still being saved
+- The line beside a reply's work goes along all of its answer, and a reply that waits shows its last
+  sentence
+- The middle button opens a chat in a tab of its own from a sidebar that scrolls
+
 ## 2.0.3 - 2026-12-27
 
 The fourth beta of 2.0, for Windows alone.

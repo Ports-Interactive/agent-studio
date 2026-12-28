@@ -94,7 +94,7 @@ const OPENERS: &[&str] = &["!", "do", "elif", "else", "if", "then", "until", "wh
 const CLOSERS: &[&str] = &["done", "fi"];
 /// What stands for a substitution that only reads: no program goes by it, so one that names the
 /// program to run still makes its command wait.
-const PRINTED: &str = "\u{1}";
+pub(crate) const PRINTED: &str = "\u{1}";
 
 /// What a command may run and still be light.
 #[derive(Clone, Copy)]
@@ -602,9 +602,9 @@ const SHELLS: &[&str] = &[
 ];
 
 /// `command` without the texts it hands to what it runs, a POSIX shell's heredocs and PowerShell's
-/// here-strings, whose quotes and braces say nothing of the command around them; and those of them a
-/// shell runs: handed to one, or written to a script the command names again.
-fn without_texts(command: &str) -> (String, Vec<String>) {
+/// here-strings, whose quotes and braces say nothing of the command around them; and each of them after
+/// the line that takes it.
+pub(crate) fn handed(command: &str) -> (String, Vec<(String, String)>) {
     if !["<<", "@'", "@\""]
         .iter()
         .any(|sign| command.contains(sign))
@@ -658,7 +658,13 @@ fn without_texts(command: &str) -> (String, Vec<String>) {
         texts.push((line[from..].to_string(), text));
         out.push(line);
     }
-    let out = out.join("\n");
+    (out.join("\n"), texts)
+}
+
+/// The same with those of the texts a shell runs: handed to one, or written to a script the command names
+/// again.
+fn without_texts(command: &str) -> (String, Vec<String>) {
+    let (out, texts) = handed(command);
     let named = out.to_lowercase();
     let run = texts
         .into_iter()

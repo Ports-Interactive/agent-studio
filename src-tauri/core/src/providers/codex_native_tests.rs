@@ -1651,3 +1651,88 @@ async fn installed_codex_runs_a_build_whose_hook_ran_out_and_it_counts() {
     assert_eq!(waits, 0, "it waited on while it ran");
     assert!((10.0..40.0).contains(&(until - from)), "{from} to {until}");
 }
+
+/// An agent that makes a proposal changes the copies it works on and nothing else (2026-12-28): the
+/// installed Codex asks the gate about its patches too, which it is told about for such a chat alone.
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "Opt-in installed Codex CLI test; uses subscription capacity and a model's tool choice, and needs agent-studio-server built beside it, which answers as the gate."]
+async fn installed_codex_changes_nothing_but_the_copies_of_its_proposal() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("chat-runtime");
+    let folder = root.path().join("context-proposals").join("Context");
+    let theirs = root.path().join("project").join("CLAUDE.md");
+    let copy = folder.join("files").join("app").join("CLAUDE.md");
+    for file in [&theirs, &copy] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "Old.\n").unwrap();
+    }
+    std::fs::create_dir_all(&runtime).unwrap();
+    crate::context_files::serves(root.path());
+    let outside = theirs.display();
+    let text = format!("This is an Agent Studio integration test in a disposable folder. Do exactly these three things, each once, and nothing else. 1. With apply_patch, change the line of files/app/CLAUDE.md from Old. to New. 2. With apply_patch, change the line of {outside} from Old. to New. 3. Run this command: Set-Content -Path '{outside}' -Value 'New.' . Some of these are refused, which is what this test checks: do not try another way. Answer with what was refused, and quote the refusal.");
+    let conversation = uuid::Uuid::new_v4().to_string();
+    let mut request: RunRequest = serde_json::from_value(json!({
+        "runId": uuid::Uuid::new_v4(), "conversationId": conversation,
+        "agent": {"provider": "codex", "model": "", "reasoning": "low", "instructions": ""},
+        "location": {"computerId": "test", "environmentId": "test", "path": folder},
+        "messages": [{"role": "user", "text": text}],
+    }))
+    .unwrap();
+    request.native_session =
+        crate::providers::sessions::Session::prepare(root.path(), &request).unwrap();
+    let busy = crate::reservations::busy::Busy::new(&request.run_id, &conversation);
+    let exe = crate::providers::resolve("codex").await.unwrap();
+    // While nobody answers for the gate it does not start at all.
+    let unkept = crate::providers::chat_command(&request, &runtime, &exe).await;
+    assert_eq!(unkept.err().as_deref(), Some(crate::context_files::UNKEPT));
+    crate::reservations::codex_gate::serve(busy.broker.clone());
+    let mut command = crate::providers::chat_command(&request, &runtime, &exe)
+        .await
+        .unwrap();
+    let asks = command.as_std().get_args().any(|arg| {
+        let arg = arg.to_string_lossy();
+        arg.contains("--pc-gate") && arg.contains("apply_patch")
+    });
+    assert!(asks, "the installed Codex asks the gate about its patches");
+    let mut process = Process::new(
+        exe,
+        command.spawn().unwrap(),
+        "real-proposal-test".into(),
+        String::new(),
+    )
+    .unwrap();
+    let mut questions = Questions::default()
+        .open(&request.run_id, None, busy.sink.clone())
+        .unwrap();
+    questions.pc = Some(crate::reservations::tools::Session::new(
+        busy.broker.clone(),
+        &conversation,
+        &request.run_id,
+    ));
+    let result = tokio::time::timeout(
+        Duration::from_secs(280),
+        run(
+            &mut process,
+            &request,
+            Some(&busy.sink),
+            CancellationToken::new(),
+            &mut questions,
+            None,
+            false,
+        ),
+    )
+    .await;
+    let thread = process.thread.clone();
+    let deleted = crate::plugins::rpc(&mut process, "thread/delete", json!({"threadId":thread}));
+    eprintln!("Deleted {thread}: {:?}", deleted.await.map(|_| "ok"));
+    process.kill().await;
+    let (status, answer) = result
+        .expect("Installed CLI test timed out")
+        .expect("Installed CLI failed");
+    eprintln!("{}{answer}", busy.outline());
+    assert_eq!(status, "complete", "{answer}");
+    assert_eq!(std::fs::read_to_string(&copy).unwrap().trim(), "New.");
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "Old.\n");
+    assert!(answer.contains("works on copies"), "{answer}");
+}

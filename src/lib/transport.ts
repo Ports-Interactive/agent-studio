@@ -3643,6 +3643,7 @@ async function localCall(
     pulls: 'manage_pulls',
     project: 'read_project',
     memories: 'manage_memories',
+    contextFiles: 'manage_context_files',
     stopWork: 'stop_background_work',
   };
   return invoke(commands[method], args);
@@ -3801,7 +3802,13 @@ async function executeJob(job: RelayJob, resumed = false) {
       (c) => c.id === connectionId && owned(c.environmentId),
     );
     // Folders, screens and memories belong to an environment of this computer rather than an account.
-    const byEnvironment = ['folders', 'screens', 'repository', 'memories'].includes(job.method);
+    const byEnvironment = [
+      'folders',
+      'screens',
+      'repository',
+      'memories',
+      'contextFiles',
+    ].includes(job.method);
     // An account another device has just added here reaches this computer with a sync that may
     // come after the request.
     for (let wait = 0; !byEnvironment && !connection && typeof connectionId === 'string'; wait++) {

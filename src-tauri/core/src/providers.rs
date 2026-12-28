@@ -1741,9 +1741,15 @@ pub async fn chat_command(
                 if let (Some(conversation), Some(data)) =
                     (request.conversation_id.as_deref(), data.as_deref())
                 {
-                    if let Some(gate) =
-                        crate::reservations::codex_gate::launch(exe, conversation, data).await
-                    {
+                    let folder = request.location.as_ref().map(|own| own.path.as_str());
+                    let gate =
+                        crate::reservations::codex_gate::launch(exe, conversation, data, folder)
+                            .await;
+                    // One that makes a proposal does not start without what keeps it to its copies.
+                    if gate.is_none() && folder.is_some_and(crate::context_files::is_proposal) {
+                        return Err(crate::context_files::UNKEPT.into());
+                    }
+                    if let Some(gate) = gate {
                         for flag in &gate.flags {
                             c.args(["-c", flag]);
                         }

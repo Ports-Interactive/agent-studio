@@ -8,7 +8,7 @@
 //! answer goes back through `Session::rx`, which the reply's loop writes to the CLI, and never
 //! holds up the loop meanwhile.
 use super::{Asker, Broker, Halt, Refusal, Start};
-use crate::providers::Executable;
+use crate::{context_files, providers::Executable};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -27,6 +27,9 @@ pub const MESSAGE: &str = "chat_message";
 pub const NAMES: [&str; 7] = [STATUS, RESERVE, WAIT, RELEASE, LAND, STOP, MESSAGE];
 /// The hook callback that holds other chats' commands.
 const GATE: &str = "studio-pc-gate";
+/// The same of a chat that makes a proposal. By its name it is refused where no reply is there to answer it
+/// (`providers::parked`), which has no opinion of any other.
+pub const KEPT_GATE: &str = "studio-pc-gate-kept";
 /// The hook callback that hands a chat the messages other chats sent it.
 const MESSAGES: &str = "studio-pc-messages";
 /// The hook callback that says a sub-agent ended, whose build then waits for a slot no more.
@@ -265,6 +268,17 @@ pub fn hooks() -> Value {
         "PostToolUse":[{"hookCallbackIds":[MESSAGES],"timeout":MESSAGES_TIMEOUT_SECONDS}],
         "SubagentStop":[{"hookCallbackIds":[AGENT_ENDED],"timeout":MESSAGES_TIMEOUT_SECONDS}]
     })
+}
+
+/// The same for a chat that works on a proposal (`context_files::keeps`): the gate is asked about the
+/// tools that write files too.
+pub fn hooks_in(folder: Option<&str>) -> Value {
+    let mut hooks = hooks();
+    if folder.is_some_and(context_files::is_proposal) {
+        let asks = |matcher: &str| json!({"matcher":matcher,"hookCallbackIds":[KEPT_GATE],"timeout":GATE_TIMEOUT_SECONDS});
+        hooks["PreToolUse"] = json!([asks(GATED), asks(context_files::WRITES)]);
+    }
+    hooks
 }
 
 /// What a reply waits for in `pc_wait`, as `Broker::wait` tells it, for its time ledger.
@@ -597,7 +611,7 @@ impl Session {
             return None;
         }
         let callback = request["callback_id"].as_str()?;
-        if ![GATE, MESSAGES, AGENT_ENDED].contains(&callback) {
+        if ![GATE, KEPT_GATE, MESSAGES, AGENT_ENDED].contains(&callback) {
             return None;
         }
         let input = &request["input"];
@@ -639,6 +653,17 @@ impl Session {
         // The call's activity identity, as the tool decoder names a Claude call.
         let call = asked.map(|id| format!("claude:{id}"));
         let tool = input["tool_name"].as_str().unwrap_or_default();
+        // One that works on a proposal changes its copies alone.
+        let folder = self.folder.as_deref().map(|own| own.to_string_lossy());
+        let input_of = &input["tool_input"];
+        let kept = folder
+            .and_then(|own| context_files::keeps(&own, input["cwd"].as_str(), tool, input_of));
+        if let Some(reason) = kept {
+            return answer(deny(&reason));
+        }
+        if context_files::is_writing(tool) {
+            return answer(json!({}));
+        }
         let refusal = match crate::protocol::activity::mcp_tool(tool) {
             Some((server, called)) => self
                 .broker
@@ -1398,6 +1423,53 @@ mod tests {
         // Messages arrive after any call.
         assert_eq!(hooks()["PostToolUse"][0]["hookCallbackIds"][0], MESSAGES);
         assert!(hooks()["PostToolUse"][0].get("matcher").is_none());
+    }
+
+    /// Whichever tool it takes, an agent that makes a proposal changes the copies it works on alone.
+    #[tokio::test]
+    async fn the_gate_keeps_a_proposal_to_its_copies() {
+        context_files::serves(std::path::Path::new("C:/data/gate"));
+        let folder = "C:/data/gate/context-proposals/Context";
+        let before = hooks_in(Some(folder))["PreToolUse"].clone();
+        assert_eq!(before[0]["matcher"], GATED);
+        assert_eq!(before[1]["matcher"], context_files::WRITES);
+        for asks in before.as_array().unwrap() {
+            assert_eq!(asks["hookCallbackIds"], json!([KEPT_GATE]));
+        }
+        assert_eq!(hooks_in(Some("C:/work/app")), hooks());
+        let session = |folder: &str| {
+            let mut own = Session::new(broker(), "other", "run-other");
+            own.folder(Some(folder.into()));
+            own
+        };
+        let (own, any) = (session(folder), session("C:/work/app"));
+        let refused = |session: &Session, tool: &str, cwd: &str, input: Value| {
+            let mut asks = hook("");
+            asks["request"]["callback_id"] = json!(KEPT_GATE);
+            asks["request"]["input"]["tool_name"] = json!(tool);
+            asks["request"]["input"]["tool_input"] = input;
+            asks["request"]["input"]["cwd"] = json!(cwd);
+            let answer = session.answers(&asks).unwrap();
+            let output = answer["response"]["response"]["hookSpecificOutput"].clone();
+            output["permissionDecision"] == "deny"
+        };
+        let theirs = json!({"file_path": "C:/work/app/CLAUDE.md"});
+        assert!(refused(&own, "Write", folder, theirs.clone()));
+        assert!(!refused(&any, "Write", "C:/work/app", theirs));
+        let copy = json!({"file_path": format!("{folder}/files/app/CLAUDE.md")});
+        assert!(!refused(&own, "Edit", folder, copy));
+        let command = json!({"command": "rm CLAUDE.md"});
+        assert!(refused(&own, "Bash", "C:/work/app", command.clone()));
+        assert!(!refused(&own, "Bash", folder, command.clone()));
+        assert!(!refused(&any, "Bash", "C:/work/app", command));
+        for (tool, is) in [
+            ("mcp__agent_studio__chat_start", true),
+            ("mcp__agent_studio__pc_wait", false),
+            ("mcp__files__write", true),
+        ] {
+            assert_eq!(refused(&own, tool, folder, json!({})), is, "{tool}");
+            assert!(!refused(&any, tool, folder, json!({})), "{tool}");
+        }
     }
 
     #[tokio::test]

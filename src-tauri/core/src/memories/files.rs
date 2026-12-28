@@ -5,7 +5,7 @@
 //! and none that changed since its reader saw it: another chat may be writing it. No agent can be
 //! held off a file, so each is looked at again right before it changes, one is taken aside before
 //! it is deleted, and nothing comes back over another.
-use super::{folder_of, is_list, is_memory, slashed, told};
+use super::{folder_of, is_list, is_memory, lines::place_of, slashed, told};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -17,7 +17,7 @@ use std::{
 
 const GONE: &str = "This file is not there any more.";
 const NO_MEMORY: &str = "This file is no memory.";
-const CHANGED: &str = "This memory was changed meanwhile.";
+pub(crate) const CHANGED: &str = "This memory was changed meanwhile.";
 const LISTED: &str = "MEMORY.md still names it.";
 const UNLISTED: &str = "MEMORY.md does not name it.";
 
@@ -113,7 +113,7 @@ pub struct Back {
     pub trouble: Option<&'static str>,
 }
 
-fn version(text: &str) -> String {
+pub(crate) fn version(text: &str) -> String {
     let hash = Sha256::digest(text.as_bytes());
     hash[..12]
         .iter()
@@ -180,7 +180,7 @@ fn is_shared(folder: &Path) -> bool {
 }
 
 /// Where a folder really lies.
-fn real(folder: &Path) -> Option<PathBuf> {
+pub(crate) fn real(folder: &Path) -> Option<PathBuf> {
     match is_shared(folder) {
         true => Some(folder.to_owned()),
         false => std::fs::canonicalize(folder).ok(),
@@ -188,7 +188,7 @@ fn real(folder: &Path) -> Option<PathBuf> {
 }
 
 /// Whether a file lies in the folder that is really `root`.
-fn stays(file: &Path, root: &Path) -> bool {
+pub(crate) fn stays(file: &Path, root: &Path) -> bool {
     match is_shared(root) {
         true => file.starts_with(root),
         false => lies_in(file, root),
@@ -209,7 +209,7 @@ pub(super) fn lies_in(file: &Path, root: &Path) -> bool {
 }
 
 /// One change of a memory at a time: two windows may ask for the same.
-fn turn() -> MutexGuard<'static, ()> {
+pub(crate) fn turn() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -237,14 +237,35 @@ fn on_this(path: &str) -> Option<PathBuf> {
 /// them are asked for at once, since each question to a distribution takes from a tenth of a second
 /// to a whole one on a busy computer.
 #[cfg(windows)]
-async fn followed(distribution: &str, paths: &[String]) -> Vec<Option<PathBuf>> {
+pub(crate) async fn followed(distribution: &str, paths: &[String]) -> Vec<Option<PathBuf>> {
     // One line for each, empty for one that is not there.
     const FOLLOW: &str = "for own; do readlink -f -- \"$own\" || echo; done";
+    let said = lines_of(distribution, FOLLOW, paths).await;
+    let place = |own: Option<String>| shared(distribution, &own?);
+    said.into_iter().map(place).collect()
+}
+
+/// Where these links of a distribution lead by now, all asked at once: nowhere for one that is broken, and none for
+/// what is no link any more.
+#[cfg(windows)]
+pub(crate) async fn links(distribution: &str, paths: &[String]) -> Vec<Option<Option<PathBuf>>> {
+    const FOLLOW: &str = "for own; do if [ -L \"$own\" ]; then readlink -f -- \"$own\" || echo; else echo -; fi; done";
+    let said = lines_of(distribution, FOLLOW, paths).await;
+    let place = |own: Option<String>| match own.as_deref() {
+        Some("-") => None,
+        own => Some(own.and_then(|own| shared(distribution, own))),
+    };
+    said.into_iter().map(place).collect()
+}
+
+/// The line `script` says of each of these paths in a distribution.
+#[cfg(windows)]
+async fn lines_of(distribution: &str, script: &str, paths: &[String]) -> Vec<Option<String>> {
     // As much as a command line of Windows holds, with room for the rest of it.
     const LINE: usize = 24_000;
     let named = |path: &&String| crate::folders::validate_path(path, true).is_ok();
     let asked: Vec<&String> = paths.iter().filter(named).collect();
-    let mut found: std::collections::HashMap<&String, PathBuf> = Default::default();
+    let mut found: std::collections::HashMap<&String, String> = Default::default();
     let mut from = 0;
     while from < asked.len() {
         let mut long = 0;
@@ -262,7 +283,7 @@ async fn followed(distribution: &str, paths: &[String]) -> Vec<Option<PathBuf>> 
                 "--exec",
                 "sh",
                 "-c",
-                FOLLOW,
+                script,
                 "sh",
             ])
             .args(some)
@@ -272,24 +293,31 @@ async fn followed(distribution: &str, paths: &[String]) -> Vec<Option<PathBuf>> 
         let Ok(output) = command.output().await else {
             continue;
         };
-        let real = String::from_utf8(output.stdout).unwrap_or_default();
-        let real: Vec<&str> = real.lines().collect();
-        if real.len() == some.len() {
-            let real = real.into_iter().map(|real| shared(distribution, real));
-            let own = some.iter().zip(real);
-            found.extend(own.filter_map(|(path, real)| Some((*path, real?))));
+        let said = String::from_utf8(output.stdout).unwrap_or_default();
+        let said: Vec<&str> = said.lines().collect();
+        if said.len() == some.len() {
+            let said = said.into_iter().map(str::to_owned);
+            found.extend(some.iter().copied().zip(said));
         }
     }
     paths.iter().map(|path| found.get(path).cloned()).collect()
 }
 #[cfg(not(windows))]
-async fn followed(_: &str, paths: &[String]) -> Vec<Option<PathBuf>> {
+pub(crate) async fn followed(_: &str, paths: &[String]) -> Vec<Option<PathBuf>> {
     vec![None; paths.len()]
+}
+#[cfg(not(windows))]
+pub(crate) async fn links(_: &str, paths: &[String]) -> Vec<Option<Option<PathBuf>>> {
+    vec![Some(None); paths.len()]
+}
+#[cfg(not(windows))]
+pub(crate) fn shared(_: &str, _: &str) -> Option<PathBuf> {
+    None
 }
 
 /// Where Windows reads what a distribution calls `real`.
 #[cfg(windows)]
-fn shared(distribution: &str, real: &str) -> Option<PathBuf> {
+pub(crate) fn shared(distribution: &str, real: &str) -> Option<PathBuf> {
     // The others no Windows program can say.
     let said = real.starts_with('/')
         && !real.contains(|c: char| c.is_control() || "\\:*?\"<>|".contains(c));
@@ -312,7 +340,7 @@ fn shared(distribution: &str, real: &str) -> Option<PathBuf> {
 }
 
 /// What follows the home folder in a path that names it as a shell does.
-pub(super) fn after_home(path: &str) -> Option<&str> {
+pub(crate) fn after_home(path: &str) -> Option<&str> {
     let names = [
         "~",
         "$HOME",
@@ -326,7 +354,7 @@ pub(super) fn after_home(path: &str) -> Option<&str> {
 }
 
 /// The home folder on this computer itself.
-pub(super) fn home_here() -> Option<String> {
+pub(crate) fn home_here() -> Option<String> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
     Some(slashed(&home.to_string_lossy()))
 }
@@ -366,7 +394,7 @@ async fn places(wsl: Option<&str>, paths: &[String]) -> Vec<Option<PathBuf>> {
     paths.iter().map(lies).collect()
 }
 
-fn text_of(path: &Path) -> Result<String, String> {
+pub(crate) fn text_of(path: &Path) -> Result<String, String> {
     let info = std::fs::metadata(path).map_err(|_| GONE.to_string())?;
     if !info.is_file() {
         return Err(NO_MEMORY.into());
@@ -441,7 +469,7 @@ fn read_each(files: Vec<(String, Option<PathBuf>, Option<PathBuf>)>, whole: bool
 }
 
 /// `text` in a file beside the one it takes the place of, so that nobody reads half of it.
-fn beside(place: &Path, text: &str) -> Result<tempfile::NamedTempFile, String> {
+pub(crate) fn beside(place: &Path, text: &str) -> Result<tempfile::NamedTempFile, String> {
     let folder = place.parent().ok_or(GONE)?;
     let mut beside = tempfile::NamedTempFile::new_in(folder).map_err(unsaved)?;
     std::io::Write::write_all(&mut beside, text.as_bytes()).map_err(unsaved)?;
@@ -453,7 +481,7 @@ fn unsaved(error: std::io::Error) -> String {
 }
 
 /// Has the file at `place` say `text` while it is still at the version `was`.
-fn write(place: &Path, text: &str, was: &str) -> Result<(), String> {
+pub(crate) fn write(place: &Path, text: &str, was: &str) -> Result<(), String> {
     unchanged(place, was)?;
     let beside = beside(place, text)?;
     // Looked at once more right before it changes.
@@ -467,7 +495,7 @@ fn write(place: &Path, text: &str, was: &str) -> Result<(), String> {
 /// Deletes the memory at `place` while it is still at the version `was`, and answers what it said.
 /// It is taken aside first: what goes is the very file that was looked at, not one an agent put in
 /// its place since.
-fn delete(place: &Path, was: &str) -> Result<String, String> {
+pub(crate) fn delete(place: &Path, was: &str) -> Result<String, String> {
     let failed = |error: std::io::Error| match error.kind() {
         ErrorKind::NotFound => GONE.to_owned(),
         _ => format!("This memory could not be deleted: {error}"),
@@ -493,11 +521,52 @@ fn delete(place: &Path, was: &str) -> Result<String, String> {
     }
 }
 
-/// Where the first link to `name` stands in a line of a list.
+/// Where the first link to `name` stands in a line of a list: `[Words](name.md)`, however that says its path, or
+/// `[[name]]`.
 fn link_in(line: &str, name: &str) -> Option<std::ops::Range<usize>> {
-    let target = format!("]({name})");
-    let at = line.find(&target)?;
-    Some(line[..at].rfind('[')?..at + target.len())
+    let leads = |target: &str| {
+        let own = target.trim();
+        let own = match own.strip_prefix('<') {
+            Some(own) => own.split('>').next(),
+            None => own.split(" \"").next(),
+        };
+        let own = own.and_then(|own| own.split('#').next()).unwrap_or(target);
+        own.strip_prefix("./").unwrap_or(own) == name
+    };
+    for (at, _) in line.match_indices("](") {
+        let target = &line[at + 2..];
+        // A name may have such a sign itself.
+        let whole = target
+            .strip_prefix(name)
+            .filter(|rest| rest.starts_with(')'));
+        let Some(end) = whole.map(|_| name.len()).or(target.find(')')) else {
+            break;
+        };
+        if whole.is_some() || leads(&target[..end]) {
+            return Some(line[..at].rfind('[')?..at + 2 + end + 1);
+        }
+    }
+    let stem = name.strip_suffix(".md").unwrap_or(name);
+    line.match_indices("[[").find_map(|(at, _)| {
+        let end = line[at..].find("]]")?;
+        let own = line[at + 2..at + end].split(['|', '#']).next()?.trim();
+        (own == stem || own == name).then_some(at..at + end + 2)
+    })
+}
+
+/// How many links a line of a list has.
+fn count_links(line: &str) -> usize {
+    line.matches("](").count() + line.matches("[[").count()
+}
+
+/// Whether a line of a list leads to `name`, and nowhere else.
+pub(crate) fn leads_alone(line: &str, name: &str) -> bool {
+    link_in(line, name).is_some() && count_links(line) < 2
+}
+
+/// Whether a list names the memory `name`.
+pub(crate) fn names(list: &str, name: &str) -> bool {
+    list.lines().any(|line| link_in(line, name).is_some())
 }
 
 /// `line` of a list without its links to `name`: none where it names no other. No answer where it
@@ -505,7 +574,7 @@ fn link_in(line: &str, name: &str) -> Option<std::ops::Range<usize>> {
 fn unlisted(line: &str, name: &str) -> Option<Option<String>> {
     let mut own = line.to_owned();
     while let Some(link) = link_in(&own, name) {
-        if own.matches("](").count() < 2 {
+        if count_links(&own) < 2 {
             return Some(None);
         }
         let (mut before, mut after) = (&own[..link.start], &own[link.end..]);
@@ -521,7 +590,10 @@ fn unlisted(line: &str, name: &str) -> Option<Option<String>> {
 /// Changes a folder's list by what `change` makes of its lines, and answers what that says, none
 /// where nothing changes. A list that is not there has no lines. Fails with the list as it was, as
 /// for one that cannot be read.
-fn relist<T>(list: &Path, change: impl Fn(&mut Vec<String>) -> Option<T>) -> Result<Option<T>, ()> {
+fn relist<T>(
+    list: &Path,
+    mut change: impl FnMut(&mut Vec<String>) -> Option<T>,
+) -> Result<Option<T>, ()> {
     // An agent may write it at any time: what it wrote is read and changed instead.
     for _ in 0..8 {
         let text = match std::fs::read(list) {
@@ -547,63 +619,138 @@ fn relist<T>(list: &Path, change: impl Fn(&mut Vec<String>) -> Option<T>) -> Res
 }
 
 /// Takes the memory `name` off its folder's list, and answers the lines that named it.
-fn take_off(list: &Path, name: &str) -> Result<Vec<Listed>, ()> {
+pub(crate) fn take_off(list: &Path, name: &str) -> Result<Vec<Listed>, ()> {
+    take_off_with(list, name, &mut |_| Ok(())).map_err(drop)
+}
+
+/// A list as a memory is about to go off it: the lines that name that, what all of it says and what it is to say.
+pub(crate) struct Taken<'a> {
+    pub lines: &'a [Listed],
+    pub was: &'a str,
+    pub now: &'a str,
+}
+
+/// The same with `before`, which hears of that before it is so, each time anew where somebody wrote the list
+/// meanwhile. Where it fails they stay.
+pub(crate) fn take_off_with(
+    list: &Path,
+    name: &str,
+    before: &mut dyn FnMut(Taken) -> Result<(), String>,
+) -> Result<Vec<Listed>, String> {
+    let mut failed = None;
     let taken = relist(list, |lines| {
-        let mut listed: Vec<Listed> = Vec::new();
-        let mut left: Vec<String> = Vec::with_capacity(lines.len());
-        for (at, was) in lines.iter().enumerate() {
-            let Some(now) = unlisted(was, name) else {
-                left.push(was.clone());
-                continue;
+        let was = lines.join("\n");
+        let listed = takes_off(lines, name);
+        if !listed.is_empty() {
+            let taken = Taken {
+                lines: &listed,
+                was: &was,
+                now: &lines.join("\n"),
             };
-            left.extend(now.clone());
-            let was = was.clone();
-            listed.push(Listed { at, was, now });
+            failed = before(taken).err();
         }
-        *lines = left;
-        (!listed.is_empty()).then_some(listed)
-    })?;
-    Ok(taken.unwrap_or_default())
+        (!listed.is_empty() && failed.is_none()).then_some(listed)
+    });
+    match failed {
+        Some(why) => Err(why),
+        None => Ok(taken.map_err(|()| LISTED)?.unwrap_or_default()),
+    }
+}
+
+/// Takes the lines out that name a memory, and answers them.
+fn takes_off(lines: &mut Vec<String>, name: &str) -> Vec<Listed> {
+    let mut listed: Vec<Listed> = Vec::new();
+    let mut left: Vec<String> = Vec::with_capacity(lines.len());
+    for (at, was) in lines.iter().enumerate() {
+        let Some(now) = unlisted(was, name) else {
+            left.push(was.clone());
+            continue;
+        };
+        left.extend(now.clone());
+        let was = was.clone();
+        listed.push(Listed { at, was, now });
+    }
+    // The last line went, which had no end. That of the one before it stays whole.
+    let ends = |line: &String| line.ends_with('\r');
+    if lines.last() != left.last() && left.last().is_some_and(ends) {
+        left.push(String::new());
+    }
+    *lines = left;
+    listed
+}
+
+/// The same with the text of a list: none where it does not name that memory.
+pub(crate) fn taken_off(text: &str, name: &str) -> Option<String> {
+    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    let taken = takes_off(&mut lines, name);
+    (!taken.is_empty()).then(|| lines.join("\n"))
 }
 
 /// Puts the memory `name` back on the list by the lines that named it, where they were if the list still
 /// has its lines. One that names others too and is another by now stays so: they may have gone
 /// meanwhile, and the link stands on a line of its own.
-fn put_on(list: &Path, name: &str, listed: &[Listed]) -> Result<(), ()> {
-    relist(list, |lines| {
-        // Whoever put it there since knows better.
-        if lines.iter().any(|line| link_in(line, name).is_some()) {
-            return None;
-        }
-        for own in listed {
-            let left = own.now.as_ref();
-            // Two may read alike under two headings: the nearer to where it was is the one.
-            let alike = lines
-                .iter()
-                .enumerate()
-                .filter(|(_, line)| Some(*line) == left);
-            let at = alike.map(|(at, _)| at).min_by_key(|at| at.abs_diff(own.at));
-            let back = match (left, at) {
-                (Some(_), Some(at)) => {
-                    lines[at] = own.was.clone();
-                    continue;
-                }
-                (Some(_), None) => {
-                    let link = link_in(&own.was, name).map(|link| &own.was[link]);
-                    let ends = if own.was.ends_with('\r') { "\r" } else { "" };
-                    format!("- {}{ends}", link.unwrap_or(name))
-                }
-                (None, _) => own.was.clone(),
-            };
-            lines.insert(own.at.min(lines.len()), back);
-        }
-        (!listed.is_empty()).then_some(())
-    })?;
+pub(crate) fn put_on(list: &Path, name: &str, listed: &[Listed]) -> Result<(), ()> {
+    relist(list, |lines| puts_on(lines, name, listed, None))?;
     Ok(())
 }
 
+/// The same with the text of a list, none where nothing of it changes: `was` is all it said before they went.
+pub(crate) fn listed_again(text: &str, name: &str, listed: &[Listed], was: &str) -> Option<String> {
+    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    puts_on(&mut lines, name, listed, Some(was))?;
+    Some(lines.join("\n"))
+}
+
+fn puts_on(
+    lines: &mut Vec<String>,
+    name: &str,
+    listed: &[Listed],
+    was: Option<&str>,
+) -> Option<()> {
+    // Whoever put it there since knows better.
+    if lines.iter().any(|line| link_in(line, name).is_some()) {
+        return None;
+    }
+    for own in listed {
+        let left = own.now.as_ref();
+        // Two may read alike under two headings: the nearer to where it was is the one.
+        let alike = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| Some(*line) == left);
+        let at = alike.map(|(at, _)| at).min_by_key(|at| at.abs_diff(own.at));
+        let back = match (left, at) {
+            (Some(_), Some(at)) => {
+                lines[at] = own.was.clone();
+                continue;
+            }
+            (Some(_), None) => {
+                let link = link_in(&own.was, name).map(|link| &own.was[link]);
+                let ends = if own.was.ends_with('\r') { "\r" } else { "" };
+                format!("- {}{ends}", link.unwrap_or(name))
+            }
+            (None, _) => own.was.clone(),
+        };
+        // Where it stood, or among those it stood among where others went or came since.
+        let place = was.and_then(|was| {
+            let was: Vec<&str> = was.lines().collect();
+            let now = lines.iter().map(|line| line.trim_end_matches('\r'));
+            place_of(own.at, &was, &now.collect::<Vec<_>>())
+        });
+        let end = usize::from(lines.last().is_some_and(String::is_empty));
+        let at = place.unwrap_or(own.at).min(lines.len() - end);
+        // One without an end behind one that has its own was the last, and is again.
+        let is_behind = at > 0 && lines[at - 1].ends_with('\r') && !back.ends_with('\r');
+        if is_behind && lines[at..].iter().all(String::is_empty) {
+            lines.truncate(at);
+        }
+        lines.insert(at, back);
+    }
+    (!listed.is_empty()).then_some(())
+}
+
 /// The memory at `place`, still as its reader saw it.
-fn unchanged(place: &Path, was: &str) -> Result<String, String> {
+pub(crate) fn unchanged(place: &Path, was: &str) -> Result<String, String> {
     let text = text_of(place)?;
     match version(&text) == was {
         true => Ok(text),
@@ -641,7 +788,7 @@ fn skill_places(name: &str, folder: Option<&str>, home: &str) -> Vec<String> {
 }
 
 /// The home folder of whoever runs the CLIs, as they name it.
-pub(super) async fn home(wsl: Option<&str>) -> Result<String, String> {
+pub(crate) async fn home(wsl: Option<&str>) -> Result<String, String> {
     match wsl {
         Some(distribution) => {
             let profile = crate::profiles::current();
@@ -831,15 +978,53 @@ mod tests {
         assert_eq!(text(), "- Top\n- [A](a.md)\n- [A](a.md) — again\n");
     }
 
+    /// The last line of a list may have no end, which is no half one of the line before it as that goes.
+    #[test]
+    fn the_last_line_goes_with_its_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let list = dir.path().join("MEMORY.md");
+        let text = || std::fs::read_to_string(&list).unwrap();
+        for (was, left) in [
+            ("- Top\n- [A](a.md)", "- Top"),
+            ("- Top\n- [A](a.md)\n", "- Top\n"),
+            ("- Top\r\n- [A](a.md)", "- Top\r\n"),
+            ("- Top\r\n- [A](a.md)\r\n", "- Top\r\n"),
+            (
+                "- [A](a.md) \u{2014} one\r\n- [A](a.md)\r\n- Top\r\n",
+                "- Top\r\n",
+            ),
+            (
+                "- Top\r\n- [A](a.md) \u{2014} one\r\n- [A](a.md)",
+                "- Top\r\n",
+            ),
+            ("- Top\r\n- [A](a.md), [B](b.md)", "- Top\r\n- [B](b.md)"),
+        ] {
+            std::fs::write(&list, was).unwrap();
+            let listed = take_off(&list, "a.md").unwrap();
+            assert_eq!(text(), left, "{was:?}");
+            put_on(&list, "a.md", &listed).unwrap();
+            assert_eq!(text(), was, "{was:?}");
+        }
+    }
+
     #[test]
     fn a_line_loses_its_links_to_one_memory_alone() {
         let of = |line: &str| unlisted(line, "a.md");
         assert_eq!(of("- [B](b.md) — like [A](aa.md)"), None);
         assert_eq!(of("- [A](a.md) — see [A again](a.md)"), Some(None));
+        assert_eq!(of("- [[a]] — how"), Some(None));
+        assert_eq!(of("- [[aa]], [B](b.md#a.md)"), None);
+        let odd = unlisted("- [A](a(1).md), [B](b.md)", "a(1).md");
+        assert_eq!(odd, Some(Some("- [B](b.md)".into())));
         for (line, left) in [
             ("- [A](a.md), [B](b.md) — both", "- [B](b.md) — both"),
             ("- [B](b.md), [A](a.md) — both", "- [B](b.md) — both"),
             ("- [A](a.md), [B](b.md), [A](a.md)\r", "- [B](b.md)\r"),
+            // However a list writes them.
+            ("- [A](./a.md#how), [B](b.md)", "- [B](b.md)"),
+            ("- [A](<a.md>), [B](b.md)", "- [B](b.md)"),
+            ("- [A](a.md \"Of a\"), [[b]]", "- [[b]]"),
+            ("- [[a]], [[a|Again]], [B](b.md)", "- [B](b.md)"),
         ] {
             assert_eq!(of(line), Some(Some(left.to_owned())), "{line}");
         }

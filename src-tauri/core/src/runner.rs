@@ -73,6 +73,13 @@ impl Runs {
         }
     }
 
+    /// Whether a reply of this conversation runs here now.
+    pub fn replies_in(&self, conversation: &str) -> bool {
+        let active = self.0.lock().unwrap_or_else(|own| own.into_inner());
+        let mut own = active.values().filter(|run| !run.over);
+        own.any(|run| run.conversation.as_deref() == Some(conversation))
+    }
+
     /// The document of the interface `interface`, which a reload of its page replaces.
     pub fn document(&self, interface: u64) -> u64 {
         self.documents()
@@ -629,6 +636,16 @@ async fn run_reply(
         connection_id,
         output.clone(),
     );
+    // An agent that makes a proposal is kept to its copies by its hooks, or does not run: another agent of
+    // that chat has none, and nor has one nobody answers for (`context_files::keeps`).
+    let folder = request.location.as_ref().map(|own| own.path.as_str());
+    let is_kept = !request.tools_enabled()
+        || !folder.is_some_and(crate::context_files::is_proposal)
+        || reservations.is_some() && matches!(request.agent.provider.as_str(), "claude" | "codex");
+    let opened = opened.and_then(|own| match is_kept {
+        true => Ok(own),
+        false => Err(crate::context_files::UNKEPT.into()),
+    });
     let mut questions = match opened {
         Ok(questions) => questions,
         Err(error) => {
@@ -1496,9 +1513,9 @@ async fn take_turn(
             all.extend(loaded);
         }
         if questions.as_ref().is_some_and(|q| q.pc.is_some()) {
-            if let (Some(all), serde_json::Value::Object(gate)) =
-                (hooks.as_object_mut(), crate::reservations::tools::hooks())
-            {
+            let folder = request.location.as_ref().map(|own| own.path.as_str());
+            let gate = crate::reservations::tools::hooks_in(folder);
+            if let (Some(all), serde_json::Value::Object(gate)) = (hooks.as_object_mut(), gate) {
                 all.extend(gate);
             }
         }

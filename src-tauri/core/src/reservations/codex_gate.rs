@@ -32,8 +32,14 @@ pub const GATE_ARG: &str = "--pc-gate";
 /// app-server, whose hooks inherit them.
 const PIPE_ENV: &str = "AGENT_STUDIO_PC_PIPE";
 const CHAT_ENV: &str = "AGENT_STUDIO_PC_CHAT";
+/// The folder a chat that makes a proposal is kept to (`context_files::keeps`).
+const KEPT_ENV: &str = "AGENT_STUDIO_PC_KEPT";
 /// How long Codex waits for the gate, which answers at once unless it holds the command (`HOLD`).
 const TIMEOUT_SECONDS: u64 = 30;
+/// The same in a chat that makes a proposal, and how long its hook waits for the app: Codex runs the command of a
+/// hook that ran out of time, which nobody would have looked at, so that this one refuses it long before.
+const KEPT_TIMEOUT_SECONDS: u64 = 120;
+const KEPT_WAITS: std::time::Duration = std::time::Duration::from_secs(60);
 /// How long the gate holds a build or a run that only waits for a slot or for room before it refuses
 /// it, as Claude's does for longer (`tools::HOLD`). Codex's models run commands from script cells,
 /// which hand back after 30 seconds while they run: past that a held command would have its agent
@@ -114,12 +120,19 @@ pub(crate) fn linux_program(program: &Path) -> Option<String> {
 /// The tools the gate is asked about: shell commands, which Codex names `Bash` to hooks, and every
 /// MCP server's tools, which it names `mcp__<server>__<tool>` (Codex's hooks documentation).
 const GATED: &str = "^(Bash|mcp__.+)$";
+/// The same for a chat that works on a proposal, whose patches are asked about too.
+const GATED_WITH_PATCHES: &str = "^(Bash|apply_patch|mcp__.+)$";
 
-/// The session flag that adds the gate before every shell command and MCP tool call.
-pub fn hook_flag(command: &str) -> String {
+/// The session flag that adds the gate before every shell command and MCP tool call, and before every
+/// patch of a chat that is `kept` to its folder.
+pub fn hook_flag(command: &str, kept: bool) -> String {
+    let (gated, seconds) = match kept {
+        true => (GATED_WITH_PATCHES, KEPT_TIMEOUT_SECONDS),
+        false => (GATED, TIMEOUT_SECONDS),
+    };
     format!(
-        "hooks.PreToolUse=[{{matcher = {}, hooks = [{{type = \"command\", command = {}, timeout = {TIMEOUT_SECONDS}}}]}}]",
-        toml_string(GATED),
+        "hooks.PreToolUse=[{{matcher = {}, hooks = [{{type = \"command\", command = {}, timeout = {seconds}}}]}}]",
+        toml_string(gated),
         toml_string(command)
     )
 }
@@ -220,11 +233,13 @@ fn gate_program() -> Option<std::path::PathBuf> {
 }
 
 /// The gate for a Codex chat with tools, on Windows or in one of its WSL distributions, or None
-/// where it cannot run: another system, no pipe, or a Codex that did not report the gate's trust.
+/// where it cannot run: another system, no pipe, or a Codex that did not report the gate's trust. The
+/// chat works in `folder`, as its computer names it.
 pub async fn launch(
     exe: &crate::providers::Executable,
     conversation: &str,
     data: &Path,
+    folder: Option<&str>,
 ) -> Option<Launch> {
     if !cfg!(windows) {
         return None;
@@ -232,6 +247,8 @@ pub async fn launch(
     let pipe = PIPE.get()?.clone();
     let program = gate_program()?;
     let mut env = vec![(PIPE_ENV, pipe), (CHAT_ENV, conversation.to_string())];
+    let kept = folder.filter(|own| crate::context_files::is_proposal(own));
+    env.extend(kept.map(|own| (KEPT_ENV, own.to_string())));
     let command = match &exe.wsl {
         None => hook_command(&program),
         Some(_) => {
@@ -239,14 +256,15 @@ pub async fn launch(
             // this program with the hook: WSLENV names them without a direction.
             env.push((
                 "WSLENV",
-                crate::wsl::passing(&format!("{PIPE_ENV}:{CHAT_ENV}")),
+                crate::wsl::passing(&format!("{PIPE_ENV}:{CHAT_ENV}:{KEPT_ENV}")),
             ));
             wsl_hook_command(&linux_program(&program)?)
         }
     };
-    let trust = trust(exe, data, &command).await?;
+    let flag = hook_flag(&command, kept.is_some());
+    let trust = trust(exe, data, &command, &flag).await?;
     Some(Launch {
-        flags: vec![hook_flag(&command), trust_flag(&trust)],
+        flags: vec![flag, trust_flag(&trust)],
         env,
     })
 }
@@ -255,8 +273,7 @@ pub async fn launch(
 /// a hash of the hook's definition, matcher included, and skips a hook whose definition changed.
 /// A WSL Codex is named by its launch, which this computer cannot read the file of, so its trust
 /// is kept for the run alone.
-fn identity(exe: &crate::providers::Executable, command: &str) -> Option<String> {
-    let hook = hook_flag(command);
+fn identity(exe: &crate::providers::Executable, hook: &str) -> Option<String> {
     if exe.wsl.is_some() {
         return Some(format!(
             "wsl|{}|{hook}",
@@ -277,8 +294,13 @@ fn identity(exe: &crate::providers::Executable, command: &str) -> Option<String>
     ))
 }
 
-async fn trust(exe: &crate::providers::Executable, data: &Path, command: &str) -> Option<Trust> {
-    let identity = identity(exe, command)?;
+async fn trust(
+    exe: &crate::providers::Executable,
+    data: &Path,
+    command: &str,
+    hook: &str,
+) -> Option<Trust> {
+    let identity = identity(exe, hook)?;
     if let Some(trust) = TRUSTED
         .lock()
         .ok()?
@@ -289,7 +311,7 @@ async fn trust(exe: &crate::providers::Executable, data: &Path, command: &str) -
         return Some(trust);
     }
     let trust = if exe.wsl.is_some() {
-        probe(exe, data, "/", command).await?
+        probe(exe, data, "/", command, hook).await?
     } else {
         let file = data.join("reservations").join("codex-gate.json");
         let mut saved: HashMap<String, Trust> = std::fs::read(&file)
@@ -299,7 +321,7 @@ async fn trust(exe: &crate::providers::Executable, data: &Path, command: &str) -
         match saved.get(&identity) {
             Some(trust) => trust.clone(),
             None => {
-                let trust = probe(exe, data, &data.to_string_lossy(), command).await?;
+                let trust = probe(exe, data, &data.to_string_lossy(), command, hook).await?;
                 saved.insert(identity.clone(), trust.clone());
                 if let Some(folder) = file.parent() {
                     let _ = std::fs::create_dir_all(folder);
@@ -325,10 +347,11 @@ async fn probe(
     data: &Path,
     folder: &str,
     command: &str,
+    hook: &str,
 ) -> Option<Trust> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let mut c = exe.command();
-    c.args(["app-server", "--stdio", "-c", &hook_flag(command)])
+    c.args(["app-server", "--stdio", "-c", hook])
         .current_dir(data)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -465,6 +488,7 @@ async fn answer(
                 command,
                 request["cwd"].as_str(),
                 request["call"].as_str(),
+                request["kept"].as_str(),
             );
             let deny = match refusal {
                 Some((
@@ -505,7 +529,7 @@ async fn answer(
 
 /// Whether `asker` must wait to call the hook's `tool`, and why: an MCP server's tool, or else the
 /// shell with `command`, run in `cwd`, whose repository sizes a build. Agent Studio's own tools,
-/// pc_wait among them, answer for themselves.
+/// pc_wait among them, answer for themselves. One `kept` to its folder changes nothing elsewhere.
 #[cfg(any(windows, test))]
 fn decide(
     broker: &super::Broker,
@@ -514,6 +538,7 @@ fn decide(
     command: &str,
     cwd: Option<&str>,
     call: Option<&str>,
+    kept: Option<&str>,
 ) -> Option<(super::tools::Shell, super::Refusal)> {
     let cwd = cwd.map(str::trim).filter(|cwd| !cwd.is_empty());
     let shell = super::tools::Shell {
@@ -527,6 +552,18 @@ fn decide(
         // build, test nor serve took longer than five minutes (46,783 in a month).
         awaited: true,
     };
+    let refused = kept.and_then(|own| {
+        crate::context_files::keeps(own, cwd, tool, &json!({ "command": command }))
+    });
+    if let Some(reason) = refused {
+        return Some((
+            shell,
+            super::Refusal {
+                reason,
+                place: None,
+            },
+        ));
+    }
     let refusal = match crate::protocol::activity::mcp_tool(tool) {
         Some((server, called)) => broker
             .gate_call(asker, server, called, call, shell.wait)
@@ -534,7 +571,7 @@ fn decide(
                 reason,
                 place: None,
             }),
-        None if tool.starts_with("mcp__") => None,
+        None if tool.starts_with("mcp__") || tool == crate::context_files::PATCH => None,
         None => shell.ask(broker),
     };
     refusal.map(|refusal| (shell, refusal))
@@ -557,15 +594,39 @@ pub struct Question<'a> {
     pub cwd: Option<&'a str>,
     pub call: Option<&'a str>,
     pub thread: Option<&'a str>,
+    /// The folder the chat is kept to.
+    pub kept: Option<&'a str>,
 }
 
 /// Asks the app on `pipe` whether `chat` may make the call `question` names. Nothing when the
-/// app does not answer, since a gate that fails holds nothing.
+/// app does not answer, since a gate that fails holds nothing: but a chat that is kept to its folder,
+/// for which nobody would be left to do that, is held.
 pub fn ask(pipe: &str, chat: &str, question: &Question) -> Reply {
-    asked(pipe, chat, question).unwrap_or_default()
+    let line = json!({
+        "chat": chat, "tool": question.tool, "command": question.command, "cwd": question.cwd,
+        "call": question.call, "thread": question.thread, "kept": question.kept,
+    });
+    let line = line.to_string();
+    if question.kept.is_none() {
+        return asked(pipe, &line).unwrap_or_default();
+    }
+    let (tell, told) = std::sync::mpsc::channel();
+    let pipe = pipe.to_owned();
+    // It ends with this program, where the app never answers.
+    std::thread::spawn(move || tell.send(asked(&pipe, &line)));
+    let reply = told.recv_timeout(KEPT_WAITS).ok().flatten();
+    reply.unwrap_or_else(|| unanswered(question))
 }
 
-fn asked(pipe: &str, chat: &str, question: &Question) -> Option<Reply> {
+/// What a call hears that nobody could be asked about.
+fn unanswered(question: &Question) -> Reply {
+    Reply {
+        deny: question.kept.map(|_| crate::context_files::UNKEPT.into()),
+        context: None,
+    }
+}
+
+fn asked(pipe: &str, line: &str) -> Option<Reply> {
     use std::io::{BufRead, BufReader, Write};
     // Between two questions the pipe has no instance waiting for a moment.
     let mut file = None;
@@ -586,12 +647,7 @@ fn asked(pipe: &str, chat: &str, question: &Question) -> Option<Reply> {
         }
     }
     let mut file = file?;
-    writeln!(
-        file,
-        "{}",
-        json!({"chat": chat, "tool": question.tool, "command": question.command, "cwd": question.cwd, "call": question.call, "thread": question.thread})
-    )
-    .ok()?;
+    writeln!(file, "{line}").ok()?;
     let mut line = String::new();
     BufReader::new(file).read_line(&mut line).ok()?;
     let reply: Value = serde_json::from_str(&line).ok()?;
@@ -603,23 +659,39 @@ fn asked(pipe: &str, chat: &str, question: &Question) -> Option<Reply> {
 
 /// This program as Codex's gate hook: reads the hook's input, asks the app, and prints Codex's
 /// refusal when the command must wait, or the messages the chat's agent reads as it runs.
-/// Always exits 0: a gate that fails lets the command run.
+/// Always exits 0: a gate that fails lets the command run, but for a chat that is kept to its folder, whose
+/// calls it refuses whatever it is that failed.
 pub fn gate_main() -> i32 {
     use std::io::Read;
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
-    let (Ok(pipe), Ok(chat)) = (std::env::var(PIPE_ENV), std::env::var(CHAT_ENV)) else {
-        return 0;
-    };
-    if let Some(output) = refusal(&input, |question| ask(&pipe, &chat, question)) {
+    let own = |name: &str| std::env::var(name).ok();
+    let (app, kept) = (own(PIPE_ENV).zip(own(CHAT_ENV)), own(KEPT_ENV));
+    let output = refusal(&input, kept.as_deref(), |question| match &app {
+        Some((pipe, chat)) => ask(pipe, chat, question),
+        None => unanswered(question),
+    });
+    if let Some(output) = output {
         print!("{output}");
     }
     0
 }
 
 /// The hook's output for its input, given how the app answers.
-fn refusal(input: &str, ask: impl FnOnce(&Question) -> Reply) -> Option<String> {
-    let hook: Value = serde_json::from_str(input).ok()?;
+fn refusal(
+    input: &str,
+    kept: Option<&str>,
+    ask: impl FnOnce(&Question) -> Reply,
+) -> Option<String> {
+    let denies = |reason: &str| {
+        json!({"hookSpecificOutput":{
+            "hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":reason
+        }})
+        .to_string()
+    };
+    let Ok(hook) = serde_json::from_str::<Value>(input) else {
+        return kept.map(|_| denies(crate::context_files::UNKEPT));
+    };
     if hook["hook_event_name"] != "PreToolUse" {
         return None;
     }
@@ -635,13 +707,12 @@ fn refusal(input: &str, ask: impl FnOnce(&Question) -> Reply) -> Option<String> 
         cwd: hook["cwd"].as_str(),
         call: call.as_deref(),
         thread,
+        kept,
     };
     let output = match ask(&question) {
         Reply {
             deny: Some(reason), ..
-        } => json!({"hookSpecificOutput":{
-            "hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":reason
-        }}),
+        } => return Some(denies(&reason)),
         Reply {
             context: Some(context),
             ..
@@ -666,13 +737,16 @@ mod tests {
             command,
             r"& 'C:\Users\O''Neil\AppData\Local\Agent Studio\agent-studio.exe' --pc-gate"
         );
-        let hook: toml::Value = toml::from_str(&hook_flag(&command)).unwrap();
+        let hook: toml::Value = toml::from_str(&hook_flag(&command, false)).unwrap();
         let group = &hook["hooks"]["PreToolUse"][0];
         assert_eq!(group["matcher"].as_str(), Some(GATED));
         // Codex tests the matcher as a regular expression against the hook's tool name.
         let gated = regex::Regex::new(GATED).unwrap();
         assert!(gated.is_match("Bash") && gated.is_match("mcp__unreal-mcp__execute_python"));
         assert!(!gated.is_match("apply_patch") && !gated.is_match("update_plan"));
+        let kept: toml::Value = toml::from_str(&hook_flag(&command, true)).unwrap();
+        let kept = kept["hooks"]["PreToolUse"][0]["matcher"].as_str().unwrap();
+        assert!(regex::Regex::new(kept).unwrap().is_match("apply_patch"));
         assert_eq!(group["hooks"][0]["type"].as_str(), Some("command"));
         assert_eq!(
             group["hooks"][0]["command"].as_str(),
@@ -761,7 +835,7 @@ mod tests {
     fn the_hook_refuses_only_what_the_app_refuses_and_names_the_call() {
         let input = json!({"session_id":"t1","cwd":"D:\\modeler","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cargo build"},"tool_use_id":"exec-1"}).to_string();
         let mut asked = None;
-        let output = refusal(&input, |question| {
+        let output = refusal(&input, None, |question| {
             asked = Some((
                 question.tool.to_string(),
                 question.command.to_string(),
@@ -792,7 +866,7 @@ mod tests {
             "Wait for the benchmark."
         );
         // Messages reach the agent beside a command that runs.
-        let context = refusal(&input, |_| Reply {
+        let context = refusal(&input, None, |_| Reply {
             deny: None,
             context: Some("A message from another chat.".into()),
         })
@@ -802,19 +876,53 @@ mod tests {
             context["hookSpecificOutput"],
             json!({"hookEventName":"PreToolUse","additionalContext":"A message from another chat."})
         );
-        assert!(refusal(&input, |_| Reply::default()).is_none());
-        assert!(refusal("not json", |_| panic!("never asked")).is_none());
+        assert!(refusal(&input, None, |_| Reply::default()).is_none());
+        assert!(refusal("not json", None, |_| panic!("never asked")).is_none());
         let other = json!({"hook_event_name":"PostToolUse"}).to_string();
-        assert!(refusal(&other, |_| panic!("never asked")).is_none());
+        assert!(refusal(&other, None, |_| panic!("never asked")).is_none());
         // An MCP call goes by its tool's name, its arguments carrying no command.
         let mcp = json!({"session_id":"t1","hook_event_name":"PreToolUse","tool_name":"mcp__unreal-mcp__execute_python","tool_input":{"code":"print(1)"},"tool_use_id":"call-2"}).to_string();
-        refusal(&mcp, |question| {
+        refusal(&mcp, Some("C:/data"), |question| {
             assert_eq!(
                 (question.tool, question.command),
                 ("mcp__unreal-mcp__execute_python", "")
             );
+            assert_eq!(question.kept, Some("C:/data"));
             Reply::default()
         });
+    }
+
+    /// Whatever fails, a chat that is kept to its folder changes nothing, and every other goes on.
+    #[test]
+    fn a_kept_chat_is_refused_what_nobody_answers_for() {
+        let hook = json!({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}});
+        let hook = hook.to_string();
+        let nobody = |question: &Question| unanswered(question);
+        for input in ["", "{ broken", hook.as_str()] {
+            let output = refusal(input, Some("C:/data"), nobody).unwrap();
+            assert!(output.contains("\"deny\""), "{output}");
+            assert_eq!(refusal(input, None, nobody), None);
+        }
+        let question = Question {
+            tool: "Bash",
+            command: "ls",
+            cwd: None,
+            call: None,
+            thread: None,
+            kept: Some("C:/data"),
+        };
+        let none = r"\\.\pipe\agent-studio-pc-none";
+        let reply = ask(none, "own", &question);
+        assert_eq!(reply.deny.as_deref(), Some(crate::context_files::UNKEPT));
+        let any = Question {
+            kept: None,
+            ..question
+        };
+        assert_eq!(ask(none, "any", &any), Reply::default());
+        // Codex waits for its hook well past the moment that gives up.
+        let flag: toml::Value = toml::from_str(&hook_flag("gate", true)).unwrap();
+        let seconds = flag["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"].as_integer();
+        assert!(seconds.unwrap() as u64 >= 2 * KEPT_WAITS.as_secs());
     }
 
     #[test]
@@ -827,7 +935,7 @@ mod tests {
         );
         broker.reserve("run-bench", "bench", "Benchmark", None);
         let deny = |tool: &str, command: &str| {
-            decide(&broker, "ui".into(), tool, command, None, None).map(|(_, r)| r.reason)
+            decide(&broker, "ui".into(), tool, command, None, None, None).map(|(_, r)| r.reason)
         };
         let reason = deny("mcp__unreal-mcp__execute_python", "").unwrap();
         assert!(reason.starts_with("This tool call did not run"), "{reason}");
@@ -838,13 +946,27 @@ mod tests {
             .unwrap()
             .starts_with("This command did not run"));
         assert!(deny("Bash", "git status").is_none());
+        // One that works on a proposal changes its copies alone, wherever a command of its is run.
+        crate::context_files::serves(Path::new("C:/data/kept"));
+        let own = "C:/data/kept/context-proposals/Context";
+        let keeps = |tool: &str, command: &str, cwd: &str| {
+            let (cwd, kept) = (Some(cwd), Some(own));
+            decide(&broker, "own".into(), tool, command, cwd, None, kept).map(|(_, r)| r.reason)
+        };
+        let patch = |file: &str| format!("*** Begin Patch\n*** Delete File: {file}\n*** End Patch");
+        assert!(keeps("apply_patch", &patch("files/a.md"), own).is_none());
+        let reason = keeps("apply_patch", &patch("C:/work/app/CLAUDE.md"), own).unwrap();
+        assert!(reason.starts_with("This chat works on copies"), "{reason}");
+        assert!(keeps("Bash", "rm CLAUDE.md", "C:/work/app").is_some());
+        assert!(keeps("Bash", "git status", "C:/work/app").is_none());
+        assert!(keeps("mcp__files__write", "", own).is_some());
         // What a sub-agent wants is that one's to wait for.
         let sub_agent = super::super::Asker {
             chat: "api",
             agent: Some("child"),
         };
         let tool = "mcp__unreal-mcp__execute_python";
-        assert!(decide(&broker, sub_agent, tool, "", None, None).is_some());
+        assert!(decide(&broker, sub_agent, tool, "", None, None, None).is_some());
         let state = broker.lock();
         let turned_away = &state.turned_away;
         assert!(turned_away.contains_key(&("api".into(), Some("child".into()))));
@@ -870,7 +992,7 @@ mod tests {
             command,
             r"'/mnt/c/Users/O'\''Neil/Agent Studio/agent-studio.exe' --pc-gate"
         );
-        let hook: toml::Value = toml::from_str(&hook_flag(&command)).unwrap();
+        let hook: toml::Value = toml::from_str(&hook_flag(&command, false)).unwrap();
         assert_eq!(
             hook["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str(),
             Some(command.as_str())
@@ -968,14 +1090,17 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let command = hook_command(Path::new(r"C:\Program Files\Agent Studio\agent-studio.exe"));
         let folder = data.path().to_string_lossy().into_owned();
-        let trust = probe(&exe, data.path(), &folder, &command).await.unwrap();
+        let asks = |kept: bool| {
+            let (exe, data, folder, command) = (&exe, data.path(), &folder, &command);
+            let hook = hook_flag(command, kept);
+            async move { probe(exe, data, folder, command, &hook).await.unwrap() }
+        };
+        let trust = asks(false).await;
         assert!(trust.key.contains("session-flags"), "{trust:?}");
         assert!(trust.hash.starts_with("sha256:"), "{trust:?}");
-        // The same definition gets the same hash.
-        assert_eq!(
-            probe(&exe, data.path(), &folder, &command).await.unwrap(),
-            trust
-        );
+        // The same definition gets the same hash, and one that asks about patches too another.
+        assert_eq!(asks(false).await, trust);
+        assert_ne!(asks(true).await.hash, trust.hash);
     }
 
     /// Until 2026-12-24 a build that waited a few seconds for a slot was refused, and its agent
@@ -1024,6 +1149,7 @@ mod tests {
                     cwd: None,
                     call: None,
                     thread: Some(thread),
+                    kept: None,
                 };
                 ask(&name, "art", &question)
             })
@@ -1086,7 +1212,7 @@ mod tests {
         broker.run_started("run-bench", "bench");
         broker.reserve("run-bench", "bench", "Benchmark", None);
         broker.run_started("run-art", "art");
-        let asks = |command| decide(&broker, "art".into(), "Bash", command, None, None);
+        let asks = |command| decide(&broker, "art".into(), "Bash", command, None, None, None);
         for command in ["cargo check", "node a.mjs", "npx playwright test"] {
             assert!(asks(command).is_none(), "{command}");
         }
@@ -1123,6 +1249,7 @@ mod tests {
                     cwd: None,
                     call: Some("codex:t:c"),
                     thread: Some(thread),
+                    kept: None,
                 };
                 ask(&name, chat, &question)
             })
@@ -1175,6 +1302,7 @@ mod tests {
                     cwd: None,
                     call: None,
                     thread: Some("t"),
+                    kept: None,
                 };
                 ask(&name, "other", &question)
             })
@@ -1188,6 +1316,7 @@ mod tests {
             cwd: None,
             call: None,
             thread: None,
+            kept: None,
         };
         assert_eq!(
             ask(r"\\.\pipe\agent-studio-pc-nobody", "ui", &question),

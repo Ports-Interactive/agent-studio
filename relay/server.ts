@@ -116,6 +116,48 @@ const memoriesRequest = z.discriminatedUnion('op', [
     })
     .strict(),
 ]);
+/** A file as whoever changes it saw it, a skill with all its folder held. */
+const fileSeen = z
+  .object({ path, was: z.string().min(1), holds: z.string().min(1).optional() })
+  .strict();
+/** Everything a computer tells its agents, how it is used, and its changes (context_files.rs). */
+const contextFilesRequest = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('look'), again: z.boolean().optional() }).strict(),
+  z.object({ op: z.literal('open'), path }).strict(),
+  z.object({ op: z.literal('write'), path, text: z.string(), was: z.string().min(1) }).strict(),
+  z.object({ op: z.literal('delete'), files: z.array(fileSeen) }).strict(),
+  z.object({ op: z.literal('move'), files: z.array(fileSeen), to: path }).strict(),
+  z
+    .object({
+      op: z.literal('switch'),
+      files: z.array(z.object({ path, name: z.string().min(1) }).strict()),
+      to: z.enum(['off', 'name']).optional(),
+    })
+    .strict(),
+  z.object({ op: z.literal('list'), files: z.array(fileSeen) }).strict(),
+  z.object({ op: z.literal('mend'), files: z.array(fileSeen) }).strict(),
+  z.object({ op: z.literal('drop'), folders: z.array(fileSeen) }).strict(),
+  z.object({ op: z.literal('undo'), id: uuid }).strict(),
+  z
+    .object({
+      op: z.literal('ask'),
+      projects: z.array(path).optional(),
+      files: z.array(path).optional(),
+      words: z.string().optional(),
+    })
+    .strict(),
+  z.object({ op: z.literal('begun'), id: uuid, chat: uuid }).strict(),
+  z.object({ op: z.literal('proposal'), id: uuid }).strict(),
+  z.object({ op: z.literal('accept'), id: uuid, changes: z.array(z.string().min(1)) }).strict(),
+  z
+    .object({
+      op: z.literal('dismiss'),
+      id: uuid,
+      changes: z.array(z.string().min(1)).optional(),
+      unread: z.boolean().optional(),
+    })
+    .strict(),
+]);
 const jobInput = z
   .object({
     id: uuid,
@@ -153,6 +195,7 @@ const jobInput = z
       'pulls',
       'project',
       'memories',
+      'contextFiles',
       'signIn',
       'signInCode',
     ]),
@@ -192,6 +235,12 @@ const jobInput = z
         .success
     )
       ctx.addIssue({ code: 'custom', message: 'Invalid memories request' });
+    if (
+      job.method === 'contextFiles' &&
+      !z.object({ environmentId: uuid, request: contextFilesRequest }).strict().safeParse(job.args)
+        .success
+    )
+      ctx.addIssue({ code: 'custom', message: 'Invalid context files request' });
     // `closed`: the chat was moved to History, so what its work held goes too (leases).
     if (
       job.method === 'release' &&
@@ -443,6 +492,7 @@ const resultRead = (method: string) =>
   method === 'pulls' ||
   method === 'project' ||
   method === 'memories' ||
+  method === 'contextFiles' ||
   // A sign-in's page and codes leave the relay once the device that opened it has them.
   method === 'signIn' ||
   method === 'signInCode' ||

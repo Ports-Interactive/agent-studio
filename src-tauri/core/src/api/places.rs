@@ -1,7 +1,7 @@
 //! Where chats work: folders, worktrees and the repositories behind them, a console in a chat's
 //! folder, the screens, and what deleted chats held there.
 use super::{arguments, entries, json, Answer, Call, Entry};
-use crate::{console, folders, leases, memories, profiles, screens, worktrees, App};
+use crate::{console, context_files, folders, leases, memories, profiles, screens, worktrees, App};
 
 pub(super) const CALLS: &[Entry] = entries![
     Reads list_folders,
@@ -14,6 +14,7 @@ pub(super) const CALLS: &[Entry] = entries![
     Acts manage_pulls,
     Reads read_project,
     Acts manage_memories,
+    Reads manage_context_files,
     Acts run_in_console,
     Reads manage_screen,
     Reads prune_leases,
@@ -80,6 +81,20 @@ async fn read_project(app: App, call: Call) -> Result<Answer, String> {
 async fn manage_memories(app: App, call: Call) -> Result<Answer, String> {
     arguments!(call, environment_id: String, request: memories::files::Request);
     json(memories::files::manage(app, environment_id, request).await)
+}
+
+/// Everything an environment tells its agents, each file with its uses, and its changes
+/// (context_files.rs).
+async fn manage_context_files(app: App, call: Call) -> Result<Answer, String> {
+    arguments!(call, environment_id: String, request: context_files::Request);
+    // A look is asked for over and over, and a change is made once, however many copies of its call
+    // the interface sends (once.rs).
+    if request.acts() {
+        let work =
+            async { json(context_files::manage(app.clone(), environment_id, request).await) };
+        return call.once(&app, work).await;
+    }
+    json(context_files::manage(app, environment_id, request).await)
 }
 
 /// Opens a console window on this computer, in a chat's working folder, and runs the code of one

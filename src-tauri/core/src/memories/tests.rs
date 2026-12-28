@@ -649,6 +649,16 @@ mod of_files {
             }
             assert_eq!(run("cat ~/.studio-memory-check/out/x.md"), "secret\n");
 
+            // What is a link there, and what is none any more.
+            let own = format!("{home}/.studio-memory-check");
+            run(&format!(
+                "cd {own}; ln -s nowhere/gone broken; ln -s out/x.md was; cp -L was new; mv new was; ln -s out/x.md is"
+            ));
+            let asked = ["is", "broken", "was", "none"].map(|name| format!("{own}/{name}"));
+            let leads = files::links(place, &asked).await;
+            let to = files::shared(place, &format!("{own}/out/x.md"));
+            assert_eq!(leads, [Some(to), Some(None), None, None]);
+
             // All that is asked for goes there in one question, with what is not there among it.
             let skills =
                 json!({"op":"skills","names":["no-such-skill","../x"],"folder":"/usr/share/doc"});

@@ -87,7 +87,7 @@ pub struct Change {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Place {
+pub(crate) enum Place {
     /// This computer's own system.
     Here,
     /// A WSL distribution this computer manages.
@@ -168,7 +168,7 @@ fn command(place: &Place, program: &str, env: &[(&str, &str)]) -> tokio::process
 }
 
 /// Runs git in `dir` and returns its output. Git never asks for anything here.
-async fn git(
+pub(crate) async fn git(
     place: &Place,
     dir: &str,
     args: &[&str],

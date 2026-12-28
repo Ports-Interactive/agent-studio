@@ -882,6 +882,12 @@ pub async fn run(
                     continue;
                 }
                 if value.get("id").is_some() && value["method"].is_string() {
+                    // No hook asks about Agent Studio's own tools before Codex calls one.
+                    let folder = request.location.as_ref().map(|own| own.path.as_str());
+                    if let Some(response) = crate::context_files::keeps_codex(folder, &value) {
+                        process.stdin.write_all(format!("{response}\n").as_bytes()).await.map_err(|_| "Could not answer the tool")?;
+                        continue;
+                    }
                     if let Some(response) = questions.elicitation.codex(&value, &thread, &turn, !cancelling && !request.compact) {
                         if let Some(response) = response { process.stdin.write_all(format!("{response}\n").as_bytes()).await.map_err(|_| "Could not respond to MCP input")?; }
                         continue;

@@ -855,6 +855,13 @@ describe('real HTTP relay', () => {
         text: 'It ebbs.',
         listed: [{ at: 0, was: '- [A](a.md), [B](b.md)', now: '- [B](b.md)' }, { at: 4, was: '- a' }],
       }),
+      job('contextFiles', { op: 'look', again: true }),
+      job('contextFiles', { op: 'delete', files: [{ path: '/home/me/app/CLAUDE.md', was: '1a2b' }] }),
+      job('contextFiles', { op: 'switch', files: [{ path: 'skill:pptx', name: 'pptx' }], to: 'name' }),
+      job('contextFiles', { op: 'drop', folders: [{ path: '/home/me/gone', was: '1a2b' }] }),
+      job('contextFiles', { op: 'ask', projects: ['/home/me/app'], words: 'Shorter' }),
+      job('contextFiles', { op: 'accept', id: crypto.randomUUID(), changes: ['1a2b'] }),
+      job('contextFiles', { op: 'dismiss', id: crypto.randomUUID(), changes: ['1a2b'], unread: true }),
     ];
     for (const refused of [
       job('pulls', { op: 'merge', url, how: 'force', delete: true }),
@@ -862,6 +869,10 @@ describe('real HTTP relay', () => {
       job('project', { op: 'write', path: '/home/me/app', file: 'src/tide.ts' }),
       job('memories', { op: 'write', path: '/home/me/.codex/memories/a.md', text: 'New' }),
       job('memories', { op: 'list', path: '/home/me' }),
+      job('contextFiles', { op: 'write', path: '/home/me/app/CLAUDE.md', text: 'New' }),
+      job('contextFiles', { op: 'undo', id: '../../x' }),
+      job('contextFiles', { op: 'switch', files: [{ path: 'skill:pptx', name: 'pptx' }], to: 'gone' }),
+      job('contextFiles', { op: 'drop', folders: ['/home/me/gone'] }),
     ])
       expect((await f.call('POST', 'jobs', refused)).status).toBe(400);
     for (const one of asked) expect((await f.call('POST', 'jobs', one)).status).toBe(200);
@@ -874,6 +885,13 @@ describe('real HTTP relay', () => {
       'memories',
       'memories',
       'memories',
+      'contextFiles',
+      'contextFiles',
+      'contextFiles',
+      'contextFiles',
+      'contextFiles',
+      'contextFiles',
+      'contextFiles',
     ]);
   });
   it("keeps a chat's worktree when an app that does not know of worktrees uploads the chat", async () => {

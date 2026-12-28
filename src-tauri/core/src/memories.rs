@@ -12,6 +12,7 @@
 //! script alone, beside 582 that had edited one.
 pub mod diff;
 pub mod files;
+pub(crate) mod lines;
 pub mod watch;
 
 use crate::{
@@ -44,7 +45,7 @@ pub fn hooks() -> Value {
 }
 
 /// `path` with slashes, one between two names each: a script writes `C:\\Users` for `C:\Users`.
-fn slashed(path: &str) -> String {
+pub(crate) fn slashed(path: &str) -> String {
     let share = path.starts_with("\\\\") || path.starts_with("//");
     let mut slashed = String::with_capacity(path.len());
     for c in path.chars() {

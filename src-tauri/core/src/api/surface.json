@@ -46,6 +46,7 @@
     "live_runs",
     "load_drafts",
     "manage_account",
+    "manage_context_files",
     "manage_elicitation",
     "manage_mcp",
     "manage_memories",

@@ -2,7 +2,8 @@
 //! can start a turn of its own, for a background task's report or a message from another session,
 //! which nobody follows: its text is never shown. Whatever such a turn asks the host is answered
 //! here as a running reply would refuse it, so that the turn never waits for an answer that cannot
-//! come (requested 2026-11-25): hook callbacks with no opinion, so its commands run; calls of Agent
+//! come (requested 2026-11-25): hook callbacks with no opinion, so its commands run, but for those of an
+//! agent that makes a proposal, which nobody would keep to its copies; calls of Agent
 //! Studio's own tools with an error that says why; permission prompts denied; and an MCP server's
 //! form cancelled. What only the reply that launched the process can give, the list of its tools
 //! and their start, is left unanswered.
@@ -25,6 +26,16 @@ pub fn answer(line: &str) -> Option<String> {
     let request = &value["request"];
     let success = |response: Value| json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":response}});
     let answer = match request["subtype"].as_str()? {
+        // One that is to be kept to its copies changes nothing while nobody does that.
+        "hook_callback"
+            if request["callback_id"] == crate::reservations::tools::KEPT_GATE
+                && request["input"]["hook_event_name"] == "PreToolUse" =>
+        {
+            success(json!({"hookSpecificOutput":{
+                "hookEventName":"PreToolUse","permissionDecision":"deny",
+                "permissionDecisionReason":format!("{NO_REPLY} The call was not made. Leave it for the next reply.")
+            }}))
+        }
         // No opinion: the call runs as it would without the hook, during a measurement too.
         "hook_callback" => success(json!({})),
         // Claude Code's safety check asks a person even with permissions bypassed, as questions
@@ -89,6 +100,15 @@ mod tests {
         );
         assert_eq!(hook["subtype"], "success");
         assert_eq!(hook["response"], json!({}));
+        // One of an agent that makes a proposal is refused: nobody is there to say what it would change.
+        let kept = |event: &str| {
+            asked(
+                json!({"subtype":"hook_callback","callback_id":crate::reservations::tools::KEPT_GATE,"input":{"hook_event_name":event,"tool_name":"Bash"}}),
+            )
+        };
+        let output = &kept("PreToolUse")["response"]["hookSpecificOutput"];
+        assert_eq!(output["permissionDecision"], "deny");
+        assert_eq!(kept("PostToolUse")["response"], json!({}));
         // Agent Studio's tools refuse with the reason, as a tool error the model reads.
         let call = asked(
             json!({"subtype":"mcp_message","server_name":"agent_studio","message":{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"pc_status","arguments":{}}}}),

@@ -16,6 +16,7 @@ pub mod command_kind;
 pub mod command_reads;
 pub mod console;
 pub mod context;
+pub mod context_files;
 pub mod device_settings;
 pub mod devices;
 pub mod diagnostics;
@@ -100,6 +101,11 @@ pub struct StorageState {
 /// The states the core keeps for the app's life, each found by its type (`App::state`).
 pub fn manage_states(app: &App) {
     app.manage(api::Calls::default());
+    app.manage(context_files::Places::default());
+    // The chats that work on a proposal are kept to its copies from their first call on.
+    if let Ok(data) = app.path().app_local_data_dir() {
+        context_files::serves(&data);
+    }
     app.manage(cli_updates::CliUpdates::default());
     app.manage(runner::Runs::default());
     app.manage(pool::Pool::default());

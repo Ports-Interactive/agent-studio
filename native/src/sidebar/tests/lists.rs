@@ -90,15 +90,25 @@ fn a_new_chat_the_window_begins_by_itself_leaves_the_list(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn a_chat_that_comes_from_elsewhere_shows_in_its_list(cx: &mut TestAppContext) {
+    let away = |path: &str| json!({ "archived": true, "location": at_folder(path) });
     let chats = vec![
         chat("open", "Open chat", "14:00", json!({})),
-        chat("fork", "Its fork", "12:00", json!({ "archived": true })),
+        chat("fork", "Its fork", "12:00", away(TOOLS)),
+        chat("other", "Another", "11:00", away(STUDIO)),
     ];
     let (_, cx) = open(workspace(chats, json!({})), "open", cx);
-    assert_eq!(rows(cx), ["open"]);
+    click("list/history", cx);
+    let mut folders = of_kind("folder:", cx).into_iter();
+    let folder = folders.find(|id| id.ends_with(TOOLS)).unwrap();
+    click(&format!("folder:{folder}"), cx);
+    assert_eq!(rows(cx), ["other"]);
+    click("list/chats", cx);
+    // Its list shows, the folder it is in unfolds, and the open chat stays.
     cx.update(|_, cx| super::super::show(&"fork".into(), cx));
     settle(cx);
-    assert_eq!(rows(cx), ["fork"]);
+    let mut all = rows(cx);
+    all.sort();
+    assert_eq!(all, ["fork", "other"]);
     assert_eq!(shown(cx).as_deref(), Some("open"));
 }
 

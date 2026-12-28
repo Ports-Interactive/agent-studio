@@ -228,13 +228,19 @@ fn one_snoozed_by_itself_leaves_its_chat_for_history(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn one_is_deleted_by_itself(cx: &mut TestAppContext) {
-    let mut chats = with_sub_chats();
-    chats[1]["messages"][1]["status"] = "complete".into();
-    let (staged, cx) = open(workspace(chats, json!({})), "review", cx);
+    let (staged, cx) = open(workspace(with_sub_chats(), json!({})), "icon", cx);
+    // The one at work, and the one on screen.
+    assert_eq!(of_kind("started:", cx), ["review", "icon"]);
+    let ends = staged.clone();
+    staged.answers("cancel_run", move |_| {
+        ends.ends("review-run", "cancelled");
+        Ok(Value::Null)
+    });
     ask_menu("started:review", cx);
     click("menu/Delete", cx);
     click("delete-confirm", cx);
-    assert_eq!(of_kind("started:", cx), [""; 0]);
+    assert_eq!(of_kind("started:", cx), ["icon"]);
+    assert_eq!(shown(cx).as_deref(), Some("icon"));
     assert!(staged.chat("review").is_none());
     for stays in ["mine", "icon"] {
         assert!(staged.chat(stays).is_some(), "{stays} is gone too");

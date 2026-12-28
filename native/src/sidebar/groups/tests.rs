@@ -418,7 +418,7 @@ fn snoozed_chats_lead_history_whatever_else_they_are() {
         names(&active.sections),
         [listing("WSL · Ubuntu", &[&["project", "in use"]])]
     );
-    // What a search leaves of them stands as they do.
+    // Only those that are listed stand there.
     let history = given.group(&chats[1..3], &[]).history;
     assert_eq!(history.snoozed, [["pinned", "first"]]);
     assert!(history.pinned.is_empty() && history.sections.is_empty());

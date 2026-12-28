@@ -122,7 +122,7 @@
 /* What a step holds once it is open: what it was asked, what it was given and what came back. */
 .as .in-says { padding: 3px 0; color: var(--text-secondary); font-size: var(--fs); }
 .as .in-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; margin: 0; padding: 4px 0; font-size: var(--fs-s); } .as .in-facts dt { color: var(--text-faint); } .as .in-facts dd { margin: 0; min-width: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
-.as .printed-box { position: relative; } .as .printed.held { position: relative; padding: 7px 0 7px 12px; overflow: hidden; } .as .in-copy { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; background: var(--code-bg); opacity: 0; } .as .printed.held > .in-copy { right: 14px; } .as :is(.printed-box, .printed):hover > .in-copy, .as .in-copy:focus-visible { opacity: 1; } .as .printed-box > .dl-more { padding-left: 12px !important; }
+.as .printed-box, .as .printed { position: relative; } .as .printed.held { padding: 7px 0 7px 12px; overflow: hidden; } .as .in-copy { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; background: var(--code-bg); opacity: 0; } .as .printed.held > .in-copy { right: 14px; } .as :is(.printed-box, .printed):hover .in-copy, .as .in-copy:focus-visible { opacity: 1; } .as .printed-box > .dl-more { padding-left: 12px !important; }
 .as .looked li > :is(.printed-box, .in-facts, .aside, .printed, .pics-whole) { margin-left: 21px; }
 /* The pictures an agent looked at, for its reader as well: small beneath the line that says so, whole in what it opens
    to, and as high as the look inside a step. One that is there at once shows nothing before. */

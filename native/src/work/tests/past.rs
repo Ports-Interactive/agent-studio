@@ -66,10 +66,10 @@ fn an_answer_alone_has_no_history(cx: &mut TestAppContext) {
     shown.is_read("Forty-two.");
 }
 
-/// Of one line that is longer than its box Copy lies over the end of the bar. A press there is Copy's alone, and one
-/// on the rest of the bar moves the line and copies nothing.
+/// Of one line that is longer than its box the end of the bar lies over Copy: a press there takes the bar and copies
+/// nothing, and one above it copies.
 #[gpui_kit::test]
-fn a_press_on_a_bar_beneath_copy_is_of_one_of_them(cx: &mut TestAppContext) {
+fn a_press_on_a_bar_over_copy_is_of_the_bar_alone(cx: &mut TestAppContext) {
     let mut shown = ended(cx);
     let long = output(&"It goes on for a while. ".repeat(20));
     shown
@@ -100,15 +100,14 @@ fn a_press_on_a_bar_beneath_copy_is_of_one_of_them(cx: &mut TestAppContext) {
     drags(begins.center(), 2000., &mut shown);
     let ends = bar(&mut shown);
     assert!(ends.left() > begins.left() + px(100.));
-    // Beside Copy, and then beneath it.
-    let along = |left: f32| point(ends.right() - px(left), ends.center().y);
-    drags(along(50.), -12., &mut shown);
-    assert_eq!(bar(&mut shown).left(), ends.left() - px(12.));
+    // Right where both are, to where both are.
+    let on = point(ends.right() - px(20.), ends.center().y);
+    drags(on, -6., &mut shown);
+    let went = |shown: &mut Shown| (ends.left() - bar(shown).left()).as_f32().round();
+    assert_eq!(went(&mut shown), 6.);
     assert_eq!(copied(&mut shown), "before");
-    drags(along(50.), 40., &mut shown);
-    assert_eq!(bar(&mut shown), ends);
-    drags(along(20.), -6., &mut shown);
-    assert_eq!(bar(&mut shown), ends);
+    drags(on - point(px(0.), px(12.)), 0., &mut shown);
+    assert_eq!(went(&mut shown), 6.);
     assert!(copied(&mut shown).starts_with("It goes on"));
 }
 

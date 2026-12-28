@@ -89,6 +89,8 @@ pub(super) struct Shared {
     pub(super) covered: Cell<Bounds<Pixels>>,
     /// Where it has the pointer, over all that is in it.
     area: Cell<Option<HitboxId>>,
+    /// The left button of the mouse is down, wherever it went down.
+    left: Cell<bool>,
     /// Its text, for whoever asks what its reader chose there.
     region: RefCell<Option<InRegion>>,
 }
@@ -357,7 +359,13 @@ fn listens(handle: Handle) -> impl IntoElement {
             };
             let pressed = handle.clone();
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                if !phase.capture() || !pressed.has_pointer(window) {
+                if !phase.capture() {
+                    return;
+                }
+                if event.button == MouseButton::Left {
+                    pressed.0.left.set(true);
+                }
+                if !pressed.has_pointer(window) {
                     return;
                 }
                 let y = down(&pressed, event.position);
@@ -379,6 +387,12 @@ fn listens(handle: Handle) -> impl IntoElement {
                 if !phase.capture() {
                     return;
                 }
+                // What the left button holds goes on as another comes up.
+                match event.button {
+                    MouseButton::Left => released.0.left.set(false),
+                    _ if released.0.left.get() => return,
+                    _ => {}
+                }
                 if released.has_pointer(window) {
                     let y = down(&released, event.position);
                     released.with(|column| column.touched(Some(y)));
@@ -388,6 +402,7 @@ fn listens(handle: Handle) -> impl IntoElement {
             // One that came up where the window did not hear of it.
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                 if phase.capture() && event.pressed_button.is_none() {
+                    handle.0.left.set(false);
                     lets_go(&handle, cx);
                 }
             });
@@ -564,6 +579,10 @@ impl Element for ColumnElement {
         let was_active = window.with_element_state(id, |was: Option<bool>, _| (was, is_active));
         let unseen = was_active.is_none() || window.was_unseen();
         let comes = unseen || is_active && was_active == Some(false);
+        if was_active.is_none() {
+            // Another page was in its place, where a button that came up was heard of by that alone.
+            handle.with(Column::let_go);
+        }
         let is_back = handle.with(|column| {
             column.set_pads([above, below].map(|pad| f64::from(pad.as_f32())));
             column.begin(frame);

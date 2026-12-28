@@ -22,8 +22,9 @@ use crate::{
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EntityId, EventEmitter, FocusHandle,
-    InteractiveElement as _, IntoElement, Keystroke, MouseExitEvent, MouseMoveEvent, ParentElement,
-    Pixels, Render, SharedString, Styled, Subscription, Task, Window, canvas, div, px,
+    InteractiveElement as _, IntoElement, Keystroke, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, Point, Render, SharedString, Styled, Subscription, Task, Window, canvas,
+    div, px,
 };
 use std::{
     cell::Cell,
@@ -604,17 +605,27 @@ impl MessageList {
                     window.defer(cx, move |_, cx| tells(None, cx));
                 }
                 let leaves = tells.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase.bubble() {
-                        let y = f64::from((event.position.y - lies_at.get()).as_f32());
-                        let on = handle.has_pointer(window);
-                        let on = on.then(|| handle.with(|column| column.message_at(y)));
-                        tells(on.flatten(), cx);
-                    }
-                });
                 window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
                     if phase.bubble() {
                         leaves(None, cx);
+                    }
+                });
+                let comes = move |at: Point<Pixels>, window: &Window, cx: &mut App| {
+                    let y = f64::from((at.y - lies_at.get()).as_f32());
+                    let on = handle.has_pointer(window);
+                    let on = on.then(|| handle.with(|column| column.message_at(y)));
+                    tells(on.flatten(), cx);
+                };
+                let moves = comes.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase.bubble() {
+                        moves(event.position, window, cx);
+                    }
+                });
+                // A bar that was dragged told nothing of the way there.
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase.bubble() {
+                        comes(event.position, window, cx);
                     }
                 });
             },

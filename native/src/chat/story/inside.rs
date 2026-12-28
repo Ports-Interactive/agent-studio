@@ -128,12 +128,11 @@ fn note(text: impl Into<SharedString>) -> El {
     el("p.aside").child(text.into())
 }
 
-/// Copies `text`.
+/// Copies `text`, from the corner of its box. There it goes before the box's bar, which lies over it where there is
+/// but one line.
 fn copies(text: SharedString) -> El {
     ib("copy", "Copy")
         .class("in-copy")
-        // It lies over the lines, and over the end of their bar where there is but one of them.
-        .block_mouse_except_scroll()
         .press(move |_, _, cx| copy(text.to_string(), cx))
 }
 
@@ -161,8 +160,8 @@ fn boxed(
     let own = el("div.printed")
         .role("label")
         .says(format!("{called}: {text}"));
-    let own = sideways(id, own.put(lines), window, cx);
-    el("div.printed-box").child(own).child(copy)
+    let own = sideways(id, own.put(lines).still(copy), window, cx);
+    el("div.printed-box").child(own)
 }
 
 /// Whether the command of a step still runs, beside its reply or after it too, so that more of what it
@@ -306,13 +305,14 @@ fn lines_of(
                 .stop(Role::Region, called, Some(text))
                 .max_h(high)
                 .child(lines);
-            el("div.printed.held").key(id("output/held")).put(inside)
+            let own = el("div.printed.held").key(id("output/held"));
+            own.put(inside).child(copy)
         }
         false => {
             let own = el("div.printed")
                 .role("label")
                 .says(format!("{called}: {text}"));
-            sideways(id("output"), own.put(lines), window, cx)
+            sideways(id("output"), own.put(lines).still(copy), window, cx)
         }
     };
     let more = (count > TALL && !come).then(|| {
@@ -325,7 +325,7 @@ fn lines_of(
             .child(label)
             .press(flips(lane, &expanded))
     });
-    el("div.printed-box").child(own).child(copy).children(more)
+    el("div.printed-box").child(own).children(more)
 }
 
 /// What stands for a result there is nothing of.

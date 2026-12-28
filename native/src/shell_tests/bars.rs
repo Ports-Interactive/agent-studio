@@ -94,6 +94,7 @@ fn the_scrollbars_of_the_sample_world_are_there_to_be_taken(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn the_scrollbar_of_tabs_with_too_little_room_is_there_to_be_taken(cx: &mut TestAppContext) {
     let (_, cx) = scene("work", Some("00000000-0000-4000-8000-000000000502"), cx);
-    let [across, _] = are_taken("work", cx);
-    assert!(across > 0, "they have room enough");
+    let bar = place("thumb/across/panel/tabs", cx);
+    assert!(bar.is_some(), "they have room enough");
+    are_taken("work", cx);
 }

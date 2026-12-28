@@ -519,12 +519,7 @@ fn bar(
         move |bounds, window, cx| {
             let (past, length) = (reach(&measured, axis).0, bounds.size.along(axis));
             let lies = lies_at(axis, length, past, &measured, window.scale_factor());
-            let wide = bounds.size.along(axis.invert());
-            let thumb = Bounds::from_corners(
-                place(axis, &bounds, lies.start, px(0.)),
-                place(axis, &bounds, lies.start + lies.length, wide),
-            );
-            tells(axis, &id, thumb, window, cx);
+            tells(axis, &id, thumb_of(axis, &bounds, &lies), window, cx);
             let hitbox = window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
             Bar {
                 axis,
@@ -566,6 +561,15 @@ fn place(axis: Axis, bounds: &Bounds<Pixels>, along: Pixels, across: Pixels) -> 
         }
 }
 
+/// The thumb of a bar at `bounds`, in the middle of its width.
+fn thumb_of(axis: Axis, bounds: &Bounds<Pixels>, lies: &Lies) -> Bounds<Pixels> {
+    let beside = (bounds.size.along(axis.invert()) - px(THUMB)) / 2.;
+    Bounds::from_corners(
+        place(axis, bounds, lies.start, beside),
+        place(axis, bounds, lies.start + lies.length, beside + px(THUMB)),
+    )
+}
+
 fn draw(
     axis: Axis,
     bounds: Bounds<Pixels>,
@@ -575,12 +579,8 @@ fn draw(
 ) {
     let within = |along: Pixels, across: f32| place(axis, &bounds, along, px(across));
     let wide = bounds.size.along(axis.invert()).as_f32();
-    let beside = (wide - THUMB) / 2.;
-    let corners = Bounds::from_corners(
-        within(lies.start, beside),
-        within(lies.start + lies.length, beside + THUMB),
-    );
-    window.paint_quad(fill(corners, thumb).corner_radii(px(THUMB / 2.)));
+    let own = thumb_of(axis, &bounds, &lies);
+    window.paint_quad(fill(own, thumb).corner_radii(px(THUMB / 2.)));
     // A blunt triangle at either end.
     let length = bounds.size.along(axis);
     let middle = wide / 2.;
@@ -669,7 +669,7 @@ fn hears(bar: Bar, kept: &Entity<Scroller>, handle: &Handle, window: &mut Window
                             let then = lies_at(axis, own.length(), to, &handle, scale);
                             let at = own.along(window.mouse_position());
                             let goes = this.held == Some((axis, part))
-                                && this.over.is_some_and(|(on, _)| on == axis)
+                                && this.over == this.held
                                 && then.part(at, own.length()) == part;
                             if goes {
                                 this.press(axis, part, &handle, window, cx);

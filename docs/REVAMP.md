@@ -181,7 +181,7 @@ Those of the design are in `artifacts/ui-revamp/DESIGN.md` of the checkout it wa
 user's words on each round decide where the two differ. For the window:
 
 - Scrollbars lie over what they scroll and take no room, so nothing moves as a list grows (the user
-  dislikes what moves by itself). An edge that is dragged leaves them free: it takes one pixel of the part at its left and
+  dislikes what moves by itself). An edge that is dragged leaves their thumbs free: it takes one pixel of the part at its left and
   five of that at its right, with its line where it was (2026-12-27: it had lain over both by five, and so over two
   thirds of a bar). The page's copy here does the same (`parts.css`, `flows.css`).
 - The device keeps the look under `agent-studio.look`, only what differs from the first one, beside the

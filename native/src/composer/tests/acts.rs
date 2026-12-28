@@ -148,10 +148,21 @@ fn the_tools_are_those_its_user_chose_and_the_rest_are_in_the_menu(cx: &mut Test
         stand.cx.update(|_, cx| look::set("tools", tools, cx));
         settle(stand.cx);
     };
-    tools(json!(["plus"]), &mut stand);
-    for tool in ["mode", "fast", "attach", "templates", "compare", "branch"] {
+    // From the start + and Templates, which the menu has as well.
+    tools(json!(look::Arranged::default().tools), &mut stand);
+    for tool in ["mode", "fast", "attach", "compare", "branch"] {
         assert!(!stand.shows(tool), "{tool}");
     }
+    for way in [&["templates"][..], &["plus", "menu/Templates"]] {
+        for name in way {
+            stand.click(name);
+        }
+        assert!(stand.shows("templates-dialog"), "{way:?}");
+        stand.press("escape");
+        assert!(!stand.shows("templates-dialog"), "{way:?}");
+    }
+    tools(json!(["plus"]), &mut stand);
+    assert!(!stand.shows("templates"));
     stand.click("plus");
     stand.click("menu/Plan first");
     assert!(stand.plans());

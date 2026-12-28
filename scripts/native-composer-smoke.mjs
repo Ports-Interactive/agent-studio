@@ -92,8 +92,7 @@ try {
   pass('a command is chosen from its list');
 
   // A template, written and filled in without a pointer but for the first press.
-  await app.click('Button', 'Add');
-  await app.click('MenuItem', 'Templates');
+  await app.click('Button', 'Templates');
   await app.click('Button', 'New template');
   await app.type('Explain');
   await app.key(TAB);

@@ -205,6 +205,9 @@ user's words on each round decide where the two differ. For the window:
 - The message box is Tall from the start, with room for three lines (asked for on 2026-12-26: "Make the tall chat box the
   default style"), where the design began with Card. The page's copy here begins so too (`look.js`), so that the two are
   still pictured alike. A look that names no shape of its own follows: all but Terminal, which has Line.
+- Templates stands beside the + of the message box from the start, and in its menu as before (asked for on 2026-12-28:
+  "Show the template button by default (rather than being under the + button only)"), where the design has + alone. The
+  page's copy here has it too (`look.js`). Every look follows but As in 2.0, which has it among buttons of its own.
 - A chat opens in the tab that shows, and so does a new one or a page, whatever was done there (asked for on 2026-12-26:
   "Instead of opening many tabs by default everytime I create or open a new chat, can you "resuse"/swap in place the tab by
   default?"). The design looked into chats in one passing tab, which stayed once something was sent in it, so that each

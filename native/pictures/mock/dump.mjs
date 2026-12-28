@@ -55,7 +55,7 @@ export const PLACES = {
   shape: 'customize();S.edit.tab="shape";draw()',
   box: 'customize("composer")',
   pick: 'customize();set({picking:true});pointOut("composer")',
-  arrange: 'customize("composer");change((c)=>{c.tools=["plus","attach","templates"]})',
+  arrange: 'customize("composer");change((c)=>{c.tools=["plus","templates","attach"]})',
   heads: 'customize("header");draw()',
   own: 'customize();S.edit.tab="colors";change((c)=>{c.dark={theme:"nord",contrast:0,colors:{accent:"#fca864"}}});draw();setTimeout(()=>mount.querySelector(".studio .body, .studio .scroll")?.scrollTo(0,9999),200)',
   keys: 'customize("do");setTimeout(()=>{const e=[...mount.querySelectorAll(".studio *")].find((x)=>x.scrollHeight>x.clientHeight+40&&getComputedStyle(x).overflowY!=="visible");e?.scrollTo(0,99999)},200)',

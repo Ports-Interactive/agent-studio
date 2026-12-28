@@ -325,7 +325,7 @@ impl Default for Arranged {
                 strip: true,
             },
             composer: Composer::Tall,
-            tools: named(&["plus"]),
+            tools: named(&["plus", "templates"]),
             engine: Engine::One,
             limits: Limits::Line,
             fable: Fable::Always,

@@ -8,7 +8,7 @@
 //
 //   node scripts/native-worktree-smoke.mjs [--built] [--keep]
 //
-// It runs four short real Claude replies (Haiku) with the CLI's own login, which CLAUDE_CONFIG_DIR names
+// It runs a few short real Claude replies (Haiku) with the CLI's own login, which CLAUDE_CONFIG_DIR names
 // where it is set, as native-reply-smoke.mjs does. All else is the check's own.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -142,9 +142,9 @@ try {
   const shows = async (text) => (await window.parts(/./, text)).some(({ width }) => width);
   const label = (text) => new RegExp(text.slice(0, 40).replace(/[^\w ]/g, '.'));
   /**
-   * Writes `text` in a new chat and sends it, in a worktree of its own unless it is `plain`. Answers when it
-   * was sent, and how long after that the window had its chat and this check saw it there: a look at the
-   * window takes this check a tenth of a second or more.
+   * Writes `text` in a new chat and sends it, in a worktree of its own unless it is `plain`. Answers when the
+   * button of the mouse was let go of over Send, and how long after that the window had its chat and this
+   * check saw it there: a look at the window takes this check a tenth of a second or more.
    */
   const sends = async (text, plain = false) => {
     await window.key(0x4e, [0x11, 0xa2]);
@@ -153,8 +153,8 @@ try {
     await window.press(await window.find('Edit', 'Message'));
     await window.type(text);
     const send = await window.find('Button', 'Send', 60_000);
-    const at = Date.now();
     await desktop.click(Math.round(send.x + send.width / 2), Math.round(send.y + send.height / 2));
+    const at = Date.now();
     // What stands in the message box is an edit field's value: the chat has it as a text of its own.
     await until('The chat', async () => {
       const [stop] = await window.parts('Button', 'Stop');
@@ -193,16 +193,16 @@ try {
   // What a chat takes that has no worktree, to go by.
   const plain = 'Answer with exactly the word Cais.';
   const without = await sends(plain, true);
-  await stops(plain, 1);
+  await ended(plain, 1);
   assert.equal(without.chat.location.path, project);
   assert(!without.chat.worktree, 'it asked for none');
   await window.key(0x4e, [0x11, 0xa2]);
   await window.click(/./, 'Worktree');
 
-  const ask =
-    'Run the shell command `git branch --show-current` once, then answer with exactly what it printed.';
+  // A worktree has a file there that names it, where a repository has its folder.
+  const ask = 'Read the file .git of your working folder, then answer with exactly what it says.';
   const { at, seen, began, chat } = await sends(ask);
-  const names = await window.find('Button', /agent-studio\/run-the-shell-command-git-/);
+  const names = await window.find('Button', /agent-studio\/read-the-file-git-of-your-/);
   await picture('at-once');
   assert.equal(chat.messages.at(-1).status, 'running');
   const making = await until('The record of its worktree', () => record(chat.id));
@@ -221,7 +221,7 @@ try {
   );
   const reply = await ended(ask, 1);
   assert.equal(reply.status, 'complete', reply.error);
-  assert(said(reply).includes(making.branch), said(reply));
+  assert(said(reply).includes(making.branch.replace('agent-studio/', 'worktrees/')), said(reply));
   assert.deepEqual(asked(ask).location, chat.location, 'it works where it began');
   assert.equal(git('branch', '--show-current'), 'main');
   await picture('answered');
@@ -278,6 +278,8 @@ try {
   assert.match(error.error, /^This chat's worktree could not be made\. Git: /);
   await picture('could-not');
   checksOut('cat');
+  // Left so, git could not say of the next worktree whether it holds changes, and that would stay.
+  git('config', '--unset', 'filter.slow.required');
   await window.click('Button', /^(Retry|Try again)$/);
   const again = await until(
     'The reply that was tried again',

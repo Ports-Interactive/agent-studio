@@ -258,6 +258,8 @@ enum For {
     Row,
     Itself,
     Now,
+    /// Now, had its user read nothing of it.
+    Unread,
 }
 
 /// The light of the chat `id`: of a comparison, that of the run that speaks for it.
@@ -273,6 +275,25 @@ pub fn alone(id: &SharedString, cx: &mut App) -> Light {
 /// That by which it stands in Now, where the app's own compaction of a chat at rest moves it nowhere.
 pub fn in_now(id: &SharedString, cx: &mut App) -> Light {
     of_chat(id, For::Now, cx)
+}
+
+/// The same, had its user read nothing of it: what failed says so until the chat goes on.
+pub fn if_unread(id: &SharedString, cx: &mut App) -> Light {
+    of_chat(id, For::Unread, cx)
+}
+
+/// Whether the chat `id`, or any run of the comparison it stands for, says something its user has never read: a question
+/// nobody had on screen, or how a reply ended. The chat on screen has no light for that, though they may have left it
+/// there for another program.
+pub fn is_new(id: &SharedString, cx: &mut App) -> bool {
+    let runs = board(cx).borrow().compared.runs(id);
+    let watch = watch(cx);
+    let (watch, workspace) = (watch.read(cx), cx.model().workspace.read(cx));
+    let mut runs = runs.iter().filter_map(|run| workspace.row(run));
+    runs.any(|run| {
+        let ended = watch.has_news(&run.id) && !started::works_for_starter(run, None);
+        ended || !watch.has_met(&run.id, &watch::asked(run))
+    })
 }
 
 fn of_chat(id: &SharedString, what: For, cx: &mut App) -> Light {
@@ -296,12 +317,12 @@ fn told(id: &SharedString, what: For, cx: &mut App) -> Light {
     let board = board.borrow();
     let runs = match what {
         For::Itself => vec![id.clone()],
-        For::Row | For::Now => board.compared.runs(id),
+        For::Row | For::Now | For::Unread => board.compared.runs(id),
     };
     // Something its user has not seen. What a chat did for the one that started it is that one's to tell.
     let is_news = |run: &SharedString| {
         let row = workspace.row(run);
-        let row = row.filter(|_| watch.read(cx).is_unread(run));
+        let row = row.filter(|_| what == For::Unread || watch.read(cx).is_unread(run));
         row.is_some_and(|row| !started::works_for_starter(row, None))
     };
     let voice = voice(row, &runs, &board.compared, is_news, workspace, now).clone();
@@ -313,7 +334,8 @@ fn told(id: &SharedString, what: For, cx: &mut App) -> Light {
         ..Light::new(Some(state), why, mail.clone())
     };
     let reply = voice.running();
-    let reply = reply.filter(|reply| what != For::Now || !reply.idle_compact);
+    let in_now = matches!(what, For::Now | For::Unread);
+    let reply = reply.filter(|reply| !in_now || !reply.idle_compact);
     let monitored = watch.read(cx).monitored();
     let is_kept = runs.iter().any(|run| monitored.contains(run));
     // The app compacts a chat at rest too, whose agent goes through nothing.

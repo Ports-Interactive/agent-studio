@@ -61,6 +61,26 @@ fn a_chat_is_found_by_its_agent_its_account_and_where_it_is(cx: &mut TestAppCont
     );
 }
 
+/// The app's own updates are in About, and those of the CLIs with this computer.
+#[gpui_kit::test]
+fn updates_are_found_on_the_page_they_are_on(cx: &mut TestAppContext) {
+    let (_, cx) = open(three(), Place::Chat("tide".into()), cx);
+    cx.update(super::toggle);
+    settle(cx);
+    let found = look_for("updates", cx);
+    let all = ["About", "CLI updates This computer", "App updates About"];
+    assert_eq!(found, all);
+    assert_eq!(look_for("cli updates", cx), [all[1]]);
+    assert_eq!(look_for("app updates", cx), ["About", all[2]]);
+    keys("enter", cx);
+    settle(cx);
+    cx.update(|_, cx| {
+        let model = cx.model();
+        assert_eq!(*model.nav.read(cx).place(), Place::Settings);
+        assert_eq!(model.frame.read(cx).setting.as_ref(), "about");
+    });
+}
+
 /// The name of a chat keeps its room: why it failed or what it waits for is told where there is more.
 #[gpui_kit::test]
 fn beside_a_chat_stands_how_it_does_or_its_folder(cx: &mut TestAppContext) {

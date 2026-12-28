@@ -146,6 +146,7 @@ impl Render for CliUpdates {
             let _ = own.update(cx, |card, cx| card.act(cx, |held, cx| held.check(cx)));
         });
         section
+            .child(el("h4").child("CLI updates"))
             .children(switches)
             .children(updates.notice.map(|notice| el("p.none").child(notice)))
             .child(el("div.acts").child(check))

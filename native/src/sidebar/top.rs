@@ -5,9 +5,11 @@ use super::{
     lines::Standing,
     peek,
     state::{board, lists},
+    waiting,
     watch::watch,
 };
 use crate::{
+    badge::Waiting,
     composer, customize,
     frame::keys::{self, Does},
     kit::{El, el, ib, icon, many, svg},
@@ -140,11 +142,13 @@ pub fn runs(cx: &mut App) -> Vec<(Standing, workflows::Listed)> {
     placed.collect()
 }
 
-/// How many chats and runs need the user: the number beside Now and the one on the app's icon.
-pub fn needing(cx: &mut App) -> usize {
-    let needs = |what: &Standing| *what == Standing::Needs;
-    let chats = lit(cx).iter().filter(|own| needs(&own.0)).count();
-    chats + runs(cx).iter().filter(|own| needs(&own.0)).count()
+/// How many chats and runs need the user, the number beside Now, and all that waits for them, which the badge on the
+/// app's icon tells of (`waiting.rs`).
+pub fn counted(cx: &mut App) -> (usize, Waiting) {
+    let (chats, runs) = (standings(cx), runs(cx));
+    let need = chats.iter().filter(|own| own.0 == Some(Standing::Needs));
+    let need = need.count() + runs.iter().filter(|own| own.0 == Standing::Needs).count();
+    (need, waiting::counted(chats, &runs, cx))
 }
 
 /// The line that leads to Now: a light for each chat and each run that does something, and how many need the

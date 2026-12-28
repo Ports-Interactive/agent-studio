@@ -121,6 +121,17 @@ fn a_setting_is_found_by_any_word_for_it(cx: &mut TestAppContext) {
     fill("find-setting", "nothing like it", cx);
     assert!(reads(cx).iter().any(|line| line.contains("Nothing found.")));
     assert_eq!(now(cx), "alerts", "what shows stays");
+    // The app's own updates and those of the CLIs, each on its page.
+    fill("find-setting", "", cx);
+    go("computer", cx);
+    for (sought, page) in [
+        ("updates", "about"),
+        ("cli updates", "computer"),
+        ("app updates", "about"),
+    ] {
+        fill("find-setting", sought, cx);
+        assert_eq!(now(cx), page, "{sought}");
+    }
     fill("find-setting", "", cx);
     go("agents", cx);
     assert_eq!(now(cx), "agents");

@@ -102,9 +102,9 @@ impl Studio {
     pub fn start(parts: Parts, mut asked: UnboundedReceiver<Ask>, cx: &mut App) {
         let badge = Badge::new();
         let counted = badge.clone();
-        // What waits for the user, as the sidebar counts it too.
-        let watch = sidebar::pending_watch(cx);
-        cx.observe(&watch, move |_, cx| counted.show(sidebar::pending(cx)))
+        // What waits for the user, whichever window shows.
+        let waiting = sidebar::waiting_chats(cx);
+        cx.observe(&waiting, move |waiting, cx| counted.show(*waiting.read(cx)))
             .detach();
         cx.set_global(Self {
             core: parts.core,

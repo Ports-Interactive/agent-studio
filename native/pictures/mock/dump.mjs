@@ -34,6 +34,7 @@ export const PLACES = {
   machine: 'go("settings",{setting:"computer"})',
   data: 'go("settings",{setting:"data"})',
   about: 'go("settings",{setting:"about"})',
+  update: 'S.update="ready";S.shown["v2.1.1"]=true;go("settings",{setting:"about"})',
   signin: 'go("settings");dialog("signin",{a:"c2",p:"vps"})',
   addaccount: 'go("settings");dialog("addaccount")',
   addcomputer: 'go("settings");dialog("addcomputer")',

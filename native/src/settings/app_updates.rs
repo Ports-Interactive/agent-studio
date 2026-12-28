@@ -1,13 +1,14 @@
-//! The version that runs, the releases this device follows, and the update that waits. The window holds
-//! where it stands (updates/), whatever page shows.
+//! The heading of About: the version that runs, the releases this device follows, and the update that
+//! waits. The window holds where it stands (updates/), whatever page shows.
 use super::{
     own::{Own, own},
     parts::{alert, section, then},
 };
 use crate::{
     format::{self, Look, Millis},
-    identity::VERSION,
-    kit::{Choice, El, el, go, icon, opt, pick, soft},
+    identity::{PRODUCT_NAME, VERSION},
+    kit::{Choice, El, el, go, icon, pick, soft},
+    sidebar::brand,
     updates::{Channel, Phase, Status},
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window};
@@ -210,18 +211,19 @@ impl Render for AppUpdates {
         if self.replies_running && status.phase == Phase::Ready {
             stands = format!("{stands}. {BLOCKED}");
         }
-        let line = opt(
-            format!("Agent Studio {VERSION}"),
-            Some(stands.clone().into()),
-            vec![does.into()],
-        );
-        let line = match checked {
-            Some(at) => line.title(format!("Looked at {}", format::time(at, Look::Moment))),
-            None => line,
+        // What stands there changes as an update goes on, and the controls beside it stay the same ones.
+        let runs = el("span")
+            .key(SharedString::from(format!("status: {stands}")))
+            .child(el("b").child(format!("{PRODUCT_NAME} {VERSION}")))
+            .child(el("small").child(stands));
+        let heading = el("div.about").key("heading").child(brand(40.));
+        let heading = heading.child(runs).child(does);
+        let heading = match checked {
+            Some(at) => heading.title(format!("Looked at {}", format::time(at, Look::Moment))),
+            None => heading,
         };
         section("updates")
-            .child(el("h4").child("Updates"))
-            .child(line.key(SharedString::from(format!("status: {stands}"))))
+            .child(heading)
             .children(self.notes(&status, cx))
             .children(error.map(alert))
     }
@@ -235,7 +237,7 @@ fn summary(status: &Status) -> String {
     };
     match status.phase {
         Phase::Unavailable => status.message.unwrap_or("Updates unavailable.").into(),
-        Phase::Idle => "Not looked for yet".into(),
+        Phase::Idle => "Has not looked for updates yet".into(),
         Phase::Checking => "Looks for updates…".into(),
         // Updates never go back, so a copy that left Beta waits for Stable to pass it.
         Phase::Current if status.ahead => {

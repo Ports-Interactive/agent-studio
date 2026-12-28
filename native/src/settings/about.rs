@@ -1,13 +1,12 @@
-//! Which version runs, and what each release changed (changelog.rs).
+//! What each release changed (changelog.rs), under the version that runs (app_updates.rs).
 use super::{
     changelog::{self, Release},
     parts::{alert, first, section},
 };
 use crate::{
     format::{self, Look},
-    identity::{PRODUCT_NAME, VERSION},
+    identity::VERSION,
     kit::{El, el, icon, rich, soft},
-    sidebar::brand,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window};
 use std::{collections::HashMap, rc::Rc};
@@ -107,10 +106,7 @@ fn body(release: &Release) -> Vec<El> {
 
 impl Render for About {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = el("div.about")
-            .child(brand(40.))
-            .child(el("b").child(format!("{PRODUCT_NAME} {VERSION}")));
-        let section = section("about").child(title);
+        let section = section("about");
         let Some(releases) = self.releases.clone() else {
             return section;
         };

@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     kit::css,
     look::HasLook,
-    sidebar::{pending, shutdown::shutdown, watch::watch},
+    sidebar::{shutdown::shutdown, watch::watch},
     testing::{click, keys},
 };
 
@@ -20,7 +20,7 @@ fn alerts(staged: &Staged) -> Vec<(String, String)> {
 }
 
 fn count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|_, cx| pending(cx))
+    cx.update(|_, cx| watch(cx).read(cx).pending())
 }
 
 /// Two chats, the first of them at work and the second open.

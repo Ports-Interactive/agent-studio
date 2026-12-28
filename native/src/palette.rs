@@ -152,7 +152,7 @@ pub const SETTINGS: [(&str, &str, &str, &str); 7] = [
         "computer",
         "This computer",
         "laptop",
-        "background tray worktrees reservations updates start",
+        "background tray worktrees reservations start",
     ),
     (
         "data",
@@ -160,11 +160,16 @@ pub const SETTINGS: [(&str, &str, &str, &str); 7] = [
         "refresh-cw",
         "import export relay workspaces administration pairing",
     ),
-    ("about", "About", "info", "version changelog license"),
+    (
+        "about",
+        "About",
+        "info",
+        "version app updates changelog license",
+    ),
 ];
 
 /// Single settings, by the page they are on.
-const SINGLE: [(&str, &str); 18] = [
+pub const SINGLE: [(&str, &str); 19] = [
     ("Compact idle chats", "agents"),
     ("Compact Claude chats at", "agents"),
     ("Instructions for every chat", "agents"),
@@ -178,10 +183,11 @@ const SINGLE: [(&str, &str); 18] = [
     ("Chime", "alerts"),
     ("Tray", "computer"),
     ("Worktrees folder", "computer"),
-    ("Updates", "computer"),
+    ("CLI updates", "computer"),
     ("Import chats", "data"),
     ("Export", "data"),
     ("Workspaces", "data"),
+    ("App updates", "about"),
     ("Changelog", "about"),
 ];
 

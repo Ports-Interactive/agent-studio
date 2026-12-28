@@ -389,10 +389,12 @@ fn listens(handle: Handle) -> impl IntoElement {
                     let y = down(&released, event.position);
                     released.with(|column| column.touched(Some(y)));
                 }
-                // It is held until the last of them comes up.
+                // It is held until the last of them comes up. A Mac tells of a press with Control as the right one's,
+                // and of its end as the left one's where Control came up first.
                 let is_down = {
                     let mut buttons = released.0.buttons.borrow_mut();
-                    buttons.retain(|button| *button != event.button);
+                    let is_known = buttons.contains(&event.button);
+                    buttons.retain(|button| is_known && *button != event.button);
                     !buttons.is_empty()
                 };
                 if !is_down {

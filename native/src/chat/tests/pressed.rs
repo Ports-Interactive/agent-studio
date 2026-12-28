@@ -317,6 +317,22 @@ fn a_chat_is_held_by_the_bar_of_something_in_it(cx: &mut TestAppContext) {
     shown.comes_to_its_end("it was let go of");
 }
 
+/// A Mac tells of a press with Control as the right button's, and of its end as the left one's where Control came up
+/// first: nothing holds the chat after that.
+#[gpui_kit::test]
+fn a_press_that_ends_as_another_buttons_is_over(cx: &mut TestAppContext) {
+    let (mut shown, run) = running(cx);
+    shown.cx.update(|_, cx| look::set("do.pace", "live", cx));
+    let messages = shown.place("messages").expect("they show");
+    let on = point(messages.left() + px(4.), messages.center().y);
+    let none = Modifiers::default();
+    shown.cx.simulate_mouse_move(on, None, none);
+    shown.cx.simulate_mouse_down(on, MouseButton::Right, none);
+    shown.cx.simulate_mouse_up(on, MouseButton::Left, none);
+    shown.reports(&run, (0..6).map(|step| ran(&format!("{step}"))).collect());
+    shown.comes_to_its_end("a press that ended as another button's");
+}
+
 /// What a reply comes to shows a few seconds later, so that it can be read: nothing of that is what a press
 /// just before opened.
 #[gpui_kit::test]

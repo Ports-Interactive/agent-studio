@@ -13,14 +13,14 @@ use gpui_kit::{
     ScrollHandle, SharedString, Window, div, px,
 };
 
-/// The page of a new chat. `scroll` is where it was scrolled to.
+/// The page of a new chat, whose column is `wide` wide. `scroll` is where it was scrolled to.
 pub fn start(
     composer: &Entity<Composer>,
+    wide: f32,
     scroll: &ScrollHandle,
     window: &mut Window,
     cx: &mut App,
 ) -> El {
-    let wide = frame::page_wide(window, cx);
     let takes_drops = composer.read(cx).takes_drops(cx);
     let text = composer.clone();
     let drops = (takes_drops && cx.has_active_drag()).then(|| drops(composer, cx));
@@ -38,7 +38,7 @@ pub fn start(
         .children(drops)
 }
 
-/// What a new chat shows on a page or in a card `wide` wide: its projects over the message box.
+/// What a new chat shows in a column `wide` wide: its projects over the message box.
 pub fn begin(
     composer: &Entity<Composer>,
     wide: f32,
@@ -88,12 +88,12 @@ pub fn begin(
             .says("Start from")
             .children(presets)
     });
-    let (wide, of) = (px(frame::column_wide(wide, window, cx)), standing(cx));
+    let of = standing(cx);
     let column = el("div.col")
         .children(places)
         .children(kinds)
         .children(presets)
-        .put(composer.clone().kept(wide, of));
+        .put(composer.clone().kept(px(wide), of));
     scrolled_by(
         "welcome",
         scroll,

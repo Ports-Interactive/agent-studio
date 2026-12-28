@@ -243,6 +243,16 @@ pub struct Stands {
     pub new: bool,
 }
 
+/// How wide the panel is: beside the graph as its edge was left, and over it, in a window with no room for both,
+/// as the page.
+pub fn panel_wide(window: &Window, cx: &App) -> f32 {
+    let lay = frame::lay(window, cx);
+    match frame::Fit::of(window).slim() {
+        true => lay.page,
+        false => lay.right,
+    }
+}
+
 /// The panel, with `chat` in it where that tab shows.
 pub fn draw(
     side: &Entity<Side>,
@@ -269,12 +279,7 @@ pub fn draw(
             .child(head)
             .child(el("div.w-chat-in").key("chat").child(Child::Any(chat)));
     }
-    let width = match stands.wide {
-        true => lay.right,
-        false if frame::Fit::of(window).phone() => lay.page,
-        false => 380.,
-    };
-    let width = px(width - 2. * SIDES);
+    let width = px(panel_wide(window, cx) - 2. * SIDES);
     let own = side.read(cx);
     let step = own
         .editor

@@ -1,10 +1,15 @@
 //! Where workflows open, and what stands beside their graphs.
 use super::*;
 use crate::{
-    look,
+    composer, frame,
+    look::{
+        self,
+        arranged::{Edge, Limits, SideKind},
+    },
     panels::{self, Beside},
-    workflows::Tab,
+    workflows::{self, Tab},
 };
+use gpui_kit::point;
 
 fn tab(shown: &mut Shown) -> Tab {
     shown
@@ -70,6 +75,264 @@ fn the_panel_beside_a_graph_is_none_of_an_artifact(cx: &mut TestAppContext) {
     });
     settle(shown.cx);
     assert_eq!(wide(&mut shown), px(420.));
+}
+
+/// How wide the window is, and what stands beside a graph in it. There that is as wide as its edge says and the
+/// window has room for, and over the graph, in a narrow window, as the page.
+const SIZES: [(f32, f32); 5] = [
+    (1440., 400.),
+    (1440., 620.),
+    (900., 400.),
+    (899., 400.),
+    (390., 400.),
+];
+
+/// Lays the window out so, with the panel where it has to be asked for.
+fn lays((wide, panel): (f32, f32), shown: &mut Shown) {
+    shown
+        .cx
+        .update(|_, cx| look::change(cx, |own| own.panel.width = panel));
+    shown.cx.simulate_resize(size(px(wide), px(900.)));
+    settle(shown.cx);
+    if !shown.has("workflow-side") {
+        shown.click("side");
+    }
+}
+
+/// How far `name` in the panel is from its left edge, and from its right.
+fn aside(name: &str, shown: &mut Shown) -> [f32; 2] {
+    let side = shown.place("workflow-side").unwrap();
+    let own = shown.place(name);
+    let own = own.unwrap_or_else(|| panic!("the panel has no {name}"));
+    [own.left() - side.left(), side.right() - own.right()].map(|at| at.as_f32().round())
+}
+
+/// The message box fills the column of the panel, its text begins under the panel's head, and `row`, all that is in
+/// its row, lies whole in it and in sight, each in a place of its own: from the left on, with Send at the end of its line.
+fn one_can_write(at: &str, row: &[&str], shown: &mut Shown) {
+    assert_eq!(aside("composer", shown), [12., 12.], "{at}");
+    let [side, head, own, text] = ["workflow-side", "side-head", "composer", "message"]
+        .map(|name| shown.place(name).unwrap());
+    let sight = Bounds::from_corners(head.bottom_left(), side.bottom_right());
+    assert!(
+        text.top() >= sight.top(),
+        "{at}: {text:?} is behind {head:?}"
+    );
+    let row: Vec<_> = row
+        .iter()
+        .map(|name| {
+            let lies = shown.place(name);
+            (*name, lies.unwrap_or_else(|| panic!("{at}: no {name}")))
+        })
+        .collect();
+    for (index, (name, lies)) in row.iter().enumerate() {
+        let whole = lies.is_contained_within(&own) && lies.is_contained_within(&sight);
+        assert!(whole && lies.size.width >= px(20.), "{at}: {name} {lies:?}");
+        for (other, beside) in &row[index + 1..] {
+            assert!(!lies.intersects(beside), "{at}: {name} over {other}");
+        }
+    }
+    let [first, send] = ["plus", "send"].map(|name| shown.place(name).unwrap());
+    let ends = [first.left() - own.left(), own.right() - send.right()];
+    let ends = ends.map(|at| at.as_f32().round());
+    assert_eq!(ends, [7., 9.], "{at}: from the first tool to Send");
+}
+
+/// Arranges the window otherwise.
+fn arranges(shown: &mut Shown, change: impl FnOnce(&mut look::Arranged)) {
+    shown.cx.update(|_, cx| look::change(cx, change));
+    settle(shown.cx);
+}
+
+fn writes(text: &'static str, shown: &mut Shown) {
+    shown.cx.update(|_, cx| composer::insert(text, cx));
+    settle(shown.cx);
+}
+
+#[gpui_kit::test]
+fn the_settings_fill_the_panel_beside_a_graph_and_over_it(cx: &mut TestAppContext) {
+    let mut shown = show("Ship a change", cx);
+    for at in SIZES {
+        lays(at, &mut shown);
+        assert_eq!(aside("flow/about", &mut shown), [16., 16.], "{at:?}");
+    }
+}
+
+/// Be the chat there, or begun with its first message.
+#[gpui_kit::test]
+fn one_can_write_in_the_chat_of_a_workflow_however_wide_its_panel_is(cx: &mut TestAppContext) {
+    let mut shown = show("Ship a change", cx);
+    let row = ["plus", "templates", "send"];
+    for name in ["Ship a change", "Every step"] {
+        shown.go(name);
+        lays(SIZES[0], &mut shown);
+        shown.presses("Chat");
+        for at in SIZES {
+            lays(at, &mut shown);
+            one_can_write(&format!("{name} {at:?}"), &row, &mut shown);
+        }
+    }
+    // Without a sidebar at the right the page reaches that edge of the window.
+    arranges(&mut shown, |own| {
+        (own.side.kind, own.side.at) = (SideKind::Hidden, Edge::Right);
+    });
+    lays((880., 400.), &mut shown);
+    one_can_write("no sidebar at the right", &row, &mut shown);
+}
+
+/// Customize leaves the least room: beside a wide sidebar for hardly more than a button or two, and at the foot of a
+/// low window half of its height, all of which the panel then takes over the graph.
+#[gpui_kit::test]
+fn one_can_write_in_the_chat_of_a_workflow_beside_customize(cx: &mut TestAppContext) {
+    let mut shown = show("Ship a change", cx);
+    let row = ["plus", "templates", "send"];
+    shown.presses("Chat");
+    arranges(&mut shown, |own| own.side.width = 450.);
+    shown.cx.update(|_, cx| frame::customize("composer", cx));
+    lays((900., 400.), &mut shown);
+    let wide = shown.place("workflow-side").unwrap().size.width;
+    assert!(wide < px(120.), "{wide}");
+    one_can_write("beside it", &row, &mut shown);
+    arranges(&mut shown, |own| own.side.width = 284.);
+    writes("Watch it", &mut shown);
+    for (wide, high, text) in [(840., 640., ""), (880., 680., "\nTwo\nThree")] {
+        writes(text, &mut shown);
+        lays((wide, 400.), &mut shown);
+        shown.cx.simulate_resize(size(px(wide), px(high)));
+        settle(shown.cx);
+        one_can_write(&format!("over it {wide} {high}"), &row, &mut shown);
+    }
+}
+
+/// While a reply runs Steer stands before Send, and what waits for its end over the text, each with some of what it says.
+#[gpui_kit::test]
+fn one_can_write_in_the_chat_of_a_workflow_while_it_replies(cx: &mut TestAppContext) {
+    let runs = |held: &mut Value| {
+        let statuses = held["accounts"]["statuses"].as_object_mut().unwrap();
+        for status in statuses.values_mut() {
+            status["auth"] = "ready".into();
+        }
+        let docs = held["answers"]["workflow_store"]["docs"]
+            .as_array()
+            .unwrap();
+        let made = docs.iter().find(|doc| doc["title"] == "Ship a change");
+        let id = made.unwrap()["chat"].clone();
+        let chats = held["conversations"].as_array_mut().unwrap();
+        let chat = chats.iter_mut().find(|chat| chat["id"] == id).unwrap();
+        let reply = chat["messages"].as_array_mut().unwrap().last_mut();
+        let reply = reply.unwrap().as_object_mut().unwrap();
+        reply.insert("status".into(), "running".into());
+        reply.remove("durationMs");
+    };
+    let mut shown = open(workspace(runs), cx);
+    shown.go("Ship a change");
+    lays(SIZES[0], &mut shown);
+    shown.presses("Chat");
+    writes("Watch the builds", &mut shown);
+    shown.click("send");
+    assert!(shown.has("queued"), "it waits for the end of the reply");
+    writes("And tell me", &mut shown);
+    let waits = shown.app.settings()["queuedMessages"][0]["id"].clone();
+    let waits = format!("queued/{}", waits.as_str().unwrap());
+    let says = |shown: &mut Shown| {
+        let row = shown.place(&waits).unwrap();
+        let texts = shown.cx.update(|window, _| window.drawn_texts());
+        let mut on = texts.iter().filter(|(_, own)| row.contains(&own.center()));
+        on.any(|(text, _)| text.starts_with("Wat"))
+    };
+    let row = ["plus", "templates", "steer", "send"];
+    for at in SIZES {
+        lays(at, &mut shown);
+        one_can_write(&format!("{at:?}"), &row, &mut shown);
+        // In one line, whatever that leaves of it: several of them leave the chat its room.
+        let high = shown.place(&waits).unwrap().size.height;
+        assert!(says(&mut shown) && high <= px(32.), "{at:?} {high}");
+    }
+    // Hardly wider than what is beside it, it stands over that.
+    arranges(&mut shown, |own| own.side.width = 400.);
+    shown.cx.update(|_, cx| frame::customize("composer", cx));
+    lays((900., 400.), &mut shown);
+    one_can_write("beside Customize", &row, &mut shown);
+    assert!(says(&mut shown));
+}
+
+/// Its message box has the computer it runs on beside its tools, of which one can have many.
+#[gpui_kit::test]
+fn one_can_say_what_a_new_workflow_is_for_however_wide_its_panel_is(cx: &mut TestAppContext) {
+    let mut shown = open(workspace(|_| {}), cx);
+    arranges(&mut shown, |own| {
+        own.limits = Limits::Ring;
+        own.tools = ["plus", "templates", "mode", "attach"]
+            .map(String::from)
+            .into();
+    });
+    shown.cx.update(|_, cx| {
+        workflows::new_chat(cx);
+        workflows::choose_kind(true, cx);
+    });
+    settle(shown.cx);
+    for at in SIZES {
+        lays(at, &mut shown);
+        let row = [
+            "plus",
+            "templates",
+            "mode",
+            "attach",
+            "mission-driver",
+            "limits",
+            "send",
+        ];
+        one_can_write(&format!("{at:?}"), &row, &mut shown);
+        // What has no room beside the tools stands below them.
+        let tops = ["plus", "attach"].map(|name| shown.place(name).unwrap().top());
+        assert_eq!(tops[0], tops[1], "{at:?}: the tools stand in one line");
+        // What says of a kind what it is gives way where its button has no room for it. All letters are as wide as
+        // one another here, and the smaller ones 12 pixels high.
+        let kind = shown.place("tab/Static").unwrap();
+        let texts = shown.cx.update(|window, _| window.drawn_texts());
+        for (text, own) in texts.iter().filter(|(_, own)| own.intersects(&kind)) {
+            let takes = px(text.chars().count() as f32 * 0.6 * 12. - 1.);
+            let fits = text.contains('…') || own.size.width >= takes;
+            assert!(fits, "{at:?}: {text} in {own:?}");
+        }
+    }
+    shown.click("mission-driver");
+    assert!(shown.has("menu"));
+}
+
+/// In a panel so narrow that they take two lines.
+#[gpui_kit::test]
+fn a_tool_is_dragged_to_its_place_on_any_line_of_them(cx: &mut TestAppContext) {
+    let mut shown = show("Ship a change", cx);
+    shown.presses("Chat");
+    arranges(&mut shown, |own| {
+        own.side.width = 450.;
+        own.tools = ["plus", "templates", "mode", "attach"]
+            .map(String::from)
+            .into();
+    });
+    shown.cx.update(|_, cx| frame::customize("composer", cx));
+    lays((900., 400.), &mut shown);
+    let [plus, mode, attach] =
+        ["plus", "mode", "attach"].map(|name| shown.place(&format!("piece/{name}")).unwrap());
+    assert!(plus.bottom() <= mode.top() && mode.top() == attach.top());
+    let (from, to) = (
+        attach.center(),
+        point(mode.left() + px(4.), mode.center().y),
+    );
+    let (none, held) = (Modifiers::default(), MouseButton::Left);
+    shown.cx.simulate_mouse_move(from, None, none);
+    shown.cx.simulate_mouse_down(from, held, none);
+    settle(shown.cx);
+    for step in 1..=4 {
+        let at = from + (to - from) * (step as f32 / 4.);
+        shown.cx.simulate_mouse_move(at, Some(held), none);
+        settle(shown.cx);
+    }
+    shown.cx.simulate_mouse_up(to, held, none);
+    settle(shown.cx);
+    let tools = shown.cx.update(|_, cx| look::chosen(cx).tools.clone());
+    assert_eq!(tools, ["plus", "templates", "attach", "mode"]);
 }
 
 #[gpui_kit::test]

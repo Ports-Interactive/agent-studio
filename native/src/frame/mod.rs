@@ -15,7 +15,7 @@ use crate::{
     composer,
     look::{
         self, HasLook,
-        arranged::{PanelAt, PanelOf, SideKind, Start, Tab},
+        arranged::{Edge, PanelAt, PanelOf, SideKind, Start, Tab},
     },
     model::{Device, HasModel, How, Nav, Place},
     panels, sidebar,
@@ -290,7 +290,9 @@ pub fn lay(window: &Window, cx: &App) -> Lay {
         false => 0.,
     };
     let inset = !fit.phone() && own.frame == look::arranged::Frame::Inset;
-    let around = match (inset, side > 0.) {
+    // It stands off the edges of the window, but for the one the sidebar is at. Where that is hidden it stands
+    // off the left as well, and not off the right (`.no-side .sheet`).
+    let around = match (inset, side > 0. || own.side.at == Edge::Right) {
         (false, _) => 0.,
         (true, true) => 7.,
         (true, false) => 14.,

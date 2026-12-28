@@ -109,6 +109,7 @@ export const PLACES = {
   alarm: 'set({list:"flows"});go("flow",{flow:"alarm",run:"",node:"n5"})',
   flowsteps: 'set({list:"flows"});S.shown["w-more"]=true;go("flow",{flow:"ship",run:"",node:"n3"})',
   flowruns: 'set({list:"flows"});S.opts.wTab="runs";go("flow",{flow:"ship",run:"",node:""})',
+  flowchat: 'set({list:"flows"});S.opts.wTab="chat";go("flow",{flow:"issues",run:"",node:""})',
   one: kind('one'),
   five: kind('five'),
   tables: kind('tables'),

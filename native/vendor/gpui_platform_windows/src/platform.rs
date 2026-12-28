@@ -14,7 +14,7 @@ use anyhow::{Context as _, Result, anyhow};
 use futures::channel::oneshot::Receiver;
 use gpui_util::{ResultExt, get_powershell, new_std_command};
 use itertools::Itertools;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::RwLock;
 use smallvec::SmallVec;
 use windows::{
     UI::ViewManagement::UISettings,
@@ -35,7 +35,7 @@ use windows::{
 };
 
 use crate::graphics::{GraphicsSession, WINDOWING_REQUIRES_D3D11};
-use crate::occlusion::Occlusion;
+use crate::occlusion::Seen;
 use crate::*;
 use gpui::*;
 use windows::Win32::Graphics::Gdi::{RDW_INVALIDATE, RedrawWindow};
@@ -46,8 +46,8 @@ struct TrackedWindow {
     /// Whether the window was presentable at the last vsync. Only the vsync
     /// thread uses it.
     presentable: AtomicBool,
-    /// Whether other windows cover it. Only the vsync thread uses it.
-    occlusion: Mutex<Occlusion>,
+    /// Whether anybody can see it, shared with the window.
+    seen: Arc<Seen>,
 }
 
 impl TrackedWindow {
@@ -506,9 +506,9 @@ impl WindowsPlatform {
                         }
                         // Nobody sees what a covered window draws: it is asked for nothing until
                         // it is uncovered, and draws what changed then.
-                        let covered = presentable && hwnd.occlusion.lock().is_covered(hwnd.as_raw());
+                        let seen = hwnd.seen.is_seen(hwnd.as_raw(), presentable);
                         if let Some(signal_at) = signal_at {
-                            if presentable && !covered {
+                            if seen {
                                 hwnd.frame_signal.record(signal_at, signal_source);
                             } else {
                                 // Hidden, minimized or cloaked windows may not
@@ -516,7 +516,7 @@ impl WindowsPlatform {
                                 hwnd.frame_signal.take();
                             }
                         }
-                        if covered {
+                        if presentable && !seen {
                             continue;
                         }
                         unsafe {
@@ -795,7 +795,7 @@ impl Platform for WindowsPlatform {
             handle: handle.into(),
             frame_signal: window.state.frame_signal.clone(),
             presentable: AtomicBool::new(false),
-            occlusion: Mutex::default(),
+            seen: window.state.seen.clone(),
         });
 
         Ok(Box::new(window))

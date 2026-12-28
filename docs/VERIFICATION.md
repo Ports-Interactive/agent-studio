@@ -1,5 +1,31 @@
 # Verification — 2026-09-08
 
+## A chat is at its end as its reader comes back to it, on 2.0 — 2026-12-27
+
+The user, on 2.0.3: "If the app is unfocused when I come back it still on the place I leaved there (scroll) then it slowly scroll to the bottom, can you keep it on the bottom when I come back rather than scrolling everything?"
+
+- Cause: a window nobody sees, covered by others, minimized or hidden, is asked for no frame, and a chat that follows its end goes along with frames alone, slowly, so that it can be read. It set off as its window came back, from where it had stood as that went. In real windows, with nine steps that had come to a reply meanwhile: 4.4 s to its end after the window was covered, and 4.1 s after it was minimized or hidden. A chat whose place Settings, Now or Usage had taken did the same.
+- Change (`chat/column/state`): the first frame its reader sees again shows it where all of that led it, at its end or where what is read begins, and nothing of the way there. The steps a calm read still held back show with it. For half a second more what comes is gone to at once too, since what a step printed is read only as the step shows. What lies in between is not laid out: with 60 steps the first frame took 356 ms until then, and 24 after.
+- Who stays where they are: whoever read further up, holds a button down, looks at a match of Find or has their chats go nowhere by themselves; what stood above the room its reader had made at the end; and a page that had less than its 12 seconds, for who goes by the page.
+- The chat finds out by itself, as a sub-agent's panel and a log do: it was not in the frame before, nobody could see its window, or its reader was in another window beside it. Windows tells no window that others cover it. The fork had looked for that already, to ask such a one for no frame, and says so now (`Window::was_unseen`). It draws all of the window in the first frame back, and looks at one that comes to the front with each frame of the display until it is in sight, not ten times a second.
+- Measured after, in the same windows: the first frame with any of what came shows the last step of it at the chat's end, 17 ms after the window was uncovered, 16 with 60 steps and the covering window still open behind it, 18 after it was minimized and 11 after it was hidden, and so does every frame of the 2.5 s after that, about 600 each. A window that stayed in sight beside another was at its end 15 ms after its reader was back at it.
+- Reviewed by GPT-6.3-Astra at max reasoning, from the request and the diff, and again after each round of mends, until what it found was how soon a step shows after a return on which nothing had come. The heaviest of what was mended:
+  - The steps held back for a calm read slid in before the reader's eyes after a short absence, and in a window beside another.
+  - Whoever held something, looked at a match or had following off was moved, and room they had made at the end was gone.
+  - A long text whose beginning something had taken out of sight jumped back to that, and one nobody had seen yet showed from its middle.
+  - A window that came back lower left its chat short of the end for good, and a reply that had filled the view and was replaced by another out of sight was taken for a chat just opened.
+  - A click held for longer than half a second had the chat scroll slowly after all, and one just after a return had what came long after it jump into place.
+  - The record of the fork's sources was not brought up to date, and the check in real windows let a slow return pass.
+  - A timer of mine for the pages of a quiet reply could have had the window drawn without end at no height. It is gone again.
+- Left as they are, older than this: a page of a quiet reply turns only as something else has the chat drawn, and measures all that is below it as it does; what comes up into its place goes on under a press; a match of Find moves in a view that grew; and a chat whose user turns following off while it is on its way goes on to its end. New, and two frames long: a click still counted as a window beside another is gone back to has its chat stand where it was for those.
+- Tests: 28 more of the column, and 32 parts of the change were left out one at a time, each of which a test noticed. Its random readers go to other windows and come back, to other sizes too, and notice a chat that jumps where it should set off: 300,000 sessions without a fault. Eight more of the whole window: covered, minimized and hidden, what waits for its time, a window beside another, a press that brings one to the front, a reader further up, back from Settings, Now and Usage, and a reply that ended meanwhile. Of those written first, two of three fail on the code before, "419.99 short of its end".
+- Checks on Windows 11, beside other chats' builds:
+  - `native`: all 2,071 tests, 23 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`. GPUI's own suite over the fork: 613 tests and the 69 of its second pass, without the one that writes to the clipboard.
+  - Real windows on a desktop nobody sees: `native-web-smoke returns`, which is new, and `whole`; `native-follow-smoke` with two real replies of Claude (Haiku), one of which was clicked in 61 times as it worked and followed to its end; and `native-window-smoke`.
+  - The page: 789 unit tests of those that read documents, rules or sources. The page the phone uses was read for the same: it goes to its end at once.
+- Choices of mine, not confirmed: that an answer that came meanwhile shows from its first line, as it does before one's eyes; that a window beside another ends what it is on the way with as its reader comes back to it; and that steps held back show all at once then.
+- Not exercised: a Mac, which tells a window of all three itself, and a computer that slept.
+
 ## An answer shows from where it begins, on 2.0 and on the phone — 2026-12-27
 
 The user: "When "swapping" from the live chat history to a final agent reply instead of scrolling to the bottom of the agent reply, scroll it to the top (since I'll read top to bottom)".

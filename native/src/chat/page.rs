@@ -1,6 +1,8 @@
 //! The chat as the window shows it: its head, its messages, and under them what is over the message box,
 //! that box and what is left of its account. A comparison's grid takes their place while it shows, and
 //! a workflow's page lays the chat out as a part of its own.
+#[cfg(feature = "checks")]
+use super::column::Column;
 use super::{
     column::Lies,
     find::{self, Ask},
@@ -50,6 +52,20 @@ impl Global for Page {}
 
 pub fn shown(cx: &App) -> Option<Entity<ChatPage>> {
     cx.try_global::<Page>()?.0.upgrade()
+}
+
+/// How far the chat the window shows is short of its end as it was drawn last, and the names of its rows on screen,
+/// for the checks in a window.
+#[cfg(feature = "checks")]
+pub fn stands(cx: &App) -> Option<(f64, Vec<SharedString>)> {
+    let page = shown(cx)?;
+    let messages = page.read(cx).messages.as_ref()?.read(cx);
+    let stands = |column: &mut Column| {
+        let rows = column.shown().iter();
+        let names = rows.map(|(at, _)| column.piece(*at).key.clone()).collect();
+        (column.short_of_end(), names)
+    };
+    Some(messages.handle().with(stands))
 }
 
 impl ChatPage {

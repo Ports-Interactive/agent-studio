@@ -122,7 +122,7 @@ cargo test --manifest-path src-tauri/Cargo.toml -p agent-studio-core --features 
 REAL_CHATS=<copy of the app's data> node scripts/native-speed.mjs [part …]   # frames, thread, memory
 node scripts/native-speed.mjs --pages <workspace, or an app's data> [part …] # the pages, and swaps
 REAL_CHATS=<copy of the app's data> node scripts/native-start.mjs            # the app's start
-node scripts/native-web-smoke.mjs [check …]       # frame whole colors pages made chat opens files photo pace
+node scripts/native-web-smoke.mjs [check …]       # frame whole returns colors pages made chat opens files photo pace
 node scripts/native-window-smoke.mjs              # the app: chats, tray, second launch, Ctrl+R
 node scripts/native-composer-smoke.mjs            # writing with real keys, kept through the app's end
 node scripts/native-drafts-smoke.mjs              # drafts shared with 1.x's page over the relay (npm run build first)
@@ -167,7 +167,9 @@ part for each action, `--pages` for the pages over a fleet, `--profile` for wher
 **Real windows.** `scripts/native-web-smoke.mjs` runs `pictures/window` with what a user does sent
 as the system sends it. `whole` is the app's window over the sample world: what moves and sizes it, its own
 buttons and the snap layouts, an input method, menus, a page beneath what opens, and displays at 100% and
-200%. `files` ends with a chat of videos (`plays.rs`): from the press to the first
+200%. `returns` covers it, minimizes it and hides it while a reply goes on, and wants the first frame back that shows
+any of what came to show all of it, with the chat at its end, as it is too once its user is back at a window that
+stayed in sight beside another. `files` ends with a chat of videos (`plays.rs`): from the press to the first
 new picture the window shows it allows 250 ms, on the play button, on the picture and on one just
 scrolled back to, it wants a press to count that came before the video did, and nothing turning over
 one that is there. `photo` tells how long a photo of 24 megapixels takes to show, and holds the

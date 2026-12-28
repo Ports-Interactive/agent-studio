@@ -9,6 +9,7 @@ mod folders;
 mod offers;
 mod page;
 mod pressed;
+mod returns;
 mod who;
 
 use super::{ChatPage, column::Handle};

@@ -57,6 +57,9 @@ pub async fn run(
         crate::opens::a_closed_page_comes_back(say, scale, cx).await?;
         crate::opens::one_published_elsewhere_loads_again(say, scale, cx).await?;
     }
+    if is_asked("returns") {
+        crate::returns::a_chat_is_at_its_end_on_return(say, scale, cx).await?;
+    }
     if is_asked("files") {
         crate::files::files_work(say, scale, cx).await?;
         crate::plays::videos_play_at_once(say, scale, cx).await?;

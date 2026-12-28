@@ -20,7 +20,10 @@ use super::{
     glide::{Glide, Rise},
 };
 use gpui_kit::SharedString;
-use std::{collections::HashSet, time::Instant};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 /// Less than this is a rounding of the layout.
 const HAIR: f64 = 1e-6;
@@ -39,6 +42,11 @@ const LOWEST: f64 = 0.6;
 /// How high at most what stands below a text is taken for its own: the line that says it is being written, and
 /// the room under that.
 const UNDER: f64 = 60.;
+/// How long a page of a chat stays before it goes on by most of a view.
+const STAYS: Duration = Duration::from_secs(12);
+/// How long after its reader is back at a column more of what came meanwhile may still come: what a step printed
+/// and the size of a picture are asked for only once they are drawn.
+const CATCHES_UP: Duration = Duration::from_millis(500);
 
 /// How a chat goes on by itself as more of a reply comes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,6 +100,8 @@ struct Row {
     /// The frame its reader's opening or closing something made it for, or made it another version for: what
     /// it turns out higher or lower by is theirs.
     asked: u64,
+    /// The frame it came with, or the row did that began its text before it.
+    since: u64,
     /// The frame it was last laid out for.
     frame: u64,
 }
@@ -200,6 +210,18 @@ struct Touch {
     left: u8,
 }
 
+/// Its reader is back at it: they could not see it, or were in another window beside it.
+#[derive(Clone, Copy, Debug)]
+struct Back {
+    /// The first frame for them since.
+    frame: u64,
+    /// Until when what is new came while they were away, unless they press something: it waits for that.
+    until: Option<Instant>,
+    unseen: bool,
+    /// The page they read is yet to have its time before them.
+    page: bool,
+}
+
 /// The reader holds the scrollbar's thumb: how long the column was as they took it, where they put it
 /// last, and whether that is anywhere else than where they took it.
 struct Drag {
@@ -299,6 +321,7 @@ pub struct Column {
     turn: Option<f64>,
     /// It comes up into its place, for what stood above it went.
     rise: Option<Rise>,
+    back: Option<Back>,
     follows: Follows,
     /// Since when the view stands as it does, by which a page of it stays a while.
     stands: Option<Instant>,
@@ -347,6 +370,7 @@ impl Default for Column {
             last: None,
             turn: None,
             rise: None,
+            back: None,
             follows: Follows::End,
             stands: None,
             was_high: 0.,
@@ -443,7 +467,12 @@ impl Column {
     pub fn let_go(&mut self) -> bool {
         let was_held = self.is_held();
         (self.held, self.drag) = (false, None);
-        was_held && (self.comes || self.following && self.range() - self.past > HAIR)
+        let goes_on = self.comes || self.following && self.range() - self.past > HAIR;
+        if was_held && !goes_on {
+            // Nothing that came while they were away waited for that.
+            self.back = None;
+        }
+        was_held && goes_on
     }
 
     /// Whether its reader holds it where it is, with the mouse in it or on its scrollbar, or looks at something.
@@ -473,6 +502,51 @@ impl Column {
             up: false,
         });
         self.following = false;
+    }
+
+    /// Its reader is back at it with the frame that began: `unseen` where they could not see it since the one
+    /// before, else from another window. What came meanwhile shows at once, where that led a chat that follows its
+    /// end, and nothing of the way there (`caught_up`). Whether they were at it before.
+    pub fn comes_back(&mut self, unseen: bool) -> bool {
+        // One that shows for the first time begins wherever it is told to.
+        if self.last.is_none() {
+            return false;
+        }
+        let now = self.now.expect("a frame began");
+        // A page that had its time while nobody saw it is behind them, and what shows from now on has its own.
+        let stood = self
+            .stands
+            .map(|since| now.saturating_duration_since(since));
+        let is_over = unseen && stood.is_some_and(|stood| stood >= STAYS);
+        if is_over {
+            self.stands = Some(now);
+        }
+        // On the way to the end they asked for they read no page.
+        let reads = self.glide.is_none() || self.turn.is_some();
+        let page = self.follows == Follows::Page && self.live && reads && !is_over;
+        if unseen {
+            // What was pressed before has long done what it does, once a frame showed that.
+            self.touch
+                .take_if(|touch| !self.held && touch.left < ANSWERS);
+            self.rise = None;
+        }
+        self.back = Some(Back {
+            frame: self.frame,
+            until: Some(now + CATCHES_UP),
+            unseen,
+            page,
+        });
+        true
+    }
+
+    /// Whether it is where what is new leads at once: that came while its reader was away, who holds it nowhere, reads
+    /// no page of it and has it go on by itself.
+    fn catches_up(&self) -> bool {
+        let Some(back) = self.back.filter(|_| self.following && !self.is_pressed()) else {
+            return false;
+        };
+        let goes = self.follows != Follows::Off || self.glide.is_some();
+        goes && (!back.page || self.answer_at().is_some())
     }
 
     /// The next frame shows what `reply` came to from where that begins, or the next that did if that shows whole and
@@ -512,6 +586,8 @@ impl Column {
         // Nothing pressed before that has it stay, nor a page that was turning, nor an answer to read.
         (self.waits, self.goes, self.touch, self.turn) = (None, None, None, None);
         (self.answer, self.comes, self.looks) = (None, false, false);
+        // Whoever asks looks on.
+        self.back = None;
         self.glide = Some(Glide::default());
         let last = self.groups.last().map(|group| group.id.clone());
         let since = self.frame;
@@ -581,6 +657,11 @@ impl Column {
         })
     }
 
+    /// Whether the text that begins with the row at `at` came while its reader was away.
+    fn is_new(&self, at: At) -> bool {
+        self.catches_up() && self.groups[at.message].rows[at.row].since == self.frame
+    }
+
     /// The row the last text of its last message begins with, or the last comment of those that follow one
     /// another there.
     fn last_begun(&self) -> Option<At> {
@@ -641,6 +722,12 @@ impl Column {
             message_offset: 40.,
         });
         self.following = false;
+    }
+
+    /// How far its end lies below the view, as far as that is known.
+    #[cfg(feature = "checks")]
+    pub fn short_of_end(&self) -> f64 {
+        self.range() - self.past
     }
 
     /// Whether there is more of it than its view shows.

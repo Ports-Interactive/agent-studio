@@ -131,22 +131,28 @@ fn what_arrives_is_its_readers_where_they_opened_the_step(cx: &mut TestAppContex
     let mut shown = begun(cx);
     shown.app.holds("read_tool_output");
     let ran = |id: &str| vec![tool(command(id, "git fetch", returned(2)))];
+    fn counts(shown: &mut Shown) -> [u64; 2] {
+        let count = |cx: &gpui_kit::App| [work::arrived(REPLY, cx), work::came(REPLY, cx)];
+        shown.cx.update(|_, cx| count(cx))
+    }
+    // How often each came to be more.
     fn arrives(shown: &mut Shown) -> [u64; 2] {
+        let before = counts(shown);
         shown
             .app
             .release("read_tool_output", Ok(output("one\ntwo")));
         settle(shown.cx);
-        let count = |cx: &gpui_kit::App| [work::arrived(REPLY, cx), work::came(REPLY, cx)];
-        shown.cx.update(|_, cx| count(cx))
+        let now = counts(shown);
+        [now[0] - before[0], now[1] - before[1]]
     }
     shown.says(ran("first"));
     assert_eq!(arrives(&mut shown), [0, 1]);
     // One that was opened while it was still read.
     shown.says(ran("second"));
     shown.click(&part("tool:second"));
-    assert_eq!(arrives(&mut shown), [1, 1]);
+    assert_eq!(arrives(&mut shown), [1, 0]);
     shown.says(ran("third"));
-    assert_eq!(arrives(&mut shown), [1, 2]);
+    assert_eq!(arrives(&mut shown), [0, 1]);
 }
 
 /// All that a Work history holds shows for its reader opened that.

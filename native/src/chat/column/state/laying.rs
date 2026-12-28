@@ -4,13 +4,11 @@ use super::{
         super::seen_end::AT_END,
         glide::{Glide, Rise},
     },
-    Asks, At, BEGINS, Blank, Column, FAR, Follows, Frame, Goes, Group, HAIR, LEAST, Laid, Place,
-    Row, Spot, Step, Touch, UNDER,
+    Asks, At, BEGINS, Back, Blank, CATCHES_UP, Column, FAR, Follows, Frame, Goes, Group, HAIR,
+    LEAST, Laid, Place, Row, STAYS, Spot, Step, Touch, UNDER,
 };
-use std::time::Duration;
 
-/// How long a page of a chat stays before it goes on by most of a view, and how much of that stays.
-const STAYS: Duration = Duration::from_secs(12);
+/// How much of the view stays as a page of a chat turns.
 const KEEPS: f64 = 0.36;
 
 impl Column {
@@ -25,6 +23,8 @@ impl Column {
         self.scale = frame.scale;
         self.now = Some(frame.now);
         self.live = frame.live;
+        let is_over = |until| frame.now >= until;
+        self.back = self.back.filter(|back| !back.until.is_some_and(is_over));
         // A reply that ended has no more pages.
         if self.is_tied() {
             self.turn = None;
@@ -76,6 +76,10 @@ impl Column {
 
     /// What the frame needs next. It is laid out once nothing is.
     pub fn step(&mut self) -> Step {
+        // What was coming up into its place is there.
+        if self.catches_up() {
+            self.rise = None;
+        }
         let all = if self.whole {
             self.known_whole()
         } else {
@@ -105,7 +109,8 @@ impl Column {
     /// Whether too little stands above what is read for it to stay where it was.
     fn falls(&self, laid: &Laid) -> bool {
         let still = self.goes.is_none() && self.touch.is_none() && self.rise.is_none();
-        still && laid.shift < -3. && self.follows != Follows::AtOnce && self.brings
+        let seen = self.back.is_none_or(|back| !back.unseen) && !self.catches_up();
+        still && laid.shift < -3. && seen && self.follows != Follows::AtOnce && self.brings
     }
 
     /// How far all of it is drawn from where it lies, so that it moves by whole pixels of the display
@@ -426,7 +431,10 @@ impl Column {
             _ => {}
         }
         let Some((at, y)) = self.anchor else {
-            return self.at_its_end();
+            return match self.catches_up() {
+                true => self.caught_up(None),
+                false => self.at_its_end(),
+            };
         };
         if let Some(Goes::By(by)) = self.goes {
             return self.scrolled(at, y, by);
@@ -442,6 +450,9 @@ impl Column {
             if let Some(longer) = touch.opened {
                 return self.toggled(touch, longer);
             }
+        }
+        if self.catches_up() {
+            return self.caught_up(self.anchor);
         }
         if let Some(glide) = &self.glide {
             return self.glided(glide, self.turn, at, y);
@@ -633,43 +644,75 @@ impl Column {
     /// tells then. What is done after a text that shows whole from there is followed, though, and so is one
     /// whose reader asked for its end or went on in it, so that it begins out of sight.
     fn far(&self, laid: &Laid, by: f64) -> Result<(f64, Option<At>), Step> {
-        let answer = self.answer_at();
-        if let Some((at, top)) = answer.and_then(|at| Some((at, self.lies(laid, at)? + by)))
-            && !self.ends_from(at)?
-        {
-            return Ok((top - BEGINS, Some(at)));
+        let hung = laid.rows.first().map(|(first, y)| (*first, y + by));
+        match self.stops_at(hung)? {
+            Some((at, top)) => Ok((top - BEGINS, Some(at))),
+            None => Ok((self.left(laid)? + by, None)),
         }
-        let left = self.left(laid)? + by;
-        let text = self.last_text().filter(|_| answer.is_none());
-        let text = text.and_then(|(at, high)| Some((at, high, self.lies(laid, at)? + by)));
-        let Some((begins, high, top)) = text else {
-            return Ok((left, None));
+    }
+
+    /// What it goes no further than the beginning of by itself (`far`), and how far below the top of the view that is
+    /// where the view hangs on the row `hung` says, unless it goes to its end. Of what came no more is laid out for
+    /// that than a view of it.
+    fn stops_at(&self, hung: Option<Spot>) -> Result<Option<Spot>, Step> {
+        let lies = |at: At| hung.map(|(own, y)| self.top_of(at) - self.top_of(own) + y);
+        // Where nothing is left of what showed, all is yet to come.
+        let top = |at: At| lies(at).unwrap_or(f64::INFINITY);
+        if let Some(at) = self.answer_at() {
+            return Ok((!self.ends_from(at)?).then(|| (at, top(at))));
+        }
+        if let Some(last) = self.groups.len().checked_sub(1) {
+            self.ready(last)?;
+        }
+        let Some((begins, _)) = self.last_text() else {
+            return Ok(None);
         };
-        let under = (left + self.view - top - high).min(UNDER);
-        let shows_whole = BEGINS + high + under <= self.view;
+        let top = top(begins);
+        let is_behind = top < 0. && !self.is_named(&self.stays, begins) && !self.is_new(begins);
         let is_passed = self.passes(begins.message)
             || self.follows == Follows::AtOnce
             || self.reads_on(begins)
-            || top < 0. && !self.is_named(&self.stays, begins);
-        let goes_on = is_passed || self.live && shows_whole || left <= top - BEGINS;
-        Ok(match goes_on {
-            true => (left, None),
-            false => (top - BEGINS, Some(begins)),
-        })
+            || is_behind;
+        let goes_on =
+            is_passed || self.live && self.shows_whole(begins)? || self.ends_from(begins)?;
+        Ok((!goes_on).then_some((begins, top)))
+    }
+
+    /// Whether the text that begins with the row at `at` shows whole from there, and what stands below it with it.
+    fn shows_whole(&self, at: At) -> Result<bool, Step> {
+        let rows = &self.groups[at.message].rows;
+        let own = rows[at.row..].iter().take_while(|row| row.piece.words);
+        let ends = at.row + own.count();
+        let (mut high, mut under) = (BEGINS, self.pads[1]);
+        for row in at.row..rows.len() {
+            if high > self.view || row >= ends && under >= UNDER {
+                break;
+            }
+            let own = self.known(At { row, ..at })?;
+            match row < ends {
+                true => high += own,
+                false => under += own,
+            }
+        }
+        Ok(high + under.min(UNDER) <= self.view)
+    }
+
+    /// How much further down a chat that follows its end lies in a view that became higher, or up in a lower one: the
+    /// message box gave room back, or took some. A text that is read from its beginning stays.
+    fn room(&self) -> f64 {
+        let grew = self.view - self.was_high;
+        match self.end {
+            _ if self.was_high <= 0. || self.holds() || self.comes || self.looks => 0.,
+            // As much as it covers of the end, or as there is above to come back.
+            Some(end) if grew < 0. => -(-grew).min((end - self.view).max(0.)),
+            _ => grew.clamp(0., self.past.max(0.)),
+        }
     }
 
     /// The chat follows its end. Blank space below it is filled first, and what a running reply folds
     /// away leaves some, instead of pulling everything down. What is new then moves it up slowly.
     fn followed(&self, at: At, y: f64) -> Result<Laid, Step> {
-        // The message box took room from it, or gave some back. A text that is read from its beginning stays.
-        let grew = self.view - self.was_high;
-        let room = match self.end {
-            _ if self.was_high <= 0. || self.holds() || self.comes || self.looks => 0.,
-            // As much as it covers of the end, or as there is above to come back.
-            Some(end) if grew < 0. => -(-grew).min((end - self.view).max(0.)),
-            _ => grew.clamp(0., self.past.max(0.)),
-        };
-        let y = y + room;
+        let y = y + self.room();
         let before = self.end.unwrap_or(self.view);
         let laid = self.from(at, y, Blank::Any)?;
         let Some(end) = laid.end.filter(|end| *end <= self.view + HAIR) else {
@@ -752,7 +795,10 @@ impl Column {
         };
         let now = self.now.expect("a frame began");
         let step = glide.step(left.max(0.), self.view, now);
-        let step = step.filter(|_| !at_once);
+        // A page that was turning as nobody saw it has turned by now.
+        let is_back = |back: Back| back.unseen && back.frame == self.frame;
+        let turned = turn.is_some() && self.back.is_some_and(is_back);
+        let step = step.filter(|_| !at_once && !turned);
         let Some(own) = step else {
             // As good as there, where the end rests on a whole pixel of the display from now on.
             let laid = self.from(at, y - left.max(0.), Blank::UpTo(self.space))?;
@@ -774,6 +820,39 @@ impl Column {
             step,
             turn: turn.map(|turn| turn - own.by),
             begins,
+            ..laid
+        })
+    }
+
+    /// The chat where what is new leads it by itself, for a reader who was away as that came: nobody saw it set off
+    /// from where it `hung`, and what lies between the two is not laid out.
+    fn caught_up(&self, hung: Option<Spot>) -> Result<Laid, Step> {
+        let hung = hung.map(|(at, y)| (at, y + self.room()));
+        if let Some((at, y)) = hung {
+            self.ready(at.message)?;
+            // What its reader made room below stays where it is until that is filled, as long as any of it is there.
+            if self.space >= LEAST && y + self.known(at)? > 0. {
+                let laid = self.from(at, y, Blank::Any)?;
+                if laid.space > 0. {
+                    return Ok(Laid {
+                        following: true,
+                        ..laid
+                    });
+                }
+            }
+        }
+        let Some((begins, top)) = self.stops_at(hung)? else {
+            return self.at_its_end();
+        };
+        let is_answer = self.answer_at().is_some();
+        // One they saw that something has taken further up is read there.
+        let stays = hung.filter(|_| !is_answer && top <= BEGINS && !self.is_new(begins));
+        let (at, y) = stays.unwrap_or((begins, BEGINS));
+        let laid = self.from(at, y, Blank::UpTo(0.))?;
+        Ok(Laid {
+            // What a reply came to is read from here on, whatever comes after it.
+            following: !is_answer,
+            begins: Some(begins),
             ..laid
         })
     }
@@ -894,6 +973,12 @@ impl Column {
         let holds = begins.or(hung.map(|(at, _)| at));
         let holds = rows.find(|(at, _)| holds == Some(*at));
         self.anchor = holds.or(laid.rows.first()).copied();
+        // What came while its reader was away waits under a press, and has its time once that is over.
+        let presses = self.held || self.touch.is_some();
+        if let Some(back) = &mut self.back {
+            let until = back.until.unwrap_or(now + CATCHES_UP);
+            back.until = (!presses).then_some(until);
+        }
         (self.end, self.was_high) = (laid.end, self.view);
         self.space = laid.space;
         self.following = laid.following;

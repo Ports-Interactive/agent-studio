@@ -36,11 +36,11 @@ pub use changes::edited;
 pub use doing::doing_now;
 pub use ends::{can_end, end};
 pub use footer::{Parted, agents, asides, edited_by, edited_in};
-pub use kept::{gone_through, let_go, work as worked_out};
+pub use kept::{gone_through, let_go, work as worked_out, worked_before};
 pub use links::{failing, open as open_link};
 #[cfg(any(test, feature = "checks"))]
 pub use opened::open_everything;
-pub use opened::{arrived, came, generation, opened, opens};
+pub use opened::{arrived, came, comes, generation, opened, opens};
 
 use crate::{
     chat::Of,

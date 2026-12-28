@@ -209,6 +209,7 @@ impl Column {
             if let Some(before) = before.or(begun) {
                 now.insert(before, at);
             }
+            let since = before.or(begun).map_or(frame, |before| old[before].since);
             // What one presses may keep by itself what it opened, and only its row tells of that.
             let is_pressed = pressed.is_some_and(|pressed| before == Some(pressed.row));
             let before = before.map(|before| &old[before]);
@@ -227,6 +228,7 @@ impl Column {
                 known,
                 guess: before.is_none_or(|before| before.guess),
                 asked: if asked && !known { frame } else { 0 },
+                since,
                 frame: 0,
                 piece,
             });

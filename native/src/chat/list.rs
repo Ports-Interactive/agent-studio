@@ -777,6 +777,13 @@ impl Messages for Shown {
         work::arrived(id, cx)
     }
 
+    fn shows_all(&self, cx: &mut App) {
+        let last = self.chat.read(cx).messages.len().checked_sub(1);
+        if let Some(of) = last.and_then(|last| self.of(last, cx)) {
+            story::shows_all(&of, cx);
+        }
+    }
+
     fn found(&self, message: &SharedString, key: &SharedString, cx: &App) -> Option<Found> {
         self.finder.as_ref()?.read(cx).found(message, key)
     }

@@ -168,6 +168,20 @@ pub fn fold_above(of: &Of, first: &str, cx: &mut App) -> bool {
     did
 }
 
+/// Has the entries of the reply `of` that are drawn next be all there are, and what is new count its time from then:
+/// whoever reads it was away as they came. One nobody has seen yet has none that wait.
+pub fn shows_all(of: &Of, cx: &mut App) {
+    let Some(work) = work::worked_before(of, cx) else {
+        return;
+    };
+    let reads = &mut work.borrow_mut().reads;
+    reads.waits = None;
+    if reads.shown.take().is_some() {
+        // Its entries are made anew, and those say from when on.
+        work::comes(of, cx);
+    }
+}
+
 /// The entries that show now of `stretches`, and whether more wait for their time.
 pub fn paced(of: &Of, stretches: Vec<Stretch>, cx: &mut App) -> (Vec<Stretch>, bool) {
     let count: usize = stretches.iter().map(|stretch| stretch.items.len()).sum();

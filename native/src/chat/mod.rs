@@ -46,6 +46,8 @@ pub use instructions::show as show_instructions;
 pub use list::{beside, follow};
 pub use notes::open_chat;
 pub use page::ChatPage;
+#[cfg(feature = "checks")]
+pub use page::stands;
 pub use story::{addressed, agent_work, awaits, begins_with, path, told_from, writer};
 
 use crate::{

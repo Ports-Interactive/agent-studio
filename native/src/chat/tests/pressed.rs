@@ -28,7 +28,7 @@ fn wrote(lines: usize) -> Value {
 }
 
 /// What it says on the way.
-fn said(id: &str) -> Value {
+pub(super) fn said(id: &str) -> Value {
     json!({ "kind": "progress", "id": id, "revision": 1, "text": "The next ones take a while." })
 }
 
@@ -40,7 +40,7 @@ impl Shown<'_> {
         column.with(|column| column.length() - column.past() - high)
     }
 
-    fn moves(&mut self) -> bool {
+    pub(super) fn moves(&mut self) -> bool {
         self.column().with(|column| column.is_moving())
     }
 
@@ -64,7 +64,7 @@ impl Shown<'_> {
 
     /// It follows its end, and comes to it.
     #[track_caller]
-    fn comes_to_its_end(&mut self, after: &str) {
+    pub(super) fn comes_to_its_end(&mut self, after: &str) {
         assert!(self.follows(), "it stopped following after {after}");
         self.rests();
         let left = self.left();
@@ -164,7 +164,7 @@ fn click_at(position: Point<Pixels>, click_count: usize, cx: &mut VisualTestCont
 }
 
 /// A chat with a reply under way, at its end.
-fn running(cx: &mut TestAppContext) -> (Shown<'_>, String) {
+pub(super) fn running(cx: &mut TestAppContext) -> (Shown<'_>, String) {
     let workspace = json!({ "conversations": [long("one", 20)] });
     let mut shown = open(workspace, Place::Chat("one".into()), cx);
     let run = shown.send("one", "Go on");

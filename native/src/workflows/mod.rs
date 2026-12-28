@@ -13,7 +13,7 @@ mod graph;
 mod live;
 mod owned;
 mod page;
-mod pickers;
+pub mod pickers;
 mod preferences;
 mod presets;
 mod replies;

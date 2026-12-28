@@ -29,10 +29,23 @@ pub fn page_head(
     window: &Window,
     cx: &App,
 ) -> El {
+    head_of(vec![titled(name.into(), glyph)], acts, true, window, cx)
+}
+
+/// The same where something beside the page lies over its end, and ends with the window's own buttons.
+pub fn page_head_beneath(
+    name: impl Into<SharedString>,
+    glyph: Option<&str>,
+    acts: Vec<El>,
+    window: &Window,
+    cx: &App,
+) -> El {
+    head_of(vec![titled(name.into(), glyph)], acts, false, window, cx)
+}
+
+fn titled(name: SharedString, glyph: Option<&str>) -> El {
     let mark: Option<Child> = glyph.map(|name| icon(name, 15.).into());
-    let name = name.into();
-    let title = el("div.title")
+    el("div.title")
         .children(mark)
-        .child(el("b.named").role("heading").says(name.clone()).child(name));
-    head_of(vec![title], acts, true, window, cx)
+        .child(el("b.named").role("heading").says(name.clone()).child(name))
 }

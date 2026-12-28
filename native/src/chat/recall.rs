@@ -80,6 +80,17 @@ impl Recalls {
         }
     }
 
+    /// `chat` shows from where its message `message` begins as it is next opened, or at once where the
+    /// window holds it.
+    pub fn leads(&mut self, chat: &SharedString, message: &SharedString, cx: &mut Context<Self>) {
+        let place = Place::start_of(message.clone());
+        match &self.shown {
+            Some((shown, handle)) if shown == chat => handle.with(|column| column.go_back(place)),
+            _ => self.chats.entry(chat.clone()).or_default().place = Some(place),
+        }
+        cx.notify();
+    }
+
     /// `chat` shows its end when it is next opened.
     pub fn forget_place(&mut self, chat: &str) {
         if let Some(recall) = self.chats.get_mut(chat) {

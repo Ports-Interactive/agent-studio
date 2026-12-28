@@ -292,6 +292,22 @@ pub fn forget_place(chat: &str, cx: &mut App) {
     recalls.update(cx, |recalls, _| recalls.forget_place(chat));
 }
 
+/// Opens `chat` where its message `reply` begins, or at its end where that is gone.
+pub fn open_at(chat: &SharedString, reply: Option<&SharedString>, cx: &mut App) {
+    if let Some(reply) = reply {
+        let recalls = Recalls::of(cx);
+        recalls.update(cx, |recalls, cx| recalls.leads(chat, reply, cx));
+    }
+    crate::sidebar::open(chat, cx);
+}
+
+/// The message `chat` shows from as it is next opened, unless that is its end.
+#[cfg(test)]
+pub fn shows_from(chat: &str, cx: &mut App) -> Option<SharedString> {
+    let place = Recalls::of(cx).read(cx).place(chat);
+    place.map(|place| place.message)
+}
+
 /// Opens the menu of who answers, where another account takes the chat's next message.
 pub fn pick_account(cx: &mut App) {
     crate::composer::pick_account(cx);

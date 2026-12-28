@@ -378,6 +378,9 @@ impl Column {
         if rows.is_empty() {
             return Ok(None);
         }
+        if place.row.is_empty() {
+            return Ok(Some(((At { message, row: 0 }, place.offset), true)));
+        }
         // Its message keeps its own place, though never wholly above the view's top third.
         let height = self.groups[message].height;
         let offset = place.message_offset.max((self.view / 3. - height).min(0.));

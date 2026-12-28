@@ -90,12 +90,13 @@ fn every_control_of_a_new_chat_says_what_it_is() {
 }
 
 /// The pages the design's sample world shows.
-pub(super) const PAGES: [&str; 12] = [
+pub(super) const PAGES: [&str; 13] = [
     "now",
     "usage/limits",
     "usage/costs",
     "usage/time",
     "usage/computer",
+    "usage/context",
     "settings/accounts",
     "settings/agents",
     "settings/look",

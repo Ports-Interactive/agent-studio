@@ -68,7 +68,7 @@ what others need. An area draws nothing of another's: it calls it.
 | `viewers` | 12 | `FileViewer`, `ZoomableImage`, `TableView`, `DocumentView`, `ModelView`, `VideoView`, `AudioView`, `CompareView`, `SentFilesView`, `VisualizationView` |
 | `now` | the revamp | nothing of 1.x: what needs the user, works, waits and ended, answered in place, and what was read until it is put away |
 | `connections`, `settings` | 13 | `FleetManager` and its dialogs, `SettingsPage` and its cards: the pages of `Place::Settings` |
-| `usage` | 14 | `UsagePanel`, `QuotaBars`, `CostReport`, `TimeReport`, `limit-use.ts`, `pace.ts`; its `page` is `Place::Usage`: limits, costs, time and this computer |
+| `usage` | 14 | `UsagePanel`, `QuotaBars`, `CostReport`, `TimeReport`, `limit-use.ts`, `pace.ts`; its `page` is `Place::Usage`: limits, costs, time, this computer and, 2.0's own, what its agents are told |
 | `workflows` | 15 | `WorkflowView` and everything under it |
 | `reservations`, `resources`, `worktrees`, `comparisons`, `context`, `history`, `administration` | 16 | `ReservationsDialog`, `ResourcesDialog`, `ChatStart`, `ComparisonView`, `ModelContext`, `RewindDialog`, `ImportChats`, `WorkspaceAdministration`, … |
 

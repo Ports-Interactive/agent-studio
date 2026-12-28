@@ -954,7 +954,7 @@ pub fn draw(of: &Of, at: Option<&At>, window: &mut Window, cx: &mut App) -> Vec<
 
 /// The names of a text's links to other memories: `[[its-name]]`, and `[words](its-name.md)` as a list of
 /// memories has them. None of what stands in code.
-fn each_link(text: &str, mut take: impl FnMut(&str, Option<&str>) -> Option<String>) -> String {
+pub fn each_link(text: &str, mut take: impl FnMut(&str, Option<&str>) -> Option<String>) -> String {
     let is_name = |name: &str| {
         let own = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
         !name.is_empty() && name.chars().all(own)

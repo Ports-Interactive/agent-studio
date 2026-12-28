@@ -68,6 +68,7 @@ pub(crate) fn asked_as(name: &str) -> Option<&'static str> {
         "manage_repository" => "repository",
         "manage_pulls" => "pulls",
         "manage_memories" => "memories",
+        "manage_context_files" => "contextFiles",
         "read_project" => "project",
         "undo_files" => "undoFiles",
         "release_conversation" => "release",

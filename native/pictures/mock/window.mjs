@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'n
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
+import * as context from './context.mjs';
 import * as knew from './knew.mjs';
 import * as long from './long.mjs';
 import * as prints from './prints.mjs';
@@ -183,6 +184,7 @@ MORE.saw = { ...kinds([looked]), answers: saw.answers(world, (index) => picture(
 MORE.sawone = MORE.sawlist = MORE.sawlook = MORE.saw;
 /** The chat whose replies used skills and memories. */
 MORE.knew = { ...kinds([knew.chat(kind('one'))]), answers: knew.answers(world) };
+for (const name of Object.keys(context.PLACES)) MORE[name] = { answers: context.answers(world) };
 for (const name of ['knewread', 'knewall', 'knewmemory', 'knewskill', 'knewedit', 'knewlines']) MORE[name] = MORE.knew;
 const knows = (...steps) => ['knew', ['click', 'knew reply 2/after/wrote/chart-edges'], ['click', 'panel/back'], ...steps, ['away']];
 /** To the end of the accounts, where the buttons for more of them stand. */
@@ -255,6 +257,7 @@ const PLACES = {
   knewmemory: ['knew', ['click', 'knew reply 2/after/wrote/chart-edges'], ['away']],
   knewskill: ['knew', ['click', 'knew reply 2/after/skill/svg-art'], ['away']],
   knewedit: ['knew', ['click', 'knew reply 2/after/wrote/chart-edges'], ['click', 'memory/edit'], ['away']],
+  ...context.PLACES,
   prints: [chat('tide')],
   printed: [chat('tide'), ['wait', 3000], ['click', prints.lineOf(printing)], ['away']],
   history: [chat('tide'), ['click', 'list/history']],

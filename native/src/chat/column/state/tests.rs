@@ -4106,6 +4106,23 @@ fn a_reader_comes_back_to_where_they_were() {
     assert!(closed.follows());
 }
 
+/// What leads to a reply shows it from where it begins, and waits for nothing more of it.
+#[test]
+fn a_message_is_gone_to_where_it_begins() {
+    let mut chat = Chat::new(60);
+    chat.says("m30", &["r30", "deep", "deeper"]);
+    chat.frame();
+    chat.column.go_back(Place::start_of("m30".into()));
+    chat.frame();
+    assert_eq!(chat.at("r30"), 40.);
+    chat.scroll(60.);
+    let at = chat.at("deep");
+    chat.says("m30", &["r30", "deep", "deeper", "deepest"]);
+    chat.column.look_again();
+    chat.frame();
+    assert_eq!(chat.at("deep"), at);
+}
+
 #[test]
 fn the_thumb_stays_under_the_pointer_while_heights_are_found() {
     let mut chat = Chat::new(1000);

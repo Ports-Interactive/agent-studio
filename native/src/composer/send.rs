@@ -16,9 +16,9 @@ use super::{
 use crate::{
     format, history,
     model::{
-        Chat, HasModel, Letter, Location, Mention, Message, Place, Provider, Reading, Row, Scratch,
-        Sent, SkillReference, Status, names, naming, new_id, replies::Sends, settings::Worktree,
-        settings::list_of, user_message,
+        Chat, ChatSettings, HasModel, Letter, Location, Mention, Message, Place, Provider, Reading,
+        Row, Scratch, Sent, SkillReference, Status, names, naming, new_id, replies::Sends,
+        settings::Worktree, settings::list_of, user_message,
     },
     sidebar,
     workflows::{self, Begun},
@@ -365,6 +365,44 @@ pub fn begin(scratch: &Scratch, starts: Starts, post: Post, cx: &mut App) -> Sha
     })
     .detach();
     chat
+}
+
+/// A chat that begins beside what the window shows, called `title`, with its first message.
+pub struct Begins {
+    pub location: Location,
+    pub settings: ChatSettings,
+    pub title: SharedString,
+    pub text: String,
+}
+
+/// Begins a chat of its own while the window stays where it is, and answers with it whether it was kept. One
+/// nothing can keep is told of and is none.
+pub fn begin_beside(begins: Begins, cx: &mut App) -> (SharedString, Task<bool>) {
+    let scratch = Scratch {
+        location: Some(begins.location),
+        settings: begins.settings,
+        ..Scratch::default()
+    };
+    let post = Post::of(&begins.text);
+    let (mut head, letter) = opening(&scratch, Starts::default(), None, &post);
+    head.insert("title".into(), json!(begins.title));
+    // It has its name, which no model is asked for.
+    head.insert("titleStatus".into(), "generated".into());
+    let workspace = cx.model().workspace.clone();
+    let chat = workspace.update(cx, |workspace, cx| workspace.add_chat(head, cx));
+    let sent = deliver(&chat, letter, cx);
+    let begun = chat.clone();
+    let kept = cx.spawn(async move |cx| {
+        let Ok(Sent::Unkept { why }) = sent.await else {
+            return true;
+        };
+        cx.update(|cx| {
+            workspace.update(cx, |workspace, cx| workspace.unmake(&begun, cx));
+            tell(unsent(&why), cx);
+        });
+        false
+    });
+    (chat, kept)
 }
 
 /// The chat `chat` could not be saved with its first message. It is the new chat `scratch` again, with

@@ -183,6 +183,20 @@ pub struct Place {
     message_offset: f64,
 }
 
+impl Place {
+    /// Where the message `message` begins, a little below the top of the view.
+    pub fn start_of(message: SharedString) -> Self {
+        Self {
+            message,
+            row: SharedString::default(),
+            text: None,
+            folds: false,
+            offset: 40.,
+            message_offset: 40.,
+        }
+    }
+}
+
 /// Where the next frame goes, when that is not where the last one was.
 #[derive(Clone, Debug, PartialEq)]
 enum Goes {

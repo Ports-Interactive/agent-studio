@@ -286,6 +286,7 @@ fn everything(cx: &mut App) -> Vec<Found> {
     all.push(usage("Usage: costs", "chart-column", "costs"));
     all.push(usage("Usage: time", "clock", "time"));
     all.push(usage("Usage: this computer", "cpu", "computer"));
+    all.push(usage("Usage: context", "layers", "context"));
     for flow in workflows::listed(cx) {
         let to = Place::Workflow(flow.id.clone());
         let icon = if flow.dynamic { "target" } else { "workflow" };

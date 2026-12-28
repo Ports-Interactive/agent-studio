@@ -8,6 +8,7 @@ use crate::{
     model::{HasModel, Place},
     panels::{self, Beside},
     testing::{place, settle},
+    usage::many_files,
     web::tests::Browsing,
 };
 use gpui_kit::{
@@ -327,6 +328,33 @@ fn a_place_shows_as_it_stays_from_its_first_frame(cx: &mut TestAppContext) {
 }
 
 /// One reads and shows what a panel holds as the panel opens.
+/// So does what a computer's agents are told, which its page asks for as it is first gone to.
+#[gpui_kit::test]
+fn what_agents_are_told_shows_as_it_stays(cx: &mut TestAppContext) {
+    let full = workspace("full");
+    let chat = full["conversations"][0]["id"].as_str().unwrap().to_owned();
+    let chat = Place::Chat(chat.into());
+    let (staged, cx) = open(full, Place::NewChat, cx);
+    staged.answers("manage_context_files", |_| Ok(many_files(300)));
+    cx.update(|_, cx| {
+        let frame = cx.model().frame.clone();
+        frame.update(cx, |frame, _| frame.usage = "context".into());
+    });
+    let mut tour = Tour::new(cx);
+    tour.goes(&chat);
+    tour.faults.clear();
+    for place in [
+        &Place::Usage,
+        &chat,
+        &Place::Usage,
+        &Place::Now,
+        &Place::Usage,
+    ] {
+        tour.goes(place);
+    }
+    tour.ends();
+}
+
 #[gpui_kit::test]
 fn a_panel_opens_as_it_stays(cx: &mut TestAppContext) {
     let full = workspace("full");

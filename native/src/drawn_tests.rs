@@ -11,6 +11,7 @@ use crate::{
     shell::Shell,
     testing::{button, place, settle, shapes, stage},
     ui::{self, Measures, drawn, icon, kept, made_of, measured, scroll_box, sliding_but_for},
+    usage,
 };
 use gpui_kit::{
     App, AppContext as _, IntoElement as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
@@ -167,11 +168,13 @@ fn turned(at: Point<Pixels>, by: f32, cx: &mut VisualTestContext) -> BTreeMap<St
 /// A page that scrolls moves its parts as they were drawn, whatever shows on it.
 #[gpui_kit::test]
 fn scrolling_a_page_draws_none_of_its_parts(cx: &mut TestAppContext) {
-    let (_, cx) = over(sample("world"), Place::Now, cx);
+    let (staged, cx) = over(sample("world"), Place::Now, cx);
+    staged.answers("manage_context_files", |_| Ok(usage::many_files(300)));
     let pages = [
         ("now", "now"),
         ("usage/limits", "usage/limits"),
         ("usage/costs", "costs"),
+        ("usage/context", "usage/context"),
         ("settings/accounts", "settings"),
     ];
     for (page, holds) in pages {

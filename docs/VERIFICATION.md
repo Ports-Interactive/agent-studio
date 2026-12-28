@@ -1,5 +1,31 @@
 # Verification — 2026-09-08
 
+## How long something took keeps its room beside a long name, on 2.0 — 2026-12-28
+
+The user, with a picture of two steps of a reply whose times stood in two lines and in four: "I noticed these cases where the time doesn't has space on the right and it gets stretched"
+
+- Cause: the name of a step kept all of its width, and everything in the window may be narrower than its longest word (`.as * { min-width: 0 }`), so the time beside it got what was left. It broke into lines, then into letters, and a name longer than the line put it out of the chat. Agents call the steps of their plans by whole sentences, which no sample does.
+- Where else, found by drawing 148 places of the sample world twice, as it is and with every name, title and command made long, and comparing what stands beside them:
+  - broken as the user's: the time on the card of a started chat, those of Longest calls, and those of the steps under Time and cost;
+  - under one another: the word and the time of what runs now and of each call in a list of them, and how a read that failed went;
+  - out of their place: what a sub-agent with a long name does, the links under Details, and the facts of the card over a chat's row;
+  - labels under Details, by a branch as long as those of worktrees: "Branc h", "Worktr ee".
+- Change, nearly all of it in `native/look/window.css`:
+  - A time gives way to nothing. In the heading of a step what that came to does first, then its name. In a line of the work it is the command or the path, then how that did against the last time, then what it was for, then how much it brought or that it failed, then its own word, and the numbers of lines an edit changed last, which stand in two lines first. Who answers gives up the clock first, then the end of a long name. What is cut ends with "…".
+  - Two texts either of which can be long, as a chat's title and what it does, have half of the line each at least (`.both`).
+  - A number stands below its label where a line has no room for both, a link ends with the panel, and a step's dot stays round.
+- Found on the way: what gives way first did so ten thousand times as much as the rest, or four thousand, which left the rest up to a tenth of a pixel short, and a hair is enough for a text to be cut. So the description of a command and the title of a chat lost their last letters beside something that had room to give. It is a million times now. A command without a description ended in the middle of a letter, and ends with "…".
+- Reviewed by GPT-6.3-Astra at max reasoning, from the request, the picture and the diff, and again after each round of mends, with some 600 pictures of its own. Mended, and held by tests since but for the model name:
+  - As before this change: the card of a started chat that runs a long command showed nothing but that command; "49m 46s faster than last time" put the time of a failed command out of a narrow chat, and so did the lines an edit added and removed; and which lines were read, or how many places were found, lost their last digits unseen.
+  - Of the versions in between: a step called by one long word lay over its time under Time and cost; a label beside a long number came down to one letter a line, and then the number lost its end; the folder went from the card over a chat's row where the computer had a long name; short words were cut for a hair's breadth in All work; and a long model name ran out of a narrow chat.
+  - The tests did not see a time that had left the chat, one below its name, one text on another, nor a card without its title.
+- Left as they are, in a chat under some 200 pixels, as beside a sidebar and a panel at their widest in half a small screen: a time leaves the heading of its step below 130 pixels, and a card of 95; an ellipsis without room for itself is cut; and a long model name ends up to eight pixels early, by the gap of a clock that is gone. A computer or an account with a name of a hundred letters is cut where it names a chat's place.
+- Tests: three more of the whole window. One draws it with short names, with sentences and with single words of a hundred letters, in 24 sizes and arrangements, and holds every time to its line, its place and its whole width, and the others to what they are beside a short name; one goes through 95 widths for the order in which texts give way. Over the sheets from before all three fail. With one of the two rules for what was reported taken out, the first names 99 places, or 55. 37 parts of the sheets were taken out one at a time, and a test noticed all but two: that a call gives up its word before the numbers of lines, which the window's list of drawn texts does not hold, and that a long model name ends with "…". Pictures show both.
+- The sample world, with its short names, is drawn as before: 55 of 103 places pixel for pixel, the others but for the head of a chat, whose project is whole now, the "…" of long commands and a few faint edge pixels of letters.
+- Checks on Windows 11, beside other chats' builds: all 2,100 tests of `native`, 24 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; and the unit tests that read documents, rules and sheets. Pictures at 460 to 1500 pixels, in the looks Pixels, Terminal and Paper, with letters of 13 to 24 pixels.
+- Choices of mine, not confirmed: the order in which texts give way, and that a number takes the line below its label.
+- Not exercised: a real window or a Mac. The page a phone uses keeps its times already.
+
 ## The badge on the app's icon is amber while a chat waits for an answer, on 2.0 — 2026-12-27
 
 Shown five ways to count and four looks (the entry below), the user picked: "1A with the amber for the questions/waiting you".

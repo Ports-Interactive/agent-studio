@@ -131,11 +131,13 @@ impl Shell {
             .flip(own.side.at == Edge::Right)
             .draw(window, cx)
         });
-        el("div.side-box")
-            .key("side-box")
-            .class_if(hidden && !fit.phone(), "drawer")
-            .put(self.sidebar.clone())
-            .children(edge)
+        let own = el("div.side-box").key("side-box");
+        let own = match hidden && !fit.phone() {
+            // It lies over the page, whose head would take the presses on what is in it for the window's.
+            true => own.class("drawer").occlude(),
+            false => own,
+        };
+        own.put(self.sidebar.clone()).children(edge)
     }
 }
 

@@ -14,7 +14,7 @@ use crate::{
     workflows, worktrees,
 };
 use gpui_kit::{
-    App, AppContext as _, Entity, SharedString, Subscription, Window,
+    App, AppContext as _, Entity, MouseButton, MouseDownEvent, SharedString, Subscription, Window,
     base::input::{InputEvent, InputState},
     prelude::*,
 };
@@ -246,6 +246,25 @@ fn drawn(
     let phone = Fit::of(window).phone();
     let tabbed = frame::tabbed(window, cx);
     let own = cx.own();
+    let id = row.id.clone();
+    let asks = move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+        let id = id.clone();
+        menu_here("chat", event.position).label("Chat").open(
+            move |window, cx| sidebar::chat_menu(&id, None, Some("header"), window, cx),
+            window,
+            cx,
+        );
+    };
+    // The system takes a press for one on the bar wherever that shows through, and moves the window by it: a control
+    // shuts the bar out, and so opens the menu of the other button itself. While something is dragged over the window
+    // nothing is pressed, and the chat takes that wherever it is dropped.
+    let dragged = cx.has_active_drag();
+    let reached = |control: El| match dragged {
+        true => control,
+        false => control
+            .occlude()
+            .on_mouse_down(MouseButton::Right, asks.clone()),
+    };
     let works = works(row, cx);
     let project = own.head_project.then(|| {
         let words = match works.computer.as_ref().filter(|_| !phone) {
@@ -277,17 +296,12 @@ fn drawn(
                 });
             })
     });
+    let chips = (!phone && runs.is_none()).then(|| chips(row, cx));
     let title = el("div.title")
-        .children(project)
+        .children(project.map(reached))
         .children(slash)
-        .child(name)
-        .children(
-            (!phone && runs.is_none())
-                .then(|| chips(row, cx))
-                .into_iter()
-                .flatten(),
-        );
-    let id = row.id.clone();
+        .child(reached(name))
+        .children(chips.into_iter().flatten().map(reached));
     let list: Vec<String> = match phone {
         true => vec!["more".into(), "panel".into()],
         false => own.head.clone(),
@@ -303,21 +317,15 @@ fn drawn(
         .flatten()
         .map(|own| ("run".to_owned(), Some(own)));
     let bar = customize::bar(Bar::Head, runs.chain(own).collect(), cx);
+    let back = (!tabbed).then(|| to_list(window, cx)).flatten();
     let whole = el("header.head").key("chat/head");
     customize::part(whole, "header", 0, true)
         .drags_window()
-        .children((!tabbed).then(|| to_list(window, cx)).flatten())
+        .children(back.map(reached))
         .child(title)
-        .child(bar)
+        .child(reached(bar))
         .children((!tabbed).then(|| window_keys(window)).flatten())
-        .on_mouse_down(gpui_kit::MouseButton::Right, move |event, window, cx| {
-            let id = id.clone();
-            menu_here("chat", event.position).label("Chat").open(
-                move |window, cx| sidebar::chat_menu(&id, None, Some("header"), window, cx),
-                window,
-                cx,
-            );
-        })
+        .on_mouse_down(MouseButton::Right, asks)
 }
 
 /// What it belongs to: its branch, the chat that started it, the workflow or the comparison it is of.

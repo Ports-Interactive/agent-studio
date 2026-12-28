@@ -1,8 +1,10 @@
 //! What another program drags over the window: text, which goes into the field under the pointer or the
 //! message being written, and the pictures of a browser's page.
 use super::*;
+use crate::look;
 use gpui_kit::{
     ExternalImages, ExternalOffer, ExternalText, FileDropEvent, Image, ImageFormat, InputEvent,
+    size,
 };
 
 /// A picture of one pixel.
@@ -66,6 +68,28 @@ fn dropped_text_goes_where_it_is_dropped_or_into_the_message(cx: &mut TestAppCon
     assert!(shown.drags(text(" more"), "messages"));
     shown.drops("messages");
     assert!(shown.reads("MultilineTextInput Message One more"));
+    // The buttons in its head are as much of the chat.
+    for (name, says) in [
+        ("name", "One more."),
+        ("more", "One more.."),
+        ("side-panel", "One more..."),
+    ] {
+        assert!(shown.drags(text("."), name), "{name} takes nothing");
+        shown.drops(name);
+        assert!(shown.reads(&format!("MultilineTextInput Message {says}")));
+    }
+    // So is what shows the list, where the sidebar is hidden and in a narrow window.
+    shown.cx.update(|_, cx| {
+        look::set("side.kind", "hidden", cx);
+        look::set("top.tabs", false, cx);
+    });
+    for (wide, says) in [(1400., "One more...."), (560., "One more.....")] {
+        shown.cx.simulate_resize(size(px(wide), px(900.)));
+        settle(shown.cx);
+        assert!(shown.drags(text("."), "to-list"), "{wide} wide");
+        shown.drops("to-list");
+        assert!(shown.reads(&format!("MultilineTextInput Message {says}")));
+    }
 }
 
 #[gpui_kit::test]

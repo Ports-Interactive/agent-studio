@@ -467,6 +467,7 @@ impl Page {
         let focus = flow.name.clone();
         let name = el("input.named.flow-name")
             .key("flow-name")
+            .occlude()
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 cx.stop_propagation();
                 focus.focus_handle(cx).focus(window, cx);

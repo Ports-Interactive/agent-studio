@@ -1,5 +1,39 @@
 # Verification — 2026-09-08
 
+## Every scrollbar can be taken by the pointer, on 2.0 — 2026-12-28
+
+The user, with a picture of two lines a command printed and the bar beneath them: "I noticed I can't scroll many parts of the app, the movement I hover the scrollbar, the scrollbar disappears"
+
+- Two causes, both of the redesign:
+  - What is a little wider than its box (short output, the lines a file was changed in, the first rows of a table, a path, a comparison's columns, the tabs in a head) shows its bar with the pointer alone. It did so by GPUI's `group_hover`, and the bar's own area stops the pointer for all that lies beneath it, the box among that. So the bar went as the pointer came onto it, and with it all that heard a press there.
+  - The edges that are dragged to make the sidebar and the side panel wider lay over both sides by five pixels, and so over four of the six pixels of the bar beside them: the sidebar's, and the chat's while the side panel is open. A press there resized. In 1.x the edge of the panel lies within the panel.
+- Change:
+  - A bar that comes with the pointer looks for that by itself (`ScrollsBy::comes`, `native/src/ui/scroll.rs`): it shows wherever the wheel would turn the box, on the bar too, and while it is held, wherever the pointer goes.
+  - An element keeps the look it has with the pointer while that is on anything in it, as in a page (`native/markup/src/el.rs`). A box's Copy and the actions under a reply went as well while the pointer was on a bar in them, and the edges never showed the line the design gives them.
+  - The edges take one pixel of the part at their left and five of that at their right, six in all, where they had ten. Their line is where it was.
+  - Beneath one long line Copy lay over the end of the bar, which is most of what there is to take of a short one. The bar lies over Copy now, and the rest of Copy copies as before.
+- Found on the way, and mended:
+  - A double click on an edge sets it back, as its own words say and 1.x does. Nothing had heard it.
+  - An edge that was pressed and let go of before the next frame stayed held, and went with the pointer.
+  - A chat that goes along with its reply went on while a bar, a button or a page in it was held, and took it away from under the pointer. It is held now for as long as any button of the mouse is down in it.
+  - A press held beside a thumb pages until the thumb is under the pointer. With the pointer still it went to the end.
+- Reviewed by GPT-6.3 Astra at max reasoning, from the request and the diff, and four times more after the mends of that: nine findings, ten, ten, five and two. Some of them the mends had brought: the edge, moved, covered the first arrow of a bar across the panel, the chat's own bar had messages show their actions, and a press with Control on a Mac held a chat until the pointer moved. All are mended but these, each as it was before and rare:
+  - With the pointer still while the wheel turns, a row that slides as it was drawn takes its bar along until it rests, some three frames later. The actions under a reply go to the message under a still pointer once that moves.
+  - A bar in a chat that is taken within the 0.2 s in which that still glides from a turn of the wheel goes along until the glide is over.
+  - A chat that is come back to goes on at once for half a second, also while its thumb is held.
+  - Windows gives up following the pointer out of the window as a second button comes up.
+  - The edge still covers one pixel of the tip of an arrow.
+  - A bar that a key has hidden takes a press where it was, if a chat glides at that moment.
+- Checks on Windows 11, beside other chats' builds:
+  - Real windows on a desktop nobody sees, with the mouse's own messages (`native-web-smoke.mjs`, all but `photo` and `pace`): in `whole` the pointer goes straight onto the bar, which shows then and not before, takes it along though it leaves the box, and once it is let go of the bar is gone. `native-window-smoke.mjs`, and `native-follow-smoke.mjs` with two real replies of Claude.
+  - `pages` failed 3 of 11 times on a computer at its limit ("the artifact's scroll never came"), so it ran in turns with 2.0 as it was: calm, 12 of 12 and 17 of 17 went well, and beside the whole suite 5 of 5 and 4 of 5. It is the check that is short of time.
+  - `shell_tests/bars.rs` goes onto the bars of the sample's chats, pages and a workflow, at both ends and in the middle, and asks each whether it has the pointer. With the edges where they were, the sidebar's says no.
+  - Each part of the mend was taken out in turn, 24 in all, and a test failed each time.
+  - `native`: 2,143 tests, 25 opt-in ones ignored; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`.
+  - All 135 places of the pictures before and after the change of what an element looks like under the pointer: no pixel differs, the pointer resting on something in many of them.
+- Choices of mine, not confirmed: the edges are six pixels wide where they were ten, and the bar lies over Copy rather than Copy over the bar.
+- Not exercised: a Mac, and a touch screen, on which nothing shows with the pointer.
+
 ## How long something took keeps its room beside a long name, on 2.0 — 2026-12-28
 
 The user, with a picture of two steps of a reply whose times stood in two lines and in four: "I noticed these cases where the time doesn't has space on the right and it gets stretched"

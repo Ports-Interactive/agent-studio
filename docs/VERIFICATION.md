@@ -1,5 +1,16 @@
 # Verification — 2026-09-08
 
+## The badge on the app's icon is amber while a chat waits for an answer, on 2.0 — 2026-12-27
+
+Shown five ways to count and four looks (the entry below), the user picked: "1A with the amber for the questions/waiting you".
+
+- Change (`native/src/badge.rs`, `badge/drawn.rs`, `native/src/sidebar/waiting.rs`): one number of all that waits, as it was built that evening, and amber, the color of what needs its user in the window, while something of it waits for an answer: a question, a plan to approve or an MCP form, of the chat, of one its agent started or of any run of a comparison, and a workflow that asks. It stays until that is answered, seen or not. Else the badge is blue while something was never read, what failed too, and dark once all was. Assistive technology hears what it says, such as 54 chats waiting, 1 needs your answer, 3 unread.
+- What remembered which questions had been on screen is gone with it: nothing goes by that any more.
+- On the real taskbar (`badge::tests::the_taskbar_shows_it`): amber, blue, blue again after its window was hidden as in the tray and shown, dark, and gone.
+- GPT-6.3 Astra reviewed it at max reasoning, from the pick and the diff, and found nothing wrong in what the app does. A test had held the amber against itself, and a document said the sidebar always shows the badge's number, which that of 2.0 does not: both mended.
+- Checks before the push, on Windows 11 beside other chats' builds: the window's 2,097 tests, 24 opt-in ones left out; Clippy with warnings denied on every target, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; and the 54 unit tests of the page that read these documents or count chats.
+- Mine, not confirmed: a failed reply is not amber. It needs its user as well, but asks nothing.
+
 ## The badge on the app's icon is back, blue while a chat was never read, on 2.0 — 2026-12-27
 
 The user, with a picture of the app's button on the taskbar: "I noticed the app doesn't has the badge on the app icon anymore, can you fix that? Experiment using a blue color for when there is a never read chat and gray/dark when there is a read pending chat".

@@ -222,26 +222,29 @@ fn what_is_chosen_shows_at_once_and_can_be_taken_back(cx: &mut TestAppContext) {
 fn the_buttons_of_a_bar_are_dragged_in_the_window(cx: &mut TestAppContext) {
     let cx = window(cx);
     customize("composer", cx);
-    // One that shows nowhere is pressed into its bar.
-    click("tray/templates", cx);
     assert_eq!(own(cx).tools, ["plus", "templates"]);
+    // One that shows nowhere is pressed into its bar.
+    click("tray/attach", cx);
+    assert_eq!(own(cx).tools, ["plus", "templates", "attach"]);
     // Another is dragged between them.
-    let from = place("tray/attach", cx).unwrap().center();
+    let from = place("tray/mode", cx).unwrap().center();
     let to = place("piece/templates", cx).unwrap();
     drag(from, point(to.left() + px(2.), to.center().y), cx);
-    assert_eq!(own(cx).tools, ["plus", "attach", "templates"]);
+    assert_eq!(own(cx).tools, ["plus", "mode", "templates", "attach"]);
     // One goes behind the others, out of its bar where it is let go of elsewhere, and by its cross.
     let from = place("piece/plus", cx).unwrap().center();
-    let last = place("piece/templates", cx).unwrap();
+    let last = place("piece/attach", cx).unwrap();
     drag(from, point(last.right(), last.center().y), cx);
-    assert_eq!(own(cx).tools, ["attach", "templates", "plus"]);
-    let from = place("piece/templates", cx).unwrap().center();
+    assert_eq!(own(cx).tools, ["mode", "templates", "attach", "plus"]);
+    let from = place("piece/attach", cx).unwrap().center();
     drag(from, from - point(px(0.), px(300.)), cx);
-    assert_eq!(own(cx).tools, ["attach", "plus"]);
-    let piece = place("piece/attach", cx).unwrap().center();
-    cx.simulate_mouse_move(piece, None, Modifiers::default());
-    settle(cx);
-    click("piece/attach/away", cx);
+    assert_eq!(own(cx).tools, ["mode", "templates", "plus"]);
+    for piece in ["mode", "templates"] {
+        let at = place(&format!("piece/{piece}"), cx).unwrap().center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        settle(cx);
+        click(&format!("piece/{piece}/away"), cx);
+    }
     assert_eq!(own(cx).tools, ["plus"]);
     // What is only pressed does what it does.
     let plus = place("piece/plus", cx).unwrap().center();

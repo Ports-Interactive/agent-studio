@@ -174,6 +174,7 @@ fn the_keyboard_goes_through_the_window_as_it_reads(cx: &mut TestAppContext) {
         "Button Go to a moment of this reply",
         "MultilineTextInput Message",
         "Button Add",
+        "Button Templates",
         "Button Personal, Opus, Default reasoning",
         "Splitter Width of the side panel",
         "Tab Work",

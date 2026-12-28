@@ -12,7 +12,7 @@ const DEFAULT = {
   top: { tabs: true },
   head: ['pr', 'archive', 'more', 'panel'], headProject: true,
   chat: { width: 'normal', mine: 'bubble', marks: 'print', work: 'read', live: 'card', thoughts: 'plain', folds: 'steps', strip: true },
-  composer: 'tall', tools: ['plus'], engine: 'one', limits: 'line', fable: 'always',
+  composer: 'tall', tools: ['plus', 'templates'], engine: 'one', limits: 'line', fable: 'always',
   panel: { open: true, at: 'right', width: 400, high: 320, made: { width: 400, high: 320 } }, tabs: ['work', 'changes', 'memory', 'results', 'details'], tiles: ['context', 'limits', 'time', 'changes'],
   now: { kind: 'columns', computer: true, accounts: true, feed: true },
   foot: ['meters', 'usage', 'gap', 'settings'],

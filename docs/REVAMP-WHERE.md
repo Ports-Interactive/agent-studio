@@ -75,7 +75,8 @@ be lost on the way: a part is done once each of its lines works.
 |---|---|
 | Build or Plan | + menu, Shift Tab, and a chip while it plans |
 | Fast | The one button by Send |
-| Compare, Images, Templates, Branch and worktree | + menu; pasting, dropping and / stay |
+| Templates | A button beside +, and in its menu |
+| Compare, Images, Branch and worktree | + menu; pasting, dropping and / stay |
 | Model and Reasoning | The one button by Send |
 | Steer, disabled until you write | Comes once you write |
 | Persistent mode, the last step of Reasoning | Stays the last step, in the one button by Send |

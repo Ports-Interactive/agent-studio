@@ -279,9 +279,10 @@ fn a_chat_that_was_read_stays_until_it_is_put_away(cx: &mut TestAppContext) {
     assert_eq!(column("done", cx), [""; 0]);
     assert_eq!(column("read", cx), ["ends", "fails", "stops", "rests"]);
     is_read("Move Name the store to history", cx);
-    // They are no news still: neither the line that leads here nor the app's icon counts them.
+    // They are no news still: the line that leads here counts none, and the app's icon has them as read.
     is_read("Now, 0 need you, 0 working, 0 waiting, 0 finished", cx);
-    assert_eq!(cx.update(|_, cx| sidebar::pending(cx)), 0);
+    let waiting = cx.update(|_, cx| *sidebar::waiting_chats(cx).read(cx));
+    assert_eq!((waiting.unread, waiting.read), (0, 4));
     assert_eq!(silent(cx), Vec::<String>::new());
     assert_eq!(dead(cx), Vec::<String>::new());
 

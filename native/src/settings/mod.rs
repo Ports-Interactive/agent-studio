@@ -32,7 +32,7 @@ use crate::{
     administration, connections, frame,
     kit::{Child, El, el, icon, scrolled_by, standing, typed},
     model::HasModel,
-    palette::SETTINGS,
+    palette::{SETTINGS, SINGLE},
     ui::{container_width_of, draws, made_of},
 };
 use gpui_kit::{
@@ -43,6 +43,8 @@ use gpui_kit::{
 };
 use std::collections::HashMap;
 
+/// A page of the list: its id, its name, its icon, and the words it is found by beside its name.
+type Page = (&'static str, &'static str, &'static str, &'static str);
 /// A part of a page, by its name.
 type Part = (&'static str, AnyView);
 
@@ -78,7 +80,6 @@ fn parts_of(id: &str, window: &mut Window, cx: &mut App) -> Vec<Part> {
             ("background", background::Background::new(cx).into()),
             ("reservations", reservations::Reservations::new(cx).into()),
             ("worktrees", worktrees::Worktrees::new(cx).into()),
-            ("updates", AppUpdates::new(cx).into()),
             ("cli-updates", cli_updates::CliUpdates::new(cx).into()),
         ],
         "data" => vec![
@@ -88,18 +89,26 @@ fn parts_of(id: &str, window: &mut Window, cx: &mut App) -> Vec<Part> {
                 workspace_data::WorkspaceData::new(cx).into(),
             ),
         ],
-        "about" => vec![("about", about::About::new(cx).into())],
+        "about" => vec![
+            ("updates", AppUpdates::new(cx).into()),
+            ("about", about::About::new(cx).into()),
+        ],
         _ => vec![("accounts", connections::accounts(window, cx))],
     }
 }
 
-/// The pages whose name or words hold `sought`.
-fn found(sought: &str) -> Vec<&'static (&'static str, &'static str, &'static str, &'static str)> {
+/// The pages whose name or words hold `sought`, or where none do those with a setting whose name does.
+fn found(sought: &str) -> Vec<&'static Page> {
     let sought = sought.trim().to_lowercase();
     let holds = |text: &str| text.to_lowercase().contains(&sought);
-    let all = SETTINGS.iter();
-    all.filter(|(_, name, _, words)| holds(name) || holds(words))
-        .collect()
+    let pages = |holds: &dyn Fn(&Page) -> bool| -> Vec<&'static Page> {
+        SETTINGS.iter().filter(|page| holds(page)).collect()
+    };
+    let named = pages(&|(_, name, _, words)| holds(name) || holds(words));
+    if !named.is_empty() {
+        return named;
+    }
+    pages(&|(id, ..)| SINGLE.iter().any(|(name, on)| on == id && holds(name)))
 }
 
 impl Settings {

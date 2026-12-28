@@ -1,0 +1,416 @@
+//! What waits for the user, as the badge on the app's icon tells of it: how many chats and runs, and which of them
+//! say something they have never read.
+use super::*;
+use crate::{sidebar, testing::click};
+use std::{cell::Cell, rc::Rc};
+
+/// How many wait unread, and how many read.
+fn waits(cx: &mut VisualTestContext) -> (usize, usize) {
+    let waiting = cx.update(|_, cx| *sidebar::waiting_chats(cx).read(cx));
+    (waiting.unread, waiting.read)
+}
+
+/// The user goes to another program, and comes back.
+fn leaves(cx: &mut VisualTestContext) {
+    cx.deactivate_window();
+    settle(cx);
+}
+
+fn comes_back(cx: &mut VisualTestContext) {
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
+}
+
+fn asks(run: &str, id: &str, status: &str, staged: &Staged, cx: &mut VisualTestContext) {
+    let revision = if status == "pending" { 1 } else { 2 };
+    let question = json!({ "id": id, "revision": revision, "status": status, "questions": [
+        { "id": "a", "header": "", "question": "Which?", "multiSelect": false,
+            "options": [{ "label": "One", "description": "" }] }] });
+    staged.says(
+        run,
+        vec![json!({ "kind": "question", "question": question })],
+    );
+    settle(cx);
+}
+
+/// Two chats at work, one at rest and one of History, with the chat `shown` open.
+fn four<'a>(shown: &str, cx: &'a mut TestAppContext) -> (Staged, &'a mut VisualTestContext) {
+    let chats = vec![
+        running("first", "First task", "14:50", json!({})),
+        running("second", "Second task", "14:40", json!({})),
+        chat("rests", "At rest", "14:00", json!({})),
+        chat("gone", "Put away", "13:00", json!({ "archived": true })),
+    ];
+    open(workspace(chats, json!({})), shown, cx)
+}
+
+#[gpui_kit::test]
+fn every_chat_in_use_waits_until_it_works_or_is_put_away(cx: &mut TestAppContext) {
+    let (staged, cx) = four("rests", cx);
+    assert_eq!(waits(cx), (0, 1), "neither those at work nor History's");
+    staged.ends("first-run", "complete");
+    staged.ends("second-run", "error");
+    settle(cx);
+    assert_eq!(waits(cx), (2, 1), "one that failed as well");
+    click("chat:second", cx);
+    assert_eq!(waits(cx), (1, 2));
+    click("chat:first", cx);
+    assert_eq!(waits(cx), (0, 3), "reading one leaves it there");
+    cx.update(|_, cx| crate::composer::say(&"second".into(), "Again", cx));
+    settle(cx);
+    assert_eq!(waits(cx), (0, 2), "it works again");
+    cx.update(|_, cx| _ = sidebar::archive(&"rests".into(), cx));
+    settle(cx);
+    assert_eq!(waits(cx), (0, 1));
+}
+
+#[gpui_kit::test]
+fn one_on_screen_behind_another_program_was_not_read(cx: &mut TestAppContext) {
+    let (staged, cx) = four("first", cx);
+    leaves(cx);
+    staged.ends("first-run", "complete");
+    settle(cx);
+    assert_eq!(waits(cx), (1, 1));
+    assert_eq!(label("chat:first", cx), "First task", "it shows already");
+    comes_back(cx);
+    assert_eq!(waits(cx), (0, 2));
+    // One that ends before their eyes is read.
+    click("chat:second", cx);
+    staged.ends("second-run", "complete");
+    settle(cx);
+    assert_eq!(waits(cx), (0, 3));
+    leaves(cx);
+    assert_eq!(waits(cx), (0, 3), "and stays so as they leave");
+}
+
+/// As an alert of another chat is pressed, which has the window go there before it comes to the front.
+#[gpui_kit::test]
+fn one_that_was_left_unseen_has_its_light_then(cx: &mut TestAppContext) {
+    let (staged, cx) = four("first", cx);
+    leaves(cx);
+    staged.ends("first-run", "complete");
+    settle(cx);
+    cx.update(|_, cx| go(Place::Chat("rests".into()), cx));
+    settle(cx);
+    assert_eq!(label("chat:first", cx), "First task, new reply");
+    comes_back(cx);
+    assert_eq!(waits(cx), (1, 1));
+    click("chat:first", cx);
+    assert_eq!(label("chat:first", cx), "First task");
+    assert_eq!(waits(cx), (0, 2));
+    // What needs its user is counted beside Now too by then, which assistive technology hears.
+    let needs = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| sidebar::pending_watch(cx).read(cx).pending())
+    };
+    click("chat:second", cx);
+    leaves(cx);
+    staged.ends("second-run", "error");
+    settle(cx);
+    assert_eq!((needs(cx), waits(cx)), (0, (1, 2)));
+    cx.update(|_, cx| go(Place::Chat("rests".into()), cx));
+    settle(cx);
+    assert_eq!((needs(cx), waits(cx)), (1, (1, 2)));
+}
+
+#[gpui_kit::test]
+fn a_question_is_read_once_it_was_on_screen(cx: &mut TestAppContext) {
+    let (staged, cx) = four("rests", cx);
+    asks("first-run", "one", "pending", &staged, cx);
+    assert_eq!(waits(cx), (1, 1));
+    click("chat:first", cx);
+    assert_eq!(waits(cx), (0, 2), "though it waits for an answer still");
+    click("chat:rests", cx);
+    assert_eq!(waits(cx), (0, 2));
+    // Another one is new, and one answered on another device leaves the other as it was.
+    asks("first-run", "two", "pending", &staged, cx);
+    assert_eq!(waits(cx), (1, 1));
+    click("chat:first", cx);
+    click("chat:rests", cx);
+    asks("first-run", "one", "answered", &staged, cx);
+    assert_eq!(waits(cx), (0, 2));
+    asks("first-run", "two", "answered", &staged, cx);
+    assert_eq!(waits(cx), (0, 1), "it works again");
+    // One asked before their eyes, and one asked while they were in another program.
+    click("chat:first", cx);
+    asks("first-run", "three", "pending", &staged, cx);
+    assert_eq!(waits(cx), (0, 2));
+    leaves(cx);
+    asks("first-run", "four", "pending", &staged, cx);
+    assert_eq!(waits(cx), (1, 1));
+    comes_back(cx);
+    assert_eq!(waits(cx), (0, 2));
+}
+
+/// A form of an MCP server is asked as a question is.
+#[gpui_kit::test]
+fn a_form_is_read_once_it_was_on_screen(cx: &mut TestAppContext) {
+    let form = |id: &str| {
+        json!({ "id": id, "runId": "first-run", "revision": 1, "status": "pending",
+            "mode": "form", "serverName": "tracker" })
+    };
+    let asks = json!({ "elicitations": [form("one")] });
+    let chats = vec![
+        running("first", "First task", "14:50", asks),
+        chat("rests", "At rest", "14:00", json!({})),
+    ];
+    let (_, cx) = open(workspace(chats, json!({})), "rests", cx);
+    assert_eq!(waits(cx), (1, 1));
+    click("chat:first", cx);
+    assert_eq!(waits(cx), (0, 2));
+}
+
+/// The badge is set as what it tells changes, and for nothing else.
+#[gpui_kit::test]
+fn it_is_told_once_for_each_change(cx: &mut TestAppContext) {
+    let (staged, cx) = four("rests", cx);
+    let told = Rc::new(Cell::new(0));
+    let counted = told.clone();
+    cx.update(|_, cx| {
+        let waiting = sidebar::waiting_chats(cx);
+        cx.observe(&waiting, move |_, _| counted.set(counted.get() + 1))
+            .detach();
+    });
+    staged.ends("first-run", "complete");
+    settle(cx);
+    assert_eq!((told.get(), waits(cx)), (1, (1, 1)));
+    // What it tells of stays the same.
+    cx.update(|_, cx| {
+        let workspace = cx.model().workspace.clone();
+        workspace.update(cx, |_, cx| cx.notify());
+    });
+    settle(cx);
+    leaves(cx);
+    comes_back(cx);
+    assert_eq!(told.get(), 1);
+    click("chat:first", cx);
+    assert_eq!((told.get(), waits(cx)), (2, (0, 2)));
+}
+
+/// A run is no chat to be read: what it asks is new until it is answered.
+#[gpui_kit::test]
+fn a_run_that_asks_waits_until_it_is_answered(cx: &mut TestAppContext) {
+    let (staged, cx) = four("rests", cx);
+    let run = |revision: u64, questions: u64| {
+        let run = json!({ "kind": "run", "mode": "dynamic", "status": "running",
+            "createdAt": NOW, "revision": revision, "questions": questions });
+        vec![flow("run", "Sounds", run)]
+    };
+    keeps_then(1, run(1, 0), &staged, cx);
+    assert_eq!(waits(cx), (0, 1), "one that works");
+    keeps_then(2, run(2, 2), &staged, cx);
+    assert_eq!(waits(cx), (1, 1));
+    cx.update(|_, cx| go(Place::Workflow("run".into()), cx));
+    settle(cx);
+    assert_eq!(waits(cx), (1, 1));
+    keeps_then(3, run(3, 0), &staged, cx);
+    assert_eq!(waits(cx), (0, 1));
+}
+
+/// What a run's own chats come to is the run's.
+#[gpui_kit::test]
+fn a_chat_of_a_run_waits_for_nobody(cx: &mut TestAppContext) {
+    let (staged, cx) = four("rests", cx);
+    let run = json!({ "kind": "run", "status": "running", "createdAt": NOW,
+        "conversations": ["first"] });
+    keeps(vec![flow("run", "Sounds", run)], &staged, cx);
+    staged.ends("first-run", "complete");
+    settle(cx);
+    assert_eq!(waits(cx), (0, 1));
+}
+
+#[gpui_kit::test]
+fn one_an_agent_started_waits_only_with_a_question(cx: &mut TestAppContext) {
+    let mut review = running("review", "Review", "14:51", json!({}));
+    with(&mut review, json!({ "startedBy": { "chatId": "first" } }));
+    let asked = json!({ "senders": [{ "chatId": "first", "name": "First task" }] });
+    with(&mut review["messages"][0], asked);
+    let mut answers = chat("answers", "Answers its user", "14:52", json!({}));
+    with(&mut answers, json!({ "startedBy": { "chatId": "first" } }));
+    let first = chat("first", "First task", "14:50", json!({}));
+    // Both stand by themselves, since they are pinned.
+    let pins = ["review", "answers"].map(|id| json!({ "conversationId": id, "at": NOW }));
+    let chats = workspace(vec![first, review, answers], json!({ "pins": pins }));
+    let (staged, cx) = open(chats, "", cx);
+    assert_eq!(rows(cx).len(), 3);
+    assert_eq!(waits(cx), (0, 0), "the first waits for the review");
+    asks("review-run", "q", "pending", &staged, cx);
+    assert_eq!(waits(cx), (1, 0));
+    asks("review-run", "q", "answered", &staged, cx);
+    assert_eq!(waits(cx), (0, 0), "it works again");
+    staged.ends("review-run", "complete");
+    settle(cx);
+    assert_eq!(waits(cx), (1, 0), "the first has finished with it, alone");
+}
+
+/// Whatever ask of those a chat's agent started, the chat counts, once.
+#[gpui_kit::test]
+fn a_chat_counts_once_for_all_that_ask_of_those_it_started(cx: &mut TestAppContext) {
+    let helper = |id: &str, by: &str| {
+        let mut helper = running(id, id, "14:51", json!({}));
+        let asked = json!({ "senders": [{ "chatId": by, "name": by }] });
+        with(&mut helper, json!({ "startedBy": { "chatId": by } }));
+        with(&mut helper["messages"][0], asked);
+        helper
+    };
+    let chats = vec![
+        running("first", "First task", "14:50", json!({})),
+        helper("one", "first"),
+        helper("two", "first"),
+        helper("below", "two"),
+        chat("rests", "At rest", "14:00", json!({})),
+    ];
+    let (staged, cx) = open(workspace(chats, json!({})), "rests", cx);
+    assert_eq!(waits(cx), (0, 1));
+    asks("one-run", "q", "pending", &staged, cx);
+    asks("below-run", "q", "pending", &staged, cx);
+    assert_eq!(waits(cx), (1, 1), "though it works itself");
+    click("started:one", cx);
+    assert_eq!(waits(cx), (1, 1), "the other's is still to be read");
+    click("started:below", cx);
+    assert_eq!(waits(cx), (0, 2));
+    // It waits itself as well by then.
+    staged.ends("first-run", "error");
+    settle(cx);
+    assert_eq!(waits(cx), (1, 1));
+}
+
+/// A chat whose agent the chat `first` started, at work on what that asked for, or else on what its user did.
+fn helper(id: &str, by_its_user: bool) -> Value {
+    let mut helper = running(id, id, "14:51", json!({}));
+    with(&mut helper, json!({ "startedBy": { "chatId": "first" } }));
+    if !by_its_user {
+        let asked = json!({ "senders": [{ "chatId": "first", "name": "First task" }] });
+        with(&mut helper["messages"][0], asked);
+    }
+    helper
+}
+
+/// What an agent started counts by itself once nobody is above it in Chats. Its end is told to nobody still, by the
+/// badge's color as by an alert, unless its user asked for it.
+#[gpui_kit::test]
+fn one_whose_starter_was_put_away_waits_by_itself(cx: &mut TestAppContext) {
+    let first = json!({ "archived": true });
+    let chats = vec![
+        chat("first", "First task", "14:50", first),
+        helper("theirs", false),
+        helper("mine", true),
+        chat("rests", "At rest", "14:00", json!({})),
+    ];
+    let (staged, cx) = open(workspace(chats, json!({})), "rests", cx);
+    assert_eq!(waits(cx), (0, 1));
+    staged.ends("theirs-run", "complete");
+    settle(cx);
+    assert_eq!(waits(cx), (0, 2));
+    staged.ends("mine-run", "complete");
+    settle(cx);
+    assert_eq!(waits(cx), (1, 2));
+    click("chat:mine", cx);
+    assert_eq!(waits(cx), (0, 3));
+}
+
+/// Nor does one that was put away itself, though it lies under its chat still and failed unseen.
+#[gpui_kit::test]
+fn one_that_was_put_away_under_its_chat_counts_nowhere(cx: &mut TestAppContext) {
+    let chats = vec![
+        chat("first", "First task", "14:50", json!({})),
+        helper("mine", true),
+        chat("rests", "At rest", "14:00", json!({})),
+    ];
+    let (staged, cx) = open(workspace(chats, json!({})), "rests", cx);
+    assert_eq!(waits(cx), (0, 2));
+    staged.ends("mine-run", "error");
+    settle(cx);
+    assert_eq!(waits(cx), (0, 2), "it is its chat that waits");
+    cx.update(|_, cx| _ = sidebar::archive(&"mine".into(), cx));
+    settle(cx);
+    assert_eq!(staged.chat("mine").unwrap()["archived"], true);
+    assert_eq!(waits(cx), (0, 2));
+}
+
+/// Reading what failed changes no number, whatever of its chat goes on.
+#[gpui_kit::test]
+fn a_chat_that_failed_waits_beside_its_monitor(cx: &mut TestAppContext) {
+    let (staged, cx) = four("rests", cx);
+    let watches = json!({ "id": "m", "runId": "first-run", "kind": "monitor", "label": "Watch it",
+        "elapsedMs": 1 });
+    let told = json!({ "kind": "snapshot", "conversationId": "first", "runs": [watches],
+        "monitored": true });
+    tell(agent_studio_core::background_work::EVENT, told, cx);
+    staged.ends("first-run", "error");
+    settle(cx);
+    assert_eq!(waits(cx), (1, 1));
+    click("chat:first", cx);
+    assert_eq!(waits(cx), (0, 2));
+    click("chat:rests", cx);
+    assert_eq!(label("chat:first", cx), "First task, a monitor watches");
+    assert_eq!(waits(cx), (0, 2));
+}
+
+/// A comparison of two runs at work, and another chat, which is open.
+fn compared(cx: &mut TestAppContext) -> (Staged, &mut VisualTestContext) {
+    let title = "Compare parsers";
+    let chats = vec![
+        running("a", title, "14:00", json!({})),
+        running("b", title, "14:00", json!({})),
+        chat("c", "Something else", "13:00", json!({})),
+    ];
+    let runs = ["a", "b"].map(|id| json!({ "conversationId": id, "worktree": 0, "branch": id }));
+    let more = json!({ "comparisons": [{ "id": "k", "createdAt": NOW, "at": NOW, "runs": runs,
+        "isolation": "worktree", "location": at_folder(STUDIO) }] });
+    open(workspace(chats, more), "c", cx)
+}
+
+/// A comparison waits once all of its runs have ended: one whose Monitor still runs has not, whatever another came to.
+#[gpui_kit::test]
+fn a_comparison_waits_for_the_monitor_of_each_run(cx: &mut TestAppContext) {
+    let (staged, cx) = compared(cx);
+    let monitors = |on: bool, cx: &mut VisualTestContext| {
+        let run = json!({ "id": "m", "runId": "b-run", "kind": "monitor", "label": "Watch it",
+            "elapsedMs": 1 });
+        let runs = if on { json!([run]) } else { json!([]) };
+        let told = json!({ "kind": "snapshot", "conversationId": "b", "runs": runs,
+            "monitored": on });
+        tell(agent_studio_core::background_work::EVENT, told, cx);
+    };
+    monitors(true, cx);
+    staged.ends("b-run", "complete");
+    asks("a-run", "q", "pending", &staged, cx);
+    assert_eq!(waits(cx), (1, 1), "but for what one asks");
+    asks("a-run", "q", "answered", &staged, cx);
+    staged.ends("a-run", "error");
+    settle(cx);
+    assert_eq!(waits(cx), (0, 1));
+    click("chat:a", cx);
+    click("chat:c", cx);
+    assert_eq!(waits(cx), (0, 1), "read or not");
+    monitors(false, cx);
+    settle(cx);
+    assert_eq!(waits(cx), (1, 1));
+}
+
+/// Each run of a comparison asks for itself.
+#[gpui_kit::test]
+fn a_question_of_another_run_is_new(cx: &mut TestAppContext) {
+    let (staged, cx) = compared(cx);
+    asks("a-run", "q", "pending", &staged, cx);
+    assert_eq!(waits(cx), (1, 1));
+    click("chat:a", cx);
+    click("run-0/open", cx);
+    assert_eq!(waits(cx), (0, 2));
+    asks("b-run", "q", "pending", &staged, cx);
+    assert_eq!(waits(cx), (1, 1), "the first alone shows");
+}
+
+#[gpui_kit::test]
+fn a_comparison_waits_as_one(cx: &mut TestAppContext) {
+    let (staged, cx) = compared(cx);
+    assert_eq!(waits(cx), (0, 1));
+    staged.ends("a-run", "complete");
+    settle(cx);
+    assert_eq!(waits(cx), (0, 1), "the other run works still");
+    staged.ends("b-run", "complete");
+    settle(cx);
+    assert_eq!(waits(cx), (1, 1));
+    click("chat:a", cx);
+    assert_eq!(waits(cx), (0, 2));
+}

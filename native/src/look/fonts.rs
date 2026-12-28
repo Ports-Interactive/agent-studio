@@ -78,6 +78,11 @@ const GEIST: Bundled = Bundled {
     mono: false,
     files: files!["Geist.ttf", "Geist-Italic.ttf"],
 };
+/// The file of the app's own font, with every weight it has: the wordmark's, and the badge's on the app's icon.
+#[cfg(windows)]
+pub fn brand() -> &'static [u8] {
+    GEIST.files[0]
+}
 const GEIST_MONO: Bundled = Bundled {
     kept: "Geist Mono Variable",
     name: "Geist Mono",

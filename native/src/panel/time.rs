@@ -457,7 +457,7 @@ fn keyed(class: Option<&'static str>, name: impl Into<Child>, value: impl Into<C
     let key = class.map(|class| el("i").class(class));
     el("div")
         .child(el("dt").children(key).child(name))
-        .child(el("dd").child(value))
+        .child(el("dd.nums").child(value))
 }
 
 /// Opens and closes the rest of what is known of the chat's time, or of a reply's.
@@ -1009,8 +1009,12 @@ fn reply(
         let to = marks.get(at + 1).map_or(took, |next| next.at as f64);
         let title = step.title.clone()?;
         let row = el("div")
-            .child(el("dt").child(icon("flag", 13.)).child(title))
-            .child(el("dd").child(time(((to - step.at as f64) / 1000.).max(1.))));
+            .child(
+                el("dt")
+                    .child(icon("flag", 13.))
+                    .child(el("span").child(title)),
+            )
+            .child(el("dd.nums").child(time(((to - step.at as f64) / 1000.).max(1.))));
         Some(row)
     });
     let steps: Vec<El> = steps.collect();

@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import * as knew from './knew.mjs';
+import * as long from './long.mjs';
 import * as prints from './prints.mjs';
 import * as saw from './saw.mjs';
 
@@ -133,6 +134,12 @@ others.wide = shows('wide', 'one', [], { status: 'complete', durationMs: 64_000,
 ] });
 const told = 'Command running in background with ID: b7k2m. Output is being written to: C:\\Projects\\tidepool\\logs\\build-of-every-station.output\nThe session stays in C:\\Projects\\tidepool; what the command does to its folder is none of the next ones’, whichever they are.';
 const wideBar = 'thumb/across/wide reply/work//came/wide-1/printed';
+/** A reply of hours whose words are longer than their lines, and the same while it runs. */
+others.long = shows('long', 'one', [], long.ended);
+{
+  const [calls, own] = long.runs(world.now);
+  others.longruns = shows('longruns', 'one', [], own, calls);
+}
 /** What an agent looked at on its way, whose reply runs. */
 const looked = shows('saw', 'one', [], { createdAt: world.now }, saw.calls);
 const opened = (id, list) => ['click', saw.lineOf(looked.messages[1].id, id, list)];
@@ -231,6 +238,7 @@ const PLACES = {
   read: ['reads', ['click', 'reads reply/work//history'], ['click', 'reads reply/work//tool:read-2'], ['away']],
   readall: ['reads', ['click', 'reads reply/work//history'], ['click', 'reads reply/work//looks:read-5'], ['away']],
   mails: ['mails', ['click', 'mails reply/work//history'], ['away']],
+  long: ['long', ['click', 'long reply/work//history'], ['away']],
   readtime: ['reads', ['click', 'tile/time'], ['click', 'time/more/reply'], ['wheel', 'time/copy-reply', 8], ['away']],
   chat: [chat('tide')],
   wide: ['wide', ['click', 'wide reply/work//history'], ['away']],

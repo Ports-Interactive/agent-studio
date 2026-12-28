@@ -3,6 +3,7 @@ mod bars;
 mod buttons;
 mod focus;
 mod keyboard;
+mod names;
 mod opens;
 mod real_chats;
 mod seams;

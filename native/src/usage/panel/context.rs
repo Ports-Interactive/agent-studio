@@ -185,7 +185,7 @@ fn keyed(class: Option<&'static str>, name: &str, value: String) -> El {
     let key = class.map(|class| el("i").class(class));
     el("div")
         .child(el("dt").children(key).child(name.to_owned()))
-        .child(el("dd").child(value))
+        .child(el("dd.nums").child(value))
 }
 
 /// All of it, as it stands inside the side panel.

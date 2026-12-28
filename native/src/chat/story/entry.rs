@@ -514,7 +514,7 @@ fn row(lane: &Rc<Lane>, told: &Told, window: &mut Window, cx: &mut App) -> El {
         .children(changed.map(|(add, del)| nums(add, del)))
         .children(
             bad.clone()
-                .map(|bad| el("span.nums").child(el("b.del").child(bad))),
+                .map(|bad| el("span.nums.how").child(el("b.del").child(bad))),
         )
         .child(el("time").child(time(took.max(1.))))
         .press(flips(lane, &name));

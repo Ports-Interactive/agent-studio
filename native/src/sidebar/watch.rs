@@ -44,8 +44,6 @@ pub struct Watch {
     completed: HashMap<SharedString, SharedString>,
     /// The running replies whose agent called a question tool that has yet to say its question.
     asking: HashSet<SharedString>,
-    /// What each chat asks that its user has had before them.
-    met: HashMap<SharedString, Vec<SharedString>>,
     pending: usize,
     /// All that waits for the user, told apart from the rest so that nothing else is drawn as it changes.
     waiting: Entity<Waiting>,
@@ -135,7 +133,6 @@ impl Watch {
             monitored: HashSet::new(),
             completed: HashMap::new(),
             asking: HashSet::new(),
-            met: HashMap::new(),
             pending: 0,
             waiting: cx.new(|_| Waiting::default()),
             counting: false,
@@ -169,21 +166,12 @@ impl Watch {
             return;
         }
         let (workspace, now) = (model.workspace.read(cx), cx.now());
-        let (mut were_marked, mut meets) = (false, false);
+        let mut were_marked = false;
         for row in left.iter().chain(&shown).filter_map(|id| workspace.row(id)) {
             were_marked |= self.finished.read(row, now);
         }
-        for row in shown.iter().filter_map(|id| workspace.row(id)) {
-            let asked = asked(row);
-            if !asked.is_empty() && self.met.get(&row.id) != Some(&asked) {
-                self.met.insert(row.id.clone(), asked);
-                meets = true;
-            }
-        }
-        if were_marked || meets {
-            self.count(cx);
-        }
         if were_marked {
+            self.count(cx);
             cx.notify();
         }
     }
@@ -207,14 +195,6 @@ impl Watch {
     /// The same of a chat on screen too, which its user may have left there for another program.
     pub fn has_news(&self, chat: &str) -> bool {
         self.finished.is_marked(chat)
-    }
-
-    /// Whether the user has had before them all that the chat `id` asks, `asked`.
-    pub fn has_met(&self, id: &str, asked: &[SharedString]) -> bool {
-        let met = self.met.get(id);
-        asked
-            .iter()
-            .all(|one| met.is_some_and(|met| met.contains(one)))
     }
 
     /// Whether the last reply of `chat` ended, and what came of that is yet to be told.
@@ -316,7 +296,6 @@ impl Watch {
             self.looked.retain(|id, _| held(id));
             marks |= self.finished.keep(held);
             self.alerts.keep(held);
-            self.met.retain(|id, _| held(id));
         }
         // Alerts are for a computer someone sits at.
         let server = workspace.installation().and_then(|here| here.server) == Some(true);
@@ -573,22 +552,6 @@ impl Watch {
 fn on_screen(chat: Option<&SharedString>, cx: &App) -> Vec<SharedString> {
     chat.map(|chat| comparisons::on_screen_with(chat, cx))
         .unwrap_or_default()
-}
-
-/// What the running reply of `chat` waits for its user with, each question and form by a name of its own.
-pub(super) fn asked(chat: &Row) -> Vec<SharedString> {
-    let Some(reply) = chat.running() else {
-        return Vec::new();
-    };
-    let questions = reply.questions.iter().map(|own| (&own.id, &own.status));
-    let forms = reply.elicitations.iter().map(|own| (&own.id, &own.status));
-    let pending = questions
-        .chain(forms)
-        .filter(|(_, status)| *status == "pending");
-    let run = reply.run_id.clone().unwrap_or_default();
-    pending
-        .map(|(id, _)| format!("{run}/{id}").into())
-        .collect()
 }
 
 /// The chats something keeps at work though their reply ended: a Monitor of theirs, here or on their

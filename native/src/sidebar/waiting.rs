@@ -1,21 +1,31 @@
 //! What waits for the user, which the badge on the app's icon tells of: each chat of Chats whose turn is theirs, as
 //! `listedPendingCount` (src/lib/comparisons.ts) counts them, and each run of a workflow that asks them something.
-//! Reading a chat says no more than that it was read: it leaves as it works again, or is moved to History. Where one
-//! stands in Now goes by its light instead, which goes out as it is read.
+//! Reading a chat says no more than that it was read: it leaves as it works again, or is moved to History, and what it
+//! asks waits until it is answered. Where one stands in Now goes by its light instead, which goes out as it is read.
 use super::{
     faces::failed_last,
     lights::{self, Light, State},
     lines::Standing,
     state::board,
-    watch::{asked, watch},
+    watch::watch,
 };
 use crate::{
     badge::Waiting,
-    model::{HasModel, Row},
+    model::{HasModel, Message, Row},
     workflows,
 };
 use gpui_kit::{App, SharedString};
 use std::collections::HashMap;
+
+/// What a chat that waits for its user has for them: of several the last of these.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Has {
+    /// Nothing they have not read.
+    Seen,
+    /// Something they have never read.
+    News,
+    Question,
+}
 
 /// What waits. `lit` are the chats of Chats with their lights in Now, and `runs` those that stand there.
 pub fn counted(
@@ -25,30 +35,35 @@ pub fn counted(
 ) -> Waiting {
     let lit = lit.into_iter().map(|(_, id, light)| (id, light));
     let mut lit: HashMap<SharedString, Light> = lit.collect();
-    // Each chat that counts, and whether it says something that was never read.
-    let mut waits: HashMap<SharedString, bool> = HashMap::new();
+    // Each chat that counts.
+    let mut waits: HashMap<SharedString, Has> = HashMap::new();
     for Used { id, host, asks } in in_use(cx) {
-        let counts = match host {
+        let has = match host {
             // What it did is that chat's to tell, wherever it has a row. What it asks is its user's to answer, for
             // which that chat counts, once however many ask.
-            Some(_) => asks,
+            Some(_) => asks.then_some(Has::Question),
             None => {
                 let light = lit.remove(&id);
                 let light = light.unwrap_or_else(|| lights::in_now(&id, cx));
-                is_turn(&id, &light, cx)
+                match light.state {
+                    Some(State::Asks) => Some(Has::Question),
+                    _ if !is_turn(&id, &light, cx) => None,
+                    _ if lights::is_new(&id, cx) => Some(Has::News),
+                    _ => Some(Has::Seen),
+                }
             }
         };
-        if counts {
-            let is_new = lights::is_new(&id, cx);
-            *waits.entry(host.unwrap_or(id)).or_default() |= is_new;
+        if let Some(has) = has {
+            let own = waits.entry(host.unwrap_or(id)).or_insert(has);
+            *own = has.max(*own);
         }
     }
-    let unread = waits.values().filter(|is_new| **is_new).count();
-    // A run is no chat to be read: what it asks is new until that is answered.
+    let count = |what: Has| waits.values().filter(|has| **has == what).count();
     let asking = runs.iter().filter(|own| own.0 == Standing::Needs).count();
     Waiting {
-        unread: unread + asking,
-        read: waits.len() - unread,
+        asks: count(Has::Question) + asking,
+        unread: count(Has::News),
+        read: count(Has::Seen),
     }
 }
 
@@ -78,18 +93,16 @@ fn in_use(cx: &mut App) -> Vec<Used> {
         let host = host(row);
         Used {
             id: row.id.clone(),
-            asks: host.is_some() && !asked(row).is_empty(),
+            asks: host.is_some() && row.running().is_some_and(Message::awaits_answer),
             host,
         }
     });
     used.collect()
 }
 
-/// Whether it is the user's turn in the chat `id`, whose light in Now is `light`, read or not.
+/// Whether it is the user's turn in the chat `id`, which asks them nothing and whose light in Now is `light`, read or
+/// not.
 fn is_turn(id: &SharedString, light: &Light, cx: &mut App) -> bool {
-    if light.state == Some(State::Asks) {
-        return true;
-    }
     let runs = board(cx).borrow().compared.runs(id);
     let watch = watch(cx);
     let (failed, others_go_on) = {

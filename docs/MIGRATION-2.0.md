@@ -194,7 +194,7 @@ What is open:
 - With assistive technology: every state of the window is read by a test, and no screen reader read it.
 - A chat that opens has one frame of 7 to 10 ms, and a window that is resized is laid out whole for
   each frame, so 2 to 3% of those frames are late at 239 Hz.
-- A touchpad, the count on the real taskbar, a real alert and the chime were not tried from it.
+- A touchpad, a real alert and the chime were not tried from it.
 
  6. Sidebar: Active, History, Pinned, snooze, reordering, the row marks, agents at work, the footer.
  7. Chat view: messages, markdown, code blocks with Copy and Run, following the end, reading

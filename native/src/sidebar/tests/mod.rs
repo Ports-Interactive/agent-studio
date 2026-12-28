@@ -8,6 +8,7 @@ mod motion;
 mod moves;
 mod places;
 mod started;
+mod waiting;
 
 use super::state::{Lists, lists};
 use crate::{
@@ -199,12 +200,17 @@ fn flow(id: &str, title: &str, more: Value) -> Value {
 
 /// Has the app keep these workflows, and tell the window so.
 fn keeps(flows: Vec<Value>, staged: &Staged, cx: &mut VisualTestContext) {
-    let listed = json!({ "revision": 1, "now": 0, "docs": flows, "removed": [], "leases": {},
-        "store": "local" });
+    keeps_then(1, flows, staged, cx);
+}
+
+/// As `keeps`, at the store's revision `revision`: a window reads only one it does not know.
+fn keeps_then(revision: u64, flows: Vec<Value>, staged: &Staged, cx: &mut VisualTestContext) {
+    let listed = json!({ "revision": revision, "now": 0, "docs": flows, "removed": [],
+        "leases": {}, "store": "local" });
     staged.answers("workflow_store", move |_| Ok(listed.clone()));
     tell(
         "studio-workflows",
-        json!({ "mode": "local", "revision": 1 }),
+        json!({ "mode": "local", "revision": revision }),
         cx,
     );
     settle(cx);

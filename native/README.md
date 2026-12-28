@@ -21,7 +21,7 @@ To run beside one, give it another: `TAURI_CONFIG='{"identifier":"…","productN
 | `src/window/`, `shell.rs` | The window, and the shell that says where its screens go |
 | `src/model/` | What the window holds of the app, for every screen to show and none to own |
 | `src/sidebar/`, `now/`, `chat/`, `work/`, `composer/`, `questions/`, `panel/`, `panels/`, `screens/`, `viewers/`, `connections/`, `settings/`, `usage/`, `workflows/`, `reservations/`, `resources/`, `context/`, `history/`, `worktrees/`, `comparisons/`, `administration/` | The screens, an area each: [SCREENS.md](SCREENS.md) says what each holds and how one is made |
-| `src/tray.rs`, `badge.rs`, `alerts.rs`, `autostart.rs`, `instance.rs` | What the system shows and starts of the app |
+| `src/tray.rs`, `badge.rs` (drawn in `badge/drawn.rs`), `alerts.rs`, `autostart.rs`, `instance.rs` | What the system shows and starts of the app |
 | `src/watchdog/`, `health.rs`, `updates/` | The watch over the window, and the app's updates |
 | `src/look/`, `customize/` | The arrangement: how every part looks and behaves, and Customize, which changes it |
 | `look/`, `markup/` | The design's stylesheets, and the engine that lays elements out and colors them by those |

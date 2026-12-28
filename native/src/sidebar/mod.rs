@@ -35,6 +35,7 @@ mod snoozes;
 mod state;
 mod subchats;
 mod top;
+mod waiting;
 mod watch;
 
 pub use actions::{
@@ -55,6 +56,7 @@ pub use shutdown::shutdown;
 pub use watch::{look_again, reads};
 
 use crate::{
+    badge::Waiting,
     composer, customize,
     frame::{self, Fit, RAIL},
     kit::{Child, El, el, ib, kept, scrolled, standing},
@@ -146,13 +148,13 @@ pub fn search(cx: &mut App) -> SharedString {
     lists(cx).read(cx).search().clone()
 }
 
-/// How many chats and runs need the user, as Now has it: the count on the app's icon. It is told as it changes to
-/// whatever observes `pending_watch`.
-pub fn pending(cx: &mut App) -> usize {
-    watch::watch(cx).read(cx).pending()
+/// All that waits for the user, by whether they have read it, which the badge on the app's icon shows. Whoever shows it
+/// observes this.
+pub fn waiting_chats(cx: &mut App) -> Entity<Waiting> {
+    watch::watch(cx).read(cx).waiting().clone()
 }
 
-/// What tells of the pending count's changes.
+/// What tells of what the chats do as it changes.
 pub fn pending_watch(cx: &mut App) -> Entity<watch::Watch> {
     watch::watch(cx)
 }

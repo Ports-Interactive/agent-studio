@@ -1,0 +1,114 @@
+//! What waits for the user, which the badge on the app's icon tells of: each chat of Chats whose turn is theirs, as
+//! `listedPendingCount` (src/lib/comparisons.ts) counts them, and each run of a workflow that asks them something.
+//! Reading a chat says no more than that it was read: it leaves as it works again, or is moved to History. Where one
+//! stands in Now goes by its light instead, which goes out as it is read.
+use super::{
+    faces::failed_last,
+    lights::{self, Light, State},
+    lines::Standing,
+    state::board,
+    watch::{asked, watch},
+};
+use crate::{
+    badge::Waiting,
+    model::{HasModel, Row},
+    workflows,
+};
+use gpui_kit::{App, SharedString};
+use std::collections::HashMap;
+
+/// What waits. `lit` are the chats of Chats with their lights in Now, and `runs` those that stand there.
+pub fn counted(
+    lit: Vec<(Option<Standing>, SharedString, Light)>,
+    runs: &[(Standing, workflows::Listed)],
+    cx: &mut App,
+) -> Waiting {
+    let lit = lit.into_iter().map(|(_, id, light)| (id, light));
+    let mut lit: HashMap<SharedString, Light> = lit.collect();
+    // Each chat that counts, and whether it says something that was never read.
+    let mut waits: HashMap<SharedString, bool> = HashMap::new();
+    for Used { id, host, asks } in in_use(cx) {
+        let counts = match host {
+            // What it did is that chat's to tell, wherever it has a row. What it asks is its user's to answer, for
+            // which that chat counts, once however many ask.
+            Some(_) => asks,
+            None => {
+                let light = lit.remove(&id);
+                let light = light.unwrap_or_else(|| lights::in_now(&id, cx));
+                is_turn(&id, &light, cx)
+            }
+        };
+        if counts {
+            let is_new = lights::is_new(&id, cx);
+            *waits.entry(host.unwrap_or(id)).or_default() |= is_new;
+        }
+    }
+    let unread = waits.values().filter(|is_new| **is_new).count();
+    // A run is no chat to be read: what it asks is new until that is answered.
+    let asking = runs.iter().filter(|own| own.0 == Standing::Needs).count();
+    Waiting {
+        unread: unread + asking,
+        read: waits.len() - unread,
+    }
+}
+
+/// A chat in use.
+struct Used {
+    id: SharedString,
+    /// The topmost chat in use that it works for, whose agent started it or the one that did.
+    host: Option<SharedString>,
+    /// It works for that one, and asks its user something.
+    asks: bool,
+}
+
+/// The chats in use as the lists have them: none of a workflow's own, and a comparison by its first run.
+fn in_use(cx: &mut App) -> Vec<Used> {
+    let board = board(cx);
+    let board = board.borrow();
+    let workspace = cx.model().workspace.read(cx);
+    let is_used = |row: &Row| !row.archived && !board.hidden.contains(&row.id);
+    let host = |row: &Row| {
+        let above = board.starters.above(&row.id).into_iter().rev();
+        let mut above = above.map(|id| board.compared.row(id));
+        above.find(|id| *id != row.id && workspace.row(id).is_some_and(is_used))
+    };
+    let used = workspace.rows().filter(|row| is_used(row));
+    let used = used.filter(|row| !board.compared.is_later_run(&row.id));
+    let used = used.map(|row| {
+        let host = host(row);
+        Used {
+            id: row.id.clone(),
+            asks: host.is_some() && !asked(row).is_empty(),
+            host,
+        }
+    });
+    used.collect()
+}
+
+/// Whether it is the user's turn in the chat `id`, whose light in Now is `light`, read or not.
+fn is_turn(id: &SharedString, light: &Light, cx: &mut App) -> bool {
+    if light.state == Some(State::Asks) {
+        return true;
+    }
+    let runs = board(cx).borrow().compared.runs(id);
+    let watch = watch(cx);
+    let (failed, others_go_on) = {
+        let workspace = cx.model().workspace.read(cx);
+        let runs = || runs.iter().filter_map(|run| workspace.row(run));
+        let monitored = watch.read(cx).monitored();
+        let goes_on = |run: &Row| monitored.contains(&run.id) && !failed_last(run);
+        (runs().any(failed_last), runs().any(goes_on))
+    };
+    // A comparison has ended once all of its runs have, whatever became of one of them.
+    if others_go_on {
+        return false;
+    }
+    match light.state {
+        // A reply that failed needs them whatever of its own chat still runs, which its light says only until they saw
+        // that.
+        Some(State::Works | State::Waits(_)) => {
+            failed && lights::if_unread(id, cx).state == Some(State::Failed)
+        }
+        _ => true,
+    }
+}

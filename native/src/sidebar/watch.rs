@@ -1,5 +1,5 @@
 //! What the app follows of its chats for as long as it runs, whichever window shows them: which wait
-//! for the user (the count on the app's icon), which finished while they looked elsewhere, what the
+//! for the user (the badge on the app's icon), which finished while they looked elsewhere, what the
 //! computer alerts about, which their Monitors keep at work, and when a usage limit lets go of one.
 //! The sidebar draws from it, and a window built again finds it as it was.
 use super::{
@@ -10,6 +10,7 @@ use super::{
     top,
 };
 use crate::{
+    badge::Waiting,
     comparisons, composer,
     format::{self, Millis},
     model::{
@@ -43,7 +44,11 @@ pub struct Watch {
     completed: HashMap<SharedString, SharedString>,
     /// The running replies whose agent called a question tool that has yet to say its question.
     asking: HashSet<SharedString>,
+    /// What each chat asks that its user has had before them.
+    met: HashMap<SharedString, Vec<SharedString>>,
     pending: usize,
+    /// All that waits for the user, told apart from the rest so that nothing else is drawn as it changes.
+    waiting: Entity<Waiting>,
     /// They are about to be counted.
     counting: bool,
     /// The chat a window in front shows.
@@ -121,11 +126,8 @@ impl Watch {
         .detach();
         cx.subscribe(&replies, |watch, _, told, cx| watch.heard(told, cx))
             .detach();
-        cx.observe(&nav, |watch, _, cx| {
-            watch.reads(cx);
-            watch.follow_reader(cx);
-        })
-        .detach();
+        cx.observe(&nav, |watch, _, cx| watch.follow_reader(cx))
+            .detach();
         let mut watch = Self {
             finished: Finished::new(started),
             alerts: Tracker::new(started),
@@ -133,7 +135,9 @@ impl Watch {
             monitored: HashSet::new(),
             completed: HashMap::new(),
             asking: HashSet::new(),
+            met: HashMap::new(),
             pending: 0,
+            waiting: cx.new(|_| Waiting::default()),
             counting: false,
             reading: None,
             shown: on_screen(nav.read(cx).chat(), cx),
@@ -151,30 +155,66 @@ impl Watch {
         watch
     }
 
-    /// What is on screen is read, and what was until now.
+    /// What is on screen is read, and what was until now, while the window is in front: behind another program, or
+    /// away, it shows nobody anything.
     fn reads(&mut self, cx: &mut Context<Self>) {
         let model = cx.model().clone();
         let shown = on_screen(model.nav.read(cx).chat(), cx);
         let left = std::mem::replace(&mut self.shown, shown.clone());
+        if cx.active_window().is_none() {
+            // One that was left unseen has its light from now on.
+            if left != shown {
+                self.count(cx);
+            }
+            return;
+        }
         let (workspace, now) = (model.workspace.read(cx), cx.now());
-        let mut were_marked = false;
+        let (mut were_marked, mut meets) = (false, false);
         for row in left.iter().chain(&shown).filter_map(|id| workspace.row(id)) {
             were_marked |= self.finished.read(row, now);
         }
-        if were_marked {
+        for row in shown.iter().filter_map(|id| workspace.row(id)) {
+            let asked = asked(row);
+            if !asked.is_empty() && self.met.get(&row.id) != Some(&asked) {
+                self.met.insert(row.id.clone(), asked);
+                meets = true;
+            }
+        }
+        if were_marked || meets {
             self.count(cx);
+        }
+        if were_marked {
             cx.notify();
         }
     }
 
-    /// How many chats and runs need the user: what Now and the app's icon count.
+    /// How many chats and runs need the user, as Now has it.
     pub fn pending(&self) -> usize {
         self.pending
     }
 
-    /// Whether the chat finished, or its agent told the user something, while they looked elsewhere.
+    /// All that waits for the user, by whether they have read it: what the app's icon tells of.
+    pub fn waiting(&self) -> &Entity<Waiting> {
+        &self.waiting
+    }
+
+    /// Whether the chat finished, or its agent told the user something, while they looked elsewhere: what its light
+    /// tells of, which a chat on screen has none for.
     pub fn is_unread(&self, chat: &str) -> bool {
+        self.has_news(chat) && !self.shown.iter().any(|shown| shown == chat)
+    }
+
+    /// The same of a chat on screen too, which its user may have left there for another program.
+    pub fn has_news(&self, chat: &str) -> bool {
         self.finished.is_marked(chat)
+    }
+
+    /// Whether the user has had before them all that the chat `id` asks, `asked`.
+    pub fn has_met(&self, id: &str, asked: &[SharedString]) -> bool {
+        let met = self.met.get(id);
+        asked
+            .iter()
+            .all(|one| met.is_some_and(|met| met.contains(one)))
     }
 
     /// Whether the last reply of `chat` ended, and what came of that is yet to be told.
@@ -246,7 +286,9 @@ impl Watch {
         // Whether a chat has finished is known once its computer said so.
         let kept = |id: &str| background.keeps(id).map(|_| monitored.contains(id));
         let shown = &self.shown;
-        let is_open = |id: &str| shown.iter().any(|open| open == id);
+        // What ends behind another program is news, on screen there or not.
+        let in_front = cx.active_window().is_some();
+        let is_open = |id: &str| in_front && shown.iter().any(|open| open == id);
         let mut count = 0;
         let changed: Vec<&Row> = workspace
             .rows()
@@ -274,6 +316,7 @@ impl Watch {
             self.looked.retain(|id, _| held(id));
             marks |= self.finished.keep(held);
             self.alerts.keep(held);
+            self.met.retain(|id, _| held(id));
         }
         // Alerts are for a computer someone sits at.
         let server = workspace.installation().and_then(|here| here.server) == Some(true);
@@ -317,19 +360,24 @@ impl Watch {
         }
     }
 
-    /// Counts what needs the user once this is done with, since the lights that say it are told from here.
+    /// Counts what waits for the user once this is done with, since the lights that say it are told from here.
     fn count(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.counting, true) {
             return;
         }
         let this = cx.weak_entity();
         cx.defer(move |cx| {
-            let pending = top::needing(cx);
+            let (pending, waiting) = top::counted(cx);
             let _ = this.update(cx, |watch, cx| {
                 watch.counting = false;
                 if std::mem::replace(&mut watch.pending, pending) != pending {
                     cx.notify();
                 }
+                watch.waiting.update(cx, |own, cx| {
+                    if std::mem::replace(own, waiting) != waiting {
+                        cx.notify();
+                    }
+                });
             });
         });
     }
@@ -470,6 +518,7 @@ impl Watch {
     /// Follows which chat the user reads: the one a window in front shows. Its alerts would tell
     /// nothing, here or on their phone.
     pub fn follow_reader(&mut self, cx: &mut Context<Self>) {
+        self.reads(cx);
         let model = cx.model();
         let server = model
             .workspace
@@ -524,6 +573,22 @@ impl Watch {
 fn on_screen(chat: Option<&SharedString>, cx: &App) -> Vec<SharedString> {
     chat.map(|chat| comparisons::on_screen_with(chat, cx))
         .unwrap_or_default()
+}
+
+/// What the running reply of `chat` waits for its user with, each question and form by a name of its own.
+pub(super) fn asked(chat: &Row) -> Vec<SharedString> {
+    let Some(reply) = chat.running() else {
+        return Vec::new();
+    };
+    let questions = reply.questions.iter().map(|own| (&own.id, &own.status));
+    let forms = reply.elicitations.iter().map(|own| (&own.id, &own.status));
+    let pending = questions
+        .chain(forms)
+        .filter(|(_, status)| *status == "pending");
+    let run = reply.run_id.clone().unwrap_or_default();
+    pending
+        .map(|(id, _)| format!("{run}/{id}").into())
+        .collect()
 }
 
 /// The chats something keeps at work though their reply ended: a Monitor of theirs, here or on their

@@ -74,6 +74,14 @@ fn workspace(name: &str) -> Value {
         let read = json!({ "name": "Read", "operation": "read", "path": path });
         blocks.push(call(id, 5_200_000, with(read, more)));
     }
+    let part = json!({ "name": "Read", "operation": "read", "path": path,
+        "facts": [{ "label": "Start line", "value": "1254" }], "output": { "lines": 102, "bytes": 9_000 } });
+    blocks.push(ran("between", 5_210_000, name, json!({})));
+    blocks.push(call("part", 5_220_000, part));
+    blocks.push(ran("beside", 5_230_000, name, json!({})));
+    let found = json!({ "name": "Grep", "operation": "grep", "query": name,
+        "output": { "lines": 1_288, "bytes": 90_000 } });
+    blocks.push(call("found", 5_240_000, found));
     let why = json!({ "detail": name });
     blocks.push(ran("why", 5_300_000, name, why.clone()));
     blocks.push(ran("bad", 5_500_000, name, bad.clone()));
@@ -170,6 +178,12 @@ fn gives_way(text: &str) -> bool {
 /// What `Shown::words` has for each time.
 const TIME: &str = "a time";
 
+/// Whether a chat too narrow for the rest still has `word` whole: a time, a command's own word, and how many lines an edit
+/// changed.
+fn stays(word: &str) -> bool {
+    [TIME, "Ran", "+2", "−1"].contains(&word)
+}
+
 /// Whether `text` says how long something took.
 fn is_time(text: &str) -> bool {
     let is_part = |part: &str| {
@@ -201,8 +215,7 @@ struct Shown {
     /// What is not as it should be: a time that leaves the part of the window it is in, or that another text lies on, a
     /// word or a time that is broken, a text that ends in the middle of a letter, and what leaves a card or is not on it.
     wrong: Vec<String>,
-    /// How many times in the side panel have nothing before them on their line, as one has that went below its name.
-    alone: usize,
+    is_narrow: bool,
 }
 
 impl Shown {
@@ -221,7 +234,7 @@ impl Shown {
             beside: BTreeMap::new(),
             words: Vec::new(),
             wrong: Vec::new(),
-            alone: 0,
+            is_narrow: false,
         };
         for (nth, (text, at)) in texts.iter().enumerate() {
             let is_line = at.size.height < px(2.2 * letters);
@@ -254,14 +267,15 @@ impl Shown {
             if !is_time(text) {
                 continue;
             }
-            if let Some(panel) = panel.filter(|panel| panel.contains(&at.center())) {
-                let line = at.center().y;
-                let is_before = |own: &Bounds<Pixels>| {
-                    let within = own.left() >= panel.left() && own.right() <= at.left();
-                    within && own.top() < line && line < own.bottom()
-                };
-                let before = texts.iter().any(|(_, own)| is_before(own));
-                shown.alone += usize::from(!before);
+            // What stands before it on its line ends before it begins.
+            if let Some((other, own)) = nth.checked_sub(1).map(|before| &texts[before]) {
+                let middle = at.center().y;
+                let is_before =
+                    own.top() < middle && middle < own.bottom() && own.left() < at.left();
+                if is_before && own.right() > at.left() - px(7.) && other != "…" {
+                    let own = format!("{other} at {own:?} runs into {text} at {at:?}");
+                    shown.wrong.push(own);
+                }
             }
             let end = match panel {
                 Some(panel) if at.left() >= panel.left() => panel.right(),
@@ -287,10 +301,11 @@ impl Shown {
         shown
     }
 
-    /// Its times alone, as of a chat so narrow that nothing else has room for sure.
-    fn times(mut self) -> Self {
-        self.beside.retain(|text, _| is_time(text));
-        self.words.retain(|word| word == TIME);
+    /// What of it is whole in the narrowest chat too.
+    fn least(mut self) -> Self {
+        self.beside.retain(|text, _| is_time(text) || stays(text));
+        self.words.retain(|word| stays(word));
+        self.is_narrow = true;
         self
     }
 }
@@ -337,11 +352,11 @@ fn shown(name: &str) -> Vec<Shown> {
         cx.update(|_, cx| look::set("text", letters, cx));
         cx.update(|_, cx| look::set("side.width", aside, cx));
         is_wide(900., cx);
-        for work in ["read", "steps"] {
+        for work in ["read", "steps", "all"] {
             cx.update(|_, cx| look::set("chat.work", work, cx));
             settle(cx);
             let called = format!("{work} beside {aside}, {letters} high");
-            all.push(Shown::of(called, letters, cx).times());
+            all.push(Shown::of(called, letters, cx).least());
         }
     }
     // When it was gives way to who answers.
@@ -350,7 +365,9 @@ fn shown(name: &str) -> Vec<Shown> {
     let who = place("busy-said/who", cx).expect("who answers");
     let texts = cx.update(|window, _| window.drawn_texts()).into_iter();
     let texts: Vec<_> = texts.filter(|(_, at)| who.contains(&at.center())).collect();
-    assert_eq!(texts[0].0, "Opus 5.6", "{texts:?}");
+    // Eight letters of 17 pixels.
+    let is_whole = texts[0].1.size.width >= px(8. * 17. * 0.6 - 0.1);
+    assert!(texts[0].0 == "Opus 5.6" && is_whole, "{texts:?}");
     cx.update(|_, cx| look::set("side.width", side, cx));
     cx.update(|_, cx| look::set("text", 13., cx));
     cx.update(|_, cx| look::set("chat.work", "read", cx));
@@ -371,7 +388,26 @@ fn shown(name: &str) -> Vec<Shown> {
     for more in ["chat", "reply"] {
         click(&format!("time/more/{more}"), cx);
     }
-    all.push(Shown::of("Time and cost", 13., cx));
+    let mut time = Shown::of("Time and cost", 13., cx);
+    // Each time is on a line of the name it is of, which is drawn right before it.
+    let texts = cx.update(|window, _| window.drawn_texts());
+    let named = texts
+        .windows(2)
+        .filter(|pair| pair[0].0.contains(NAMED) && is_time(&pair[1].0));
+    let named: Vec<_> = named
+        .filter(|pair| pair[1].1.right() > end - px(40.))
+        .collect();
+    // The longest call, and the three steps.
+    assert_eq!(named.len(), 4, "{named:?}");
+    for pair in named {
+        let ((name, own), (text, at)) = (&pair[0], &pair[1]);
+        let middle = at.center().y;
+        if middle < own.top() || middle > own.bottom() {
+            let own = format!("{text} at {at:?} is not beside {name} at {own:?}");
+            time.wrong.push(own);
+        }
+    }
+    all.push(time);
     all
 }
 
@@ -390,13 +426,14 @@ fn what_stands_beside_a_name_is_the_same_however_long_that_is() {
     }
     // None is out of sight for want of room, beside a short name either.
     for own in all.iter().flat_map(|all| all.iter()) {
-        let way = own.called.split(',').next().unwrap_or_default();
-        let first = all[0]
-            .iter()
-            .find(|other| other.called.starts_with(&format!("{way},")));
-        if let Some(first) = first.filter(|first| first.words != own.words) {
-            let (here, there) = (&own.words, &first.words);
-            wrong.push(format!("{}: {here:?} for {there:?}", own.called));
+        let work = own.called.split([',', ' ']).next().unwrap_or_default();
+        let first = format!("{work}, ");
+        let first = all[0].iter().find(|one| one.called.starts_with(&first));
+        let Some(first) = first else { continue };
+        let mut there = first.words.clone();
+        there.retain(|word| !own.is_narrow || stays(word));
+        if there != own.words {
+            wrong.push(format!("{}: {:?} for {there:?}", own.called, own.words));
         }
     }
     let is_same = |one: &[f32; 2], other: &[f32; 2]| {
@@ -406,13 +443,9 @@ fn what_stands_beside_a_name_is_the_same_however_long_that_is() {
     for long in long {
         for (short, long) in short.iter().zip(long) {
             let place = &short.called;
-            if long.alone != short.alone {
-                let (own, was) = (long.alone, short.alone);
-                wrong.push(format!("{place}: {own} times stand alone, and {was} did"));
-            }
             for (text, own) in &long.beside {
                 let as_short = short.beside.get(text).map_or(&[][..], Vec::as_slice);
-                let differs = |size: &&[f32; 2]| !as_short.iter().any(|one| is_same(one, *size));
+                let differs = |size: &&[f32; 2]| !as_short.iter().any(|one| is_same(one, size));
                 for size in own.iter().filter(differs).filter(|_| !as_short.is_empty()) {
                     wrong.push(format!("{place}: {text} is {size:?}, and was {as_short:?}"));
                 }
@@ -443,6 +476,7 @@ fn what_stands_beside_a_name_is_the_same_however_long_that_is() {
     has("read, 1500 wide", &steps);
     has("read, 1500 wide", &["49m 46s slower than last time"]);
     has("read, 1500 wide", &["Finished", "Step 2 of 5"]);
+    has("read, 1500 wide", &["1254–1355", "1,288 places"]);
     has("read beside 440", &["33m 51s", "51m 51s", "2m 05s"]);
     has("steps, 1000 wide", &["Searching the web for"]);
     has("all, 1000 wide", &["Edited", "Ran", "Running", "2m 05s"]);
@@ -480,6 +514,7 @@ fn a_name_is_cut_only_once_what_gives_way_before_it_is_gone() {
                 ran("ended", 200_000, COMMAND, json!({})),
                 edited("edit", 5_100_000, &path),
                 ran("why", 5_300_000, COMMAND, json!({ "detail": WHY })),
+                ran("quick", 5_500_000, COMMAND, json!({ "detail": WHY, "elapsedMs": 400 })),
             ],
             "timeSpent": { "version": 1, "revision": 1, "runId": RUN, "spent": { "commands": 6_000_000 },
                 "timeline": { "kinds": ["commands"], "runs": [0, 6_000_000] },
@@ -528,12 +563,24 @@ fn a_name_is_cut_only_once_what_gives_way_before_it_is_gone() {
         }
     }
     assert!(times.iter().flatten().all(|times| *times > 0), "{times:?}");
+    // One that took no time worth telling says how it did where the others say how long they took.
+    let messages = place("messages/box", cx).unwrap();
+    let drawn = cx.update(|window, _| window.drawn_texts());
+    let ends = |is_one: fn(&str) -> bool| {
+        let mut all = drawn
+            .iter()
+            .filter(|(text, at)| is_one(text) && messages.contains(&at.center()));
+        all.next().expect("it is there").1.right()
+    };
+    let quick = ends(|text| text.ends_with("faster than last time"));
+    assert!((quick - ends(is_time)).abs() < px(0.5));
 }
 
-/// A number that leaves its label no room stands below that, and neither is broken within a word.
+/// A number that leaves its label no room stands below that, one that has none itself takes several lines, and nothing is
+/// broken within a word.
 #[gpui_kit::test]
 fn a_number_stands_below_a_label_it_leaves_no_room(cx: &mut TestAppContext) {
-    const WIDE: [f32; 2] = [170., 400.];
+    const WIDE: [f32; 3] = [170., 400., 120.];
     let (_, cx) = stage(cx, |_, cx| {
         let lists = WIDE.map(|wide| {
             let label = el("dt").child("Account credit balance");
@@ -544,11 +591,14 @@ fn a_number_stands_below_a_label_it_leaves_no_room(cx: &mut TestAppContext) {
         kit::page(cx).children(lists).into_any_element()
     });
     let texts = cx.update(|window, _| window.drawn_texts());
-    let [label, number, whole, beside] = [0, 1, 2, 3].map(|at| texts[at].1);
+    let [label, number, whole, beside, _, long] = [0, 1, 2, 3, 4, 5].map(|at| texts[at].1);
     let line = whole.size.height;
     // In letters that are all alike, `Account credit` is the most a line of 170 pixels has room for.
     assert!(label.size.width >= px(14. * 13. * 0.6 - 0.1) && label.size.height == line * 2.);
     assert!(number.top() >= label.bottom() && number.size.height == line);
     assert!((number.right() - px(WIDE[0])).abs() < px(0.5), "{number:?}");
     assert!(beside.top() == whole.top() && beside.left() > whole.right());
+    // `-123.456789`, and `credits` below it.
+    assert!(long.size.height == line * 2. && long.right() <= px(WIDE[2] + 0.5));
+    assert!(long.size.width >= px(11. * 13. * 0.6 - 0.1), "{long:?}");
 }

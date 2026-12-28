@@ -141,21 +141,21 @@
    shows how that did against the last time, and that while the command does. A bar to go sideways by comes with the
    pointer. */
 .as time { flex: none; }
-.as .ch-head b { flex-shrink: 1; } .as :is(.ch-head > span, .en-sum code, .step code, .call code, .looked code, .plan .more, .where) { flex-shrink: 1000000; } .as .branch-chip { flex-shrink: 1000000000000; } .as :is(.step .verb, .call > button > span) { overflow: hidden; text-overflow: ellipsis; }
-.as .st-head:has(.less) { gap: 10px; } .as .st-what > :is(.how, .less) { margin-left: auto; padding-left: 6px; font-size: var(--fs-s); font-variant-numeric: tabular-nums; } .as .st-what > .how + .less { margin-left: 0; padding-left: 2px; }
+.as .ch-head b { flex-shrink: 1; } .as :is(.ch-head > span, .en-sum code, .step code, .call .how, .looked code, .plan .more, .where) { flex-shrink: 1000000; } .as :is(.branch-chip, .call code) { flex-shrink: 1000000000000; } .as :is(.step .verb, .call > button > span) { overflow: hidden; text-overflow: ellipsis; } .as .call .nums:not(.how) { flex: none; }
+.as .st-head:has(.less) { gap: 10px; } .as .st-head:has(.less) > .st-meta:empty { display: none; } .as .st-what > :is(.how, .less) { margin-left: auto; padding-left: 6px; font-size: var(--fs-s); font-variant-numeric: tabular-nums; } .as .st-what > .how + .less { margin-left: 0; padding-left: 2px; }
 .as .st-what > .how { color: var(--text-faint); } .as .st-what > .how.del { color: var(--danger); }
-.as .who :is(b, time) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .as .who time { flex: 0 1000000 auto; }
+.as .who b { flex: none; }
 /* Two texts of which either can be long: both are whole while there is room for them, else each has half of it at least. */
 .as .both { flex: 1; display: grid; grid-template-columns: minmax(0, max-content) minmax(0, max-content); justify-content: space-between; align-items: center; gap: 9px; } .as .both > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .as .card .both + time { margin-left: -2px; } .as .looked .both { justify-content: start; align-items: baseline; gap: 8px; } .as .peek .both { gap: 12px; }
 .as .look-plan i { flex: none; } .as .steps i { flex: none; margin-top: 4px; } .as .steps li { align-items: flex-start; }
-.as .st-what > :is(span, small, b) { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; } .as .st-what > .how { flex-shrink: 1; } .as .st-what > b:not(.how) { flex-shrink: 1000000; } .as .st-what > .less { flex-shrink: 1000000000000; } .as .st-what > code { flex-shrink: 1000000000000000000; }
+.as .st-what > :is(span, small, b) { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; } .as .st-what > :is(small, .how) { flex-shrink: 1; } .as .st-what > b:not(.how) { flex-shrink: 1000000; } .as .st-what > .less { flex-shrink: 1000000000000; } .as .st-what > code { flex-shrink: 1000000000000000000; }
 .as .st-read { color: var(--text-secondary) !important; } .as .st-read i { font-style: normal; color: var(--text-faint); }
 .as .st-path { display: flex; min-width: 0; } .as .st-path i { flex: 0 1000000 auto; overflow: hidden; text-overflow: ellipsis; } .as .st-path span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .as .path { display: flex; justify-content: flex-end; max-width: none; direction: ltr; } .as .path i { flex: 0 1000000 auto; overflow: hidden; text-overflow: ellipsis; font-style: normal; } .as .path span { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; } .as .keyed dd.path { flex: 1; min-width: 0; margin-left: 24px; }
 /* What something is called gives way to nothing but a number, which takes the line below where there is no room for both.
    The name of a step, a call or an agent has what the number beside it leaves. A link ends with the panel. */
-.as dl dt { flex: none; } .as dl > div:has(> .nums) { flex-wrap: wrap; row-gap: 0; } .as dl > div:has(> .nums) > dt { flex: 0 1 auto; } .as dl > div:has(> .nums) > dt:has(> span) { flex: 1 1 0; } .as dd.nums { flex: none; margin-left: auto; } .as dd:has(> .link) { display: flex; }
+.as dl dt { flex: none; } .as dl > div:has(> .nums) { flex-wrap: wrap; row-gap: 0; } .as dl > div:has(> .nums) > dt { flex: 0 1 auto; } .as dl > div:has(> .nums) > dt:has(> span) { flex: 1 1 0; } .as dd.nums { flex: none; max-width: 100%; margin-left: auto; } .as dd:has(> .link) { display: flex; }
 .as .title em { flex: none; }
 .as .look-in.ends { display: flex; flex-direction: column; justify-content: flex-end; } .as .look-in.ends > .look-think { flex: none; min-height: 100%; white-space: pre-line; overflow-wrap: anywhere; } .as .call-in > .look-think { background: none; }
 .as .by-steps { display: grid; gap: calc(11px * var(--air)); } .as .reply > div:not(.story) .en { display: block; padding: 0; } .as .reply > div:not(.story) .en::before { display: none; } .as .reply > div:not(.story) .en > .sg, .as .reply > div:not(.story) .en > span:empty { display: none; }

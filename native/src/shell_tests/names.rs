@@ -95,8 +95,11 @@ fn workspace(name: &str) -> Value {
     blocks.push(call("runs", 5_800_000, runs));
     let now = json!({ "status": "running" });
     blocks.push(ran("now", 5_900_000, name, now));
-    let hunk = json!({ "oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 2,
-        "lines": ["-one", "+one", "+two"] });
+    // So many lines that they and the time have no room beside one another in a narrow chat.
+    let lines = ["-one"; 1234].into_iter().chain(["+one"; 1234]);
+    let lines: Vec<_> = lines.collect();
+    let hunk =
+        json!({ "oldStart": 1, "oldLines": 1234, "newStart": 1, "newLines": 1234, "lines": lines });
     let edits: Vec<Value> = (0..steps.len())
         .map(|at| {
             json!({ "id": format!("edit-{at}"), "files": [
@@ -178,10 +181,9 @@ fn gives_way(text: &str) -> bool {
 /// What `Shown::words` has for each time.
 const TIME: &str = "a time";
 
-/// Whether a chat too narrow for the rest still has `word` whole: a time, a command's own word, and how many lines an edit
-/// changed.
+/// Whether a chat too narrow for the rest still has `word` whole: a time, and a command's own word.
 fn stays(word: &str) -> bool {
-    [TIME, "Ran", "+2", "−1"].contains(&word)
+    [TIME, "Ran"].contains(&word)
 }
 
 /// Whether `text` says how long something took.

@@ -130,6 +130,12 @@ struct Session {
     next: Option<String>,
     /// Something else than the chat itself moved what shows since the last frame.
     moved: bool,
+    /// Its window is out of sight, for which it has no frame.
+    away: bool,
+    /// Its reader is back at it with the next one: whether it was out of sight until then.
+    back: Option<bool>,
+    /// When they came back last, or pressed something: what came until then shows at once for a while.
+    came: u64,
     log: Vec<String>,
     /// The first frame that was wrong, and how.
     wrong: Option<String>,
@@ -177,6 +183,9 @@ impl Session {
             leaves: None,
             next: None,
             moved: true,
+            away: false,
+            back: None,
+            came: 0,
             log: Vec::new(),
             wrong: None,
         };
@@ -261,6 +270,9 @@ impl Session {
     }
 
     fn frame(&mut self) {
+        if self.away {
+            return;
+        }
         // What was pressed just now is where it was, wherever the answer comes to stand by that.
         if let Some(shows) = &mut self.shows
             && self.column.touch.is_some()
@@ -269,6 +281,14 @@ impl Session {
         }
         let moved = std::mem::take(&mut self.moved) || self.column.rise.is_some();
         let (was, pages) = (self.text().filter(|_| !moved), self.pages());
+        if self.back.is_some() || self.held || self.column.touch.is_some() {
+            self.came = self.ms;
+        }
+        let rests =
+            self.follows == Follows::End && self.column.following && !self.column.is_moving();
+        let is_there = rests && self.left() <= AT_END;
+        let first = self.shows().into_iter().next();
+        let glides = is_there && !moved && self.column.space == 0. && self.ms > self.came + 600;
         self.ms += [4, 8, 16, 33][self.dice.below(4) as usize];
         self.column.begin(Frame {
             width: self.width as f32,
@@ -277,6 +297,9 @@ impl Session {
             now: self.now(),
             live: self.live,
         });
+        if let Some(unseen) = self.back.take() {
+            self.column.comes_back(unseen);
+        }
         self.finds_late();
         for turn in 0.. {
             assert!(turn < 100_000, "the frame never came to its end");
@@ -312,6 +335,11 @@ impl Session {
                 }
             }
         }
+        // What comes to a chat at its end while its reader looks on has it set off, and not be there at once.
+        let by = first.map_or(0., |(row, y)| y - self.lies(Some(&row)));
+        if glides && by > 60. && self.left() <= AT_END && self.wrong.is_none() {
+            self.wrong = Some(format!("it jumped by {by:.0}\n{}", self.told()));
+        }
         let pages = pages && self.pages();
         if let Some(wrong) = self.looks(was, pages)
             && self.wrong.is_none()
@@ -340,7 +368,7 @@ impl Session {
         }
         let waits = !self.column.following || self.held || self.column.is_moving();
         let mut goes = self.leaves.take();
-        if goes.as_ref().is_some_and(|key| self.is_passed(key)) {
+        if goes.as_ref().is_none_or(|key| self.is_passed(key)) {
             goes = self.next.take().or(goes);
         }
         self.leaves =
@@ -399,8 +427,9 @@ impl Session {
             !self.held && !self.column.is_moving(),
         );
         // It stands where its words did, unless the chat has nothing above that, or no more below it, or is held
-        // where it is.
+        // where it is, or its reader is only just back.
         if let Some(stood) = shows.stood.take()
+            && self.column.back.is_none()
             && left > AT_END
             && self.column.rise.is_none()
             && !self.held
@@ -460,7 +489,7 @@ impl Session {
     /// Its reader scrolled. At the end they are past what the last reply came to.
     fn scrolled(&mut self) {
         if self.left() <= AT_END {
-            self.leaves = None;
+            (self.leaves, self.next) = (None, None);
         }
     }
 
@@ -547,6 +576,8 @@ impl Session {
         let end = self.messages[last].rows.len() - usize::from(self.live);
         let what = match self.dice.below(9) {
             0..7 if !self.live => return,
+            // Out of sight nothing is drawn, and so nothing finds its size.
+            7 if self.away => return,
             0..3 => {
                 let count = 1 + self.dice.below(4);
                 self.brings(last, end, count, false, 160.);
@@ -782,19 +813,24 @@ impl Session {
         said.text.expect("it was a comment")
     }
 
-    /// The message box takes room from the view, or gives some back.
-    fn grows(&mut self) -> Outcome {
-        let (held, stays) = (self.holds(), self.stays.clone());
-        let was = self.text().map(|text| text.top);
+    /// The view is higher or lower with the next frame. Whether it holds a text until then.
+    fn is_sized(&mut self, holds: bool) {
         let high = (self.dice.between(300., 700.) * 10.).round() / 10.;
         let shows_end = self.left() <= AT_END;
         // It takes the end along, and what that takes out of sight was read.
-        if high < std::mem::replace(&mut self.view, high) && held.is_none() {
+        if high < std::mem::replace(&mut self.view, high) && !holds {
             self.stays = None;
             self.shows = self.shows.take().filter(|_| !shows_end);
         }
         self.note(format!("the view is {high} high"));
         self.moved = true;
+    }
+
+    /// The message box takes room from the view, or gives some back.
+    fn grows(&mut self) -> Outcome {
+        let (held, stays) = (self.holds(), self.stays.clone());
+        let was = self.text().map(|text| text.top);
+        self.is_sized(held.is_some());
         self.frame();
         if self.text().map(|text| text.top) == was {
             self.stays = stays;
@@ -1015,6 +1051,70 @@ impl Session {
         }
     }
 
+    /// Its reader goes to another window, and comes back a while later. Beside that one it goes on meanwhile, and
+    /// out of sight it has no frame, and can be of another size by then.
+    fn returns(&mut self) -> Outcome {
+        // What turned out another height shows before they go, and whoever just asked for the end is there.
+        self.frame();
+        for _ in 0..2 {
+            if self.column.asks.is_some() {
+                self.frame();
+            }
+        }
+        let beside = self.dice.one_in(3);
+        self.note(format!("its reader left, beside another: {beside}"));
+        if !beside && self.dice.one_in(3) {
+            let holds = self.holds().is_some();
+            self.is_sized(holds);
+        }
+        self.away = !beside;
+        for _ in 0..self.dice.below(9) {
+            match self.dice.one_in(5) {
+                true => self.turns_over(),
+                false => self.comes(),
+            }
+            if beside {
+                self.frames(30);
+            }
+        }
+        self.away = false;
+        self.ms += self.dice.below(if beside { 2000 } else { 60_000 });
+        self.note("its reader came back".into());
+        self.moves();
+        self.back = Some(!beside);
+        // A text it had set off past is behind it by then, though the first step of that goes nowhere.
+        if self.column.stays.is_none() {
+            self.stays = None;
+        }
+        self.frame();
+        // A page stays for its time, or goes on to turn, for a reader who was away for less.
+        if self.column.back.is_some_and(|back| back.page) {
+            return Ok(());
+        }
+        // They may go on at once.
+        if self.dice.one_in(3) {
+            return Ok(());
+        }
+        // What was pressed as it went may open yet, for some frames.
+        for _ in 0..ANSWERS {
+            self.frame();
+        }
+        // Before whoever reads further up something may be coming up into its place, as ever.
+        if beside && !self.column.following {
+            return Ok(());
+        }
+        if self.column.is_moving() {
+            return Err(format!("it was seen to go there\n{}", self.told()));
+        }
+        // From there it would go nowhere else by itself.
+        self.ms += 1000;
+        self.frame();
+        match self.column.is_moving() {
+            true => Err(format!("it went elsewhere from there\n{}", self.told())),
+            false => Ok(()),
+        }
+    }
+
     /// Goes to a match of Find that shows already, and is done with it a while later. Until then the chat stays, as
     /// under a button.
     fn looks_at_a_match(&mut self) {
@@ -1034,8 +1134,10 @@ impl Session {
             let stays = self.stays.take();
             self.moved = true;
             self.frame();
+            // One whose end shows is passed.
             if let Some(((key, _), text)) = stays.zip(self.text())
                 && key == text.key
+                && self.left() > AT_END
             {
                 self.stays = Some((key, text.top.min(BEGINS)));
             }
@@ -1047,7 +1149,7 @@ impl Session {
     }
 
     fn does(&mut self) -> Outcome<May> {
-        match self.dice.below(26) {
+        match self.dice.below(28) {
             0..9 => self.comes(),
             9..13 => return self.presses(),
             13..15 => return Ok(self.turns()),
@@ -1075,7 +1177,8 @@ impl Session {
             20..23 => self.writes_on(),
             25 => self.looks_at_a_match(),
             23 => self.resizes()?,
-            _ => self.turns_over(),
+            24 => self.turns_over(),
+            _ => self.returns()?,
         }
         Ok(May::Not)
     }

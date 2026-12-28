@@ -61,6 +61,13 @@ pub fn work(of: &Of, cx: &mut App) -> Option<Rc<RefCell<Work>>> {
     Some(work)
 }
 
+/// What was worked out of the message `of` is about, as it was then, where anything was.
+pub fn worked_before(of: &Of, cx: &App) -> Option<Rc<RefCell<Work>>> {
+    let work = cx.try_global::<Kept>()?.works.get(&of.message)?;
+    let is_its = work.borrow().chat == of.chat.downgrade();
+    is_its.then(|| work.clone())
+}
+
 /// Lets go of what was made of the messages of `chat`, which shows no longer: those pieces hold the
 /// chat and what is worked out of it, so that both would stay for as long as the app runs.
 pub fn let_go(chat: &Entity<Chat>, cx: &mut App) {

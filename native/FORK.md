@@ -59,6 +59,7 @@ new GPUI stays a rebase.
 | Hints and presses draw their own view | A tooltip or a press that comes or goes notifies the view it is in, where it refreshed the whole window | All |
 | Views are kept for what they read | `Entity::kept`, `cached_while`, `but_for`, `named`: a cached view is drawn again as an entity it read changes, can be as high as its contents, and is kept inside another that is drawn again | All |
 | A covered window draws nothing | The vsync thread looks whether other windows cover it, which Windows tells nobody, and asks it for no frame until it is uncovered | Windows |
+| `Window::was_unseen` | Says of the frame drawn now that nobody could see the window for a while before it, hidden, minimized or covered, so that what came meanwhile shows as it comes to rest and not on its way. All of that frame is drawn anew. A window that comes to the front is looked at with each frame of the display until it is in sight, where one that is covered is only ten times a second | All; a covered one on Windows |
 | `aria_live` | Assistive technology tells what changed in an element wherever the user is, as the count of chats that wait | All |
 | Alerts are live | What comes in a `Role::Alert` is read out by itself, as ARIA has it: to AccessKit a role alone says nothing of that. A status is only where it asks for it (`aria_live`), since one that scrolls into view again is no news | All |
 | `Window::paint_mask` | What the window's stylesheets draw in one color is a mask the app rasterizes, drawn again for nothing but another size. One that pulses goes through its poses by the app's one clock, whenever it was drawn, in step with all others; `Window::moving_marks` has tests hold that | All |
@@ -97,7 +98,7 @@ cargo +1.100.1 test -p gpui_renderer_wgpu --lib --features test-support
 `test_clipboard` writes to the clipboard of whoever runs it. What the changes look like is checked
 by `native/pictures`, and what web pages do by `scripts/native-web-smoke.mjs`.
 
-Last run on 2026-12-27, on Windows, over all of the changes: 612 tests of the first line and 69 of the
+Last run on 2026-12-27, on Windows, over all of the changes: 613 tests of the first line and 69 of the
 second pass. The features the checkout lacks are `Win32_Devices_Display` and `Win32_UI_ColorSystem`. The
 Apple crates were checked and linted for macOS, and their shaders run as C++ beside the other
 renderers' pictures, all but the last change to them (a sprite's own pixels), but no Mac has built or

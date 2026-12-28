@@ -20,6 +20,8 @@ mod photo;
 #[cfg(windows)]
 mod plays;
 #[cfg(windows)]
+mod returns;
+#[cfg(windows)]
 #[path = "../native/scenes/mod.rs"]
 mod scenes;
 #[cfg(windows)]

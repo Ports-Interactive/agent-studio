@@ -357,28 +357,29 @@ pub struct Stretch {
 }
 
 impl Stretch {
-    /// What of a run of `len` bytes is chosen: one more than all of it where the choice goes on into
-    /// the next, its end included.
-    fn of(&self, order: Order, len: usize) -> Option<Range<usize>> {
+    /// What of the run `text` is chosen: one byte more than all of it where the choice goes on into the
+    /// next, its end included. The text may be another than the one it was chosen of, so either end
+    /// goes back to where a letter begins.
+    fn of(&self, order: Order, text: &str) -> Option<Range<usize>> {
         if order < self.start.0 || order > self.end.0 {
             return None;
         }
         let from = if order == self.start.0 {
-            self.start.1.min(len)
+            text.floor_char_boundary(self.start.1)
         } else {
             0
         };
         let to = if order == self.end.0 {
-            self.end.1.min(len)
+            text.floor_char_boundary(self.end.1)
         } else {
-            len + 1
+            text.len() + 1
         };
         (from < to).then_some(from..to)
     }
 
     /// What of the run at `place` of `told` is chosen.
-    pub fn within(&self, told: &Told, place: Place, len: usize) -> Option<Range<usize>> {
-        self.of(told.order(place), len)
+    pub fn within(&self, told: &Told, place: Place, text: &str) -> Option<Range<usize>> {
+        self.of(told.order(place), text)
     }
 }
 
@@ -686,10 +687,11 @@ impl Choice {
                     place: now.runs.place(run),
                     ..now.order
                 };
-                let len = now.runs.text(run).len();
-                let Some(within) = range.of(order, len) else {
+                let text = now.runs.text(run);
+                let Some(within) = range.of(order, &text) else {
                     continue;
                 };
+                let len = text.len();
                 let within = within.start.min(len)..within.end.min(len);
                 let mut joint = now.runs.joint(run);
                 if within.start > 0 {
@@ -808,12 +810,16 @@ mod tests {
             start: (order(1), 4),
             end: (order(3), 2),
         };
-        assert_eq!(range.of(order(0), 9), None);
-        assert_eq!(range.of(order(1), 9), Some(4..10));
-        assert_eq!(range.of(order(2), 9), Some(0..10));
-        assert_eq!(range.of(order(3), 9), Some(0..2));
-        assert_eq!(range.of(order(4), 9), None);
-        // Its end was drawn with less text since.
-        assert_eq!(range.of(order(1), 3), Some(3..4));
+        let text = "nine long";
+        assert_eq!(range.of(order(0), text), None);
+        assert_eq!(range.of(order(1), text), Some(4..10));
+        assert_eq!(range.of(order(2), text), Some(0..10));
+        assert_eq!(range.of(order(3), text), Some(0..2));
+        assert_eq!(range.of(order(4), text), None);
+        // Its end was drawn with less text since, or with another, of letters that take several bytes.
+        assert_eq!(range.of(order(1), "two"), Some(3..4));
+        assert_eq!(range.of(order(1), "caf\u{e9}"), Some(3..6));
+        assert_eq!(range.of(order(3), "\u{e9}t\u{e9}"), Some(0..2));
+        assert_eq!(range.of(order(3), "\u{2026}"), None);
     }
 }

@@ -133,6 +133,40 @@ fn copied(cx: &mut VisualTestContext) -> Option<String> {
     copied.filter(|text| text != "before")
 }
 
+/// A text that becomes another while all of it is chosen: the choice ended within a letter of that one,
+/// where nothing can be cut.
+#[gpui_kit::test]
+fn a_choice_ends_between_two_letters_of_a_text_that_changed(cx: &mut TestAppContext) {
+    let text = Rc::new(Cell::new("Wind"));
+    let shown = text.clone();
+    let (stage, cx) = stage(cx, move |_, _| {
+        let text = div().child(selectable("text", shown.get()));
+        div().p(px(20.)).child(text).into_any_element()
+    });
+    let first = letter("text/0", 0, 1., cx);
+    for times in 1..=3 {
+        press(first, times, Modifiers::default(), cx);
+        release(first, times, cx);
+    }
+    assert_eq!(copied(cx).as_deref(), Some("Wind"));
+    let becomes = |now: &'static str, cx: &mut VisualTestContext| {
+        text.set(now);
+        stage.update(cx, |_, cx| cx.notify());
+        settle(cx);
+    };
+    becomes("Caf\u{e9}s", cx);
+    assert_eq!(copied(cx).as_deref(), Some("Caf"));
+    // Of two letters nothing is left within one that takes three bytes: what was copied before stays.
+    becomes("Wind", cx);
+    let (from, to) = (letter("text/0", 0, 0.1, cx), letter("text/0", 0, 2., cx));
+    drag(from, to, cx);
+    assert_eq!(copied(cx).as_deref(), Some("Wi"));
+    becomes("\u{2026}", cx);
+    assert_eq!(copied(cx), None);
+    let kept = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(kept.as_deref(), Some("before"));
+}
+
 /// The pages opened so far, and whether the next can be.
 #[derive(Clone, Default)]
 struct Opened(Rc<RefCell<Vec<String>>>, Rc<RefCell<bool>>);

@@ -428,7 +428,7 @@ impl Flow {
         let What::Lines { lines, .. } = &item.what else {
             return None;
         };
-        chosen.within(text, self.place(spot), lines.shaped.text.text.len())
+        chosen.within(text, self.place(spot), &lines.shaped.text.text)
     }
 
     /// What of an item is marked.
@@ -536,7 +536,7 @@ impl Flow {
                 scrolls,
             } => {
                 let chosen = own.as_ref().zip(chosen).and_then(|(own, chosen)| {
-                    chosen.within(&own.text, (place.0, place.1, 0), code.text.len())
+                    chosen.within(&own.text, (place.0, place.1, 0), &code.text)
                 });
                 let block = CodeBlock {
                     id: id("code"),

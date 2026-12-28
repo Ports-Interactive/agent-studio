@@ -569,7 +569,7 @@ impl CodeLines {
         });
         let marked: Vec<Marked> = marked.collect();
         let chosen = chosen.and_then(|(chosen, told)| {
-            let within = chosen.within(told, (at as u32, 0, 0), whole.len())?;
+            let within = chosen.within(told, (at as u32, 0, 0), whole)?;
             let place = |at: usize| moved(whole, self.tabs(), at.min(whole.len()), false);
             Some((
                 place(within.start)..place(within.end),

@@ -69,8 +69,12 @@ pub fn copy(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
+/// Copies `copied`. Nothing is left of a choice whose text became another, and then what was copied
+/// before stays.
 fn write(copied: String, cx: &mut App) {
-    cx.write_to_clipboard(ClipboardItem::new_string(copied));
+    if !copied.is_empty() {
+        cx.write_to_clipboard(ClipboardItem::new_string(copied));
+    }
 }
 
 /// What was copied so far of a choice in a region that draws only some of its pieces.

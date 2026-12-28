@@ -1,5 +1,6 @@
-//! How many chats wait for the user, on the app's own icon: amber while one of them waits for their answer, else
-//! blue while one says something they have never read, and dark once they have read them all (drawn.rs).
+//! How many chats wait for the user, on the app's own icon: amber while one of them needs them, as it asks something
+//! or failed, else blue while one says something they have never read, and dark once they have read them all
+//! (drawn.rs).
 //!
 //! On Windows the badge is a taskbar overlay set through Explorer's taskbar (ITaskbarList3), which
 //! waits for Explorer to answer. The window's thread never makes that call: while it waits, the
@@ -21,8 +22,8 @@ use std::{
 /// The chats, and the runs of workflows, that wait for the user (`sidebar::waiting_chats`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Waiting {
-    /// Those that ask them something, until it is answered.
-    pub asks: usize,
+    /// Those that need them: one that asks something until it is answered, and one that failed until they saw that.
+    pub needs: usize,
     /// Of the others, those that say something they have never read.
     pub unread: usize,
     /// Those they have read, and left there.
@@ -31,24 +32,24 @@ pub struct Waiting {
 
 impl Waiting {
     pub fn all(self) -> usize {
-        self.asks + self.unread + self.read
+        self.needs + self.unread + self.read
     }
 
     /// What the badge is called for whoever does not see it.
     #[cfg(any(windows, test))]
     fn says(self) -> String {
-        let Self { asks, unread, .. } = self;
+        let Self { needs, unread, .. } = self;
         if self.all() == 0 {
             return String::new();
         }
         let mut says = format!("{} waiting", many(self.all(), "chat", "chats"));
-        if asks > 0 {
-            says += &format!(", {}", many(asks, "needs your answer", "need your answer"));
+        if needs > 0 {
+            says += &format!(", {}", many(needs, "needs you", "need you"));
         }
         if unread > 0 {
             says += &format!(", {unread} unread");
         }
-        if asks + unread == 0 {
+        if needs + unread == 0 {
             says += ", all read";
         }
         says
@@ -460,8 +461,12 @@ mod tests {
     /// How long a test waits before it tries again.
     const SOON: Duration = Duration::from_millis(1);
 
-    fn of(asks: usize, unread: usize, read: usize) -> Waiting {
-        Waiting { asks, unread, read }
+    fn of(needs: usize, unread: usize, read: usize) -> Waiting {
+        Waiting {
+            needs,
+            unread,
+            read,
+        }
     }
 
     fn unread(unread: usize) -> Waiting {
@@ -691,16 +696,14 @@ mod tests {
     #[test]
     fn it_says_how_many_wait_and_whether_they_were_read() {
         crate::format::set_locale("en-US");
-        let says = |asks, unread, read| of(asks, unread, read).says();
+        let says = |needs, unread, read| of(needs, unread, read).says();
         assert_eq!(says(0, 3, 51), "54 chats waiting, 3 unread");
         assert_eq!(says(0, 1, 0), "1 chat waiting, 1 unread");
         assert_eq!(says(0, 0, 2), "2 chats waiting, all read");
         assert_eq!(says(0, 0, 0), "");
-        assert_eq!(says(1, 0, 4), "5 chats waiting, 1 needs your answer");
-        assert_eq!(
-            says(2, 3, 49),
-            "54 chats waiting, 2 need your answer, 3 unread"
-        );
+        assert_eq!(says(1, 0, 4), "5 chats waiting, 1 needs you");
+        assert_eq!(says(1, 3, 50), "54 chats waiting, 1 needs you, 3 unread");
+        assert_eq!(says(2, 3, 49), "54 chats waiting, 2 need you, 3 unread");
     }
 
     /// Windows draws the icon as the badge was drawn, its soft edges over whatever lies beneath among it.
@@ -862,7 +865,7 @@ foreach ($button in $bar.FindAll('Descendants', (& $is 'Taskbar.TaskListButtonAu
         badge.attach(window.0 as isize);
         badge.show(of(1, 3, 50));
         waits(700);
-        let asks = shows();
+        let needs = shows();
         badge.show(of(0, 3, 51));
         waits(700);
         let first = shows();
@@ -886,8 +889,8 @@ foreach ($button in $bar.FindAll('Descendants', (& $is 'Taskbar.TaskListButtonAu
             let has_size = |over: &str| over.parse::<f32>().is_ok_and(|over| over >= 16.);
             buttons.any(|(over, own)| own == says && has_size(over))
         };
-        let both = "54 chats waiting, 1 needs your answer, 3 unread";
-        assert!(is_there(&asks, both), "{asks}");
+        let both = "54 chats waiting, 1 needs you, 3 unread";
+        assert!(is_there(&needs, both), "{needs}");
         assert!(is_there(&first, "54 chats waiting, 3 unread"), "{first}");
         assert!(is_there(&again, "54 chats waiting, 3 unread"), "{again}");
         assert!(is_there(&read, "54 chats waiting, all read"), "{read}");

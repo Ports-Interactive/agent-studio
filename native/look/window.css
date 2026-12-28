@@ -142,7 +142,7 @@
    pointer. */
 .as time { flex: none; }
 .as .ch-head b { flex-shrink: 1; } .as :is(.ch-head > span, .en-sum code, .step code, .looked code, .plan .more, .where) { flex-shrink: 1000000; } .as .branch-chip { flex-shrink: 1000000000000; }
-.as :is(.step .verb, .call > button > span, .st-meta > :not(time)) { overflow: hidden; text-overflow: ellipsis; } .as .st-meta { flex-shrink: 1; white-space: nowrap; } .as .call > button > span:not(.nums) { flex-shrink: 1000000; } .as .call .how { flex-shrink: 1000000000000; } .as .call code { flex-shrink: 1000000000000000000; }
+.as :is(.step .verb, .call > button > span, .st-meta > :not(time)) { overflow: hidden; text-overflow: ellipsis; } .as .st-meta { flex-shrink: 1; } .as .call > button > span:not(.nums) { flex-shrink: 1000000; } .as .call .how { flex-shrink: 1000000000000; } .as .call code { flex-shrink: 1000000000000000000; }
 .as .st-head:has(.less) { gap: 10px; } .as .st-head:has(.less) > .st-meta:empty { display: none; } .as .st-what > :is(.how, .less) { margin-left: auto; padding-left: 6px; font-size: var(--fs-s); font-variant-numeric: tabular-nums; } .as .st-what > .how + .less { margin-left: 0; padding-left: 2px; }
 .as .st-what > .how { color: var(--text-faint); } .as .st-what > .how.del { color: var(--danger); }
 .as .who :is(b, time) { white-space: nowrap; text-overflow: ellipsis; } .as .who time { flex-shrink: 1000000; }

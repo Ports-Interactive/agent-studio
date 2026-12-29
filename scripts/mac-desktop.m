@@ -633,10 +633,14 @@ static void answerTo(Request *request, Answer answer) {
                 [NSApp.delegate applicationShouldHandleReopen:NSApp hasVisibleWindows:shows];
     return later(0.3, ^{ answer(@{@"goes" : @(goes)}); });
   }
-  // As the Dock's own Quit and the end of a session do.
+  // As the Dock's own Quit and the end of a session do: by the run loop, as the event for that comes. An app may
+  // have the system wait until it has ended itself, and a block of the main queue would keep the others from it.
   if ([action isEqual:@"terminate"]) {
     answer(@YES);
-    return later(0.05, ^{ [NSApp terminate:nil]; });
+    return later(0.05, ^{
+      CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ [NSApp terminate:nil]; });
+      CFRunLoopWakeUp(CFRunLoopGetMain());
+    });
   }
   if ([action isEqual:@"app"]) {
     return answer(@{

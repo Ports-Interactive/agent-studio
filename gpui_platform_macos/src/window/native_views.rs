@@ -20,7 +20,7 @@ use gpui::{
     Point, Rgba, ScaledPixels, Scene, WindowBackgroundAppearance,
 };
 use objc2::{
-    class, msg_send,
+    class, ffi, msg_send,
     rc::Retained,
     runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel},
     sel,
@@ -336,6 +336,13 @@ pub(super) unsafe fn attach(
         let _: () = msg_send![&*container, setClipsToBounds: true];
         container.setHidden(true);
         container.addSubview(&view);
+        let undo_manager: Retained<AnyObject> = msg_send![class!(NSUndoManager), new];
+        ffi::objc_setAssociatedObject(
+            Retained::as_ptr(&container).cast_mut().cast(),
+            (&raw const UNDO_MANAGER).cast(),
+            Retained::as_ptr(&undo_manager).cast_mut(),
+            ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+        );
         let content_view: *mut AnyObject = msg_send![gpui_view, superview];
         // Beneath the views that show: the app may show this one unseen, where it
         // would take the pointer from them.
@@ -360,6 +367,9 @@ pub(super) unsafe fn attach(
     }))
 }
 
+/// What a container's undo manager is kept by, for as long as it lives.
+static UNDO_MANAGER: u8 = 0;
+
 /// The class of the view each native view is put inside.
 fn container_class() -> &'static AnyClass {
     static CONTAINER_CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
@@ -378,6 +388,10 @@ fn container_class() -> &'static AnyClass {
             decl.add_method(
                 sel!(scrollWheel:),
                 container_scroll_wheel as extern "C" fn(_, Sel, *mut AnyObject),
+            );
+            decl.add_method(
+                sel!(undoManager),
+                container_undo_manager as extern "C" fn(_, Sel) -> *mut AnyObject,
             );
         }
         decl.register()
@@ -404,6 +418,16 @@ extern "C" fn container_scroll_wheel(this: &AnyObject, _: Sel, event: *mut AnyOb
         };
         let gpui_view = window_state.lock().native_view.as_ptr();
         let _: () = msg_send![gpui_view, scrollWheel: event];
+    }
+}
+
+/// The undo manager of the native view inside, which asks up the responder chain for one.
+/// The window has one for everything in it, by which undoing in one view would take back
+/// what was written in another since.
+extern "C" fn container_undo_manager(this: &AnyObject, _: Sel) -> *mut AnyObject {
+    // SAFETY: `this` is a live container, which keeps what it answers with.
+    unsafe {
+        ffi::objc_getAssociatedObject(this, (&raw const UNDO_MANAGER).cast()).cast_mut()
     }
 }
 

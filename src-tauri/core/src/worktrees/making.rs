@@ -47,6 +47,13 @@ struct Own {
     making: Option<Making>,
 }
 
+impl Own {
+    /// The making that is the last thing asked of it.
+    fn makes(&self) -> Option<&Making> {
+        self.making.as_ref().filter(|it| it.asked == self.asked)
+    }
+}
+
 #[derive(Default)]
 struct All {
     /// The worktrees something goes on with, by the files of their records.
@@ -85,6 +92,17 @@ impl Makings {
         let held = (environment_id.into(), place, root, Arc::downgrade(&own));
         self.lock().held.push(held);
         Hold(own)
+    }
+
+    /// Whether no reply works in the worktree at `root`, or none does any more after one of these waits.
+    pub(super) async fn is_left(&self, environment_id: &str, root: &str, waits: &[u64]) -> bool {
+        for wait in waits {
+            tokio::time::sleep(Duration::from_secs(*wait)).await;
+            if !self.is_held(environment_id, root) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Whether a reply works in the worktree at `root`.
@@ -147,9 +165,7 @@ impl Makings {
         work: impl Future<Output = Result<(), String>> + Send + 'static,
     ) -> Made {
         let mut all = self.lock();
-        let is_last = |own: &&Own| own.making.as_ref().is_some_and(|it| it.asked == own.asked);
-        let own = all.own.get(file).filter(is_last);
-        if let Some(making) = own.and_then(|own| own.making.as_ref()) {
+        if let Some(making) = all.own.get(file).and_then(Own::makes) {
             return making.made.clone();
         }
         let done = self.next(&mut all, file, work);
@@ -167,6 +183,22 @@ impl Makings {
         made
     }
 
+    /// Whether the worktree `file` records, which is not there, is to come: replies wait for it and nothing
+    /// else is asked of it since, or nothing goes on with it and it was `making` when that ended.
+    pub(super) fn is_to_come(&self, file: &Path, making: bool) -> bool {
+        let all = self.lock();
+        let own = all.own.get(file);
+        own.map_or(making, |own| own.makes().is_some())
+    }
+
+    /// Whether the worktree `file` records is being removed, or made for a window that may call that off: what
+    /// becomes of it is not known yet.
+    pub(super) fn is_busy(&self, file: &Path) -> bool {
+        let all = self.lock();
+        let own = all.own.get(file);
+        own.is_some_and(|own| own.makes().is_none())
+    }
+
     /// Whether the worktree `file` records is being made.
     #[cfg(test)]
     pub(super) fn is_making(&self, file: &Path) -> bool {
@@ -174,22 +206,18 @@ impl Makings {
         all.own.get(file).is_some_and(|own| own.making.is_some())
     }
 
-    /// The worktrees of an environment that are being made now, by their places and folders, and what becomes
-    /// of each.
-    pub(super) fn under_way(&self, environment_id: &str) -> Vec<(Place, String, Made)> {
-        let all = self.lock();
-        let makings = all.own.values().filter_map(|own| own.making.as_ref());
-        let here = makings.filter(|own| own.environment_id == environment_id);
-        here.map(|own| (own.place.clone(), own.root.clone(), own.made.clone()))
-            .collect()
-    }
-
     /// Waits until the folder `path` is there, where it lies in a worktree that is being made, and answers
     /// what became of that.
     async fn ready(&self, environment_id: &str, path: &str) -> Option<Result<(), String>> {
-        let mut all = self.under_way(environment_id).into_iter();
-        let own = all.find(|(place, root, _)| place.inside(path, root));
-        Some(own?.2.await)
+        let made = {
+            let all = self.lock();
+            let mut makings = all.own.values().filter_map(|own| own.making.as_ref());
+            let is_its = |own: &&Making| {
+                own.environment_id == environment_id && own.place.inside(path, &own.root)
+            };
+            makings.find(is_its).map(|own| own.made.clone())
+        };
+        Some(made?.await)
     }
 }
 
@@ -256,9 +284,6 @@ mod tests {
         let elsewhere = format!("{ROOT}-2");
         assert_eq!(makings.ready("e", &elsewhere).await, None);
         assert_eq!(makings.ready("other", &within("app")).await, None);
-        let known = makings.under_way("e").pop().unwrap();
-        assert_eq!(known.1, ROOT);
-        assert!(makings.under_way("other").is_empty());
         let reads = makings.clone();
         let mut reads = std::pin::pin!(async move { reads.ready("e", &within("app")).await });
         assert!((&mut reads).now_or_never().is_none());
@@ -270,10 +295,7 @@ mod tests {
             (first.await, second.await),
             (failed.clone(), failed.clone())
         );
-        assert_eq!(reads.await, Some(failed.clone()));
-        // Whoever found it while it was being made hears of it later, too.
-        assert_eq!(known.2.await, failed);
-        assert!(makings.under_way("e").is_empty());
+        assert_eq!(reads.await, Some(failed));
         assert_eq!(begun.load(Ordering::SeqCst), 1);
         assert!(makings.lock().own.is_empty());
         assert_eq!(makings.make(file, of(), work(None, Ok(()))).await, Ok(()));
@@ -320,13 +342,16 @@ mod tests {
         assert!((&mut removed).now_or_never().is_none());
         // It is still being made, for whoever reads its folder.
         assert!(makings.ready("e", ROOT).now_or_never().is_none());
+        assert!(makings.is_busy(file) && !makings.is_to_come(file, true));
         // Asked for after it was to go, it is made after that, once for all who ask.
         let again = makings.make(file, of(), says("again", None));
         let once = makings.make(file, of(), says("never", None));
+        assert!(!makings.is_busy(file) && makings.is_to_come(file, false));
         makings.turn(other, says("other", None)).await.unwrap();
         ends.send(()).unwrap();
         assert_eq!((again.await, once.await), (Ok(()), Ok(())));
         assert_eq!((made.await, removed.await), (Ok(()), Ok(())));
+        assert!(!makings.is_busy(file) && !makings.is_to_come(file, false));
         let told = std::mem::take(&mut *told.lock().unwrap());
         let of_one: Vec<_> = told.into_iter().filter(|what| *what != "other").collect();
         assert_eq!(

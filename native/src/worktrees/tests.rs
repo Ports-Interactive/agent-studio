@@ -558,6 +558,29 @@ fn a_worktree_chosen_is_not_passed_over_where_its_folder_was_yet_to_be_read(
     assert!(app.calls("create").is_empty());
 }
 
+/// Settings has worktrees kept in another folder, and this one cannot be read again just then: what is known
+/// of its branches is as good as before.
+#[gpui_kit::test]
+fn the_branch_last_chosen_holds_as_worktrees_go_elsewhere(cx: &mut TestAppContext) {
+    let mut app = open(vec![], cx);
+    app.chooses("develop");
+    app.another();
+    answers(&app.staged, json!({ "branches": "Git did not answer." }));
+    app.cx.update(|_, cx| moved(cx));
+    settle(app.cx);
+    assert_eq!(app.starts(), "On develop");
+    let start = answered(&app.prepares("In the folder")).unwrap().unwrap();
+    assert_eq!((&*start.location.path, start.worktree), (STUDIO, None));
+    let switched = json!({ "op": "switch", "path": STUDIO, "branch": "develop" });
+    assert_eq!(app.calls("switch"), [switched]);
+    // Nobody knows where a worktree goes, so its computer makes it first, or says why not.
+    app.another();
+    app.click("start/worktree");
+    let start = answered(&app.prepares("Fix it")).unwrap().unwrap();
+    assert_eq!(app.calls("create")[0]["branch"], "develop");
+    assert_eq!(start.location.path, r"C:\data\fix-it-1a2b3c");
+}
+
 #[gpui_kit::test]
 fn a_folder_put_elsewhere_before_it_was_read_stays_there(cx: &mut TestAppContext) {
     let mut app = open(vec![], cx);
@@ -637,6 +660,15 @@ fn a_branch_another_worktree_has_is_worked_on_there(cx: &mut TestAppContext) {
         (&*worktree.folder, &*worktree.branch),
         (STUDIO, "fix-login")
     );
+    // One Agent Studio makes for another chat is shared with that.
+    app.another();
+    let of = json!({ "result": "elsewhere", "path": there, "id": "w1", "base": "develop" });
+    answers(&app.staged, json!({ "switch": of }));
+    app.changes(|scratch| scratch.branch = Some("fix-login".into()));
+    let start = answered(&app.prepares("Go on with it")).unwrap().unwrap();
+    let worktree = start.worktree.unwrap();
+    assert_eq!(worktree.id.as_deref(), Some("w1"));
+    assert_eq!(worktree.base.as_deref(), Some("develop"));
 }
 
 #[gpui_kit::test]

@@ -2,9 +2,10 @@
 // with a real agent and a real repository, whose checkout is made to take seconds: the chat shows as it is
 // sent, as quickly as one that has none (asked for on 2026-12-28: "When creating a worktree or a chat, can
 // it be immediate, so it feels more responsive?"), its worktree is made as its reply begins, and that works
-// there. One is stopped while its worktree is made and goes on in it with the next message, the app ends in
-// the middle of another, one cannot be made until its reply is tried again, and one is deleted while it is
-// made and leaves nothing. In a QA build on a Windows desktop nobody sees (native-app.mjs).
+// there. One is stopped while its worktree is made and goes on in it with the next message, a second chat
+// joins one on its branch while git is still at it, the app ends in the middle of another, one cannot be made
+// until its reply is tried again, and one is deleted while it is made and leaves nothing. In a QA build on a
+// Windows desktop nobody sees (native-app.mjs).
 //
 //   node scripts/native-worktree-smoke.mjs [--built] [--keep]
 //
@@ -142,14 +143,22 @@ try {
   const shows = async (text) => (await window.parts(/./, text)).some(({ width }) => width);
   const label = (text) => new RegExp(text.slice(0, 40).replace(/[^\w ]/g, '.'));
   /**
-   * Writes `text` in a new chat and sends it, in a worktree of its own unless it is `plain`. Answers when the
-   * button of the mouse was let go of over Send, and how long after that the window had its chat and this
-   * check saw it there: a look at the window takes this check a tenth of a second or more.
+   * Writes `text` in a new chat and sends it, in a worktree of its own unless it is `plain`, and then on the
+   * branch `on` where that is given. Answers when the button of the mouse was let go of over Send, and how long
+   * after that the window had its chat and this check saw it there: a look at the window takes this check a
+   * tenth of a second or more.
    */
-  const sends = async (text, plain = false) => {
+  const sends = async (text, plain = false, on = undefined) => {
     await window.key(0x4e, [0x11, 0xa2]);
-    await window.find('Button', /^Branch: main/, 60_000);
+    const from = await window.find('Button', /^Branch: main/, 60_000);
     if (plain) await window.click(/./, 'Worktree');
+    if (on) {
+      await window.press(from);
+      await window.find('Edit', 'Find a branch');
+      await window.type(on);
+      await window.key(0x0d);
+      await window.find('Button', `Branch: ${on}`);
+    }
     await window.press(await window.find('Edit', 'Message'));
     await window.type(text);
     const send = await window.find('Button', 'Send', 60_000);
@@ -244,6 +253,31 @@ try {
     `a chat stopped ${stoppedIn} ms after the press went on in the worktree that was made meanwhile`,
   );
 
+  // A second chat on the branch of the first starts at once too, though git is still at that worktree.
+  checksOut(`sleep ${3 * SECONDS}; cat`);
+  const host = 'Answer with exactly the word Doca.';
+  const own = (await sends(host)).chat;
+  const { branch: shared } = await until('Its record', () => record(own.id));
+  await until('Its branch', () => git('branch', '--list', shared));
+  const guest = 'Answer with exactly the word Cabo.';
+  const joins = await sends(guest, true, shared);
+  assert(record(own.id).removed, 'its worktree is still being made');
+  assert.deepEqual(joins.chat.location, own.location);
+  assert.equal(joins.chat.worktree.id, own.id);
+  for (const text of [host, guest]) {
+    const { status, error } = await ended(text, 1);
+    assert.equal(status, 'complete', error);
+  }
+  assert(!record(own.id).removed);
+  assert.equal(git('branch', '--show-current'), 'main');
+  pass(
+    `a second chat on its branch was there ${joins.began} ms after the press, seen by ${joins.seen}, with ` +
+      'git still at the worktree, and both replies worked in that',
+  );
+  checksOut(`sleep ${SECONDS}; cat`);
+  await window.key(0x4e, [0x11, 0xa2]);
+  await window.click(/./, 'Worktree');
+
   // The app ends while git checks one out, and goes on with it after its next start.
   const cut = 'Answer with exactly the word Boia.';
   const interrupted = (await sends(cut)).chat;
@@ -308,7 +342,7 @@ try {
   await until('Its worktree is gone', () => !record(deleted.id) && !existsSync(root), 60_000);
   assert(!git('branch', '--list', branch), 'its branch went with it');
   const left = readdirSync(dirname(root));
-  assert.equal(left.length, 4, `${left}`);
+  assert.equal(left.length, 5, `${left}`);
   pass('a chat deleted while its worktree was made left nothing behind');
 } catch (error) {
   await failed().catch(() => {});

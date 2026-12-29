@@ -75,8 +75,14 @@ const count = z.number().int().nonnegative();
 export const switchedSchema = z.discriminatedUnion('result', [
   z.object({ result: z.literal('done') }),
   z.object({ result: z.literal('changes'), files: count, additions: count, deletions: count }),
-  // Another worktree has the branch: `id` when Agent Studio made that worktree for a chat.
-  z.object({ result: z.literal('elsewhere'), path: name, id: uuid.optional() }),
+  // Another worktree has the branch: `id` when Agent Studio made that worktree for a chat, or is
+  // to, from the branch `base`.
+  z.object({
+    result: z.literal('elsewhere'),
+    path: name,
+    id: uuid.optional(),
+    base: name.optional(),
+  }),
 ]);
 export type Switched = z.infer<typeof switchedSchema>;
 export const madeWorktreeSchema = z.object({ path: name, branch: name, base: name.optional() });

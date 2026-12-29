@@ -1,6 +1,6 @@
 //! The branches a new chat can start from in its folder's repository, and the folder's checkout
 //! put on one of them (docs/WORKTREES.md).
-use super::{exists, git, text, Place};
+use super::{exists, git, is_one, text, Place};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -94,6 +94,21 @@ pub(super) struct Known {
     pub remote: Option<String>,
     /// The top folder of another worktree that has it checked out.
     pub worktree: Option<String>,
+    /// That one is yet to be made.
+    pub is_to_come: bool,
+    /// Nobody begins with it now (`Own`).
+    pub is_busy: bool,
+}
+
+/// A worktree of the app's (`own` in chats.rs).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Own {
+    /// Its top folder. Git tells of the real one, where this goes through a link.
+    pub root: String,
+    /// For one that is yet to be made, or is busy: the first of these the repository has is its own.
+    pub branches: Vec<String>,
+    /// It is being removed, or made for a window that may call that off.
+    pub is_busy: bool,
 }
 
 impl Known {
@@ -177,6 +192,43 @@ pub(super) async fn read(place: &Place, folder: &str) -> Result<Option<Repositor
     }))
 }
 
+/// The same with what the app knows of its `own` worktrees: where they are, which of them are busy, and which
+/// branches those have that are yet to be made, unless one is elsewhere.
+async fn read_with(place: &Place, folder: &str, own: &[Own]) -> Result<Option<Repository>, String> {
+    let Some(mut repository) = read(place, folder).await? else {
+        return Ok(None);
+    };
+    let called = |path: &str| path.rsplit(['/', '\\']).next().map(String::from);
+    for own in own {
+        let root = &own.root;
+        for known in &mut repository.branches {
+            let at = known
+                .worktree
+                .as_mut()
+                .filter(|at| called(at) == called(root));
+            let Some(at) = at else { continue };
+            if is_one(place, at, root).await {
+                (*at, known.is_busy) = (root.clone(), own.is_busy);
+            }
+        }
+        let at = |name: &String| {
+            let mut all = repository.branches.iter();
+            all.position(|known| known.local && known.name == *name)
+        };
+        let Some(at) = own.branches.iter().find_map(at) else {
+            continue;
+        };
+        let known = &mut repository.branches[at];
+        let is_here = repository.current.as_ref() == Some(&known.name);
+        // Git may have begun with it.
+        if !is_here && known.worktree.as_ref().is_none_or(|at| at == root) {
+            (known.worktree, known.is_to_come) = (Some(root.clone()), true);
+            known.is_busy = own.is_busy;
+        }
+    }
+    Ok(Some(repository))
+}
+
 /// Whether git says the folder is in no repository, or in one without files of its own.
 fn outside_git(error: &str) -> bool {
     error.contains("not a git repository") || error.contains("must be run in a work tree")
@@ -230,6 +282,8 @@ fn parse(output: &[u8]) -> Refs {
                 local: false,
                 remote: None,
                 worktree: None,
+                is_to_come: false,
+                is_busy: false,
             });
             refs.branches.len() - 1
         });
@@ -322,8 +376,8 @@ impl Repository {
     }
 }
 
-pub(super) async fn list(place: &Place, folder: &str) -> Result<Branches, String> {
-    let Some(repository) = read(place, folder).await? else {
+pub(super) async fn list(place: &Place, folder: &str, own: &[Own]) -> Result<Branches, String> {
+    let Some(repository) = read_with(place, folder, own).await? else {
         return Ok(Branches::default());
     };
     let branches = repository
@@ -443,15 +497,26 @@ pub(super) async fn switch(
     folder: &str,
     branch: &str,
     handling: Option<Handling>,
+    own: &[Own],
 ) -> Result<Switched, String> {
-    let repository = read(place, folder).await?.ok_or(NOT_A_REPOSITORY)?;
+    let repository = read_with(place, folder, own).await?;
+    let repository = repository.ok_or(NOT_A_REPOSITORY)?;
     let known = repository.find(branch)?;
     if repository.current.as_deref() == Some(branch) {
         return Ok(Switched::Done);
     }
-    let top = &repository.top;
+    if known.is_busy {
+        return Err(format!(
+            "The worktree with {branch} is being made or removed."
+        ));
+    }
+    let (top, reference) = (&repository.top, known.reference());
     if let Some(other) = &known.worktree {
         let path = repository.folder_in(place, other);
+        if known.is_to_come {
+            repository.check_folder(place, &reference, branch).await?;
+            return Ok(Switched::Elsewhere { path });
+        }
         if exists(place, &path).await {
             return Ok(Switched::Elsewhere { path });
         }
@@ -463,7 +528,6 @@ pub(super) async fn switch(
         }
         // Its worktree's folder is gone, and only git's record of it is left.
     }
-    let reference = known.reference();
     repository.check_folder(place, &reference, branch).await?;
     let unfinished = text(
         place,
@@ -702,17 +766,31 @@ mod tests {
     }
 
     async fn branches(folder: &Path) -> Branches {
-        list(&Place::Here, &folder.to_string_lossy()).await.unwrap()
-    }
-    async fn switched(folder: &Path, branch: &str, handling: Option<Handling>) -> Switched {
-        switch(&Place::Here, &folder.to_string_lossy(), branch, handling)
+        list(&Place::Here, &folder.to_string_lossy(), &[])
             .await
             .unwrap()
     }
+    async fn switched(folder: &Path, branch: &str, handling: Option<Handling>) -> Switched {
+        switch(
+            &Place::Here,
+            &folder.to_string_lossy(),
+            branch,
+            handling,
+            &[],
+        )
+        .await
+        .unwrap()
+    }
     async fn refused(folder: &Path, branch: &str, handling: Option<Handling>) -> String {
-        switch(&Place::Here, &folder.to_string_lossy(), branch, handling)
-            .await
-            .unwrap_err()
+        switch(
+            &Place::Here,
+            &folder.to_string_lossy(),
+            branch,
+            handling,
+            &[],
+        )
+        .await
+        .unwrap_err()
     }
 
     #[test]
@@ -757,6 +835,8 @@ mod tests {
             local,
             remote: remote.map(String::from),
             worktree: worktree.map(String::from),
+            is_to_come: false,
+            is_busy: false,
         };
         assert_eq!(
             refs.branches,
@@ -822,11 +902,13 @@ mod tests {
         run(&empty, &["init", "-q"]);
         assert_eq!(branches(&empty).await, Branches::default());
         assert_eq!(branches(&repo.join(".git")).await, Branches::default());
-        assert!(
-            list(&Place::Here, &dir.path().join("gone").to_string_lossy())
-                .await
-                .is_err()
-        );
+        assert!(list(
+            &Place::Here,
+            &dir.path().join("gone").to_string_lossy(),
+            &[]
+        )
+        .await
+        .is_err());
     }
 
     #[tokio::test]

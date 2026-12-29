@@ -87,8 +87,11 @@ it, and uncommitted changes stay in the folder. A chat that asks for no branch c
   confirmed once more. Cancel keeps the message and starts nothing.
 - **Chats replying in the folder** would find it on another branch, so the dialog asks first.
 - **A branch another worktree has** cannot be checked out twice: the chat works in that worktree,
-  with the chat it was made for when Agent Studio made it. One that is still being made is waited for, and
-  where it cannot be made the folder stays on the branch it is on.
+  with the chat it was made for when Agent Studio made it. The branch of one that a chat is yet to have, or
+  could not get so far, is that worktree's as well, in the list too (`own` in `chats.rs`): the second chat
+  starts there at once, and its reply waits for the worktree or has it made anew, from the same branch as the
+  first was to. The folder stays on the branch it is on. One that is being removed just then, as with its
+  chat, is refused until that is over (`Makings::is_busy`).
 - **An unfinished merge, rebase, cherry-pick or revert** is refused, and so is a branch without the
   chosen folder.
 
@@ -141,8 +144,10 @@ worktree, and looks like any whose CLI starts.
   a message sent while a large one is being removed has it made again after that; and a chat that is
   moved to a worktree twice gets one. Its place in that order is taken as the reply begins, before anything
   is waited for. A chat that works in none of these folders waits for none of it.
-- **It stays while a reply works in it** (`Makings::hold`), whichever device asks to remove it. Only
-  deleting its chat, whose reply is stopped first, does not wait for that.
+- **It stays while a reply works in it** (`Makings::hold`), whichever device asks to remove it. As a chat
+  is deleted its own reply is stopped, and what the worktree holds is looked at once that has ended. Where a
+  reply still works in it after 15 seconds, as of a chat that has it for its folder alone, the worktree is
+  kept, and the window says so.
 - **Its folder is its own.** The app makes it itself, and only where there is none, before git fills it
   (`make_folder`), and clears what a checkout that failed left there, but nothing git refused to go on with.
   Of two chats whose ids begin alike, and their messages as well, one gets the folder, and the other is
@@ -151,7 +156,8 @@ worktree, and looks like any whose CLI starts.
 - **One that could not be made** ends the reply with the reason: git's, that its branch is gone, or
   that it does not fit. Retry or the next message has it made anew.
 - **An app that ends while git works** goes on at the chat's next message with a worktree that git
-  finished by itself, waits for one git is still at, and makes anew what it left half done. What stands
+  finished by itself, waits for one git is still at, and makes anew what it left half done. Whether git is
+  still at it Linux and macOS say (`is_in_use`), and Windows moves no folder a program works in. What stands
   there is then the app's only while the worktree's record says that it was being made (`making`) and git
   answers there for that repository and branch (`stands`). Anything else, as what somebody put where a
   worktree was removed, stays: the chat's next message says that it is there, and deleting the chat
@@ -237,8 +243,9 @@ neither.
 
 The branch made for it goes too unless it holds commits nothing else has. The folder goes whole or
 not at all, and no link in it is followed out of it. One that a program still uses is tried for 15
-seconds, and, when its chat is gone, again as the app next starts. The app also starts by removing
-worktrees no chat works in, as when its window closed while one was made, unless they hold work.
+seconds, and, when its chat is gone, again as the app next starts, unless a reply worked in it since or it
+holds work by then that nobody was asked about (`finish`). 1.x's window also has worktrees removed no chat works in as it starts, such as one that was made as
+the window closed, unless they hold work (`prune`). 2.0's does not ask for that yet.
 
 ## Other computers
 

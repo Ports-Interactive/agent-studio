@@ -7855,7 +7855,7 @@
   });
   // New worktrees go to another folder from now on, which their computer tells with each repository.
   function worktreesMoved() {
-    repositories.clear();
+    repositories.moved();
     if (startFolder) void repositories.read(startFolder);
   }
   function chooseWorktree(apart: boolean) {
@@ -7932,7 +7932,7 @@
     try {
       // The folder may have been put on another branch since it was read.
       const repository =
-        (apart && repositories.at(folder)) ||
+        (apart && repositories.whole(folder)) ||
         (await repositories.read(folder)) ||
         // A worktree or a branch that was chosen is not passed over where it could not be read: its
         // computer is asked again, and says why.
@@ -8008,6 +8008,7 @@
               ...(switched.id ? { id: switched.id } : {}),
               folder: folder.path,
               branch: branch.name,
+              ...(switched.base ? { base: switched.base } : {}),
             },
           }
         : { id, location: folder };

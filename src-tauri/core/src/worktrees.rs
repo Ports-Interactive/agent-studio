@@ -362,10 +362,44 @@ async fn make_folder(place: &Place, path: &str) -> Result<bool, ()> {
     }
 }
 
-/// Whether a program works in the folder `path` or below it, as far as Linux tells. Windows moves no such
-/// folder, which tells by itself.
+/// Whether two paths lead to one folder, there or yet to come, as where one of them goes through a link.
+async fn is_one(place: &Place, one: &str, other: &str) -> bool {
+    if place.is_same(one, other) {
+        return true;
+    }
+    match place {
+        Place::Here => {
+            let real = |path: &str| {
+                let path = Path::new(path);
+                let within = std::fs::canonicalize(path.parent()?).ok()?;
+                Some(within.join(path.file_name()?))
+            };
+            real(one).is_some_and(|one| real(other) == Some(one))
+        }
+        Place::Wsl(distribution) => {
+            const LOOKS: &str =
+                r#"one=$(readlink -f -- "$1") && [ "$one" = "$(readlink -f -- "$2")" ]"#;
+            wsl_run(distribution, "sh", &["-c", LOOKS, "sh", one, other]).await
+        }
+    }
+}
+
+/// Whether a program works in the folder `path` or below it, as far as Linux and macOS tell. Windows moves
+/// no such folder, which tells by itself.
 async fn is_in_use(place: &Place, path: &str) -> bool {
-    const LOOKS: &str = r#"for own in /proc/[0-9]*/cwd; do case "$(readlink "$own")/" in "$1"/*) exit 0;; esac; done; exit 1"#;
+    // Both tell of folders by their real paths. Only Linux has /proc, and every Mac comes with lsof.
+    const LOOKS: &str = r#"
+root=$(cd -- "$1" && pwd -P) || exit 1
+if [ -d /proc/self ]; then
+    for own in /proc/[0-9]*/cwd; do readlink "$own"; done
+else
+    lsof -a -d cwd -F n | sed -n 's/^n//p'
+fi | {
+    while IFS= read -r own; do
+        case "$own/" in "$root"/*) exit 0 ;; esac
+    done
+    exit 1
+}"#;
     if cfg!(windows) && *place == Place::Here {
         return false;
     }
@@ -1257,6 +1291,28 @@ mod tests {
             .arg("--version")
             .output()
             .is_ok_and(|o| o.status.success())
+    }
+
+    /// As git is that goes on with a checkout though the app ended.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_program_at_work_in_a_folder_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let within = dir.path().join("fix/app");
+        for folder in [&within, &dir.path().join("fi")] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let is_used = |name: &str| {
+            let path = dir.path().join(name).to_string_lossy().into_owned();
+            async move { is_in_use(&Place::Here, &path).await }
+        };
+        assert!(!is_used("fix").await);
+        let mut sleeps = std::process::Command::new("sleep");
+        let mut works = sleeps.arg("60").current_dir(&within).spawn().unwrap();
+        assert!(is_used("fix").await && !is_used("fi").await);
+        works.kill().unwrap();
+        works.wait().unwrap();
+        assert!(!is_used("fix").await);
     }
 
     pub(super) fn run(dir: &Path, args: &[&str]) -> String {

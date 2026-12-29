@@ -93,6 +93,17 @@ async function open(page: Page, found: unknown = repository) {
   await keep(page, 'test-repository', found);
   await chooseTestFolder(page);
 }
+// Has new worktrees kept in another folder from now on, and comes back to the chat.
+async function keepElsewhere(page: Page) {
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  await settings.click();
+  const section = page.getByRole('region', { name: 'Worktrees', exact: true });
+  await section.getByRole('button', { name: 'Change', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Choose a folder' });
+  await dialog.getByRole('button', { name: 'Use this folder', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await settings.click();
+}
 // Starts a chat in a worktree of its own and ends its first reply.
 async function startApart(page: Page, text: string) {
   if (!(await branch(page).getAttribute('title'))?.startsWith('Worktree')) await chooseWorktree(page);
@@ -228,18 +239,34 @@ test('a new chat goes where worktrees are kept once Settings changed that', asyn
   await open(page, kept('D:\\Trees\\studio'));
   await chooseWorktree(page);
   await keep(page, 'test-repository', kept(worktrees));
-  const settings = page.getByRole('button', { name: 'Settings', exact: true });
-  await settings.click();
-  const section = page.getByRole('region', { name: 'Worktrees', exact: true });
-  await section.getByRole('button', { name: 'Change', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Choose a folder' });
-  await dialog.getByRole('button', { name: 'Use this folder', exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-  await settings.click();
+  await keepElsewhere(page);
   await composer(page).fill('Fix it');
   await send(page).click();
   await expect.poll(async () => (await requests(page)).length).toBe(1);
   expect((await requests(page))[0].location?.path).toContain(`${worktrees}\\fix-it-`);
+});
+
+test('the branch last chosen holds as Settings changes where worktrees are kept', async ({
+  page,
+}) => {
+  await open(page);
+  await chooseBranch(page, 'develop');
+  await expect
+    .poll(async () => Object.values((await saved(page)).preferences.branchByFolder ?? {}))
+    .toEqual([{ branch: 'develop', on: 'main' }]);
+  await page.reload();
+  await expect(branch(page)).toHaveAttribute('title', 'Branch · develop');
+  // Its folder cannot be read just then: what is known of its branches is as good as before.
+  await keep(page, 'test-repository-errors', { branches: 'Git did not answer.' });
+  await keepElsewhere(page);
+  await expect(branch(page)).toHaveAttribute('title', 'Branch · develop');
+  await composer(page).fill('In the folder');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  expect((await requests(page))[0].location?.path).toBe(studio);
+  expect(await calls(page, 'switch')).toEqual([
+    expect.objectContaining({ path: studio, branch: 'develop' }),
+  ]);
 });
 
 test('a worktree chosen is not passed over where its folder could not be read', async ({ page }) => {
@@ -456,6 +483,22 @@ test('a branch another worktree has is worked on there', async ({ page }) => {
   await expect(
     composerRow(page).getByRole('img', { name: 'Worktree · fix-login', exact: true }),
   ).toHaveAttribute('title', 'Worktree · fix-login\nC:\\Projects\\studio-login');
+  // One Agent Studio makes for another chat is shared with that.
+  const id = '3f2a9c1e-5b7d-4e21-9a40-c1d2e3f4a5b6';
+  const path = 'C:\\Projects\\studio-login';
+  await keep(page, 'test-switched', { '': { result: 'elsewhere', path, id, base: 'develop' } });
+  await finish(page, (await requests(page))[0].runId);
+  await page.getByRole('button', { name: 'New conversation in studio' }).click();
+  await chooseBranch(page, 'fix-login');
+  await composer(page).fill('Go on with it too');
+  await send(page).click();
+  await expect.poll(async () => (await requests(page)).length).toBe(2);
+  expect((await requests(page))[1].worktree).toEqual({
+    id,
+    folder: studio,
+    branch: 'fix-login',
+    base: 'develop',
+  });
 });
 
 test('a start that fails keeps the message, and one given up leaves nothing', async ({ page }) => {

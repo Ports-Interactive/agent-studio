@@ -144,11 +144,14 @@ pub struct Changes {
 pub enum Switched {
     Done,
     Changes(Changes),
-    /// Another worktree has the branch, with its id when Agent Studio made that for a chat.
+    /// Another worktree has the branch, with its id when Agent Studio made that for a chat, or is to, and
+    /// the branch it is made from.
     Elsewhere {
         path: SharedString,
         #[serde(default)]
         id: Option<SharedString>,
+        #[serde(default)]
+        base: Option<SharedString>,
     },
 }
 
@@ -577,6 +580,7 @@ mod tests {
             Switched::Elsewhere {
                 path: "/home/me/app-2".into(),
                 id: None,
+                base: None,
             }
         );
     }

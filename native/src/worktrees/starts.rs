@@ -228,10 +228,12 @@ impl Starts {
         }
     }
 
-    /// Forgets where worktrees go, which was read with each repository, or is being read just now.
+    /// Forgets where worktrees go, which was read with each repository, or is being read just now. All else
+    /// that was read stays until it is read again.
     pub fn forget_places(&mut self, cx: &mut Context<Self>) {
         for known in self.known.values_mut() {
             known.is_old = true;
+            Arc::make_mut(&mut known.repository).apart = None;
         }
         self.readings.clear();
         self.moved += 1;
@@ -267,7 +269,7 @@ impl Starts {
                     starts.known.insert(of.clone(), known);
                     cx.notify();
                 }
-                let known = starts.known.get(&of).filter(|known| !known.is_old);
+                let known = starts.known.get(&of);
                 known.map(|known| known.repository.clone())
             });
             taken.ok().flatten()
@@ -584,7 +586,7 @@ async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) ->
         return Ok(None);
     };
     let _ = starts.update(cx, |starts, cx| drop(starts.read(folder, cx)));
-    let Switched::Elsewhere { path, id } = switched else {
+    let Switched::Elsewhere { path, id, base } = switched else {
         return in_place();
     };
     Ok(Some(Prepared {
@@ -597,7 +599,7 @@ async fn start(starts: &WeakEntity<Starts>, begun: &Begun, cx: &mut AsyncApp) ->
             id,
             folder: folder.path.clone(),
             branch: branch.name,
-            base: None,
+            base,
         }),
     }))
 }

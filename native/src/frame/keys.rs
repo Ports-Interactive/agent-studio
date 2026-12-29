@@ -136,8 +136,8 @@ pub fn said(key: &Keystroke) -> Option<String> {
         false => (held.control, false),
     };
     let parts = [
-        (main, "Ctrl"),
         (control, "Control"),
+        (main, "Ctrl"),
         (held.alt, "Alt"),
         (held.shift, "Shift"),
     ];
@@ -233,16 +233,15 @@ pub fn follow(cx: &mut App) {
     let bind = |key: &str, action: Box<dyn Action>, cx: &App| {
         KeyBinding::load(&bound(key), action, None, false, None, cx).ok()
     };
-    let gone = before
-        .iter()
-        .filter(|(_, key)| now.iter().all(|(_, own)| own != key));
-    // What else has such a key, as the app itself has some, does by it again what it is for.
-    let gone = gone.filter_map(|(does, key)| {
+    // All are taken back and bound anew: of two that had one key, the one that keeps it has it then. What else has
+    // a key, as the app itself has some, does by it again what it is for.
+    let gone = before.iter().filter_map(|(does, key)| {
         let own = Unbind(Pressed(*does).name().into());
         bind(key, Box::new(own), cx)
     });
-    let came = now.iter().filter(|own| !before.contains(own));
-    let came = came.filter_map(|(does, key)| bind(key, Box::new(Pressed(*does)), cx));
+    let came = now
+        .iter()
+        .filter_map(|(does, key)| bind(key, Box::new(Pressed(*does)), cx));
     let all: Vec<KeyBinding> = gone.chain(came).collect();
     cx.bind_keys(all);
     if cfg!(target_os = "macos") {

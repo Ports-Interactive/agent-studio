@@ -118,14 +118,14 @@ impl Composer {
         self.submit(other, window, cx);
     }
 
-    /// The key that steers, where its user gave that another one than Enter's, and the digits that
-    /// answer.
+    /// The key that steers, where its user gave that another one than Enter with Ctrl (`enter`), and the
+    /// digits that answer.
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let held = event.keystroke.modifiers.modified();
         if !held && self.presses_option(&event.keystroke.key, window, cx) {
             return cx.stop_propagation();
         }
-        if event.keystroke.key != "enter" && keys::is(Does::Steer, &event.keystroke, cx) {
+        if keys::is(Does::Steer, &event.keystroke, cx) {
             cx.stop_propagation();
             self.submit(true, window, cx);
         }

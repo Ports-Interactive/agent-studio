@@ -505,11 +505,47 @@ fn a_key_is_told_with_all_that_is_held() {
         shift: true,
         ..Modifiers::default()
     };
-    assert_eq!(press(of(true, false)).as_deref(), Some("Ctrl Shift L"));
-    assert_eq!(press(of(false, true)), None);
+    if !cfg!(target_os = "macos") {
+        assert_eq!(press(of(true, false)).as_deref(), Some("Ctrl Shift L"));
+        assert_eq!(press(of(false, true)), None);
+    }
     frame::AS_ON_A_MAC.set(true);
     assert_eq!(press(of(true, false)).as_deref(), Some("Control Shift L"));
     assert_eq!(press(of(false, true)).as_deref(), Some("Ctrl Shift L"));
+    let both = press(of(true, true));
+    assert_eq!(both.as_deref(), Some("Control Ctrl Shift L"));
+}
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn a_macs_control_key_is_told_apart(cx: &mut TestAppContext) {
+    let cx = window(cx);
+    customize("do", cx);
+    crate::testing::wheel("customize/body", 4000., cx);
+    click("key/find", cx);
+    cx.simulate_keystrokes("ctrl-cmd-f");
+    settle(cx);
+    assert_eq!(own(cx).keys["find"], "Control Ctrl F");
+    let told = reads(cx).join("\n");
+    assert!(told.contains("\u{2303} \u{2318} F"), "{told}");
+}
+
+/// It is the one's that keeps it: what it was given to for a while does nothing by it any more.
+#[gpui_kit::test]
+fn a_key_that_two_things_had_is_the_ones_that_keeps_it(cx: &mut TestAppContext) {
+    let (staged, cx) = staged(cx);
+    for keys in [&[("away", "Ctrl N")][..], &[]] {
+        cx.update(|_, cx| {
+            look::change(cx, |own| {
+                let keys = keys.iter().map(|(does, key)| (*does, *key));
+                own.keys = keys.map(|(does, key)| (does.into(), key.into())).collect();
+            });
+        });
+        settle(cx);
+    }
+    keys("ctrl-n", cx);
+    assert_eq!(at(cx), Place::NewChat);
+    assert_ne!(staged.chat("second").unwrap()["archived"], true);
 }
 
 #[gpui_kit::test]

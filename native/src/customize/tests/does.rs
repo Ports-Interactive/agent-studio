@@ -407,6 +407,19 @@ fn a_key_that_writes_does_not_steer(cx: &mut TestAppContext) {
         (message(cx).as_str(), staged.asked("steer_run").len()),
         ("", 1)
     );
+    // Enter with something else held than Ctrl can be its key as well.
+    cx.update(|_, cx| {
+        look::change(cx, |own| {
+            _ = own.keys.insert(Does::Steer.id().into(), "Alt Enter".into());
+        });
+    });
+    settle(cx);
+    cx.simulate_input("And");
+    keys("alt-enter", cx);
+    assert_eq!(
+        (message(cx).as_str(), staged.asked("steer_run").len()),
+        ("", 2)
+    );
 }
 
 #[gpui_kit::test]

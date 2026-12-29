@@ -366,19 +366,11 @@ pub fn result_page(chat: &SharedString, id: &SharedString, cx: &mut App) -> AnyV
 impl Render for ResultPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let name = result_name(&self.chat, &self.at.id, cx);
-        let keys = (!frame::tabbed(window, cx))
-            .then(|| frame::window_keys(window))
-            .flatten();
-        let head = el("header.head")
-            .key("page/head")
-            .children(frame::to_list(window, cx))
-            .child(
-                el("div.title")
-                    .child(icon("app-window", 16.))
-                    .child(el("b.named").role("heading").child(name)),
-            )
-            .child(el("span.gap"))
-            .children(keys);
+        let title = el("div.title")
+            .key("head/title")
+            .child(icon("app-window", 16.))
+            .child(el("b.named").role("heading").child(name));
+        let head = frame::head_of(vec![title], Vec::new(), true, window, cx);
         let own = view(&self.chat, &self.at, Where::Large, window, cx);
         let own = own.unwrap_or_else(|| el("p.none").style("padding:20px").child("It is gone."));
         el("div.view").key("result").child(head).child(own)

@@ -662,56 +662,76 @@ fn the_tabs_beside_a_workflow_give_way_to_them(cx: &mut TestAppContext) {
     }
 }
 
-/// macOS draws the window's own buttons itself, over whatever stands at the upper left: the list, the prints
-/// alone, the tabs or the head of the page. In every arrangement and at every zoom that begins beside them and
-/// no further off than it must, and they are in the middle of its row.
-#[gpui_kit::test]
-fn those_of_macos_have_room_in_every_arrangement(cx: &mut TestAppContext) {
-    /// How large they are and how far from one another each begins on macOS 26, whose are the largest.
-    const SIDE: f32 = 16.;
-    const APART: f32 = 23.;
+/// The window as macOS has it, whose own buttons the system draws over it.
+fn on_a_mac(cx: &mut TestAppContext) -> (SharedString, &mut VisualTestContext) {
     frame::AS_ON_A_MAC.set(true);
     let world = workspace("world");
     let chat = name(&world, "/tide");
     let (_, cx) = open(world, Place::Chat(chat.clone()), cx);
     cx.simulate_resize(size(px(1294.), px(860.)));
+    settle(cx);
+    (chat, cx)
+}
+
+/// Where macOS draws the window's own buttons, in the window's pixels: from the first to the end of the last.
+fn those_of_macos(says: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    /// How large they are and how far from one another each begins on macOS 26, whose are the largest.
+    const SIDE: f32 = 16.;
+    const APART: f32 = 23.;
+    let (at, zoom) = cx.update(|window, cx| {
+        let at = frame::mac_buttons::place(window, cx);
+        (at.expect(says), window.content_zoom())
+    });
+    let wide = APART * 2. + SIDE;
+    Bounds::new(
+        at.map(|own| own / zoom),
+        size(px(wide / zoom), px(SIDE / zoom)),
+    )
+}
+
+/// What stands `first` at the window's upper left begins beside them and no further off than it must, with them
+/// in the middle of its row, or else beneath them.
+fn begins_clear_of_them(says: &str, first: &str, cx: &mut VisualTestContext) {
+    settle(cx);
+    let own = those_of_macos(says, cx);
+    let first = place(first, cx).unwrap_or_else(|| panic!("{says}: no {first}"));
+    let beside = (first.left() - own.right()).as_f32();
+    if first.top() < own.center().y {
+        assert!(
+            (0. ..=20.).contains(&beside),
+            "{says}: {beside} beside them"
+        );
+        let off = (first.center().y - own.center().y).as_f32();
+        assert!(off.abs() <= 1., "{says}: {off} off the middle of its row");
+    } else {
+        let below = (first.top() - own.bottom()).as_f32();
+        assert!((4. ..=20.).contains(&below), "{says}: {below} below them");
+    }
+}
+
+/// macOS draws the window's own buttons itself, over whatever stands at the upper left: the list, the prints
+/// alone, the tabs or the head of the page. In every arrangement and at every zoom that begins beside them and
+/// no further off than it must, and they are in the middle of its row, by which the window is moved.
+#[gpui_kit::test]
+fn those_of_macos_have_room_in_every_arrangement(cx: &mut TestAppContext) {
+    let (chat, cx) = on_a_mac(cx);
     let checks = |says: &str, first: &str, cx: &mut VisualTestContext| {
-        settle(cx);
-        let (at, zoom) = cx.update(|window, cx| {
-            let at = frame::mac_buttons::place(window, cx);
-            (at.expect(says), window.content_zoom())
-        });
-        let middle = (at.y.as_f32() + SIDE / 2.) / zoom;
-        for button in 0..3 {
-            let left = at.x.as_f32() + APART * button as f32;
-            // Beneath the second goes down the edge that makes the rail wider.
-            if button == 1 && says.starts_with("rail at the left") {
-                continue;
-            }
-            for x in [0., SIDE] {
-                // The pointer goes by points of the screen.
-                let here = point(px(left + x), px(middle * zoom));
-                assert_eq!(
-                    area(here, cx),
-                    Some(WindowControlArea::Drag),
-                    "{says}: {here:?}"
-                );
-            }
-        }
-        let ends = (at.x.as_f32() + APART * 2. + SIDE) / zoom;
-        let first = place(first, cx).unwrap_or_else(|| panic!("{says}: no {first}"));
-        let beside = first.left().as_f32() - ends;
-        if first.top().as_f32() < middle {
-            assert!(
-                (0. ..=20.).contains(&beside),
-                "{says}: {beside} beside them"
+        begins_clear_of_them(says, first, cx);
+        let own = those_of_macos(says, cx);
+        let zoom = cx.update(|window, _| window.content_zoom());
+        // Beneath the second goes down the edge that makes the rail wider.
+        let along: &[f32] = match says.starts_with("rail at the left") {
+            true => &[0., 0.25, 0.75, 1.],
+            false => &[0., 0.25, 0.5, 0.75, 1.],
+        };
+        for share in along {
+            // The pointer goes by points of the screen.
+            let here = point(own.left() + own.size.width * *share, own.center().y);
+            assert_eq!(
+                area(here.map(|own| own * zoom), cx),
+                Some(WindowControlArea::Drag),
+                "{says}: {here:?}"
             );
-            let off = first.center().y.as_f32() - middle;
-            assert!(off.abs() <= 1., "{says}: {off} off the middle of its row");
-        } else {
-            // The prints of the rail begin beneath them.
-            let below = first.top().as_f32() - middle - SIDE / 2. / zoom;
-            assert!((4. ..=20.).contains(&below), "{says}: {below} below them");
         }
     };
     for (kind, at) in [
@@ -768,4 +788,88 @@ fn those_of_macos_have_room_in_every_arrangement(cx: &mut TestAppContext) {
     cx.update(|window, cx| assert_eq!(frame::mac_buttons::place(window, cx), None));
     let alone = place("brand", cx).expect("the mark").left();
     assert!(beside - alone > px(60.), "{beside} and then {alone}");
+}
+
+/// They are of the usual size in a window that is zoomed out, and take more of a list that is narrow. Its first row
+/// is whole beside them for as long as it has room there, and else beneath them.
+#[gpui_kit::test]
+fn a_narrow_list_has_its_first_row_whole_with_those_of_macos(cx: &mut TestAppContext) {
+    let (_, cx) = on_a_mac(cx);
+    let mut beneath = 0;
+    for (find, wide) in ["field", "icon"]
+        .into_iter()
+        .flat_map(|find| [196., 220., 264., 420.].map(|wide| (find, wide)))
+    {
+        for zoom in look::appearance::ZOOM_STEPS
+            .into_iter()
+            .filter(|zoom| *zoom < 2.)
+        {
+            cx.update(|_, cx| {
+                look::change(cx, |own| {
+                    own.side.find = match find {
+                        "field" => look::arranged::Find::Field,
+                        _ => look::arranged::Find::Icon,
+                    };
+                    own.side.width = wide;
+                    own.zoom = zoom;
+                });
+            });
+            let says = format!("{wide} wide with the {find} at {zoom}");
+            begins_clear_of_them(&says, "brand", cx);
+            let own = those_of_macos(&says, cx);
+            let side = place("sidebar", cx).expect("the sidebar");
+            let row = ["brand", "search", "new-chat"].map(|name| {
+                let place = place(name, cx);
+                place.unwrap_or_else(|| panic!("{says}: no {name}"))
+            });
+            beneath += usize::from(row[0].top() >= own.bottom());
+            for part in &row {
+                assert!(!part.intersects(&own), "{says}: {part:?} under {own:?}");
+                assert!(part.right() <= side.right(), "{says}: {part:?} in {side:?}");
+            }
+            for (one, next) in [(0, 1), (1, 2)] {
+                let (one, next) = (row[one], row[next]);
+                assert!(one.right() <= next.left() + HAIR, "{says}: {row:?}");
+            }
+            // What the field says is not cut.
+            if let Some(word) = place("search/word", cx) {
+                assert!(
+                    word.right() <= row[1].right(),
+                    "{says}: {word:?} in {row:?}"
+                );
+            }
+        }
+    }
+    assert!(beneath > 0);
+}
+
+/// Where the window is as narrow as a phone what lies over the page lies over all of it, and stands beneath them.
+#[gpui_kit::test]
+fn what_fills_a_narrow_window_has_room_for_those_of_macos(cx: &mut TestAppContext) {
+    let (chat, cx) = on_a_mac(cx);
+    // A page in a tab of its own is as any other where the list is hidden.
+    cx.update(|_, cx| {
+        look::set("side.kind", "hidden", cx);
+        look::set("top.tabs", false, cx);
+        let id = "gone".into();
+        go(
+            Place::Result {
+                chat: chat.clone(),
+                id,
+            },
+            cx,
+        );
+    });
+    begins_clear_of_them("a page an agent made", "to-list", cx);
+    cx.update(|_, cx| go(Place::Chat(chat), cx));
+    cx.simulate_resize(size(px(560.), px(860.)));
+    begins_clear_of_them("a chat", "to-list", cx);
+    cx.update(|_, cx| {
+        let frame = crate::model::HasModel::model(cx).frame.clone();
+        frame.update(cx, |frame, cx| {
+            frame.sheet = true;
+            cx.notify();
+        });
+    });
+    begins_clear_of_them("the side panel", "panel/tabs", cx);
 }

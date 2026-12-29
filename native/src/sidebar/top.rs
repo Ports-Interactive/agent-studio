@@ -70,25 +70,31 @@ pub(super) fn plus(cx: &App) -> El {
         .press(|_, _, cx| composer::new_chat(Start::default(), cx))
 }
 
-/// The row atop the sidebar, whose free room moves the window. It begins `beside` macOS's own buttons, where they
-/// lie over it.
-pub(super) fn top(beside: f32, cx: &App) -> El {
+/// What the row atop the sidebar needs at least: the mark, the field as its icon alone and the plus.
+pub(super) const LEAST: f32 = 106.;
+
+/// The row atop the sidebar, `wide` wide, whose free room moves the window. Where macOS's own buttons lie over it
+/// it leaves room for them, at its left or above it.
+pub(super) fn top(wide: f32, (beside, above): (f32, f32), cx: &App) -> El {
     let whole = el("div.side-top").key("side-top").drags_window();
-    let whole = match beside > 0. {
-        true => whole.style(format!("padding-left:{beside}px")),
-        false => whole,
+    let whole = match () {
+        () if beside > 0. => whole.style(format!("padding-left:{beside}px")),
+        () if above > 0. => whole.style(format!(
+            "padding-top:{above}px;height:calc(var(--bar) + {above}px)"
+        )),
+        () => whole,
     };
     let whole = whole.child(logo());
     let whole = match cx.own().side.find {
         Find::Field => {
-            let (says, with_key) = field_says(beside, cx);
+            let (says, with_key) = field_says(wide, beside, cx);
             whole.child(
                 el("button.find")
                     .key("search")
                     .says(format!("Search or run {}", keys::of(Does::Search, cx)))
                     .occlude()
                     .child(icon("search", 15.))
-                    .child(el("span").child(says))
+                    .children(says.map(|says| el("span").key("search/word").child(says)))
                     .children(with_key.then(|| el("kbd").child(keys::of(Does::Search, cx))))
                     .press(|_, window, cx| palette::toggle(window, cx)),
             )
@@ -103,9 +109,9 @@ pub(super) fn top(beside: f32, cx: &App) -> El {
     whole.child(plus(cx))
 }
 
-/// What the field that finds everything says `beside` macOS's own buttons, and whether its key has room after
-/// that. Where they do not lie over the row it has room for all of it.
-fn field_says(beside: f32, cx: &App) -> (&'static str, bool) {
+/// What the field that finds everything says in a row `wide` wide that begins `beside` macOS's own buttons, if
+/// there is room for a word, and whether there is for its key too. Where they are not beside it there is for all.
+fn field_says(wide: f32, beside: f32, cx: &App) -> (Option<&'static str>, bool) {
     const ALL: &str = "Search or run";
     const SHORT: &str = "Search";
     /// What the mark, the plus, its icon and the gaps between all of them take of the row.
@@ -113,17 +119,17 @@ fn field_says(beside: f32, cx: &App) -> (&'static str, bool) {
     /// How wide a letter is at most, by the size of its text.
     const LETTER: f32 = 0.6;
     if beside == 0. {
-        return (ALL, true);
+        return (Some(ALL), true);
     }
     let look = cx.look();
     let long = |words: &str, size: Pixels| words.chars().count() as f32 * LETTER * size.as_f32();
     let key = long(&keys::of(Does::Search, cx), look.text_xs) + 8.;
-    let room = cx.own().side.width - beside - OTHERS;
+    let room = wide - beside - OTHERS;
     let has = |words: &str, key: f32| long(words, look.text_base) + key <= room;
     match () {
-        () if has(ALL, key) => (ALL, true),
-        () if has(SHORT, key) => (SHORT, true),
-        () => (SHORT, false),
+        () if has(ALL, key) => (Some(ALL), true),
+        () if has(SHORT, key) => (Some(SHORT), true),
+        () => (has(SHORT, 0.).then_some(SHORT), false),
     }
 }
 

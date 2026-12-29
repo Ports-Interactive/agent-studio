@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     chat::open_at,
-    frame::{tabbed, window_keys},
+    frame::{Fit, clear, tabbed, window_keys},
     kit::{Child, El, area, el, go, ib, icon, item, many, menu, nums, scrolled_by, sure},
     model::HasModel,
     panel::each_link,
@@ -99,8 +99,13 @@ pub fn draw(
                 .title(name.clone())
                 .child(name),
         );
-    let head = el("header.head")
-        .key("context/side/head")
+    let head = el("header.head").key("context/side/head");
+    // On a phone it lies over all of the page.
+    let head = match Fit::of(window).phone() {
+        true => clear(head, window, cx),
+        false => head,
+    };
+    let head = head
         .children(back)
         .child(title)
         .child(el("span.gap"))

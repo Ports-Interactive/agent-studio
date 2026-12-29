@@ -591,8 +591,13 @@ impl Render for View {
         // Beside the page or over it, those that end the head of that are out of sight.
         let keys = (over || !below) && !frame::tabbed(window, cx);
         let keys = keys.then(|| window_keys(window)).flatten();
-        let head = el("header.head")
-            .key("panel/head")
+        let whole_head = el("header.head").key("panel/head");
+        // On a phone it lies over all of the page.
+        let whole_head = match over && Fit::of(window).phone() {
+            true => frame::clear(whole_head, window, cx),
+            false => whole_head,
+        };
+        let head = whole_head
             .comes_out(px(wide))
             .children(head)
             .child(el("span.gap"))

@@ -30,7 +30,7 @@ use super::{
     steps::{kind, step_icon},
 };
 use crate::{
-    frame,
+    frame::{self, Fit},
     kit::{self, Child, El, el, grip, ib, icon, scrolled_by, tabs_within},
     look,
     model::HasModel,
@@ -333,11 +333,15 @@ fn edge(at: f32, most: f32, window: &mut Window, cx: &mut App) -> El {
 }
 
 fn head(side: &Entity<Side>, stands: Stands, window: &mut Window, cx: &mut App) -> El {
+    /// How low a phone's window is all of which it lies over, rather than the lower part (`.w-side.over`).
+    const LOW: f32 = 460.;
+    let fit = Fit::of(window);
     let keys = stands.wide && !frame::tabbed(window, cx);
     let whole = el("header.head").key("side-head");
-    let whole = match keys {
-        true => crate::ui::Drags::drags_window(whole),
-        false => whole,
+    let whole = match () {
+        () if keys => crate::ui::Drags::drags_window(whole),
+        () if fit.phone() && fit.high < LOW => frame::clear(whole, window, cx),
+        () => whole,
     };
     let keys = keys.then(|| frame::window_keys(window)).flatten();
     if stands.new {

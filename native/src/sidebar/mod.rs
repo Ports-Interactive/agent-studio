@@ -71,7 +71,7 @@ use gpui_kit::{
 };
 use list::List;
 use state::{Scope, lists};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, hash::Hash, rc::Rc};
 pub use top::{brand, list_of, runs, standings};
 
 /// Has the list `list` stand in the sidebar.
@@ -282,7 +282,7 @@ impl Sidebar {
 fn atop(
     name: &'static str,
     wide: Pixels,
-    of: u32,
+    of: impl Hash,
     draw: impl Fn(&mut App) -> El + 'static,
     window: &mut Window,
     cx: &mut App,
@@ -316,19 +316,24 @@ impl Render for Sidebar {
             cx,
         );
         let tab = self.tab.clone();
-        let beside = frame::mac_buttons::beside_list(window, cx);
+        let wide = if phone {
+            Fit::of(window).wide
+        } else {
+            inner.as_f32()
+        };
+        let clear = frame::mac_buttons::by_list(wide, top::LEAST, window, cx);
         let top = atop(
             "sidebar/top",
-            inner,
-            beside.to_bits(),
-            move |cx| top::top(beside, cx),
+            px(wide),
+            (clear.0.to_bits(), clear.1.to_bits()),
+            move |cx| top::top(wide, clear, cx),
             window,
             cx,
         );
         let lights = own.side.lights;
-        let lights = lights.then(|| atop("sidebar/lights", inner, 0, top::fleet, window, cx));
+        let lights = lights.then(|| atop("sidebar/lights", inner, (), top::fleet, window, cx));
         let tabs = move |cx: &mut App| top::row_of_lists(&tab, cx);
-        let tabs = atop("sidebar/lists", inner, 0, tabs, window, cx);
+        let tabs = atop("sidebar/lists", inner, (), tabs, window, cx);
         // Drawn again only as what is in it changes, not with what is around it.
         let fills = StyleRefinement::default().w_full().flex_1().min_h(px(0.));
         let list = self.list.clone().cached_while(fills, standing(cx));

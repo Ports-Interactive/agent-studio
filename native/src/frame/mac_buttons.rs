@@ -16,7 +16,7 @@ use gpui_kit::{App, Pixels, Point, Window, point, px};
 const LEFT: f32 = 18.;
 const REACH: f32 = 88.;
 const HALF: f32 = 8.;
-/// What the rail leaves free beneath them.
+/// What the rail leaves free beneath them, and the list where it begins there.
 const BENEATH: f32 = 8.;
 
 /// How far from the window's left they reach, in its own pixels, or nothing where there are none.
@@ -77,19 +77,30 @@ pub fn follow(last: &mut Option<Point<Pixels>>, window: &mut Window, cx: &mut Ap
     window.defer(cx, move |window, _| draws(at, window));
 }
 
-/// How far from its own left the first row of the list begins for them, or 0 where they are not over it.
-pub fn beside_list(window: &Window, cx: &App) -> f32 {
-    let over = lists(window, cx) || Fit::of(window).phone();
-    reach(window).filter(|_| over).unwrap_or_default()
+/// What the first row of the list leaves free for them: at its left, or above it where that would leave less than
+/// `least` of the `wide` it is. Neither where they are not over it.
+pub fn by_list(wide: f32, least: f32, window: &Window, cx: &App) -> (f32, f32) {
+    let phone = Fit::of(window).phone();
+    let Some(reach) = reach(window).filter(|_| phone || lists(window, cx)) else {
+        return (0., 0.);
+    };
+    if wide - reach >= least {
+        return (reach, 0.);
+    }
+    // Where the row would begin beside them (`.side`).
+    let begins = if phone { 0. } else { 7. };
+    (0., beneath(window, cx) - begins)
+}
+
+/// How far below the window's edge what stands beneath them begins.
+fn beneath(window: &Window, cx: &App) -> f32 {
+    middle(window, cx) + HALF / window.content_zoom() + BENEATH
 }
 
 /// How far from the window's edge the prints of the rail begin for them, or 0 where they are not over it.
 pub fn above_rail(window: &Window, cx: &App) -> f32 {
     let over = cx.own().side.at == Edge::Left && reach(window).is_some();
-    match over {
-        true => middle(window, cx) + HALF / window.content_zoom() + BENEATH,
-        false => 0.,
-    }
+    if over { beneath(window, cx) } else { 0. }
 }
 
 /// How far from its own left what stands atop the page begins for them, be that the tabs or its head, or 0 where

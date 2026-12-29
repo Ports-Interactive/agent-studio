@@ -2,9 +2,10 @@ use core_foundation::{
     array::{
         CFArray, CFArrayAppendValue, CFArrayCreateMutable, CFMutableArrayRef, kCFTypeArrayCallBacks,
     },
-    base::{CFRelease, TCFType, kCFAllocatorDefault},
+    base::{CFRelease, CFType, TCFType, kCFAllocatorDefault},
     dictionary::{
-        CFDictionaryCreate, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks,
+        CFDictionary, CFDictionaryCreate, kCFTypeDictionaryKeyCallBacks,
+        kCFTypeDictionaryValueCallBacks,
     },
     number::CFNumber,
     string::CFString,
@@ -18,12 +19,20 @@ use core_text::{
     font::{CTFont, cascade_list_for_languages},
     font_descriptor::{
         CTFontDescriptor, CTFontDescriptorCreateWithAttributes, kCTFontCascadeListAttribute,
-        kCTFontFeatureSettingsAttribute,
+        kCTFontFeatureSettingsAttribute, kCTFontVariationAttribute, new_from_attributes,
     },
 };
 use font_kit::font::Font as FontKitFont;
 use gpui::{FontFallbacks, FontFeatures};
-use objc2_core_text::{kCTFontOpenTypeFeatureTag, kCTFontOpenTypeFeatureValue};
+use objc2_core_text::{
+    kCTFontOpenTypeFeatureTag, kCTFontOpenTypeFeatureValue, kCTFontVariationAxisIdentifierKey,
+    kCTFontVariationAxisMaximumValueKey, kCTFontVariationAxisMinimumValueKey,
+};
+
+/// The axes of a variable font that say how heavy its letters are and for which size they are drawn, as
+/// CoreText numbers them.
+const WEIGHT_AXIS: i32 = i32::from_be_bytes(*b"wght");
+const OPTICAL_SIZE_AXIS: i32 = i32::from_be_bytes(*b"opsz");
 
 pub fn apply_features_and_fallbacks(
     font: &mut FontKitFont,
@@ -55,13 +64,22 @@ pub fn apply_features_and_fallbacks(
         let new_descriptor = CTFontDescriptorCreateWithAttributes(attrs);
         CFRelease(attrs as _);
         let new_descriptor = CTFontDescriptor::wrap_under_create_rule(new_descriptor);
-        // font-kit uses the older core-text wrappers. Borrow the same CF objects
-        // for the generated API, then transfer its create-rule ownership back.
+        *font = with_attributes(font, &new_descriptor);
+
+        Ok(())
+    }
+}
+
+/// The font with what `descriptor` says of it, and all else as it was.
+fn with_attributes(font: &FontKitFont, descriptor: &CTFontDescriptor) -> FontKitFont {
+    // SAFETY: font-kit uses the older core-text wrappers. Borrow the same CF objects
+    // for the generated API, then transfer its create-rule ownership back.
+    unsafe {
         let native_font = font.native_font();
         let generated_font = &*native_font
             .as_concrete_TypeRef()
             .cast::<objc2_core_text::CTFont>();
-        let descriptor = &*new_descriptor
+        let descriptor = &*descriptor
             .as_concrete_TypeRef()
             .cast::<objc2_core_text::CTFontDescriptor>();
         let new_font = generated_font.copy_with_attributes(0.0, std::ptr::null(), Some(descriptor));
@@ -70,10 +88,49 @@ pub fn apply_features_and_fallbacks(
                 .as_ptr()
                 .cast(),
         );
-        *font = font_kit::font::Font::from_native_font(&new_font);
-
-        Ok(())
+        FontKitFont::from_native_font(&new_font)
     }
+}
+
+/// The font at `weight` and for the size `features` have it drawn for, as near as it gets, where one file holds
+/// all of them, and nothing where it has this one alone. CoreText lists such a file as a font of the weight it
+/// was made around, which is not always the regular one.
+pub fn varied(font: &FontKitFont, weight: f32, features: &FontFeatures) -> Option<FontKitFont> {
+    let axes = font.native_font().get_variation_axes()?;
+    let read = |axis: &CFDictionary<CFString, CFType>, key: &objc2_core_foundation::CFString| {
+        // SAFETY: the same CF object by the older wrapper's name.
+        let key = unsafe { CFString::wrap_under_get_rule(std::ptr::from_ref(key).cast()) };
+        axis.find(&key)?.downcast::<CFNumber>()?.to_f64()
+    };
+    // SAFETY: CoreText's own constants.
+    let (number, least, most) = unsafe {
+        (
+            kCTFontVariationAxisIdentifierKey,
+            kCTFontVariationAxisMinimumValueKey,
+            kCTFontVariationAxisMaximumValueKey,
+        )
+    };
+    let set: Vec<_> = axes
+        .iter()
+        .filter_map(|axis| {
+            let number = read(&axis, number)? as i32;
+            let asked = match number {
+                WEIGHT_AXIS => weight,
+                OPTICAL_SIZE_AXIS => features.optical_size()?,
+                _ => return None,
+            };
+            let near = f64::from(asked).clamp(read(&axis, least)?, read(&axis, most)?);
+            Some((CFNumber::from(number), CFNumber::from(near)))
+        })
+        .collect();
+    if set.is_empty() {
+        return None;
+    }
+    let varied = CFDictionary::from_CFType_pairs(&set);
+    // SAFETY: CoreText's own constant.
+    let varies = unsafe { CFString::wrap_under_get_rule(kCTFontVariationAttribute) };
+    let attributes = CFDictionary::from_CFType_pairs(&[(varies, varied.as_CFType())]);
+    Some(with_attributes(font, &new_from_attributes(&attributes)))
 }
 
 fn generate_feature_array(features: &FontFeatures) -> CFMutableArrayRef {

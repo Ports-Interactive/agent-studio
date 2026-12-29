@@ -188,11 +188,26 @@ fn the_keyboard_goes_through_the_window_as_it_reads(cx: &mut TestAppContext) {
         "Button Time 1s",
         "Button Changes 0 No file yet",
     ];
+    // A Mac draws the window's own buttons itself, and has other keys there.
+    let expected: Vec<_> = match cfg!(target_os = "macos") {
+        true => expected
+            .iter()
+            .filter(|says| !says.ends_with(" window"))
+            .map(|says| {
+                says.replace("Ctrl ", "\u{2318} ")
+                    .replace("Alt ", "\u{2325} ")
+            })
+            .collect(),
+        false => expected.map(str::to_owned).into(),
+    };
     assert_eq!(way, expected);
     // It came back to the first, and goes back to the last from there. In the message box the same key
     // has the agent plan first.
     keys("shift-tab", cx);
-    assert_eq!(super::on(cx).as_deref(), expected.last().copied());
+    assert_eq!(
+        super::on(cx).as_deref(),
+        expected.last().map(String::as_str)
+    );
 }
 
 /// Every control of a window can be used or says that it cannot, as Send of a message that has yet to be

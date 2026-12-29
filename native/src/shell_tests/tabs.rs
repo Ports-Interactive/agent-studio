@@ -20,6 +20,8 @@ const LEAST: f32 = 120.;
 const FULL: f32 = 212.;
 /// So much at the left lies beneath what counts those there, whose button is a part of that.
 const COVERS: f32 = 72.;
+/// What the tabs have more on a Mac, whose window's own buttons are not at their end.
+const KEYS: f32 = if cfg!(target_os = "macos") { 138. } else { 0. };
 
 fn on(chat: &str) -> Place {
     Place::Chat(chat.to_owned().into())
@@ -1047,6 +1049,9 @@ fn nothing_is_pressed_through_what_counts_the_others(cx: &mut TestAppContext) {
 fn the_tab_that_shows_comes_back_as_it_is_asked_for(cx: &mut TestAppContext) {
     let cx = with_tabs(14, cx);
     let title = |at: usize| format!("Number {at}{}", " of the tide".repeat(at % 4));
+    let room = cx.update(|window, _| window.viewport_size());
+    cx.simulate_resize(size(room.width - px(KEYS), room.height));
+    settle(cx);
     nav(cx, |nav, cx| nav.go(on("7-chat"), cx));
     let own = format!("tab-{}", ids(cx)[7]);
     for (notches, count) in [(9., "tabs-before"), (-9., "tabs-after")] {
@@ -1162,7 +1167,7 @@ fn the_counts_go_by_the_room_there_is(cx: &mut TestAppContext) {
     nav(cx, |nav, cx| nav.go(on("6-chat"), cx));
     let mut narrowest = f32::MAX;
     for wide in [1200., 900., 740., 710., 690., 670., 655.] {
-        cx.simulate_resize(size(px(wide), px(900.)));
+        cx.simulate_resize(size(px(wide - KEYS), px(900.)));
         settle(cx);
         let view = place("tabs-strip", cx).expect("the strip");
         narrowest = narrowest.min(view.size.width.as_f32());

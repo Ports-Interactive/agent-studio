@@ -346,14 +346,19 @@ fn a_chat_that_changes_draws_nothing_of_the_accounts(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_head_stays_the_windows_caption_as_something_else_is_drawn(cx: &mut TestAppContext) {
     let (_, cx) = over(sample("world"), Place::NewChat, cx);
-    let [new, minimize, maximize] =
-        ["new-tab", "minimize", "maximize"].map(|name| place(name, cx).expect(name));
-    let free = point((new.right() + minimize.left()) / 2., minimize.center().y);
-    for (at, area) in [
-        (free, WindowControlArea::Drag),
-        (minimize.center(), WindowControlArea::Min),
-        (maximize.center(), WindowControlArea::Max),
-    ] {
+    let new = place("new-tab", cx).expect("new-tab");
+    let free = new.center() + point(new.size.width * 2., px(0.));
+    let mut areas = vec![(free, WindowControlArea::Drag)];
+    // On a Mac the system draws them, and takes their presses itself.
+    if cfg!(not(target_os = "macos")) {
+        for (name, area) in [
+            ("minimize", WindowControlArea::Min),
+            ("maximize", WindowControlArea::Max),
+        ] {
+            areas.push((place(name, cx).expect(name).center(), area));
+        }
+    }
+    for (at, area) in areas {
         cx.simulate_mouse_move(at, None, Modifiers::default());
         frames(cx);
         drawn();

@@ -5337,7 +5337,8 @@ impl Window {
         }
         self.on_next_frame(|window, cx| {
             window.slid_waits = false;
-            let Some(view) = window.slid_in_sight.first().copied() else {
+            // One within another is noted after that, and has it drawn as well.
+            let Some(view) = window.slid_in_sight.last().copied() else {
                 return;
             };
             window.slid_rests += 1;

@@ -309,8 +309,8 @@ pub struct ViewElement<V: View> {
     but_for: SmallVec<[EntityId; 2]>,
     /// It stays as it was drawn, whatever it is rendered from.
     stands: bool,
-    /// It is moved as it was drawn where it comes to lie elsewhere.
-    slides: bool,
+    /// It is moved as it was drawn where it comes to lie elsewhere, while it is no higher than this.
+    slides: Option<Pixels>,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
@@ -345,7 +345,7 @@ impl<V: View> ViewElement<V> {
             keeps: None,
             but_for: SmallVec::new(),
             stands: false,
-            slides: false,
+            slides: None,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -398,8 +398,14 @@ impl<V: View> ViewElement<V> {
     /// sight too: one that makes only what is in sight of it must not slide. What it noted of its
     /// place is out of date until it is rendered again, which is once it came to rest, and as a
     /// press comes.
-    pub fn slides(mut self) -> Self {
-        self.slides = true;
+    pub fn slides(self) -> Self {
+        self.slides_up_to(Pixels::MAX)
+    }
+
+    /// As [`Self::slides`], where it comes out no higher than `most`: one much higher than what shows of it takes
+    /// longer to render whole than what is in sight of it does each time.
+    pub fn slides_up_to(mut self, most: Pixels) -> Self {
+        self.slides = Some(most);
         self
     }
 
@@ -461,7 +467,8 @@ impl ViewElementState {
             return;
         }
         if let Some(slide) = slide {
-            // What clips it is of the view around it, and moves too.
+            // What clips it is of the view around it, and moves too. It has to be drawn anew as that has.
+            self.slid = true;
             self.cache_key.bounds.origin += slide.by;
             self.cache_key.content_mask.bounds.origin += slide.by;
         }
@@ -785,7 +792,7 @@ fn prepaint_view(
     entity_id: EntityId,
     global_id: Option<&GlobalElementId>,
     (keeps, but_for): (Option<&Keeps>, &[EntityId]),
-    (stands, slides): (bool, bool),
+    (stands, slides): (bool, Option<Pixels>),
     bounds: Bounds<Pixels>,
     layout: &mut ViewLayout,
     window: &mut Window,
@@ -814,6 +821,7 @@ fn prepaint_view(
 
         // One within another that slides moves with it. None does while assistive technology is told
         // where everything is, and so none is drawn beyond what shows of it.
+        let slides = slides.is_some_and(|most| bounds.size.height <= most);
         let slides = slides && !window.is_sliding() && !window.a11y.is_active();
         window.with_element_state::<ViewElementState, _>(
             global_id.unwrap(),
@@ -856,8 +864,8 @@ fn prepaint_view(
                     let prepaint_start = window.prepaint_index();
                     window.reuse_prepaint(element_state.prepaint_range.clone(), slide.as_ref());
                     element_state.slid |= slide.is_some();
+                    let in_sight = content_mask.bounds.intersects(&bounds);
                     if element_state.slid {
-                        let in_sight = content_mask.bounds.intersects(&bounds);
                         window.note_slid(entity_id, slide.is_some(), in_sight);
                     }
                     element_state.cache_key.bounds = bounds;
@@ -878,8 +886,8 @@ fn prepaint_view(
                         within.taken_over(frame, around, (before.as_ref(), told), slide.as_ref());
                         if within.slid && within.frame == frame {
                             let key = &within.cache_key;
-                            let in_sight = key.content_mask.bounds.intersects(&key.bounds);
-                            slid.push((within.entity, in_sight));
+                            let shows = key.content_mask.bounds.intersects(&key.bounds);
+                            slid.push((within.entity, in_sight && shows));
                         }
                     });
                     for (view, in_sight) in slid {

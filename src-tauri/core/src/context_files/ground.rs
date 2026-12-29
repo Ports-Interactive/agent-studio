@@ -480,6 +480,7 @@ mod tests {
 
     /// A distribution's files are told with their folder, those behind its links too, and are the same as
     /// asked for by themselves.
+    #[cfg(windows)]
     #[test]
     fn a_distribution_tells_its_files_with_their_folder() {
         let dir = tempfile::tempdir().unwrap();

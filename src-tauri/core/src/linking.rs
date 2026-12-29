@@ -566,7 +566,7 @@ fn junction(target: &Path, link: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn remove_link(link: &Path) -> io::Result<()> {
+pub(crate) fn remove_link(link: &Path) -> io::Result<()> {
     // Windows removes a folder link as a folder and a file link as a file.
     std::fs::remove_file(link).or_else(|error| {
         if std::fs::symlink_metadata(link).is_err() {

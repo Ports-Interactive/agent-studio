@@ -1606,16 +1606,18 @@ mod tests {
                 .cloned()
                 .collect::<Vec<_>>()
         );
-        assert_eq!(
-            ids,
-            [
-                format!("claude:{LOCAL}:default"),
-                format!("claude:{LOCAL}:10000000-0000-4000-8000-000000000002"),
-                format!("claude:{WSL}:default"),
-                format!("claude:{DEBIAN}:default"),
-                format!("codex:{LOCAL}:default"),
-            ]
-        );
+        let mut expected = vec![
+            format!("claude:{LOCAL}:default"),
+            format!("claude:{LOCAL}:10000000-0000-4000-8000-000000000002"),
+            format!("claude:{WSL}:default"),
+            format!("claude:{DEBIAN}:default"),
+            format!("codex:{LOCAL}:default"),
+        ];
+        // Windows alone has distributions.
+        if !cfg!(windows) {
+            expected.retain(|id| id.contains(LOCAL));
+        }
+        assert_eq!(ids, expected);
         // Another computer's accounts are read there, never here.
         assert!(!ids
             .iter()

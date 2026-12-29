@@ -1,7 +1,7 @@
 //! What a change must not do: lose a text on its way, reach what is somebody else's, or take back what came
 //! since. Each of these a review of 2026-12-27 found.
 use super::*;
-use crate::linking::make_link;
+use crate::linking::{make_link, remove_link};
 
 const CHANGED: &str = "Changed meanwhile.";
 const THERE: &str = "There is one of this name.";
@@ -365,7 +365,7 @@ async fn what_a_folder_on_the_way_leads_to_since_is_not_written() {
     assert_eq!(write("More.", &done["version"]).await.unwrap_err(), LINK);
     assert_eq!(own.read("elsewhere/CLAUDE.md").as_deref(), Some("Mine."));
     // Nor is one that is gone put where another folder of the project is by now.
-    std::fs::remove_dir(&src).unwrap();
+    remove_link(&src).unwrap();
     std::fs::rename(&elsewhere, &src).unwrap();
     let request = json!({"op": "delete", "files": [own.seen(&own.look().await, further)]});
     let done = own.ask(request).await.unwrap();
@@ -476,7 +476,7 @@ async fn memories_come_back_to_their_own_folder_alone() {
         (&json!(0), vec![LINK])
     );
     assert_eq!(std::fs::read_dir(&theirs).unwrap().count(), 0);
-    std::fs::remove_dir(&folder).unwrap();
+    remove_link(&folder).unwrap();
     assert_eq!(own.undo(&done["undo"]).await["done"], 1);
     let builds = own.memory("work/gone", "builds.md");
     assert_eq!(own.read(&builds).as_deref(), Some(BUILDS));
@@ -1037,7 +1037,7 @@ async fn undo_follows_no_link_that_stands_there_since() {
     let why = "Its folder leads elsewhere by now.";
     assert_eq!(Computer::left(&undone), [why]);
     assert_eq!(own.read("elsewhere/web.md"), None);
-    std::fs::remove_dir(own.path(folder)).unwrap();
+    remove_link(&own.path(folder)).unwrap();
     assert_eq!(own.undo(&done["undo"]).await["done"], 1);
     assert!(own.read(rule).is_some());
 }

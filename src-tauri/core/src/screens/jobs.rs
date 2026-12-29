@@ -977,7 +977,8 @@ mod tests {
         let script = if cfg!(windows) {
             "Start-Sleep -Milliseconds 50\nWrite-Output \"ran $env:AGENT_STUDIO_PC_CHAT\""
         } else {
-            "sleep 0.05\necho \"ran $AGENT_STUDIO_PC_CHAT\""
+            // What only sleeps and prints goes on while another chat measures (reservations/light.rs).
+            "env sleep 0.05\necho \"ran $AGENT_STUDIO_PC_CHAT\""
         };
         // Another chat measures: its window opens at once and holds other work.
         broker.run_started("run-bench", "bench");

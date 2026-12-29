@@ -1,5 +1,36 @@
 # Verification — 2026-09-08
 
+## 2.0 on a Mac for the first time — 2026-12-29
+
+The user, on 2026-12-28: "I had just added a macbook to the computers of agent studio, could you use it to test the version 2.0 on it? (since you said you couldn't test it)"
+
+- How: a chat on that MacBook (an Air M1 with 8 GB, macOS 26.6.2, 1440×900 at 2× and 60 Hz, in Portuguese, with a Brazilian keyboard) built the window, ran every test and used it, in six rounds, and files went between the two computers over the local network. The installed 1.5.11 and its data were left alone, and nothing asked the user for a permission: a library in the app's own process presses, types, drags, scrolls, reads and pictures it (`scripts/mac-desktop.mjs`, [native/README.md](../native/README.md), macOS).
+- It built at the first try, in 15 minutes, and opened on its chats. **What is missing is web content**: an artifact, a visual, a video, a sound, a 3D model and a page on claude.ai say "This computer shows no web content in Agent Studio yet.", with a Retry that cannot help. Pictures, tables, documents and all else show.
+- Mended, on a Mac alone:
+  - All text was drawn in one weight: CoreText lists the file of a variable font as one of a single weight.
+  - The window's own buttons lay over the list, the tabs or the head. Whatever stands beneath them makes room now, in every arrangement and at every zoom, and has none in full screen.
+  - There was no menu bar to speak of, so that ⌘Q, ⌘H, ⌘M and ⌘, did nothing, and a click in the Dock left a hidden window hidden. File → New Chat brings the window back on a new chat.
+  - What Option writes went to the window's keys: ⌥N, with which ã and ñ begin there, said that nothing needs you.
+  - Quit in the Dock's menu and logging out gave the app 200 ms, in which nothing of its window ran: the last words were lost and its processes stayed. The system waits for the app now. What was typed up to 10 ms before was whole 11 times of 11.
+  - Its package had the signature of its program alone, which macOS calls damaged once it was downloaded.
+- Mended on every system, since they came to light there or in the reviews:
+  - Files dropped on the message box, or on the first message of a new workflow, were not taken, and where they are taken never showed.
+  - In Choose a folder the names of a long path lay over each other, and two presses on a folder opened the one inside it as well.
+  - In Customize a key that was pressed for something also did what the app has it for, as Ctrl R; one that was given back did nothing until the next start; of two things that had one key the wrong one kept it, so that Ctrl N could move a chat to History; and Alt Enter was taken for Steer and did nothing.
+  - As the app ends: a CLI that reads nothing more held it up for good, one whose reply was cut short in that moment stayed for good on a Mac, and a message sent, or a word typed, while the drafts were still read or the rest ended was lost.
+  - In a window as narrow as a phone "Now" stood letter under letter, the four lists lay over each other, and the chat one came from could not be chosen in the list. In a low one the chat of a workflow covered the window's buttons.
+- On the Mac at the end: 59.7 to 59.9 frames a second while a chat scrolls, 1 or 2 of 626 late, and 59.4 to 59.5 with a stroke that runs on; 15 to 18% of a core meanwhile (12% before the work on scrolling below came in), 1.4% at rest and 0.2% hidden; 142 to 157 MB; the first window after 0.3 to 0.4 s, 3.2 s at the very first start. Quit takes 0.02 to 0.3 s, 0.7 s with a reply, and 11 s with a CLI that hears nothing, and leaves nothing behind.
+- The package (105 MB, its disk image 45 MB, Apple Silicon) shows its name, icon and version in the menu bar and in About. "Start when I sign in" writes a right launch agent, and `--background` shows the icon in the menu bar alone. 2.0.4 found 2.0.5 on a feed of its own and Restart to update put that in its place, with the chats there.
+- Tests on the Mac: 2,290 of the window, 1,633 of the core and GPUI's own 646 over the fork pass, Clippy finds nothing, and `native-window-smoke` and `native-composer-smoke` run there as they do on Windows. On Windows: 2,307 of the window, 25 opt-in ones ignored, 1,734 of the core as the window has it, Clippy on every target, with the speed check and for a Mac, `cargo fmt --check`, the unit tests that read the window's files, and in real windows `native-window-smoke`, `native-composer-smoke` and `native-web-smoke` (a video that was pressed early did not play once beside three builds, and did the four other times). Sixteen mends were taken out again, and a test failed for each.
+- Reviewed by GPT-6.3 Astra at max reasoning, from the request and the diff, four times: eleven findings, eleven, ten and thirteen, ever rarer, each followed through the code first. Not reviewed again are the mends of the last look, each with a test. Left as they are:
+  - A CLI that stops reading while a message is being written to it hears no Stop. A quit goes on after 90 seconds all the same.
+  - Words typed in the last moment before Restart to update puts the new version in place, a third of a second at most.
+  - An installer that cannot be started leaves screens without their tools until the next start.
+  - On a Mac Stop ends a CLI that ignores it, but not a command that runs in a group of its own.
+  - A file let go of within a frame of coming over the window.
+- Not settled: whether macOS naps the app once nobody sees it, which would slow its work: it napped nothing there in 18 minutes, on mains power. And while other builds left the computer short of memory a press took some seconds twice, as macOS handed the window no picture to draw into.
+- Not exercised on a Mac: a real reply (the terminal there is not signed in, so a stand-in answered), alerts, the system turning dark or light, a real touchpad, Split View, sleep, moving the window by hand, 2.0 installed over 1.x, an Intel Mac and any macOS before 26.
+
 ## Scrolling keeps the pace of the display while other chats work, on 2.0 — 2026-12-29
 
 The user, on the beta 2.0.4 and a 4K display of 240 Hz: "I noticed the app specially on scrolling doesn't feel too smooth, it's like it's running on 30 fps rather than 240, can you investigate that?"

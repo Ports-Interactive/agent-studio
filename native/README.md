@@ -182,9 +182,29 @@ window's thread to leaving nothing waiting meanwhile. `pace` holds the window to
 at most 1 frame of 100 late while text scrolls, a dialog blurs a 4K window or a theme changes, and 2
 while visuals or videos come and go. Reserve the computer for it.
 
-**macOS.** Nothing here has run on a Mac yet. The crate and the fork type-check for one from Windows,
-with a clang and stand-in headers (`scripts/native-macos-check.mjs`), the menu bar, the Dock badge
-and the updater among them; web content has no views there yet.
+**macOS.** It runs on a Mac since 2026-12-29 (a MacBook Air M1 with macOS 26.6.2;
+[VERIFICATION.md](../docs/VERIFICATION.md)). The Command Line Tools are enough to build it, since its
+shaders are compiled as it starts. Where an Xcode is installed whose license nobody has accepted, set
+`DEVELOPER_DIR=/Library/Developer/CommandLineTools`. What is otherwise there:
+
+- The system draws the window's own buttons over whatever stands at its upper left, which makes room for
+  them (`src/frame/mac_buttons.rs`): beside them, or beneath where that leaves too little.
+- The menu bar (`src/menu_bar.rs`) shows the keys as Customize has them, and is there while no window is.
+- Option writes a letter with most keys. In a field that is the field's, whatever else the key is for
+  (`src/frame/keys.rs`).
+- A window goes by its number, and only the window's thread may ask it how it is (`src/window/handle.rs`).
+- The Dock's Quit and the end of a session go through `quit_for_the_system` (`src/window/mod.rs`), for which
+  the system waits until all is saved and nothing of the app's runs.
+- Web content has no views yet. An artifact, a visual, a video, a sound, a model and a page on claude.ai say so.
+
+Tests on any computer see the window as on a Mac by `frame::AS_ON_A_MAC`. From Windows the crate and the
+fork are type-checked with a clang and stand-in headers (`scripts/native-macos-check.mjs`). On a Mac
+`scripts/native-window-smoke.mjs` and `scripts/native-composer-smoke.mjs` run as here, by
+`scripts/mac-desktop.mjs` in place of `hidden-desktop.mjs`: a small library in the app's own process
+(`mac-desktop.m`) presses, types, drags and scrolls as the system does, and reads and pictures the window. It
+asks its user for no permission, but the window shows on the screen, and nobody should use it meanwhile.
+`mac-desktop.mjs` also quits an app as the Dock does (`terminate`), opens a packed one as the Finder does,
+and tells how many frames the display showed.
 
 ## Installers
 

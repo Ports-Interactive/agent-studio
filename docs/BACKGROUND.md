@@ -29,7 +29,8 @@ app does on this computer carries on:
 stops replies running on this computer, releases parked CLI processes, and installs a downloaded
 update when no reply runs, without reopening the app. Hiding the window never stops work or
 installs an update; **Restart to update** in the sidebar still installs one at any time. macOS's
-own **Quit** (⌘Q) in the app menu is unchanged.
+own **Quit** (⌘Q) in the app menu is unchanged. In 2.0 it does the same as Quit in the tray menu, and so
+do **Quit** in the Dock's menu and logging out, for which macOS waits until the app has ended.
 
 **Reload window** in the same menu builds the window again while replies keep running, for a
 window that stopped drawing or answering (added 2026-12-09, after a frozen window could only be

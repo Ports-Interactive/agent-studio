@@ -80,6 +80,9 @@ new GPUI stays a rebase.
 | Assistive technology is told at rest | While its user scrolls nobody is told of a frame, and views slide: what they told moves with them. A quarter of a second after that rests, and every two seconds where it does not, what was drawn meanwhile is drawn again for its nodes, a little with each frame, and the tree goes out whole. Where another thing shows from then on (`App::tell_at_once`) all of that is in the frame that shows it, and a view that only `stands` holds it back. The tree goes out once the frame shows, which may be drawn a second time before that. What assistive technology asks for is done where that is by now, and only while the same is there still, by its role and its name. On Windows a window that one program asked once goes on telling for as long as it is there, for which every row in sight was drawn again with each frame of the wheel. The last tree says where each node lies, for the tests | All |
 | `Window::holds_image` | Says whether the graphics hold a picture already, so that one with many tiles that comes back into sight is drawn whole at once, and not coarse until its tiles were asked for one after another | All |
 
+| A variable font's weights on a Mac | CoreText lists the file of a variable font as one of a single weight, in which all of it was drawn. Each weight is drawn as it is asked for now, with what it takes to be drawn for a size (`opsz`) as the font's features name it | macOS |
+| `App::on_quit_requested` | The system asks before it ends the app, from the Dock's menu or as its user logs out, and waits until the app has called `quit`. The handlers of `on_app_quit` have 200 ms, in which nothing else of the app runs | macOS |
+
 The two changes "from GPUI after 0.3.0" are GPUI's own, taken ahead of its next release: they fall
 away in a rebase onto it.
 
@@ -104,10 +107,17 @@ cargo +1.100.1 test -p gpui_renderer_wgpu --lib --features test-support
 by `native/pictures`, and what web pages do by `scripts/native-web-smoke.mjs`.
 
 Last run on 2026-12-28, on Windows, over all of the changes: 613 tests of the first line and 69 of the
-second pass. The features the checkout lacks are `Win32_Devices_Display` and `Win32_UI_ColorSystem`. The
-Apple crates were checked and linted for macOS, and their shaders run as C++ beside the other
-renderers' pictures, all but the last change to them (a sprite's own pixels), but no Mac has built or
-run them, and iOS was not compiled.
+second pass. The features the checkout lacks are `Win32_Devices_Display` and `Win32_UI_ColorSystem`. On a Mac the Apple crates take their place, in the same checkout, with `font-kit`:
+
+```bash
+cargo +1.100.1 test -p gpui -p gpui_platform_macos -p gpui_platform_apple --lib --no-fail-fast \
+  --features gpui/test-support,gpui_platform_macos/test-support,gpui_platform_macos/runtime_shaders,gpui_platform_apple/test-support,gpui_platform_apple/font-kit,gpui_platform_apple/runtime_shaders \
+  -- --skip test_clipboard
+```
+
+Last run there on 2026-12-29, on macOS 26.6.2, over all of the changes: 646 pass. Their shaders also run as
+C++ beside the other renderers' pictures, all but the last change to them (a sprite's own pixels). iOS was
+not compiled.
 
 ## Moving to a new GPUI
 

@@ -81,13 +81,13 @@ storage (10), and one interface API (11).
 ## Part 1. The native app's foundations (2.0)
 
 Built on 2026-12-21 and 22 (`native/`; [native/README.md](../native/README.md) says what is where
-and how it is checked). It stands on Windows. No Mac has run any of it: the crate and the fork
-type-check for macOS from Windows, and web content has no views there yet.
+and how it is checked). It stands on Windows, and since 2026-12-29 on a Mac, all but its web
+content, which has no views there yet.
 
 | Ticket | Where it stands |
 |---|---|
-| 1. The GPUI fork | Six crates, 19 changes for the foundations and as many since for the screens, each a commit over 0.3.0 ([native/FORK.md](../native/FORK.md)). Beside the prototype's three: Chromium's text, layout and colors for the display's profile, groups that fade as one picture, letter spacing, zoom, and an appearance for the window's frame on Windows. GPUI's own suite passes on Windows. Open: a run on a Mac, and the offer upstream, which GPUI wants a person to begin |
-| 2. The window | Done on Windows: a 2.0 build installed over 1.x opens on its chats and updates itself. Starting with Windows is new, and off unless chosen |
+| 1. The GPUI fork | Six crates, 19 changes for the foundations and as many since for the screens, each a commit over 0.3.0 ([native/FORK.md](../native/FORK.md)). Beside the prototype's three: Chromium's text, layout and colors for the display's profile, groups that fade as one picture, letter spacing, zoom, and an appearance for the window's frame on Windows. GPUI's own suite passes on Windows and on a Mac. Open: the offer upstream, which GPUI wants a person to begin |
+| 2. The window | Done on Windows and macOS: a 2.0 build installed over 1.x opens on its chats and updates itself, the first tried on Windows alone. Starting with Windows is new, and off unless chosen |
 | 3. The design system | Done: 131 pictures of every control, the cards and the title bar match 1.x's own components, dark and light. The controls only one screen has come with that screen |
 | 4. Pictures and tests | The checks stand: pictures beside 1.x, controls driven in windows nobody sees, real windows, frame budgets. GPUI's text was wider because it left out the fonts' kerning, which browsers apply; it is matched. Each screen of part 2 brings its own |
 | 5. Web content | Done on Windows: everything of a reply or a panel shows as in 1.x, and a chat of 40 visuals scrolls at 240 Hz with 1 to 1.6% of its frames late, where 1.x's own had 2 to 4%, with stalls, until each had shown once |
@@ -190,11 +190,12 @@ What it does otherwise than 1.x:
 
 What is open:
 
-- No Mac and no Linux computer has run it, and web content has no views there yet (Part 1).
+- Web content has no views on macOS yet, and no Linux computer has run the window (Part 1). On a Mac no
+  real reply was tried in it, nor alerts, following the system between dark and light, or a real touchpad.
 - With assistive technology: every state of the window is read by a test, and no screen reader read it.
 - A chat that opens has one frame of 7 to 10 ms, and a window that is resized is laid out whole for
   each frame, so 2 to 3% of those frames are late at 239 Hz.
-- A touchpad, a real alert and the chime were not tried from it.
+- A touchpad, a real alert and the chime were not tried from it on Windows either.
 
  6. Sidebar: Active, History, Pinned, snooze, reordering, the row marks, agents at work, the footer.
  7. Chat view: messages, markdown, code blocks with Copy and Run, following the end, reading
@@ -230,8 +231,9 @@ stable release ([UPDATES.md](UPDATES.md#betas-of-20)). The first, 2.0.0, went ou
 Once every screen has passed and the user has worked in previews for a while: the full pipeline,
 then 2.0 replaces 1.x through the updater. 1.x stays downloadable and can still read the data.
 
-Before it: the macOS and Linux packages, whose window nobody has run, come back into this branch's
-workflow, and `systems` in `scripts/release.ts` says `all`. Until then a push of 2.0 to `main`
+Before it: the macOS package, which was made and updated itself on a Mac on 2026-12-29 but shows no web
+content yet, and the Linux one, whose window nobody has run, come back into this branch's workflow, and
+`systems` in `scripts/release.ts` says `all`. Until then a push of 2.0 to `main`
 publishes nothing. The server the VPS runs is back since 2026-12-24, when the VPS began to follow the
 betas ([its channel](DEPLOYMENT.md#the-channel-a-server-follows)), so that the phone's Viewer is 2.0's.
 

@@ -8,6 +8,8 @@
 // there, and the page stays as that is taken back.
 //
 //   node scripts/native-window-smoke.mjs [--keep]   Builds first; --keep leaves the home and pictures.
+//
+// On a Mac its window shows on the screen for these two minutes (mac-desktop.mjs), and nobody should use it then.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -17,6 +19,7 @@ import {
   freshHome,
   keepResult,
   leaveHome,
+  onMac,
   pass,
   running,
   seedChats,
@@ -26,7 +29,7 @@ import {
   windowOf,
 } from './native-app.mjs';
 
-if (process.platform !== 'win32') throw new Error('This check needs Windows.');
+if (process.platform !== 'win32' && !onMac) throw new Error('This check needs Windows or a Mac.');
 const qa = resolve(import.meta.dirname, '../artifacts/native-window-qa');
 
 if (!process.argv.includes('--built')) build();
@@ -139,8 +142,10 @@ try {
   };
   const all = await listed();
   const days = await window.parts('Button', /./);
+  // macOS hears nothing of what is folded (AccessKit): there it is a line of the list that ends in a count.
+  const isDay = ({ name, y }) => / \d+$/.test(name) && !/^[FPSW]/.test(name) && y > row.y;
   const folded = days.filter(
-    ({ x, expanded }) => expanded === 'Collapsed' && x < row.x + row.width,
+    (part) => (onMac ? isDay(part) : part.expanded === 'Collapsed') && part.x < row.x + row.width,
   );
   const group = folded.at(-1);
   const above = (rows) => rows.filter(({ name, y }) => y <= group.y && /^[FPSW]/.test(name));
@@ -247,7 +252,7 @@ try {
   pass(`a picture an agent looked at shows ${small.width} pixels wide, and ${whole.width} opened`);
 
   await window.settings('This computer');
-  const keeps = 'Keep running in the tray';
+  const keeps = `Keep running in the ${onMac ? 'menu bar' : 'tray'}`;
   assert.equal((await window.find('CheckBox', keeps)).toggled, 'On');
   await picture('settings');
   pass('a chat and the settings open');
@@ -270,14 +275,16 @@ try {
     const now = await window.shown();
     return now && now.window !== before.window && now;
   });
-  await until('The end of the old window', async () => (await window.all()).length === 1);
+  // AppKit lists one that was closed for a while longer, which nobody sees.
+  const open = async () => (await window.all()).filter(({ visible }) => visible || !onMac);
+  await until('The end of the old window', async () => (await open()).length === 1);
   assert.deepEqual(
     [again.width, again.height, again.x, again.y],
     [opened.width, opened.height, opened.x, opened.y],
   );
   await window.find('CheckBox', keeps);
   await picture('built-again');
-  pass('Ctrl+R builds the window again where it was, on what it showed');
+  pass('Ctrl+R (⌘R on a Mac) builds the window again where it was, on what it showed');
   const minutes = readdirSync(join(data, 'diagnostics')).filter((name) =>
     name.endsWith('windowMinutes.json'),
   );

@@ -5,15 +5,18 @@
 // It leaves the clipboard alone, which that desktop shares with the user's.
 //
 //   node scripts/native-composer-smoke.mjs [--built] [--keep]   Builds first; --keep leaves the home.
+//
+// On a Mac its window shows on the screen for this minute (mac-desktop.mjs), and nobody should use it then.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-if (process.platform !== 'win32') throw new Error('This check needs Windows.');
 process.env.NATIVE_QA ??= 'composer';
-const { build, freshHome, leaveHome, pass, running, seedChats, sleep, stage, until, windowOf } =
-  await import('./native-app.mjs');
+const native = await import('./native-app.mjs');
+const { build, freshHome, leaveHome, onMac, pass, running } = native;
+const { seedChats, sleep, stage, until, windowOf } = native;
+if (process.platform !== 'win32' && !onMac) throw new Error('This check needs Windows or a Mac.');
 const { writePng } = await import('../native/pictures/png.mjs');
 const qa = resolve(import.meta.dirname, '../artifacts/native-composer-qa');
 /** Keys by their virtual codes. */
@@ -83,7 +86,8 @@ try {
   await app.openChat(second.title);
   await app.click('Edit', 'Message');
   await app.type('/mod');
-  await app.find('ListItem', /^\/model/);
+  // An option of a list is a text to macOS (AccessKit).
+  await app.find(onMac ? 'Text' : 'ListItem', /^\/model/);
   await app.picture('commands');
   await app.key(TAB);
   await app.find('RadioButton', 'CLI default');

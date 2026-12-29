@@ -3959,8 +3959,12 @@ impl Window {
     /// GPUI's own elements. It should only be called while an element paints.
     #[cfg(any(test, feature = "test-support"))]
     pub fn note_drawn_text(&mut self, text: impl Into<String>, bounds: Bounds<Pixels>) {
-        let clip = self.slide_clip.as_ref().map(|clip| clip.bounds);
-        let masks = [Some(self.content_mask().bounds), clip];
+        // Where it shows, which is not where it was laid out in what is scaled.
+        let scale = self.next_frame.scene.element_scale;
+        let shown = |bounds| scale.map_or(bounds, |scale| scale.shows(bounds, self.scale_factor()));
+        let clip = self.slide_clip.as_ref().map(|clip| shown(clip.bounds));
+        let (bounds, mask) = (shown(bounds), shown(self.content_mask().bounds));
+        let masks = [Some(mask), clip];
         self.next_frame.drawn_texts.push(DrawnText {
             text: text.into(),
             bounds,

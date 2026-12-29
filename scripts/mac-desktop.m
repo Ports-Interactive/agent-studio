@@ -234,6 +234,97 @@ static void wheel(Request *request, Answer answer) {
   later(0.15 + (steps + rest) / 60., ^{ answer(@YES); });
 }
 
+/// Two fingers that part or close on a touchpad, at a place of the window it is given with.
+@interface DriverPinch : DriverScroll
+@end
+static CGFloat pinched;
+static NSEventPhase pinchPhase;
+@implementation DriverPinch
+- (NSEventType)type {
+  return NSEventTypeMagnify;
+}
+- (CGFloat)magnification {
+  return pinched;
+}
+- (NSEventPhase)phase {
+  return pinchPhase;
+}
+@end
+
+/// Makes what lies there `by` times as large, in steps as a touchpad tells them.
+static void pinch(Request *request, Answer answer) {
+  NSPoint at = placeOf(request);
+  NSWindow *window = windowAt(at);
+  if (!window) return answer(@{FAILED : @"no window is there"});
+  postMouse(NSEventTypeMouseMoved, window, at, 0, 0);
+  NSInteger steps = 20;
+  double each = pow([request[@"by"] doubleValue], 1. / steps) - 1;
+  for (NSInteger step = 0; step <= steps + 1; step++)
+    later(0.05 + step / 60., ^{
+      CGEventRef event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, 0);
+      CGEventSetLocation(event, CGPointMake(at.x, at.y));
+      NSEvent *own = [NSEvent eventWithCGEvent:event];
+      CFRelease(event);
+      object_setClass(own, DriverPinch.class);
+      scrolledWindow = window;
+      scrolledAt = [window convertPointFromScreen:turned(at)];
+      pinchPhase = step == 0 ? NSEventPhaseBegan : step > steps ? NSEventPhaseEnded : NSEventPhaseChanged;
+      pinched = step == 0 || step > steps ? 0 : each;
+      NSView *root = window.contentView.superview ?: window.contentView;
+      [[root hitTest:[root.superview ?: root convertPoint:scrolledAt fromView:nil]] ?: window.contentView magnifyWithEvent:own];
+    });
+  later(0.2 + steps / 60., ^{ answer(@YES); });
+}
+
+/// Files dragged from another program, as the system tells a window of them, from a pasteboard of their own: the
+/// one of the system's drags and the user's clipboard are left alone.
+@interface DriverDrag : NSObject
+@property NSPasteboard *draggingPasteboard;
+@property NSPoint draggingLocation;
+@end
+@implementation DriverDrag
+- (NSDragOperation)draggingSourceOperationMask {
+  return NSDragOperationCopy;
+}
+- (NSInteger)draggingSequenceNumber {
+  return 1;
+}
+/// None of this app's.
+- (id)draggingSource {
+  return nil;
+}
+@end
+
+/// Drags `paths` over a place, and with `end` "drop" lets go of them there, or with "leave" goes away with them.
+static void dragFiles(Request *request, Answer answer) {
+  static DriverDrag *dragged;
+  NSPoint at = placeOf(request);
+  id window = windowAt(at);
+  if (!window) return answer(@{FAILED : @"no window is there"});
+  BOOL enters = !dragged;
+  if (enters) {
+    dragged = [DriverDrag new];
+    dragged.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
+    [dragged.draggingPasteboard declareTypes:@[ NSFilenamesPboardType ] owner:nil];
+    [dragged.draggingPasteboard setPropertyList:request[@"paths"] forType:NSFilenamesPboardType];
+  }
+  dragged.draggingLocation = [window convertPointFromScreen:turned(at)];
+  if (enters) [window draggingEntered:(id)dragged];
+  NSDragOperation takes = [window draggingUpdated:(id)dragged];
+  NSString *end = request[@"end"];
+  if (end) {
+    if ([end isEqual:@"drop"]) {
+      [window performDragOperation:(id)dragged];
+      [window concludeDragOperation:(id)dragged];
+    } else {
+      [window draggingExited:(id)dragged];
+    }
+    [dragged.draggingPasteboard releaseGlobally];
+    dragged = nil;
+  }
+  later(0.2, ^{ answer(@{@"takes" : @((BOOL)(takes != NSDragOperationNone))}); });
+}
+
 static void postKey(CGKeyCode code, BOOL down, NSEventModifierFlags flags, NSString *text) {
   CGEventRef event = CGEventCreateKeyboardEvent(NULL, code, down);
   CGEventSetFlags(event, (CGEventFlags)flags);
@@ -476,6 +567,20 @@ static void answerTo(Request *request, Answer answer) {
   if ([action isEqual:@"click"]) return click(request, answer);
   if ([action isEqual:@"drag"]) return drag(request, answer);
   if ([action isEqual:@"wheel"]) return wheel(request, answer);
+  if ([action isEqual:@"pinch"]) return pinch(request, answer);
+  if ([action isEqual:@"drag files"]) return dragFiles(request, answer);
+  // Told to this app alone, as the system tells every one.
+  if ([action isEqual:@"sleep"] || [action isEqual:@"wake"]) {
+    NSNotificationName name = [action isEqual:@"sleep"] ? NSWorkspaceWillSleepNotification : NSWorkspaceDidWakeNotification;
+    [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:name object:NSWorkspace.sharedWorkspace];
+    return later(0.2, ^{ answer(@YES); });
+  }
+  if ([action isEqual:@"cancel panel"]) {
+    BOOL found = NO;
+    for (NSWindow *own in NSApp.windows)
+      if (own.visible && [own isKindOfClass:NSSavePanel.class]) found = YES, [(NSSavePanel *)own cancel:nil];
+    return later(0.5, ^{ answer(@(found)); });
+  }
   if ([action isEqual:@"press"]) return press(request, answer);
   if ([action isEqual:@"type"]) return type(request, answer);
   if ([action isEqual:@"move"]) {

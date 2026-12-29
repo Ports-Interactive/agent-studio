@@ -3,11 +3,12 @@
 // on a Windows desktop nobody sees (native-app.mjs), one Claude chat answers and rests, and another
 // writes to it by the name its CLI lists it under, once that is answered by its pipe, and then twice
 // at once. All are saved with their words and the chat they went to, both chats list them, and the one
-// that rested answers each by itself, the last too, whose turn begins as the one before it ends.
+// that rested answers each by itself, the last too, whose turn begins as the one before it ends, unless it
+// read the two in one. It is out of sight then, of which an app alerts its user, but no check's does.
 //
 //   node scripts/native-messages-smoke.mjs [--built] [--keep]
 //
-// It runs eight short real Claude replies (Haiku) with the CLI's own login, which
+// It runs up to eight short real Claude replies (Haiku) with the CLI's own login, which
 // CLAUDE_CONFIG_DIR names where it is set, as native-reply-smoke.mjs does. All else is the check's own.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -15,6 +16,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
+  alertsSent,
   build,
   emptyWorkspace,
   freshHome,
@@ -134,6 +136,9 @@ try {
   await window.activate();
   await write(rests);
   assert.match(said(await ended(0)), /Papaya/i);
+  // What goes to it is saved with the name it has by then, which can come after its first reply.
+  const named = () => ['generated', 'fallback'].includes(saved()[0]?.titleStatus);
+  await until('Its name', named, 60_000);
   const [reader] = await all(1);
   const its = await until('The session of the chat that rests', () => session(reader), 20_000);
   assert(its.name && its.messagingSocketPath, JSON.stringify(Object.keys(its)));
@@ -239,6 +244,8 @@ try {
   );
   await picture('received');
   pass('a row leads to the chat its message went to, which lists what came');
+  assert.equal(alertsSent(data), 0, 'the chat out of sight alerted the user of this computer');
+  pass('the user of this computer was sent no alert');
 } finally {
   close();
   await leaveHome(home);

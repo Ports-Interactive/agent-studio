@@ -31,10 +31,14 @@ impl Default for Settings {
     }
 }
 #[derive(Clone, Default, Deserialize, Serialize)]
-#[serde(default)]
+#[serde(rename_all = "camelCase", default)]
 struct Saved {
     settings: Settings,
     receipts: VecDeque<String>,
+    // The app these settings were chosen in, by its identifier. A file from before that was kept has
+    // none, whether somebody chose what it says or the first alert saved what the app started with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chosen_in: Option<String>,
 }
 #[derive(Default)]
 pub struct Notifications(Mutex<Option<Saved>>);
@@ -228,12 +232,20 @@ fn read(app: &App, value: &mut Option<Saved>) -> Result<Saved, String> {
     if let Some(saved) = value {
         return Ok(saved.clone());
     }
-    let saved = match std::fs::read(path(app)?) {
+    let mut saved = match std::fs::read(path(app)?) {
         Ok(bytes) if bytes.len() <= 100_000 => serde_json::from_slice::<Saved>(&bytes)
             .map_err(|_| "Cannot read notification settings")?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Saved::default(),
         _ => return Err("Cannot read notification settings".into()),
     };
+    // The app its users have tells them of everything from the first. A build that is tried out, as
+    // each check starts one, tells whoever uses that computer nothing until that is chosen in it,
+    // whatever an earlier build or a copy of its user's own data left there.
+    let config = app.config();
+    if !config.is_released() && saved.chosen_in.as_ref() != Some(&config.identifier) {
+        saved.settings.enabled = false;
+        saved.settings.sound = false;
+    }
     *value = Some(saved.clone());
     Ok(saved)
 }
@@ -281,6 +293,7 @@ pub async fn set(app: App, enabled: bool, sound: bool) -> Result<Settings, Strin
         saved.settings.enabled = enabled;
         saved.settings.sound = sound;
         saved.settings.last_error = None;
+        saved.chosen_in = Some(app.config().identifier.clone());
         write(&app, &saved)?;
         *lock = Some(saved.clone());
         Ok(saved.settings)
@@ -343,6 +356,124 @@ pub async fn notify(app: App, notice: Notice) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{Config, Interface, Paths, RELEASED};
+    use std::sync::Arc;
+
+    /// A screen that notes the alerts it shows and the chimes it plays.
+    #[derive(Clone, Default)]
+    struct Screen(Arc<Mutex<Vec<String>>>);
+    impl Interface for Screen {
+        fn open_url(&self, _url: &str) -> bool {
+            false
+        }
+        fn prepare_alerts(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn alert(&self, alert: &Alert) -> Result<(), String> {
+            self.0.lock().unwrap().push(alert.title.clone());
+            Ok(())
+        }
+        fn chime(&self) -> Result<(), String> {
+            self.0.lock().unwrap().push("chime".into());
+            Ok(())
+        }
+    }
+
+    /// A build that is tried out, as the checks of 2.0 name theirs.
+    const TRIED: &str = "com.vinicius.agentstudio.native-qa";
+
+    /// Starts the app of this name on what it keeps in `data`.
+    fn start(identifier: &str, data: &std::path::Path) -> (App, Screen) {
+        let config = Config {
+            identifier: identifier.into(),
+            product_name: None,
+        };
+        let screen = Screen::default();
+        let app = App::with_paths(config, Paths::at(data, None), screen.clone());
+        app.manage(Notifications::default());
+        (app, screen)
+    }
+    /// What the app shows and plays as another reply of a chat ends.
+    async fn tells(app: &App, screen: &Screen) -> Vec<String> {
+        let ended = Notice {
+            kind: Kind::Complete,
+            conversation_id: Some(uuid::Uuid::new_v4().to_string()),
+            workflow_id: None,
+            tag: format!("{}:terminal", uuid::Uuid::new_v4()),
+            title: Some("Fix the login flow".into()),
+            body: None,
+        };
+        notify(app.clone(), ended).await.unwrap();
+        std::mem::take(&mut *screen.0.lock().unwrap())
+    }
+    /// Whether it tells, and with the chime, as Settings shows it.
+    async fn chosen(app: &App) -> (bool, bool) {
+        let shown = settings(app.clone()).await.unwrap();
+        (shown.enabled, shown.sound)
+    }
+
+    #[tokio::test]
+    async fn the_app_its_users_have_tells_of_a_reply_from_the_first() {
+        let data = tempfile::tempdir().unwrap();
+        for _ in 0..2 {
+            let (app, screen) = start(RELEASED, data.path());
+            assert_eq!(chosen(&app).await, (true, true));
+            assert_eq!(tells(&app, &screen).await, ["Fix the login flow", "chime"]);
+        }
+    }
+    #[tokio::test]
+    async fn a_build_that_is_tried_out_tells_nothing_until_that_is_chosen_in_it() {
+        let left_there = [
+            // Nothing.
+            None,
+            // What an earlier build saved by itself with the first alert it showed.
+            Some(
+                r#"{"settings":{"enabled":true,"sound":true,"lastSent":1790353293525},"receipts":["a:terminal"]}"#
+                    .to_owned(),
+            ),
+            // A copy of the data of the app its user has, who chose them there.
+            Some(format!(
+                r#"{{"settings":{{"enabled":true,"sound":true}},"receipts":[],"chosenIn":"{RELEASED}"}}"#
+            )),
+            // What nothing reads.
+            Some(r#"{"enabled":true,"sound":true}"#.to_owned()),
+        ];
+        for left in left_there {
+            let data = tempfile::tempdir().unwrap();
+            if let Some(left) = &left {
+                std::fs::write(data.path().join("desktop-notifications.json"), left).unwrap();
+            }
+            let (app, screen) = start(TRIED, data.path());
+            assert_eq!(chosen(&app).await, (false, false), "{left:?}");
+            assert!(tells(&app, &screen).await.is_empty(), "{left:?}");
+            set(app.clone(), true, false).await.unwrap();
+            assert_eq!(tells(&app, &screen).await, ["Fix the login flow"]);
+        }
+    }
+    #[tokio::test]
+    async fn what_was_chosen_holds_after_the_app_started_again() {
+        // In the app its users have a choice of before `chosenIn` was kept holds as well.
+        for (identifier, before) in [(RELEASED, true), (RELEASED, false), (TRIED, false)] {
+            for (enabled, sound) in [(false, false), (false, true), (true, false), (true, true)] {
+                let data = tempfile::tempdir().unwrap();
+                if before {
+                    let settings = serde_json::json!({"enabled": enabled, "sound": sound});
+                    let saved = serde_json::json!({"settings": settings, "receipts": []});
+                    let file = data.path().join("desktop-notifications.json");
+                    std::fs::write(file, saved.to_string()).unwrap();
+                } else {
+                    let (app, _) = start(identifier, data.path());
+                    set(app, enabled, sound).await.unwrap();
+                }
+                let (app, screen) = start(identifier, data.path());
+                assert_eq!(chosen(&app).await, (enabled, sound), "{identifier}");
+                let told = tells(&app, &screen).await;
+                let wanted = [("Fix the login flow", enabled), ("chime", enabled && sound)];
+                let wanted = wanted.into_iter().filter(|(_, on)| *on);
+                assert_eq!(told, wanted.map(|(what, _)| what).collect::<Vec<_>>());
+            }
+        }
+    }
     #[test]
     fn accepts_only_lifecycle_notices() {
         let id = uuid::Uuid::new_v4().to_string();

@@ -106,12 +106,8 @@ for (let round = 1; ; round++) {
   break;
 }
 
-const alone = [
-  'installation.json',
-  'device-settings.json',
-  'desktop-notifications.json',
-  'window-look.json',
-];
+// Whether the installed app alerts its user counts for nothing in a build that is tried out, and stays behind.
+const alone = ['installation.json', 'device-settings.json', 'window-look.json'];
 for (const name of alone)
   if (existsSync(join(from, name))) copyFileSync(join(from, name), join(to, name));
 // The user's CLIs are the installed app's to update.

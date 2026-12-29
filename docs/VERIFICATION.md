@@ -1,5 +1,20 @@
 # Verification — 2026-09-08
 
+## A test app alerts nobody, on 2.0 — 2026-12-29
+
+The user, with a picture of an alert of "Agent Studio Native QA-m": "When testing can you prevent the test app to keep sending notifications (apart from when the notification is part of the test)"
+
+- What it was: Windows had counted 294 alerts of the ten identities the checks of 2.0 ran under on this computer, 124 of them from one check that another chat ran over and over that morning. Those checks meant to have alerts off, but wrote so at the top of `desktop-notifications.json`, while the core reads it under `settings` and took what an app starts with: on, with the chime. 68 of 1.x's checks that start the app never turned them off at all, and 14 profiles of checks and previews had them saved as on, since the first alert an app sends saves what it started with.
+- A build with an identity of its own neither alerts nor chimes now until that is chosen in it (`.claude/rules/notifications.md`), and the checks write their "off" as the core reads it. The app its users have starts as it did, and goes by what they chose before.
+- In real windows, on a desktop nobody sees and under an identity Windows had never seen: `native-messages-smoke`, in which a chat out of sight answers four times as in the user's picture, ends without an alert; so it does over no settings at all, and over a profile as an earlier build left it, saved as on. A reset of Customize, which turned alerts on in the build before, leaves them off. Windows had neither a registration nor a count of that identity after all of them. `native-window-smoke` and `native-reply-smoke` pass as well.
+- `native-messages-smoke` failed once for a reason of its own: a message is saved with the name its chat has as it goes, and that name came only after the first had gone. The check waits for it now.
+- `notification-defaults-native-smoke.mjs` is gone: it wanted a fresh QA build to start with alerts on, and looked for them under Connections, where they have not been since 2026-09-17. The core's tests hold what it held: what the app its users have starts with, and that a choice is there after a restart, one saved before this change too.
+- Reviewed by GPT-6.3 Astra at max reasoning, from the request and the diff, twice: five findings, the saved profiles and the reset among them, and then four about what the tests and the texts say. Each was followed through the code first. Left as they are:
+  - A look copied from a preview does not say that alerts are off there. If it did, wearing it in the app its user has would silence that.
+  - `desktop-notification-controls.mjs`, an older check of 1.x's alerts, still looks for them under Connections, as it did before.
+- Tests: 1,890 of the core pass as 1.x builds it, 120 opt-in ones ignored, with those of alerts as 2.0 builds it too, and all 2,455 of the window, 27 opt-in ones ignored; Clippy with warnings denied on every target of both, and with the speed check; formatting; the unit tests that read what changed.
+- Not exercised: an alert that a check turns on in a real window of 2.0, which would have shown on the user's screen (the core's tests hold it), and 1.x's own checks.
+
 ## What a chat's context holds, in one tab, and the memories as a web, on 2.0 — 2026-12-29
 
 The user, on 2026-12-28: "Could you unify the context and the memory tab on the chat? Also can you unify the "this reply" with the "whole chat"? Also it's currently just a wall of text, I would like it to be more visual. For the memory I also would like to see it's full path (because I think memories are per repository, right?)". Shown four steps of ways, drawn over four of their own chats ([artifact](https://claude.ai/artifact/FVWUR8RSX3aejNZxY8nB8P), private), they picked: "I liked 1B as the main, but also 1A. Similarly I like 2A as the main view, but I would also to have the option for 2B, and even the 2C as part of the full context page (not here) where I can grab the dots like in obsidian graph. I think I like 3C if the page itself have the 3A body. 4B, I like 4C for the compact now button though".

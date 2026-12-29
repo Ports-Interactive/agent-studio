@@ -75,6 +75,9 @@ impl Interface for Headless {
 
 const NO_ALERTS: &str = "This computer shows no desktop notifications.";
 
+/// What the app its users have is called: a build that is tried out beside it has a name of its own.
+pub const RELEASED: &str = "com.vinicius.agentstudio";
+
 /// The app's name, as its interface gives it.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -82,6 +85,13 @@ pub struct Config {
     pub identifier: String,
     /// The app's name as the system shows it.
     pub product_name: Option<String>,
+}
+
+impl Config {
+    /// Whether this is the app its users have, and no build that is tried out.
+    pub fn is_released(&self) -> bool {
+        self.identifier == RELEASED
+    }
 }
 
 /// The app's folders.
@@ -512,6 +522,18 @@ mod tests {
             app.path().download_dir().unwrap_err().to_string(),
             "unknown path"
         );
+    }
+
+    #[test]
+    fn the_app_its_users_have_is_what_the_installers_name() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let named = |identifier: &str| Config {
+            identifier: identifier.into(),
+            product_name: None,
+        };
+        assert!(named(config["identifier"].as_str().unwrap()).is_released());
+        assert!(!named("com.vinicius.agentstudio.native-qa").is_released());
     }
 
     #[test]

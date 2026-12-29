@@ -8,6 +8,7 @@ use super::{
     sheet::Mode,
     themes::{Theme, default_theme, preset},
 };
+use crate::identity;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -374,7 +375,8 @@ impl Default for Arranged {
                 answers: Answers::Send,
                 panel: PanelOf::Each,
                 ask: true,
-                alerts: true,
+                // One that is tried out tells nobody unasked (notifications.rs), nor as this is reset.
+                alerts: identity::config().is_released(),
                 chime: false,
                 peek: true,
             },

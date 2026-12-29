@@ -57,10 +57,19 @@ export function writeWorkspace(data, conversations, rest = emptyWorkspace) {
     join(data, 'workspace.json'),
     JSON.stringify({ version: 4, saves: 1, chats, rest }),
   );
-  // The app leaves the user's CLIs alone, and tells them nothing.
+  // The app leaves the user's CLIs alone, and tells them nothing: a check whose subject alerts are has
+  // it turn those on.
   const off = (name, value) => writeFileSync(join(data, name), JSON.stringify(value));
   off('cli-updates.json', { claude: false, codex: false, gemini: false });
-  off('desktop-notifications.json', { enabled: false, sound: false });
+  off('desktop-notifications.json', { settings: { enabled: false, sound: false } });
+}
+
+/** How many alerts the app sent its user, by the receipts it keeps, shown or not (notifications.rs). */
+export function alertsSent(data) {
+  const { receipts = [] } = JSON.parse(
+    readFileSync(join(data, 'desktop-notifications.json'), 'utf8'),
+  );
+  return receipts.length;
 }
 
 /** The name-based UUID of `name` in the namespace `space`, as the app makes them. */

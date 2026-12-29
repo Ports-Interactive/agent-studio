@@ -12,6 +12,7 @@ cd native && cargo run          # the window, on this computer's own app data
 
 A development build has the installed app's identity, so it hands over to a running app and ends.
 To run beside one, give it another: `TAURI_CONFIG='{"identifier":"…","productName":"…"}' cargo run`.
+Such a build neither alerts nor chimes until that is turned on in it ([NOTIFICATIONS.md](../docs/NOTIFICATIONS.md)).
 
 ## What is where
 

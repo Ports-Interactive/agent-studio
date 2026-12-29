@@ -5,8 +5,6 @@ use agent_studio_core::app::Config;
 
 /// Names the app's data folder, its single instance and its registrations with the system.
 pub const IDENTIFIER: &str = env!("AGENT_STUDIO_IDENTIFIER");
-/// What the app its users have is called: a build that is tried out beside it has a name of its own.
-pub const RELEASED: &str = "com.vinicius.agentstudio";
 /// The app's name as the system shows it.
 pub const PRODUCT_NAME: &str = env!("AGENT_STUDIO_PRODUCT_NAME");
 pub const VERSION: &str = env!("AGENT_STUDIO_VERSION");

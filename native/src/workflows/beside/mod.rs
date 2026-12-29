@@ -30,7 +30,7 @@ use super::{
     steps::{kind, step_icon},
 };
 use crate::{
-    frame::{self, Fit},
+    frame,
     kit::{self, Child, El, el, grip, ib, icon, scrolled_by, tabs_within},
     look,
     model::HasModel,
@@ -253,6 +253,14 @@ pub fn panel_wide(window: &Window, cx: &App) -> f32 {
     }
 }
 
+/// Whether over the graph it takes all of a low page. It leaves the head of that in sight, which ends with the
+/// window's own buttons, for as long as it has room for what one writes in it beside that.
+fn covers(window: &Window, cx: &App) -> bool {
+    const HEAD: f32 = 52.;
+    const LEAST: f32 = 320.;
+    frame::page_high(window, cx) < HEAD + LEAST
+}
+
 /// The panel, with `chat` in it where that tab shows.
 pub fn draw(
     side: &Entity<Side>,
@@ -271,7 +279,10 @@ pub fn draw(
             .attr("data-wide", "")
             .own("--panel-w", format!("{}px", lay.right))
             .child(edge(lay.right, lay.most_right, window, cx)),
-        false => whole.class("over").occlude(),
+        false => whole
+            .class("over")
+            .class_if(covers(window, cx), "whole")
+            .occlude(),
     };
     let head = head(side, stands, window, cx);
     if let Some(chat) = chat {
@@ -333,10 +344,8 @@ fn edge(at: f32, most: f32, window: &mut Window, cx: &mut App) -> El {
 }
 
 fn head(side: &Entity<Side>, stands: Stands, window: &mut Window, cx: &mut App) -> El {
-    // Over the page it takes the foot of that, 420 pixels at least (`.w-side.over`). In a window that leaves less
-    // than a head above it, it stands atop the page, as it does beside it.
-    let fit = Fit::of(window);
-    let atop = stands.wide || fit.high < 420. + if fit.phone() { 52. } else { 46. };
+    // It ends with the window's own buttons where it stands atop the page.
+    let atop = stands.wide || covers(window, cx);
     let keys = atop && !frame::tabbed(window, cx);
     let whole = el("header.head").key("side-head");
     let whole = match keys {

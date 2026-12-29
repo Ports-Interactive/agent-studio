@@ -913,7 +913,8 @@ fn what_fills_a_narrow_window_has_room_for_those_of_macos(cx: &mut TestAppContex
     begins_clear_of_them("the side panel over most of the page", "panel/back", cx);
 }
 
-/// Over its graph in a low window the chat of a workflow takes all of the page, and ends with them then.
+/// Over its graph in a low window the chat of a workflow leaves them in sight for as long as it has room itself, and
+/// has them at its own end where it takes all of the page.
 #[gpui_kit::test]
 fn a_workflow_in_a_low_window_leaves_them_in_reach(cx: &mut TestAppContext) {
     let (_, cx) = open(workspace("world"), Place::NewChat, cx);
@@ -924,11 +925,24 @@ fn a_workflow_in_a_low_window_leaves_them_in_reach(cx: &mut TestAppContext) {
         look::set("top.tabs", false, cx);
         workflows::new_chat(cx);
     });
-    for high in [400., 470., 700.] {
-        cx.simulate_resize(size(px(560.), px(high)));
+    let reached = |wide: f32, high: f32, cx: &mut VisualTestContext| {
+        cx.simulate_resize(size(px(wide), px(high)));
         settle(cx);
         for ((name, control), own) in BUTTONS.into_iter().zip(buttons(cx)) {
-            assert_eq!(area(own.center(), cx), Some(control), "{name} at {high}");
+            let there = area(own.center(), cx);
+            assert_eq!(there, Some(control), "{name} at {wide} by {high}");
         }
+        // Atop the page, and not once more beneath that.
+        let atop = buttons(cx)[2].top();
+        assert!(atop < px(16.), "at {wide} by {high} they are at {atop}");
+    };
+    for high in [340., 372., 400., 470., 480., 700.] {
+        reached(560., high, cx);
+        reached(700., high, cx);
+    }
+    // Half of a narrow window is Customize's.
+    cx.update(|_, cx| frame::customize("composer", cx));
+    for high in [640., 760., 860.] {
+        reached(840., high, cx);
     }
 }

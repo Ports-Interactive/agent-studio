@@ -326,6 +326,21 @@ pub fn lay(window: &Window, cx: &App) -> Lay {
     }
 }
 
+/// How high the page is, its head among it. At the foot of a narrow window Customize takes half of that (`--low`).
+pub fn page_high(window: &Window, cx: &App) -> f32 {
+    let (fit, own) = (Fit::of(window), cx.own());
+    let low = fit.slim() && cx.model().frame.read(cx).edit.is_some();
+    let all = match (low, fit.phone()) {
+        (false, _) => fit.high,
+        (true, false) => fit.high * 0.5,
+        (true, true) => fit.high * 0.43,
+    };
+    let full = fit.phone() || own.frame == look::arranged::Frame::Full;
+    // The row of tabs above it, and what the sheet stands off the window's edges.
+    let tabs = if tabbed(window, cx) { 40. } else { 0. };
+    all - tabs - if full { 0. } else { 14. }
+}
+
 /// How wide the sidebar can be made.
 pub fn most_side(fit: Fit) -> f32 {
     (fit.wide * 0.5).min(560.)

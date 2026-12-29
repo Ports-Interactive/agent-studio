@@ -1,6 +1,6 @@
 # Performance
 
-The app freezes whenever one of two threads stays busy: the page's main thread, which runs the Svelte app and Chromium's style and layout, or the native UI thread, which runs synchronous Tauri commands and also handles the window's input. The freezes found on 2026-09-24, 2026-09-26, 2026-10-13, 2026-12-07 and 2026-12-09, and the page that ran out of memory on 2026-11-10, show the patterns to avoid (details in [VERIFICATION.md](VERIFICATION.md)):
+The app freezes whenever one of two threads stays busy: the page's main thread, which runs the Svelte app and Chromium's style and layout, or the native UI thread, which runs synchronous Tauri commands and also handles the window's input. The freezes found on 2026-09-24, 2026-09-26, 2026-10-13, 2026-12-07 and 2026-12-09, and the page that ran out of memory on 2026-11-10, show the patterns to avoid:
 
 - **Saving while a reply streams.** `persist()` copied the whole workspace with `$state.snapshot` and then handed it to a save that serializes it again, and streamed reasoning asked for a save every second. At 16.6 MB that was 18 saves and 2.3 s of blocked main thread in 15 seconds of streaming, with no relay involved at all.
 - **Polls while a reply runs.** A reply in flight excluded its chat's polls from the settled state, so every 2.5 seconds each one downloaded, validated, merged and re-saved the whole workspace even while the reply only waited on a tool call. At 11.6 MB that dropped frames for 4.3 of every 12 seconds and wrote 35 MB of checkpoints.

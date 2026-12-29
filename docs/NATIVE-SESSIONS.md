@@ -53,7 +53,7 @@ A copy of a chat without the setting came through a relay or an app that does no
 
 A workflow's Agent step has the mode as a toggle, and a dynamic workflow's orchestrator can start an agent in it; a message to such an agent reaches its running reply. An orchestrator itself never runs in it: the engine wakes it each time its turn has ended.
 
-References: [long-running work in Codex](https://learn.chatgpt.com/codex/long-running-work), [persistent reasoning](https://developers.openai.com/api/docs/guides/persistent-reasoning) and [Codex 0.178.0](https://github.com/openai/codex/releases/tag/rust-v0.178.0). Checks: [VERIFICATION.md](VERIFICATION.md).
+References: [long-running work in Codex](https://learn.chatgpt.com/codex/long-running-work), [persistent reasoning](https://developers.openai.com/api/docs/guides/persistent-reasoning) and [Codex 0.178.0](https://github.com/openai/codex/releases/tag/rust-v0.178.0).
 
 ## Rewind and file Undo
 
@@ -73,9 +73,9 @@ Undo keeps the response and its original diff visible, labels its file edits und
 
 Windows verification (2026-09-19): the isolated `scripts/native-rewind.tauri.json` app, launched through `npm run tauri dev` with a separate Cargo target and WebView profile on CDP 9593, passed real Claude and Codex Rewind, Undo rewind, draft preservation, and new-session exclusion of a discarded codeword. Claude file Undo rejected a later manual edit and then removed its created file. `scripts/undo-native-smoke.mjs` exercised a real Codex response adding, editing, and deleting three files; Undo refused a conflicting file before any write, restored all three after the conflict was removed, retained its receipt across app reload, and preserved a subsequent user edit on an idempotent retry. Reports and inspected screenshots are under `artifacts/rewind/`. The opt-in `scripts/rewind-native-smoke.mjs` creates fresh disposable chats for repeat checks. Browser tests cover desktop and phone-sized dialogs, cancel/confirmation, failure and retry, slash commands, persistence, and next-run history; Rust tests cover filesystem comparisons, interrupted recovery, path rejection, native session revision isolation, and provider source decoding. Unit and real HTTP relay tests cover conflict preservation and host routing. Live WSL, macOS/Linux, separate login profiles, paired Viewer, and physical-phone checks remain unverified.
 
-Port verification (2026-09-23): after the feature moved to `development`, both scripts passed again with real Claude and Codex in an isolated build. `scripts/native-rewind.tauri.json` now builds a binary with CDP 9593, launched through `npm run start:windows -- -Executable`. The rewind smoke also confirms that **Undo rewind** resumes the original native session. See docs/VERIFICATION.md.
+Port verification (2026-09-23): after the feature moved to `development`, both scripts passed again with real Claude and Codex in an isolated build. `scripts/native-rewind.tauri.json` now builds a binary with CDP 9593, launched through `npm run start:windows -- -Executable`. The rewind smoke also confirms that **Undo rewind** resumes the original native session.
 
-Native fork verification (2026-11-05, Claude Code 2.1.318, Codex 0.166.0, Claude app 4.16336): see docs/VERIFICATION.md. Run the opt-in `installed_claude_rewinds_and_forks_keep_their_native_context`, `installed_claude_forks_a_standalone_chat_into_its_own_folder` and `installed_codex_rewinds_and_forks_keep_their_native_context`, and `scripts/rewind-native-smoke.mjs` for the whole path through the window.
+Native fork verification (2026-11-05, Claude Code 2.1.318, Codex 0.166.0, Claude app 4.16336): run the opt-in `installed_claude_rewinds_and_forks_keep_their_native_context`, `installed_claude_forks_a_standalone_chat_into_its_own_folder` and `installed_codex_rewinds_and_forks_keep_their_native_context`, and `scripts/rewind-native-smoke.mjs` for the whole path through the window.
 
 ## Saved native context
 

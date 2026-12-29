@@ -1,5 +1,5 @@
 // Read-only discovery through the isolated Windows QA app (CDP 9431).
-// Run with the setup in docs/VERIFICATION.md. Existing chats/accounts are preserved.
+// Run beside the user's app as docs/standards/real-app.md says. Existing chats/accounts are preserved.
 import { chromium, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 

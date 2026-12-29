@@ -140,6 +140,6 @@ npm run tauri dev
 node scripts/native-smoke.mjs Codex Claude Gemini
 ```
 
-Runtime screenshots and results are kept under ignored `artifacts/`. See [verification notes](docs/VERIFICATION.md) for the latest checked boundaries.
+Runtime screenshots and results are kept under ignored `artifacts/`. What was checked of a change stands in its commit, what was never tried in [the plan](docs/plan.md).
 
 CLI references: [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive/), [Claude programmatic use](https://code.claude.com/docs/en/headless), [Antigravity headless mode](https://antigravity.google/docs/cli/headless/), [Antigravity tool hooks](https://antigravity.google/docs/hooks/).

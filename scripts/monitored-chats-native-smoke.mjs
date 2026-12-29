@@ -1,5 +1,5 @@
-// Opt-in check, in a real window, of chats a Claude Monitor keeps at work (docs/NOTIFICATIONS.md,
-// docs/VERIFICATION.md, 2026-12-08): a chat finishes, with its alert, dot and place in the badge,
+// Opt-in check, in a real window, of chats a Claude Monitor keeps at work (docs/NOTIFICATIONS.md):
+// a chat finishes, with its alert, dot and place in the badge,
 // once its Monitor's work is over, the turns the CLI begins by itself included, and quitting the
 // app finishes none.
 // Run it with the executable of the isolated QA build of scripts/native-monitored-chats.tauri.json:

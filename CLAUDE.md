@@ -42,4 +42,4 @@ Nearly all work is on `2.0`. Both windows stand on one core, `src-tauri/core`, w
 2. Take the landing turn (`pc_reserve` with `landing: true`) and fetch again. If something came, merge it and run what it can affect. Look through `git log origin/2.0..HEAD` for commits that are not yours.
 3. Push, and give the turn back at once. A finished change needs no further word for this, but for what they are to judge by eye or by hand first. **A beta or a release goes out only when the owner asks for that very one** ([docs/UPDATES.md](docs/UPDATES.md)), and never force-push.
 
-Commit as Vinicius Portela <vinicius.portela.stm@gmail.com>. What was checked goes into the commit's message, not into docs/VERIFICATION.md, which is on its way out.
+Commit as Vinicius Portela <vinicius.portela.stm@gmail.com>. What was checked goes into the commit's message. The log it went into, docs/VERIFICATION.md, is gone: where a merge conflicts in it, let the file go.

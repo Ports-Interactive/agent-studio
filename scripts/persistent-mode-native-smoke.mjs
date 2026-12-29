@@ -1,5 +1,5 @@
 // Opt-in check of Codex's Persistent mode in a real window with the installed Codex
-// (docs/NATIVE-SESSIONS.md, docs/VERIFICATION.md): a reply tells the user something and rests, a
+// (docs/NATIVE-SESSIONS.md): a reply tells the user something and rests, a
 // message with a picture wakes it, and so does the answer to a question it left running, Stop ends
 // it as it rests, and the next reply is an ordinary one.
 // Run it with the executable of the isolated QA build of scripts/native-persistent-mode.tauri.json:

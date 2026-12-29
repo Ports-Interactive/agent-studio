@@ -825,7 +825,7 @@ pub(crate) mod tests {
     }
 
     /// The window answers until it is gone: a message sent in it by then begins a reply as well.
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn a_reply_that_begins_once_all_has_ended_is_stopped_with_the_app() {
         let folder = tempfile::tempdir().unwrap();
         let app = crate::App::headless(folder.path());
@@ -835,13 +835,14 @@ pub(crate) mod tests {
             app.state::<crate::runner::Runs>(),
         );
         let late = async {
-            // All has ended after 150 ms, and the app is gone half a second later.
+            // All has ended after 150 ms, or once the CLIs of other tests have, and the app is gone half a second later.
             tokio::time::sleep(Duration::from_millis(400)).await;
             runs.adopt("late", "chat", stop.clone()).unwrap();
             stop.cancelled().await;
             runs.forget("late");
         };
-        let both = async { tokio::join!(crate::release_owned_work(&app), late) };
+        // It is looked at first, so that it begins before that half second is over, however late a busy computer is.
+        let both = async { tokio::join!(biased; late, crate::release_for_good(&app)) };
         let ended = tokio::time::timeout(Duration::from_secs(60), both).await;
         assert!(ended.is_ok(), "it was never stopped");
     }

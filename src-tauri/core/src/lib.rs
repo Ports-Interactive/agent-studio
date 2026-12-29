@@ -373,25 +373,38 @@ pub async fn release_owned_work(app: &App) {
     let pool = app.state::<pool::Pool>();
     pool.shutdown().await;
     loop {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-            // A reply that was cut short parks its CLI as it ends, which is after the others went.
-            pool.shutdown().await;
-            let left = owned_tokens(app);
-            if left.is_empty() && pool.is_empty() && !providers::ending() {
-                break;
-            }
-            // What began in the moment before, such as a turn a chat's CLI began by itself, ends too.
-            left.iter().for_each(CancellationToken::cancel);
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        // A reply that was cut short parks its CLI as it ends, which is after the others went.
+        pool.shutdown().await;
+        let left = owned_tokens(app);
+        if left.is_empty() && pool.is_empty() && !providers::ending() {
+            break;
         }
-        // The devices whose replies these were hear that they stopped.
-        devices::settle(app, std::time::Duration::from_secs(5)).await;
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        // So does the reply to a message that was sent meanwhile.
-        if owned_tokens(app).is_empty() && pool.is_empty() {
-            return;
-        }
+        // What began in the moment before, such as a turn a chat's CLI began by itself, ends too.
+        left.iter().for_each(CancellationToken::cancel);
     }
+    // The devices whose replies these were hear that they stopped.
+    devices::settle(app, std::time::Duration::from_secs(5)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+}
+
+/// How long an app that goes away waits for all it owns to end: longer than a CLI takes that saves a renewed login
+/// first. What takes longer never ends.
+const GONE_WITHIN: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// `release_owned_work` for an app that goes away for sure, whose window answers until it has: what begins in it
+/// meanwhile, such as the reply to a message, ends as well. An update that is about to be installed waits for that
+/// instead (`release_owned_work`).
+pub async fn release_for_good(app: &App) {
+    let released = async {
+        loop {
+            release_owned_work(app).await;
+            if !has_owned_work(app) {
+                return;
+            }
+        }
+    };
+    let _ = tokio::time::timeout(GONE_WITHIN, released).await;
 }
 
 /// Releases owned work before this computer turns off (`shutdown.rs`) as `release_owned_work`

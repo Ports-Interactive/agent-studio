@@ -20,7 +20,9 @@ use crate::{
     watchdog::Watchdog,
     web,
 };
-use agent_studio_core::{App as Core, has_owned_work, owned_tokens, panics, release_owned_work};
+use agent_studio_core::{
+    App as Core, has_owned_work, owned_tokens, panics, release_for_good, release_owned_work,
+};
 use agent_studio_core::{runtime, sends, thaw_held};
 use anyhow::Context as _;
 use futures::{FutureExt, StreamExt, channel::mpsc::UnboundedReceiver, future};
@@ -414,7 +416,7 @@ fn end(cx: &mut App) {
         saved.await;
         // A message sent right before is in its chat by now, and its reply is released with the rest.
         if update.is_some() || has_owned_work(&core) {
-            release_owned_work(&core).await;
+            release_for_good(&core).await;
         }
         if let Some(update) = update {
             let _ = panics::spawn_blocking(move || updates.install_on_close(update)).await;

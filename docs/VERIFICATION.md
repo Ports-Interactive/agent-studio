@@ -1,6 +1,15 @@
 # Verification — 2026-09-08
 
-# Verification — 2026-09-08
+## A test app alerts nobody — 2026-12-29
+
+The user, with a picture of an alert of a test app: "When testing can you prevent the test app to keep sending notifications (apart from when the notification is part of the test)"
+
+- 68 of the native checks here never turned alerts off, and an app starts with them on, with the chime. 14 profiles that checks and previews left on this computer had them saved as on, since the first alert an app sends saves what it started with. The picture was of the 2.0 window's checks, whose own part is on that branch.
+- A build with an identity of its own neither alerts nor chimes now until that is chosen in it (`.claude/rules/notifications.md`). The app its users have starts as it did, and goes by what they chose before.
+- `notification-defaults-native-smoke.mjs` is gone: it wanted a fresh QA build to start with alerts on, and looked for them under Connections, where they have not been since 2026-09-17. The core's tests hold what it held: what the app its users have starts with, and that a choice is there after a restart, one saved before this change too.
+- Reviewed by GPT-6.3 Astra at max reasoning on the branch 2.0, whose core has the same change.
+- Tests: all 1,288 of the core, 97 opt-in ones ignored, with 8 at once; with 32 at once, on a computer full of other builds, three that measure time failed, which passed three times by themselves. Those of alerts pass as 2.0 builds the core too; Clippy with warnings denied on every target, formatting, and the unit tests of alerts and those that read the whole source.
+- Not exercised: the native checks themselves. In the window of 2.0, over the same core, a real test app was silent without any settings, and over a profile saved as on.
 
 ## What changes on a computer in its first sync goes out meanwhile — 2026-12-29
 

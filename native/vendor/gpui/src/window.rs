@@ -75,10 +75,12 @@ pub(crate) mod a11y;
 pub(crate) mod content_zoom;
 mod native_view;
 mod prompts;
+mod turns;
 
 pub use a11y::A11ySubtreeBuilder;
 use native_view::NativeViewState;
 pub use native_view::{NativeView, NativeViewId};
+use turns::Turns;
 
 use self::a11y::A11y;
 #[cfg(not(target_family = "wasm"))]
@@ -1706,6 +1708,12 @@ pub struct Window {
     slid_in_sight: Vec<EntityId>,
     slid_rests: usize,
     slid_waits: bool,
+    /// What assistive technology is told of the last drawing, once that shows.
+    tree_update: Option<accesskit::TreeUpdate>,
+    /// Which of the views that news has out of date are drawn while something moves.
+    turns: Turns,
+    /// What the view that is being rendered shows, by a number of its own (`Self::tell_shown`).
+    pub(crate) shown: Option<u64>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
@@ -2612,8 +2620,8 @@ impl Window {
                 }
 
                 handle
-                    .update(&mut cx, |_, window, _| {
-                        window.frame_passed();
+                    .update(&mut cx, |_, window, cx| {
+                        window.frame_passed(cx);
                         if window.invalidator.is_dirty()
                             || !window.next_frame_callbacks.borrow().is_empty()
                             || window.scene_animation_interval.get().is_some()
@@ -2972,6 +2980,9 @@ impl Window {
             slid_in_sight: Vec::new(),
             slid_rests: 0,
             slid_waits: false,
+            tree_update: None,
+            turns: Turns::default(),
+            shown: None,
             element_opacity: 1.0,
             requested_autoscroll: None,
             last_text_input_configuration: None,
@@ -3217,8 +3228,9 @@ impl Window {
     }
 
     /// A frame of the window was drawn, or there was nothing to draw for it.
-    fn frame_passed(&mut self) {
+    fn frame_passed(&mut self, cx: &App) {
         self.was_unseen = !self.visibility.is_visible();
+        self.ends_turns(cx);
     }
 
     /// Registers a callback to be invoked when the window's visibility changes.
@@ -3647,8 +3659,17 @@ impl Window {
     /// method directly for decorative motion, check [`App::reduce_motion`]
     /// and skip the frame request when it is set.
     pub fn request_animation_frame(&self) {
+        self.moves_on();
         let entity = self.current_view();
         self.on_next_frame(move |_, cx| cx.notify(entity));
+    }
+
+    /// Tells what the view that is being rendered shows, by a number, where that is one of [`Entity::kept`]. While
+    /// that is the same as when it was drawn last it stays as it was drawn, though something it reads changed: what
+    /// it was rendered to is let go of before it is laid out and painted, which takes much longer than to render it.
+    /// What answers a press or the pointer in it has to do the same for as long as the number is.
+    pub fn tell_shown(&mut self, number: u64) {
+        self.shown = Some(number);
     }
 
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
@@ -3737,7 +3758,8 @@ impl Window {
         for callback in callbacks {
             callback(self, cx);
         }
-        self.frame_passed();
+        self.hand_over_tree();
+        self.frame_passed(cx);
         count
     }
 
@@ -4628,6 +4650,9 @@ impl Window {
         }
         self.look_whether_unseen();
         self.invalidate_entities();
+        if !cx.told_at_once.is_disjoint(&self.changed_entities) {
+            self.tells_at_once();
+        }
         self.frame_number += 1;
         cx.entities.clear_accessed();
         self.slid.clear();
@@ -4833,6 +4858,20 @@ impl Window {
     #[profiling::function]
     fn present(&mut self) {
         self.present_with(|platform_window, scene| platform_window.draw(scene));
+        self.hand_over_tree();
+    }
+
+    /// Hands assistive technology what it is told of the last drawing, which shows by now.
+    fn hand_over_tree(&mut self) {
+        let Some(tree_update) = self.tree_update.take() else {
+            return;
+        };
+        log::debug!(
+            "Sending a11y tree update: {} nodes",
+            tree_update.nodes.len()
+        );
+        self.a11y.is_handed_over();
+        self.platform_window.a11y_tree_update(tree_update);
     }
 
     fn present_with(&mut self, draw: impl FnOnce(&dyn PlatformWindow, &Scene)) {
@@ -4919,9 +4958,12 @@ impl Window {
         self.invalidator.set_phase(DrawPhase::Prepaint);
         self.tooltip_bounds.take();
 
+        self.a11y.later = self.is_told_later(cx);
         self.a11y.sync_active_flag();
         if self.a11y.is_active() {
             self.a11y.begin_frame();
+        } else if self.a11y.is_wanted() {
+            self.tell_at_rest();
         }
 
         let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
@@ -5035,14 +5077,10 @@ impl Window {
             };
             // clear the builder state regardless
             let tree_update = self.a11y.end_frame(frame_info);
-
-            if should_send_a11y_update {
-                log::debug!(
-                    "Sending a11y tree update: {} nodes",
-                    tree_update.nodes.len()
-                );
-                self.platform_window.a11y_tree_update(tree_update);
-            }
+            let tree_update = tree_update.filter(|_| should_send_a11y_update);
+            self.was_told(tree_update.is_some());
+            // Once the frame shows: it may be drawn once more before that, for where things came to lie.
+            self.tree_update = tree_update;
         }
     }
 
@@ -5291,8 +5329,8 @@ impl Window {
     }
 
     /// How a view goes from `from` to `to` as it was drawn, if it can: by whole pixels of the
-    /// display, where every edge and letter comes out as it was. What is told to assistive technology
-    /// and what lies over the window by itself would stay behind.
+    /// display, where every edge and letter comes out as it was. What lies over the window by itself
+    /// would stay behind.
     pub(crate) fn slide(
         &self,
         from: Point<Pixels>,
@@ -5305,7 +5343,6 @@ impl Window {
         let is_whole = |axis: fn(&Point<f32>) -> f32| (axis(&scaled) - axis(&whole)).abs() < 0.01;
         let can = is_whole(|at| at.x)
             && is_whole(|at| at.y)
-            && !self.a11y.is_active()
             && range.start.deferred_draws_index == range.end.deferred_draws_index;
         can.then(|| Slide {
             by,
@@ -5337,7 +5374,8 @@ impl Window {
         }
         self.on_next_frame(|window, cx| {
             window.slid_waits = false;
-            let Some(view) = window.slid_in_sight.first().copied() else {
+            // One within another is noted after that, and has it drawn as well.
+            let Some(view) = window.slid_in_sight.last().copied() else {
                 return;
             };
             window.slid_rests += 1;
@@ -5346,6 +5384,22 @@ impl Window {
             }
             cx.notify(view);
         });
+    }
+
+    /// Has assistive technology told of the window as it is now, though something moves in it.
+    #[cfg(not(target_family = "wasm"))]
+    fn tell_now(&mut self, cx: &mut App) {
+        let is_behind = self.a11y.later || self.a11y.lacking > 0;
+        if !is_behind && self.slid.is_empty() {
+            return;
+        }
+        self.tells_at_once();
+        if is_behind {
+            self.refresh();
+            self.draw(cx).clear(cx);
+        } else {
+            self.draw_slid(cx);
+        }
     }
 
     /// Draws the views anew that slid, before something asks where they are.
@@ -6936,6 +6990,15 @@ impl Window {
         });
     }
 
+    /// Whether the graphics hold a frame of an image already, so that it costs nothing to show.
+    pub fn holds_image(&self, image: &RenderImage, frame_index: usize) -> bool {
+        let params = RenderImageParams {
+            image_id: image.id,
+            frame_index,
+        };
+        self.image_atlas_cache.resident_tiles.contains_key(&params)
+    }
+
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
         self.image_atlas_cache.request_drop(
@@ -7557,6 +7620,9 @@ impl Window {
             // Track the mouse position with our own state, since accessing the platform
             // API for the mouse position can only occur on the main thread.
             PlatformInput::MouseMove(mouse_move) => {
+                if mouse_move.pressed_button.is_some() {
+                    self.is_moved_by_hand(cx);
+                }
                 self.mouse_position = mouse_move.position;
                 self.modifiers = mouse_move.modifiers;
                 PlatformInput::MouseMove(mouse_move)
@@ -7584,6 +7650,7 @@ impl Window {
                 PlatformInput::ModifiersChanged(modifiers_changed)
             }
             PlatformInput::Scroll(scroll_wheel) => {
+                self.is_moved_by_hand(cx);
                 self.mouse_position = scroll_wheel.position;
                 self.modifiers = scroll_wheel.modifiers;
                 PlatformInput::Scroll(scroll_wheel)
@@ -9006,8 +9073,11 @@ impl Window {
     /// next tree update is sent to the platform.
     ///
     /// See the [accessibility guide](https://gpui.rs/docs/app/accessibility/) for an overview.
+    ///
+    /// While something moves in the window none is built, though this says what it did before: the frame that is told of
+    /// once that rests is drawn from the same.
     pub fn is_a11y_active(&self) -> bool {
-        self.a11y.is_active()
+        self.a11y.is_wanted()
     }
 
     /// Tells assistive technology that every element `f` prepaints cannot be used now, where
@@ -9046,6 +9116,13 @@ impl Window {
 
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
+        // What it is to be done to is found where that is now, as with a press or a key.
+        let known = self.a11y.known_as(request.target_node);
+        self.tell_now(cx);
+        if !self.a11y.is_still(request.target_node, &known) {
+            // Something else is there by now, of which nobody asked for that.
+            return;
+        }
         // Take listeners out temporarily so the closures can borrow Window
         // mutably, then restore them afterward.
         if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {
@@ -13064,9 +13141,11 @@ mod tests {
             }
         });
 
+        assert!(!cx.update(|window, _| window.holds_image(&image, 1)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(child_render_count.get(), 1);
         assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
+        assert!(cx.update(|window, _| window.holds_image(&image, 0)));
 
         cx.update(|_, cx| cx.drop_image(image.clone(), None));
         assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
@@ -13082,6 +13161,7 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(!cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
+        assert!(!cx.update(|window, _| window.holds_image(&image, 0)));
         drop(image);
     }
 

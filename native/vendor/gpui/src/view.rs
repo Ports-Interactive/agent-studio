@@ -2,11 +2,12 @@ use crate::window::a11y::ViewNodes;
 use crate::{
     AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
     Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, PaintIndex, ParentElement, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Slide,
+    LayoutId, PaintIndex, ParentElement, Pixels, PrepaintStateIndex, Render, RenderOnce, Slide,
     Style, StyleRefinement, Styled, TakenOver, TextStyle, WeakEntity, div, size,
 };
 use crate::{Empty, Window};
 use anyhow::Result;
+use gpui_scheduler::Instant;
 use gpui_util::collections::FxHashSet;
 use refineable::Refineable;
 use smallvec::SmallVec;
@@ -309,8 +310,8 @@ pub struct ViewElement<V: View> {
     but_for: SmallVec<[EntityId; 2]>,
     /// It stays as it was drawn, whatever it is rendered from.
     stands: bool,
-    /// It is moved as it was drawn where it comes to lie elsewhere.
-    slides: bool,
+    /// It is moved as it was drawn where it comes to lie elsewhere, while it is no higher than this.
+    slides: Option<Pixels>,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
@@ -345,7 +346,7 @@ impl<V: View> ViewElement<V> {
             keeps: None,
             but_for: SmallVec::new(),
             stands: false,
-            slides: false,
+            slides: None,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -398,8 +399,14 @@ impl<V: View> ViewElement<V> {
     /// sight too: one that makes only what is in sight of it must not slide. What it noted of its
     /// place is out of date until it is rendered again, which is once it came to rest, and as a
     /// press comes.
-    pub fn slides(mut self) -> Self {
-        self.slides = true;
+    pub fn slides(self) -> Self {
+        self.slides_up_to(Pixels::MAX)
+    }
+
+    /// As [`Self::slides`], where it comes out no higher than `most`: one much higher than what shows of it takes
+    /// longer to render whole than what is in sight of it does each time.
+    pub fn slides_up_to(mut self, most: Pixels) -> Self {
+        self.slides = Some(most);
         self
     }
 
@@ -435,6 +442,10 @@ struct ViewElementState {
     /// It stood while something it was rendered from changed: the views within it, which were not
     /// asked meanwhile, are out of date too.
     missed: bool,
+    /// What news changed of what it is rendered from, for which it waits for its turn.
+    waits: Option<Box<Waits>>,
+    /// What it shows, by the number its rendering told (`Window::tell_shown`).
+    shown: Option<u64>,
     /// It was drawn whole, to be moved so.
     whole: bool,
     /// It moved since it was drawn, and in this frame by so much, for its paint.
@@ -454,16 +465,22 @@ impl ViewElementState {
             &TakenOver<PrepaintStateIndex>,
             &TakenOver<PrepaintStateIndex>,
         ),
-        told: (Option<&Range<usize>>, Option<&ViewNodes>),
+        told: (Option<&(u64, Range<usize>)>, Option<&ViewNodes>),
         slide: Option<&Slide>,
     ) {
         if self.frame + 1 != frame {
             return;
         }
         if let Some(slide) = slide {
-            // What clips it is of the view around it, and moves too.
+            // What clips it is of the view around it, and moves too. It has to be drawn anew as that has.
+            self.slid = true;
             self.cache_key.bounds.origin += slide.by;
             self.cache_key.content_mask.bounds.origin += slide.by;
+            if told.1.is_none()
+                && let Some(nodes) = &mut self.a11y_nodes
+            {
+                nodes.moves(slide.by);
+            }
         }
         let Some(prepaint_range) = prepainted.moves(&self.prepaint_range) else {
             return;
@@ -485,24 +502,51 @@ impl ViewElementState {
         !window.is_tiles_stale
             && self.frame + 1 == window.frame_number
             && self.painted == self.frame
-            && window.a11y.can_retell(self.a11y_nodes.as_ref())
     }
 
     /// Whether nothing the view was rendered from has changed since, but for the entities it is told
     /// of otherwise.
     fn is_current(&self, entity_id: EntityId, but_for: &[EntityId], window: &Window) -> bool {
+        let is_current = self.is_current_but(entity_id, window, |id| but_for.contains(id));
+        is_current && self.waits.is_none() && self.is_told(window)
+    }
+
+    /// Whether assistive technology knows what it is, or nobody is to be told now.
+    fn is_told(&self, window: &Window) -> bool {
+        window.a11y.can_retell(self.a11y_nodes.as_ref())
+    }
+
+    /// Whether it shows what it should, but for news of what it was rendered from (`App::tell_as_news`): what has it out
+    /// of date is that, or that nobody was told as it was drawn.
+    fn is_late(
+        &self,
+        entity_id: EntityId,
+        but_for: &[EntityId],
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        let is_news = |id: &EntityId| but_for.contains(id) || cx.news.contains(id);
+        !self.missed && self.is_current_but(entity_id, window, is_news)
+    }
+
+    /// Whether nothing the view was rendered from has changed since, but for the entities `but` names.
+    fn is_current_but(
+        &self,
+        entity_id: EntityId,
+        window: &Window,
+        but: impl Fn(&EntityId) -> bool,
+    ) -> bool {
         let mut changed = window
             .changed_entities
             .intersection(&self.accessed_entities);
         self.cache_key.text_style == window.text_style()
             && !window.dirty_views.contains(&entity_id)
-            && changed.all(|entity| but_for.contains(entity))
+            && changed.all(but)
             && !window.refreshing
             && (self.of.is_some() || !window.in_cached_view)
             // Its ranges are of the frame before.
             && self.frame + 1 == window.frame_number
             && self.painted == self.frame
-            && window.a11y.can_retell(self.a11y_nodes.as_ref())
     }
 }
 
@@ -515,6 +559,27 @@ pub struct ViewLayout {
     apart: Option<(FxHashSet<EntityId>, Range<PrepaintStateIndex>)>,
     /// How high it is, where its contents say so.
     height: Pixels,
+    /// It stays as it was drawn until its turn.
+    waits: bool,
+    /// It was rendered to what shows the same as before, with the entities read for that: it stays as it was drawn,
+    /// unless it lies elsewhere by now.
+    same: Option<(AnyElement, FxHashSet<EntityId>)>,
+    /// What that shows, by its number.
+    shown: Option<u64>,
+}
+
+/// A view that news has out of date stays as it was drawn until its turn (`window/turns.rs`): since when it does and
+/// through how many frames, and what changed meanwhile, for the views within it, which nobody asked.
+struct Waits {
+    since: Instant,
+    frames: u32,
+    changed: FxHashSet<EntityId>,
+}
+
+impl Waits {
+    fn so_far(&self) -> (Instant, u32) {
+        (self.since, self.frames)
+    }
 }
 
 struct ViewElementCacheKey {
@@ -701,41 +766,76 @@ fn request_layout_view(
                 (layout_id, ViewLayout::default())
             }
             Some(Keeps::Measured(width, of)) if !caching_disabled => {
-                let known = window
-                    .kept_element_state::<ViewElementState>(global_id.unwrap())
-                    .filter(|state| {
-                        state.of == Some(*of)
-                            && state.width == Some(*width)
-                            && state.is_current(entity_id, but_for, window)
-                    })
-                    .map(|state| state.height);
-                let (height, layout) = match known {
+                let kept = window.kept_element_state::<ViewElementState>(global_id.unwrap());
+                let waited = kept.and_then(|state| state.waits.as_ref());
+                let state =
+                    kept.filter(|state| state.of == Some(*of) && state.width == Some(*width));
+                let is_current =
+                    state.is_some_and(|state| state.is_current(entity_id, but_for, window));
+                let is_late = !is_current
+                    && state.is_some_and(|state| state.is_late(entity_id, but_for, window, cx));
+                let is_told = state.is_some_and(|state| state.is_told(window));
+                let so_far = waited.map(|own| own.so_far());
+                let waits = is_late && !window.has_turn(so_far, is_told, cx);
+                let known = state.filter(|_| is_current || waits);
+                let (height, layout) = match known.map(|state| state.height) {
                     Some(height) => {
                         let layout = ViewLayout {
                             height,
+                            waits,
                             ..ViewLayout::default()
                         };
                         (height, layout)
                     }
                     None => {
+                        // What it showed, where it may stay as it was drawn for showing the same.
+                        let every = |_: &EntityId| true;
+                        let shown = state.filter(|state| {
+                            let stands = state.is_current_but(entity_id, window, every);
+                            stands && !state.missed && state.is_told(window)
+                        });
+                        let shown = shown.and_then(|state| Some((state.shown?, state.height)));
+                        let changed = waited.map(|waits| waits.changed.clone());
+                        let began = is_late.then(Instant::now);
                         let within = mem::replace(&mut window.in_cached_view, true);
                         let start = window.prepaint_index();
-                        let ((element, height), accessed_entities) =
-                            cx.detect_accessed_entities(|cx| {
-                                let mut element = as_wide(*width, render(window, cx));
-                                let room = size(
-                                    AvailableSpace::Definite(*width),
-                                    AvailableSpace::MaxContent,
-                                );
-                                let height = element.layout_as_root(room, window, cx).height;
-                                (element, height)
+                        let ((element, height, shows, same), accessed_entities) = window
+                            .with_changes(changed, |window| {
+                                cx.detect_accessed_entities(|cx| {
+                                    window.shown = None;
+                                    let mut element = as_wide(*width, render(window, cx));
+                                    let shows = window.shown.take();
+                                    let same = shown.filter(|(shown, _)| Some(*shown) == shows);
+                                    if let Some((_, height)) = same {
+                                        return (element, height, shows, true);
+                                    }
+                                    let room = size(
+                                        AvailableSpace::Definite(*width),
+                                        AvailableSpace::MaxContent,
+                                    );
+                                    let height = element.layout_as_root(room, window, cx).height;
+                                    (element, height, shows, false)
+                                })
                             });
                         let measured = start..window.prepaint_index();
                         window.in_cached_view = within;
-                        let layout = ViewLayout {
-                            element: Some(element),
-                            apart: Some((accessed_entities, measured)),
-                            height,
+                        if let Some(began) = began {
+                            window.took_turn(began.elapsed());
+                        }
+                        let layout = match same {
+                            true => ViewLayout {
+                                same: Some((element, accessed_entities)),
+                                height,
+                                shown: shows,
+                                ..ViewLayout::default()
+                            },
+                            false => ViewLayout {
+                                element: Some(element),
+                                apart: Some((accessed_entities, measured)),
+                                height,
+                                shown: shows,
+                                ..ViewLayout::default()
+                            },
                         };
                         (height, layout)
                     }
@@ -785,7 +885,7 @@ fn prepaint_view(
     entity_id: EntityId,
     global_id: Option<&GlobalElementId>,
     (keeps, but_for): (Option<&Keeps>, &[EntityId]),
-    (stands, slides): (bool, bool),
+    (stands, slides): (bool, Option<Pixels>),
     bounds: Bounds<Pixels>,
     layout: &mut ViewLayout,
     window: &mut Window,
@@ -812,13 +912,31 @@ fn prepaint_view(
             return Some(element);
         }
 
-        // One within another that slides moves with it. None does while assistive technology is told
-        // where everything is, and so none is drawn beyond what shows of it.
-        let slides = slides && !window.is_sliding() && !window.a11y.is_active();
+        // One within another that slides moves with it.
+        let slides = slides.is_some_and(|most| bounds.size.height <= most);
+        let slides = slides && !window.is_sliding();
         window.with_element_state::<ViewElementState, _>(
             global_id.unwrap(),
             |element_state, window| {
                 let missed = element_state.as_ref().is_some_and(|state| state.missed);
+                let mut same = layout.same.take();
+                // One whose height its contents say was asked for that already, and had its turn or not.
+                let asked = laid_out.is_some() || same.is_some() || layout.waits || width.is_some();
+                let is_late = element_state.as_ref().is_some_and(|state| {
+                    state.of == of
+                        && !state.is_current(entity_id, but_for, window)
+                        && state.is_late(entity_id, but_for, window, cx)
+                });
+                let waited = element_state
+                    .as_ref()
+                    .and_then(|state| state.waits.as_ref());
+                let so_far = waited.map(|own| own.so_far());
+                let is_told = element_state
+                    .as_ref()
+                    .is_some_and(|state| state.is_told(window));
+                let has_turn = !is_late || asked || window.has_turn(so_far, is_told, cx);
+                let waits = layout.waits || !has_turn;
+                let changed = waited.map(|waits| waits.changed.clone());
                 let content_mask = window.content_mask();
                 let text_style = window.text_style();
                 let opacity = window.element_opacity();
@@ -842,11 +960,35 @@ fn prepaint_view(
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && element_state.width == width
                     && (stands && element_state.can_stand(window)
+                        || waits
+                        || same.is_some()
                         || element_state.of == of
                             && !element_state.missed
                             && element_state.is_current(entity_id, but_for, window))
                 {
-                    element_state.missed |= !element_state.is_current(entity_id, but_for, window);
+                    if let Some((_, accessed)) = same.take() {
+                        // It was rendered just now, and shows what it did.
+                        element_state.waits = None;
+                        element_state.accessed_entities.extend(accessed);
+                    } else if waits {
+                        let changed = window.changed_entities.iter();
+                        let changed = changed.filter(|id| {
+                            element_state.accessed_entities.contains(*id) && !but_for.contains(id)
+                        });
+                        let own = element_state.waits.get_or_insert_with(|| {
+                            Box::new(Waits {
+                                since: cx.background_executor().now(),
+                                frames: 0,
+                                changed: FxHashSet::default(),
+                            })
+                        });
+                        own.frames += 1;
+                        own.changed.extend(changed.copied());
+                        window.wait_for_turn(entity_id);
+                    } else {
+                        let is_current = element_state.is_current(entity_id, but_for, window);
+                        element_state.missed |= !is_current;
+                    }
                     element_state.frame = window.frame_number;
                     let measured = window.reuse_measured(element_state.measured.clone());
                     let laid_out = TakenOver {
@@ -856,15 +998,21 @@ fn prepaint_view(
                     let prepaint_start = window.prepaint_index();
                     window.reuse_prepaint(element_state.prepaint_range.clone(), slide.as_ref());
                     element_state.slid |= slide.is_some();
+                    let in_sight = content_mask.bounds.intersects(&bounds);
                     if element_state.slid {
-                        let in_sight = content_mask.bounds.intersects(&bounds);
                         window.note_slid(entity_id, slide.is_some(), in_sight);
                     }
                     element_state.cache_key.bounds = bounds;
                     element_state.cache_key.content_mask = content_mask;
                     let told = element_state.a11y_nodes.take();
-                    let before = told.as_ref().map(ViewNodes::nodes);
-                    element_state.a11y_nodes = window.a11y.retell(told);
+                    let before = told.as_ref().map(ViewNodes::told_in);
+                    let by = slide.as_ref().map(|slide| slide.by).unwrap_or_default();
+                    let scale = window.scale_factor();
+                    element_state.a11y_nodes = window.a11y.retell(told, by, scale);
+                    if stands {
+                        // It is not what the window goes by any more, and what is has yet to come.
+                        window.a11y.lacks();
+                    }
                     let prepainted = TakenOver {
                         from: element_state.prepaint_range.clone(),
                         to: prepaint_start.clone(),
@@ -878,8 +1026,8 @@ fn prepaint_view(
                         within.taken_over(frame, around, (before.as_ref(), told), slide.as_ref());
                         if within.slid && within.frame == frame {
                             let key = &within.cache_key;
-                            let in_sight = key.content_mask.bounds.intersects(&key.bounds);
-                            slid.push((within.entity, in_sight));
+                            let shows = key.content_mask.bounds.intersects(&key.bounds);
+                            slid.push((within.entity, in_sight && shows));
                         }
                     });
                     for (view, in_sight) in slid {
@@ -894,39 +1042,69 @@ fn prepaint_view(
                     return (None, element_state);
                 }
 
+                let began = is_late.then(Instant::now);
                 let within = mem::replace(&mut window.in_cached_view, true);
                 let refreshing = window.refreshing;
                 window.refreshing |= missed;
                 let prepaint_start = window.prepaint_index();
                 let a11y_start = window.a11y.begin_view();
-                let (element, mut accessed_entities) = window.sliding(slides, bounds, |window| {
-                    cx.detect_accessed_entities(|cx| match laid_out {
-                        Some(mut element) => {
-                            element.prepaint_at(bounds.origin, window, cx);
-                            element
-                        }
-                        None => {
-                            let mut element = render(window, cx);
-                            if let Some(width) = width {
-                                element = as_wide(width, element);
+                let (rendered, read) = same.unzip();
+                let mut shown = layout.shown;
+                let mut height = layout.height;
+                let (element, mut accessed_entities) = window.with_changes(changed, |window| {
+                    window.sliding(slides, bounds, |window| {
+                        cx.detect_accessed_entities(|cx| match laid_out {
+                            Some(mut element) => {
+                                element.prepaint_at(bounds.origin, window, cx);
+                                element
                             }
-                            let room = Size::<AvailableSpace>::from(bounds.size);
-                            element.layout_as_root(room, window, cx);
-                            element.prepaint_at(bounds.origin, window, cx);
-                            element
-                        }
+                            None => {
+                                let mut element = rendered.unwrap_or_else(|| {
+                                    window.shown = None;
+                                    let element = render(window, cx);
+                                    shown = window.shown.take();
+                                    match width {
+                                        Some(width) => as_wide(width, element),
+                                        None => element,
+                                    }
+                                });
+                                // It was to stay as it was drawn, and be as high, but could not where it came to lie.
+                                let high = match layout.waits {
+                                    true => AvailableSpace::MaxContent,
+                                    false => bounds.size.height.into(),
+                                };
+                                let room = size(bounds.size.width.into(), high);
+                                let came = element.layout_as_root(room, window, cx);
+                                if layout.waits {
+                                    height = came.height;
+                                }
+                                element.prepaint_at(bounds.origin, window, cx);
+                                element
+                            }
+                        })
                     })
                 });
+                accessed_entities.extend(read.into_iter().flatten());
                 let mut measured = prepaint_start.clone()..prepaint_start.clone();
                 if let Some((accessed, used)) = layout.apart.take() {
                     accessed_entities.extend(accessed);
                     measured = used;
+                }
+                if let Some(began) = began {
+                    window.took_turn(began.elapsed());
+                }
+                if height != layout.height {
+                    // What it stands in is laid out by how high it was: again, before the frame shows.
+                    window.defer(cx, move |_, cx| cx.notify(entity_id));
                 }
 
                 let prepaint_end = window.prepaint_index();
                 window.in_cached_view = within;
                 window.refreshing = refreshing;
                 let a11y_nodes = window.a11y.end_view(a11y_start);
+                if stands {
+                    window.a11y.lacks();
+                }
 
                 (
                     Some(element),
@@ -936,11 +1114,13 @@ fn prepaint_view(
                         frame: window.frame_number,
                         painted: 0,
                         width,
-                        height: layout.height,
+                        height,
                         measured,
                         accessed_entities,
                         a11y_nodes,
                         missed: false,
+                        waits: None,
+                        shown,
                         whole: slides,
                         slid: false,
                         slide: None,

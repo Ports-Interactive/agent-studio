@@ -3142,6 +3142,21 @@ impl App {
         }))
     }
 
+    /// Has `callback` end the app where the system is to do so, as from the Dock's menu or when its
+    /// user logs out. The system waits for [`App::quit`], for which there is as much time as saving
+    /// takes, where a handler of [`App::on_app_quit`] has [`SHUTDOWN_TIMEOUT`] and nothing else of
+    /// the app runs meanwhile. Only macOS asks: elsewhere it is never called.
+    pub fn on_quit_requested(&self, callback: impl FnMut(&mut App) + 'static) {
+        let cx = self.to_async();
+        let callback = Rc::new(RefCell::new(callback));
+        self.platform.on_quit_requested(Box::new(move || {
+            let callback = callback.clone();
+            // Not at once: the system may ask while the app is at work.
+            cx.spawn(async move |cx| cx.update(|cx| (callback.borrow_mut())(cx)))
+                .detach();
+        }));
+    }
+
     /// Register a callback to be invoked when the application is about to restart.
     ///
     /// These callbacks are called before any `on_app_quit` callbacks.

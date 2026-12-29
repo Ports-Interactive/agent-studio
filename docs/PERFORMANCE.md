@@ -100,7 +100,7 @@ The reader took 0.4 to 1.4% of one core, and the file was deleted under it as ea
 
 - Reproduce in headless Edge (`channel: 'msedge'`), the engine of the installed WebView2 runtime, with the fixture or the real workspace (`%LOCALAPPDATA%\com.vinicius.agentstudio\workspace.json`) loaded through a desktop mock. Print only timings and counts, never workspace content. Time a page that saves the real workspace over CDP alone: Playwright keeps every request's body, which froze the page for 100 to 260 ms with each 15 MB save and passed for the app's own freezes on 2026-12-07.
 - Run the versions you compare at the same moment, each in a browser of its own, so that they share whatever else the computer does, and take turns starting first.
-- Something that moves: pause the page's animations one at a time (`document.getAnimations()`) and compare the main thread's busy time per second.
+- Something that moves: pause the page's animations one at a time (`document.getAnimations()`) and compare the main thread's busy time per second. How to step through and film them: [standards/browser-tests.md](standards/browser-tests.md#what-moves).
 - Pair the page with a relay as `tests/performance.spec.ts` does. The plain desktop mock has none, which hides the cost of relay polls.
 - Page main thread: a `longtask` PerformanceObserver; CDP `Performance.getMetrics` (`TaskDuration`, `RecalcStyleDuration`, `RecalcStyleCount`); the CDP profiler for scripts; a trace with `disabled-by-default-blink.debug` for per-selector `SelectorStats`. Compare main-thread time rather than frame gaps, which drift between runs.
 - Page memory: after `HeapProfiler.collectGarbage`, CDP `Runtime.getHeapUsage` gives the live heap, and a sampling heap profile (`HeapProfiler.startSampling` before loading, `getSamplingProfile` after) names what holds it by allocation site, readable through the build's source maps (`build.sourcemap` in a scratch copy's `vite.config.js`). Load the real workspace and sync checkpoint through a local HTTP server the mock fetches them from, since neither fits in local storage or a Playwright binding, and seed a relay with the checkpoint's state and revisions so the page resumes as it does at startup. On the user's machine, a renderer's `PrivateMemorySize64` near 4 GB, `webviewProcess` reports with `outOfMemory`, and the `v8-oom-*` keys of `EBWebView\Crashpad\reports\*.dmp` (heap sizes, the GC's last lines, the JavaScript stack) show the same from outside.
@@ -109,6 +109,10 @@ The reader took 0.4 to 1.4% of one core, and the file was deleted under it as ea
 - Comparing commits or reintroducing a regression: export each with `git archive` into a scratch directory, link `node_modules` to the checkout, and give the copy's `vite.config.js` its own `cacheDir` (and `server.fs.allow` for the linked `node_modules`). A second Vite server in the same checkout shares `node_modules/.vite` and re-optimizes its dependencies while another server may be serving the app. Run its browser tests with `STUDIO_TEST_PORT` set to a free port.
 
 ## The native window
+
+**Judge the room that is left, not the late frames.** The owner's computer is mostly full of other chats' builds: a page that took 93% of a
+core had 0.7% of its frames late on a quiet computer and 58% there. Compare two builds in turns, and measure chats at work with long replies,
+since one long chat at rest shows nothing. A run whose numbers look too good may not have scrolled at all.
 
 Agent Studio 2.0 draws its window itself (`native/`, [MIGRATION-2.0.md](MIGRATION-2.0.md)), so there is no page to keep free: one thread takes what the user does, lays the window out and draws it, and on the owner's 239 Hz 4K display it has 4.18 ms for each frame.
 

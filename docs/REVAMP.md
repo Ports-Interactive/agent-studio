@@ -346,6 +346,10 @@ user's words on each round decide where the two differ. For the window:
   parts of the page's `made.js` and `made.css` under the same names. `node native/pictures/mock/samples.mjs <out>` pictures
   the samples made with it (`native/pictures/samples/{road,parts,late}.html`), in the views' page as the window holds
   it, beside the same of the design's page, in as many looks as are named.
+- **"All match" can still hide something.** Enlarge the places where one side is plain and the other draws something. A state that no place shows
+  is checked by nothing: go through the states its sheet has (`.on`, `:hover`, `[disabled]`) and give each a place. Where a picture of one part
+  and that of the whole window disagree, the whole window is right. If both lay a part out alike to a 64th of a pixel and only the ink
+  differs, it is a layer of the browser's own.
 - What a part does is held by tests in `src/<part>/tests`, which press, type and read as a user does
   (`src/testing.rs`). `pictures/window` drives a real window on a desktop that is never shown.
 

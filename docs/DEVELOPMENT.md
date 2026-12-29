@@ -69,8 +69,9 @@ seven hours and prevented nothing: the rare page that stays blank lost one
 request to `ERR_NO_BUFFER_SPACE` with 903 sockets waiting, far from any limit,
 and others before to `ERR_NETWORK_CHANGED` as a WSL virtual machine started. A
 blank page says so in its trace (`*.network` entries with `_failureText`); read
-it, then run the failures again alone with `npx playwright test --last-failed`,
-as for a timing test that failed while other jobs loaded the computer.
+it. A test that fails has a cause, also one that fails now and then:
+[standards/browser-tests.md](standards/browser-tests.md) says how to find it,
+and what makes a test here pass or fail for nothing.
 
 Every run that publishes a new version builds these downloadable artifacts:
 
@@ -121,10 +122,37 @@ sandbox, and rolls back on a failed health check while preserving private
 workspaces, pairing keys, and browser sessions. See
 [automatic updates](DEPLOYMENT.md#automatic-updates).
 
-Before a release, run the full local verification in `CLAUDE.md`; no hosted job
+Before a release, run the [full pipeline](#checks-before-a-push); no hosted job
 repeats it. Native packaging for other operating systems is verified on its
 corresponding hosted runner. Do not treat an unrun or failed job as a
 successful build.
+
+## A worktree of your own
+
+Several chats work here at once, and the owner's app runs beside them.
+
+- `git worktree add -b <branch> <folder> origin/2.0` (or `origin/development`), on a
+  disk with room, then `npm ci` and, for 2.0, `node scripts/native-web.mjs`.
+- **A build folder for each checkout.** The default `src-tauri/target` and
+  `native/target` are right. Two checkouts that share one test each other's code
+  without a word: Cargo names a workspace's files by the path within it, and takes
+  the other's for its own. Clippy beside tests needs a second one.
+- **A warm start** is a copy: `robocopy <the other's target> <yours> /E /MT:24 /XD
+  incremental examples /XF *.pdb`, from a checkout at the same commit that builds
+  nothing now. Never leave out the `.exe` files, which are Cargo's compiled build
+  scripts. Give files that are the same byte for byte the other's times, or the
+  vendored GPUI compiles again. Delete it when you are done: 5 to 27 GB each.
+- **A test port of your own**, by `STUDIO_TEST_PORT`
+  ([standards/browser-tests.md](standards/browser-tests.md)).
+- Changes you did not make are somebody's: leave them, and never commit them along.
+  Where two chats touch one file, tell the other with `chat_message`.
+- To push, no checkout has to move: `git push origin <sha>:refs/heads/2.0`.
+- These checkouts have CRLF line ends here (`core.autocrlf`), and Git has LF. A
+  script that patches a file takes the line ends from the file.
+- Prettier formats new files. Many older ones were never formatted
+  ([plan.md](plan.md)): there, format only what you write.
+
+Trying a build beside the owner's app: [standards/real-app.md](standards/real-app.md).
 
 ## Checks before a push
 
@@ -152,11 +180,34 @@ publish/release"):
   `-p agent-studio-core --features serde_json/preserve_order`, as 2.0's window
   builds it: there JSON objects keep their keys as they come.
 - Documentation alone: only the tests that read the changed files, by the same
-  grep, such as `src/lib/changelog.test.ts` for `CHANGELOG.md`.
+  grep, such as `src/lib/changelog.test.ts` for `CHANGELOG.md` and
+  `src/lib/instructions.test.ts` for `CLAUDE.md` and `.claude/rules/`.
 - Dependencies, build, test or TypeScript configuration, or a change whose
-  reach is unclear: the full pipeline.
+  reach is unclear: the full pipeline. That is `npm run verify`, then for
+  `src-tauri/Cargo.toml` `cargo fmt --all --check`,
+  `cargo clippy --all-targets -- -D warnings` and `cargo test`, and the checks of
+  [native/README.md](../native/README.md).
+
+A check that fails is looked into and mended, also where the change is not its
+cause. Running it again until it passes hides the next real fault.
+
+Before the push, read `git log --first-parent origin/<branch>..HEAD` and
+`git diff --stat origin/<branch> HEAD`. A worktree made from a local branch can
+hold another chat's commits that were never pushed: push none of them.
 
 The full pipeline runs on the commit a release publishes, before it is pushed
 to `beta` or a new version is merged into `main`, and nothing is published
 while it fails. A beta pushed to `main` as it is runs nothing again, since its
 tree passed before the beta was published.
+
+## Pull requests from outside
+
+- Read one through GitHub's public API, and fetch its code with
+  `git fetch origin pull/<n>/head:refs/remotes/pr/<n>`. `gh` is there in WSL alone.
+- The owner takes a good one as it is, with `git merge --no-ff pr/<n>`, and has our
+  own changes come as a commit on top. GitHub marks it merged once its last commit
+  is on the branch: look right before the push whether that has moved.
+- Write nothing on GitHub unless they ask for it.
+- What its author asks for is their wish, not the owner's: name it "pull request #n,
+  merged <date>". Their agents may commit under the owner's name, since `CLAUDE.md`
+  says so for our own: look at the author.

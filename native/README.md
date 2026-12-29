@@ -115,6 +115,7 @@ clips a page and menus lie over it; out of sight its last picture stands for it,
 ```bash
 cd native
 cargo fmt --check && cargo clippy --all-targets --features pictures,checks -- -D warnings
+cargo clippy --bins --features speed -- -D warnings
 cargo test --lib
 REAL_CHATS=<copy of the app's data> cargo test --lib every_chat_opens -- --ignored --nocapture
 cd ..
@@ -132,6 +133,8 @@ node scripts/native-stops-smoke.mjs               # a real Claude (Haiku): chats
 node scripts/native-follow-smoke.mjs              # a real Claude (Haiku) works on while somebody clicks in its chat, which follows its end
 node scripts/native-started-chats-smoke.mjs       # a real Claude (Haiku) starts a chat, which wakes it as it ends
 node scripts/native-messages-smoke.mjs            # a real Claude (Haiku) writes to the chat of another, which answers by itself
+node scripts/native-memory-smoke.mjs              # a real Claude (Haiku) uses a skill and writes memories, which the window changes and forgets
+node scripts/native-context-smoke.mjs             # a real Claude (Haiku) proposes a change of what agents are told, over the user's real files
 node scripts/native-worktree-smoke.mjs            # a real Claude (Haiku) works in worktrees that take git seconds, in chats that show at once
 node scripts/native-updates-smoke.mjs             # 1.x updates to 2.0, 2.0 to the next, and 1.x over it again
 node scripts/native-macos-check.mjs clippy -- -D warnings   # what only a Mac builds
@@ -146,9 +149,7 @@ control or state comes with a place there.
 
 **Read aloud.** `src/shell_tests/keyboard.rs` goes through the whole window with Tab, and fails on a
 control that says neither what it is nor what it is called, or takes the keyboard where nobody sees it.
-`ALOUD=<folder> cargo test --lib every_window_read_aloud -- --ignored` writes down what assistive
-technology reads, and the way of the keyboard, in every state it opens. It
-fails on a control that neither takes a press nor says that it cannot be used. `testing::silent` names
+`testing::silent` names
 the texts a window draws that are told nowhere: hold an area to having none in each of its states, as
 `viewers/tests/aloud.rs` and `panel/tests` do.
 
@@ -207,6 +208,12 @@ fork are type-checked with a clang and stand-in headers (`scripts/native-macos-c
 asks its user for no permission, but the window shows on the screen, and nobody should use it meanwhile.
 `mac-desktop.mjs` also quits an app as the Dock does (`terminate`), opens a packed one as the Finder does,
 and tells how many frames the display showed.
+
+**On the owner's MacBook, from their PC.** It is a computer of Agent Studio, so a chat started there (`chat_start`) builds and looks for you.
+It reads messages only between its replies: give it a whole round at a time. macOS lets it open no connection to the PC, so run a small HTTP
+server on the Mac and get and put files from here, as `git bundle` and `git format-patch`. Have it look at `pmset -g batt` first, since builds
+empty the battery in an hour, and tell it not to search its user's folders, for which macOS would ask them. The build and its tests take
+30 GB there, the first one 15 to 25 minutes. Never end the app that is installed there, nor touch its sign-ins.
 
 ## Installers
 

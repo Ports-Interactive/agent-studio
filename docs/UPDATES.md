@@ -231,6 +231,19 @@ and the `scripts/release.ts` of the commit it pushes, so each branch has its own
 - **A trial.** **Run workflow** on the branch `2.0` builds what a beta would hold on GitHub and checks
   its signatures, and publishes and keeps nothing.
 
+### The checks of a beta
+
+`RELEASE_BUILDS=<folder> bash scripts/release/checks.sh <part> …` runs every part of the full pipeline by its name, side by side, each with a
+log and an exit code in `artifacts/release/`. On the owner's computer it takes about an hour beside other chats.
+
+- Begin with `release_app`: its build takes 25 minutes warm and 46 cold. Five builds at once left 5 GB of memory, so no more than that.
+- `source_tar` comes before `linux_page` and `linux_server`, which build and test the page and the server as the VPS does.
+- The browser suite needs its two servers first (the script says which), and `performance` runs alone at the end.
+- `update_packages` before `updates`: 1.x is updated to 2.0, 2.0 to the next, and 1.x installed over it again. It needs
+  `artifacts/updates-qa`, throwaway keys and a package of 1.x, from the checkout `agent-studio-2.0`.
+- Look at the pictures too (`native/pictures/mock`), several places on one sheet: numbers over a whole window say little.
+- What the phone gets with it: `git diff v<last beta> origin/2.0 -- relay src`.
+
 ## Publishing a release
 
 1. On `development`, bump the version: `npm run release:version -- patch` (or `minor`, `major`,
@@ -279,6 +292,23 @@ The manifest maps `windows-x86_64` and `windows-x86_64-nsis` to the NSIS install
 `windows-x86_64-msi` to the MSI, `linux-x86_64-appimage` to the AppImage, and both macOS
 architectures to the universal `.app.tar.gz`. There is deliberately no generic Linux entry, so a
 distribution package never receives an AppImage.
+
+### On the day
+
+- **Ask for nothing else beside it.** A beta or a release goes out at the owner's clear word for that very one.
+- Say first what the push would publish: `node scripts/release.ts plan --repo Ports-Interactive/agent-studio --branch <beta or main>`,
+  where `gh` is, which on the owner's computer is WSL.
+- **The version first, then the checks:** the notes are part of the app (About), and have failed a test themselves.
+- When other chats still work on what is to go along, wait for them: `node scripts/watch-chats.mjs <minutes> <chat id> …` ends once
+  none of them replies any more. Tell each with `chat_message` what follows, and look afterwards whether its commits are on the branch.
+- Push under the landing turn. Then `node scripts/release/follow.mjs beta <sha> <version> <stable version>`, or `main <sha> <version>`,
+  follows the run and checks what came out: some 25 minutes, nearly all of it the Windows build.
+- **GitHub found no macOS runner** (the job's annotation says so, and nothing is published): push an empty commit at once.
+- End the reply once it is published: the VPS waits for replies, that one too.
+- **One that must not be out:** stop the VPS's timer (`systemctl stop agent-studio-update.timer`), then delete the tag
+  (`git push origin :refs/tags/v<version>`), which turns the release into a draft within seconds. Then take the version back on the
+  branches, at the owner's word where that needs a force. Look at the download counts, and never use that version again while its
+  draft exists.
 
 ## Local builds
 

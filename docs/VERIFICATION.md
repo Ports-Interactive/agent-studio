@@ -28,6 +28,8 @@ The user, on 2026-12-28: "I had just added a macbook to the computers of agent s
   - An installer that cannot be started leaves screens without their tools until the next start.
   - On a Mac Stop ends a CLI that ignores it, but not a command that runs in a group of its own.
   - A file let go of within a frame of coming over the window.
+  - The CLI of a page's tools, where the app ends in the very moment that page is saved anew while another of its CLIs still starts.
+  - On a Mac an update starts the new version a moment before the old one has gone. One that was as quick as that would show the old window and end. It takes far longer to start, and did not happen.
 - Not settled: whether macOS naps the app once nobody sees it, which would slow its work: it napped nothing there in 18 minutes, on mains power. And while other builds left the computer short of memory a press took some seconds twice, as macOS handed the window no picture to draw into.
 - Not exercised on a Mac: a real reply (the terminal there is not signed in, so a stand-in answered), alerts, the system turning dark or light, a real touchpad, Split View, sleep, moving the window by hand, 2.0 installed over 1.x, an Intel Mac and any macOS before 26.
 

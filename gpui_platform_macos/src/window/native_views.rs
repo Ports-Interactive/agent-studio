@@ -407,11 +407,10 @@ extern "C" fn container_scroll_wheel(this: &AnyObject, _: Sel, event: *mut AnyOb
 
 /// Shows the scene's native view background behind the window's content.
 ///
-/// A view's frame change reaches the screen a frame or two before the scene
-/// that moves its opening, so the opening briefly uncovers whatever is behind
-/// the views. That is the window's background, which is given the color the
-/// scene asks for. Presenting scenes in step with AppKit would close the gap,
-/// but costs every frame of a window that shows a native view.
+/// A scene that moves a view is presented together with the view's new frame, but
+/// what the view shows there can come later, as a web view draws a new size of its
+/// own accord. The opening then uncovers whatever is behind the views. That is the
+/// window's background, which is given the color the scene asks for.
 ///
 /// The color stays until a scene without native views is drawn. The last
 /// view's opening is still on screen when the view goes, and would show the
@@ -453,6 +452,13 @@ pub(super) struct Layout {
     placements: Vec<(NativeViewId, Option<Placement>)>,
     /// The views the scene shows, from back to front, if that order changed.
     stacking: Option<Vec<NativeViewId>>,
+}
+
+impl Layout {
+    /// Whether every view stays as it is.
+    pub(super) fn is_empty(&self) -> bool {
+        self.placements.is_empty() && self.stacking.is_none()
+    }
 }
 
 /// Works out which attached views the scene moves, shows, hides, or restacks.
@@ -508,7 +514,7 @@ pub(super) fn plan_layout(state: &MacWindowState, scene: &Scene) -> Layout {
 /// Applies a planned layout. The window state must be unlocked, because AppKit
 /// calls back into it when a view's frame or first responder changes.
 pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Layout) {
-    if layout.placements.is_empty() && layout.stacking.is_none() {
+    if layout.is_empty() {
         return;
     }
     let (native_window, gpui_view, placements, stacking) = {

@@ -281,10 +281,17 @@ impl Drafts {
         }
     }
 
-    /// What became of one is saved at once, and told to who waits for them all.
-    fn settles(&mut self, cx: &mut Context<Self>) {
+    /// Whether what is written is in its place: the saved drafts were read, and it is known what became of all
+    /// that was sent.
+    fn is_settled(&self) -> bool {
+        self.loaded && !self.going.is_sending()
+    }
+
+    /// What became of one is saved at once, and told to who waits for them all. So is what was written while the
+    /// drafts were read.
+    pub(super) fn settles(&mut self, cx: &mut Context<Self>) {
         drop(self.save(cx));
-        if !self.going.is_sending() {
+        if self.is_settled() {
             for settled in self.going.settled.drain(..) {
                 let _ = settled.send(());
             }
@@ -294,7 +301,7 @@ impl Drafts {
     /// Ends once what is written now is saved, and it is known and saved what became of what was sent.
     pub fn all_saved(&mut self, cx: &mut Context<Self>) -> Kept {
         let saved = self.save(cx);
-        if !self.going.is_sending() {
+        if self.is_settled() {
             return saved;
         }
         let (tells, told) = oneshot::channel();

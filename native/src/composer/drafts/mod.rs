@@ -347,9 +347,7 @@ impl Drafts {
         self.loaded = true;
         cx.emit(Told::Loaded);
         cx.notify();
-        if !self.changed.is_empty() {
-            drop(self.save(cx));
-        }
+        self.settles(cx);
         self.exchange_now(cx);
     }
 

@@ -99,6 +99,31 @@ fn a_draft_shows_in_the_open_chat_once_the_drafts_are_read(cx: &mut TestAppConte
     assert_eq!(stand.text(), "What was there\n\nand now");
 }
 
+/// An app that ends while the drafts are still read waits for that, with what was typed meanwhile.
+#[gpui_kit::test]
+fn what_is_typed_before_the_drafts_are_read_is_saved_as_the_app_ends(cx: &mut TestAppContext) {
+    let mut stand = open_with(two(), at(ONE), |app| app.holds("load_drafts"), cx);
+    stand.click("message");
+    stand.types("and now");
+    let ended = Rc::new(std::cell::Cell::new(false));
+    let ends = ended.clone();
+    stand.cx.update(|_, cx| {
+        let saved = composer::saved(cx);
+        cx.spawn(async move |_| {
+            saved.await;
+            ends.set(true);
+        })
+        .detach();
+    });
+    settle(stand.cx);
+    assert!(!ended.get(), "nothing is saved yet");
+    let file = written(ONE, "What was there");
+    stand.app.release("load_drafts", Ok(file.clone()));
+    stand.app.answers("load_drafts", move |_| Ok(file.clone()));
+    assert_eq!(stand.saved(), ["What was there\n\nand now"]);
+    assert!(ended.get());
+}
+
 #[gpui_kit::test]
 fn a_new_chat_waits_until_it_is_sent(cx: &mut TestAppContext) {
     let mut stand = open(two(), Place::NewChat, cx);

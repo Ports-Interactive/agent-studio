@@ -338,7 +338,7 @@ fn instructions_changed_elsewhere_are_replaced_only_on_purpose(cx: &mut TestAppC
     // A draft nobody edited follows.
     elsewhere("From the phone.", cx);
     click("text-codex", cx);
-    keys("ctrl-end !", cx);
+    keys("end !", cx);
     click("save-codex", cx);
     assert_eq!(settings(cx)["codexInstructions"], "From the phone.!");
 

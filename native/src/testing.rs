@@ -353,8 +353,13 @@ pub fn turn(name: &str, notches: f32, cx: &mut VisualTestContext) {
     settle(cx);
 }
 
-/// Presses keys one after another and lets go of each, as a click from the keyboard waits for.
+/// Presses keys one after another and lets go of each, as a click from the keyboard waits for. Ctrl
+/// is ⌘ on a Mac, as what the window hears is there (`frame::keys`).
 pub fn keys(keys: &str, cx: &mut VisualTestContext) {
+    let keys = match cfg!(target_os = "macos") {
+        true => keys.replace("ctrl-", "cmd-"),
+        false => keys.to_owned(),
+    };
     for key in keys.split(' ') {
         cx.simulate_keystrokes(key);
         let keystroke = Keystroke::parse_with_os(key, OperatingSystem::Windows).unwrap();

@@ -1,10 +1,10 @@
 //! What another program drags over the window: text, which goes into the field under the pointer or the
 //! message being written, and the pictures of a browser's page.
 use super::*;
-use crate::look;
+use crate::{look, testing::drawn};
 use gpui_kit::{
-    ExternalImages, ExternalOffer, ExternalText, FileDropEvent, Image, ImageFormat, InputEvent,
-    size,
+    ExternalImages, ExternalOffer, ExternalPaths, ExternalText, FileDropEvent, Image, ImageFormat,
+    InputEvent, size,
 };
 
 /// A picture of one pixel.
@@ -133,6 +133,30 @@ fn the_pictures_of_a_page_are_attached(cx: &mut TestAppContext) {
             .any(|line| line.contains("Could not read the image.")),
         "{lines:#?}"
     );
+}
+
+/// The message box is where one aims at first.
+#[gpui_kit::test]
+fn files_are_taken_all_over_the_chat(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let mut shown = open(pictured(), Place::Chat(id(201).into()), cx);
+    for (name, over) in [("one.png", "messages"), ("two.png", "message")] {
+        let path = folder.path().join(name);
+        std::fs::write(&path, picture()).unwrap();
+        let position = shown.place(over).unwrap().center();
+        let paths = ExternalPaths(vec![path].into());
+        shown.hears(FileDropEvent::Entered { position, paths });
+        assert!(shown.hears(FileDropEvent::Pending { position }), "{over}");
+        let says = |shown: &mut Shown| {
+            let lines = drawn(shown.cx);
+            lines.iter().any(|line| line.contains("Drop images here"))
+        };
+        assert!(says(&mut shown), "{over}");
+        shown.drops(over);
+        assert!(!says(&mut shown), "{over}");
+        let lines = reads(shown.cx);
+        assert!(lines.iter().any(|line| line.contains(name)), "{lines:#?}");
+    }
 }
 
 #[gpui_kit::test]

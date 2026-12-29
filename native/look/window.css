@@ -120,7 +120,7 @@
 .as .mail-from { display: block; border-radius: var(--r1); text-align: left; } .as .mail-from:hover b { color: var(--text); }
 .as .naming > div { flex: 1; }
 .as .finder-in { flex: 1; min-width: 0; }
-.as .dropping > div { flex: 1; }
+.as .drops { position: absolute; inset: 0; }
 
 /* What a step holds once it is open: what it was asked, what it was given and what came back. */
 .as .in-says { padding: 3px 0; color: var(--text-secondary); font-size: var(--fs); }

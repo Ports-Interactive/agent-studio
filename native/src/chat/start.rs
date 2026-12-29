@@ -103,24 +103,22 @@ pub fn begin(
     )
 }
 
-/// Takes the files and the pictures dragged over the page, and says so.
-fn drops(composer: &Entity<Composer>, cx: &mut App) -> gpui_kit::AnyElement {
-    use gpui_kit::{IntoElement as _, prelude::*};
-    const OVER: &str = "chat/drops";
+/// Takes the files and the pictures dragged over a chat's page, its message box as well, and says so.
+pub(super) fn drops(composer: &Entity<Composer>, cx: &mut App) -> El {
+    use gpui_kit::prelude::*;
     let says = composer.read(cx).takes_files(cx);
     let (files, images) = (composer.clone(), composer.clone());
     let overlay = div()
         .absolute()
         .inset_0()
         .invisible()
-        .group_drag_over::<ExternalPaths>(OVER, |style| style.visible())
-        .group_drag_over::<ExternalImages>(OVER, |style| style.visible())
+        // By itself, not as one of a group: GPUI asks after the pointer only for what has such a style of its own.
+        .drag_over::<ExternalPaths>(|style, _, _, _| style.visible())
+        .drag_over::<ExternalImages>(|style, _, _, _| style.visible())
         .child(el("div.dropping").child(says));
-    div()
-        .id(OVER)
-        .group(OVER)
-        .absolute()
-        .inset_0()
+    let own = div()
+        .id("chat/drops")
+        .size_full()
         .on_drop(move |own: &ExternalPaths, window, cx| {
             let own = own.paths().to_vec();
             files.update(cx, |composer, cx| composer.drop_files(own, window, cx));
@@ -128,6 +126,7 @@ fn drops(composer: &Entity<Composer>, cx: &mut App) -> gpui_kit::AnyElement {
         .on_drop(move |own: &ExternalImages, window, cx| {
             images.update(cx, |composer, cx| composer.drop_images(own, window, cx));
         })
-        .child(overlay)
-        .into_any_element()
+        .child(overlay);
+    // One the sheet places, so that it is drawn over all the others it places.
+    el("div.drops").put(own)
 }

@@ -23,9 +23,9 @@ use crate::{
     workflows,
 };
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalImages, ExternalPaths,
-    ExternalText, Global, IntoElement, Keystroke, Render, ScrollHandle, SharedString,
-    StyleRefinement, Subscription, WeakEntity, Window, div, prelude::*, px,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalText, Global, IntoElement,
+    Keystroke, Render, ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity,
+    Window, prelude::*, px,
 };
 
 pub struct ChatPage {
@@ -225,37 +225,6 @@ impl ChatPage {
         messages.filter(|messages| !messages.read(cx).is_empty(cx))
     }
 
-    /// Takes the files and the pictures dragged over the chat, and says so.
-    fn drops(&self, cx: &mut Context<Self>) -> El {
-        const OVER: &str = "chat/drops";
-        let says = self.composer.read(cx).takes_files(cx);
-        let inside = div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .invisible()
-            .group_drag_over::<ExternalPaths>(OVER, |style| style.visible())
-            .group_drag_over::<ExternalImages>(OVER, |style| style.visible())
-            .child(says);
-        let own = div()
-            .id(OVER)
-            .group(OVER)
-            .absolute()
-            .inset_0()
-            .on_drop(cx.listener(|page, files: &ExternalPaths, window, cx| {
-                let files = files.paths().to_vec();
-                page.composer
-                    .update(cx, |composer, cx| composer.drop_files(files, window, cx));
-            }))
-            .on_drop(cx.listener(|page, images: &ExternalImages, window, cx| {
-                page.composer
-                    .update(cx, |composer, cx| composer.drop_images(images, window, cx));
-            }))
-            .child(inside);
-        el("div.dropping").put(own)
-    }
-
     /// How wide the column is that its message box stands in, as the sheet has it: `.col` on the page, and
     /// `.w-side .col` in the panel beside a workflow's graph.
     fn column(&self, window: &Window, cx: &App) -> f32 {
@@ -358,14 +327,15 @@ impl Render for ChatPage {
         let below = self.below(&chat, window, cx);
         let read_only = workflows::read_only(&chat.read(cx).id, cx);
         let takes = !read_only && self.composer.read(cx).takes_drops(cx);
-        let drops = (takes && cx.has_active_drag()).then(|| self.drops(cx));
+        let drops = (takes && cx.has_active_drag()).then(|| start::drops(&self.composer, cx));
         let view = view.children(head);
         let view = match finder {
             Some(finder) => view.put(finder),
             None => view,
         };
-        view.child(list.children(drops))
+        view.child(list)
             .child(below.children(back))
+            .children(drops)
             // A field under the pointer takes the text before the chat does.
             .can_drop(move |_, _, _| takes)
             .on_drop(cx.listener(|page, text: &ExternalText, window, cx| {

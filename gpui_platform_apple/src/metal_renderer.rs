@@ -12,7 +12,7 @@ use gpui::{
 use image::RgbaImage;
 use objc2::{Message, rc::Retained, runtime::ProtocolObject};
 use objc2_core_foundation::{CFRetained, CGSize};
-use objc2_core_graphics::{CGColorSpace, kCGColorSpaceDisplayP3};
+use objc2_core_graphics::{CGColorSpace, kCGColorSpaceDisplayP3, kCGColorSpaceSRGB};
 use objc2_core_video::{
     CVMetalTexture, CVMetalTextureCache, CVMetalTextureGetTexture, CVPixelBufferGetHeight,
     CVPixelBufferGetHeightOfPlane, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
@@ -190,14 +190,20 @@ impl MetalRenderer {
     ) {
         layer.setDevice(Some(device));
         layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-        if use_display_p3 {
-            // SAFETY: The constant is extern, from Core Graphics
-            let display_p3_name = unsafe { kCGColorSpaceDisplayP3 };
-            if let Some(display_p3_color_space) = CGColorSpace::with_name(Some(display_p3_name)) {
-                layer.setColorspace(Some(&display_p3_color_space));
-            } else {
-                log::error!("unable to create the Display P3 color space");
+        // The app's colors are sRGB's, as those of a web page are. A layer that names no
+        // color space has the display's own, in which they come out stronger than anywhere
+        // else on a display of a wide gamut.
+        // SAFETY: The constants are extern, from Core Graphics
+        let (name, color_space) = unsafe {
+            match use_display_p3 {
+                true => ("Display P3", kCGColorSpaceDisplayP3),
+                false => ("sRGB", kCGColorSpaceSRGB),
             }
+        };
+        if let Some(color_space) = CGColorSpace::with_name(Some(color_space)) {
+            layer.setColorspace(Some(&color_space));
+        } else {
+            log::error!("unable to create the {name} color space");
         }
         // Support direct-to-display rendering if the window is not transparent
         // https://developer.apple.com/documentation/metal/managing-your-game-window-for-metal-in-macos

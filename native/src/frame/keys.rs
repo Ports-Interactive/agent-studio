@@ -9,8 +9,8 @@ use crate::{
     sidebar, ui, window as app_window,
 };
 use gpui_kit::{
-    Action, App, Global, KeyBinding, KeyDownEvent, Keystroke, KeystrokeEvent, NoAction,
-    SharedString, Window,
+    Action, App, Global, KeyBinding, KeyDownEvent, Keystroke, KeystrokeEvent, SharedString, Unbind,
+    Window,
 };
 use std::cell::{Cell, RefCell};
 
@@ -102,8 +102,9 @@ fn kept(does: Does, cx: &App) -> String {
 /// The key that does this now, as it is written.
 pub fn of(does: Does, cx: &App) -> SharedString {
     let key = kept(does, cx);
-    match cfg!(target_os = "macos") {
+    match on_mac() {
         true => key
+            .replace("Control ", "\u{2303} ")
             .replace("Ctrl ", "\u{2318} ")
             .replace("Alt ", "\u{2325} ")
             .into(),
@@ -111,7 +112,8 @@ pub fn of(does: Does, cx: &App) -> SharedString {
     }
 }
 
-/// A press of keys as it is written, or nothing for one of Ctrl, Alt or Shift alone.
+/// A press of keys as it is written, or nothing for one of Ctrl, Alt or Shift alone and for one with the key of
+/// Windows, which is the system's. On a Mac Command is what Ctrl is elsewhere, and its own Control another one.
 pub fn said(key: &Keystroke) -> Option<String> {
     let name = match key.key.as_str() {
         "control" | "alt" | "shift" | "platform" | "function" | "" => return None,
@@ -128,12 +130,17 @@ pub fn said(key: &Keystroke) -> Option<String> {
         }
     };
     let held = key.modifiers;
-    let main = if cfg!(target_os = "macos") {
-        held.platform
-    } else {
-        held.control
+    let (main, control) = match on_mac() {
+        true => (held.platform, held.control),
+        false if held.platform => return None,
+        false => (held.control, false),
     };
-    let parts = [(main, "Ctrl"), (held.alt, "Alt"), (held.shift, "Shift")];
+    let parts = [
+        (main, "Ctrl"),
+        (control, "Control"),
+        (held.alt, "Alt"),
+        (held.shift, "Shift"),
+    ];
     let parts = parts
         .into_iter()
         .filter(|(on, _)| *on)
@@ -178,7 +185,8 @@ impl Global for Bound {}
 /// A key as GPUI has it, `ctrl-k` for `Ctrl K`.
 fn bound(key: &str) -> String {
     let parts = key.split(' ').map(|part| match part {
-        "Ctrl" if cfg!(target_os = "macos") => "cmd".to_owned(),
+        "Ctrl" if on_mac() => "cmd".to_owned(),
+        "Control" => "ctrl".to_owned(),
         "\u{2191}" => "up".to_owned(),
         "\u{2193}" => "down".to_owned(),
         "\u{2190}" => "left".to_owned(),
@@ -228,7 +236,11 @@ pub fn follow(cx: &mut App) {
     let gone = before
         .iter()
         .filter(|(_, key)| now.iter().all(|(_, own)| own != key));
-    let gone = gone.filter_map(|(_, key)| bind(key, Box::new(NoAction {}), cx));
+    // What else has such a key, as the app itself has some, does by it again what it is for.
+    let gone = gone.filter_map(|(does, key)| {
+        let own = Unbind(Pressed(*does).name().into());
+        bind(key, Box::new(own), cx)
+    });
     let came = now.iter().filter(|own| !before.contains(own));
     let came = came.filter_map(|(does, key)| bind(key, Box::new(Pressed(*does)), cx));
     let all: Vec<KeyBinding> = gone.chain(came).collect();

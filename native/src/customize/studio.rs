@@ -7,7 +7,10 @@ use super::{
     parts, pick,
 };
 use crate::{
-    frame::{Edit, keys::Does},
+    frame::{
+        Edit,
+        keys::{self, Does},
+    },
     kit::{El, el, go, ib, ib_of, icon, scrolled_by, soft, tabs},
     look::{
         self,
@@ -67,7 +70,20 @@ fn restore(options: &'static [Choice], cx: &mut App) {
 impl Studio {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let frame = cx.model().frame.clone();
-        cx.observe(&frame, |_, _, cx| cx.notify()).detach();
+        cx.observe(&frame, |own, frame, cx| {
+            if frame.read(cx).edit.is_none() {
+                own.stop_keying(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        // As a window that is built again takes it along.
+        cx.on_release(|own, _| {
+            if own.keying.is_some() {
+                keys::stop_listening();
+            }
+        })
+        .detach();
         let places = choices::PARTS
             .iter()
             .map(|part| (part.id, cx.focus_handle()))

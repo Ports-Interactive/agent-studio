@@ -463,6 +463,53 @@ fn a_key_is_pressed_anew(cx: &mut TestAppContext) {
         (own(cx).keys["find"].as_str(), own(cx).zoom),
         ("Ctrl =", 1.1)
     );
+    // Once it has its own again, the app does by that key what it did.
+    let zoomed = |to: f64, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| look::change(cx, |own| own.zoom = to));
+        settle(cx);
+    };
+    zoomed(1., cx);
+    click("key/find/back", cx);
+    keys("ctrl-=", cx);
+    assert_eq!((own(cx).keys.get("find"), own(cx).zoom), (None, 1.1));
+    zoomed(1., cx);
+    // One that waits for a key goes with Customize, and the next key is the window's again.
+    click("key/find", cx);
+    cx.update(|_, cx| {
+        let frame = cx.model().frame.clone();
+        frame.update(cx, |frame, cx| {
+            frame.edit = None;
+            cx.notify();
+        });
+    });
+    settle(cx);
+    keys("ctrl-+", cx);
+    assert_eq!((own(cx).keys.get("find"), own(cx).zoom), (None, 1.1));
+}
+
+/// A Mac has Control beside Command, which is what Ctrl is elsewhere. And the system has the keys with that of
+/// Windows.
+#[test]
+fn a_key_is_told_with_all_that_is_held() {
+    use crate::frame::keys::said;
+    let press = |modifiers: Modifiers| {
+        said(&gpui_kit::Keystroke {
+            modifiers,
+            key: "l".to_owned(),
+            key_char: None,
+        })
+    };
+    let of = |control: bool, platform: bool| Modifiers {
+        control,
+        platform,
+        shift: true,
+        ..Modifiers::default()
+    };
+    assert_eq!(press(of(true, false)).as_deref(), Some("Ctrl Shift L"));
+    assert_eq!(press(of(false, true)), None);
+    frame::AS_ON_A_MAC.set(true);
+    assert_eq!(press(of(true, false)).as_deref(), Some("Control Shift L"));
+    assert_eq!(press(of(false, true)).as_deref(), Some("Ctrl Shift L"));
 }
 
 #[gpui_kit::test]

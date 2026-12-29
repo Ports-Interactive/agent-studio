@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AtlasTextureId, AtlasTile, BackdropBlur, Background, Bounds, ContentMask, Corners, Edges,
     GroupOpacity, HitboxId, Hsla, NativeViewId, Path, PathTiles, Pixels, Point, Radians,
-    ScaledPixels, Size, TimedTransformation, bounds_tree::BoundsTree, element_scale::ElementScale,
+    ScaledPixels, Size, TimedTransformation, Transformation, bounds_tree::BoundsTree,
+    element_scale::ElementScale,
     group_opacity::assign_slots,
 };
 use smallvec::SmallVec;
@@ -121,6 +122,9 @@ impl Scene {
     ) {
         sprite.animation = SpriteAnimationId(self.animations.len() as u32);
         animation.base_color = sprite.color;
+        if !self.replaying {
+            animation.around = self.element_scale;
+        }
         if self.try_insert_primitive(sprite.into()) {
             self.animations.push(animation);
         }
@@ -271,7 +275,7 @@ impl Scene {
             };
             let (bounds, epoch) = (animation.bounds, animation.epoch);
             let pose = animation.transformation.at(elapsed, epoch, bounds.size);
-            sprite.transformation = pose.into_matrix(bounds.center(), animation.scale_factor);
+            sprite.transformation = animation.matrix(pose);
             sprite.color = animation.base_color.opacity(pose.alpha_factor());
         }
     }
@@ -527,6 +531,8 @@ impl Scene {
                         if let Some(moved) = moved {
                             let scale = animation.scale_factor;
                             animation.bounds.origin += moved.by.map(|by| Pixels(by.0 / scale));
+                            animation.around =
+                                animation.around.map(|around| around.moved(moved.by));
                         }
                         self.insert_animated_sprite(*sprite, animation);
                     } else {
@@ -1484,6 +1490,8 @@ pub(crate) struct SpriteAnimation {
     epoch: Instant,
     base_color: Hsla,
     sprite_index: usize,
+    /// How what it is painted in is scaled.
+    around: Option<ElementScale>,
 }
 
 /// What of a scene its animations move in (`Scene::moving_part`).
@@ -1578,8 +1586,13 @@ impl SpriteAnimation {
         let pose = self
             .transformation
             .at(elapsed, self.epoch, self.bounds.size);
-        let matrix = pose.into_matrix(self.bounds.center(), self.scale_factor);
-        transformed(sprite.bounds, &matrix)
+        transformed(sprite.bounds, &self.matrix(pose))
+    }
+
+    /// The sprite's own matrix at `pose`, in what it is painted in.
+    fn matrix(&self, pose: Transformation) -> TransformationMatrix {
+        let own = pose.into_matrix(self.bounds.center(), self.scale_factor);
+        self.around.map_or(own, |around| around.matrix(own))
     }
 
     pub(crate) fn new(
@@ -1595,6 +1608,7 @@ impl SpriteAnimation {
             epoch,
             base_color: Hsla::default(),
             sprite_index: usize::MAX,
+            around: None,
         }
     }
 }
@@ -1868,6 +1882,46 @@ mod tests {
             .to(Transformation::scale(size(3., 3.)));
         let lies = bounds.map(|side| crate::px(side.0));
         (sprite, SpriteAnimation::new(moves, lies, 1., Instant::now()))
+    }
+
+    /// A mark that moves in what is scaled stays where that shows it, also as it is drawn as it was.
+    #[test]
+    fn a_mark_moves_within_the_scale_it_is_in() {
+        let at = |x: f32, y: f32| point(ScaledPixels(x), ScaledPixels(y));
+        let half = ElementScale::around(at(20., 0.), 0.5);
+        assert_eq!(half.moved(at(8., 2.)).point(at(48., 42.)), at(38., 22.));
+        let mut scene = Scene::default();
+        let (sprite, animation) = pulse(at(40., 40.));
+        scene.element_scale = Some(half);
+        scene.insert_animated_sprite(sprite, animation);
+        scene.element_scale = None;
+        scene.finish();
+        // Half of its second on it is twice as large, around its middle, which shows at 32.5, 22.5.
+        let lies = |scene: &mut Scene| {
+            scene.advance_animations(Duration::from_millis(500));
+            let sprite = scene.monochrome_sprites[0];
+            transformed(sprite.bounds, &sprite.transformation)
+        };
+        let due = |left: f32, top: f32| {
+            let side = ScaledPixels(10.);
+            Bounds::new(at(left, top), size(side, side))
+        };
+        let near = |one: Bounds<ScaledPixels>, other: Bounds<ScaledPixels>| {
+            let corner = one.origin - other.origin;
+            let far = (one.size.width - other.size.width).0.abs();
+            corner.x.0.abs() < 0.01 && corner.y.0.abs() < 0.01 && far < 0.01
+        };
+        assert!(near(lies(&mut scene), due(27.5, 17.5)));
+        let whole = 0..scene.paint_operations.len();
+        let clip = Bounds::new(
+            Point::default(),
+            size(ScaledPixels(100.), ScaledPixels(100.)),
+        );
+        let mut next = Scene::default();
+        let by = at(3., 4.);
+        next.replay_moved(whole, &scene, Some(SceneMove { by, clip }), None);
+        next.finish();
+        assert!(near(lies(&mut next), due(30.5, 21.5)));
     }
 
     #[test]

@@ -12,14 +12,31 @@ use crate::{
 pub(crate) struct ElementScale {
     pub(crate) scale: f32,
     offset: Point<ScaledPixels>,
+    /// Where what is scaled shows, which does not scale with it.
+    clip: Option<Bounds<ScaledPixels>>,
 }
 
 impl ElementScale {
     /// Scales by `scale` around `origin`.
-    fn around(origin: Point<ScaledPixels>, scale: f32) -> Self {
+    #[cfg(test)]
+    pub(crate) fn around(origin: Point<ScaledPixels>, scale: f32) -> Self {
+        Self::between(origin, origin, scale)
+    }
+
+    /// Scales by `scale` such that what lies at `from` shows at `to`.
+    pub(crate) fn between(from: Point<ScaledPixels>, to: Point<ScaledPixels>, scale: f32) -> Self {
         Self {
             scale,
-            offset: origin.map(|value| ScaledPixels(value.0 * (1.0 - scale))),
+            offset: to - from.map(|value| ScaledPixels(value.0 * scale)),
+            clip: None,
+        }
+    }
+
+    /// Shows what it scales within `clip` alone, which is told as it was before.
+    fn within(self, clip: Bounds<ScaledPixels>) -> Self {
+        Self {
+            clip: Some(clip),
+            ..self
         }
     }
 
@@ -28,6 +45,9 @@ impl ElementScale {
         Self {
             scale: self.scale * outer.scale,
             offset: outer.point(self.offset),
+            clip: self
+                .clip
+                .map(|bounds| outer.mask(ContentMask { bounds }).bounds),
         }
     }
 
@@ -50,8 +70,9 @@ impl ElementScale {
     }
 
     pub(crate) fn mask(&self, mask: ContentMask<ScaledPixels>) -> ContentMask<ScaledPixels> {
+        let bounds = self.bounds(mask.bounds);
         ContentMask {
-            bounds: self.bounds(mask.bounds),
+            bounds: self.clip.map_or(bounds, |clip| bounds.intersect(&clip)),
         }
     }
 
@@ -59,8 +80,25 @@ impl ElementScale {
         corners.map(|radius| self.length(*radius))
     }
 
+    /// Where what was laid out at `bounds` shows, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn shows(&self, bounds: Bounds<Pixels>, scale_factor: f32) -> Bounds<Pixels> {
+        let shown = self.bounds(bounds.scale(scale_factor));
+        shown.map(|side| Pixels(side.0 / scale_factor))
+    }
+
+    /// The same for what has moved so far, and what it scales around with it.
+    pub(crate) fn moved(self, by: Point<ScaledPixels>) -> Self {
+        let clip = self.clip.map(|clip| clip + by);
+        Self {
+            offset: self.offset + by.map(|by| ScaledPixels(by.0 * (1. - self.scale))),
+            clip,
+            ..self
+        }
+    }
+
     /// A sprite's own matrix, then this scale.
-    fn matrix(&self, matrix: TransformationMatrix) -> TransformationMatrix {
+    pub(crate) fn matrix(&self, matrix: TransformationMatrix) -> TransformationMatrix {
         let scale = self.scale;
         TransformationMatrix {
             rotation_scale: matrix
@@ -143,8 +181,8 @@ impl ElementScale {
 
 impl Window {
     /// Paints what `f` paints scaled by `scale` around `origin`, as CSS `scale` does: layout and
-    /// hit testing stay where they are. Text and paths are drawn at the size they are shown at,
-    /// rather than stretched. Scales inside one another multiply.
+    /// hit testing stay where they are, and so does what clips it. Text and paths are drawn at the size
+    /// they are shown at, rather than stretched. Scales inside one another multiply.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
     pub fn with_scale<R>(
@@ -153,7 +191,31 @@ impl Window {
         scale: f32,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        let around = ElementScale::around(origin.scale(self.scale_factor()), scale);
+        self.with_scale_between(origin, origin, scale, f)
+    }
+
+    /// The same with what was laid out at `from` shown at `to`, as CSS `transform` has it: what is looked at from
+    /// elsewhere needs not be laid out anew for that.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn with_scale_between<R>(
+        &mut self,
+        from: Point<Pixels>,
+        to: Point<Pixels>,
+        scale: f32,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let clip = self.snapped_content_mask().bounds;
+        let [here, there] = [from, to].map(|at| at.scale(self.scale_factor()));
+        let around = ElementScale::between(here, there, scale).within(clip);
+        // What clips it, told as what of it that leaves.
+        let mask = self.content_mask().bounds;
+        let before = |at: Point<Pixels>| from + (at - to).map(|far| far / scale);
+        let mask = match scale > 0. {
+            true => Bounds::from_corners(before(mask.origin), before(mask.bottom_right())),
+            false => mask,
+        };
+        self.content_mask_stack.push(ContentMask { bounds: mask });
         let outer = self.next_frame.scene.element_scale;
         self.next_frame.scene.element_scale = Some(match outer {
             Some(outer) => around.then(outer),
@@ -161,7 +223,31 @@ impl Window {
         });
         let result = f(self);
         self.next_frame.scene.element_scale = outer;
+        self.content_mask_stack.pop();
         result
+    }
+
+    /// Prepaints in `f` what is painted at another size or place than it is laid out at
+    /// ([`Self::with_scale_between`]), clipped by `bounds` alone: what clips it as it is painted does not lie
+    /// where it is laid out.
+    ///
+    /// This method should only be called as part of the prepaint phase of element drawing.
+    pub fn with_mask_of_its_own<R>(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_prepaint();
+        self.content_mask_stack.push(ContentMask { bounds });
+        let result = f(self);
+        self.content_mask_stack.pop();
+        result
+    }
+
+    /// How many times as large what is painted now shows as it was laid out.
+    pub fn painted_scale(&self) -> f32 {
+        let scale = self.next_frame.scene.element_scale;
+        scale.map_or(1., |scale| scale.scale)
     }
 
     /// Runs `f` with what it paints taken as it is: already placed and sized for the scale.
@@ -176,7 +262,9 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Scene, size};
+    use crate::{
+        Context, IntoElement, ParentElement, Render, Scene, Styled, canvas, div, fill, px, size,
+    };
 
     fn device(x: f32, y: f32) -> Point<ScaledPixels> {
         point(ScaledPixels(x), ScaledPixels(y))
@@ -202,6 +290,62 @@ mod tests {
         assert_eq!(half.point(device(20., 40.)), device(15., 30.));
         let twice = ElementScale::around(device(0., 0.), 2.);
         assert_eq!(half.then(twice).point(device(20., 40.)), device(30., 60.));
+    }
+
+    #[test]
+    fn what_lies_at_one_place_shows_at_another() {
+        let twice = ElementScale::between(device(10., 20.), device(100., 0.), 2.);
+        assert_eq!(twice.point(device(10., 20.)), device(100., 0.));
+        assert_eq!(twice.point(device(15., 30.)), device(110., 20.));
+        let same = ElementScale::between(device(10., 20.), device(4., 8.), 1.);
+        assert_eq!(same.point(device(10., 20.)), device(4., 8.));
+    }
+
+    #[test]
+    fn what_clips_it_stays_where_it_is() {
+        let at = |x: f32, y: f32, side: f32| Bounds {
+            origin: device(x, y),
+            size: size(ScaledPixels(side), ScaledPixels(side)),
+        };
+        let mask = |scale: ElementScale, bounds| scale.mask(ContentMask { bounds }).bounds;
+        let twice = ElementScale::around(device(0., 0.), 2.).within(at(0., 0., 50.));
+        assert_eq!(mask(twice, at(10., 10., 10.)), at(20., 20., 20.));
+        assert_eq!(mask(twice, at(20., 20., 90.)), at(40., 40., 10.));
+        // In another one it is where that shows it.
+        let half = ElementScale::around(device(0., 0.), 0.5);
+        assert_eq!(mask(twice.then(half), at(0., 0., 90.)), at(0., 0., 25.));
+    }
+
+    #[crate::test]
+    fn what_is_painted_larger_is_cut_as_what_it_is_in(cx: &mut crate::TestAppContext) {
+        struct Larger;
+
+        impl Render for Larger {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let draws = canvas(
+                    |_, _, _| {},
+                    |bounds, _, window, _| {
+                        window.with_scale(bounds.origin, 4., |window| {
+                            assert_eq!(window.painted_scale(), 4.);
+                            assert_eq!(window.content_mask().bounds.size, size(px(25.), px(10.)));
+                            window.paint_quad(fill(bounds, crate::red()));
+                        });
+                        assert_eq!(window.painted_scale(), 1.);
+                    },
+                );
+                let clips = div().w(px(100.)).h(px(40.)).overflow_hidden();
+                clips.child(draws.w(px(100.)).h(px(40.)))
+            }
+        }
+
+        let (_, cx) = cx.add_window_view(|_, _| Larger);
+        let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        let [quad] = quads.as_slice() else {
+            panic!("it paints one box");
+        };
+        assert_eq!(quad.bounds.size.width.0, 400. * scale);
+        assert_eq!(quad.content_mask.bounds.size.width.0, 100. * scale);
+        assert_eq!(quad.content_mask.bounds.size.height.0, 40. * scale);
     }
 
     #[test]

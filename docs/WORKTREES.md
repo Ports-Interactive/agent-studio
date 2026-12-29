@@ -244,8 +244,10 @@ neither.
 The branch made for it goes too unless it holds commits nothing else has. The folder goes whole or
 not at all, and no link in it is followed out of it. One that a program still uses is tried for 15
 seconds, and, when its chat is gone, again as the app next starts, unless a reply worked in it since or it
-holds work by then that nobody was asked about (`finish`). 1.x's window also has worktrees removed no chat works in as it starts, such as one that was made as
-the window closed, unless they hold work (`prune`). 2.0's does not ask for that yet.
+holds work by then that nobody was asked about (`finish`). As the app starts, worktrees no chat works in go too, such
+as one that was made as the window closed, unless they hold work or are less than an hour old (`prune`):
+1.x's window asks for that, and with 2.0's window or none the app does it by itself (`let_go` in
+`src-tauri/core/src/server/serve.rs`). A chat in History is still a chat, so its worktree stays.
 
 ## Other computers
 

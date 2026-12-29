@@ -3345,6 +3345,37 @@ mod tests {
         assert!(!folder.exists() && all(&stage.records()).is_empty());
     }
 
+    /// What the start of 2.0's window leaves to the app, as a server's does (`server::settle_for_window`).
+    #[tokio::test]
+    async fn a_windows_start_removes_what_no_chat_works_in() {
+        let Some(stage) = Stage::new() else { return };
+        let app = &stage.theater.app;
+        let mut made = Vec::new();
+        for _ in 0..4 {
+            let id = id();
+            let (path, own) = stage.chat(&id).await;
+            let reply = stage.replies(&id, &path, own.clone()).unwrap();
+            reply.await.unwrap().unwrap();
+            made.push((id, path, own));
+        }
+        let is_there = |chat: usize| Path::new(&made[chat].1).exists();
+        // The first chat is still there, the third left work, and the fourth began a moment ago.
+        stage.saves(&made[0].0, &made[0].1, &made[0].2);
+        std::fs::write(Path::new(&made[2].1).join("new.txt"), "new").unwrap();
+        for (id, ..) in &made[..3] {
+            let file = record_file(&stage.records(), id).unwrap();
+            let file = std::fs::File::options().write(true).open(file).unwrap();
+            let before = std::time::SystemTime::now() - Duration::from_secs(7200);
+            file.set_modified(before).unwrap();
+        }
+        crate::server::settle_for_window(app).await.unwrap();
+        stage.test.comes(|_| !is_there(1)).await;
+        // It goes through the records in no order, and has to look at the others too.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(is_there(0) && is_there(2) && is_there(3));
+        assert_eq!(all(&stage.records()).len(), 3);
+    }
+
     /// A second chat asks for the branch of the first just as that is deleted.
     #[tokio::test]
     async fn nobody_begins_with_a_worktree_that_is_going() {

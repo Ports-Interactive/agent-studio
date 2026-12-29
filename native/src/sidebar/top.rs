@@ -19,11 +19,11 @@ use crate::{
     },
     model::{HasModel, Place, Start},
     palette,
-    ui::{Drags as _, MACOS_BUTTONS},
+    ui::Drags as _,
     workflows,
 };
 use gpui_kit::{
-    App, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, SharedString,
+    App, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, Pixels, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window,
     accesskit::{Live, Role},
     div,
@@ -70,24 +70,29 @@ pub(super) fn plus(cx: &App) -> El {
         .press(|_, _, cx| composer::new_chat(Start::default(), cx))
 }
 
-/// The row atop the sidebar, whose free room moves the window.
-pub(super) fn top(cx: &App) -> El {
+/// The row atop the sidebar, whose free room moves the window. It begins `beside` macOS's own buttons, where they
+/// lie over it.
+pub(super) fn top(beside: f32, cx: &App) -> El {
     let whole = el("div.side-top").key("side-top").drags_window();
-    let whole = match MACOS_BUTTONS > 0. {
-        true => whole.style(format!("padding-left:{MACOS_BUTTONS}px")),
+    let whole = match beside > 0. {
+        true => whole.style(format!("padding-left:{beside}px")),
         false => whole,
     };
     let whole = whole.child(logo());
     let whole = match cx.own().side.find {
-        Find::Field => whole.child(
-            el("button.find")
-                .key("search")
-                .occlude()
-                .child(icon("search", 15.))
-                .child(el("span").child("Search or run"))
-                .child(el("kbd").child(keys::of(Does::Search, cx)))
-                .press(|_, window, cx| palette::toggle(window, cx)),
-        ),
+        Find::Field => {
+            let (says, with_key) = field_says(beside, cx);
+            whole.child(
+                el("button.find")
+                    .key("search")
+                    .says(format!("Search or run {}", keys::of(Does::Search, cx)))
+                    .occlude()
+                    .child(icon("search", 15.))
+                    .child(el("span").child(says))
+                    .children(with_key.then(|| el("kbd").child(keys::of(Does::Search, cx))))
+                    .press(|_, window, cx| palette::toggle(window, cx)),
+            )
+        }
         Find::Icon => {
             let mark = el("span.wordmark")
                 .child(el("b").child("agent"))
@@ -96,6 +101,30 @@ pub(super) fn top(cx: &App) -> El {
         }
     };
     whole.child(plus(cx))
+}
+
+/// What the field that finds everything says `beside` macOS's own buttons, and whether its key has room after
+/// that. Where they do not lie over the row it has room for all of it.
+fn field_says(beside: f32, cx: &App) -> (&'static str, bool) {
+    const ALL: &str = "Search or run";
+    const SHORT: &str = "Search";
+    /// What the mark, the plus, its icon and the gaps between all of them take of the row.
+    const OTHERS: f32 = 114.;
+    /// How wide a letter is at most, by the size of its text.
+    const LETTER: f32 = 0.6;
+    if beside == 0. {
+        return (ALL, true);
+    }
+    let look = cx.look();
+    let long = |words: &str, size: Pixels| words.chars().count() as f32 * LETTER * size.as_f32();
+    let key = long(&keys::of(Does::Search, cx), look.text_xs) + 8.;
+    let room = cx.own().side.width - beside - OTHERS;
+    let has = |words: &str, key: f32| long(words, look.text_base) + key <= room;
+    match () {
+        () if has(ALL, key) => (ALL, true),
+        () if has(SHORT, key) => (SHORT, true),
+        () => (SHORT, false),
+    }
 }
 
 /// The chats of Active by what they do, each with its light, and nothing for those that have nothing new. And

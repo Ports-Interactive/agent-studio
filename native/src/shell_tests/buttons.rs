@@ -661,3 +661,111 @@ fn the_tabs_beside_a_workflow_give_way_to_them(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// macOS draws the window's own buttons itself, over whatever stands at the upper left: the list, the prints
+/// alone, the tabs or the head of the page. In every arrangement and at every zoom that begins beside them and
+/// no further off than it must, and they are in the middle of its row.
+#[gpui_kit::test]
+fn those_of_macos_have_room_in_every_arrangement(cx: &mut TestAppContext) {
+    /// How large they are and how far from one another each begins on macOS 26, whose are the largest.
+    const SIDE: f32 = 16.;
+    const APART: f32 = 23.;
+    frame::mac_buttons::AS_THERE.set(true);
+    let world = workspace("world");
+    let chat = name(&world, "/tide");
+    let (_, cx) = open(world, Place::Chat(chat.clone()), cx);
+    cx.simulate_resize(size(px(1294.), px(860.)));
+    let checks = |says: &str, first: &str, cx: &mut VisualTestContext| {
+        settle(cx);
+        let (at, zoom) = cx.update(|window, cx| {
+            let at = frame::mac_buttons::place(window, cx);
+            (at.expect(says), window.content_zoom())
+        });
+        let middle = (at.y.as_f32() + SIDE / 2.) / zoom;
+        for button in 0..3 {
+            let left = at.x.as_f32() + APART * button as f32;
+            // Beneath the second goes down the edge that makes the rail wider.
+            if button == 1 && says.starts_with("rail at the left") {
+                continue;
+            }
+            for x in [0., SIDE] {
+                // The pointer goes by points of the screen.
+                let here = point(px(left + x), px(middle * zoom));
+                assert_eq!(
+                    area(here, cx),
+                    Some(WindowControlArea::Drag),
+                    "{says}: {here:?}"
+                );
+            }
+        }
+        let ends = (at.x.as_f32() + APART * 2. + SIDE) / zoom;
+        let first = place(first, cx).unwrap_or_else(|| panic!("{says}: no {first}"));
+        let beside = first.left().as_f32() - ends;
+        if first.top().as_f32() < middle {
+            assert!(
+                (0. ..=20.).contains(&beside),
+                "{says}: {beside} beside them"
+            );
+            let off = first.center().y.as_f32() - middle;
+            assert!(off.abs() <= 1., "{says}: {off} off the middle of its row");
+        } else {
+            // The prints of the rail begin beneath them.
+            let below = first.top().as_f32() - middle - SIDE / 2. / zoom;
+            assert!((4. ..=20.).contains(&below), "{says}: {below} below them");
+        }
+    };
+    for (kind, at) in [
+        ("list", "left"),
+        ("rail", "left"),
+        ("hidden", "left"),
+        ("list", "right"),
+        ("rail", "right"),
+    ] {
+        for (tabs, own, page) in [
+            (true, "inset", Place::Chat(chat.clone())),
+            (true, "full", Place::Now),
+            (false, "inset", Place::Chat(chat.clone())),
+            (false, "full", Place::Chat(chat.clone())),
+            (false, "inset", Place::Now),
+        ] {
+            cx.update(|_, cx| {
+                look::set("side.kind", kind, cx);
+                look::set("side.at", at, cx);
+                look::set("top.tabs", tabs, cx);
+                look::set("frame", own, cx);
+            });
+            cx.update(|_, cx| go(page.clone(), cx));
+            // Larger, as usual and smaller, for the first of them.
+            let zooms: &[Option<bool>] = match tabs && own == "inset" {
+                true => &[None, Some(true), Some(false), Some(false)],
+                false => &[None],
+            };
+            for zoom in zooms.iter().copied() {
+                cx.update(|_, cx| look::step_zoom(zoom, cx));
+                let first = match (kind, at) {
+                    ("list" | "rail", "left") => "brand",
+                    ("hidden", _) => "to-list",
+                    _ if tabs => "tabs-strip",
+                    _ if page.is_chat() => "project",
+                    _ => "head/title",
+                };
+                let says =
+                    format!("{kind} at the {at}, tabs {tabs}, {own}, {page:?}, zoom {zoom:?}");
+                checks(&says, first, cx);
+            }
+            cx.update(|_, cx| look::step_zoom(None, cx));
+        }
+    }
+    // Filling the screen it has none, and what stood beside them takes their room.
+    cx.update(|_, cx| {
+        look::set("side.kind", "list", cx);
+        look::set("side.at", "left", cx);
+    });
+    settle(cx);
+    let beside = place("brand", cx).expect("the mark").left();
+    cx.update(|window, _| window.toggle_fullscreen());
+    settle(cx);
+    cx.update(|window, cx| assert_eq!(frame::mac_buttons::place(window, cx), None));
+    let alone = place("brand", cx).expect("the mark").left();
+    assert!(beside - alone > px(60.), "{beside} and then {alone}");
+}

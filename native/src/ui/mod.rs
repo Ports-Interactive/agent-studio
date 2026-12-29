@@ -75,7 +75,7 @@ pub use slider::value_slider;
 pub use spoken::spoken;
 use std::collections::BTreeMap;
 pub use suggestions::Offered;
-pub use title_bar::{Drags, MACOS_BUTTONS};
+pub use title_bar::Drags;
 pub use touch::{Touch, Touchable, Touching, touch};
 pub use tracks::container_width_of;
 

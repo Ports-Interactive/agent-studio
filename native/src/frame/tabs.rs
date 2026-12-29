@@ -10,7 +10,7 @@ mod out;
 mod strip;
 
 use self::moves::{Held, Laid, Stays};
-use super::{Fit, window_keys};
+use super::{Fit, mac_buttons, window_keys};
 use crate::{
     composer, customize, frame,
     kit::{self, Child, El, el, ib, icon, item, menu_here, print, standing},
@@ -354,14 +354,21 @@ impl TopTabs {
             .h_full()
             .min_w(px(0.));
         let fit = Fit::of(window);
+        let beside = mac_buttons::beside_page(window, cx);
         let of = (
             standing(cx),
             fit.wide.to_bits(),
             fit.high.to_bits(),
             window.is_maximized(),
+            beside.to_bits(),
         );
         let of = made_of(of);
-        customize::part(el("div.toptabs").key("tabs"), "tabs", 0, true)
+        let bar = el("div.toptabs").key("tabs");
+        let bar = match beside > 0. {
+            true => bar.style(format!("padding-left:{beside}px")),
+            false => bar,
+        };
+        customize::part(bar, "tabs", 0, true)
             .drags_window()
             .put(own.clone().cached_while(fills, of))
     }

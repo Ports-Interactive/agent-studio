@@ -4,10 +4,11 @@
 //! each chat's side panel shows, and what lies over the page in a narrow window. `shell.rs` draws it.
 mod head;
 pub mod keys;
+pub mod mac_buttons;
 mod tabs;
 mod window_keys;
 
-pub use head::{head_of, page_head, page_head_beneath};
+pub use head::{clear, head_of, page_head, page_head_beneath};
 pub use tabs::{TopTabs, to_list};
 pub use window_keys::window_keys;
 

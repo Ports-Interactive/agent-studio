@@ -22,7 +22,7 @@ use crate::{
 };
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Render, Window,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Pixels, Point, Render, Window,
 };
 
 /// How wide the sidebar was made at first, and the least it can be: narrower, it shows prints alone.
@@ -38,6 +38,8 @@ pub struct Shell {
     /// What Customize lays over the window.
     over: Entity<Over>,
     focus: FocusHandle,
+    /// Where macOS draws the window's own buttons.
+    buttons: Option<Point<Pixels>>,
 }
 
 impl Shell {
@@ -77,6 +79,7 @@ impl Shell {
             studio: cx.new(Studio::new),
             over: cx.new(Over::new),
             focus: cx.focus_handle(),
+            buttons: None,
         }
     }
 
@@ -154,6 +157,7 @@ impl Render for Shell {
         look::goes_by_edges(cx);
         keys::follow(cx);
         self.shown.update(cx, |shown, cx| shown.turn(window, cx));
+        frame::mac_buttons::follow(&mut self.buttons, window, cx);
         let (fit, own) = (Fit::of(window), cx.own());
         customize::note_fit(fit);
         let (deep, drawer, editing, picking) = {

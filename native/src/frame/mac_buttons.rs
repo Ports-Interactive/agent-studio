@@ -1,0 +1,128 @@
+//! The window's own buttons on macOS, which the system draws at its upper left over whatever stands there: the
+//! list, the prints alone, the tabs or the head of the page, as the window is arranged. That keeps clear of
+//! them, and they stand in the middle of its row. In full screen they are away, and so is their room.
+use super::{Fit, RAIL, tabbed};
+use crate::{
+    look::{
+        HasLook,
+        arranged::{self, Edge, SideKind},
+    },
+    model::HasModel,
+};
+use gpui_kit::{App, Pixels, Point, Window, point, px};
+
+/// Where the first begins, how far the last reaches with the room beside it, and half of how high they are.
+/// These are points of the screen: a window that is zoomed has buttons of the usual size.
+const LEFT: f32 = 18.;
+const REACH: f32 = 88.;
+const HALF: f32 = 8.;
+/// What the rail leaves free beneath them.
+const BENEATH: f32 = 8.;
+
+#[cfg(test)]
+thread_local! {
+    /// Has a test see the window as it is on macOS, wherever that runs.
+    pub static AS_THERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn is_there() -> bool {
+    #[cfg(test)]
+    if AS_THERE.get() {
+        return true;
+    }
+    cfg!(target_os = "macos")
+}
+
+/// How far from the window's left they reach, in its own pixels, or nothing where there are none.
+fn reach(window: &Window) -> Option<f32> {
+    let shows = is_there() && !window.is_fullscreen();
+    shows.then(|| REACH / window.content_zoom())
+}
+
+/// Whether the list stands at the window's left, and none of the page does.
+fn lists(window: &Window, cx: &App) -> bool {
+    let (side, frame) = (cx.own().side.clone(), cx.model().frame.read(cx));
+    match (Fit::of(window).phone(), side.kind) {
+        (true, _) => !frame.deep,
+        (false, SideKind::Hidden) => frame.drawer && side.at == Edge::Left,
+        (false, kind) => kind == SideKind::List && side.at == Edge::Left,
+    }
+}
+
+/// How far below the window's edge the middle of the row lies that stands at its upper left (`.side`,
+/// `.toptabs`, `.sheet` and `.head` in the stylesheets).
+fn middle(window: &Window, cx: &App) -> f32 {
+    let full = cx.own().frame == arranged::Frame::Full;
+    match (Fit::of(window).phone(), lists(window, cx)) {
+        (true, _) => 26.,
+        (false, true) => 30.,
+        (false, false) if tabbed(window, cx) => {
+            if full {
+                20.
+            } else {
+                23.5
+            }
+        }
+        (false, false) if full => 23.,
+        (false, false) => 30.,
+    }
+}
+
+/// Where the system is to draw them, or nothing where it draws none.
+pub fn place(window: &Window, cx: &App) -> Option<Point<Pixels>> {
+    reach(window)?;
+    let middle = middle(window, cx) * window.content_zoom();
+    Some(point(px(LEFT), px((middle - HALF).max(0.).round())))
+}
+
+/// Has them drawn in the middle of the row that is beneath them now. They stand at `last`.
+pub fn follow(last: &mut Option<Point<Pixels>>, window: &mut Window, cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    fn draws(at: Point<Pixels>, window: &mut Window) {
+        window.set_traffic_light_position(at);
+    }
+    #[cfg(not(target_os = "macos"))]
+    fn draws(_: Point<Pixels>, _: &mut Window) {}
+    let Some(at) = place(window, cx).filter(|at| *last != Some(*at)) else {
+        return;
+    };
+    *last = Some(at);
+    // Never while the window is drawn.
+    window.defer(cx, move |window, _| draws(at, window));
+}
+
+/// How far from its own left the first row of the list begins for them, or 0 where they are not over it.
+pub fn beside_list(window: &Window, cx: &App) -> f32 {
+    let over = lists(window, cx) || Fit::of(window).phone();
+    reach(window).filter(|_| over).unwrap_or_default()
+}
+
+/// How far from the window's edge the prints of the rail begin for them, or 0 where they are not over it.
+pub fn above_rail(window: &Window, cx: &App) -> f32 {
+    let over = cx.own().side.at == Edge::Left && reach(window).is_some();
+    match over {
+        true => middle(window, cx) + HALF / window.content_zoom() + BENEATH,
+        false => 0.,
+    }
+}
+
+/// How far from its own left what stands atop the page begins for them, be that the tabs or its head, or 0 where
+/// they are not over it. A list that lies over the page for a moment moves nothing in it.
+pub fn beside_page(window: &Window, cx: &App) -> f32 {
+    let Some(reach) = reach(window) else {
+        return 0.;
+    };
+    let (own, tabbed) = (cx.own(), tabbed(window, cx));
+    let phone = Fit::of(window).phone();
+    let begins = match own.side.kind {
+        _ if phone => 0.,
+        SideKind::List if own.side.at == Edge::Left => return 0.,
+        SideKind::Rail if own.side.at == Edge::Left => RAIL,
+        // The tabs begin at the edge of the window, and the sheet stands off it.
+        _ if tabbed || own.frame == arranged::Frame::Full => 0.,
+        _ => 7.,
+    };
+    // The button that shows the list reaches out of the head it begins (`.head > .ib:first-child`).
+    let out = !tabbed && (phone || own.side.kind == SideKind::Hidden);
+    (reach - begins + if out { 8. } else { 0. }).max(0.)
+}

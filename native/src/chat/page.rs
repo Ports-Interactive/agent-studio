@@ -327,6 +327,7 @@ impl Render for ChatPage {
                 id.clone(),
                 (fit.phone(), fit.slim()),
                 frame::tabbed(window, cx),
+                frame::mac_buttons::beside_page(window, cx).to_bits(),
                 window.is_maximized(),
                 cx.has_active_drag(),
             );

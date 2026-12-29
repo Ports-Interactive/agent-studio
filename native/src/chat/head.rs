@@ -319,6 +319,10 @@ fn drawn(
     let bar = customize::bar(Bar::Head, runs.chain(own).collect(), cx);
     let back = (!tabbed).then(|| to_list(window, cx)).flatten();
     let whole = el("header.head").key("chat/head");
+    let whole = match tabbed {
+        true => whole,
+        false => frame::clear(whole, window, cx),
+    };
     customize::part(whole, "header", 0, true)
         .drags_window()
         .children(back.map(reached))

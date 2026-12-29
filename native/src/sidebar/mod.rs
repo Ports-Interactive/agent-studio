@@ -237,7 +237,13 @@ impl Sidebar {
         let stage = self.stage.clone();
         let list = el("div.scroll").child(el("div.rows").children(pegs));
         let list = list.lies(move |bounds, _, _| stage.borrow_mut().rail = Some(bounds));
-        self.lies(customize::part(el("aside.side.rail"), "sidebar", 0, true))
+        let whole = el("aside.side.rail");
+        let above = frame::mac_buttons::above_rail(window, cx);
+        let whole = match above > 0. {
+            true => whole.style(format!("padding-top:{above}px")),
+            false => whole,
+        };
+        self.lies(customize::part(whole, "sidebar", 0, true))
             .drags_window()
             .child(top::logo())
             .child(top::find_button(cx))
@@ -271,18 +277,19 @@ impl Sidebar {
     }
 }
 
-/// What stands atop the list, `wide` wide: drawn again as something it reads changes, and with each minute,
-/// since lights tell how much of a wait is left.
+/// What stands atop the list, `wide` wide: drawn again as something it reads changes or `of` does, and with each
+/// minute, since lights tell how much of a wait is left.
 fn atop(
     name: &'static str,
     wide: Pixels,
+    of: u32,
     draw: impl Fn(&mut App) -> El + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> Child {
     let minute = cx.now() / 60_000;
     let draw = move |_: &mut Window, cx: &mut App| draw(cx).into_any_element();
-    kept(name, name, wide, minute, draw, window, cx)
+    kept(name, name, wide, (minute, of), draw, window, cx)
 }
 
 impl Render for Sidebar {
@@ -309,11 +316,19 @@ impl Render for Sidebar {
             cx,
         );
         let tab = self.tab.clone();
-        let top = atop("sidebar/top", inner, |cx| top::top(cx), window, cx);
+        let beside = frame::mac_buttons::beside_list(window, cx);
+        let top = atop(
+            "sidebar/top",
+            inner,
+            beside.to_bits(),
+            move |cx| top::top(beside, cx),
+            window,
+            cx,
+        );
         let lights = own.side.lights;
-        let lights = lights.then(|| atop("sidebar/lights", inner, top::fleet, window, cx));
+        let lights = lights.then(|| atop("sidebar/lights", inner, 0, top::fleet, window, cx));
         let tabs = move |cx: &mut App| top::row_of_lists(&tab, cx);
-        let tabs = atop("sidebar/lists", inner, tabs, window, cx);
+        let tabs = atop("sidebar/lists", inner, 0, tabs, window, cx);
         // Drawn again only as what is in it changes, not with what is around it.
         let fills = StyleRefinement::default().w_full().flex_1().min_h(px(0.));
         let list = self.list.clone().cached_while(fills, standing(cx));

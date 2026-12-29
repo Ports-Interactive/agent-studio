@@ -14,6 +14,7 @@ mod table;
 #[cfg(test)]
 pub mod tests;
 mod tidy;
+mod web;
 mod words;
 
 pub use state::files;
@@ -28,8 +29,8 @@ use crate::{
 };
 use data::Look;
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, Pixels, Render,
-    ScrollHandle, SharedString, Task, Window,
+    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    Pixels, Render, ScrollHandle, SharedString, Task, Window,
 };
 use state::{Files, View};
 use std::time::Duration;
@@ -39,6 +40,8 @@ const EVERY: Duration = Duration::from_millis(1_200);
 
 pub struct ContextView {
     files: Entity<Files>,
+    /// Made as it is first looked at, and as its reader left it from then on.
+    web: Option<Entity<web::Web>>,
     /// The page shows once what it is about is known, or after a moment.
     awaited: Option<Awaited>,
     _asks: Task<()>,
@@ -71,6 +74,7 @@ impl ContextView {
         files.update(cx, |files, cx| files.turns(cx));
         Self {
             files,
+            web: None,
             awaited,
             _asks: asks,
         }
@@ -125,6 +129,7 @@ impl ContextView {
                 (Some(View::Starts), "Starts".into(), None),
                 (Some(View::Table), "Files".into(), None),
                 (Some(View::Map), "Map".into(), None),
+                (Some(View::Web), "Web".into(), None),
             ];
             let shown = (!files.tidies).then_some(files.view);
             let own = self.files.clone();
@@ -187,6 +192,12 @@ impl ContextView {
             (_, _, View::Starts) => starts::draw(&files, &look, window, cx),
             (_, _, View::Table) => table::draw(&files, &look, window, cx),
             (_, _, View::Map) => map::draw(&files, &look, wide.as_f32(), window, cx),
+            (_, _, View::Web) => {
+                let web = self
+                    .web
+                    .get_or_insert_with(|| cx.new(|cx| web::Web::new(&files, cx)));
+                web::draw(web)
+            }
         };
         let drafts = drafts(&files, &look, cx);
         own.children(error.map(danger))

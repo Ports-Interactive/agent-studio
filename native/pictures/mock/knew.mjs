@@ -1,4 +1,4 @@
-// A chat whose replies used skills and memories, for the line under each and the Memory tab (docs/REVAMP.md): one that
+// A chat whose replies used skills and memories, for the line under each and what that leads to (docs/REVAMP.md): one that
 // used a skill, wrote and opened some, and one that only opened. The design's own page has none, so the window alone is
 // pictured (window.mjs); how it looks was picked on 2026-12-27 from a page of ways drawn over real replies.
 const FOLDER = 'C:\\Projects\\tidepool';
@@ -87,6 +87,8 @@ export function chat(of) {
 /** What its computer has of these files. */
 export const answers = (world) => ({
   ...world.answers,
+  // The record of its CLI is gone.
+  manage_context_files: { $by: [[{ request: { op: 'history' } }, null]] },
   manage_memories: {
     $files: {
       ...Object.fromEntries(Object.entries(MEMORIES).map(([name, [about, body]]) => [kept(name), file(kept(name), about, body)])),

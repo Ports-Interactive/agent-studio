@@ -108,7 +108,7 @@ fn names<'a>(all: impl Iterator<Item = &'a SharedString>) -> String {
 
 /// Shows what the reply knew in the side panel, or one of these.
 fn shows(at: At) -> impl Fn(&crate::kit::Press, &mut Window, &mut App) + 'static {
-    move |_, _, cx| frame::show_in_panel(Tab::Memory, Some(at.clone()), cx)
+    move |_, _, cx| frame::show_in_panel(Tab::Context, Some(at.clone()), cx)
 }
 
 /// What leads to the memories the reply only opened, and how many they are in words.
@@ -153,14 +153,23 @@ fn named(of: &Of, known: &Known) -> Vec<El> {
         Some(at) => format!("{what}, {}", moment_name(at)),
         None => what.to_owned(),
     };
-    for (at, skill) in known.skills.iter().enumerate() {
+    let called = known::names_of(known.skills.iter());
+    // Two that nothing tells apart are two all the same.
+    let nth = |name: &str, at: usize| {
+        let before = known.skills[..at].iter();
+        match before.filter(|own| own.name == name).count() {
+            0 => String::new(),
+            before => format!("/{before}"),
+        }
+    };
+    for (at, (skill, name)) in known.skills.iter().zip(called).enumerate() {
         all.push(
             el("button")
-                .key(of.key(format_args!("after/skill/{}", skill.name)))
+                .key(of.key(format_args!("after/skill/{name}{}", nth(&skill.name, at))))
                 .title(when("Skill", skill.at))
                 .children((at == 0).then(|| icon("sparkles", 14.)))
-                .child(el("span").child(skill.name.clone()))
-                .press(shows(at_skill(&of.message, &skill.name))),
+                .child(el("span").child(name))
+                .press(shows(at_skill(&of.message, &skill.named()))),
         );
     }
     let wrote: Vec<&Written> = known.named().collect();

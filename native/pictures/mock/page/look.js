@@ -13,7 +13,7 @@ const DEFAULT = {
   head: ['pr', 'archive', 'more', 'panel'], headProject: true,
   chat: { width: 'normal', mine: 'bubble', marks: 'print', work: 'read', live: 'card', thoughts: 'plain', folds: 'steps', strip: true },
   composer: 'tall', tools: ['plus', 'templates'], engine: 'one', limits: 'line', fable: 'always',
-  panel: { open: true, at: 'right', width: 400, high: 320, made: { width: 400, high: 320 } }, tabs: ['work', 'changes', 'memory', 'results', 'details'], tiles: ['context', 'limits', 'time', 'changes'],
+  panel: { open: true, at: 'right', width: 400, high: 320, made: { width: 400, high: 320 } }, tabs: ['work', 'changes', 'context', 'results', 'details'], tiles: ['context', 'limits', 'time', 'changes'],
   now: { kind: 'columns', computer: true, accounts: true, feed: true },
   foot: ['meters', 'usage', 'gap', 'settings'],
   game: 0,
@@ -119,7 +119,7 @@ const PIECES = {
   customize: { name: 'Customize', icon: 'paintbrush', in: ['foot', 'head'] },
   gap: { name: 'Space', icon: 'minus', in: ['foot'] },
 };
-const TABS = { work: { name: 'Work', icon: 'activity' }, changes: { name: 'Changes', icon: 'file-pen' }, memory: { name: 'Memory', icon: 'brain' }, results: { name: 'Results', icon: 'package' }, details: { name: 'Details', icon: 'info' } };
+const TABS = { work: { name: 'Work', icon: 'activity' }, changes: { name: 'Changes', icon: 'file-pen' }, context: { name: 'Context', icon: 'database' }, results: { name: 'Results', icon: 'package' }, details: { name: 'Details', icon: 'info' } };
 const LISTS = { chats: { name: 'Chats', icon: 'message-square' }, history: { name: 'History', icon: 'rotate-ccw-clock' }, screens: { name: 'Screens', icon: 'layout-dashboard' }, flows: { name: 'Workflows', icon: 'workflow' } };
 const TILES = { context: { name: 'Context', icon: 'database' }, limits: { name: 'Limits', icon: 'gauge' }, time: { name: 'Time', icon: 'clock' }, changes: { name: 'Changes', icon: 'file-pen' } };
 

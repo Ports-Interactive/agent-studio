@@ -8,7 +8,7 @@ mod limits;
 mod tests;
 mod tiles;
 
-pub use context::context;
+pub use context::{Fill, Line, compact_at};
 pub use limits::limits;
 pub use tiles::{context as context_tile, limits as limits_tile};
 
@@ -43,6 +43,8 @@ pub struct Shown {
     now: Millis,
     context: Meter,
     room: Room,
+    /// All the model of the next message can hold.
+    window: Option<f64>,
     /// The limits its account reports, which wait as Checking… while a first reading is under way.
     limits: Vec<Limit>,
     /// The account can be asked now.
@@ -101,6 +103,14 @@ impl Shown {
         };
         let context = meter::meter(messages, &settings, window);
         let room = meter::room(messages, &settings, &context);
+        // As its last reply had it, whose agent may count against less.
+        let replies = messages.iter().rev().filter(|own| own.is_reply());
+        let mut replies = replies.filter(|own| {
+            let with = own.settings.as_ref();
+            with.is_some_and(|with| with.model == settings.model)
+        });
+        let said = replies.find_map(|own| own.usage.as_ref()?.context_window);
+        let window = said.or(window.listed).or(context.capacity);
 
         let usage = usage.read(cx);
         let uses = id.as_ref().and_then(|id| usage.estimate().by_chat.get(id));
@@ -144,6 +154,7 @@ impl Shown {
             now,
             context,
             room,
+            window,
             ready,
         })
     }

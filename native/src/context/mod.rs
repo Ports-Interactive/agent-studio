@@ -42,7 +42,7 @@ pub fn tokens_of(inventory: &Inventory) -> f64 {
 /// dialog until it begins.
 pub fn open(cx: &mut App) {
     match cx.model().nav.read(cx).chat().cloned() {
-        Some(chat) => crate::panel::show_details(&chat, cx),
+        Some(chat) => crate::panel::show_context(&chat, cx),
         None => fresh::show(cx),
     }
 }

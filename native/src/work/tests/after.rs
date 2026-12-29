@@ -103,7 +103,7 @@ fn a_reply_that_only_opened_memories_counts_them_in_its_line(cx: &mut TestAppCon
     assert!(!shown.has(&format!("{REPLY}/knew")), "nothing is named");
     shown.click(&format!("{REPLY}/after/read"));
     let at = frame::At::of("reply", REPLY);
-    assert_eq!(panel(&mut shown), (Tab::Memory, Some(at)));
+    assert_eq!(panel(&mut shown), (Tab::Context, Some(at)));
 }
 
 #[gpui_kit::test]
@@ -136,7 +136,12 @@ fn the_skills_and_memories_it_used_stand_below_by_name(cx: &mut TestAppContext) 
         ("wrote", frame::At::of("reply", REPLY)),
     ] {
         shown.click(&format!("{REPLY}/after/{part}"));
-        assert_eq!(panel(&mut shown), (Tab::Memory, Some(at)), "{part}");
+        assert_eq!(panel(&mut shown), (Tab::Context, Some(at)), "{part}");
+        // What opens lies where the chat is.
+        shown
+            .cx
+            .update(|_, cx| frame::show_in_panel(Tab::Context, None, cx));
+        settle(shown.cx);
     }
 }
 

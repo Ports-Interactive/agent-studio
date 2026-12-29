@@ -239,6 +239,55 @@ fn the_pointer_on_what_is_in_an_element_is_on_that_too(cx: &mut TestAppContext) 
     assert_eq!(signs(cx), 1, "Copy goes as the pointer is on the bar");
 }
 
+/// As in a page: what answers no pointer leaves it to what lies beneath, for as long as it does, and is on it no more. The
+/// keyboard reaches it all the same.
+#[gpui_kit::test]
+fn what_answers_no_pointer_leaves_it_to_what_lies_beneath(cx: &mut TestAppContext) {
+    let (pressed, passed) = (Rc::new(Cell::new("")), Rc::new(Cell::new(false)));
+    let (own, is_passed) = (pressed.clone(), passed.clone());
+    let (_, cx) = window(
+        move |_, _, _| {
+            let both = ["beneath", "over"].map(|name| {
+                let pressed = own.clone();
+                let events = if name == "over" && is_passed.get() {
+                    "none"
+                } else {
+                    "auto"
+                };
+                let lies = "position:absolute;left:10px;top:10px;width:90px;height:30px";
+                let line = el("button.line").key(name).child(name);
+                let line = line.style(format!("{lies};pointer-events:{events}"));
+                line.press(move |_, _, _| pressed.set(name))
+            });
+            both.map(Child::from).into()
+        },
+        cx,
+    );
+    let on = place("over", cx).unwrap().center();
+    let lit =
+        |cx: &mut VisualTestContext| cx.update(|window, _| window.rendered_scene().quads.len());
+    does([moves(away(), false)], cx);
+    let none = lit(cx);
+    for (is_passed, wants) in [(false, "over"), (true, "beneath"), (false, "over")] {
+        // The pointer rests on both as that changes.
+        does([moves(on, false)], cx);
+        passed.set(is_passed);
+        settle(cx);
+        does([presses(on, 1), lets_go(on, 1)], cx);
+        assert_eq!(pressed.take(), wants);
+        does([moves(away(), false)], cx);
+        assert_eq!(lit(cx), none, "{is_passed}");
+    }
+    passed.set(true);
+    settle(cx);
+    let mut by_keys = [0, 1].map(|_| {
+        crate::testing::keys("tab enter", cx);
+        pressed.take()
+    });
+    by_keys.sort_unstable();
+    assert_eq!(by_keys, ["beneath", "over"]);
+}
+
 /// The same of what lies in an element and stops every press, or all but the wheel.
 #[gpui_kit::test]
 fn what_stops_the_pointer_leaves_it_to_what_it_stands_in(cx: &mut TestAppContext) {

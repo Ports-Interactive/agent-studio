@@ -82,7 +82,7 @@ pub fn sliding(
 }
 
 /// As `sliding`, though not drawn again as the entities of `of` change (`kept_but_for`).
-fn sliding_but_for(
+pub fn sliding_but_for(
     name: &'static str,
     id: impl Into<ElementId>,
     width: Pixels,

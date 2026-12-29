@@ -215,11 +215,21 @@ public static class HiddenDesktop {
       return chain.ToArray();
     });
   }
+  // The window at a point of the screen. Where it has to be one of a process it fails for any other: another
+  // program may have opened something over that point.
+  static IntPtr WindowAt(Spot spot, int process) {
+    int owner;
+    var at = WindowFromPoint(spot);
+    GetWindowThreadProcessId(at, out owner);
+    if (process == 0 || owner == process) return at;
+    var found = Describe(at);
+    throw new Exception("\"" + found["title"] + "\" (" + found["class"] + ") of process " + owner + " lies over the point.");
+  }
   // A click of the left button at a point of the screen, sent to the window there as Windows
-  // sends a click: what lies over the point takes it.
-  public static Hashtable Click(int x, int y) {
+  // sends a click: what lies over the point takes it, or nothing does where that is not of the process.
+  public static Hashtable Click(int x, int y, int process) {
     return There(() => {
-      var at = WindowFromPoint(new Spot { X = x, Y = y });
+      var at = WindowAt(new Spot { X = x, Y = y }, process);
       var spot = new Spot { X = x, Y = y };
       ScreenToClient(at, ref spot);
       var place = new IntPtr((spot.Y << 16) | (spot.X & 0xFFFF));
@@ -241,6 +251,47 @@ public static class HiddenDesktop {
       Thread.Sleep(60);
       PostMessage(at, 0x0202, IntPtr.Zero, place); // WM_LBUTTONUP
       return told;
+    });
+  }
+  // The window the left button was pressed in and is still down, which hears of the pointer until it is
+  // let go of, wherever that goes, and where the pointer was last.
+  static IntPtr held = IntPtr.Zero;
+  static Spot pointer;
+  static IntPtr Into(IntPtr window, int x, int y) {
+    var spot = new Spot { X = x, Y = y };
+    ScreenToClient(window, ref spot);
+    return new IntPtr((spot.Y << 16) | (spot.X & 0xFFFF));
+  }
+  // Moves the pointer to a point of the screen in so many steps, with what was taken there.
+  public static bool Move(int x, int y, int steps) {
+    return There(() => {
+      var from = pointer;
+      for (var step = 1; step <= steps; step++) {
+        pointer = new Spot { X = from.X + (x - from.X) * step / steps, Y = from.Y + (y - from.Y) * step / steps };
+        var at = held != IntPtr.Zero ? held : WindowFromPoint(pointer);
+        PostMessage(at, 0x0200, new IntPtr(held != IntPtr.Zero ? 1 : 0), Into(at, pointer.X, pointer.Y)); // WM_MOUSEMOVE, MK_LBUTTON
+        Thread.Sleep(16);
+      }
+      return true;
+    });
+  }
+  // Presses the left button at a point of the screen, where a window of the process lies, and keeps it down
+  // until Drop.
+  public static bool Take(int x, int y, int process) {
+    Move(x, y, 1);
+    return There(() => {
+      Thread.Sleep(100);
+      held = WindowAt(pointer, process);
+      PostMessage(held, 0x0201, new IntPtr(1), Into(held, x, y)); // WM_LBUTTONDOWN, MK_LBUTTON
+      return true;
+    });
+  }
+  public static bool Drop() {
+    return There(() => {
+      if (held == IntPtr.Zero) return false;
+      PostMessage(held, 0x0202, IntPtr.Zero, Into(held, pointer.X, pointer.Y)); // WM_LBUTTONUP
+      held = IntPtr.Zero;
+      return true;
     });
   }
   // What a window tells assistive technology, in the order it reads it: each part's role, name,
@@ -295,22 +346,37 @@ public static class HiddenDesktop {
   public static bool Place(IntPtr window, int x, int y, int width, int height) {
     return There(() => SetWindowPos(window, IntPtr.Zero, x, y, width, height, 0x0014)); // SWP_NOZORDER | SWP_NOACTIVATE
   }
+  // What a window shows, for as long as `use` has it.
+  static T Shown<T>(IntPtr window, Func<Bitmap, Box, bool, T> use) {
+    Box box;
+    GetWindowRect(window, out box);
+    using (var picture = new Bitmap(box.Right - box.Left, box.Bottom - box.Top))
+    using (var canvas = Graphics.FromImage(picture)) {
+      // What is of this very color GDI+ takes for a place nothing drew on, and leaves what was there
+      // before: the edges of dimmed letters came out as holes.
+      canvas.Clear(Color.FromArgb(0x0D, 0x0B, 0x0C));
+      var target = canvas.GetHdc();
+      var drawn = PrintWindow(window, target, 2); // PW_RENDERFULLCONTENT
+      canvas.ReleaseHdc(target);
+      return use(picture, box, drawn);
+    }
+  }
   public static bool Picture(IntPtr window, string path) {
-    return There(() => {
-      Box box;
-      GetWindowRect(window, out box);
-      using (var picture = new Bitmap(box.Right - box.Left, box.Bottom - box.Top))
-      using (var canvas = Graphics.FromImage(picture)) {
-        // What is of this very color GDI+ takes for a place nothing drew on, and leaves what was there
-        // before: the edges of dimmed letters came out as holes.
-        canvas.Clear(Color.FromArgb(0x0D, 0x0B, 0x0C));
-        var target = canvas.GetHdc();
-        var drawn = PrintWindow(window, target, 2); // PW_RENDERFULLCONTENT
-        canvas.ReleaseHdc(target);
-        picture.Save(path);
-        return drawn;
+    return There(() => Shown(window, (picture, box, drawn) => {
+      picture.Save(path);
+      return drawn;
+    }));
+  }
+  // The colors a window shows at points of the screen, each its x and its y after one another.
+  public static string[] Colors(IntPtr window, int[] points) {
+    return There(() => Shown(window, (picture, box, drawn) => {
+      var found = new string[points.Length / 2];
+      for (var at = 0; at < found.Length; at++) {
+        var color = picture.GetPixel(points[2 * at] - box.Left, points[2 * at + 1] - box.Top);
+        found[at] = color.R.ToString("x2") + color.G.ToString("x2") + color.B.ToString("x2");
       }
-    });
+      return found;
+    }));
   }
 }
 '@
@@ -329,9 +395,13 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'press' { [HiddenDesktop]::Press($window, $request.key, [int[]]@($request.held)) }
       'show' { [HiddenDesktop]::Show($window, $request.command) }
       'picture' { [HiddenDesktop]::Picture($window, $request.path) }
+      'colors' { , @([HiddenDesktop]::Colors($window, [int[]]@($request.points))) }
       'stack' { , @([HiddenDesktop]::Stack($window)) }
       'hit' { , @([HiddenDesktop]::Hit($request.x, $request.y)) }
-      'click' { [HiddenDesktop]::Click($request.x, $request.y) }
+      'click' { [HiddenDesktop]::Click($request.x, $request.y, [int]$request.process) }
+      'move' { [HiddenDesktop]::Move($request.x, $request.y, $request.steps) }
+      'take' { [HiddenDesktop]::Take($request.x, $request.y, $request.process) }
+      'drop' { [HiddenDesktop]::Drop() }
       'wheel' { [HiddenDesktop]::Wheel($request.x, $request.y, $request.notches) }
       'parts' { , @([HiddenDesktop]::Parts($window)) }
       'place' { [HiddenDesktop]::Place($window, $request.x, $request.y, $request.width, $request.height) }

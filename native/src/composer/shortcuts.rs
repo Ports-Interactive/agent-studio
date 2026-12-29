@@ -30,7 +30,7 @@ impl Composer {
             "instructions" => frame::show_in_panel(Tab::Details, None, cx),
             "persistent" => self.command_persistent(cx),
             "context" if chat.is_none() => context::open(cx),
-            "context" => frame::show_in_panel(Tab::Work, Some(At::new("context")), cx),
+            "context" => frame::show_in_panel(Tab::Context, None, cx),
             "time" => frame::show_in_panel(Tab::Work, Some(At::new("time")), cx),
             "usage" => frame::go_usage("limits", cx),
             "costs" => frame::go_usage("costs", cx),

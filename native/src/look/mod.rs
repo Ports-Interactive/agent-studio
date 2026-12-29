@@ -126,7 +126,7 @@ fn read(kept: &BTreeMap<String, String>) -> (Arranged, Vec<Theme>, Vec<Mine>) {
             look = arranged::with_made(look);
         }
         if version < 4 {
-            look = arranged::with_memory(look);
+            look = arranged::with_context(look);
         }
         look
     };
@@ -632,7 +632,9 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_look_whose_tabs_were_put_in_order_gets_the_one_for_memories_once(cx: &mut TestAppContext) {
+    fn a_look_whose_tabs_were_put_in_order_gets_the_one_for_the_context_once(
+        cx: &mut TestAppContext,
+    ) {
         let start = |text: &str, cx: &mut App| {
             let kept = BTreeMap::from([(arranged::KEPT.to_string(), text.to_string())]);
             init(&kept, None, cx);
@@ -648,11 +650,14 @@ mod tests {
         };
         cx.update(|cx| {
             start(&before(3, json!(["results", "changes", "work"])), cx);
-            assert_eq!(tabs(cx), ["results", "changes", "memory", "work"]);
+            assert_eq!(tabs(cx), ["results", "changes", "context", "work"]);
             wear(&mine(cx)[0].look.clone(), cx);
-            assert_eq!(tabs(cx), ["results", "changes", "memory", "work"]);
+            assert_eq!(tabs(cx), ["results", "changes", "context", "work"]);
             start(&before(3, json!(["work", "details"])), cx);
-            assert_eq!(tabs(cx), ["work", "details", "memory"]);
+            assert_eq!(tabs(cx), ["work", "details", "context"]);
+            // It was the one for memories before, and stands where that did.
+            start(&before(4, json!(["memory", "work"])), cx);
+            assert_eq!(tabs(cx), ["context", "work"]);
             // Who takes it away from now on has it gone for good.
             set("tabs", json!(["work", "changes"]), cx);
             let text = kept(cx.global::<Shown>())[arranged::KEPT].clone().unwrap();

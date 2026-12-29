@@ -333,6 +333,14 @@ pub fn go_to_moment(of: &Of, at: u64, cx: &mut App) {
     }
 }
 
+/// Shows the reply `of` from where it begins.
+pub fn go_to_reply(of: &Of, cx: &mut App) {
+    let list = page::shown(cx).and_then(|page| page.read(cx).messages.clone());
+    if let Some(list) = list {
+        list.update(cx, |list, cx| list.go_to_reply(&of.message, cx));
+    }
+}
+
 /// The chip of the pull request of the chat `row`, in its head.
 fn pulls(row: &crate::model::Row, cx: &mut App) -> Option<crate::kit::El> {
     crate::panel::pulls::chip(row, cx)

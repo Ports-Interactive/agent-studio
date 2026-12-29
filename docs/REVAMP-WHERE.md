@@ -83,7 +83,7 @@ be lost on the way: a part is done once each of its lines works.
 | Setup lines: offline, sign in, install | Stay above the box; the one button says it too |
 | Queued messages, goal, drafts, commands, @ and $ | Stay |
 | Three bars: context and limits | One line; bars, a ring or nothing if you prefer |
-| Usage details with compaction | The side panel, Work: Context and Limits |
+| Usage details with compaction | The side panel: its tab Context, and Limits in Work |
 
 ## Beside the chat
 

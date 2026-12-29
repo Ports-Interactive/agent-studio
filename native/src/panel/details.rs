@@ -1,5 +1,5 @@
-//! The chat's own instructions with what else its model is told, where it runs, and what its agent is
-//! given, each a list that opens inside the panel (`context/`).
+//! The chat's own instructions with what else its model is told, and where it runs; and for the tab Context
+//! what its agent is given, each a list that opens inside the panel (`crate::context`).
 use super::{Inside, Of, Pulls, Side};
 use crate::{
     chat::{fallbacks, open_chat},
@@ -353,7 +353,7 @@ fn read(of: &Of, cx: &mut App) -> Option<Entity<Reads>> {
 pub fn reads(of: &Of, cx: &mut App) -> El {
     let (known, id) = (read(of, cx), of.id.clone());
     let opens = move |list: List, cx: &mut App| {
-        panels::show(&id, Tab::Details, Some(At::of("reads", list.name())), cx);
+        panels::show(&id, Tab::Context, Some(At::of("reads", list.name())), cx);
     };
     lists(known.as_ref(), opens, cx)
 }
@@ -396,7 +396,5 @@ pub fn draw(of: &Of, window: &mut Window, cx: &mut App) -> Vec<Child> {
     }
     all.push(el("h4").child("Where it runs").into());
     all.push(place(of, cx).into());
-    all.push(el("h4").child("What the model reads").into());
-    all.push(reads(of, cx).into());
     all
 }

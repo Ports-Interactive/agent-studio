@@ -15,7 +15,7 @@ use crate::{
     paint,
     press::{By, Hooks, Press, Pressed, comes_into_view, hear, role_of, toggled},
     select::{Among, Sign, States},
-    touch::{BY_POINTER, Touch, follow, touch, touches},
+    touch::{BY_POINTER, Touch, follow, leaves, touch, touches},
 };
 use gpui_kit::{
     AnyElement, App, Bounds, ContentMask, Element, ElementId, FocusHandle, GlobalElementId, Hitbox,
@@ -1479,6 +1479,10 @@ impl Element for El {
         }
         if let Some(touch) = &self.touch {
             touch.lies.set(bounds);
+            touch.passed.set(!computed.letters.touchable);
+            if touch.passed.get() {
+                leaves(touch, window, cx);
+            }
         }
         if let (Some(key), Some(hooks)) = (&self.key, cx.try_global::<Hooks>().copied()) {
             let focus = self.focus.as_ref();

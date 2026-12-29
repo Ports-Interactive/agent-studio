@@ -1324,6 +1324,7 @@ impl Property {
             "clip-path" => Self::ClipPath,
             "inset" => Self::Top,
             "width" => Self::Width,
+            "height" => Self::Height,
             "flex" => Self::FlexGrow,
             "stroke" => Self::Stroke,
             "stroke-dasharray" => Self::StrokeDash,

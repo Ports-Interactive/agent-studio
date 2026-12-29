@@ -39,7 +39,8 @@ The rules of each part of the app are in `.claude/rules/`, a file for each area 
 - `started-chats.md`: chats an agent starts with chat_start, under the chat that started them: their rows, alerts, waits and wake-ups.
 - `subagents-and-side-panels.md`: the sub-agent panel and side panels that stay with their chat.
 - `work-history.md`: live activity, Work history, tool calls and results, reasoning, hooks, Files edited, Memories and the reply footer.
-- `memories.md`: the skills and memories a reply used, what its model was given, and 2.0's Memory tab.
+- `memories.md`: the skills and memories a reply used, and what its model was given.
+- `chat-context.md`: 2.0's tab Context: what a chat's context held along its replies, what the chat used, one of these opened, and compacting.
 - `context-files.md`: every CLAUDE.md, rule, skill and memory of a computer, their use and changes, and what an agent proposes of them: 2.0's Context tab of Usage.
 - `questions-and-plan-mode.md`: question tools, MCP elicitation forms, Plan/Build mode and proposed plans.
 - `model-context.md`: Model context: inventory, Plugins, MCPs, Native prompt and large instruction files.

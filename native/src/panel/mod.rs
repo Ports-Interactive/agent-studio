@@ -7,6 +7,7 @@
 //! sub-agent's work lives with its chat (`panels/`).
 mod agent;
 mod changes;
+mod context;
 mod crew;
 mod details;
 mod diff;
@@ -14,6 +15,7 @@ mod file;
 mod map;
 mod memory;
 mod native;
+mod opened;
 mod page;
 mod pull;
 pub mod pulls;
@@ -26,12 +28,13 @@ mod work;
 pub use diff::diff;
 pub use map::squares;
 pub use memory::{ago as moment_name, at_memory, at_skill, each_link};
+pub use opened::{at_large, large};
 pub use page::{Where as PageWhere, result_name, result_page, view as page_view};
 pub use pulls::{Pull, Pulls, State as PullState};
 pub use time::{Line, bar as time_bar, scale_of};
 
 use crate::{
-    composer, context, customize,
+    composer, customize,
     format::{self, Millis},
     frame::{self, At, Fit, Lay, window_keys},
     kit::{self, Child, El, el, grip, grip_held, ib, item, menu_here, scrolled_by, tabs_within},
@@ -42,7 +45,7 @@ use crate::{
     model::{Chat, HasModel, Reading},
     panels::{self, Beside, SidePanels},
     ui::{account_color, made_of},
-    usage::panel::{Shown, context as usage_context, limits as usage_limits},
+    usage::panel::{Shown, limits as usage_limits},
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EntityId, Global, Hsla, InteractiveElement as _,
@@ -63,6 +66,7 @@ pub struct Side {
     scrolls: HashMap<SharedString, ScrollHandle>,
     crew: crew::Shows,
     changes: changes::Shows,
+    context: context::Shows,
     memory: memory::Shows,
     time: time::Shows,
     details: details::Shows,
@@ -128,6 +132,7 @@ impl Side {
             scrolls: HashMap::new(),
             crew: crew::Shows::default(),
             changes: changes::Shows::default(),
+            context: context::Shows::default(),
             memory: memory::Shows::default(),
             time: time::Shows::default(),
             details: details::Shows::default(),
@@ -229,9 +234,9 @@ pub fn show_time(chat: &SharedString, reply: Option<&SharedString>, cx: &mut App
     panels::show(chat, Tab::Work, Some(at), cx);
 }
 
-/// Shows how full the chat's context is.
+/// Shows how full the chat's context is, and with what.
 pub fn show_context(chat: &SharedString, cx: &mut App) {
-    panels::show(chat, Tab::Work, Some(At::new("context")), cx);
+    panels::show(chat, Tab::Context, None, cx);
 }
 
 /// Shows what its account has left.
@@ -239,7 +244,7 @@ pub fn show_limits(chat: &SharedString, cx: &mut App) {
     panels::show(chat, Tab::Work, Some(At::new("limits")), cx);
 }
 
-/// Shows its instructions, and what it reads.
+/// Shows its instructions, and where it runs.
 pub fn show_details(chat: &SharedString, cx: &mut App) {
     panels::show(chat, Tab::Details, None, cx);
 }
@@ -273,7 +278,7 @@ pub fn name(tab: Tab) -> &'static str {
     match tab {
         Tab::Work => "Work",
         Tab::Changes => "Changes",
-        Tab::Memory => "Memory",
+        Tab::Context => "Context",
         Tab::Results => "Results",
         Tab::Details => "Details",
     }
@@ -363,14 +368,13 @@ impl RenderOnce for Kept {
 fn but_words(id: &SharedString, cx: &mut App) -> Option<(EntityId, u64)> {
     let panel = cx.model().frame.read(cx).panel(id, cx);
     let shows_words = match &panel.at {
-        Some(at) => !matches!(at.kind, "time" | "context" | "limits" | "plan"),
+        Some(at) if panel.tab == Tab::Context => at.kind == "reads",
+        Some(at) => !matches!(at.kind, "time" | "limits" | "plan"),
         None => panel.tab == Tab::Results,
     };
     let chat = panels::whole(id, cx).filter(|_| !shows_words)?;
-    let own = chat.read(cx);
     // That it writes at all is what it does now.
-    let does = own.running().map(crate::work::does);
-    Some((chat.entity_id(), made_of((own.but_words(), does))))
+    Some((chat.entity_id(), context::told_of(&chat, cx)))
 }
 
 /// The side panel in its box, with its edge, where the window shows it, and whether it lies over the page.
@@ -469,13 +473,6 @@ impl Side {
         };
         Some(match at.kind {
             "time" => inside("Time and cost", time::draw(of, &at.id, window, cx)),
-            "context" => {
-                let shown = Shown::now(cx)?;
-                let mut all = usage_context(&shown, window, cx);
-                all.push(el("h4").child("What the model reads").into());
-                all.push(details::reads(of, cx).into());
-                inside("Context", all)
-            }
             "limits" => inside("Limits", usage_limits(&Shown::now(cx)?, window, cx)),
             "plan" => {
                 let (name, children) = work::plan(of, &at.id, cx)?;
@@ -487,7 +484,7 @@ impl Side {
             }
             "reads" => return details::inside(of, at, window, cx),
             "file" => return file::inside(of, at, window, cx),
-            "memory" | "skill" => return memory::inside(of, at, window, cx),
+            "memory" | "skill" => return opened::inside(of, at, window, cx),
             "pr" => {
                 let pull = Pulls::of(cx).read(cx).pull(&of.id, &at.id).cloned()?;
                 Inside {
@@ -510,7 +507,7 @@ impl Side {
         match tab {
             Tab::Work => work::draw(of, window, cx),
             Tab::Changes => changes::draw(of, at, window, cx),
-            Tab::Memory => memory::draw(of, at, window, cx),
+            Tab::Context => vec![context::draw(of, at, cx)],
             Tab::Results => results::draw(of, window, cx),
             Tab::Details => details::draw(of, window, cx),
         }
@@ -518,22 +515,24 @@ impl Side {
 
     /// The row of its tabs, with how much each holds.
     fn tabs(of: &Of, now: Tab, window: &mut Window, cx: &mut App) -> El {
-        let counts = [
-            (Tab::Changes, changes::count(of, cx)),
-            (Tab::Memory, memory::count(of, cx)),
-            (Tab::Results, results::count(of, cx)),
+        let own = cx.own();
+        let some = |count: usize| (count > 0).then(|| count.to_string().into());
+        let full = own.tabs.contains(&Tab::Context).then(|| context::count(cx));
+        let counts: [(Tab, Option<SharedString>); 3] = [
+            (Tab::Changes, some(changes::count(of, cx))),
+            (Tab::Context, full.flatten()),
+            (Tab::Results, some(results::count(of, cx))),
         ];
         let count = |tab: Tab| {
             let own = counts.iter().find(|(own, _)| *own == tab)?;
-            Some(own.1).filter(|count| *count > 0)
+            own.1.clone()
         };
-        let own = cx.own();
-        let warns = context::warning(cx);
+        let warns = crate::context::warning(cx);
         let list = own.tabs.iter().map(|tab| kit::Tab {
             of: *tab,
             name: name(*tab).into(),
-            more: count(*tab).map(|count| count.to_string().into()),
-            mark: warns.filter(|_| *tab == Tab::Details),
+            more: count(*tab),
+            mark: warns.filter(|_| *tab == Tab::Context),
         });
         let list = list.collect();
         let id = of.id.clone();
@@ -572,7 +571,9 @@ impl Render for View {
             wide: px(wide),
         };
         let panel = cx.model().frame.read(cx).panel(&id, cx);
-        let inside = panel.at.clone();
+        // What opens as a page where the chat is leaves the tab as it was, unless this lies over that.
+        let is_large = !over && panel.at.as_ref().is_some_and(opened::is_opened);
+        let inside = panel.at.clone().filter(|_| !is_large);
         let inside = inside.and_then(|at| Some((Side::inside(&of, &at, window, cx)?, at)));
         let whole = of.chat.read(cx).reading == Reading::Whole;
         let (own, sides) = (id.clone(), side.clone());
@@ -628,10 +629,15 @@ impl Render for View {
                     .key("panel/in")
                     .comes_out(px(wide));
                 let scroll = scroll.children(children);
-                vec![scrolled_by(SharedString::from(key), &handle, scroll, window, cx).into()]
+                let scroll = scrolled_by(SharedString::from(key), &handle, scroll, window, cx);
+                let foot = (at.is_none() && panel.tab == Tab::Context && whole)
+                    .then(|| context::foot(&of, cx));
+                let foot = foot.flatten().map(Child::from);
+                [Child::from(scroll)].into_iter().chain(foot).collect()
             }
         };
-        let back = at.map(|at| (side.clone(), id.clone(), at));
+        let back = at.or(panel.at.filter(|_| is_large));
+        let back = back.map(|at| (side.clone(), id.clone(), at));
         empty()
             .class_if(over, "over")
             .role("complementary")

@@ -109,7 +109,7 @@ fn what_tells_of_a_chat_is_as_wide_as_its_tabs(cx: &mut TestAppContext) {
     window.opens(reader::agent("reader"));
     assert_eq!(wide(&mut window), 420., "a sub-agent");
     window.click("panel/back");
-    for tab in ["Work", "Changes", "Memory", "Results", "Details"] {
+    for tab in ["Work", "Changes", "Context", "Results", "Details"] {
         window.click(&format!("tab/{tab}"));
         assert_eq!(wide(&mut window), 420., "{tab}");
     }

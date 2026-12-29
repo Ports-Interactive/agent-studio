@@ -18,7 +18,7 @@ use crate::{
     frame::{self, Fit},
     kit::{El, el, icon, keeps, standing},
     model::{Chat, HasModel, Place, Told, replies::Sends},
-    sidebar,
+    panel, sidebar,
     ui::draws,
     workflows,
 };
@@ -290,6 +290,12 @@ impl Render for ChatPage {
                 false => start::start(composer, wide, &self.welcome, window, cx),
             };
         };
+        // What the chat used and its reader opened has its place until that is put away.
+        if !self.beside
+            && let Some(opened) = panel::large(&chat, window, cx)
+        {
+            return view.child(opened);
+        }
         let id = chat.read(cx).id.clone();
         let listed = cx.model().workspace.read(cx).row(&id).is_some();
         let head = (!self.beside && listed).then(|| {

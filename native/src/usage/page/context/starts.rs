@@ -118,7 +118,7 @@ pub fn draw(files: &Entity<Files>, look: &Look, _: &mut Window, cx: &mut App) ->
         let start = project.start(agent)?;
         let name = match path.is_empty() {
             true => "Chats without a folder".into(),
-            false => project.name.clone(),
+            false => project.called(),
         };
         let mark = match path.is_empty() {
             true => icon("message-circle", 16.),

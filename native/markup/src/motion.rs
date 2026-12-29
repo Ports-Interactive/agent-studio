@@ -138,6 +138,7 @@ fn differ(before: &Computed, after: &Computed) -> bool {
             || (is(Property::BoxShadow) && before.shadows != after.shadows)
             || (is(Property::ClipPath) && before.round != after.round)
             || (is(Property::Width) && before.style.size.width != after.style.size.width)
+            || (is(Property::Height) && before.style.size.height != after.style.size.height)
             || (is(Property::FlexGrow) && before.style.flex_grow != after.style.flex_grow)
             || (is(Property::Top) && before.style.inset != after.style.inset)
     })
@@ -206,6 +207,11 @@ fn along(way: &Way, now: Instant, cx: &App) -> (Rc<Computed>, bool) {
             && let Some(width) = length(&from.style.size.width, &to.style.size.width)
         {
             computed.style.size.width = Some(width);
+        }
+        if is(Property::Height)
+            && let Some(height) = length(&from.style.size.height, &to.style.size.height)
+        {
+            computed.style.size.height = Some(height);
         }
         if is(Property::FlexGrow) {
             let grow = |one: &Computed| one.style.flex_grow.unwrap_or(0.);

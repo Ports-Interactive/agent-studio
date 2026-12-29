@@ -143,13 +143,9 @@ pub fn show(chat: &SharedString, tab: Tab, at: Option<At>, cx: &mut App) {
     match shows {
         true => show_in_panel(tab, at, cx),
         false => {
-            let frame = cx.model().frame.clone();
+            let (frame, at) = (cx.model().frame.clone(), frame::led_to(tab, at, cx));
             frame.update(cx, |frame, cx| {
-                let panel = frame::Panel {
-                    open: true,
-                    tab,
-                    at,
-                };
+                let panel = frame::Panel::led_to(chat, tab, at);
                 frame.change_panel(chat, |own| *own = panel, cx);
             });
         }

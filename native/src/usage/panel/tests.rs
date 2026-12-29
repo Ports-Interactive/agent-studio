@@ -75,7 +75,7 @@ fn its_instruments_lead_to_all_that_is_known(cx: &mut TestAppContext) {
     desk.click("tile/context");
     desk.is_seen("361K");
     desk.is_told("the context");
-    desk.click("panel/back");
+    desk.click("tab/Work");
     desk.click("tile/limits");
     for text in [
         "Work",
@@ -114,6 +114,9 @@ fn compacting_sends_the_chat_its_command(cx: &mut TestAppContext) {
     let mut desk = open(nearly_full(), cx);
     desk.click("tile/context");
     desk.click("compact-now");
+    // Nobody knows what goes, and it is asked all the same.
+    assert_eq!(desk.staged.asked("send_message").len(), 0);
+    desk.click("compact/do");
     let asked = desk.staged.asked("send_message");
     assert_eq!(asked.len(), 1);
     let ask = &asked[0]["ask"];

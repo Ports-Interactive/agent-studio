@@ -73,7 +73,7 @@ const togglePanel = () => { const p = panelOf(); if (S.w < 900) return set({ she
 // ---------- what presses do ----------
 Object.assign(PRESS, {
   archive: () => { const c = chatOf(); c.in === 'history' ? bringBack(c) : archive(c.id); }, snooze: () => snooze(S.chat), pin: () => { const c = chatOf(); c.pin = !c.pin; draw(); },
-  flow: (e) => menu('makeflow', e, { end: true }), fork: () => fork(chatOf()), time: () => (S.page === 'chat' ? showTab('work', { kind: 'time' }) : go('usage', { usage: 'time' })), context: () => showTab('work', { kind: 'context' }), instructions: () => showTab('details'),
+  flow: (e) => menu('makeflow', e, { end: true }), fork: () => fork(chatOf()), time: () => (S.page === 'chat' ? showTab('work', { kind: 'time' }) : go('usage', { usage: 'time' })), context: () => showTab('context'), instructions: () => showTab('details'),
   find: () => { S.focus = 'find'; set({ find: { q: '', i: 0 } }); }, more: (e) => menu('chat', e, { end: true, c: S.chat }), panel: togglePanel, pr: () => { const c = chatOf(); showTab('results', { kind: 'pr', id: c.prs[0] }); },
   plus: (e) => menu('plus', e), mode: () => { S.opts.plan = !S.opts.plan; draw(); }, fast: () => { const e = engineOf(); e.fast = !e.fast; draw(); }, attach: () => dialog('images'), templates: () => dialog('templates'), compare: () => startCompare(), branch: (e) => menu('branch', e),
   meters: () => go('usage', { usage: 'computer' }), gauge: () => go('usage', { usage: 'computer' }), usage: () => (S.page === 'usage' ? goBack() : go('usage')), accounts: () => go('settings', { setting: 'accounts' }), settings: () => (S.page === 'settings' ? goBack() : go('settings')), customize: () => customize(),

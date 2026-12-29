@@ -222,7 +222,7 @@ pub fn of_chat(
     );
     all.push(
         entry("What the model reads", "book-open")
-            .press(panel(work, "context"))
+            .press(panel(arranged::Tab::Context, ""))
             .into(),
     );
     let details = panel(arranged::Tab::Details, "");

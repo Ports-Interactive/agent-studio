@@ -46,6 +46,7 @@ pub use found::{Ends, Found, Hit, InRegion, ends, lies};
 pub use plain::selectable;
 pub use said::{Blocks, Passage, Said};
 pub use sought::Sought;
+pub use style::Ink;
 pub use tree::{Artifacts, Card};
 
 /// How elements of their own tell the text they draw, so that it is chosen and copied with all other.

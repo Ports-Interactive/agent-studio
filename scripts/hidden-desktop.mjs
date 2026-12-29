@@ -50,12 +50,25 @@ export function hiddenDesktop(env) {
     /** `ShowWindow`: 0 hides it, 4 shows it and 7 minimizes it, none activating it. */
     show: (window, command) => ask('show', { window, command }),
     picture: (window, path) => ask('picture', { window, path }),
+    /** The colors a window shows at some points of the screen, each `[x, y]`, as `rrggbb`. */
+    colors: (window, points) => ask('colors', { window, points: points.flat() }),
     /** The windows inside one, the one in front first. */
     stack: (window) => ask('stack', { window }),
     /** The window a click at a point of the screen reaches, then the windows that hold it. */
     hit: (x, y) => ask('hit', { x, y }),
-    /** Clicks at a point of the screen: whatever window lies over it takes the click. */
-    click: (x, y) => ask('click', { x, y }),
+    /**
+     * Clicks at a point of the screen: whatever window lies over it takes the click. With a `process` it
+     * fails where that is a window of another.
+     */
+    click: (x, y, process = 0) => ask('click', { x, y, process }),
+    /** Moves the pointer to a point of the screen in so many steps, with what `take` took. */
+    move: (x, y, steps = 1) => ask('move', { x, y, steps }),
+    /**
+     * Presses the left button at a point of the screen, and keeps it down until `drop`. It fails where a
+     * window of another process lies there.
+     */
+    take: (x, y, process) => ask('take', { x, y, process }),
+    drop: () => ask('drop'),
     /**
      * What a window tells assistive technology, in the order it reads it: each part's `role`,
      * `name`, place on the screen (`x`, `y`, `width`, `height`), state and `depth`. The first

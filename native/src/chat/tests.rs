@@ -412,6 +412,31 @@ fn jump_to_latest_goes_to_the_end_and_follows_it(cx: &mut TestAppContext) {
     assert!(shown.cx.update(|window, _| typing(window)));
 }
 
+/// Whoever asks for a reply is shown where it begins, also one that did nothing but say something.
+#[gpui_kit::test]
+fn a_reply_is_gone_to_by_itself(cx: &mut TestAppContext) {
+    let workspace = json!({ "conversations": [long("one", 30)] });
+    let mut shown = open(workspace, Place::Chat("one".into()), cx);
+    let chat = shown.model().workspace;
+    let chat = shown.cx.update(|_, cx| chat.read(cx).held("one"));
+    let chat = chat.expect("it shows");
+    for (at, name) in [(3, "one-a3"), (20, "one-a20")] {
+        let of = super::Of {
+            chat: chat.clone(),
+            chat_id: "one".into(),
+            message: name.into(),
+            last: false,
+            read_only: false,
+        };
+        shown.cx.update(|_, cx| super::go_to_reply(&of, cx));
+        settle(shown.cx);
+        let read = reads(shown.cx);
+        let is_there = |text: &str| read.iter().any(|line| line.contains(text));
+        assert!(is_there(&format!("Answer {at}")), "{read:#?}");
+        assert!(!is_there(&format!("Answer {}", at + 9)) && !shown.follows());
+    }
+}
+
 /// Each step has the pointer over something else, which shows what can be done with it although the pointer
 /// stays, whatever else is drawn meanwhile.
 #[gpui_kit::test]

@@ -111,7 +111,7 @@ pub fn off(off: Off) -> &'static str {
 /// Which project a file is for, by its name.
 pub fn of(item: &Item, look: &Look) -> SharedString {
     if let Some(project) = look.project_of(item) {
-        return project.name.clone();
+        return project.called();
     }
     match (&item.within, item.agent, item.kind) {
         (Some(around), ..) => {

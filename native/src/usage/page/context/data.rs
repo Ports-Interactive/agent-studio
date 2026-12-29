@@ -107,6 +107,8 @@ pub struct Item {
     pub writer: Option<Writer>,
     pub flags: Vec<Flag>,
     pub paths: Vec<SharedString>,
+    /// The memories it leads to, by their places among all. An app of before says nothing of them.
+    pub leads: Vec<usize>,
     pub version: SharedString,
 }
 
@@ -226,6 +228,21 @@ pub struct Project {
 }
 
 impl Project {
+    /// Whether the app made its folder for one Standalone chat.
+    pub fn is_alone(&self) -> bool {
+        let own = self.path.rsplit_once("/standalone/");
+        own.is_some_and(|(_, id)| id.len() == 36 && !id.contains('/'))
+    }
+
+    /// What it is called: one of those as the sidebar calls them, and the root of a drive by its path.
+    pub fn called(&self) -> SharedString {
+        match () {
+            () if self.is_alone() => "Standalone".into(),
+            () if self.name.is_empty() => self.path.clone(),
+            () => self.name.clone(),
+        }
+    }
+
     pub fn start(&self, agent: Agent) -> Option<&Start> {
         match agent {
             Agent::Claude => self.claude_start.as_ref(),

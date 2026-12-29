@@ -47,6 +47,8 @@ pub enum View {
     Starts,
     Table,
     Map,
+    /// The memories by which of them lead to which.
+    Web,
 }
 
 /// What the areas of the map are.

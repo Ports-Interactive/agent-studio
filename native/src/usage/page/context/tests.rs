@@ -17,8 +17,8 @@ use std::{
 };
 
 const NOW: &str = "2026-12-22T15:00:00.000Z";
-const KEPT: &str = "C:/Users/me/.claude/projects/C--harbour/memory";
-const CALL: &str = "manage_context_files";
+pub(super) const KEPT: &str = "C:/Users/me/.claude/projects/C--harbour/memory";
+pub(super) const CALL: &str = "manage_context_files";
 
 fn now() -> i64 {
     format::parse(NOW).unwrap()
@@ -30,7 +30,7 @@ type Disk = Arc<Mutex<BTreeMap<String, String>>>;
 type Proposed = Arc<Mutex<Value>>;
 type Told = Arc<Mutex<Value>>;
 
-fn used(chats: usize, days: i64) -> Value {
+pub(super) fn used(chats: usize, days: i64) -> Value {
     match chats {
         0 => json!({ "chats": 0, "times": 0, "weeks": [] }),
         _ => {
@@ -39,7 +39,7 @@ fn used(chats: usize, days: i64) -> Value {
     }
 }
 
-fn item(path: &str, kind: &str, loads: &str, tokens: u64, more: Value) -> Value {
+pub(super) fn item(path: &str, kind: &str, loads: &str, tokens: u64, more: Value) -> Value {
     let name = path.rsplit('/').next().unwrap();
     let name = if kind == "memory" {
         name.trim_end_matches(".md")
@@ -66,7 +66,7 @@ fn skill(name: &str, listed: u64, more: Value) -> Value {
     own
 }
 
-fn look() -> Value {
+pub(super) fn look() -> Value {
     let chat = json!({ "id": "one", "title": "Boats in the harbour" });
     let project = |name: &str, chats: usize, codex: Value, starts: [u64; 4]| {
         let of = |own: [u64; 4]| json!({ "agent": own[0], "skills": own[1], "instructions": own[2], "lists": own[3] });
@@ -150,21 +150,21 @@ fn workspace() -> Value {
 }
 
 /// The page over the stand-in, which answers `look` of what there is.
-struct Desk<'a> {
-    staged: Staged,
+pub(super) struct Desk<'a> {
+    pub(super) staged: Staged,
     disk: Disk,
     proposed: Proposed,
-    look: Told,
+    pub(super) look: Told,
     /// What its clock says.
     at: i64,
-    cx: &'a mut VisualTestContext,
+    pub(super) cx: &'a mut VisualTestContext,
 }
 
 fn version(text: &str) -> String {
     format!("v{}", text.len())
 }
 
-fn open(look: Value, cx: &mut TestAppContext) -> Desk<'_> {
+pub(super) fn open(look: Value, cx: &mut TestAppContext) -> Desk<'_> {
     open_on(workspace(), look, cx)
 }
 
@@ -357,12 +357,12 @@ impl Answers {
 }
 
 impl Desk<'_> {
-    fn settles(&mut self) {
+    pub(super) fn settles(&mut self) {
         settle(self.cx);
     }
 
     /// Has a look tell another version of the file at `path`.
-    fn has_version(&self, path: &str, version: &str) {
+    pub(super) fn has_version(&self, path: &str, version: &str) {
         let mut look = self.look.lock().unwrap();
         let mut items = look["items"].as_array_mut().unwrap().iter_mut();
         let item = items.find(|item| item["path"] == path).unwrap();
@@ -387,7 +387,7 @@ impl Desk<'_> {
     }
 
     /// So many seconds go by.
-    fn waits(&mut self, seconds: i64) {
+    pub(super) fn waits(&mut self, seconds: i64) {
         for _ in 0..seconds {
             self.at += 1_000;
             let (at, clock) = (self.at, self.cx.update(|_, cx| cx.model().clock.clone()));
@@ -419,7 +419,7 @@ impl Desk<'_> {
             .to_owned()
     }
 
-    fn click(&mut self, name: &str) {
+    pub(super) fn click(&mut self, name: &str) {
         click(name, self.cx);
         self.settles();
     }
@@ -467,7 +467,7 @@ impl Desk<'_> {
     }
 
     #[track_caller]
-    fn is_read(&mut self, text: &str) {
+    pub(super) fn is_read(&mut self, text: &str) {
         let read = reads(self.cx);
         assert!(
             read.iter().any(|line| line.contains(text)),
@@ -482,13 +482,13 @@ impl Desk<'_> {
         assert_eq!(found, None, "{text} is read");
     }
 
-    fn is_shown(&mut self, name: &str) -> bool {
+    pub(super) fn is_shown(&mut self, name: &str) -> bool {
         place(name, self.cx).is_some()
     }
 
     /// Everything that shows is told to assistive technology, and every control takes its press.
     #[track_caller]
-    fn is_told(&mut self) {
+    pub(super) fn is_told(&mut self) {
         assert_eq!(silent(self.cx), Vec::<String>::new());
         assert_eq!(dead(self.cx), Vec::<String>::new());
     }

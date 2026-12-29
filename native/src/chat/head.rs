@@ -435,7 +435,7 @@ fn piece(name: &str, row: &Row, window: &mut Window, cx: &mut App) -> Option<El>
             .press(opens(Tab::Work, "time")),
         "context" => ib("book-open", "What the model reads")
             .key("context")
-            .press(opens(Tab::Work, "context")),
+            .press(opens(Tab::Context, "")),
         "instructions" => ib("sliders-horizontal", "Instructions")
             .key("instructions")
             .press(opens(Tab::Details, "")),

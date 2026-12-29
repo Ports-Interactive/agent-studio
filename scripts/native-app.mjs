@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { hiddenDesktop } from './hidden-desktop.mjs';
 import { macDesktop } from './mac-desktop.mjs';
@@ -140,6 +140,20 @@ export async function leaveHome(home) {
   console.log(`note - something still holds ${home}`);
 }
 
+/**
+ * Fails where the app would write into the settings of a Claude configuration by itself, which are their
+ * owner's: it adds how long chats are kept to those that say nothing of it.
+ */
+export function saysHowLongChatsAreKept(config) {
+  const own = join(config, 'settings.json');
+  const says =
+    existsSync(own) && Number.isFinite(JSON.parse(readFileSync(own, 'utf8')).cleanupPeriodDays);
+  assert(
+    says,
+    `${config} says nothing of how long chats are kept, and the app would add that: start Agent Studio with it first`,
+  );
+}
+
 /** What the app may see of this computer: its own home, and no CLI, login or chat of the user's. */
 export function environment(home, more) {
   const env = {};
@@ -221,8 +235,10 @@ export function windowOf(desktop, app, title = product) {
     await find('Button', 'Sync and data');
     await press((await parts('Button', name)).filter(({ width }) => width).at(-1));
   };
+  /** The process whose windows alone may be clicked, if any one's. */
+  let only = 0;
   const press = async ({ x, y, width, height }) => {
-    await desktop.click(Math.round(x + width / 2), Math.round(y + height / 2));
+    await desktop.click(Math.round(x + width / 2), Math.round(y + height / 2), only);
     await sleep(250);
   };
   /** A part of the page shown, brought into view by the wheel as a person does. */
@@ -249,6 +265,18 @@ export function windowOf(desktop, app, title = product) {
       await sleep(350);
     }
   };
+  /** Takes what lies at a point of the screen along by so many pixels, and lets go of it after `meanwhile`. */
+  const drag = async ([x, y], [right, down], meanwhile = async () => {}) => {
+    await desktop.take(x, y, app);
+    try {
+      await desktop.move(x + right, y + down, 12);
+      await sleep(250);
+      await meanwhile();
+    } finally {
+      await desktop.drop();
+    }
+    await sleep(250);
+  };
   /** Clicks the middle of a part. */
   const click = async (role, name) => {
     const part = await find(role, name);
@@ -263,7 +291,12 @@ export function windowOf(desktop, app, title = product) {
     reach,
     press,
     click,
+    drag,
     settings,
+    /** Has a click fail from here on where another program's window lies: for a check over the user's own files. */
+    onlyIts: () => {
+      only = app;
+    },
     /** Opens a chat of History, where a start of the app moves them. */
     openChat: async (title) => {
       await click('TabItem', /^History/);
@@ -278,5 +311,7 @@ export function windowOf(desktop, app, title = product) {
       await sleep(700);
       await desktop.picture((await shown()).window, path);
     },
+    /** The colors it shows at points of the screen. */
+    colors: async (points) => desktop.colors((await shown()).window, points),
   };
 }

@@ -443,7 +443,10 @@ pub fn left_over(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> boo
     let letter = key.key_char.as_deref().unwrap_or(&key.key);
     let one = letter.chars().count() == 1 && !letter.trim().is_empty();
     let acts = look::acts(cx);
-    if one && acts.anywhere && model.nav.read(cx).shows_chat() {
+    // What was opened of what the chat used lies where its message box is.
+    let covers = |chat: &gpui_kit::SharedString| crate::panel::at_large(chat, window, cx).is_some();
+    let covered = model.nav.read(cx).chat().is_some_and(covers);
+    if one && acts.anywhere && !covered && model.nav.read(cx).shows_chat() {
         return composer::write_on(letter, window, cx);
     }
     false

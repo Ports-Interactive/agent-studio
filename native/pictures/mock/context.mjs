@@ -1,7 +1,11 @@
 // What the tab Context of Usage shows over the sample world (docs/REVAMP.md): the files its agents are told on each of
 // its computers, some of them opened, what there is to tidy up and what an agent proposes of it. The design's own page has
 // none of it, so the window alone is pictured (window.mjs); how it looks was picked on 2026-12-27 from a page of ways
-// drawn over the files of a real computer.
+// drawn over the files of a real computer. `CONTEXT_LOOK` names what the app told of one's own (`CONTEXT_OUT` of the core's
+// `this_computers_own`), to picture that instead: such a picture shows private names and stays on the computer it is of.
+import { readFileSync } from 'node:fs';
+import process from 'node:process';
+
 const DAY = 86400;
 const HOME = 'C:/Users/keeper';
 const BASE = 'C:/Projects';
@@ -78,6 +82,18 @@ const MEMORIES = {
     ['photos-are-kept-apart', 1100, 7, 8, 'Beside the entries, each by its own hash'],
     ['words-of-the-keeper', 640, 5, 15, 'How they write, which no edit smooths over'],
   ],
+};
+/** The memories that lead to others by their name, by which the web joins them. */
+const LEADS = {
+  'colors-of-the-chart': ['chart-edges', 'shore-line', 'night-ground', 'icons-of-the-legend'],
+  'pictures-beside-the-old-ones': ['colors-of-the-chart', 'chart-edges', 'release-steps'],
+  'readings-come-late': ['harbours-without-wind', 'forecast-twice-a-day', 'old-buoy-format'],
+  'chart-edges': ['shore-line'],
+  'forecast-twice-a-day': ['tides-turn-twice', 'readings-come-late'],
+  'first-map-library': ['chart-edges'],
+  'one-light-at-a-time': ['battery-readings'],
+  'export-of-a-week': ['how-entries-are-dated', 'words-of-the-keeper'],
+  'photos-are-kept-apart': ['how-entries-are-dated'],
 };
 const RULES = {
   tidepool: [
@@ -274,6 +290,12 @@ function look(world) {
     used: used(9, 1),
     version: '',
   });
+  for (const item of items) {
+    const leads = (LEADS[item.kind === 'memory' ? item.name : ''] ?? []).map((name) =>
+      items.findIndex((one) => one.kind === 'memory' && one.name === name),
+    );
+    if (leads.length) item.leads = leads;
+  }
   const start = (own) =>
     own && { agent: own[0], skills: own[1], instructions: own[2], lists: own[3] };
   const undo = [
@@ -359,19 +381,21 @@ function linux(world) {
       .replace(`${BASE}/tidepool`, '/home/me/buoys')
       .replace(HOME, home)
       .replace('C--Projects-tidepool', '-home-me-buoys');
-  const items = own.items
-    .filter(
-      (one) =>
-        one.agent === 'claude' &&
-        (one.project === 0 || (one.project === undefined && one.of !== 'synced')) &&
-        !['nowhere', 'large', 'near'].some((flag) => one.flags.includes(flag)),
-    )
-    .map((one) => ({
-      ...one,
-      path: move(one.path),
-      // Which were never used is known once every chat was read.
-      flags: one.flags.filter((flag) => !['never', 'unused'].includes(flag)),
-    }));
+  const there = own.items.filter(
+    (one) =>
+      one.agent === 'claude' &&
+      (one.project === 0 || (one.project === undefined && one.of !== 'synced')) &&
+      !['nowhere', 'large', 'near'].some((flag) => one.flags.includes(flag)),
+  );
+  const items = there.map((one) => ({
+    ...one,
+    path: move(one.path),
+    // Which were never used is known once every chat was read.
+    flags: one.flags.filter((flag) => !['never', 'unused'].includes(flag)),
+    ...(one.leads && {
+      leads: one.leads.map((at) => there.indexOf(own.items[at])).filter((at) => at >= 0),
+    }),
+  }));
   const [project] = own.projects;
   return {
     ...own,
@@ -612,11 +636,15 @@ export function answers(world) {
   const [win, wsl, vps] = world.fleet.environments.map((own) => own.id);
   const done = (count) => ({ done: count, undo: '00000000-0000-4000-8000-00000000c009', left: [] });
   const op = (name, more = {}) => ({ request: { op: name, ...more } });
+  const own = process.env.CONTEXT_LOOK;
   return {
     ...world.answers,
     manage_context_files: {
       $by: [
-        [{ environmentId: win, ...op('look') }, look(world)],
+        [
+          { environmentId: win, ...op('look') },
+          own ? JSON.parse(readFileSync(own, 'utf8')) : look(world),
+        ],
         [{ environmentId: wsl, ...op('look') }, linux(world)],
         [
           { environmentId: vps, ...op('look') },
@@ -700,6 +728,16 @@ export const PLACES = {
     ['click', `context/area/project ${folder('tidepool')}`],
     away,
   ],
+  // The memories as a web, a dot of it under the pointer, and one taken along.
+  contextweb: [page, ['click', 'tab/Web'], away],
+  contextwebdot: [page, ['click', 'tab/Web'], ['hover', 'web/dot/colors-of-the-chart']],
+  contextwebheld: [
+    page,
+    ['click', 'tab/Web'],
+    ['press', 'web/dot/chart-edges'],
+    ['hover', 'web/group/1'],
+  ],
+  contextwebgroup: [page, ['click', 'tab/Web'], ['click', 'web/group/0'], away],
   contextdown: [page, down, away],
   contextone: [page, ...first, away],
   contextwhole: [page, ...first, ['click', 'context/readers'], away],

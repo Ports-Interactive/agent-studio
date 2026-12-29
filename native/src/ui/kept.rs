@@ -10,6 +10,9 @@ use std::{
     rc::Rc,
 };
 
+#[cfg(test)]
+mod tests;
+
 type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// The part, a view of its own: what is hovered, focused or moves in it draws it alone.

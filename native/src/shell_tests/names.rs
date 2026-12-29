@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const RUN: &str = "busy-run";
+const KEPT: &str = "C:\\Users\\me\\.claude\\projects\\C--studio\\memory";
 /// What every name has in it, by which what is drawn of one is told from what stands beside it.
 const NAMED: &str = "Wind";
 /// A name as the samples of the design have them, one that no line has room for, as agents call the steps of their
@@ -115,6 +116,9 @@ fn workspace(name: &str) -> Value {
     busy["messages"][1] = with(
         busy["messages"][1].take(),
         json!({ "status": "running", "runId": RUN, "durationMs": null, "blocks": blocks,
+            "memory": { "version": 1, "revision": 1, "runId": RUN, "wrote": [], "given": [
+                { "path": format!("{KEPT}\\{name}.md"), "kind": "AutoMem", "tokens": 1_300 },
+                { "path": format!("C:\\{name}\\CLAUDE.md"), "kind": "Project", "tokens": 5_600 }] },
             "plan": { "revision": 1, "steps": planned },
             "fileChanges": { "revision": 1, "edits": edits },
             "timeSpent": { "version": 1, "revision": 1, "runId": RUN,
@@ -157,12 +161,19 @@ fn workspace(name: &str) -> Value {
     let flows = json!({ "revision": 1, "now": 0, "docs": [run], "removed": [], "leases": {},
         "store": "local" });
     let first = chat("first", "12:00", json!({ "title": name }));
+    // What the context of the busy one held along its two replies, with a command of so long a name in it.
+    let held = json!([9_000, 6_900, 0, 1_300, 0, 90_000, 20_000]);
+    let part = json!({ "kind": 5, "name": name, "size": 90_000, "count": 3, "at": 100 });
+    let along = json!({ "requests": 3, "points": [[1, 900, held]], "cuts": [] });
+    let record = json!({ "window": 1_000_000, "replies": [along, along],
+        "one": { "begins": [], "before": [[0, held]], "parts": [part] } });
     let live = [(RUN, "busy"), ("helper-run", "helper")]
         .map(|(run, chat)| json!({ "runId": run, "conversationId": chat }));
     let mut workspace = chats_of(
         vec![busy, helper, done, first],
         json!({ "answers": { "live_runs": live, "workflows_state": state, "workflow_store": flows,
-            "manage_pulls": { "branch": name, "pulls": [] } } }),
+            "manage_pulls": { "branch": name, "pulls": [] },
+            "manage_memories": [{}, {}, {}, {}], "manage_context_files": record } }),
     );
     let fleet = &mut workspace["fleet"];
     fleet["computers"][0]["name"] = name.into();
@@ -385,6 +396,12 @@ fn shown(name: &str) -> Vec<Shown> {
         }
     }
     all.push(details);
+    click("tab/Context", cx);
+    click("context/kind/commands", cx);
+    all.push(Shown::of("Context", 13., cx));
+    click("context/used", cx);
+    all.push(Shown::of("Context along the replies", 13., cx));
+    click("context/used", cx);
     click("tab/Work", cx);
     click("tile/time", cx);
     for more in ["chat", "reply"] {
@@ -484,6 +501,8 @@ fn what_stands_beside_a_name_is_the_same_however_long_that_is() {
     has("all, 1000 wide", &["Edited", "Ran", "Running", "2m 05s"]);
     let labels = ["Computer", "Branch", "Worktree", "Account", "Started by"];
     has("Details", &labels);
+    has("Context", &["Commands", "×3", "90K", "Reply 1", "Reply 2"]);
+    has("Context along", &["Given", "1.3K", "5.6K"]);
     has("Time and cost", &["33m 51s", "Longest calls"]);
 }
 

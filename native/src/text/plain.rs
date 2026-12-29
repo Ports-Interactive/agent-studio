@@ -18,8 +18,11 @@ use std::{ops::Range, rc::Rc, sync::Arc};
 pub struct Selectable {
     id: ElementId,
     text: SharedString,
-    warned: Vec<Range<usize>>,
+    inked: Inked,
 }
+
+/// Parts of a text by their bytes, each in a color of its own.
+type Inked = Vec<(Range<usize>, Ink)>;
 
 /// `text`, its spaces and lines kept, in the font, size, line height and color around it. It takes no
 /// more than its longest line needs where nothing stretches it, and as many lines as its width takes.
@@ -27,15 +30,20 @@ pub fn selectable(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Se
     Selectable {
         id: id.into(),
         text: text.into(),
-        warned: Vec::new(),
+        inked: Vec::new(),
     }
 }
 
 impl Selectable {
     /// Its parts at `ranges`, by their bytes and in order, in the color of a warning, as what a
     /// command prints of its errors is.
-    pub fn warned(mut self, ranges: impl IntoIterator<Item = Range<usize>>) -> Self {
-        self.warned = ranges.into_iter().collect();
+    pub fn warned(self, ranges: impl IntoIterator<Item = Range<usize>>) -> Self {
+        self.inked(ranges.into_iter().map(|part| (part, Ink::Warning)))
+    }
+
+    /// Its parts at these ranges, by their bytes and in order, each in a color of its own.
+    pub fn inked(mut self, parts: impl IntoIterator<Item = (Range<usize>, Ink)>) -> Self {
+        self.inked = parts.into_iter().collect();
         self
     }
 }
@@ -44,12 +52,12 @@ impl Selectable {
 struct Kept {
     text: SharedString,
     italic: bool,
-    warned: Vec<Range<usize>>,
+    inked: Inked,
     parts: Rc<[Rc<Part>]>,
     notes: Told,
 }
 
-fn part(text: &SharedString, italic: bool, warned: &[Range<usize>]) -> Rc<[Rc<Part>]> {
+fn part(text: &SharedString, italic: bool, inked: &Inked) -> Rc<[Rc<Part>]> {
     let mut lines = Inline::plain(text.clone());
     let style = Style {
         emphasis: italic,
@@ -67,9 +75,9 @@ fn part(text: &SharedString, italic: bool, warned: &[Range<usize>]) -> Rc<[Rc<Pa
             from = end;
         }
     };
-    for part in warned {
+    for (part, ink) in inked {
         add(part.start.min(text.len()), Ink::Plain);
-        add(part.end.min(text.len()), Ink::Warning);
+        add(part.end.min(text.len()), *ink);
     }
     add(text.len(), Ink::Plain);
     Rc::new([Part::new(Block::Lines(LineKind::Bare, Arc::new(lines)))])
@@ -112,17 +120,17 @@ impl RenderOnce for Selectable {
         let kept = window.use_keyed_state((self.id.clone(), "plain"), cx, |_, cx| Kept {
             text: self.text.clone(),
             italic,
-            warned: self.warned.clone(),
-            parts: part(&self.text, italic, &self.warned),
+            inked: self.inked.clone(),
+            parts: part(&self.text, italic, &self.inked),
             notes: Told(cx.new(|_| Notes::new())),
         });
         let before = kept.read(cx);
-        if before.text != self.text || before.italic != italic || before.warned != self.warned {
-            let parts = part(&self.text, italic, &self.warned);
+        if before.text != self.text || before.italic != italic || before.inked != self.inked {
+            let parts = part(&self.text, italic, &self.inked);
             let text = self.text.clone();
             kept.update(cx, |kept, _| {
                 (kept.text, kept.italic, kept.parts) = (text, italic, parts);
-                kept.warned = self.warned;
+                kept.inked = self.inked;
             });
         }
         let kept = kept.read(cx);

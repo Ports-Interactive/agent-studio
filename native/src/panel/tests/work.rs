@@ -91,12 +91,16 @@ fn its_instruments_sum_the_chat_up_and_lead_on(cx: &mut TestAppContext) {
         desk.is_seen(text);
     }
     desk.is_told("the work of a chat");
-    for (tile, inside) in [("tile/time", "This chat"), ("tile/context", "Compact now")] {
-        desk.click(tile);
-        desk.is_seen(inside);
-        desk.is_told(tile);
-        desk.click("panel/back");
-    }
+    desk.click("tile/time");
+    desk.is_seen("This chat");
+    desk.is_told("tile/time");
+    desk.click("panel/back");
+    // What fills its context has a tab of its own.
+    desk.click("tile/context");
+    assert_eq!(desk.at(), (Tab::Context, None));
+    desk.is_seen("Compact now");
+    desk.is_told("tile/context");
+    desk.click("tab/Work");
     desk.click("tile/changes");
     assert_eq!(desk.at(), (Tab::Changes, None));
     // The tabs say how much they hold.

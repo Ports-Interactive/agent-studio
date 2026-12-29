@@ -94,6 +94,11 @@ impl At {
     pub fn is_made(&self) -> bool {
         matches!(self.kind, "result" | "visual")
     }
+
+    /// A reply that is lit, or something it used.
+    fn is_of_reply(&self) -> bool {
+        matches!(self.kind, "reply" | "memory" | "skill")
+    }
 }
 
 /// What a chat's side panel shows.
@@ -102,6 +107,22 @@ pub struct Panel {
     pub open: bool,
     pub tab: Tab,
     pub at: Option<At>,
+    /// The chat whose reader was led there, and which of all that was done with panels that was.
+    pub of: SharedString,
+    pub led: u64,
+}
+
+impl Panel {
+    /// Open, with `at` in it for the reader of `chat`.
+    pub fn led_to(chat: &SharedString, tab: Tab, at: Option<At>) -> Self {
+        Self {
+            open: true,
+            tab,
+            at,
+            of: chat.clone(),
+            led: 0,
+        }
+    }
 }
 
 /// Which half of Customize shows, and what of it.
@@ -127,6 +148,8 @@ pub struct Frame {
     pub naming: bool,
     /// What each chat's side panel shows, or the one of all of them.
     panels: HashMap<SharedString, Panel>,
+    /// How often anything was done with one.
+    led: u64,
     pub edit: Option<Edit>,
     /// A press chooses a part of the window to customize.
     pub picking: bool,
@@ -187,18 +210,29 @@ impl Frame {
         }
     }
 
-    /// What the side panel of `chat` shows. Where all chats have the one, what a reply opened there stands
+    /// What was led to in the side panel of `chat`. Where all chats have the one, what a reply opened there stands
     /// beside its own chat alone, until its reader does something with the panel there.
-    pub fn panel(&self, chat: &str, cx: &App) -> Panel {
-        let own = cx.own();
+    fn known(&self, chat: &str, cx: &App) -> Panel {
         let itself = |panel: &&Panel| panel.open && panel.at.as_ref().is_some_and(|at| at.itself);
         let opened = self.panels.get(chat).filter(itself);
         let known = opened.or_else(|| self.panels.get(&Self::key(chat, cx)));
-        let mut panel = known.cloned().unwrap_or(Panel {
-            open: own.panel.open,
+        known.cloned().unwrap_or(Panel {
+            open: cx.own().panel.open,
             tab: Tab::Work,
             at: None,
-        });
+            of: SharedString::default(),
+            led: 0,
+        })
+    }
+
+    /// What the side panel of `chat` shows.
+    pub fn panel(&self, chat: &str, cx: &App) -> Panel {
+        let (mut panel, own) = (self.known(chat, cx), cx.own());
+        // Where all chats have the one, a reply of one of them is nothing of another, though a copy of that chat has
+        // the same replies.
+        if panel.of != chat && panel.at.as_ref().is_some_and(At::is_of_reply) {
+            panel.at = None;
+        }
         // What something led to shows without its tab, which its reader took away.
         if panel.at.is_none()
             && !own.tabs.contains(&panel.tab)
@@ -215,8 +249,10 @@ impl Frame {
         change: impl FnOnce(&mut Panel),
         cx: &mut Context<Self>,
     ) {
-        let mut panel = self.panel(chat, cx);
+        let mut panel = self.known(chat, cx);
         change(&mut panel);
+        self.led += 1;
+        panel.led = self.led;
         self.panels.remove(chat);
         self.panels.insert(Self::key(chat, cx), panel);
         cx.notify();
@@ -229,10 +265,10 @@ impl Frame {
 
     /// Opens `at` beside `chat` for a reply of that, whether its reader had closed the panel or not.
     pub fn opens_by_itself(&mut self, chat: &SharedString, at: At, cx: &mut Context<Self>) {
+        self.led += 1;
         let panel = Panel {
-            open: true,
-            tab: Tab::Results,
-            at: Some(at.by_itself()),
+            led: self.led,
+            ..Panel::led_to(chat, Tab::Results, Some(at.by_itself()))
         };
         self.panels.insert(chat.clone(), panel);
         cx.notify();
@@ -383,8 +419,16 @@ pub fn tabbed(window: &Window, cx: &App) -> bool {
     cx.own().top.tabs && !Fit::of(window).phone()
 }
 
+/// What stands in the panel where it is led to `tab`. The one for the context is from many places, and by a reader who
+/// took it away as well: for them it stands there as what a reply led to does, with the last one.
+pub fn led_to(tab: Tab, at: Option<At>, cx: &App) -> Option<At> {
+    let is_away = tab == Tab::Context && !cx.own().tabs.contains(&tab);
+    at.or_else(|| is_away.then(|| At::new("reply")))
+}
+
 /// Opens the side panel of the chat that shows on one of its tabs, or on something inside that.
 pub fn show_in_panel(tab: Tab, at: Option<At>, cx: &mut App) {
+    let at = led_to(tab, at, cx);
     let model = cx.model().clone();
     let place = model.nav.read(cx).behind().clone();
     let Place::Chat(chat) = place.clone() else {
@@ -392,17 +436,7 @@ pub fn show_in_panel(tab: Tab, at: Option<At>, cx: &mut App) {
     };
     model.nav.update(cx, |nav, cx| nav.go_for(place, cx));
     model.frame.update(cx, |frame, cx| {
-        frame.change_panel(
-            &chat,
-            |panel| {
-                *panel = Panel {
-                    open: true,
-                    tab,
-                    at,
-                };
-            },
-            cx,
-        );
+        frame.change_panel(&chat, |panel| *panel = Panel::led_to(&chat, tab, at), cx);
         frame.sheet = true;
         if let Some(edit) = &mut frame.edit {
             edit.beside = true;

@@ -39,7 +39,7 @@ fn all(of: Ordered) -> Vec<(&'static str, &'static str, &'static str)> {
         Ordered::Tabs => vec![
             ("work", "Work", "activity"),
             ("changes", "Changes", "file-pen"),
-            ("memory", "Memory", "brain"),
+            ("context", "Context", "database"),
             ("results", "Results", "package"),
             ("details", "Details", "info"),
         ],

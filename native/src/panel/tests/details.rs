@@ -124,9 +124,10 @@ fn what_the_model_reads_opens_as_lists(cx: &mut TestAppContext) {
         entry("memories", "wind.md", "reported"),
     ];
     let mut desk = with(entries, cx);
+    desk.click("tab/Context");
     desk.is_read("Skills 2");
     desk.click("reads/Skills");
-    assert_eq!(desk.at(), (Tab::Details, Some(At::of("reads", "Skills"))));
+    assert_eq!(desk.at(), (Tab::Context, Some(At::of("reads", "Skills"))));
     desk.is_seen("deploy");
     desk.is_told("the skills");
     desk.click("panel/back");
@@ -149,7 +150,7 @@ fn what_the_model_reads_opens_as_lists(cx: &mut TestAppContext) {
     desk.click("tab/Work");
     desk.cx.update(|_, cx| crate::context::open(cx));
     settle(desk.cx);
-    assert_eq!(desk.at(), (Tab::Details, None));
+    assert_eq!(desk.at(), (Tab::Context, None));
 }
 
 /// Instruction files too large to be read whole are told of on the tab that lists them and on the
@@ -162,9 +163,9 @@ fn a_cut_instruction_file_marks_the_tab(cx: &mut TestAppContext) {
     }
     let mut desk = with(vec![large], cx);
     desk.click("tab/Work");
-    desk.is_read("Details, Large instruction files");
+    desk.is_read("Context, Large instruction files");
     desk.is_told("a tab with a mark");
-    desk.click("tab/Details");
+    desk.click("tab/Context");
     desk.click("reads/Instructions");
     desk.is_seen("Large, about");
 }

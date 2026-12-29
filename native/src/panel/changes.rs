@@ -77,7 +77,7 @@ fn newest_first(of: &Of, files: &[Changed], cx: &App) -> Vec<Changed> {
 /// Whether the memories an agent wrote stand among what it changed: they do for a reader who has no tab
 /// of their own for them.
 fn has_memories(cx: &App) -> bool {
-    !cx.own().tabs.contains(&Tab::Memory)
+    !cx.own().tabs.contains(&Tab::Context)
 }
 
 /// How many files the chat changed, with its agent's memories where those stand among them.

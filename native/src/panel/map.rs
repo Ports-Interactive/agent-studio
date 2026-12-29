@@ -50,13 +50,22 @@ pub struct Tile {
 
 /// Lays `sizes` out as areas in a room `w` by `h`: each row is as square as it goes.
 pub fn squares(sizes: &[u64], w: f64, h: f64) -> Vec<Tile> {
-    let all = sizes.iter().sum::<u64>().max(1) as f64;
-    let mut list: Vec<(usize, f64)> = sizes
-        .iter()
-        .enumerate()
-        .map(|(at, size)| (at, *size as f64 / all * w * h))
-        .collect();
-    list.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut list: Vec<(usize, u64)> = sizes.iter().copied().enumerate().collect();
+    list.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
+    laid(&list, w, h)
+}
+
+/// The same in their own order, in which each keeps its place as they grow.
+pub fn in_order(sizes: &[u64], w: f64, h: f64) -> Vec<Tile> {
+    let list: Vec<(usize, u64)> = sizes.iter().copied().enumerate().collect();
+    laid(&list, w, h)
+}
+
+fn laid(sizes: &[(usize, u64)], w: f64, h: f64) -> Vec<Tile> {
+    let all = sizes.iter().map(|(_, size)| size).sum::<u64>().max(1) as f64;
+    let areas = sizes.iter();
+    let areas = areas.map(|(at, size)| (*at, *size as f64 / all * w * h));
+    let list: Vec<(usize, f64)> = areas.collect();
     let mut out = Vec::with_capacity(list.len());
     let (mut x, mut y, mut wide, mut high) = (0., 0., w, h);
     let mut row: Vec<(usize, f64)> = Vec::new();
@@ -211,7 +220,7 @@ struct Entry {
 }
 
 /// Drawn in pixels, what is laid out by areas lies on whole ones.
-fn on_cell(at: f64) -> f64 {
+pub fn on_cell(at: f64) -> f64 {
     const CELL: f64 = 4. / 3.;
     match in_pixels() {
         true => (at / CELL).round() * CELL,
@@ -400,6 +409,11 @@ mod tests {
                 assert!(across || down, "{a:?} {b:?}");
             }
         }
+        // The largest first, or each in its own place.
+        let first = |tiles: Vec<Tile>| (tiles[0].at, tiles.len());
+        assert_eq!(first(squares(&sizes, 370., 152.)), (0, 8));
+        assert_eq!(first(squares(&[1, 9, 4], 10., 10.)), (1, 3));
+        assert_eq!(first(in_order(&[1, 9, 4], 10., 10.)), (0, 3));
         assert!(squares(&[], 370., 100.).is_empty());
         assert_eq!(squares(&[0], 10., 10.).len(), 1);
     }

@@ -2,9 +2,9 @@
 // window with a real agent: in a QA build on a Windows desktop nobody sees (native-app.mjs). A project of
 // its own has instructions, a rule and three memories, one of which no list leads to, and a saved chat
 // that read one of them. The tab Context of Usage tells what a chat there starts with and how each file
-// was used, one is changed there on disk, and what is the matter is told. Then a real Claude looks into
-// it and proposes to join two memories: it is kept to its copies, no file changes before the window's
-// yes, and that is taken back whole.
+// was used, a dot of the web of memories is taken along, one of the files is changed there on disk, and
+// what is the matter is told. Then a real Claude looks into it and proposes to join two memories: it is
+// kept to its copies, no file changes before the window's yes, and that is taken back whole.
 //
 //   node scripts/native-context-smoke.mjs [--built] [--keep]
 //
@@ -27,6 +27,7 @@ import {
   leaveHome,
   pass,
   running,
+  saysHowLongChatsAreKept,
   stage,
   until,
   windowOf,
@@ -67,11 +68,7 @@ const settings = () => {
   return existsSync(own) ? createHash('sha256').update(readFileSync(own)).digest('hex') : 'none';
 };
 const before = settings();
-const says = (own) => existsSync(own) && Number.isFinite(JSON.parse(read(own)).cleanupPeriodDays);
-assert(
-  says(join(config, 'settings.json')),
-  `${config} says nothing of how long chats are kept, and the app would add that: start Agent Studio with it first`,
-);
+saysHowLongChatsAreKept(config);
 
 const memory = (name) => join(kept, 'memory', `${name}.md`);
 const write = (path, text) => {
@@ -207,6 +204,7 @@ try {
 
   const app = await start();
   const window = windowOf(desktop, app);
+  window.onlyIts();
   const picture = (name) => window.picture(join(qa, 'pictures', `${name}.png`));
   failed = () => picture('failed');
   await until('The window', window.shown);
@@ -228,6 +226,72 @@ try {
   pass(
     `a chat of the project starts with what is told, and each file says how it was used (${shown} s)`,
   );
+
+  // The web of memories has those of the whole computer. A project comes close by its name, and a dot is taken along
+  // with the pointer and goes back by itself: no file is changed by that.
+  await window.click('TabItem', 'Web');
+  const web = await window.find('Group', /^Web of \d[\d.,\s]* memories$/, 60_000);
+  await picture('web');
+  await window.click('Button', 'harbour, 3 memories');
+  /** Where on the screen the dot of `name` is: the web tells which one the pointer is on. */
+  const isOn = async (name) =>
+    (await window.parts('Group', new RegExp(`^${name}, \\d`))).length > 0;
+  const centre = [web.x + web.width / 2, web.y + web.height / 2].map(Math.round);
+  const dot = (name) =>
+    until(`The dot of ${name}`, async () => {
+      const ways = [...Array(121).keys()].map((at) => [(at % 11) - 5, Math.floor(at / 11) - 5]);
+      ways.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+      for (const way of ways) {
+        const at = centre.map((middle, side) => middle + way[side] * 28);
+        await desktop.move(...at);
+        if (await isOn(name)) return at;
+      }
+      return undefined;
+    });
+  const from = await dot('lamp');
+  await picture('dot');
+  // It goes where nothing is but the ground, by whose color it is told that it is there, and there no more.
+  const ways = [
+    [210, -150],
+    [180, 140],
+    [-200, 120],
+    [-190, -140],
+    [0, 190],
+    [230, 0],
+  ];
+  const there = ([right, down]) => [from[0] + right, from[1] + down];
+  const colors = await window.colors(ways.map(there));
+  const often = (color) => colors.filter((own) => own === color).length;
+  const ground = colors.toSorted((a, b) => often(b) - often(a))[0];
+  assert(often(ground) > 1, `the ground is seen: ${colors}`);
+  const by = ways[colors.indexOf(ground)];
+  const taken = there(by);
+  // The web says the pointer is on a dot from a little beside it, further away on a larger scale: its color is
+  // somewhere around that.
+  const near = [...Array(17 * 17).keys()].map((at) => [(at % 17) - 8, Math.floor(at / 17) - 8]);
+  const around = near.map(([right, down]) => there([right * 6, down * 6]));
+  const seen = await window.colors(around);
+  await window.drag(from, by, async () => {
+    const [held, ...since] = await window.colors([taken, ...around]);
+    assert.notEqual(held, ground, 'the dot is where the pointer took it');
+    assert(seen.includes(held), 'and is of the color of what was there');
+    assert(!since.includes(held), 'where it is no more');
+    assert(await isOn('lamp'), 'and is the one that was taken');
+    await picture('taken');
+  });
+  await until('It is let go of', async () => !(await isOn('lamp')));
+  // It lies about its project again, whose dots may have turned around one another meanwhile.
+  const back = await dot('lamp');
+  const off = Math.hypot(back[0] - taken[0], back[1] - taken[1]);
+  assert(off > 60, `it went back, and is ${Math.round(off)} pixels from where it was taken`);
+  assert.deepEqual(
+    await window.colors([taken]),
+    [ground],
+    'and nothing is left where it was taken',
+  );
+  await picture('back');
+  await window.click('TabItem', 'Starts');
+  pass('a dot of the web of memories is taken along, and goes back once it is let go of');
 
   await window.click('Button', /^lamp, read by 1 chat/);
   await window.find('Hyperlink', 'wick');
@@ -277,9 +341,10 @@ try {
   const [id] = readdirSync(chats);
   const proposed = JSON.parse(read(join(chats, id, 'proposal.json')));
   assert.equal(proposed.changes.length, 1, 'one change');
+  // By their names below the folder of the project, which some leave out.
   assert.deepEqual(
-    proposed.changes[0].files.map((name) => name.replace(/^(\.\/)?(files\/)?/, '')).sort(),
-    ['harbour/memory/lamp.md', 'harbour/memory/wick.md'],
+    proposed.changes[0].files.map((name) => name.split('/').slice(-2).join('/')).sort(),
+    ['memory/lamp.md', 'memory/wick.md'],
     'of these two memories',
   );
   assert(!Object.keys(proposed.changes[0].skills ?? {}).length, 'and of no skill');

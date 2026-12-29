@@ -174,28 +174,59 @@ fn all_that_the_replies_of_a_chat_knew() {
             read("c", 3, &format!("{KEPT}\\two.md")),
         ],
     );
-    let (of_last, of_first) = (known(&last), known(&first));
-    let whole = Whole::of([(&last, &of_last), (&first, &of_first)].into_iter());
-    let told = |name: &SharedString, own: (&SharedString, &Option<SharedString>, usize)| {
-        let account = own.1.as_deref().unwrap_or_default().to_owned();
-        (name.to_string(), own.0.to_string(), account, own.2)
+    let along = |replies: &[&Message], roots: &[Option<&str>]| {
+        let known = replies.iter().zip(roots);
+        let known = known.map(|(own, root)| Known::of(own, &within(*root), Vec::new));
+        let known: Vec<Known> = known.collect();
+        let all = replies.iter().zip(&known).zip(roots);
+        Along::of(all.map(|((message, known), root)| along::Reply {
+            message,
+            known,
+            place: within(*root),
+        }))
     };
-    let of = |own: &Used<Memory>| told(&own.own.name, (&own.reply, &own.account, own.replies));
-    let read: Vec<_> = whole.read.iter().map(of).collect();
-    let by_last = |name: &str, replies| (name.into(), "last".into(), "wsl".into(), replies);
-    assert_eq!(read, [by_last("one", 2), by_last("two", 1)]);
-    let skills = whole.skills.iter();
-    let skills = skills.map(|own| told(&own.own.name, (&own.reply, &own.account, own.replies)));
-    assert_eq!(skills.collect::<Vec<_>>(), [by_last("tools:draw", 2)]);
-    assert_eq!((whole.wrote.len(), whole.memories()), (0, 2));
+    let all = along(&[&first, &last], &[None, None]);
+    assert_eq!(all.replies, ["first", "last"]);
+    let told = all.things.iter().map(|own| {
+        let account = own.account.as_deref().unwrap_or_default();
+        let marks = own.marks.iter().map(|mark| (mark.reply, mark.moment.at));
+        let marks: Vec<_> = marks.collect();
+        (
+            own.kind,
+            own.name.as_ref(),
+            own.reply.as_ref(),
+            account,
+            marks,
+        )
+    });
+    // Each by its fullest name, with the last reply that used it and the account that ran that.
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [
+            (
+                Kind::Skill,
+                "tools:draw",
+                "last",
+                "wsl",
+                vec![(0, Some(1)), (1, Some(1))]
+            ),
+            (
+                Kind::Memory,
+                "one",
+                "last",
+                "wsl",
+                vec![(0, Some(2)), (1, Some(2))]
+            ),
+            (Kind::Memory, "two", "last", "wsl", vec![(1, Some(3))]),
+        ]
+    );
 
     // Two accounts that keep to themselves each have one of that name.
-    let alone = |message: &Message, root: &str| Known::of(message, &within(Some(root)), Vec::new);
-    let (of_last, of_first) = (alone(&last, "a"), alone(&first, "b"));
-    let whole = Whole::of([(&last, &of_last), (&first, &of_first)].into_iter());
-    let read: Vec<_> = whole.read.iter().map(|own| own.replies).collect();
-    assert_eq!(read, [1, 1, 1]);
-    // A reply counts once for a skill, by whichever of its names it is told.
+    let alone = along(&[&first, &last], &[Some("b"), Some("a")]);
+    let memories = alone.things.iter().filter(|own| own.kind == Kind::Memory);
+    let marks: Vec<_> = memories.map(|own| own.marks.len()).collect();
+    assert_eq!(marks, [1, 1, 1]);
+    // A skill is one by whichever of its names it is told, unless two plugins have one of that name.
     let both = |id: &str, names: &[&str]| {
         let blocks = names.iter().enumerate();
         let blocks = blocks.map(|(at, name)| skill(&format!("s{at}"), name));
@@ -205,13 +236,435 @@ fn all_that_the_replies_of_a_chat_knew() {
         both("last", &["draw"]),
         both("first", &["a:draw", "b:draw"]),
     );
-    let (of_last, of_first) = (known(&last), known(&first));
-    let whole = Whole::of([(&last, &of_last), (&first, &of_first)].into_iter());
-    let skills = whole.skills.iter();
-    let skills: Vec<_> = skills
-        .map(|own| (own.own.name.as_ref(), own.replies))
-        .collect();
-    assert_eq!(skills, [("draw", 2), ("b:draw", 1)]);
+    let all = along(&[&first, &last], &[None, None]);
+    let skills = all
+        .things
+        .iter()
+        .map(|own| (own.name.as_ref(), own.marks.len()));
+    assert_eq!(skills.collect::<Vec<_>>(), [("a:draw", 2), ("b:draw", 1)]);
+}
+
+/// A reply that used these skills, each by its name and its file.
+fn uses(skills: &[(&str, &str)]) -> Message {
+    let blocks = skills.iter().enumerate().map(|(at, (name, path))| {
+        let own = json!({ "category": "skill", "name": format!("Skill: {name}"), "path": path });
+        call(&format!("s{at}"), at as u64, own)
+    });
+    reply("claude", blocks.collect(), json!({}))
+}
+
+/// Every order of these.
+fn orders<T: Clone>(all: &[T]) -> Vec<Vec<T>> {
+    let each = (0..all.len()).flat_map(|at| {
+        let mut rest = all.to_vec();
+        let own = rest.remove(at);
+        let rest = orders(&rest).into_iter();
+        rest.map(move |rest| [vec![own.clone()], rest].concat())
+    });
+    if all.is_empty() {
+        vec![vec![]]
+    } else {
+        each.collect()
+    }
+}
+
+/// Two plugins may each have a skill of one name. Whichever way their replies call them, in whichever order, each is what
+/// it is, also as its plugin came to another version.
+#[test]
+fn skills_of_one_name_are_told_apart() {
+    let path = |of: &str| {
+        format!("C:\\Users\\me\\.claude\\plugins\\cache\\market\\{of}\\skills\\draw\\SKILL.md")
+    };
+    let all = [
+        ("alpha:draw", path("alpha\\1.0"), "alpha"),
+        ("beta:draw", path("beta\\2.1"), "beta"),
+        ("draw", path("alpha\\1.1"), "alpha"),
+        ("draw", path("beta\\2.1"), "beta"),
+    ];
+    let orders = [orders(&all), orders(&all[2..])].concat();
+    for order in orders {
+        let messages: Vec<Message> = order
+            .iter()
+            .map(|(name, path, _)| uses(&[(name, path)]))
+            .collect();
+        let all = along(&messages);
+        let told = order
+            .iter()
+            .map(|(name, path, _)| (*name, path))
+            .collect::<Vec<_>>();
+        assert_eq!(all.things.len(), 2, "{told:?}");
+        assert_ne!(all.things[0].key, all.things[1].key, "{told:?}");
+        for (reply, (name, path, plugin)) in order.iter().enumerate() {
+            // By what its reply calls it, and by its file, whichever reply is asked.
+            let (thing, file) = all.skill(Some(reply), name).unwrap();
+            assert_eq!(
+                (&*thing.name, file.unwrap().as_ref()),
+                (&*format!("{plugin}:draw"), &**path),
+                "{told:?}"
+            );
+            assert_eq!(all.skill(Some(reply), path).unwrap().0, thing);
+            let mut of = order.iter().map(|(.., own)| own == plugin);
+            let marks: Vec<usize> = thing.marks.iter().map(|own| own.reply).collect();
+            let wants: Vec<usize> = (0..order.len()).filter(|_| of.next().unwrap()).collect();
+            assert_eq!(marks, wants, "{told:?}");
+            // In a reply that used the other alone it has the file it had last.
+            let other = order.iter().position(|(.., own)| own != plugin).unwrap();
+            assert_eq!(all.skill(Some(other), path).unwrap(), (thing, None));
+        }
+        // One reply may use all of them.
+        let one: Vec<(&str, &str)> = order
+            .iter()
+            .map(|(name, path, _)| (*name, path.as_str()))
+            .collect();
+        assert_eq!(known(&uses(&one)).skills.len(), 2, "{told:?}");
+    }
+}
+
+/// What a plugin is called is not told by a folder that is called alike, and what an agent keeps for its user and for a
+/// project are two. What accounts share is one.
+#[test]
+fn a_skill_is_whose_it_lies_with() {
+    let names = |skills: &[(&str, &str)]| {
+        let all: Vec<Message> = skills.iter().map(|own| uses(&[*own])).collect();
+        let all = along(&all).things.into_iter();
+        all.map(|own| own.name.to_string()).collect::<Vec<_>>()
+    };
+    let project = "C:\\work\\app\\.claude\\skills\\review\\SKILL.md";
+    let plugin = "C:\\Users\\me\\.claude\\plugins\\cache\\m\\review\\1.0\\skills\\review\\SKILL.md";
+    let own = "C:\\Users\\me\\.claude\\skills\\review\\SKILL.md";
+    let account =
+        "C:\\Users\\me\\AppData\\Local\\app\\profiles\\claude\\a1b2\\skills\\review\\SKILL.md";
+    assert_eq!(
+        names(&[("review:review", plugin), ("review", project)]),
+        ["review:review", "app:review"]
+    );
+    assert_eq!(
+        names(&[("review", project), ("review", plugin)]),
+        ["app:review", "review:review"]
+    );
+    assert_eq!(
+        names(&[("review", own), ("review", project)]),
+        ["review", "app:review"]
+    );
+    assert_eq!(names(&[("review", own), ("review", account)]), ["review"]);
+    // One whose file calls itself otherwise is one by that file.
+    assert_eq!(
+        names(&[("look-again", own), ("review", own)]),
+        ["look-again"]
+    );
+}
+
+/// Of two accounts that keep to themselves each has skills of its own, and means those by their names. A project's are the
+/// same for both.
+#[test]
+fn an_account_that_keeps_to_itself_has_its_own_skills() {
+    let of = |account: &str| {
+        format!(
+            "C:\\Users\\me\\AppData\\Local\\app\\profiles\\claude\\{account}\\skills\\review\\SKILL.md"
+        )
+    };
+    let (one, other) = (of("a1"), of("b2"));
+    let project = "C:\\work\\app\\.claude\\skills\\deploy\\SKILL.md";
+    let by_name = |name: &str| {
+        let own = json!({ "category": "skill", "name": format!("Skill: {name}") });
+        reply("claude", vec![call("n", 1, own)], json!({}))
+    };
+    let messages = [
+        ("a", uses(&[("review", &one), ("deploy", project)])),
+        ("b", uses(&[("review", &other)])),
+        ("a", by_name("review")),
+        ("b", by_name("review")),
+        ("b", by_name("deploy")),
+    ];
+    let known = messages
+        .iter()
+        .map(|(root, own)| Known::of(own, &within(Some(root)), Vec::new));
+    let known: Vec<Known> = known.collect();
+    let all = Along::of(
+        messages
+            .iter()
+            .zip(&known)
+            .map(|((root, message), known)| along::Reply {
+                message,
+                known,
+                place: within(Some(root)),
+            }),
+    );
+    let told = all.things.iter().map(|own| {
+        let marks: Vec<usize> = own.marks.iter().map(|own| own.reply).collect();
+        (own.path.as_deref().unwrap(), marks)
+    });
+    let wants = [
+        (&*one, vec![0, 2]),
+        (project, vec![0, 4]),
+        (&*other, vec![1, 3]),
+    ];
+    assert_eq!(told.collect::<Vec<_>>(), wants);
+    for (reply, path) in [(2, &one), (3, &other)] {
+        let own = all.skill(Some(reply), "review").unwrap().0;
+        assert_eq!(own.path.as_deref(), Some(&**path));
+    }
+}
+
+/// What two such accounts call alike before anybody named a file is two, and so is a plugin each has a version of.
+#[test]
+fn a_name_alone_is_the_accounts_own() {
+    let of = |account: &str, rest: &str| {
+        format!("C:\\Users\\me\\app\\profiles\\claude\\{account}\\{rest}\\SKILL.md")
+    };
+    let own = of("b2", "skills\\review");
+    let plugin = |account: &str, version: &str| {
+        of(
+            account,
+            &format!("plugins\\cache\\m\\alpha\\{version}\\skills\\draw"),
+        )
+    };
+    let (old, new) = (plugin("a1", "1.0"), plugin("b2", "2.0"));
+    let by_name = |name: &str| {
+        let own = json!({ "category": "skill", "name": format!("Skill: {name}") });
+        reply("claude", vec![call("n", 1, own)], json!({}))
+    };
+    let messages = [
+        ("a", by_name("review")),
+        ("b", by_name("review")),
+        ("b", uses(&[("review", &own)])),
+        ("a", uses(&[("alpha:draw", &old)])),
+        ("b", uses(&[("alpha:draw", &new)])),
+        ("a", by_name("alpha:draw")),
+    ];
+    let known = messages
+        .iter()
+        .map(|(root, own)| Known::of(own, &within(Some(root)), Vec::new));
+    let known: Vec<Known> = known.collect();
+    let all = Along::of(
+        messages
+            .iter()
+            .zip(&known)
+            .map(|((root, message), known)| along::Reply {
+                message,
+                known,
+                place: within(Some(root)),
+            }),
+    );
+    let told = all.things.iter().map(|own| {
+        let marks: Vec<usize> = own.marks.iter().map(|own| own.reply).collect();
+        (own.named(), own.path.as_deref(), marks)
+    });
+    let wants = [
+        ("a/review", None, vec![0]),
+        (&*own, Some(&*own), vec![1, 2]),
+        (&*old, Some(&*old), vec![3, 5]),
+        (&*new, Some(&*new), vec![4]),
+    ];
+    assert_eq!(told.collect::<Vec<_>>(), wants);
+    // A card opens what it shows, whichever account's reply is lit.
+    for (lit, thing) in [(1, 0), (0, 1), (5, 3), (4, 2)] {
+        let open = &all.things[thing];
+        assert_eq!(all.skill(Some(lit), open.named()).unwrap().0, open);
+    }
+}
+
+/// Nor does it mean what lies in the project before that, though another account that keeps to itself read it there first.
+#[test]
+fn a_name_alone_is_the_accounts_own_before_the_projects() {
+    let project = "C:\\work\\app\\.claude\\skills\\review\\SKILL.md";
+    let own = "C:\\Users\\me\\app\\profiles\\claude\\a1\\skills\\review\\SKILL.md";
+    let by_name = json!({ "category": "skill", "name": "Skill: review" });
+    let messages = [
+        ("b", uses(&[("review", project)])),
+        ("a", uses(&[("review", own)])),
+        ("a", reply("claude", vec![call("n", 1, by_name)], json!({}))),
+    ];
+    let known = messages
+        .iter()
+        .map(|(root, own)| Known::of(own, &within(Some(root)), Vec::new));
+    let known: Vec<Known> = known.collect();
+    let all = Along::of(
+        messages
+            .iter()
+            .zip(&known)
+            .map(|((root, message), known)| along::Reply {
+                message,
+                known,
+                place: within(Some(root)),
+            }),
+    );
+    assert_eq!(
+        all.skill(Some(2), "a/review").unwrap().0.path.as_deref(),
+        Some(own)
+    );
+}
+
+/// A name with no plugin before it means what is called so rather than a plugin's, and what a record names a file of is that
+/// one's, whichever version it was of.
+#[test]
+fn a_plain_name_is_no_plugins_where_another_is_called_so() {
+    let plugin = |of: &str| format!("C:\\plugins\\{of}\\skills\\draw\\SKILL.md");
+    let (alpha, beta, newer) = (
+        plugin("alpha\\1.0"),
+        plugin("beta\\1.0"),
+        plugin("beta\\1.1"),
+    );
+    let project = "C:\\work\\app\\.claude\\skills\\draw\\SKILL.md";
+    let by_name = json!({ "category": "skill", "name": "Skill: draw" });
+    let all = along(&[
+        uses(&[("alpha:draw", &alpha)]),
+        uses(&[("draw", project)]),
+        reply("claude", vec![call("n", 1, by_name)], json!({})),
+    ]);
+    assert_eq!(
+        all.skill(Some(2), "draw").unwrap().0.path.as_deref(),
+        Some(project)
+    );
+    let all = along(&[
+        uses(&[("draw", &alpha), ("draw", &beta)]),
+        uses(&[("draw", &newer)]),
+    ]);
+    let guide = beta.replace("SKILL.md", "references\\guide.md");
+    for path in [&beta, &newer, &guide] {
+        assert_eq!(
+            all.skill_at(path).unwrap().path.as_deref(),
+            Some(&*newer),
+            "{path}"
+        );
+    }
+    assert!(
+        all.skill_at("C:\\plugins\\gamma\\1.0\\skills\\draw\\SKILL.md")
+            .is_none()
+    );
+    // Two agents may each keep one of that name for one project.
+    let both = [".claude", ".agents"].map(|of| project.replace(".claude", of));
+    let names = names_of(
+        known(&uses(&[("draw", &both[0]), ("draw", &both[1])]))
+            .skills
+            .iter(),
+    );
+    assert_eq!(names, [".claude:draw", ".agents:draw"]);
+}
+
+/// What is open stays what it is though its reply, which runs, calls another by the name it had.
+#[test]
+fn a_skill_is_known_by_its_file_whatever_it_is_called_later() {
+    let path = |of: &str| format!("C:\\plugins\\{of}\\skills\\draw\\SKILL.md");
+    let (alpha, beta) = (path("alpha"), path("beta"));
+    let mut own = vec![("draw", &*alpha), ("draw", &*beta)];
+    let all = along(&[uses(&own)]);
+    let open = all.things[0].path.clone().unwrap();
+    own.push(("alpha:draw", &*alpha));
+    let all = along(&[uses(&own)]);
+    let (thing, _) = all.skill(Some(0), &open).unwrap();
+    assert_eq!(
+        (&*thing.name, &**thing.path.as_ref().unwrap()),
+        ("alpha:draw", &*alpha)
+    );
+    let names = names_of(known(&uses(&own)).skills.iter());
+    assert_eq!(names, ["alpha:draw", "beta:draw"]);
+}
+
+/// The messages of a chat, as the tab Context has them.
+fn along(messages: &[Message]) -> Along {
+    let known = messages.iter().map(known);
+    let known: Vec<Known> = known.collect();
+    let all = messages.iter().zip(&known);
+    Along::of(all.map(|(message, known)| along::Reply {
+        message,
+        known,
+        place: within(None),
+    }))
+}
+
+#[test]
+fn each_time_something_was_looked_up_is_told_and_whose_context_has_it() {
+    let one = format!("{KEPT}\\one.md");
+    let aside = with(read("c", 300, &one), json!({}));
+    let mut aside = aside;
+    aside["tool"]["parentId"] = "task".into();
+    let edits = json!({ "fileChanges": { "revision": 1, "edits": [
+        { "id": "d", "files": [patch(&format!("{KEPT}\\two.md"), "modified", ["1", "2"])] },
+        { "id": "e", "files": [patch(&format!("{KEPT}\\two.md"), "modified", ["3", "4"])] },
+    ] } });
+    let blocks = vec![
+        read("a", 100, &one),
+        read("b", 200, &format!("{KEPT}\\two.md")),
+        aside,
+        call("d", 400, json!({ "operation": "edit" })),
+        call("e", 500, json!({ "operation": "edit" })),
+        // Its file, read by the call that loads it.
+        call(
+            "f",
+            600,
+            json!({ "category": "skill", "name": "Skill: draw", "path": "/s/draw/SKILL.md" }),
+        ),
+        ran("g", 700, "cat /s/draw/SKILL.md"),
+    ];
+    let all = along(&[reply("claude", blocks, edits)]);
+    let told = all.things.iter().map(|own| {
+        let marks = own.marks.iter();
+        let marks = marks.map(|own| (own.how, own.moment.at.unwrap(), own.moment.aside));
+        (own.name.as_ref(), marks.collect::<Vec<_>>())
+    });
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [
+            (
+                "draw",
+                vec![(How::Used, 600, false), (How::Used, 700, false)]
+            ),
+            (
+                "two",
+                vec![
+                    (How::Read, 200, false),
+                    (How::Wrote, 400, false),
+                    (How::Wrote, 500, false)
+                ]
+            ),
+            ("one", vec![(How::Read, 100, false), (How::Read, 300, true)]),
+        ]
+    );
+}
+
+#[test]
+fn what_a_model_had_by_itself_is_told_from_which_reply_to_which() {
+    let given = |files: Value| {
+        let mut own = reply("claude", vec![], memory(files, json!([])));
+        own.id = "r".into();
+        own
+    };
+    let base = json!({ "path": format!("{FOLDER}\\CLAUDE.md"), "tokens": 9 });
+    let rule =
+        json!({ "path": format!("{FOLDER}\\.claude\\rules\\work.md"), "by": "a.rs", "at": 70 });
+    let first = given(json!([base]));
+    let second = given(json!([rule]));
+    let quiet = given(json!([]));
+    let mut compacted = given(json!([base]));
+    compacted.compactions = serde_json::from_value(json!([{ "id": "k", "revision": 2,
+        "status": "complete", "trigger": "auto" }]))
+    .unwrap();
+    // One that only compacted the chat is none of its replies, and still takes what came by the way.
+    let mut alone = compacted.clone();
+    alone.compact = true;
+    let all = along(&[
+        first.clone(),
+        second.clone(),
+        quiet.clone(),
+        compacted,
+        second,
+        alone,
+        quiet,
+    ]);
+    assert_eq!(all.replies.len(), 6);
+    let told = all.things.iter().map(|own| {
+        let had = own.had.iter().map(|own| (own.from, own.at, own.to));
+        (own.kind, own.name.as_ref(), had.collect::<Vec<_>>())
+    });
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [
+            (Kind::Told, "CLAUDE.md", vec![(0, None, 5)]),
+            (Kind::Told, "work", vec![(1, Some(70), 2), (4, Some(70), 4)]),
+        ]
+    );
+    assert_eq!(all.things[0].tokens, Some(9));
 }
 
 #[test]

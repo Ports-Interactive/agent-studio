@@ -3,7 +3,9 @@
 // chat works in a project of its own with instructions, a rule, a skill and three memories. Its message
 // names the skill, one of its commands writes a memory, and it opens another. The app records what its
 // model was given, what the command wrote and the skill, the line under the reply names them, and the
-// Memory tab lists them. There one memory is changed, forgotten and brought back, on disk.
+// tab Context shows them with what the chat's context held, told from the record Claude Code keeps, and
+// what compacting would leave of it. There one memory is changed, forgotten and brought back, on disk,
+// and the line the chat compacts at is dragged.
 //
 //   node scripts/native-memory-smoke.mjs [--built] [--keep]
 //
@@ -22,6 +24,7 @@ import {
   leaveHome,
   pass,
   running,
+  saysHowLongChatsAreKept,
   stage,
   until,
   windowOf,
@@ -47,6 +50,7 @@ writeWorkspace(data, [], { ...emptyWorkspace, preferences });
 // The project, and its memories where its Claude keeps them.
 const project = join(qa, 'project');
 const config = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+saysHowLongChatsAreKept(config);
 const kept = join(config, 'projects', project.replace(/[^a-z0-9]/gi, '-'));
 assert(!existsSync(kept), `${kept} is there already: look at what it holds before it is removed`);
 const memory = (name) => join(kept, 'memory', `${name}.md`);
@@ -54,8 +58,7 @@ const write = (path, text) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
 };
-const about = (name, says, text) =>
-  `---\nname: ${name}\ndescription: ${says}\n---\n\n${text}\n`;
+const about = (name, says, text) => `---\nname: ${name}\ndescription: ${says}\n---\n\n${text}\n`;
 rmSync(project, { recursive: true, force: true });
 write(join(project, 'CLAUDE.md'), '# Harbour\n\nAnswer in a word or two.\n');
 // A repository of its own, or Claude Code would keep its memories with those of the one around it.
@@ -148,6 +151,7 @@ try {
 
   const app = await start();
   const window = windowOf(desktop, app);
+  window.onlyIts();
   const picture = (name) => window.picture(join(qa, 'pictures', `${name}.png`));
   failed = () => picture('failed');
   const says = async (text) => {
@@ -189,11 +193,40 @@ try {
   await window.find('Button', /^harbour$/);
   await window.find('Button', /^lamp \+1 −1$/);
   await window.click('Button', /^1 memory read$/);
-  await window.find('Button', /^fog, What to do in fog$/);
-  await window.find('Button', /^harbour, Names the harbour$/);
-  await picture('memory');
-  pass('the line under the reply names them, and the Memory tab lists them with what each is about');
-  await window.click('Button', /^fog, What to do in fog$/);
+  for (const page of [
+    /^fog, Read by this reply$/,
+    /^lamp, Written by this reply$/,
+    /^harbour, Used by this reply$/,
+  ])
+    await window.find('Button', page);
+  pass('the line under the reply names them, and the tab Context has a page for each');
+  // What its context held is told by the record of its session: something of each kind it read.
+  const kind = async (name) => {
+    const own = await window.find('Button', new RegExp(`^${name}, [\\d.]+[KM]?$`), 60_000);
+    return own.name.slice(name.length + 2);
+  };
+  const kinds = [];
+  for (const name of [
+    'Agent and tools',
+    'Instructions',
+    'Skills',
+    'Memories',
+    'Files',
+    'Commands',
+    'Conversation',
+  ])
+    kinds.push(`${name} ${await kind(name)}`);
+  await picture('context');
+  pass(`its context is told by kind: ${kinds.join(', ')}`);
+  await window.click('Button', /^Memories, /);
+  await window.find('Button', /^fog(\.md)?, \d/);
+  await window.click('Button', /^Memories, /);
+  await window.click('Button', 'Compact now');
+  await window.find('Button', 'Compact');
+  await picture('before');
+  await window.click('Button', 'Cancel');
+  pass('compacting shows what it would leave first, and does nothing until it is asked to');
+  await window.click('Button', /^fog, Read by this reply$/);
   await window.find('Hyperlink', 'lamp');
   await picture('opened');
   await window.click('Button', 'Edit');
@@ -225,13 +258,47 @@ try {
   const next = await ended(2);
   assert(!next.memory.given.some(({ by }) => by), JSON.stringify(next.memory.given));
   await window.find('Button', /^lamp \+\d+ −\d+$/);
-  await until('What the second reply knew', async () =>
-    (await window.parts('Button', /^harbour$/)).filter(({ width }) => width).length === 2,
+  await until(
+    'What the second reply knew',
+    async () =>
+      (await window.parts('Button', /^harbour$/)).filter(({ width }) => width).length === 2,
   );
-  await window.click('TabItem', /^Memory/);
-  await until('The rule that stays', async () => (await window.parts(/./, 'boats.md')).length > 0);
+  await window.click('TabItem', /^Context/);
+  await until(
+    'The rule that stays',
+    async () => (await window.parts(/./, 'boats, Given')).length > 0,
+  );
   await picture('second');
-  pass('a second reply has the skill it called and the memory it edited, and the rule still counts');
+  pass(
+    'a second reply has the skill it called and the memory it edited, and the rule still counts',
+  );
+
+  // The line it compacts at is taken along on the picture, and the chat has it from there on.
+  const line = await window.find('Slider', /^Compacts at \d+K$/);
+  const middle = [Math.round(line.x + line.width / 2), Math.round(line.y + line.height / 2)];
+  let shown;
+  await window.drag(middle, [0, 90], async () => {
+    const now = await window.find('Slider', /^Compacts at \d+K$/);
+    assert(parseInt(now.name.slice(12)) < parseInt(line.name.slice(12)), now.name);
+    assert(!saved().chat.settings.autoCompactTokens, 'the chat has it once it is let go of');
+    shown = now.name;
+    await picture('line');
+  });
+  const size = await until(
+    'What the chat compacts at',
+    () => saved().chat?.settings.autoCompactTokens,
+  );
+  const { name } = await window.find('Slider', /^Compacts at \d+K$/);
+  assert.equal(name, shown, 'the line stays where it was let go of');
+  // Claude Code compacts so far short of the size it is given, as its replies told.
+  const told = saved()
+    .chat.messages.map(({ usage }) => usage)
+    .findLast((usage) => usage?.compactAt && usage.compactWindow);
+  const short = told ? told.compactWindow - told.compactAt : 33_000;
+  assert.equal(name, `Compacts at ${Math.round((size - short) / 1000)}K`, `by ${size}`);
+  pass(
+    `the line it compacts at is dragged: ${line.name.slice(12)}, then ${name.slice(12)} (${size})`,
+  );
 } catch (error) {
   await failed().catch(() => {});
   throw error;

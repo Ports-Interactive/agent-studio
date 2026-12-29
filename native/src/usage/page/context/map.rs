@@ -8,10 +8,11 @@ use super::{
 use crate::{
     format,
     kit::{El, el, many, tabs},
+    look::Tokens,
     model::HasModel,
     panel::squares,
 };
-use gpui_kit::{App, Entity, SharedString, Window};
+use gpui_kit::{App, Entity, Hsla, SharedString, Window};
 use std::{collections::HashMap, rc::Rc};
 
 const DAY: i64 = 24 * 60 * 60;
@@ -24,13 +25,15 @@ const LINES: f64 = 50.;
 
 /// When something was used last, as its color says.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-enum Heat {
+pub enum Heat {
     Week,
     Month,
     Old,
     /// Written so lately that nobody could have used it yet.
     New,
     Never,
+    /// Nobody knows yet, while the chats are read for the first time.
+    Unknown,
 }
 
 const HEATS: [(Heat, &str, &str); 5] = [
@@ -40,8 +43,6 @@ const HEATS: [(Heat, &str, &str); 5] = [
     (Heat::New, "New", "var(--warning)"),
     (Heat::Never, "Never", "var(--danger)"),
 ];
-/// What nothing is known of yet, while the chats are read for the first time.
-const UNKNOWN: &str = "var(--text-faint)";
 /// How long something is new, in days.
 const YOUNG: i64 = 14;
 
@@ -57,20 +58,53 @@ impl Heat {
         }
     }
 
-    /// The color of a file in a look that has `counted` every chat once, or not yet.
-    fn color_of(item: &Item, counted: bool, now: i64) -> &'static str {
+    /// That of a file in a look that has `counted` every chat once, or not yet.
+    fn told(item: &Item, counted: bool, now: i64) -> Self {
         match counted && !item.is_untold() || item.used.chats > 0 {
-            true => Self::of(item, now).color(),
-            false => UNKNOWN,
+            true => Self::of(item, now),
+            false => Self::Unknown,
         }
     }
 
-    fn color(self) -> &'static str {
-        HEATS
-            .iter()
-            .find(|(own, ..)| *own == self)
-            .map_or("", |own| own.2)
+    pub fn of_look(item: &Item, look: &Look, now: i64) -> Self {
+        Self::told(item, look.counted, now)
     }
+
+    /// The color of a file in a look that has `counted` every chat once, or not yet.
+    fn color_of(item: &Item, counted: bool, now: i64) -> &'static str {
+        Self::told(item, counted, now).color()
+    }
+
+    fn color(self) -> &'static str {
+        let known = HEATS.iter().find(|(own, ..)| *own == self);
+        known.map_or("var(--text-faint)", |own| own.2)
+    }
+
+    /// The same color for what a canvas paints.
+    pub fn ink(self, look: &Tokens) -> Hsla {
+        match self {
+            Self::Week => look.accent_strong,
+            Self::Month => look.info,
+            Self::Old => look.text_muted,
+            Self::New => look.warning,
+            Self::Never => look.danger,
+            Self::Unknown => look.text_faint,
+        }
+    }
+}
+
+/// What the colors mean.
+fn keys() -> [El; 5] {
+    HEATS.map(|(_, name, color)| {
+        el("span")
+            .child(el("i").style(format!("background:{color}")))
+            .child(name)
+    })
+}
+
+/// The same as a line of its own.
+pub fn legend() -> El {
+    el("div.cx-legend").child(el("span.gap")).children(keys())
 }
 
 type Press = Rc<dyn Fn(&mut Files, &mut gpui_kit::Context<Files>)>;
@@ -114,9 +148,13 @@ fn groups(look: &Look) -> Vec<Group<'_>> {
             continue;
         }
         match (look.project_of(item), item.kind, item.agent) {
+            // Each Standalone chat has a folder of its own.
+            (Some(project), ..) if project.is_alone() => {
+                add("standalone".into(), &project.called(), item)
+            }
             (Some(project), ..) => add(
                 format!("project {}", project.path).into(),
-                &project.name,
+                &project.called(),
                 item,
             ),
             (None, Kind::Skill, _) => add("skills".into(), "Skills", item),
@@ -330,16 +368,11 @@ pub fn draw(
         ],
         None => vec![],
     };
-    let keys = HEATS.map(|(_, name, color)| {
-        el("span")
-            .child(el("i").style(format!("background:{color}")))
-            .child(name)
-    });
     let head = el("div.cx-legend")
         .child(measures.class("small"))
         .children(place)
         .child(el("span.gap"))
-        .children(keys);
+        .children(keys());
     if areas.is_empty() {
         let says = match look.counted {
             true if is_untold => el("p.none").child("Which chats had it is not counted."),
@@ -425,7 +458,7 @@ mod tests {
         let uncounted = within(all.clone(), Measure::Size, false, NOW);
         assert_eq!(
             (uncounted[1].color, uncounted[2].color),
-            (Heat::Week.color(), UNKNOWN)
+            (Heat::Week.color(), Heat::Unknown.color())
         );
         let by_use = within(all.clone(), Measure::Use, true, NOW);
         assert_eq!(names(&by_use), ["a 30", "b 6", "2 never used 3"]);

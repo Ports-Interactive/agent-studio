@@ -90,46 +90,50 @@ impl<T: Clone + PartialEq + 'static> Pick<T> {
 
     pub fn draw(self) -> El {
         let chosen = self.list.iter().find(|own| own.own == self.value);
-        let name = chosen.map(|own| own.name.clone()).or(self.unknown);
-        let name = name.unwrap_or_default();
+        let name = chosen.map(|own| own.name.clone());
+        let name = name.or(self.unknown.clone()).unwrap_or_default();
         let says = match self.label.is_empty() {
             true => name.clone(),
             false => format!("{}: {name}", self.label).into(),
         };
-        let (label, value, list, choose) = (self.label, self.value, self.list, self.choose);
-        el("button.soft.pick")
+        let own = el("button.soft.pick")
             .class_if(self.wide, "wide")
-            .disabled(self.off)
             .says(says)
             .children(self.icon.map(|name| icon(name, 14.)))
             .child(el("span").child(name))
-            .child(icon("chevron-down", 13.))
-            .press(move |press, window, cx| {
-                let finds = (list.len() > LONG)
-                    .then(|| cx.new(|cx| InputState::new(window, cx).placeholder("Find")));
-                let (value, list, choose) = (value.clone(), list.clone(), choose.clone());
-                let label_of = label.clone();
-                let own = menu("pick", press).label(label.clone());
-                let own = match &finds {
-                    Some(finds) => own.first(&finds.focus_handle(cx)),
-                    None => own,
-                };
-                own.open(
-                    move |window, cx| {
-                        entries(
-                            &label_of,
-                            &value,
-                            &list,
-                            finds.as_ref(),
-                            &choose,
-                            window,
-                            cx,
-                        )
-                    },
-                    window,
-                    cx,
-                );
-            })
+            .child(icon("chevron-down", 13.));
+        self.draw_as(own)
+    }
+
+    /// Opens the list from `button`, which says by itself what is chosen.
+    pub fn draw_as(self, button: El) -> El {
+        let (label, value, list, choose) = (self.label, self.value, self.list, self.choose);
+        button.disabled(self.off).press(move |press, window, cx| {
+            let finds = (list.len() > LONG)
+                .then(|| cx.new(|cx| InputState::new(window, cx).placeholder("Find")));
+            let (value, list, choose) = (value.clone(), list.clone(), choose.clone());
+            let label_of = label.clone();
+            let own = menu("pick", press).label(label.clone());
+            let own = match &finds {
+                Some(finds) => own.first(&finds.focus_handle(cx)),
+                None => own,
+            };
+            own.open(
+                move |window, cx| {
+                    entries(
+                        &label_of,
+                        &value,
+                        &list,
+                        finds.as_ref(),
+                        &choose,
+                        window,
+                        cx,
+                    )
+                },
+                window,
+                cx,
+            );
+        })
     }
 }
 

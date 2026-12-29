@@ -14,6 +14,8 @@ use std::{
 pub struct Touched {
     hovered: Cell<bool>,
     pressed: Cell<bool>,
+    /// It answers no pointer now, by its `pointer-events`.
+    pub passed: Cell<bool>,
     /// Where it lay last.
     pub lies: Cell<Bounds<Pixels>>,
     focus: OnceCell<FocusHandle>,
@@ -72,6 +74,18 @@ pub fn touches(
         }
     }
     states
+}
+
+/// The pointer is on the element `touch` tells of no more, which answers none by now.
+pub fn leaves(touch: &Touch, window: &mut Window, cx: &mut App) {
+    if touch.hovered.get() || touch.pressed.get() {
+        let (own, view) = (touch.clone(), window.current_view());
+        window.defer(cx, move |_, cx| {
+            own.hovered.set(false);
+            own.pressed.set(false);
+            cx.notify(view);
+        });
+    }
 }
 
 /// Follows the pointer over `hitbox`, where the element `touch` tells of is.

@@ -149,7 +149,10 @@ pub(crate) fn hear(
     let path = placed.as_ref().map_or(0, |placed| placed.path);
     own.on_click(move |event, window, cx| {
         let by_pointer = matches!(event, ClickEvent::Mouse(_));
-        if by_pointer && placed.as_ref().is_some_and(|placed| !is_told(placed, cx)) {
+        // One that answers no pointer leaves it to what lies beneath.
+        if by_pointer
+            && (touch.passed.get() || placed.as_ref().is_some_and(|placed| !is_told(placed, cx)))
+        {
             return;
         }
         let press = Press {

@@ -296,11 +296,18 @@ user's words on each round decide where the two differ. For the window:
   rounded?"), where Windows and 1.x light all of it. A press still counts on the whole button, to its corner, and the
   ring of the keyboard goes around the square.
 - The skills a reply used and the memories it wrote stand by name on a line of their own under the reply, and the side
-  panel has a tab for them, Memory (asked for on 2026-12-27; "1B, 2C, 3B" of the ways drawn over the user's own replies
-  with this page's window, https://claude.ai/artifact/S1iDmu9k99SCtKSgUjuYSX, private). The page's copy here has the tab,
-  and their rules in `parts.css` as the window has them, but no reply of its world used any:
-  `node native/pictures/mock/window.mjs <out> knew,knewread,knewall,knewlines,knewmemory,knewskill,knewedit` pictures the
-  window's own (`knew.mjs`).
+  panel had a tab for them, Memory (asked for on 2026-12-27; "1B, 2C, 3B" of the ways drawn over the user's own replies
+  with this page's window, https://claude.ai/artifact/S1iDmu9k99SCtKSgUjuYSX, private). No reply of its world used any:
+  `node native/pictures/mock/window.mjs <out> knew,knewread,knewmemory,knewskill,knewedit` pictures the window's own
+  (`knew.mjs`).
+- That tab and the page Context became one, Context: how full the chat's context was along its replies or as areas, what
+  the chat used as pages or along the replies, one of these opened where the chat is, the line it compacts at and what
+  that would leave (asked for on 2026-12-28; "1B as the main, but also 1A", "2A as the main view, but […] also […] 2B",
+  "3C if the page itself have the 3A body", "4B, I like 4C for the compact now button" of the ways drawn over four of the
+  user's own chats with this page's window, https://claude.ai/artifact/FVWUR8RSX3aejNZxY8nB8P, private). Its sheet is
+  `native/look/holds.css`, and the page's copy here has the tab with what the page Context held: what the window shows is
+  pictured alone, with `holds` and the other places of `holds.mjs` (`.claude/rules/chat-context.md`). 2C of the same, the
+  web of memories whose dots are taken along, is a view of Usage's tab Context (`contextweb`).
 - Usage has a fifth tab, Context, with all that a computer's agents are told (asked for on 2026-12-27; "1A" with 1B and
   1C, "2B" with parts of 2A and 2C, 3B and 3C, and 4B of the ways drawn over the user's own files with this page's window,
   https://claude.ai/artifact/1yY7TSsHJkHGaJPBPQku9N, private). The page's copy here has none of it: its rules are in

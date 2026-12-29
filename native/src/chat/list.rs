@@ -510,6 +510,13 @@ impl MessageList {
         cx.notify();
     }
 
+    /// Goes to where its reply `reply` begins.
+    pub fn go_to_reply(&self, reply: &SharedString, cx: &mut Context<Self>) {
+        self.handle
+            .with(|column| column.seek(reply.clone(), SharedString::default()));
+        cx.notify();
+    }
+
     /// Shows the end and follows it.
     pub fn jump_to_end(&self) {
         self.handle.with(|column| column.follow_end());

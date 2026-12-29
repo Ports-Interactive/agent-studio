@@ -1,7 +1,7 @@
 //! The side panel as its reader uses it, in a window that is never shown: what its tabs hold, what opens
 //! inside them, and what is asked of the app.
+mod context;
 mod details;
-mod memory;
 mod pulls;
 mod work;
 
@@ -419,7 +419,7 @@ fn it_has_the_tabs_one_wants(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn what_opens_inside_leads_back(cx: &mut TestAppContext) {
     let mut desk = open(json!([]), cx);
-    for (way, tile) in [("back", "tile/time"), ("escape", "tile/context")] {
+    for (way, tile) in [("back", "tile/time"), ("escape", "tile/limits")] {
         desk.click(tile);
         assert!(desk.at().1.is_some(), "{tile} opens");
         desk.is_told(tile);

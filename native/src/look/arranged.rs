@@ -17,11 +17,11 @@ pub const KEPT: &str = "agent-studio.look";
 
 /// Choices written as words, as the design writes them.
 macro_rules! choices {
-    ($($(#[$doc:meta])* $name:ident { $($choice:ident = $word:literal),+ $(,)? })+) => {
+    ($($(#[$doc:meta])* $name:ident { $($choice:ident = $word:literal $(| $before:literal)?),+ $(,)? })+) => {
         $(
             $(#[$doc])*
             #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-            pub enum $name { $(#[serde(rename = $word)] $choice),+ }
+            pub enum $name { $(#[serde(rename = $word $(, alias = $before)?)] $choice),+ }
 
             impl $name {
                 pub const ALL: &[Self] = &[$(Self::$choice),+];
@@ -64,7 +64,8 @@ choices! {
     Limits { Line = "line", Bars = "bars", Ring = "ring", Off = "off" }
     Fable { Always = "always", Own = "own" }
     PanelAt { Right = "right", Bottom = "bottom" }
-    Tab { Work = "work", Changes = "changes", Memory = "memory", Results = "results", Details = "details" }
+    /// The tab for the context was one for memories alone until 2026-12-28, by whose word looks still have it.
+    Tab { Work = "work", Changes = "changes", Context = "context" | "memory", Results = "results", Details = "details" }
     Tile { Context = "context", Limits = "limits", Time = "time", Changes = "changes" }
     NowKind { Columns = "columns", List = "list" }
     /// The computer's meters at the foot of the sidebar: small among its buttons, or in full, among them or above.
@@ -342,7 +343,7 @@ impl Default for Arranged {
             tabs: vec![
                 Tab::Work,
                 Tab::Changes,
-                Tab::Memory,
+                Tab::Context,
                 Tab::Results,
                 Tab::Details,
             ],
@@ -784,13 +785,13 @@ pub fn with_made(mut look: Value) -> Value {
     look
 }
 
-/// `look` as a release kept it that had no tab for memories: beside that of the changes, where its reader
-/// put the tabs in an order of their own.
-pub fn with_memory(mut look: Value) -> Value {
+/// `look` as a release kept it that had no tab for memories, which the one for the context has been since:
+/// beside that of the changes, where its reader put the tabs in an order of their own.
+pub fn with_context(mut look: Value) -> Value {
     let Some(tabs) = look.get_mut("tabs").and_then(Value::as_array_mut) else {
         return look;
     };
-    let own = Value::from(Tab::Memory.word());
+    let own = Value::from(Tab::Context.word());
     if !tabs.is_empty() && !tabs.contains(&own) {
         let beside = tabs.iter().position(|tab| tab == Tab::Changes.word());
         tabs.insert(beside.map_or(tabs.len(), |at| at + 1), own);

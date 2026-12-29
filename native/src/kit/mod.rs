@@ -32,7 +32,8 @@ pub use drawings::{folder_icon, has_icon, icon, print};
 pub use field::{area, field, typed, typed_area};
 pub use grip::{grip, grip_held};
 pub use kept::{
-    apart, fills, keeps, kept, slides, slides_but_for, slides_in, sliding, tells_shown,
+    apart, fills, keeps, kept, kept_but_for, slides, slides_but_for, slides_in, sliding,
+    sliding_but_for, tells_shown,
 };
 pub use marks::{
     Tab, Tone, css, danger, dot, error, figure, ib, ib_of, meter, nums, opt, soft, state_dot,

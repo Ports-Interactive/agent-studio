@@ -1,14 +1,19 @@
 //! What a reply knew (asked for on 2026-12-27: "I would like to see when a skill was used and which
 //! memories where consulted and written as first-class features which I can see at the end / on the
 //! summary of the reply"): the skills it used, the memories it opened and wrote, and what its model was
-//! given of instructions without its agent asking. The line under a reply names them, and the Memory tab
-//! of the side panel lists them for the reply or for all of its chat.
+//! given of instructions without its agent asking. The line under a reply names them, and the tab Context
+//! of the side panel shows them along all replies of the chat (along.rs).
 //!
 //! Its calls and its edits tell them, of older replies too. What only its computer saw comes with the
 //! reply (`Message::memory`): what was given, what a command wrote and the skills its user named. The
 //! commands of a long chat are read once, away from the window's thread.
+mod along;
+mod skills;
 #[cfg(test)]
 mod tests;
+
+pub use along::{Along, How, Kind, Mark, Stretch, Thing};
+pub use skills::{Skill, names_of};
 
 use super::changes::{Changed, Edits, path_key, summarized};
 use crate::{
@@ -29,14 +34,22 @@ use std::{
 /// Commands that say no more than this together are read at once.
 const FEW: usize = 32_000;
 
-/// A skill a reply used: its agent called it or read its file, or its user named it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Skill {
-    pub name: SharedString,
-    /// Its file, where that was named.
-    pub path: Option<SharedString>,
+/// When something was used in a reply.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Moment {
     /// How far into the reply, in milliseconds.
     pub at: Option<u64>,
+    /// By a sub-agent, whose context is its own.
+    pub aside: bool,
+}
+
+impl Moment {
+    fn of(tool: &Tool) -> Self {
+        Self {
+            at: tool.start_ms,
+            aside: tool.parent_id.is_some(),
+        }
+    }
 }
 
 /// A memory a reply opened or wrote.
@@ -47,6 +60,10 @@ pub struct Memory {
     pub name: SharedString,
     pub path: SharedString,
     pub at: Option<u64>,
+    /// Each time it was opened, or written for one that was.
+    pub moments: Vec<Moment>,
+    /// When one that was written was opened too.
+    pub also_read: Vec<Moment>,
 }
 
 /// One that was written, with what became of it.
@@ -64,32 +81,6 @@ pub struct Known {
     pub wrote: Vec<Written>,
     /// The lists of their memories agents keep beside them, brought up to date: they count for none.
     pub lists: Vec<Written>,
-}
-
-/// Something its model had without its agent asking.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Given {
-    pub name: SharedString,
-    pub file: GivenFile,
-}
-
-/// A skill or a memory as the replies of a chat used it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Used<T> {
-    pub own: T,
-    /// The last of them, the account that ran it, and how many they are.
-    pub reply: SharedString,
-    pub account: Option<SharedString>,
-    pub replies: usize,
-}
-
-/// What all replies of a chat knew, the newest first.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Whole {
-    pub skills: Vec<Used<Skill>>,
-    pub wrote: Vec<Used<Memory>>,
-    /// Those that were only opened.
-    pub read: Vec<Used<Memory>>,
 }
 
 impl Known {
@@ -298,75 +289,6 @@ fn is_done(tool: &Tool) -> bool {
     tool.status == ActivityStatus::Complete
 }
 
-/// Whether two names are of one skill: a plugin's is called with the plugin's name before it, and read
-/// without.
-fn is_one_skill(a: &str, b: &str) -> bool {
-    let plain = |name: &str| name.rsplit(':').next().unwrap_or(name).to_lowercase();
-    match a.contains(':') && b.contains(':') {
-        true => a.eq_ignore_ascii_case(b),
-        false => plain(a) == plain(b),
-    }
-}
-
-/// The skills the reply used, each as it was first.
-fn skills(message: &Message, place: &Place) -> Vec<Skill> {
-    let mut all: Vec<Skill> = Vec::new();
-    let mut add = |skill: Skill| {
-        let mut known = all.iter_mut();
-        match known.find(|own| is_one_skill(&own.name, &skill.name)) {
-            Some(known) => {
-                known.at = known.at.or(skill.at);
-                known.path = known.path.take().or(skill.path);
-                if skill.name.contains(':') {
-                    known.name = skill.name;
-                }
-            }
-            None => all.push(skill),
-        }
-    };
-    let named = message.memory.iter().flat_map(|own| &own.named);
-    named.for_each(|own| {
-        add(Skill {
-            name: own.name.clone(),
-            path: own.path.clone(),
-            at: None,
-        })
-    });
-    // A skill's file is called alike in the folder of each.
-    let of = |path: &str| {
-        let mut parts = path.rsplit(['/', '\\']).filter(|part| !part.is_empty());
-        let is_one = parts.next()?.eq_ignore_ascii_case("skill.md");
-        // Which ones a wildcard is, or a variable, only the shell knew.
-        let is_name = |name: &&str| !name.contains(['*', '?', '$', '{', '[', '<', '%']);
-        let name = parts.next().filter(|_| is_one).filter(is_name)?;
-        Some(name.to_owned())
-    };
-    for tool in message.tools().filter(|tool| is_done(tool)) {
-        if tool.category == Category::Skill {
-            let called = tool.name.strip_prefix("Skill: ").map(str::to_owned);
-            let path = tool.path.as_deref();
-            if let Some(name) = called.or(path.and_then(of)) {
-                add(Skill {
-                    name: name.into(),
-                    path: path.map(|path| place.whole(path)),
-                    at: tool.start_ms,
-                });
-            }
-        }
-        // A command may read several, whatever its CLI calls it.
-        for path in command_read(tool) {
-            if let Some(name) = of(path) {
-                add(Skill {
-                    name: name.into(),
-                    path: Some(place.whole(path)),
-                    at: tool.start_ms,
-                });
-            }
-        }
-    }
-    all
-}
-
 /// The files a command read that does nothing else, as it names them.
 fn command_read(tool: &Tool) -> impl Iterator<Item = &str> {
     let reads = tool.names_text().then(|| tool.looks()).flatten();
@@ -376,7 +298,7 @@ fn command_read(tool: &Tool) -> impl Iterator<Item = &str> {
 }
 
 /// The files a reply opened, as its calls name them, and when.
-fn opened(message: &Message) -> impl Iterator<Item = (&str, Option<u64>)> {
+fn opened(message: &Message) -> impl Iterator<Item = (&str, Moment)> {
     let calls = message.tools().filter(|tool| is_done(tool));
     calls.flat_map(|tool| {
         let command = tool.command.as_deref().is_some_and(|own| !own.is_empty());
@@ -384,7 +306,7 @@ fn opened(message: &Message) -> impl Iterator<Item = (&str, Option<u64>)> {
             !command && tool.category != Category::Skill && tool.act() == Some(Act::Read)
         });
         let paths = command_read(tool).chain(own);
-        paths.map(move |path| (path, tool.start_ms))
+        paths.map(move |path| (path, Moment::of(tool)))
     })
 }
 
@@ -418,8 +340,8 @@ impl Known {
             .as_ref()
             .is_none_or(|own| own.provider == Provider::Claude);
         let mut read: Vec<Memory> = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
-        for (path, at) in opened(message) {
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        for (path, moment) in opened(message) {
             if !is_text(path) || !memories::is_memory(path) {
                 continue;
             }
@@ -428,13 +350,18 @@ impl Known {
                 continue;
             }
             let key = place.key(path);
-            if seen.insert(key.clone()) {
-                read.push(Memory {
-                    key: key.into(),
-                    path: place.whole(path),
-                    at,
-                    ..Memory::default()
-                });
+            match seen.get(&key) {
+                Some(known) => read[*known].moments.push(moment),
+                None => {
+                    seen.insert(key.clone(), read.len());
+                    read.push(Memory {
+                        key: key.into(),
+                        path: place.whole(path),
+                        at: moment.at,
+                        moments: vec![moment],
+                        ..Memory::default()
+                    });
+                }
             }
         }
         // Instructions its model had already are none it looked up.
@@ -451,12 +378,13 @@ impl Known {
             });
         }
         let (mut wrote, mut lists) = (Vec::new(), Vec::new());
-        for (file, at) in written(message) {
+        for (file, moments) in written(message) {
             let own = Written {
                 memory: Memory {
                     key: place.key(&file.path).into(),
                     path: place.whole(&file.path),
-                    at,
+                    at: moments.first().and_then(|own| own.at),
+                    moments,
                     ..Memory::default()
                 },
                 file,
@@ -467,14 +395,18 @@ impl Known {
             }
         }
         // What it wrote is named once, whatever it read of it before.
-        read.retain(|own| {
-            let mut wrote = wrote.iter().chain(&lists);
-            wrote.all(|other: &Written| other.memory.key != own.key)
+        read.retain_mut(|own| {
+            let mut wrote = wrote.iter_mut().chain(&mut lists);
+            let Some(other) = wrote.find(|other: &&mut Written| other.memory.key == own.key) else {
+                return true;
+            };
+            other.memory.also_read = std::mem::take(&mut own.moments);
+            false
         });
         let written = wrote.iter_mut().chain(&mut lists);
         name_all(read.iter_mut().chain(written.map(|own| &mut own.memory)));
         Self {
-            skills: skills(message, place),
+            skills: skills::used(message, place),
             read,
             wrote,
             lists,
@@ -482,31 +414,34 @@ impl Known {
     }
 }
 
-/// What became of each memory the reply wrote, in the order it began to, and when that was.
-fn written(message: &Message) -> Vec<(Changed, Option<u64>)> {
+/// What became of each memory the reply wrote, in the order it began to, and each time it did.
+fn written(message: &Message) -> Vec<(Changed, Vec<Moment>)> {
     let steps = Edits::of_memories(message);
     if steps.is_empty() {
         return Vec::new();
     }
-    let mut first: HashMap<String, (usize, Option<u64>)> = HashMap::new();
+    let mut all: HashMap<String, (usize, Vec<Moment>)> = HashMap::new();
     for (place, (_, path, at)) in steps.iter().enumerate() {
-        let known = first.entry(path_key(path));
-        known.or_insert((place, *at));
+        let known = all.entry(path_key(path));
+        let known = known.or_insert((place, Vec::new()));
+        known.1.push(Moment {
+            at: *at,
+            aside: false,
+        });
     }
     let edits: Vec<Edits> = steps.into_iter().map(|(edits, ..)| edits).collect();
     let files = summarized(&edits).files.into_iter();
     let place = |file: &Changed| {
         let was = file.previous.as_ref().unwrap_or(&file.path);
-        let known = first
-            .get(&path_key(was))
-            .or(first.get(&path_key(&file.path)));
-        known.copied().unwrap_or((usize::MAX, None))
+        let known = all.get(&path_key(was));
+        let known = known.or(all.get(&path_key(&file.path)));
+        known.cloned().unwrap_or((usize::MAX, Vec::new()))
     };
     let mut files: Vec<_> = files.map(|file| (place(&file), file)).collect();
     files.sort_by_key(|((place, _), _)| *place);
     files
         .into_iter()
-        .map(|((_, at), file)| (file, at))
+        .map(|((_, moments), file)| (file, moments))
         .collect()
 }
 
@@ -529,56 +464,13 @@ fn compacted(message: &Message) -> Option<u64> {
     Some(calls.next().unwrap_or(u64::MAX))
 }
 
-/// What the model of the reply at `at` had without its agent asking: what its session began with, and
-/// what came by the way since its context was compacted last.
+/// What the model of the reply at `at` had without its agent asking.
 fn given_to(messages: &[Message], at: usize) -> Vec<GivenFile> {
-    let (mut began, mut came) = (Vec::new(), Vec::new());
-    let mut provider = None;
+    let mut had = along::Had::default();
     let upto = messages.get(..=at).unwrap_or(messages);
-    for message in upto.iter().filter(|message| message.is_reply()) {
-        let now = message.settings.as_ref().map(|own| own.provider);
-        if now != provider {
-            // Another agent begins a session of its own.
-            (began, came) = (Vec::new(), Vec::new());
-            provider = now;
-        }
-        let since = compacted(message);
-        if since.is_some() {
-            came.clear();
-        }
-        let Some(memory) = &message.memory else {
-            continue;
-        };
-        let (own, first): (Vec<&GivenFile>, Vec<&GivenFile>) =
-            memory.given.iter().partition(|file| file.by.is_some());
-        if !first.is_empty() {
-            began = first.into_iter().cloned().collect();
-        }
-        let own = own.into_iter();
-        came.extend(
-            own.filter(|file| since.is_none_or(|since| file.at.is_some_and(|at| at >= since)))
-                .cloned(),
-        );
-    }
-    let mut seen: HashSet<String> = HashSet::new();
-    let all = began.into_iter().chain(came);
-    all.filter(|file| seen.insert(path_key(&file.path)))
-        .collect()
-}
-
-/// What the model of the reply `of` had without its agent asking, each by its name.
-pub fn given(of: &Of, cx: &App) -> Vec<Given> {
-    let messages = &of.chat.read(cx).messages;
-    let at = messages.iter().position(|message| message.id == of.message);
-    let files = at.map(|at| given_to(messages, at)).unwrap_or_default();
-    let paths: Vec<&str> = files.iter().map(|file| file.path.as_ref()).collect();
-    let names = called(&paths);
-    let all = files.into_iter().zip(names);
-    all.map(|(file, name)| Given {
-        name: name.into(),
-        file,
-    })
-    .collect()
+    let replies = upto.iter().filter(|message| message.is_reply());
+    replies.for_each(|message| had.goes_on(message));
+    had.files().cloned().collect()
 }
 
 // ── What is kept of it ──────────────────────────────────────────────────
@@ -596,9 +488,7 @@ struct Kept {
 struct Sum {
     /// Which `Message::changes` of theirs it is of.
     of: u64,
-    /// What each knew, the newest first.
-    made_of: Vec<Rc<Known>>,
-    whole: Rc<Whole>,
+    along: Rc<Along>,
 }
 
 #[derive(Clone)]
@@ -666,30 +556,32 @@ pub fn of_reply(of: &Of, cx: &mut App) -> Rc<Known> {
     }
 }
 
-/// What all replies of its chat knew, or what they did as that was last worked out while the commands of
-/// many are read. A reply that runs asks for it with each of its calls, most of which change nothing of it.
-pub fn of_chat(of: &Of, cx: &mut App) -> Rc<Whole> {
+/// What all replies of `chat` used and had, or what they did as that was last worked out while the commands of
+/// many are read. A reply that runs asks for it with each of its calls, most of which change nothing of it:
+/// it is the very same then.
+pub fn along(chat: &Entity<Chat>, cx: &mut App) -> Rc<Along> {
     let kept = shared(cx);
-    let messages = &of.chat.read(cx).messages;
+    let chat_id = chat.read(cx).id.clone();
+    let messages = &chat.read(cx).messages;
     let replies = messages.iter().enumerate();
     let replies = replies.filter(|(_, message)| message.is_reply());
     let (places, changes): (Vec<usize>, Vec<u64>) =
         replies.map(|(at, message)| (at, message.changes)).unzip();
     let last = places.last().map(|at| messages[*at].id.clone());
     let now = made_of((&places, changes, last.as_deref()));
-    let sum = kept.read(cx).chats.get(&of.chat_id);
+    let sum = kept.read(cx).chats.get(&chat_id);
     if let Some(sum) = sum.filter(|sum| sum.of == now) {
-        return sum.whole.clone();
+        return sum.along.clone();
     }
-    let before = sum.map(|sum| sum.whole.clone()).unwrap_or_default();
-    if kept.read(cx).reading.contains(&of.chat_id) {
+    let before = sum.map(|sum| sum.along.clone()).unwrap_or_default();
+    if kept.read(cx).reading.contains(&chat_id) {
         return before;
     }
     let calls = messages.iter().flat_map(Message::tools);
     let calls = calls.filter(|tool| tool.names_text());
     let unread: Vec<_> = calls.filter_map(Tool::unlooked).collect();
     if unread.iter().map(|own| own.long()).sum::<usize>() > FEW {
-        let id = of.chat_id.clone();
+        let id = chat_id;
         kept.update(cx, |kept, _| kept.reading.insert(id.clone()));
         let read = cx.background_spawn(async move {
             unread.into_iter().for_each(|own| own.look());
@@ -704,95 +596,29 @@ pub fn of_chat(of: &Of, cx: &mut App) -> Rc<Whole> {
         .detach();
         return before;
     }
-    let all = places.into_iter().rev();
-    let all: Vec<(usize, Rc<Known>)> = all
-        .map(|at| (at, known_at(&kept, &of.chat, at, cx)))
+    let all: Vec<(usize, Rc<Known>)> = places
+        .into_iter()
+        .map(|at| (at, known_at(&kept, chat, at, cx)))
         .collect();
-    let id = of.chat_id.clone();
-    let same = kept.update(cx, |kept, _| {
-        let sum = kept.chats.get_mut(&id)?;
-        let mut both = sum.made_of.iter().zip(&all);
-        let same =
-            sum.made_of.len() == all.len() && both.all(|(own, (_, new))| Rc::ptr_eq(own, new));
-        same.then(|| {
-            sum.of = now;
-            sum.whole.clone()
-        })
+    let own = chat.read(cx);
+    let replies = all.iter().map(|(at, known)| {
+        let message = &own.messages[*at];
+        along::Reply {
+            message,
+            known,
+            place: Place::of(own, message, cx),
+        }
     });
-    if let Some(whole) = same {
-        return whole;
-    }
-    let messages = &of.chat.read(cx).messages;
-    let whole = all.iter().map(|(at, known)| (&messages[*at], &**known));
-    let whole = Rc::new(Whole::of(whole));
+    let along = Along::of(replies);
+    let along = if along == *before {
+        before
+    } else {
+        Rc::new(along)
+    };
     let sum = Sum {
         of: now,
-        made_of: all.into_iter().map(|(_, known)| known).collect(),
-        whole: whole.clone(),
+        along: along.clone(),
     };
-    kept.update(cx, |kept, _| kept.chats.insert(id, sum));
-    whole
-}
-
-impl<T: Clone> Used<T> {
-    fn by(message: &Message, own: &T) -> Self {
-        let settings = message.settings.as_ref();
-        Self {
-            own: own.clone(),
-            reply: message.id.clone(),
-            account: settings.and_then(|own| own.connection_id.clone()),
-            replies: 0,
-        }
-    }
-}
-
-impl Whole {
-    /// What these replies knew, the newest first.
-    fn of<'a>(replies: impl Iterator<Item = (&'a Message, &'a Known)>) -> Self {
-        // Each with the fullest name any reply calls it by.
-        let mut skills: Vec<(Used<Skill>, SharedString)> = Vec::new();
-        let mut memories: Vec<(Used<Memory>, bool)> = Vec::new();
-        let mut places: HashMap<SharedString, usize> = HashMap::new();
-        for (message, known) in replies {
-            let mut counted: HashSet<usize> = HashSet::new();
-            for skill in &known.skills {
-                let same = skills.iter().position(|(_, name)| *name == skill.name);
-                let like = |(_, name): &(_, SharedString)| is_one_skill(name, &skill.name);
-                let place = same.or_else(|| skills.iter().position(like));
-                let place = place.unwrap_or_else(|| {
-                    skills.push((Used::by(message, skill), skill.name.clone()));
-                    skills.len() - 1
-                });
-                let (own, name) = &mut skills[place];
-                if skill.name.contains(':') {
-                    *name = skill.name.clone();
-                }
-                own.replies += usize::from(counted.insert(place));
-            }
-            let wrote = known.wrote.iter().filter(|own| !own.file.undone);
-            let wrote = wrote.map(|own| (&own.memory, true));
-            for (memory, wrote) in wrote.chain(known.read.iter().map(|own| (own, false))) {
-                let place = *places.entry(memory.key.clone()).or_insert_with(|| {
-                    memories.push((Used::by(message, memory), false));
-                    memories.len() - 1
-                });
-                let (own, is_written) = &mut memories[place];
-                *is_written |= wrote;
-                own.replies += 1;
-            }
-        }
-        name_all(memories.iter_mut().map(|(used, _)| &mut used.own));
-        let (wrote, read): (Vec<_>, Vec<_>) = memories.into_iter().partition(|(_, wrote)| *wrote);
-        let plain = |all: Vec<(Used<Memory>, bool)>| all.into_iter().map(|(own, _)| own).collect();
-        Self {
-            skills: skills.into_iter().map(|(own, _)| own).collect(),
-            wrote: plain(wrote),
-            read: plain(read),
-        }
-    }
-
-    /// How many memories they are.
-    pub fn memories(&self) -> usize {
-        self.wrote.len() + self.read.len()
-    }
+    kept.update(cx, |kept, _| kept.chats.insert(chat_id, sum));
+    along
 }

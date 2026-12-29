@@ -244,7 +244,7 @@ fn beneath_a_long_chat(cx: &mut TestAppContext) {
             &format!("  what the side panel tells of {count} messages"),
             || {
                 let shown = usage::panel::Shown::now(cx).expect("the chats are read");
-                std::hint::black_box(usage::panel::context(&shown, window, cx));
+                std::hint::black_box(shown.fill(cx));
                 std::hint::black_box(usage::panel::limits(&shown, window, cx));
             },
         );

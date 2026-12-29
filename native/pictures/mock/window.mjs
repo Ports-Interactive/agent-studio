@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import * as context from './context.mjs';
+import * as holds from './holds.mjs';
 import * as knew from './knew.mjs';
 import * as long from './long.mjs';
 import * as prints from './prints.mjs';
@@ -186,8 +187,16 @@ MORE.sawone = MORE.sawlist = MORE.sawlook = MORE.saw;
 /** The chat whose replies used skills and memories. */
 MORE.knew = { ...kinds([knew.chat(kind('one'))]), answers: knew.answers(world) };
 for (const name of Object.keys(context.PLACES)) MORE[name] = { answers: context.answers(world) };
-for (const name of ['knewread', 'knewall', 'knewmemory', 'knewskill', 'knewedit', 'knewlines']) MORE[name] = MORE.knew;
-const knows = (...steps) => ['knew', ['click', 'knew reply 2/after/wrote/chart-edges'], ['click', 'panel/back'], ...steps, ['away']];
+for (const name of ['knewread', 'knewmemory', 'knewskill', 'knewedit']) MORE[name] = MORE.knew;
+/** The chat whose context is told of along its replies, on the tab that shows it. */
+const HOLDS = {
+  holds: [], holdsold: [['click', 'context/reply/4']], holdskind: [['click', 'context/kind/memory']], holdsmap: [['click', 'context/picture']],
+  holdsinto: [['click', 'context/picture'], ['click', 'context/kind/commands']], holdstracks: [['click', 'context/used']], holdsbefore: [['click', 'compact-now']],
+  holdsmaptracks: [['click', 'context/picture'], ['click', 'context/used']],
+};
+MORE.holds = { ...kinds([holds.chat(kind('one'))]), answers: holds.answers(world) };
+for (const name of [...Object.keys(HOLDS), 'holdspins', 'holdstip', 'holdsone', 'holdsrule', 'holdsedit', 'holdswrote', 'holdsover', 'holdsoverone']) MORE[name] = MORE.holds;
+const heldOpen = (name, ...steps) => ['holds', ['click', 'tab/Context'], ['click', `context/page/${name}`], ...steps, ['away']];
 /** To the end of the accounts, where the buttons for more of them stand. */
 const toEnd = [['wheel', 'account/' + account('harbor.keeper.dev', 'claude'), 60]];
 /** A new chat, begun as its button does. */
@@ -254,10 +263,18 @@ const PLACES = {
   sawone: ['saw', opened('before'), ['away']],
   sawlist: ['saw', opened('after', true), opened('porto-novo'), ['away']],
   sawlook: ['saw', ['away']],
-  knew: knows(),
+  knew: ['knew', ['click', 'tab/Context'], ['away']],
   knewread: ['knew', ['click', 'knew reply 1/after/read'], ['away']],
-  knewall: knows(['click', 'tab/Whole chat']),
-  knewlines: knows(['click', 'file/C:/Users/keeper/.claude/projects/C--Projects-tidepool/memory/chart-edges.md']),
+  ...Object.fromEntries(Object.entries(HOLDS).map(([name, steps]) => [name, ['holds', ['click', 'tab/Context'], ...steps, ['away']]])),
+  // Where the panel lies over the chat, as in a window of 760 pixels: one that is opened stands in it.
+  holdsover: ['holds', ['click', 'side-panel'], ['click', 'tab/Context'], ['away']],
+  holdsoverone: ['holds', ['click', 'side-panel'], ['click', 'tab/Context'], ['click', `context/page/${holds.keyOf('colors-of-the-chart')}`], ['away']],
+  holdstip: ['holds', ['click', 'tab/Context'], ['hover', 'context/plot']],
+  holdspins: ['holds', ['click', 'tab/Context'], ['hover', `context/page/${holds.keyOf('chart-edges')}`]],
+  holdsone: heldOpen(holds.keyOf('chart-edges')),
+  holdswrote: heldOpen(holds.keyOf('colors-of-the-chart'), ['click', 'file/C:/Users/keeper/.claude/projects/C--Projects-tidepool/memory/colors-of-the-chart.md']),
+  holdsedit: heldOpen(holds.keyOf('chart-edges'), ['click', 'memory/edit']),
+  holdsrule: ['holds', ['click', 'tab/Context'], ['click', 'context/used'], ['click', `context/track/${holds.RULE}`], ['away']],
   knewmemory: ['knew', ['click', 'knew reply 2/after/wrote/chart-edges'], ['away']],
   knewskill: ['knew', ['click', 'knew reply 2/after/skill/svg-art'], ['away']],
   knewedit: ['knew', ['click', 'knew reply 2/after/wrote/chart-edges'], ['click', 'memory/edit'], ['away']],
@@ -376,8 +393,8 @@ const PLACES = {
   viewer: [chat('tide'), ['click', 'tab/Results'], ['click', `made/${replies[0].id}/${replies[0].laterSentFiles[0].id}/0`]],
   table: [chat('tide'), ['click', 'tab/Results'], ['click', `made/${wrote.id}/${wrote.laterSentFiles[1].id}/0`]],
   file: [chat('tide'), ['click', 'tab/Changes'], ['click', 'file/src/lib/TideChart.svelte/whole']],
-  servers: [chat('tide'), ['click', 'tab/Details'], ['click', 'reads/Servers']],
-  skills: [chat('tide'), ['click', 'tab/Details'], ['click', 'reads/Skills']],
+  servers: [chat('tide'), ['click', 'tab/Context'], ['click', 'reads/Servers']],
+  skills: [chat('tide'), ['click', 'tab/Context'], ['click', 'reads/Skills']],
 };
 const [out, places = 'chat', look, size = '1294x860'] = process.argv.slice(2);
 const looks = JSON.parse(readFileSync(join(here, 'looks.json'), 'utf8'));

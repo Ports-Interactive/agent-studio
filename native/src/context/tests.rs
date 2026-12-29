@@ -62,7 +62,7 @@ fn open_as<'a>(
         answers(staged);
     };
     let mut desk = open_with(held, "first", given, Rc::new(|_, _, _| Vec::new()), cx);
-    desk.click("tab/Details");
+    desk.click("tab/Context");
     desk.click(&format!("reads/{list}"));
     desk
 }

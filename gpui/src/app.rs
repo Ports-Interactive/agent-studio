@@ -1058,6 +1058,8 @@ pub struct App {
     pub(crate) mode: GpuiMode,
     pub(crate) cursor_hide_mode: CursorHideMode,
     pub(crate) reduce_motion: bool,
+    /// What tells of news alone, which may wait while something moves.
+    pub(crate) news: FxHashSet<EntityId>,
     /// Origin of the shared clock that phase-locks synced repeating animations.
     pub(crate) synced_animation_epoch: Instant,
     power_mode: PowerMode,
@@ -1177,6 +1179,7 @@ impl App {
                 quitting: false,
                 cursor_hide_mode: CursorHideMode::default(),
                 reduce_motion: false,
+                news: FxHashSet::default(),
                 synced_animation_epoch,
                 power_mode,
                 accessibility_force_disabled: false,
@@ -2111,6 +2114,14 @@ impl App {
     /// Returns the current text rendering mode for the application.
     pub fn text_rendering_mode(&self) -> TextRenderingMode {
         self.text_rendering_mode.get()
+    }
+
+    /// Tells that `entity` changes by itself, and never for what its user does: a clock, or what goes on elsewhere.
+    /// While something moves with the frames of a window, as what its user scrolls, the cached views in it that
+    /// nothing else has out of date than such news are drawn anew a few at a time, over the frames that follow. All
+    /// of them at once would have the window miss some.
+    pub fn tell_as_news<T: 'static>(&mut self, entity: &Entity<T>) {
+        self.news.insert(entity.entity_id());
     }
 
     /// Returns the operating system's power mode, or [`PowerMode::Unknown`]

@@ -1164,10 +1164,18 @@ fn the_strip_ends_with_its_last_tab_on_every_display(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_counts_go_by_the_room_there_is(cx: &mut TestAppContext) {
     let cx = with_tabs(14, cx);
+    // The window's own buttons take their room but on a Mac, where a sidebar as wide as it gets does.
+    let least = match cfg!(target_os = "macos") {
+        true => {
+            cx.update(|_, cx| look::set("side.width", 560., cx));
+            2.5
+        }
+        false => 2.2,
+    };
     nav(cx, |nav, cx| nav.go(on("6-chat"), cx));
     let mut narrowest = f32::MAX;
     for wide in [1200., 900., 740., 710., 690., 670., 655.] {
-        cx.simulate_resize(size(px(wide - KEYS), px(900.)));
+        cx.simulate_resize(size(px(wide), px(900.)));
         settle(cx);
         let view = place("tabs-strip", cx).expect("the strip");
         narrowest = narrowest.min(view.size.width.as_f32());
@@ -1178,7 +1186,7 @@ fn the_counts_go_by_the_room_there_is(cx: &mut TestAppContext) {
         let ends = strip(cx);
         assert!(ends.before.0 <= 6 && ends.after.0 <= 7);
     }
-    assert!(narrowest < 2.2 * LEAST, "never less than {narrowest}");
+    assert!(narrowest < least * LEAST, "never less than {narrowest}");
 }
 
 /// The prints of the chats at the side, where nothing else of them shows, open in a tab of their own the same

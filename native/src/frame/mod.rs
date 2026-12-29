@@ -338,6 +338,21 @@ pub fn column_wide(page: f32, window: &Window, cx: &App) -> f32 {
     (page - aside).min(cx.own().chat_width()).max(0.)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Has a test see the window as it is on macOS, wherever that runs.
+    pub static AS_ON_A_MAC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the window is one of macOS, which draws its buttons itself and has other uses for some keys.
+pub fn on_mac() -> bool {
+    #[cfg(test)]
+    if AS_ON_A_MAC.get() {
+        return true;
+    }
+    cfg!(target_os = "macos")
+}
+
 /// Whether the tabs stand above the page.
 pub fn tabbed(window: &Window, cx: &App) -> bool {
     cx.own().top.tabs && !Fit::of(window).phone()

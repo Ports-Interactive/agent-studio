@@ -1,10 +1,11 @@
 //! Where the keyboard is once the window shows something else: with what its user writes next.
 use super::{chat, chats_of, on, open};
 use crate::{
+    frame,
     model::{HasModel, Place},
-    testing::{choose, click, keys, place, places, settle},
+    testing::{choose, click, keys, place, places, reads, settle},
 };
-use gpui_kit::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui_kit::{Keystroke, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use serde_json::json;
 
 const COMPOSER: &str = "MultilineTextInput Message";
@@ -100,6 +101,64 @@ fn a_new_chat_in_a_chosen_folder_is_written_at_once(cx: &mut TestAppContext) {
         assert_eq!(next.scratches().len(), 1);
         assert_eq!(next.scratches()[0].title, "hi");
     });
+}
+
+/// Option with most keys writes something on a Mac: `ñ` begins with that and an N on many keyboards, others have
+/// brackets on its digits. That goes into the message, whatever the window has the key for, which is heard
+/// where nothing is written.
+#[gpui_kit::test]
+fn what_option_writes_on_a_mac_is_the_messages(cx: &mut TestAppContext) {
+    let cx = two(cx);
+    let press = |key: &str, writes: &str, cx: &mut VisualTestContext| {
+        let keystroke = Keystroke {
+            modifiers: Modifiers::alt(),
+            key: key.to_owned(),
+            key_char: Some(writes.to_owned()),
+        };
+        cx.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
+        settle(cx);
+    };
+    let is_told = |cx: &mut VisualTestContext| {
+        let all = reads(cx);
+        all.iter().any(|line| line.contains("Nothing needs you."))
+    };
+    let new = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| super::go(Place::NewChat, cx));
+        settle(cx);
+        click("message", cx);
+        assert_eq!(on(cx).as_deref(), Some(COMPOSER));
+    };
+    // Elsewhere it writes nothing, and the first digits choose where the chat begins.
+    new(cx);
+    press("n", "", cx);
+    assert!(is_told(cx));
+    frame::AS_ON_A_MAC.set(true);
+    new(cx);
+    let before = cx.update(|_, cx| cx.model().next.read(cx).location(cx));
+    for (key, writes) in [
+        ("n", "\u{2dc}"),
+        ("5", "["),
+        ("1", "\u{a1}"),
+        ("h", "\u{2d9}"),
+    ] {
+        press(key, writes, cx);
+    }
+    cx.update(|_, cx| {
+        let next = cx.model().next.read(cx);
+        assert_eq!(next.scratches()[0].title, "\u{2dc}[\u{a1}\u{2d9}");
+        assert_eq!(next.location(cx), before);
+    });
+    assert_eq!(shown(cx), Place::NewChat);
+    // On a page nothing is written.
+    cx.update(|_, cx| super::go(is("first"), cx));
+    settle(cx);
+    cx.update(|window, cx| window.blur(cx));
+    press("h", "\u{2d9}", cx);
+    let archived = cx.update(|_, cx| {
+        let workspace = cx.model().workspace.read(cx);
+        workspace.row("first").is_some_and(|row| row.archived)
+    });
+    assert!(archived, "it moves the chat to History there");
 }
 
 #[gpui_kit::test]

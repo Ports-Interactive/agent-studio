@@ -670,7 +670,7 @@ fn those_of_macos_have_room_in_every_arrangement(cx: &mut TestAppContext) {
     /// How large they are and how far from one another each begins on macOS 26, whose are the largest.
     const SIDE: f32 = 16.;
     const APART: f32 = 23.;
-    frame::mac_buttons::AS_THERE.set(true);
+    frame::AS_ON_A_MAC.set(true);
     let world = workspace("world");
     let chat = name(&world, "/tide");
     let (_, cx) = open(world, Place::Chat(chat.clone()), cx);

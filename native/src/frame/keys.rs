@@ -1,6 +1,6 @@
 //! What the window's keys do, whatever shows. Each can be given another key in Customize, which the
 //! device keeps with the look (`Arranged::keys`); every place that names a key asks for it here.
-use super::{Fit, toggle_panel};
+use super::{Fit, on_mac, toggle_panel};
 use crate::{
     composer, kit,
     look::{self, HasLook},
@@ -11,7 +11,7 @@ use crate::{
 use gpui_kit::{
     Action, App, Global, KeyBinding, KeyDownEvent, Keystroke, NoAction, SharedString, Window,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 /// Something a key does.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -198,6 +198,8 @@ pub fn follow(cx: &mut App) {
         return;
     }
     if before.is_empty() {
+        cx.intercept_keystrokes(|event, window, _| WRITES.set(writes(&event.keystroke, window)))
+            .detach();
         // Where nothing in the window has the keyboard, nothing in it hears of an action either.
         cx.on_action(|pressed: &Pressed, cx| {
             cx.propagate();
@@ -228,9 +230,20 @@ pub fn follow(cx: &mut App) {
     }
 }
 
+thread_local!(static WRITES: Cell<bool> = const { Cell::new(false) });
+
+/// Whether `key` writes something in the field that has the keyboard. With Option most do on a Mac, by its
+/// keyboard: `ñ` begins with that and an N on many, and brackets are on its digits on others. There it is the
+/// field's, whatever else it is for.
+fn writes(key: &Keystroke, window: &Window) -> bool {
+    let held = key.modifiers;
+    let written = key.key_char.as_ref().is_some_and(|own| !own.is_empty());
+    on_mac() && held.alt && !held.platform && !held.control && written && ui::typing(window)
+}
+
 /// Does what the key is for, or leaves it to whatever else hears it.
 pub fn heard(pressed: &Pressed, window: &mut Window, cx: &mut App) {
-    if HEARS.with_borrow(Option::is_some) || !act(pressed.0, window, cx) {
+    if WRITES.get() || HEARS.with_borrow(Option::is_some) || !act(pressed.0, window, cx) {
         cx.propagate();
     }
 }
@@ -337,6 +350,9 @@ pub fn pressed(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool 
         return true;
     }
     let Some(told) = told else { return false };
+    if writes(key, window) {
+        return false;
+    }
     let covered = cx.model().nav.read(cx).over().next().is_some();
     // Alt with a digit chooses a project for a new chat.
     let starts = *cx.model().nav.read(cx).place() == Place::NewChat && !covered;

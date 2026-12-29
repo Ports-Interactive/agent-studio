@@ -1,7 +1,7 @@
 //! The window's own buttons on macOS, which the system draws at its upper left over whatever stands there: the
 //! list, the prints alone, the tabs or the head of the page, as the window is arranged. That keeps clear of
 //! them, and they stand in the middle of its row. In full screen they are away, and so is their room.
-use super::{Fit, RAIL, tabbed};
+use super::{Fit, RAIL, on_mac, tabbed};
 use crate::{
     look::{
         HasLook,
@@ -19,23 +19,9 @@ const HALF: f32 = 8.;
 /// What the rail leaves free beneath them.
 const BENEATH: f32 = 8.;
 
-#[cfg(test)]
-thread_local! {
-    /// Has a test see the window as it is on macOS, wherever that runs.
-    pub static AS_THERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-fn is_there() -> bool {
-    #[cfg(test)]
-    if AS_THERE.get() {
-        return true;
-    }
-    cfg!(target_os = "macos")
-}
-
 /// How far from the window's left they reach, in its own pixels, or nothing where there are none.
 fn reach(window: &Window) -> Option<f32> {
-    let shows = is_there() && !window.is_fullscreen();
+    let shows = on_mac() && !window.is_fullscreen();
     shows.then(|| REACH / window.content_zoom())
 }
 

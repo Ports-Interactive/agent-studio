@@ -6,6 +6,7 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <ImageIO/ImageIO.h>
+#import <QuartzCore/CAMetalLayer.h>
 #import <dlfcn.h>
 #import <objc/runtime.h>
 #import <sys/socket.h>
@@ -366,16 +367,41 @@ static NSArray *menuOf(NSMenu *menu) {
       [items addObject:@{@"separator" : @YES}];
       continue;
     }
+    if (item.hidden) continue;
     NSMutableDictionary *told = [@{ @"title" : item.title, @"enabled" : @(item.enabled), @"on" : @((BOOL)(item.state == NSControlStateValueOn)) } mutableCopy];
     if (item.keyEquivalent.length) {
       told[@"key"] = item.keyEquivalent;
       told[@"held"] = @(item.keyEquivalentModifierMask);
     }
+    if (item.alternate) told[@"alternate"] = @YES;
     if (item.action) told[@"action"] = NSStringFromSelector(item.action);
     if (item.submenu) told[@"items"] = menuOf(item.submenu);
     [items addObject:told];
   }
   return items;
+}
+
+static id picture(Request *request);
+
+/// Opens a menu of the bar for a moment, over the window, and tells and pictures what is in it then: macOS adds some
+/// items of its own only as it opens.
+static void openMenu(Request *request, Answer answer) {
+  NSMenu *menu = [NSApp.mainMenu itemWithTitle:request[@"title"]].submenu;
+  if (!menu) return answer(@{FAILED : @"no such menu"});
+  __block NSDictionary *told = nil;
+  later(0.6, ^{
+    NSMutableArray *pictures = [NSMutableArray new];
+    for (NSWindow *window in NSApp.windows)
+      if (window.visible && window.level == NSPopUpMenuWindowLevel)
+        [pictures addObject:picture(@{@"window" : @(window.windowNumber), @"path" : request[@"path"]})];
+    told = @{@"items" : menuOf(menu), @"pictures" : pictures};
+    [menu cancelTrackingWithoutAnimation];
+  });
+  // Goes on once the menu closed. What `later` runs waits for whatever else the main queue is at, so this is not of it.
+  afterEvents(^{
+    [menu popUpMenuPositioningItem:nil atLocation:turned(placeOf(request)) inView:nil];
+    later(0.2, ^{ answer(told ?: @{FAILED : @"it did not open"}); });
+  });
 }
 
 /// Chooses the item at the end of `path`, by the titles that lead there.
@@ -414,6 +440,29 @@ static NSArray *statusItems(void) {
     [found addObject:told];
   }
   return found;
+}
+
+/// When the display showed each frame since this was asked last, in seconds: told of what the window draws with Metal
+/// by the system itself. The first time begins it.
+static NSArray *framesShown(void) {
+  static NSMutableArray<NSNumber *> *shown;
+  if (!shown) {
+    shown = [NSMutableArray new];
+    Method method = class_getInstanceMethod(CAMetalLayer.class, @selector(nextDrawable));
+    id (*next)(id, SEL) = (id (*)(id, SEL))method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^id(CAMetalLayer *layer) {
+      id<CAMetalDrawable> drawable = next(layer, @selector(nextDrawable));
+      [drawable addPresentedHandler:^(id<MTLDrawable> own) {
+        @synchronized(shown) { [shown addObject:@(own.presentedTime)]; }
+      }];
+      return drawable;
+    }));
+  }
+  @synchronized(shown) {
+    NSArray *told = [shown copy];
+    [shown removeAllObjects];
+    return told;
+  }
 }
 
 static void answerTo(Request *request, Answer answer) {
@@ -499,7 +548,9 @@ static void answerTo(Request *request, Answer answer) {
                            : nil;
     return later(0.2, ^{ answer(NSApp.effectiveAppearance.name); });
   }
+  if ([action isEqual:@"frames"]) return answer(framesShown());
   if ([action isEqual:@"menu"]) return answer(NSApp.mainMenu ? menuOf(NSApp.mainMenu) : @[]);
+  if ([action isEqual:@"open menu"]) return openMenu(request, answer);
   if ([action isEqual:@"choose"]) return answer(choose(NSApp.mainMenu, request[@"path"]));
   if ([action isEqual:@"status"]) return answer(statusItems());
   if ([action isEqual:@"clipboard"]) {

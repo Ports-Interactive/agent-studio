@@ -22,7 +22,7 @@ export function driver(folder = join(tmpdir(), 'agent-studio-mac-desktop')) {
       'clang',
       [
         ...['-dynamiclib', '-fobjc-arc', '-Wno-deprecated-declarations', '-O1', source, '-o', library],
-        ...['AppKit', 'Carbon', 'CoreGraphics', 'ImageIO'].flatMap((name) => ['-framework', name]),
+        ...['AppKit', 'Carbon', 'CoreGraphics', 'ImageIO', 'QuartzCore'].flatMap((name) => ['-framework', name]),
       ],
       { stdio: 'inherit' },
     );

@@ -7,10 +7,10 @@ use crate::{
     autostart::BACKGROUND,
     client::Client,
     composer, customize,
-    desktop::Desktop,
+    desktop::{Ask, Desktop},
     frame,
     identity::{self, IDENTIFIER},
-    instance, look,
+    instance, look, menu_bar,
     model::{HasModel, Model},
     screens, sidebar,
     start_times::mark,
@@ -94,7 +94,11 @@ pub fn run() -> i32 {
         panics::install(data.join(diagnostics::FOLDER));
     }
     let hidden = has(BACKGROUND);
-    gpui_kit::application().with_assets(Assets).run(move |cx| {
+    let app = gpui_kit::application().with_assets(Assets);
+    // A click on the app's icon in the Dock brings back a window that is hidden.
+    let dock = desktop.clone();
+    app.on_reopen(move |_| dock.ask(Ask::Show));
+    app.run(move |cx| {
         if let Err(error) = begin(core, desktop, asked, hidden, cx) {
             failed(error);
         }
@@ -131,7 +135,7 @@ fn failed(error: anyhow::Error) -> ! {
 fn begin(
     core: Core,
     desktop: Desktop,
-    asked: mpsc::UnboundedReceiver<crate::desktop::Ask>,
+    asked: mpsc::UnboundedReceiver<Ask>,
     hidden: bool,
     cx: &mut App,
 ) -> anyhow::Result<()> {
@@ -206,6 +210,9 @@ fn begin(
         asked,
         cx,
     );
+    if cfg!(target_os = "macos") {
+        menu_bar::begin(cx);
+    }
     mark("the window is asked for");
     let opened = window::open(shown, cx);
     cx.spawn(async move |_| {

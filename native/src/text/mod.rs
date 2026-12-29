@@ -40,7 +40,7 @@ mod tree;
 mod unit;
 
 pub use answer::{Segment, TextBlock, segments};
-pub use choosing::{Piece, piece, region};
+pub use choosing::{Piece, choose_all, copy, piece, region};
 pub use document::{Marker, MarkerKind, Passing, let_go, markers_in};
 pub use found::{Ends, Found, Hit, InRegion, ends, lies};
 pub use plain::selectable;

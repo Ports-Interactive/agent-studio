@@ -121,6 +121,7 @@ impl Studio {
         });
         cx.on_action(|_: &ReloadWindow, cx| reload(cx));
         bind_keys(cx);
+        cx.on_app_quit(ended_by_the_system).detach();
         cx.spawn(async move |cx| {
             while let Some(ask) = asked.next().await {
                 cx.update(|cx| match ask {
@@ -199,7 +200,8 @@ fn open_as(opening: Opening, cx: &mut App) -> Task<anyhow::Result<()>> {
         titlebar: Some(TitlebarOptions {
             title: Some(PRODUCT_NAME.into()),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(18.), px(19.))),
+            // The shell has them moved with what stands beneath them (frame/mac_buttons.rs).
+            traffic_light_position: Some(point(px(18.), px(22.))),
         }),
         focus: opening.focused,
         show: opening.shown,
@@ -213,7 +215,7 @@ fn open_as(opening: Opening, cx: &mut App) -> Task<anyhow::Result<()>> {
     let making = made.clone();
     let window = cx.open_window(options, move |window, cx| {
         let shell = cx.new(|cx| Shell::new(window, cx));
-        *making.borrow_mut() = handle::of(window);
+        *making.borrow_mut() = shell.update(cx, |_, cx| handle::follow(window, cx));
         window.focus(&shell.focus_handle(cx), cx);
         if opening.minimized {
             window.minimize_window();
@@ -314,9 +316,6 @@ pub fn close(_: &mut Window, cx: &mut App) {
             handle::hide(window);
         }
         web::wait_in(None, cx);
-        if cfg!(target_os = "macos") {
-            cx.hide();
-        }
         return;
     }
     end(cx);
@@ -386,10 +385,35 @@ fn end(cx: &mut App) {
 
 /// Ends the app now.
 fn leave(cx: &mut App) {
+    left(cx);
+    cx.quit();
+}
+
+/// Leaves in order what goes on without the app.
+fn left(cx: &App) {
     let studio = cx.global::<Studio>();
     studio.watchdog.stop();
     thaw_held(&studio.core);
-    cx.quit();
+}
+
+/// macOS ends the app without a word where its user chooses that in the Dock or logs out, and gives it a moment
+/// for what was just written and changed, and to stop its replies.
+fn ended_by_the_system(cx: &mut App) -> impl Future<Output = ()> + use<> {
+    let ends = !cx.global::<Studio>().ending;
+    let saved = ends.then(|| {
+        left(cx);
+        let core = cx.global::<Studio>().core.clone();
+        std::mem::forget(sends::pause(&core));
+        for token in owned_tokens(&core) {
+            token.cancel();
+        }
+        all_saved(cx)
+    });
+    async {
+        if let Some(saved) = saved {
+            saved.await;
+        }
+    }
 }
 
 /// Installs the ready update and starts the app again, once what was written and changed is saved and

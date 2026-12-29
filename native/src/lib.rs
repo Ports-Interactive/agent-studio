@@ -23,6 +23,7 @@ pub mod identity;
 pub mod instance;
 pub mod kit;
 pub mod look;
+pub mod menu_bar;
 pub mod model;
 pub mod motion;
 pub mod now;

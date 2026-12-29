@@ -1,8 +1,16 @@
 //! The window by its native handle, for what other threads ask of it: whether anyone can see it,
 //! and to show or hide it. GPUI keeps no such calls for a window already open.
 
+#[cfg(not(any(windows, target_os = "macos")))]
+use linux as system;
+#[cfg(target_os = "macos")]
+use macos as system;
+#[cfg(not(windows))]
+pub use other::{follow, in_front, shown};
+#[cfg(not(windows))]
+pub use system::{hide, minimized, reveal, visible};
 #[cfg(windows)]
-pub use windows::{hide, in_front, minimized, of, reveal, shown, visible};
+pub use windows::{follow, hide, in_front, minimized, of, reveal, shown, visible};
 
 #[cfg(windows)]
 mod windows {
@@ -19,6 +27,11 @@ mod windows {
             GetForegroundWindow, IsIconic, IsWindowVisible, SW_HIDE, SW_SHOW, ShowWindowAsync,
         },
     };
+
+    /// The handle of a window that was just opened.
+    pub fn follow<T>(window: &mut gpui_kit::Window, _: &mut gpui_kit::Context<T>) -> Option<isize> {
+        of(window)
+    }
 
     /// The handle of a window of the app.
     pub fn of(window: &gpui_kit::Window) -> Option<isize> {
@@ -111,18 +124,109 @@ mod windows {
     }
 }
 
+/// Elsewhere only the thread of the windows may ask one how it is, so other threads are answered what that
+/// thread was told of it last. A window goes by a number.
 #[cfg(not(windows))]
 mod other {
-    /// macOS names its windows by an object only its own thread may use, so other threads are
-    /// told only that there is one.
-    pub fn of(_: &gpui_kit::Window) -> Option<isize> {
-        Some(1)
+    use gpui_kit::{Context, Window};
+    use std::sync::atomic::{AtomicIsize, Ordering};
+
+    /// The window that can be seen and the one the keyboard goes to, or 0 for none.
+    static SEEN: AtomicIsize = AtomicIsize::new(0);
+    static IN_FRONT: AtomicIsize = AtomicIsize::new(0);
+
+    /// Keeps that `own` is so now, or no longer is.
+    fn tell(place: &AtomicIsize, own: isize, is: bool) {
+        if is {
+            place.store(own, Ordering::SeqCst);
+        } else {
+            let _ = place.compare_exchange(own, 0, Ordering::SeqCst, Ordering::SeqCst);
+        }
     }
-    pub fn in_front(_: isize) -> bool {
-        false
+
+    /// The number of a window that was just opened, and has what becomes of it told from now on.
+    pub fn follow<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Option<isize> {
+        let own = super::system::number(window)?;
+        let tells = move |window: &Window| {
+            tell(&SEEN, own, window.is_visible());
+            tell(&IN_FRONT, own, window.is_window_active());
+        };
+        tells(window);
+        cx.observe_window_visibility(window, move |_, _, window, _| tells(window))
+            .detach();
+        cx.observe_window_activation(window, move |_, window, _| tells(window))
+            .detach();
+        Some(own)
     }
-    pub fn shown(_: isize) -> bool {
-        true
+
+    /// Whether the window is in front with the keyboard, in the app that is.
+    pub fn in_front(window: isize) -> bool {
+        IN_FRONT.load(Ordering::SeqCst) == window
+    }
+
+    /// Whether anybody can see some of the window: it is not hidden, in the Dock or beneath others, and the
+    /// display is on.
+    pub fn shown(window: isize) -> bool {
+        SEEN.load(Ordering::SeqCst) == window
+    }
+}
+
+/// What the window's own thread asks of a window on macOS, by the number the system gave it.
+#[cfg(target_os = "macos")]
+mod macos {
+    use gpui_kit::Window;
+    use objc2::{MainThreadMarker, rc::Retained};
+    use objc2_app_kit::{NSApplication, NSView, NSWindow};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    pub fn number(window: &Window) -> Option<isize> {
+        let handle = HasWindowHandle::window_handle(window).ok()?;
+        let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+            return None;
+        };
+        // SAFETY: the view of a window that is open, on the thread it belongs to.
+        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+        view.window().map(|window| window.windowNumber())
+    }
+
+    fn of(window: isize) -> Option<Retained<NSWindow>> {
+        let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+        app.windowWithWindowNumber(window)
+    }
+
+    /// Whether the window is on the screen or in the Dock, rather than hidden, whether or not others cover it.
+    pub fn visible(window: isize) -> bool {
+        of(window).is_some_and(|window| window.isVisible() || window.isMiniaturized())
+    }
+
+    pub fn minimized(window: isize) -> bool {
+        of(window).is_some_and(|window| window.isMiniaturized())
+    }
+
+    /// Hides the window, which runs on, as an app that stays open does here once its last window closes.
+    pub fn hide(window: isize) {
+        if let Some(window) = of(window) {
+            window.orderOut(None);
+        }
+    }
+
+    /// Takes a window out of the Dock. GPUI shows a hidden one as it brings it to the front (`activate_window`).
+    pub fn reveal(window: isize) {
+        if let Some(window) = of(window).filter(|window| window.isMiniaturized()) {
+            window.deminiaturize(None);
+        }
+    }
+}
+
+/// Nothing on Linux hides a window yet: its app ends with it (tray.rs).
+#[cfg(not(any(windows, target_os = "macos")))]
+mod linux {
+    use gpui_kit::Window;
+    use std::sync::atomic::{AtomicIsize, Ordering};
+
+    pub fn number(_: &Window) -> Option<isize> {
+        static LAST: AtomicIsize = AtomicIsize::new(0);
+        Some(LAST.fetch_add(1, Ordering::SeqCst) + 1)
     }
     pub fn visible(_: isize) -> bool {
         true
@@ -133,5 +237,3 @@ mod other {
     pub fn hide(_: isize) {}
     pub fn reveal(_: isize) {}
 }
-#[cfg(not(windows))]
-pub use other::{hide, in_front, minimized, of, reveal, shown, visible};

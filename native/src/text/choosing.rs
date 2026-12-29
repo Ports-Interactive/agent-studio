@@ -35,10 +35,7 @@ pub fn init(cx: &mut App) {
         let answers = match keys.key.as_str() {
             "c" => copy(window, cx),
             // All of what was pressed last, unless a field has the keyboard.
-            "a" if !typing(window) => {
-                window.refresh();
-                chosen::of(window, cx).all()
-            }
+            "a" if !typing(window) => choose_all(window, cx),
             _ => false,
         };
         if answers {
@@ -46,6 +43,12 @@ pub fn init(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Chooses all of the text that was pressed last, and answers whether any was.
+pub fn choose_all(window: &mut Window, cx: &mut App) -> bool {
+    window.refresh();
+    chosen::of(window, cx).all()
 }
 
 /// Copies what is chosen, and answers whether anything was.

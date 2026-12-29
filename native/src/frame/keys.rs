@@ -4,6 +4,7 @@ use super::{Fit, toggle_panel};
 use crate::{
     composer, kit,
     look::{self, HasLook},
+    menu_bar,
     model::{HasModel, Place, Start},
     sidebar, ui,
 };
@@ -150,6 +151,12 @@ pub fn is(does: Does, key: &Keystroke, cx: &App) -> bool {
 #[action(namespace = window, no_json)]
 pub struct Pressed(Does);
 
+impl From<Does> for Pressed {
+    fn from(does: Does) -> Self {
+        Self(does)
+    }
+}
+
 impl Pressed {
     /// Whether it was the up arrow or the down one with Alt, which moves a row that has the keyboard.
     pub fn moves_up(self, cx: &App) -> Option<bool> {
@@ -216,6 +223,9 @@ pub fn follow(cx: &mut App) {
     let came = came.filter_map(|(does, key)| bind(key, Box::new(Pressed(*does)), cx));
     let all: Vec<KeyBinding> = gone.chain(came).collect();
     cx.bind_keys(all);
+    if cfg!(target_os = "macos") {
+        menu_bar::show(cx);
+    }
 }
 
 /// Does what the key is for, or leaves it to whatever else hears it.

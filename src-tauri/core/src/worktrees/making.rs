@@ -174,34 +174,22 @@ impl Makings {
         all.own.get(file).is_some_and(|own| own.making.is_some())
     }
 
-    /// Whether any worktree of an environment is being made.
-    pub(super) fn makes_any(&self, environment_id: &str) -> bool {
+    /// The worktrees of an environment that are being made now, by their places and folders, and what becomes
+    /// of each.
+    pub(super) fn under_way(&self, environment_id: &str) -> Vec<(Place, String, Made)> {
         let all = self.lock();
-        let mut makings = all.own.values().filter_map(|own| own.making.as_ref());
-        makings.any(|own| own.environment_id == environment_id)
+        let makings = all.own.values().filter_map(|own| own.making.as_ref());
+        let here = makings.filter(|own| own.environment_id == environment_id);
+        here.map(|own| (own.place.clone(), own.root.clone(), own.made.clone()))
+            .collect()
     }
 
     /// Waits until the folder `path` is there, where it lies in a worktree that is being made, and answers
     /// what became of that.
     async fn ready(&self, environment_id: &str, path: &str) -> Option<Result<(), String>> {
-        let lies = |place: &Place, root: &str| place.inside(path, root);
-        self.first(environment_id, lies).await
-    }
-
-    /// The same of the first worktree of an environment that is the one, by its place and folder.
-    pub(super) async fn first(
-        &self,
-        environment_id: &str,
-        is_it: impl Fn(&Place, &str) -> bool,
-    ) -> Option<Result<(), String>> {
-        let made = {
-            let all = self.lock();
-            let mut makings = all.own.values().filter_map(|own| own.making.as_ref());
-            let own = makings
-                .find(|own| own.environment_id == environment_id && is_it(&own.place, &own.root));
-            own.map(|own| own.made.clone())
-        };
-        Some(made?.await)
+        let mut all = self.under_way(environment_id).into_iter();
+        let own = all.find(|(place, root, _)| place.inside(path, root));
+        Some(own?.2.await)
     }
 }
 
@@ -268,7 +256,9 @@ mod tests {
         let elsewhere = format!("{ROOT}-2");
         assert_eq!(makings.ready("e", &elsewhere).await, None);
         assert_eq!(makings.ready("other", &within("app")).await, None);
-        assert!(makings.makes_any("e") && !makings.makes_any("other"));
+        let known = makings.under_way("e").pop().unwrap();
+        assert_eq!(known.1, ROOT);
+        assert!(makings.under_way("other").is_empty());
         let reads = makings.clone();
         let mut reads = std::pin::pin!(async move { reads.ready("e", &within("app")).await });
         assert!((&mut reads).now_or_never().is_none());
@@ -280,7 +270,10 @@ mod tests {
             (first.await, second.await),
             (failed.clone(), failed.clone())
         );
-        assert_eq!(reads.await, Some(failed));
+        assert_eq!(reads.await, Some(failed.clone()));
+        // Whoever found it while it was being made hears of it later, too.
+        assert_eq!(known.2.await, failed);
+        assert!(makings.under_way("e").is_empty());
         assert_eq!(begun.load(Ordering::SeqCst), 1);
         assert!(makings.lock().own.is_empty());
         assert_eq!(makings.make(file, of(), work(None, Ok(()))).await, Ok(()));
@@ -326,7 +319,7 @@ mod tests {
         let mut removed = std::pin::pin!(removed);
         assert!((&mut removed).now_or_never().is_none());
         // It is still being made, for whoever reads its folder.
-        assert!(makings.ready("e", ROOT).now_or_never().is_none() && makings.makes_any("e"));
+        assert!(makings.ready("e", ROOT).now_or_never().is_none());
         // Asked for after it was to go, it is made after that, once for all who ask.
         let again = makings.make(file, of(), says("again", None));
         let once = makings.make(file, of(), says("never", None));

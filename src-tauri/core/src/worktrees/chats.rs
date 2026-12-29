@@ -250,10 +250,10 @@ pub async fn manage(
         } => {
             folder(&path)?;
             making::ready(&app, &environment_id, &path).await;
-            // The worktree that has the branch may be on its way. One that could not be made has left the
-            // branch, which this folder was not to be put on.
-            let makings = Makings::of(&app);
-            if makings.makes_any(&environment_id) {
+            // The worktree that has the branch may be on its way, as of now: one that cannot be made in the
+            // end leaves the branch, which this folder was not to be put on.
+            let under_way = Makings::of(&app).under_way(&environment_id);
+            if !under_way.is_empty() {
                 let repository = branches::read(&place, &path).await?;
                 let known = repository.and_then(|own| own.find(&branch).ok()?.worktree.clone());
                 // Git has the branch of a new one a moment before it knows of that.
@@ -265,10 +265,12 @@ pub async fn manage(
                     let root = root.replace('\\', "/");
                     is_known || new.as_ref().is_some_and(|new| root.ends_with(new))
                 };
-                let made = makings.first(&environment_id, has_it).await;
-                made.unwrap_or(Ok(())).map_err(|why| {
-                    format!("The worktree with {branch} could not be made. {why}")
-                })?;
+                let mut all = under_way.into_iter();
+                if let Some((.., made)) = all.find(|(place, root, _)| has_it(place, root)) {
+                    let unmade =
+                        |why| format!("The worktree with {branch} could not be made. {why}");
+                    made.await.map_err(unmade)?;
+                }
             }
             let switched = branches::switch(&place, &path, &branch, changes).await?;
             let mut answer = serde_json::to_value(&switched);

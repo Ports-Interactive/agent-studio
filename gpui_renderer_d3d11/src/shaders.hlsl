@@ -1369,8 +1369,9 @@ MonochromeSpriteFragmentInput monochrome_sprite_vertex(uint vertex_id: SV_Vertex
     output.tile_position = tile_position;
     output.color = as_displayed(color);
     output.ink = float4(text_brightness_steps(color.rgb), text_brightness(color.rgb));
-    // Icons, which name an animation or none to come, are drawn as covered.
-    output.is_text = sprite.animation == 0xffffffffu;
+    // Icons, which name an animation or none to come, are drawn as covered. Text names the light it
+    // stands in, from the middle of the numbers on, or none.
+    output.is_text = sprite.animation >= 0x80000000u && sprite.animation != 0xfffffffeu;
     output.tile_middles = to_tile_middles(sprite.tile);
     output.clip_distance = clip_distance;
     return output;

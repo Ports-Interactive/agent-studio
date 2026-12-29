@@ -8,9 +8,11 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AtlasTextureId, AtlasTile, BackdropBlur, Background, Bounds, ContentMask, Corners, Edges,
     GroupOpacity, HitboxId, Hsla, NativeViewId, Path, PathTiles, Pixels, Point, Radians,
-    ScaledPixels, Size, TimedTransformation, Transformation, bounds_tree::BoundsTree,
+    ScaledPixels, Size, TimedTransformation, Transformation,
+    bounds_tree::BoundsTree,
     element_scale::ElementScale,
     group_opacity::assign_slots,
+    letter_light::{LightAt, SceneLight},
 };
 use smallvec::SmallVec;
 use std::{
@@ -73,6 +75,10 @@ pub struct Scene {
     groups: usize,
     open_groups: Vec<usize>,
     animations: Vec<SpriteAnimation>,
+    /// What letters are colored by where they stand in it (`Window::with_letter_light`).
+    lights: Vec<SceneLight>,
+    /// The one of them that letters inserted now stand in.
+    pub(crate) light: SpriteAnimationId,
     /// Scales what is inserted while it is set (`Window::with_scale`).
     pub(crate) element_scale: Option<ElementScale>,
     /// Set while the last frame's primitives, which were scaled then, are inserted again.
@@ -103,6 +109,8 @@ impl Scene {
         self.groups = 0;
         self.open_groups.clear();
         self.animations.clear();
+        self.lights.clear();
+        self.light = SpriteAnimationId::NONE;
         self.element_scale = None;
         self.replaying = false;
         self.clip = None;
@@ -130,6 +138,45 @@ impl Scene {
         }
     }
 
+    /// Adds a light for letters to stand in, and answers how they name it.
+    pub(crate) fn insert_light(&mut self, light: SceneLight) -> SpriteAnimationId {
+        self.lights.push(light);
+        SpriteAnimationId::of_light(self.lights.len() - 1)
+    }
+
+    /// The light that a letter at `bounds` stands in as it is inserted now, and the color it has there
+    /// until [`Self::advance_animations`] gives it that of the moment.
+    pub(crate) fn lit(&self, bounds: &Bounds<ScaledPixels>) -> (SpriteAnimationId, Option<Hsla>) {
+        let own = self.light.light().and_then(|light| self.lights.get(light));
+        let color = own.map(|light| light.color(bounds, light.at(Duration::ZERO)));
+        (self.light, color)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn lights(&self) -> &[SceneLight] {
+        &self.lights
+    }
+
+    /// Each letter that stands in a light, with the color it has.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn letters_in_light(&self) -> Vec<(Bounds<ScaledPixels>, Hsla)> {
+        let subpixel = self.subpixel_sprites.iter();
+        let subpixel = subpixel.map(|sprite| (sprite.animation, sprite.shown(), sprite.color));
+        let gray = self.monochrome_sprites.iter();
+        let gray = gray.map(|sprite| (sprite.animation, sprite.shown(), sprite.color));
+        let all = subpixel.chain(gray);
+        let mut lit: Vec<_> = all
+            .filter(|(id, ..)| id.light().is_some())
+            .map(|(_, bounds, color)| (bounds, color))
+            .collect();
+        lit.sort_by(|(one, _), (other, _)| {
+            let place = |own: &Bounds<ScaledPixels>| (own.origin.y.0.round(), own.origin.x.0);
+            let (one, other) = (place(one), place(other));
+            one.0.total_cmp(&other.0).then(one.1.total_cmp(&other.1))
+        });
+        lit
+    }
+
     #[cfg(feature = "profiler")]
     pub(crate) fn animation_count(&self) -> usize {
         self.animations.len()
@@ -141,15 +188,19 @@ impl Scene {
     pub(crate) fn animation_frame_interval(&self) -> Option<Duration> {
         // One whose sprite is clipped away has none of the scene's.
         let shown = self.animations.iter();
-        shown
+        let marks = shown
             .filter(|animation| animation.sprite_index != usize::MAX)
             .map(|animation| {
                 animation
                     .transformation
                     .min_frame_interval()
                     .unwrap_or_default()
-            })
-            .min()
+            });
+        let lights = self
+            .lights
+            .iter()
+            .filter_map(SceneLight::min_frame_interval);
+        marks.chain(lights).min()
     }
 
     /// What of the scene its animations move in, which can then be presented again and again
@@ -192,7 +243,9 @@ impl Scene {
         let further = reached
             .iter()
             .map(|bounds| whole_pixels(*bounds).intersect(&window));
-        let all = reaches.iter().copied().chain(further);
+        let lit = self.lit_places().into_iter();
+        let lit = lit.map(|bounds| whole_pixels(bounds).intersect(&window));
+        let all = reaches.iter().copied().chain(further).chain(lit);
         let bounds = apart(all.filter(|bounds| !bounds.is_empty()).collect());
         let area = |bounds: &Bounds<ScaledPixels>| bounds.size.width.0 * bounds.size.height.0;
         if bounds.iter().map(area).sum::<f32>() > area(&window) / 4. {
@@ -210,7 +263,11 @@ impl Scene {
         if alone.any(|(bounds, mask)| touches(bounds.intersect(&mask))) {
             return None;
         }
-        let mut scene = Scene::default();
+        // Letters go on naming their light by its place among all of them.
+        let mut scene = Scene {
+            lights: self.lights.clone(),
+            ..Scene::default()
+        };
         /// Each of these within each of the bounds it touches, which clip it there.
         macro_rules! within {
             ($kind:ident, $mask:ident $(. $rest:ident)*) => {
@@ -228,8 +285,15 @@ impl Scene {
         within!(quads, content_mask);
         within!(paths, paint.content_mask);
         within!(underlines, content_mask);
-        within!(subpixel_sprites, content_mask);
         within!(polychrome_sprites, content_mask);
+        for sprite in &self.subpixel_sprites {
+            let clipped = sprite.shown().intersect(&sprite.content_mask.bounds);
+            for bounds in bounds.iter().filter(|own| own.intersects(&clipped)) {
+                let mut part = *sprite;
+                part.content_mask.bounds = sprite.content_mask.bounds.intersect(bounds);
+                scene.subpixel_sprites.push(part);
+            }
+        }
         let mut masks = Vec::new();
         for sprite in &self.monochrome_sprites {
             let number = sprite.animation.0 as usize;
@@ -237,8 +301,7 @@ impl Scene {
             // One that turns or moves is wherever its poses are, not where it was laid out.
             let clipped = match animation {
                 Some(_) => reaches[number],
-                None => transformed(sprite.bounds, &sprite.transformation)
-                    .intersect(&sprite.content_mask.bounds),
+                None => sprite.shown().intersect(&sprite.content_mask.bounds),
             };
             // One that was found beyond that may be anywhere.
             let anywhere = animation.is_some() && !reached.is_empty();
@@ -278,6 +341,61 @@ impl Scene {
             sprite.transformation = animation.matrix(pose);
             sprite.color = animation.base_color.opacity(pose.alpha_factor());
         }
+        self.change_lights(elapsed);
+    }
+
+    /// Gives the letters in a light that changes the color they have there at `elapsed`.
+    fn change_lights(&mut self, elapsed: Duration) {
+        if !self.lights.iter().any(SceneLight::changes) {
+            return;
+        }
+        let now = self.lights.iter().map(|light| light.at(elapsed));
+        let now: SmallVec<[LightAt; 16]> = now.collect();
+        let lights = &self.lights;
+        let color = |id: SpriteAnimationId, bounds: &Bounds<ScaledPixels>| {
+            let at = id.light()?;
+            let light = lights.get(at).filter(|light| light.changes())?;
+            Some(light.color(bounds, now[at]))
+        };
+        for sprite in &mut self.subpixel_sprites {
+            if let Some(color) = color(sprite.animation, &sprite.shown()) {
+                sprite.color = color;
+            }
+        }
+        for sprite in &mut self.monochrome_sprites {
+            if sprite.animation.light().is_some()
+                && let Some(color) = color(sprite.animation, &sprite.shown())
+            {
+                sprite.color = color;
+            }
+        }
+    }
+
+    /// Where the letters are of each light that changes, all of one together.
+    fn lit_places(&self) -> Vec<Bounds<ScaledPixels>> {
+        let mut places: Vec<Option<Bounds<ScaledPixels>>> = vec![None; self.lights.len()];
+        let mut add = |id: SpriteAnimationId, shown: Bounds<ScaledPixels>| {
+            let Some(at) = id.light().filter(|at| self.lights[*at].changes()) else {
+                return;
+            };
+            if !shown.is_empty() {
+                let known = &mut places[at];
+                *known = Some(known.map_or(shown, |known| known.union(&shown)));
+            }
+        };
+        for sprite in &self.subpixel_sprites {
+            add(
+                sprite.animation,
+                sprite.shown().intersect(&sprite.content_mask.bounds),
+            );
+        }
+        for sprite in &self.monochrome_sprites {
+            add(
+                sprite.animation,
+                sprite.shown().intersect(&sprite.content_mask.bounds),
+            );
+        }
+        places.into_iter().flatten().collect()
     }
 
     /// Where each sprite that moves was laid out, and how much of its color showed as it was moved
@@ -512,14 +630,38 @@ impl Scene {
         moved: Option<SceneMove>,
         cut: Option<Bounds<ScaledPixels>>,
     ) {
+        // The lights of the scene it comes from, with what they are called here.
+        let mut lights: SmallVec<[(usize, SpriteAnimationId); 8]> = SmallVec::new();
         for operation in &prev_scene.paint_operations[range] {
             match operation {
                 PaintOperation::Primitive(primitive, clip) => {
                     self.clip = moved.map_or(*clip, |moved| Some(moved.clip));
-                    let primitive = match moved {
+                    let mut primitive = match moved {
                         Some(moved) => primitive.clone().moved(moved.by),
                         None => primitive.clone(),
                     };
+                    let named = match &mut primitive {
+                        Primitive::SubpixelSprite(sprite) => Some(&mut sprite.animation),
+                        Primitive::MonochromeSprite(sprite) => Some(&mut sprite.animation),
+                        _ => None,
+                    };
+                    if let Some(id) = named
+                        && let Some(at) = id.light()
+                        && let Some(light) = prev_scene.lights.get(at)
+                    {
+                        // Letters of one light come one after another.
+                        let known = lights.iter().rev().find(|(known, _)| *known == at);
+                        *id = known.map(|(_, id)| *id).unwrap_or_else(|| {
+                            let mut light = light.clone();
+                            light.shows = false;
+                            if let Some(moved) = moved {
+                                light.from += moved.by.x;
+                            }
+                            let own = self.insert_light(light);
+                            lights.push((at, own));
+                            own
+                        });
+                    }
                     let primitive = primitive.clipped_to(cut);
                     // Animation ids index the scene they were inserted into.
                     if let Primitive::MonochromeSprite(sprite) = &primitive
@@ -574,6 +716,15 @@ impl Scene {
             for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
                 if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
                     animation.sprite_index = index;
+                }
+            }
+        }
+        if self.lights.iter().any(SceneLight::changes) {
+            let subpixel = self.subpixel_sprites.iter().map(|sprite| sprite.animation);
+            let gray = self.monochrome_sprites.iter();
+            for id in subpixel.chain(gray.map(|sprite| sprite.animation)) {
+                if let Some(at) = id.light() {
+                    self.lights[at].shows = true;
                 }
             }
         }
@@ -1460,12 +1611,21 @@ pub struct MonochromeSprite {
 ///
 /// A single `u32` so it fits the sprite's existing padding and leaves the
 /// instance layout unchanged on every backend. Renderers only tell text by it,
-/// which is never animated, from icons.
+/// which is never animated, from icons: what names a light that letters stand
+/// in is text as well (`letter_light.rs`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct SpriteAnimationId(u32);
 
 impl SpriteAnimationId {
+    pub(crate) fn numbered(number: u32) -> Self {
+        Self(number)
+    }
+
+    pub(crate) fn number(self) -> u32 {
+        self.0
+    }
+
     /// No animation, as text has none.
     pub const NONE: Self = Self(u32::MAX);
     /// No animation, for an icon: its coverage is drawn as it is, without the
@@ -1613,6 +1773,13 @@ impl SpriteAnimation {
     }
 }
 
+impl MonochromeSprite {
+    /// Where it shows, which is elsewhere than it was laid out where it turns, moves or is seen at another scale.
+    fn shown(&self) -> Bounds<ScaledPixels> {
+        self.transformation.transform_bounds(self.bounds)
+    }
+}
+
 impl From<MonochromeSprite> for Primitive {
     fn from(sprite: MonochromeSprite) -> Self {
         Primitive::MonochromeSprite(sprite)
@@ -1624,12 +1791,20 @@ impl From<MonochromeSprite> for Primitive {
 #[expect(missing_docs)]
 pub struct SubpixelSprite {
     pub order: DrawOrder,
-    pub pad: u32, // align to 8 bytes
+    /// The light its letter stands in, or none. It aligns the rest to 8 bytes.
+    pub animation: SpriteAnimationId,
     pub tile: AtlasTile,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
     pub transformation: TransformationMatrix,
+}
+
+impl SubpixelSprite {
+    /// Where it shows, which another scale can have elsewhere than it was laid out.
+    fn shown(&self) -> Bounds<ScaledPixels> {
+        self.transformation.transform_bounds(self.bounds)
+    }
 }
 
 impl From<SubpixelSprite> for Primitive {

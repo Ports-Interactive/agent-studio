@@ -1771,7 +1771,7 @@ pub struct Window {
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
     /// When the one clock began that all that moves goes by, the app's own.
-    animation_epoch: Instant,
+    pub(crate) animation_epoch: Instant,
     /// What of the rendered scene its animations move in, once that was looked for, if that can be
     /// drawn alone.
     moving_part: Option<Option<MovingPart>>,
@@ -3746,7 +3746,10 @@ impl Window {
         let whole = self
             .platform_window
             .render_to_image(&self.rendered_frame.scene)?;
-        let differ = alone.pixels().zip(whole.pixels()).filter(|(a, b)| a != b);
+        // A blend is rounded to the next step of a color, up or down.
+        let differs = |one: &u8, other: &u8| one.abs_diff(*other) > 1;
+        let differ = alone.pixels().zip(whole.pixels());
+        let differ = differ.filter(|(a, b)| a.0.iter().zip(&b.0).any(|(a, b)| differs(a, b)));
         Ok(Some(differ.count()))
     }
 
@@ -6631,25 +6634,28 @@ impl Window {
             if let Some(scale) = scale {
                 content_mask = scale.mask(content_mask);
             }
+            // In a light it has the color of its place there.
+            let (light, lit) = self.next_frame.scene.lit(&bounds);
+            let color = lit.unwrap_or_else(|| color.opacity(element_opacity));
 
             self.without_scale(|window| {
                 if subpixel_rendering {
                     window.next_frame.scene.insert_primitive(SubpixelSprite {
                         order: 0,
-                        pad: 0,
+                        animation: light,
                         bounds,
                         content_mask,
-                        color: color.opacity(element_opacity),
+                        color,
                         tile,
                         transformation: TransformationMatrix::unit(),
                     });
                 } else {
                     window.next_frame.scene.insert_primitive(MonochromeSprite {
                         order: 0,
-                        animation: SpriteAnimationId::NONE,
+                        animation: light,
                         bounds,
                         content_mask,
-                        color: color.opacity(element_opacity),
+                        color,
                         tile,
                         transformation: TransformationMatrix::unit(),
                     });

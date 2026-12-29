@@ -1,15 +1,19 @@
 // What the checks of the real 2.0 app share (native-window-smoke.mjs, native-reply-smoke.mjs): a
 // build of native/ with a QA identity, a home of its own with chats in it, and the app running on a
 // Windows desktop nobody sees (hidden-desktop.mjs), read and used by what its window tells assistive
-// technology. It neither shows on the user's screen nor touches their app, chats or logins.
+// technology. It neither shows on the user's screen nor touches their app, chats or logins. On a Mac,
+// which has no such desktop, its window shows, and nothing else of the user's is touched either
+// (mac-desktop.mjs).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { hiddenDesktop } from './hidden-desktop.mjs';
+import { macDesktop } from './mac-desktop.mjs';
 
 const root = resolve(import.meta.dirname, '..');
+export const onMac = process.platform === 'darwin';
 /** Checks run beside each other under identities of their own: one app of each runs at a time. */
 const own = process.env.NATIVE_QA ? `-${process.env.NATIVE_QA}` : '';
 export const identifier = `com.vinicius.agentstudio.native-qa${own}`;
@@ -21,7 +25,9 @@ const target = process.env.CARGO_TARGET_DIR ?? join(root, 'native/target');
 /** `NATIVE_PROFILE=release` checks the app as it ships. */
 const profile = process.env.NATIVE_PROFILE ?? 'dev';
 const folder = profile === 'dev' ? 'debug' : profile;
-const program = join(target, folder, 'agent-studio.exe').replaceAll('/', '\\');
+const program = onMac
+  ? join(target, folder, 'agent-studio')
+  : join(target, folder, 'agent-studio.exe').replaceAll('/', '\\');
 
 export function build() {
   execFileSync('cargo', ['build', '--profile', profile, '--bin', 'agent-studio'], {
@@ -110,9 +116,10 @@ export function seedChats(data, count, others = []) {
 /** An empty home in `folder`, and where the app keeps its data in it. */
 export function freshHome(folder) {
   const home = join(folder, 'home');
-  const data = join(home, 'AppData/Local', identifier);
+  const data = join(home, onMac ? 'Library/Application Support' : 'AppData/Local', identifier);
   rmSync(home, { recursive: true, force: true });
-  for (const made of [data, join(home, 'AppData/Roaming'), join(folder, 'pictures')])
+  const beside = onMac ? [] : [join(home, 'AppData/Roaming')];
+  for (const made of [data, ...beside, join(folder, 'pictures')])
     mkdirSync(made, { recursive: true });
   return { home, data };
 }
@@ -137,8 +144,9 @@ export async function leaveHome(home) {
 export function environment(home, more) {
   const env = {};
   for (const [name, value] of Object.entries(process.env))
-    if (!/^(CLAUDE|ANTHROPIC|CODEX|AGENT_STUDIO|GEMINI|GOOGLE|WSLENV|TAURI)/i.test(name))
+    if (!/^(CLAUDE|ANTHROPIC|CODEX|AGENT_STUDIO|GEMINI|GOOGLE|WSLENV|TAURI|DYLD)/i.test(name))
       env[name] = value;
+  if (onMac) return { ...env, HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', ...more };
   return {
     ...env,
     USERPROFILE: home,
@@ -170,7 +178,7 @@ export const running = (id) => {
 
 /** The desktop the app runs on, with its home. `close` ends every app started there. */
 export function stage(home, more = {}) {
-  const desktop = hiddenDesktop(environment(home, more));
+  const desktop = (onMac ? macDesktop : hiddenDesktop)(environment(home, more));
   const started = [];
   return {
     desktop,

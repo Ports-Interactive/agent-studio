@@ -1,0 +1,178 @@
+// A Mac's own windows for a check of the real app (mac-desktop.m), with what hidden-desktop.mjs has on
+// Windows. A Mac has no desktop that nobody sees: the app shows on the screen, and the check moves
+// neither the user's pointer nor presses keys anywhere but in the app it started, which needs none of the
+// permissions macOS asks its user for.
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** The library the app loads, built where `folder` is unless it is there and newer than its source. */
+export function driver(folder = join(tmpdir(), 'agent-studio-mac-desktop')) {
+  const source = fileURLToPath(new URL('mac-desktop.m', import.meta.url));
+  const library = join(folder, 'mac-desktop.dylib');
+  if (!existsSync(library) || statSync(library).mtimeMs < statSync(source).mtimeMs) {
+    execFileSync('mkdir', ['-p', folder]);
+    execFileSync(
+      'clang',
+      [
+        ...['-dynamiclib', '-fobjc-arc', '-Wno-deprecated-declarations', '-O1', source, '-o', library],
+        ...['AppKit', 'Carbon', 'CoreGraphics', 'ImageIO'].flatMap((name) => ['-framework', name]),
+      ],
+      { stdio: 'inherit' },
+    );
+  }
+  return library;
+}
+
+/** Windows' virtual codes of the keys the checks press, as a Mac's keyboard has them. */
+const KEYS = {
+  0x08: 51,
+  0x09: 48,
+  0x0d: 36,
+  0x1b: 53,
+  0x20: 49,
+  0x21: 116,
+  0x22: 121,
+  0x23: 119,
+  0x24: 115,
+  0x25: 123,
+  0x26: 126,
+  0x27: 124,
+  0x28: 125,
+  0x2e: 117,
+  0x71: 120,
+};
+const LETTERS = {
+  ...{ A: 0, S: 1, D: 2, F: 3, H: 4, G: 5, Z: 6, X: 7, C: 8, V: 9, B: 11, Q: 12, W: 13, E: 14, R: 15 },
+  ...{ Y: 16, T: 17, O: 31, U: 32, I: 34, P: 35, L: 37, J: 38, K: 40, N: 45, M: 46 },
+  ...{ 1: 18, 2: 19, 3: 20, 4: 21, 6: 22, 5: 23, 9: 25, 7: 26, 8: 28, 0: 29 },
+};
+/** What is held there where Windows holds Ctrl, Alt or Shift. */
+const HELD = { 0x10: 'shift', 0xa0: 'shift', 0x11: 'cmd', 0xa2: 'cmd', 0x12: 'alt', 0xa4: 'alt' };
+
+/** What a part is called on Windows, by which the checks look for it. */
+function named({ role, subrole, title, value, ...part }) {
+  const roles = {
+    AXButton: 'Button',
+    AXPopUpButton: 'ComboBox',
+    AXComboBox: 'ComboBox',
+    AXCheckBox: subrole === 'AXToggle' ? 'Button' : 'CheckBox',
+    AXRadioButton: subrole === 'AXTabButton' ? 'TabItem' : 'RadioButton',
+    AXMenuItem: 'MenuItem',
+    AXMenu: 'Menu',
+    AXTextField: 'Edit',
+    AXTextArea: 'Edit',
+    AXLink: 'Hyperlink',
+    AXStaticText: 'Text',
+    AXImage: 'Image',
+    AXSlider: 'Slider',
+    AXList: 'List',
+    AXGroup: 'Group',
+  };
+  const own = { ...part, role: roles[role] ?? role, name: title ?? '', native: `${role} ${subrole ?? ''}` };
+  if (role === 'AXStaticText') own.name = value ?? title ?? '';
+  else if (role === 'AXCheckBox') own.toggled = value ? 'On' : 'Off';
+  else if (role === 'AXRadioButton') own.selected = Boolean(value);
+  else if (value !== undefined) own.value = String(value);
+  return own;
+}
+
+/** Runs apps that a check drives. Programs started on it get `env`. */
+export function macDesktop(env) {
+  const library = driver();
+  const folder = mkdtempSync('/tmp/agent-studio-qa-');
+  const apps = new Map();
+  // The app whose windows were asked for last, which a press at a point of the screen goes to.
+  let current;
+
+  /** Asks the app `process` something: answers come in the order of the requests. */
+  const ask = (process, action, request = {}) => {
+    const app = apps.get(process);
+    if (!app) throw new Error(`No app ${process} was started here.`);
+    return (app.last = (app.last ?? Promise.resolve())
+      .catch(() => {})
+      .then(async () => {
+        // It listens as soon as it has loaded, before it shows anything.
+        for (let turn = 0; !app.link; turn++) {
+          if (app.ended) throw new Error(`${action}: the app has ended.`);
+          app.link = await new Promise((done) => {
+            const link = connect(app.socket);
+            link.once('connect', () => {
+              const lines = createInterface({ input: link })[Symbol.asyncIterator]();
+              done({ link, lines });
+            });
+            link.once('error', () => done(undefined));
+          });
+          if (!app.link && turn > 200) throw new Error(`${action}: the app never listened.`);
+          if (!app.link) await sleep(50);
+        }
+        app.link.link.write(`${JSON.stringify({ action, ...request })}\n`);
+        const { value, done } = await app.link.lines.next();
+        if (done) throw new Error(`${action}: the app has ended.`);
+        const { result, error } = JSON.parse(value);
+        if (error) throw new Error(`${action}: ${error}`);
+        return result;
+      }));
+  };
+  const own = (action, request) => ask(current, action, request);
+  return {
+    /** Starts a program and tells its process id. */
+    start: async (program, folderOf, args = []) => {
+      const socket = join(folder, `${apps.size}.sock`);
+      const child = spawn(program, args, {
+        cwd: folderOf,
+        env: { ...env, DYLD_INSERT_LIBRARIES: library, MAC_DESKTOP_SOCKET: socket },
+        stdio: ['ignore', 'inherit', 'inherit'],
+      });
+      const app = { socket };
+      child.once('exit', (code, signal) => (app.ended = { code, signal }));
+      child.once('error', () => (app.ended = {}));
+      apps.set(child.pid, app);
+      return child.pid;
+    },
+    /** How an app ended, once it did. */
+    ended: (process) => apps.get(process)?.ended,
+    /** The windows of a process, those that are hidden or in the Dock among them. */
+    windows: async (process) => {
+      current = process;
+      return ask(process, 'windows').catch((error) => {
+        if (apps.get(process)?.ended) return [];
+        throw error;
+      });
+    },
+    activate: (window) => own('activate', { window }),
+    type: (window, text, every = 40) => own('type', { window, text, every }),
+    /** Presses a key by Windows' virtual code of it, with others held, such as 17 for what Ctrl is there. */
+    press: (window, key, held = []) =>
+      own('press', {
+        window,
+        key: KEYS[key] ?? LETTERS[String.fromCharCode(key)],
+        held: [...new Set(held.map((code) => HELD[code]))],
+      }),
+    picture: (window, path) => own('picture', { window, path }),
+    click: (x, y, more) => own('click', { x, y, ...more }),
+    wheel: (x, y, notches) => own('wheel', { x, y, notches }),
+    parts: async (window) => {
+      let told = await own('parts', { window });
+      // The first time wakes it in the app, which then tells it with its next frame.
+      for (let turn = 0; told.length < 12 && turn < 20; turn++) {
+        await sleep(100);
+        told = await own('parts', { window });
+      }
+      return told.map(named);
+    },
+    place: (window, x, y, width, height) => own('place', { window, x, y, width, height }),
+    /** Anything else of mac-desktop.m, of the app `process` or the one asked last. */
+    ask: (action, request, process = current) => ask(process, action, request),
+    close: () => {
+      for (const { link } of apps.values()) link?.link.destroy();
+      rmSync(folder, { recursive: true, force: true });
+    },
+  };
+}

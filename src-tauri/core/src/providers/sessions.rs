@@ -174,6 +174,8 @@ pub struct Session {
     // An OS lock is released even if the app crashes. Clones retain ownership.
     _lock: Arc<File>,
     record: Record,
+    /// The turns of Codex this reply began so far: one toward a goal takes several.
+    begun: Arc<std::sync::Mutex<Vec<ReplyTurn>>>,
     pub resumed: bool,
     pub retry: bool,
     /// The selected account differs from the bound one: fork its latest native history
@@ -658,6 +660,41 @@ pub fn bound_id(
     Ok(Some(record.id))
 }
 
+/// The sessions a chat ran in.
+#[derive(Clone, Debug)]
+pub struct Bound {
+    /// The one it goes on in first, whichever account that was of, then those before it.
+    pub sessions: Vec<String>,
+    /// The revision of the chat's history the last of its replies went with.
+    pub revision: u64,
+    /// The turns of Codex each run of a reply began, by the run and then the turn.
+    pub turns: Vec<(String, String)>,
+    /// The replies that took over a turn their CLI began by itself, by what its record calls the first answer in that.
+    pub reports: Vec<String>,
+}
+
+/// The sessions the history of a chat ran in. None for a chat that has none yet, or whose binding nobody can
+/// read.
+pub fn bound(root: &Path, conversation: &str) -> Option<Bound> {
+    let path = root
+        .join("native-sessions")
+        .join(format!("{conversation}.json"));
+    let record: Record = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let mut sessions: Vec<String> = Vec::new();
+    for id in record.lineage() {
+        if !sessions.contains(&id) {
+            sessions.push(id);
+        }
+    }
+    let turns = record.turns.into_iter();
+    Some(Bound {
+        sessions,
+        revision: record.history_revision,
+        turns: turns.map(|own| (own.run, own.turn)).collect(),
+        reports: record.reports,
+    })
+}
+
 impl Session {
     pub fn prepare(root: &Path, request: &RunRequest) -> Result<Option<Self>, String> {
         let Some(conversation) = &request.conversation_id else {
@@ -915,6 +952,7 @@ impl Session {
         Ok(Some(Self {
             path,
             _lock: Arc::new(lock),
+            begun: Arc::default(),
             resumed: previous.is_some(),
             retry,
             switched_account,
@@ -1395,7 +1433,12 @@ impl Session {
             record.history.truncate(*first);
             record.received = self.unconfirmed_message.is_none();
         }
-        record.turns.extend(turn);
+        // Each write has all of them, whatever it is for.
+        let mut begun = (self.begun.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+        let is_known = |turn: &ReplyTurn| begun.iter().any(|own| own.turn == turn.turn);
+        let new = turn.filter(|turn| !is_known(turn));
+        begun.extend(new);
+        record.turns.extend(begun.iter().cloned());
         write_record(&self.path, &record)
     }
 }
@@ -3102,7 +3145,13 @@ mod tests {
         let session = Session::prepare(root.path(), &r).unwrap().unwrap();
         let thread = uuid::Uuid::new_v4().to_string();
         session.bind(&thread, false).unwrap();
-        session.bind_turn(&thread, &kept, "turn-one").unwrap();
+        // One toward a goal takes several, each told of twice, and is bound for other things meanwhile.
+        for turn in ["turn-zero", "turn-zero", "turn-one", "turn-one"] {
+            session.bind_turn(&thread, &kept, turn).unwrap();
+        }
+        session.bind(&thread, true).unwrap();
+        let turns = saved(&session).turns.into_iter().map(|own| own.turn);
+        assert_eq!(turns.collect::<Vec<_>>(), ["turn-zero", "turn-one"]);
         drop(session);
         // A later reply's binding keeps the earlier turn.
         r.messages
@@ -3111,7 +3160,11 @@ mod tests {
         let session = Session::prepare(root.path(), &r).unwrap().unwrap();
         session.bind(&thread, false).unwrap();
         session.bind_turn(&thread, &r.run_id, "turn-two").unwrap();
-        assert_eq!(saved(&session).turns.len(), 2);
+        assert_eq!(saved(&session).turns.len(), 3);
+        let id = r.conversation_id.clone().unwrap();
+        let told = bound(root.path(), &id).unwrap().turns.into_iter();
+        let runs = [&kept, &kept, &r.run_id];
+        assert!(told.map(|(run, _)| run).eq(runs.into_iter().cloned()));
         drop(session);
         // Rewound to before "Discarded".
         r.history_revision = 1;

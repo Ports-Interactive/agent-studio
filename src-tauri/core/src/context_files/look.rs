@@ -398,7 +398,7 @@ impl Where {
     }
 
     /// The same as git is asked in.
-    pub fn place(&self) -> crate::worktrees::Place {
+    pub(crate) fn place(&self) -> crate::worktrees::Place {
         match &self.wsl {
             Some(distribution) => crate::worktrees::Place::Wsl(distribution.clone()),
             None => crate::worktrees::Place::Here,

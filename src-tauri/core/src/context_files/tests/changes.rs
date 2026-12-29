@@ -1629,6 +1629,59 @@ async fn a_change_that_lacks_a_part_is_not_made() {
     assert!(read["trouble"].is_string(), "{read}");
 }
 
+/// As a real agent did on 2026-12-29: what it put together could not be made, though nobody could mean another.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_is_known_without_the_folder_of_its_project() {
+    let own = Computer::new();
+    own.look().await;
+    let (id, folder) = own
+        .asks(json!({"op": "ask", "projects": [own.at("work/app")]}))
+        .await;
+    let copy = |name: &str| folder.join("files/app").join(name);
+    std::fs::remove_file(copy("memory/tests.md")).unwrap();
+    for (name, text) in [
+        ("memory/new.md", "New."),
+        ("memory/builds.md", "Run make."),
+        ("memory/lost.txt", "Nobody is told of it."),
+        ("CLAUDE.md", "Make."),
+    ] {
+        std::fs::write(copy(name), text).unwrap();
+    }
+    let says = |first: Value| {
+        let says = json!({"changes": [
+            {"title": "Join two, for what a rule says", "files": first},
+            {"title": "Half of a name", "files": ["app/memory/builds.md", "uilds.md"]},
+            {"title": "No text", "files": ["memory/lost.txt"]},
+            {"title": "One of two", "files": ["CLAUDE.md"]},
+        ]});
+        std::fs::write(folder.join("proposal.json"), says.to_string()).unwrap();
+    };
+    let read = || own.ask(json!({"op": "proposal", "id": id}));
+    says(json!([
+        "app/memory/tests.md",
+        "app/memory/new.md",
+        "app/rules/web.md"
+    ]));
+    let whole = read().await.unwrap();
+    says(json!([
+        "memory/tests.md",
+        "files/memory/NEW.md",
+        "rules/web.md"
+    ]));
+    assert_eq!(read().await.unwrap(), whole);
+    let changes = whole["changes"].as_array().unwrap();
+    let why: Vec<_> = changes.iter().map(|own| own["trouble"].as_str()).collect();
+    let told = [
+        None,
+        Some("There is no copy uilds.md."),
+        Some("app/memory/lost.txt is none of the files an agent is told by."),
+        Some("There is no copy CLAUDE.md."),
+        None,
+    ];
+    assert_eq!(why, told);
+    assert_eq!(changes[4]["title"], "Also changed");
+}
+
 /// What goes or comes by itself with a change is shown with it, and is what its reader said yes to.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_list_changes_with_its_memories_as_its_reader_saw_it() {

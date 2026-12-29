@@ -128,6 +128,20 @@ pub fn conversation(root: &Path, id: &str) -> Option<Conversation> {
     }
     serde_json::from_str(&WORKSPACE.find(root, id).ok()??).ok()
 }
+/// What `T` has of the saved conversation of this id, or `None` without one that can be read.
+pub fn read<T: DeserializeOwned>(root: &Path, id: &str) -> Option<T> {
+    if !WORKSPACE.is_whole(root) {
+        return serde_json::from_str(&WORKSPACE.find(root, id).ok()??).ok();
+    }
+    #[derive(Deserialize)]
+    struct Saved {
+        #[serde(default)]
+        conversations: Vec<Value>,
+    }
+    let all = parse::<Saved>(&bytes(root).ok()?)?.conversations;
+    let own = all.into_iter().find(|own| own["id"] == id)?;
+    serde_json::from_value(own).ok()
+}
 /// The plans the replies of a saved conversation made. A reply is passed over but for its plan. Until 2.0.3 one whose
 /// agent changed tasks of an earlier reply told of none: after it nobody knows how those before it stand.
 pub fn plans(root: &Path, id: &str) -> Option<Plans> {

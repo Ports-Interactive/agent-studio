@@ -432,10 +432,11 @@ proposal change by change and says yes or no to each: only then does the app cha
 
 - Change nothing outside this folder, and never the files themselves: not with a tool, a command or a script.
   Copies are UTF-8 text; a file you delete is one you propose to delete.
-- Paths in `files` begin below `files/`. Name every file a change is made of, those you delete too: one that
-  names a file that is not there, or one of another change, cannot be made. Name as well what you left as it is
-  and a change rests on, as a note that says all that another did which you delete: should it change meanwhile,
-  that one is not made. Each change stands by itself: the user may take one and leave another.
+- Paths in `files` begin below `files/`, with the folder of the project. Name every file a change is made of,
+  those you delete too: one that names a file that is not there, or one of another change, cannot be made. Name
+  as well what you left as it is and a change rests on, as a note that says all that another did which you
+  delete: should it change meanwhile, that one is not made. Each change stands by itself: the user may take one
+  and leave another.
 - A new file goes beside the copies of its kind: `rules/`, `memory/`, `skills/<name>/SKILL.md`,
   `folders/<folder>/CLAUDE.md` of a project, or of `every project`.
 - A memory's line in MEMORY.md comes and goes with the memory by itself. Edit MEMORY.md only where the list
@@ -1033,6 +1034,18 @@ struct Group {
     trouble: Option<String>,
 }
 
+/// The copy of this name, or the only one whose name ends so: some agents leave out the folder of the project.
+fn meant<'a>(name: &'a str, copies: &[&'a str]) -> &'a str {
+    let is_one = copies.iter().any(|own| own.eq_ignore_ascii_case(name));
+    let end = format!("/{name}").to_ascii_lowercase();
+    let ends = |own: &&&str| own.to_ascii_lowercase().ends_with(&end);
+    let mut ends = copies.iter().filter(ends);
+    match (is_one, ends.next(), ends.next()) {
+        (false, Some(own), None) => own,
+        _ => name,
+    }
+}
+
 /// What an agent made of the copies in `folder`, as it grouped that.
 fn made(ground: Option<&Ground>, folder: &Path, record: &Copies) -> Result<Made, String> {
     let (files, strange) = found(ground, folder, record)?;
@@ -1053,6 +1066,10 @@ fn made(ground: Option<&Ground>, folder: &Path, record: &Copies) -> Result<Made,
             (true, Answer::default(), Some(why))
         }
     };
+    let copies = record.files.iter().map(|own| own.copy.as_str());
+    let new = files.iter().filter(|own| own.at.is_none());
+    let copies = copies.chain(new.map(|own| own.copy.as_str()));
+    let copies: Vec<&str> = copies.chain(strange.iter().map(String::as_str)).collect();
     let mut left: HashSet<usize> = (0..files.len()).collect();
     let mut groups: Vec<Group> = Vec::new();
     for change in answer.changes {
@@ -1062,6 +1079,7 @@ fn made(ground: Option<&Ground>, folder: &Path, record: &Copies) -> Result<Made,
             let name = name
                 .trim_start_matches("./")
                 .trim_start_matches(&format!("{COPIES}/"));
+            let name = meant(name, &copies);
             let is = |copy: &str| copy.eq_ignore_ascii_case(name);
             let copied = record.files.iter().position(|file| is(&file.copy));
             match (files.iter().position(|own| is(&own.copy)), copied) {

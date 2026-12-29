@@ -106,6 +106,9 @@ pub struct Item {
     /// The files a rule is for.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
+    /// The memories of its folder a memory leads to, by their places among all files.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub leads: Vec<usize>,
     /// Which version of it this is.
     pub version: String,
 }
@@ -368,6 +371,13 @@ pub fn leads_to(link: &str, from: &str, there: &HashSet<String>) -> Option<Strin
     alone.next().filter(|_| alone.next().is_none()).cloned()
 }
 
+/// Those of the memories `there` that the text of the one called `from` leads to.
+pub(crate) fn led_to(text: &str, from: &str, there: &HashSet<String>) -> HashSet<String> {
+    let links = super::told::links(super::told::parted(text).1);
+    let own = links.iter().filter_map(|link| leads_to(link, from, there));
+    own.collect()
+}
+
 /// `empty` are the files that say nothing: they are there, and nothing of them leads on.
 fn ways(files: &[File], empty: &[File], told: &HashMap<String, Told>) -> HashMap<String, Ways> {
     let mut folders: HashMap<String, Vec<(String, &Told, bool)>> = HashMap::new();
@@ -411,6 +421,30 @@ fn ways(files: &[File], empty: &[File], told: &HashMap<String, Told>) -> HashMap
     ways.collect()
 }
 
+/// Notes which memories lead to which others of their folder. A list of them leads to all, which says nothing.
+fn joined(items: &mut [Item], told: &HashMap<String, Told>) {
+    let mut folders: HashMap<String, HashMap<String, usize>> = HashMap::new();
+    for (at, item) in items.iter().enumerate() {
+        if let Some((folder, name)) = memory_of(&item.path).filter(|_| item.kind == Kind::Memory) {
+            let folder = folders.entry(folder.to_owned()).or_default();
+            folder.insert(name.to_lowercase(), at);
+        }
+    }
+    for places in folders.into_values() {
+        let there: HashSet<String> = places.keys().cloned().collect();
+        for (name, at) in &places {
+            let links = told.get(&items[*at].path).map(|told| &told.links);
+            let links = links.into_iter().flatten();
+            let links = links.filter_map(|link| leads_to(link, name, &there));
+            let mut leads: Vec<usize> = links.filter_map(|to| places.get(&to).copied()).collect();
+            leads.retain(|to| to != at);
+            leads.sort_unstable();
+            leads.dedup();
+            items[*at].leads = leads;
+        }
+    }
+}
+
 /// The links of the memory at `path`, or of a list of them, that lead to none of those `there`. A name that is
 /// no memory's may be that of a file elsewhere, which only a path tells.
 pub fn dead<'a>(told: &'a Told, path: &str, there: &HashSet<String>) -> Vec<&'a String> {
@@ -439,6 +473,7 @@ impl Made<'_> {
             }
         }
         self.lists(&mut items);
+        joined(&mut items, self.told);
         let projects = self.found.projects.iter().enumerate();
         let mut projects: Vec<Place> = projects
             .map(|(at, own)| Place {
@@ -655,6 +690,7 @@ impl Made<'_> {
             writer,
             flags: vec![],
             paths: told.paths.clone(),
+            leads: vec![],
             version: told.version(),
         };
         self.switched(&mut item);
@@ -844,6 +880,7 @@ impl Made<'_> {
             changed: 0,
             writer: None,
             paths: vec![],
+            leads: vec![],
             version: String::new(),
         };
         self.switched(&mut item);
@@ -1064,6 +1101,68 @@ mod tests {
         assert_eq!(leads("tests", "memory.md"), None);
         assert_eq!(leads("gone", "memory.md"), None);
         assert_eq!(leads("deep/gone.md", "memory.md"), None);
+    }
+
+    /// By its links to those of its own folder, whichever way they are written, and each once.
+    #[test]
+    fn a_memory_leads_to_the_others_its_text_names() {
+        let [one, two] =
+            ["C--one", "C--two"].map(|own| format!("C:/Users/me/.claude/projects/{own}/memory"));
+        let texts = [
+            (format!("{one}/MEMORY.md"), "[A](a.md) [B](b.md)"),
+            (format!("{one}/a.md"), "[[b]], [C](c.md), [[b]] and [[a]]"),
+            (format!("{one}/b.md"), "[[gone]]"),
+            (format!("{one}/C.md"), "See [[A]]."),
+            // One of that name in another folder is another.
+            (format!("{two}/b.md"), "[[a]]"),
+        ];
+        let kind = |path: &str| match path.ends_with("MEMORY.md") {
+            true => Kind::List,
+            false => Kind::Memory,
+        };
+        let files = texts.iter().map(|(path, _)| File {
+            path: path.clone(),
+            kind: kind(path),
+            agent: Agent::Claude,
+            of: Of::Yours,
+            project: None,
+            account: None,
+            within: None,
+            stamp: super::super::ground::Stamp {
+                here: Default::default(),
+                bytes: 9,
+                modified: 0,
+                exact: 0,
+            },
+        });
+        let found = Found {
+            files: files.collect(),
+            ..Found::default()
+        };
+        let told = texts.iter().map(|(path, text)| {
+            let own = Told::of(text, kind(path), Agent::Claude);
+            (path.clone(), own)
+        });
+        let keys = Keys::default();
+        let made = Made {
+            found: &found,
+            told: &told.collect(),
+            keys: &keys,
+            tallies: &Tallies::default(),
+            chats: vec![],
+            switches: &Switches::new(&serde_json::Value::Null, None, &keys),
+            accounts: &HashMap::new(),
+            counted: true,
+            listed: None,
+            built_in: None,
+            tracked: &HashMap::new(),
+            began: HashMap::new(),
+            now: 9,
+        };
+        let all = made.overview().items;
+        let leads: Vec<&[usize]> = all.iter().map(|item| item.leads.as_slice()).collect();
+        // The list of them says nothing by leading to all.
+        assert_eq!(leads, [&[][..], &[2, 3], &[], &[1], &[]]);
     }
 
     /// What one skill's folder is called may be another's name, and what is told of that name is of that one.

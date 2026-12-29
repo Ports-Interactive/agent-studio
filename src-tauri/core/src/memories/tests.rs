@@ -416,6 +416,69 @@ mod of_files {
         assert_eq!(text("MEMORY.md"), format!("{two}\n"));
     }
 
+    /// What a window shows of one before it is opened, and of its folder once it is.
+    #[tokio::test]
+    async fn a_memory_tells_how_large_it_is_and_which_lead_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(PROJECT);
+        std::fs::create_dir_all(&folder).unwrap();
+        let at = |name: &str| folder.join(name).to_string_lossy().into_owned();
+        let write = |name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
+        write(
+            "a.md",
+            &format!(
+                "---\ndescription: Of a\n---\n\nFirst. {}",
+                "word ".repeat(400)
+            ),
+        );
+        write("b.md", "As [[a]] says.\n");
+        write("c.md", "See [A](a.md).\n");
+        write("d.md", "Not `aa.md`, nor [[aa]].\n");
+        write("MEMORY.md", "- [A](a.md)\n");
+        write("notes.txt", "[[a]]\n");
+        let read = |name: &str, whole: bool| json!({"op":"read","paths":[at(name)],"whole":whole});
+        let own = ask(read("a.md", false)).await.unwrap()[0].clone();
+        let begins = own["begins"].as_str().unwrap();
+        assert!(begins.starts_with("First. word") && begins.chars().count() == 600);
+        assert_eq!(own["among"], 4);
+        let tokens = own["tokens"].as_u64().unwrap();
+        assert!((400..700).contains(&tokens), "{tokens}");
+        assert!(own["named"].is_null());
+        let own = ask(read("a.md", true)).await.unwrap()[0].clone();
+        assert_eq!(
+            (&own["named"], &own["begins"]),
+            (&json!(["b", "c"]), &Value::Null)
+        );
+        // As the web of all memories has it, links mind no case, and whatever names it elsewhere is none of these.
+        write("E.md", "[[A]], and ./A.md\n");
+        std::fs::write(dir.path().join("out.md"), "[[a]]\n").unwrap();
+        // Windows makes such a link only for those who may.
+        let link = (dir.path().join("out.md"), folder.join("f.md"));
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(link.0, link.1).unwrap();
+        #[cfg(windows)]
+        let _ = std::os::windows::fs::symlink_file(link.0, link.1);
+        let own = ask(read("a.md", true)).await.unwrap()[0].clone();
+        let mut named = own["named"].as_array().unwrap().clone();
+        named.sort_by_key(|own| own.as_str().unwrap().to_lowercase());
+        assert_eq!(
+            (&own["among"], named),
+            (&json!(5), vec![json!("b"), json!("c"), json!("E")])
+        );
+        std::fs::remove_file(folder.join("E.md")).unwrap();
+        // The list of them is none, and one that is gone has nobody that leads to it.
+        let list = ask(read("MEMORY.md", true)).await.unwrap()[0].clone();
+        assert_eq!((&list["among"], &list["named"]), (&json!(4), &json!([])));
+        let gone = ask(read("gone.md", true)).await.unwrap()[0].clone();
+        assert_eq!((&gone["among"], &gone["named"]), (&json!(4), &Value::Null));
+        // What lies in no such folder has none beside it.
+        let own = dir.path().join("CLAUDE.md");
+        std::fs::write(&own, "Rules.\n").unwrap();
+        let path = own.to_string_lossy();
+        let own = ask(json!({"op":"read","paths":[path]})).await.unwrap()[0].clone();
+        assert!(own["among"].is_null() && own["tokens"].as_u64().unwrap() > 0);
+    }
+
     /// Reads the memory at `path` and has it forgotten.
     async fn forgets(path: &str) -> Result<Value, String> {
         let read = ask(json!({"op":"read","paths":[path]})).await?;

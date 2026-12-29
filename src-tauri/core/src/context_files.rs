@@ -14,7 +14,7 @@ mod globs;
 mod ground;
 mod keeper;
 mod keys;
-mod kinds;
+pub(crate) mod kinds;
 mod ledger;
 mod lists;
 mod look;
@@ -25,7 +25,7 @@ mod script;
 mod starts;
 mod switches;
 mod tally;
-mod tokens;
+pub(crate) mod tokens;
 mod told;
 mod uses;
 
@@ -34,7 +34,8 @@ pub use kinds::{Agent, Kind, Loads};
 pub use look::{Home, Places};
 
 use change::{At, Changing, Left};
-use look::Where;
+pub(crate) use look::Where;
+pub(crate) use overview::led_to;
 use overview::Item;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -57,6 +58,14 @@ pub enum Request {
     /// One file with its text and how it came to be.
     Open {
         path: String,
+    },
+    /// What the context of a chat held along its replies (context_history.rs), by when each began, and all
+    /// there is of it as the one at `one` left it.
+    History {
+        conversation_id: String,
+        replies: Vec<i64>,
+        #[serde(default)]
+        one: Option<usize>,
     },
     /// Has a file say `text`, which its reader made of the version `was`.
     Write {
@@ -134,7 +143,7 @@ impl Request {
     pub fn acts(&self) -> bool {
         !matches!(
             self,
-            Self::Look { .. } | Self::Open { .. } | Self::Proposal { .. }
+            Self::Look { .. } | Self::Open { .. } | Self::History { .. } | Self::Proposal { .. }
         )
     }
 }
@@ -154,6 +163,11 @@ pub async fn manage(
     Ok(match request {
         Request::Look { again } => json!(look::look(&of, again).await?),
         Request::Open { path } => json!(look::open(&of, &path).await?),
+        Request::History {
+            conversation_id,
+            replies,
+            one,
+        } => json!(crate::context_history::read(&of, &conversation_id, replies, one).await?),
         Request::Write { path, text, was } => {
             let done = look::change(&of, move |files, environment, data| {
                 let mut changing = Changing::new(files, environment, data);

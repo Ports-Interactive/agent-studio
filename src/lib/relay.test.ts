@@ -946,6 +946,7 @@ describe('real HTTP relay', () => {
         listed: [{ at: 0, was: '- [A](a.md), [B](b.md)', now: '- [B](b.md)' }, { at: 4, was: '- a' }],
       }),
       job('contextFiles', { op: 'look', again: true }),
+      job('contextFiles', { op: 'history', conversationId: crypto.randomUUID(), replies: [1, 2], one: 1 }),
       job('contextFiles', { op: 'delete', files: [{ path: '/home/me/app/CLAUDE.md', was: '1a2b' }] }),
       job('contextFiles', { op: 'switch', files: [{ path: 'skill:pptx', name: 'pptx' }], to: 'name' }),
       job('contextFiles', { op: 'drop', folders: [{ path: '/home/me/gone', was: '1a2b' }] }),
@@ -961,6 +962,7 @@ describe('real HTTP relay', () => {
       job('memories', { op: 'list', path: '/home/me' }),
       job('contextFiles', { op: 'write', path: '/home/me/app/CLAUDE.md', text: 'New' }),
       job('contextFiles', { op: 'undo', id: '../../x' }),
+      job('contextFiles', { op: 'history', conversationId: '../../x', replies: [] }),
       job('contextFiles', { op: 'switch', files: [{ path: 'skill:pptx', name: 'pptx' }], to: 'gone' }),
       job('contextFiles', { op: 'drop', folders: ['/home/me/gone'] }),
     ])
@@ -975,6 +977,7 @@ describe('real HTTP relay', () => {
       'memories',
       'memories',
       'memories',
+      'contextFiles',
       'contextFiles',
       'contextFiles',
       'contextFiles',

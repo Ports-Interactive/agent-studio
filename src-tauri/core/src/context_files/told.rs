@@ -162,7 +162,7 @@ fn why(body: &str) -> Option<String> {
 }
 
 /// The files a text names: `[[note]]`, `[Note](note.md)`, `` `rule.md` `` and `@docs/more.md`, each once.
-fn links(body: &str) -> Vec<String> {
+pub fn links(body: &str) -> Vec<String> {
     static LINK: LazyLock<regex::Regex> = LazyLock::new(|| {
         let link = r"\[\[([^\[\]|#\n]+)(?:[|#][^\[\]\n]*)?\]\]|\]\(<?([^()<>\s]+?\.mdc?)(?:#[^()\s]*)?>?\)|`([^`\s]+?\.mdc?)`|(?:^|\s)@([\w./~-]+\.mdc?)\b";
         regex::Regex::new(link).expect("a link")

@@ -70,7 +70,10 @@ fn holds(asked: &Asked) -> bool {
         "repository" => of("request", "op") == Some("branches"),
         "project" => true,
         "memories" => matches!(of("request", "op"), Some("read" | "skills")),
-        "contextFiles" => matches!(of("request", "op"), Some("look" | "open" | "proposal")),
+        "contextFiles" => matches!(
+            of("request", "op"),
+            Some("look" | "open" | "history" | "proposal")
+        ),
         "pulls" => matches!(of("request", "op"), Some("list" | "files")),
         "account" => of("input", "action") == Some("workspaceMessages"),
         method => method == "liveOutput" || method.starts_with("toolOutput"),

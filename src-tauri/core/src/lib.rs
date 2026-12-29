@@ -18,6 +18,7 @@ pub mod computer;
 pub mod console;
 pub mod context;
 pub mod context_files;
+pub mod context_history;
 pub mod cut_off;
 pub mod device_settings;
 pub mod devices;

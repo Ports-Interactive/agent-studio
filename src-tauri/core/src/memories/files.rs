@@ -6,6 +6,7 @@
 //! held off a file, so each is looked at again right before it changes, one is taken aside before
 //! it is deleted, and nothing comes back over another.
 use super::{folder_of, is_list, is_memory, lines::place_of, slashed, told};
+use crate::context_files::{led_to, tokens::tokens, Agent};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -14,6 +15,9 @@ use std::{
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
 };
+
+/// How many characters of a text show how it begins.
+const BEGINS: usize = 600;
 
 /// What is said of a file that is not there, which any other trouble with one is not.
 pub const GONE: &str = "This file is not there any more.";
@@ -98,6 +102,18 @@ pub struct File {
     /// All it says, head and all.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// How it begins below its head, where not all of it was asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub begins: Option<String>,
+    /// About how many tokens all of it takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+    /// How many memories its folder has, for one of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub among: Option<usize>,
+    /// The memories of its folder that lead to it, where all of it was asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub named: Option<Vec<String>>,
     /// Which version of it this is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
@@ -438,10 +454,16 @@ impl File {
     fn says(path: String, text: String, whole: bool, place: &Path) -> Self {
         let modified = std::fs::metadata(place).and_then(|info| info.modified());
         let since = modified.map(|at| at.duration_since(std::time::UNIX_EPOCH));
+        let (about, body) = told(&text);
+        let begins = (!whole).then(|| body.trim_start().chars().take(BEGINS).collect());
         Self {
-            path,
             lies: lies(place),
-            about: told(&text).0,
+            about,
+            begins,
+            tokens: Some(tokens(&text, agent_of(&path))),
+            among: None,
+            named: None,
+            path,
             version: Some(version(&text)),
             text: whole.then_some(text),
             modified: since
@@ -467,6 +489,10 @@ impl File {
             lies: None,
             about: None,
             text: None,
+            begins: None,
+            tokens: None,
+            among: None,
+            named: None,
             version: None,
             modified: None,
             error: Some(error.into()),
@@ -491,6 +517,59 @@ fn read(path: String, place: Option<PathBuf>, whole: bool) -> File {
     }
 }
 
+/// Whose models read a file, by where it lies and what it is called.
+fn agent_of(path: &str) -> Agent {
+    let path = slashed(path).to_lowercase();
+    let is_codex = ["/.codex/", "/profiles/codex/", "/agents."];
+    match is_codex.iter().any(|own| path.contains(own)) {
+        true => Agent::Codex,
+        false => Agent::Claude,
+    }
+}
+
+/// What a file is called, as links name it: they mind no case.
+fn called(file: &Path) -> String {
+    let name = file.file_name().unwrap_or_default();
+    name.to_string_lossy().to_lowercase()
+}
+
+/// The memories in the folder of the one at `place`, by their names. The lists agents keep of them are none, nor is
+/// a link that leads out of there.
+fn beside_in(place: &Path) -> Vec<PathBuf> {
+    let Some(folder) = place.parent() else {
+        return Vec::new();
+    };
+    // Where a link leads in a distribution only that can tell.
+    let root = real(folder).filter(|_| !is_shared(folder));
+    let stays = |file: &std::fs::DirEntry| match file.file_type() {
+        Ok(kind) if !kind.is_symlink() => true,
+        Ok(_) => root.as_ref().is_some_and(|root| stays(&file.path(), root)),
+        Err(_) => false,
+    };
+    let is_one = |file: &PathBuf| {
+        let name = called(file);
+        name.ends_with(".md") && name != "memory.md" && !name.starts_with('.')
+    };
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let files = files.filter(stays).map(|file| file.path());
+    let mut all: Vec<PathBuf> = files.filter(is_one).collect();
+    all.sort();
+    all
+}
+
+/// Those of them that lead to the one at `place`.
+fn naming(place: &Path, all: &[PathBuf]) -> Vec<String> {
+    let there: std::collections::HashSet<String> = all.iter().map(|file| called(file)).collect();
+    let own = called(place);
+    let others = all.iter().filter(|other| called(other) != own);
+    let names = others.filter(|other| {
+        let text = text_of(other);
+        text.is_ok_and(|text| led_to(&text, &called(other), &there).contains(&own))
+    });
+    let stem = |file: &PathBuf| Some(file.file_stem()?.to_string_lossy().into_owned());
+    names.filter_map(stem).collect()
+}
+
 /// Reads each of `files` where it lies, with where the list of its folder does for a memory: one a
 /// link in its folder leads out to is none.
 fn read_each(files: Vec<(String, Option<PathBuf>, Option<PathBuf>)>, whole: bool) -> Vec<File> {
@@ -503,11 +582,24 @@ fn read_each(files: Vec<(String, Option<PathBuf>, Option<PathBuf>)>, whole: bool
         let root = root.or_insert_with(|| real(folder));
         root.as_deref().is_none_or(|root| stays(file, root))
     };
+    let mut folders: std::collections::HashMap<PathBuf, Vec<PathBuf>> = Default::default();
     let files = files.into_iter().map(|(path, place, list)| {
         let both = place.as_deref().zip(list.as_deref());
-        match both.is_none_or(|(place, list)| is_in(place, list)) {
-            true => read(path, place, whole),
-            false => File::fails(path, NO_MEMORY),
+        if !both.is_none_or(|(place, list)| is_in(place, list)) {
+            return File::fails(path, NO_MEMORY);
+        }
+        // Of one in a folder of memories, those around it.
+        let own = place.clone().filter(|_| list.is_some());
+        let file = read(path, place, whole);
+        let Some((own, folder)) = own.as_deref().and_then(|own| Some((own, own.parent()?))) else {
+            return file;
+        };
+        let all = folders.entry(folder.to_owned());
+        let all = all.or_insert_with(|| beside_in(own));
+        File {
+            among: Some(all.len()),
+            named: (whole && file.error.is_none()).then(|| naming(own, all)),
+            ..file
         }
     });
     files.collect()

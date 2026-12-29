@@ -126,6 +126,14 @@ const fileSeen = z
 const contextFilesRequest = z.discriminatedUnion('op', [
   z.object({ op: z.literal('look'), again: z.boolean().optional() }).strict(),
   z.object({ op: z.literal('open'), path }).strict(),
+  z
+    .object({
+      op: z.literal('history'),
+      conversationId: uuid,
+      replies: z.array(z.number().int()),
+      one: z.number().int().nonnegative().optional(),
+    })
+    .strict(),
   z.object({ op: z.literal('write'), path, text: z.string(), was: z.string().min(1) }).strict(),
   z.object({ op: z.literal('delete'), files: z.array(fileSeen) }).strict(),
   z.object({ op: z.literal('move'), files: z.array(fileSeen), to: path }).strict(),

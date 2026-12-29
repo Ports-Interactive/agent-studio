@@ -57,6 +57,9 @@ const SMALLEST: (f32, f32) = (840., 640.);
 /// How long the app waits, as it ends, for what was written and changed a moment ago to be saved.
 const SAVED_WITHIN: Duration = Duration::from_secs(2);
 
+/// How long after an update began to install the app sees whether it still does, where the system has it quit.
+const ASKED_AGAIN: Duration = Duration::from_millis(500);
+
 /// What stands behind the window, for the app's life.
 pub struct Studio {
     pub core: Core,
@@ -121,7 +124,7 @@ impl Studio {
         });
         cx.on_action(|_: &ReloadWindow, cx| reload(cx));
         bind_keys(cx);
-        cx.on_app_quit(ended_by_the_system).detach();
+        cx.on_quit_requested(quit_for_the_system);
         cx.spawn(async move |cx| {
             while let Some(ask) = asked.next().await {
                 cx.update(|cx| match ask {
@@ -339,6 +342,19 @@ pub fn quit(cx: &mut App) {
     end(cx);
 }
 
+/// Quits as macOS has it, from the Dock's menu or because its user logs out: it waits until the app has
+/// ended. One that installs an update ends with that, and here where that failed.
+fn quit_for_the_system(cx: &mut App) {
+    quit(cx);
+    if cx.global::<Studio>().updates.installing() {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(ASKED_AGAIN).await;
+            cx.update(quit_for_the_system);
+        })
+        .detach();
+    }
+}
+
 /// Ends once the drafts and what else the window changed until now are saved.
 pub fn written_and_changed(cx: &mut App) -> impl Future<Output = ()> + Send + Unpin + use<> {
     let changed = cx.model().workspace.read(cx).saved();
@@ -390,37 +406,12 @@ fn end(cx: &mut App) {
     .detach();
 }
 
-/// Ends the app now.
+/// Ends the app now, and leaves in order what goes on without it.
 fn leave(cx: &mut App) {
-    left(cx);
-    cx.quit();
-}
-
-/// Leaves in order what goes on without the app.
-fn left(cx: &App) {
     let studio = cx.global::<Studio>();
     studio.watchdog.stop();
     thaw_held(&studio.core);
-}
-
-/// macOS ends the app without a word where its user chooses that in the Dock or logs out, and gives it a moment
-/// for what was just written and changed, and to stop its replies.
-fn ended_by_the_system(cx: &mut App) -> impl Future<Output = ()> + use<> {
-    let ends = !cx.global::<Studio>().ending;
-    let saved = ends.then(|| {
-        left(cx);
-        let core = cx.global::<Studio>().core.clone();
-        std::mem::forget(sends::pause(&core));
-        for token in owned_tokens(&core) {
-            token.cancel();
-        }
-        all_saved(cx)
-    });
-    async {
-        if let Some(saved) = saved {
-            saved.await;
-        }
-    }
+    cx.quit();
 }
 
 /// Installs the ready update and starts the app again, once what was written and changed is saved and

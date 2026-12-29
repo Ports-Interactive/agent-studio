@@ -8,9 +8,14 @@
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <dlfcn.h>
+#import <fcntl.h>
+#import <mach/mach.h>
 #import <objc/runtime.h>
+#import <pthread.h>
+#import <sys/event.h>
 #import <sys/socket.h>
 #import <sys/un.h>
+#import <time.h>
 #import <unistd.h>
 
 typedef NSDictionary<NSString *, id> Request;
@@ -189,7 +194,15 @@ static NSPoint scrolledAt;
 }
 @end
 
+/// What the last steps of a stroke left over, of which an event tells whole pixels alone.
+static NSPoint scrollRest;
+
 static void scrollBy(NSWindow *window, NSPoint at, double x, double y, BOOL precise, int64_t phase, int64_t momentum) {
+  if (precise) {
+    NSPoint whole = NSMakePoint(round(x + scrollRest.x), round(y + scrollRest.y));
+    scrollRest = NSMakePoint(x + scrollRest.x - whole.x, y + scrollRest.y - whole.y);
+    x = whole.x, y = whole.y;
+  }
   CGEventRef event = CGEventCreateScrollWheelEvent(NULL, precise ? kCGScrollEventUnitPixel : kCGScrollEventUnitLine, 2, (int32_t)y, (int32_t)x);
   CGEventSetLocation(event, CGPointMake(at.x, at.y));
   if (precise) CGEventSetIntegerValueField(event, kCGScrollWheelEventIsContinuous, 1);
@@ -219,6 +232,7 @@ static void wheel(Request *request, Answer answer) {
     return later(0.1 + turns * 0.03, ^{ answer(@YES); });
   }
   double x = [request[@"pointsX"] doubleValue], y = [request[@"points"] doubleValue];
+  scrollRest = NSZeroPoint;
   NSInteger steps = MAX(2, [request[@"steps"] integerValue]);
   for (NSInteger step = 0; step < steps; step++)
     later(0.05 + step / 60., ^{ scrollBy(window, at, x / steps, y / steps, YES, step ? kCGScrollPhaseChanged : kCGScrollPhaseBegan, 0); });
@@ -339,8 +353,18 @@ static void postKey(CGKeyCode code, BOOL down, NSEventModifierFlags flags, NSStr
   if (own) [NSApp postEvent:own atStart:NO];
 }
 
-/// Presses a key by its code on the keyboard, with others held.
+/// Why no key can be pressed now, or nil: without a window that has the keyboard it would do nothing.
+static NSString *noKeys(void) {
+  if (NSApp.keyWindow) return nil;
+  return NSApp.active ? @"no window of the app has the keyboard" : @"another app has the keyboard";
+}
+
+/// Presses a key by its code on the keyboard, with others held. One of the menu bar's own is for the app, whatever its
+/// windows are: that is said by `menu`.
 static void press(Request *request, Answer answer) {
+  if (![request[@"key"] isKindOfClass:NSNumber.class]) return answer(@{FAILED : @"no such key is known"});
+  NSString *nowhere = [request[@"menu"] boolValue] && NSApp.active ? nil : noKeys();
+  if (nowhere) return answer(@{FAILED : nowhere});
   CGKeyCode code = [request[@"key"] unsignedShortValue];
   NSEventModifierFlags flags = flagsOf(request);
   postKey(code, YES, flags, nil);
@@ -375,7 +399,9 @@ static BOOL keyFor(NSString *letter, CGKeyCode *code, NSEventModifierFlags *flag
 
 /// Types each letter by its own key, or gives one that no key writes to what has the keyboard.
 static void type(Request *request, Answer answer) {
-  NSString *text = request[@"text"];
+  NSString *text = request[@"text"], *nowhere = noKeys();
+  if (nowhere) return answer(@{FAILED : nowhere});
+  __block NSString *failed = nil;
   double every = MAX(8, [request[@"every"] doubleValue]) / 1000;
   __block double at = 0;
   [text enumerateSubstringsInRange:NSMakeRange(0, text.length)
@@ -383,6 +409,9 @@ static void type(Request *request, Answer answer) {
                         usingBlock:^(NSString *letter, NSRange own, NSRange around, BOOL *stop) {
                           NSString *asked = [letter isEqual:@"\n"] ? @"\r" : letter;
                           later(at, ^{
+                            // It can go to another window meanwhile.
+                            if (!failed) failed = noKeys();
+                            if (failed) return;
                             CGKeyCode code = 0;
                             NSEventModifierFlags flags = 0;
                             if (keyFor(asked, &code, &flags)) {
@@ -395,11 +424,13 @@ static void type(Request *request, Answer answer) {
                               id<NSTextInputClient, NSObject> field = (id)NSApp.keyWindow.firstResponder;
                               if ([field respondsToSelector:@selector(insertText:replacementRange:)])
                                 [field insertText:letter replacementRange:NSMakeRange(NSNotFound, 0)];
+                              else
+                                failed = [@"nothing takes the letter " stringByAppendingString:letter];
                             });
                           });
                           at += every;
                         }];
-  later(at, ^{ afterEvents(^{ answer(@YES); }); });
+  later(at, ^{ afterEvents(^{ answer(failed ? @{FAILED : failed} : @YES); }); });
 }
 
 /// A window as it shows, in the display's pixels, with nothing around it.
@@ -440,7 +471,10 @@ static void walk(id part, NSInteger depth, NSMutableArray *found) {
   if ([part respondsToSelector:@selector(isAccessibilityEnabled)]) told[@"enabled"] = @([part isAccessibilityEnabled]);
   if ([part respondsToSelector:@selector(isAccessibilityFocused)]) told[@"focused"] = @([part isAccessibilityFocused]);
   if ([part respondsToSelector:@selector(isAccessibilitySelected)] && [part isAccessibilitySelected]) told[@"selected"] = @YES;
-  if ([part respondsToSelector:@selector(isAccessibilityExpanded)] && [part isAccessibilityExpanded]) told[@"expanded"] = @YES;
+  // Told of whatever unfolds alone, whether it is or not.
+  SEL expanded = @selector(isAccessibilityExpanded);
+  BOOL unfolds = [part respondsToSelector:@selector(isAccessibilitySelectorAllowed:)] && [part isAccessibilitySelectorAllowed:expanded];
+  if (unfolds && [part respondsToSelector:expanded]) told[@"expanded"] = @((BOOL)[part isAccessibilityExpanded]);
   if ([part respondsToSelector:@selector(accessibilityFrame)]) [told addEntriesFromDictionary:boxOf([part accessibilityFrame])];
   told[@"class"] = NSStringFromClass([part class]);
   [found addObject:told];
@@ -533,10 +567,11 @@ static NSArray *statusItems(void) {
   return found;
 }
 
-/// When the display showed each frame since this was asked last, in seconds: told of what the window draws with Metal
-/// by the system itself. The first time begins it.
-static NSArray *framesShown(void) {
+/// When the display showed each frame since this was asked last, in seconds, and how many it never did: told of what
+/// the window draws with Metal by the system itself. The first time begins it.
+static NSDictionary *framesShown(void) {
   static NSMutableArray<NSNumber *> *shown;
+  static NSInteger dropped;
   if (!shown) {
     shown = [NSMutableArray new];
     Method method = class_getInstanceMethod(CAMetalLayer.class, @selector(nextDrawable));
@@ -544,16 +579,119 @@ static NSArray *framesShown(void) {
     method_setImplementation(method, imp_implementationWithBlock(^id(CAMetalLayer *layer) {
       id<CAMetalDrawable> drawable = next(layer, @selector(nextDrawable));
       [drawable addPresentedHandler:^(id<MTLDrawable> own) {
-        @synchronized(shown) { [shown addObject:@(own.presentedTime)]; }
+        @synchronized(shown) {
+          if (own.presentedTime) [shown addObject:@(own.presentedTime)];
+          else dropped++;
+        }
       }];
       return drawable;
     }));
   }
   @synchronized(shown) {
-    NSArray *told = [shown copy];
+    NSDictionary *told = @{@"shown" : [shown copy], @"dropped" : @(dropped)};
     [shown removeAllObjects];
+    dropped = 0;
     return told;
   }
+}
+
+/// How often the app had macOS move a window by a press since this was asked last. From the first time on it is only
+/// told: macOS would move it along with the user's own pointer.
+static id windowMoves(void) {
+  static NSInteger moves, before;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    Method method = class_getInstanceMethod(NSWindow.class, @selector(performWindowDragWithEvent:));
+    method_setImplementation(method, imp_implementationWithBlock(^(NSWindow *window, NSEvent *event) { moves++; }));
+  });
+  NSInteger told = moves - before;
+  before = moves;
+  return @(told);
+}
+
+/// How late, in milliseconds, each wait of a second came to its end since these were begun: one of a thread for a
+/// condition, as the app's own threads and tokio's wait, one for a `kevent`, as tokio waits where it hears of sockets,
+/// and a timer of dispatch.
+static NSMutableDictionary<NSString *, NSMutableArray<NSNumber *> *> *waited;
+static void keepWait(NSString *of, uint64_t began) {
+  double late = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began) / 1e6 - 1000;
+  @synchronized(waited) { [waited[of] addObject:@(round(late * 10) / 10)]; }
+}
+static void *waitsForCondition(void *none) {
+  pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+  pthread_cond_t condition = PTHREAD_COND_INITIALIZER;
+  pthread_mutex_lock(&mutex);
+  for (;;) {
+    @autoreleasepool {
+      uint64_t began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+      struct timespec second = {.tv_sec = 1};
+      while (pthread_cond_timedwait_relative_np(&condition, &mutex, &second) != ETIMEDOUT) {}
+      keepWait(@"condition", began);
+    }
+  }
+}
+static void *waitsForEvents(void *none) {
+  int queue = kqueue();
+  for (;;) {
+    @autoreleasepool {
+      uint64_t began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+      struct timespec second = {.tv_sec = 1};
+      struct kevent heard;
+      kevent(queue, NULL, 0, &heard, 1, &second);
+      keepWait(@"kevent", began);
+    }
+  }
+}
+static NSDictionary *waits(void) {
+  static dispatch_source_t timer;
+  if (!waited) {
+    waited = [@{@"condition" : [NSMutableArray new], @"kevent" : [NSMutableArray new], @"timer" : [NSMutableArray new]} mutableCopy];
+    pthread_t thread;
+    pthread_create(&thread, NULL, waitsForCondition, NULL);
+    pthread_create(&thread, NULL, waitsForEvents, NULL);
+    timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0));
+    __block uint64_t before = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, 0);
+    dispatch_source_set_event_handler(timer, ^{
+      keepWait(@"timer", before);
+      before = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    });
+    dispatch_resume(timer);
+  }
+  @synchronized(waited) {
+    NSMutableDictionary *told = [NSMutableDictionary new];
+    for (NSString *of in waited) {
+      told[of] = [waited[of] copy];
+      [waited[of] removeAllObjects];
+    }
+    return told;
+  }
+}
+
+/// Whether macOS holds the app back now, as App Nap does, by what the kernel keeps of it, and its role: 1 in front, 2
+/// behind another.
+static NSDictionary *heldBack(void) {
+  // TASK_SUPPRESSION_POLICY, which the headers do not tell of: its first says whether it is on.
+  integer_t held[16] = {0};
+  mach_msg_type_number_t count = 16;
+  boolean_t usual = NO;
+  if (task_policy_get(mach_task_self(), 3, held, &count, &usual)) return @{FAILED : @"the kernel does not tell"};
+  struct task_category_policy category = {0};
+  count = TASK_CATEGORY_POLICY_COUNT;
+  task_policy_get(mach_task_self(), TASK_CATEGORY_POLICY, (task_policy_t)&category, &count, &usual);
+  return @{@"naps" : @((BOOL)(held[0] != 0)), @"role" : @(category.role)};
+}
+
+/// Holds, or lets go of, what tells macOS that the app is at work for its user though nobody sees it.
+static id activity(BOOL holds) {
+  static id<NSObject> held;
+  if (holds && !held)
+    held = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"A check"];
+  if (!holds && held) {
+    [NSProcessInfo.processInfo endActivity:held];
+    held = nil;
+  }
+  return @(held != nil);
 }
 
 static void answerTo(Request *request, Answer answer) {
@@ -633,12 +771,17 @@ static void answerTo(Request *request, Answer answer) {
                 [NSApp.delegate applicationShouldHandleReopen:NSApp hasVisibleWindows:shows];
     return later(0.3, ^{ answer(@{@"goes" : @(goes)}); });
   }
-  // As the Dock's own Quit and the end of a session do: by the run loop, as the event for that comes. An app may
-  // have the system wait until it has ended itself, and a block of the main queue would keep the others from it.
+  // As the Dock's own Quit and the end of a session do: by the event they send, which the app gets from itself here,
+  // and by the run loop. An app may have the system wait until it has ended itself, and a block of the main queue would
+  // keep the others from it. macOS holds back another such event meanwhile, where `terminate:` would end the app at once.
   if ([action isEqual:@"terminate"]) {
     answer(@YES);
-    return later(0.05, ^{
-      CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ [NSApp terminate:nil]; });
+    return later([request[@"after"] ?: @0.05 doubleValue], ^{
+      CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+        NSAppleEventDescriptor *own = [NSAppleEventDescriptor descriptorWithProcessIdentifier:getpid()];
+        NSAppleEventDescriptor *quit = [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass eventID:kAEQuitApplication targetDescriptor:own returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+        [quit sendEventWithOptions:NSAppleEventSendNoReply timeout:1 error:nil];
+      });
       CFRunLoopWakeUp(CFRunLoopGetMain());
     });
   }
@@ -646,9 +789,15 @@ static void answerTo(Request *request, Answer answer) {
     return answer(@{
       @"active" : @(NSApp.active), @"hidden" : @(NSApp.hidden), @"policy" : @(NSApp.activationPolicy),
       @"badge" : NSApp.dockTile.badgeLabel ?: @"", @"appearance" : NSApp.effectiveAppearance.name,
+      @"process" : @(getpid()),
       @"name" : NSProcessInfo.processInfo.processName, @"bundle" : NSBundle.mainBundle.bundleIdentifier ?: @"",
       @"reduceMotion" : @(NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion),
     });
+  }
+  // The app's icon, as the Dock and the app switcher have it.
+  if ([action isEqual:@"icon"]) {
+    NSData *data = [[NSBitmapImageRep imageRepWithData:NSApp.applicationIconImage.TIFFRepresentation] representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    return answer(@([data writeToFile:request[@"path"] atomically:YES]));
   }
   if ([action isEqual:@"appearance"]) {
     id dark = request[@"dark"];
@@ -657,6 +806,10 @@ static void answerTo(Request *request, Answer answer) {
                            : nil;
     return later(0.2, ^{ answer(NSApp.effectiveAppearance.name); });
   }
+  if ([action isEqual:@"window moves"]) return answer(windowMoves());
+  if ([action isEqual:@"waits"]) return answer(waits());
+  if ([action isEqual:@"held back"]) return answer(heldBack());
+  if ([action isEqual:@"activity"]) return answer(activity([request[@"holds"] boolValue]));
   if ([action isEqual:@"frames"]) return answer(framesShown());
   if ([action isEqual:@"menu"]) return answer(NSApp.mainMenu ? menuOf(NSApp.mainMenu) : @[]);
   if ([action isEqual:@"open menu"]) return openMenu(request, answer);
@@ -671,6 +824,8 @@ static void answerTo(Request *request, Answer answer) {
 
 static void serve(const char *path) {
   int listener = socket(AF_UNIX, SOCK_STREAM, 0);
+  // Neither goes to what the app starts, which would keep the check waiting for an answer once the app has ended.
+  fcntl(listener, F_SETFD, FD_CLOEXEC);
   struct sockaddr_un address = {.sun_family = AF_UNIX};
   strlcpy(address.sun_path, path, sizeof address.sun_path);
   unlink(path);
@@ -681,6 +836,7 @@ static void serve(const char *path) {
   for (;;) {
     int connection = accept(listener, NULL, NULL);
     if (connection < 0) return;
+    fcntl(connection, F_SETFD, FD_CLOEXEC);
     int on = 1;
     setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
     FILE *from = fdopen(connection, "r");
@@ -726,8 +882,10 @@ __attribute__((constructor)) static void begin(void) {
   const char *path = getenv("MAC_DESKTOP_SOCKET");
   if (!path) return;
   char *own = strdup(path);
-  // What the app starts is not driven.
-  unsetenv("MAC_DESKTOP_SOCKET");
-  unsetenv("DYLD_INSERT_LIBRARIES");
+  // What the app starts is not driven, but for itself where a check follows it over a restart of its own.
+  if (!getenv("MAC_DESKTOP_FOLLOWS")) {
+    unsetenv("MAC_DESKTOP_SOCKET");
+    unsetenv("DYLD_INSERT_LIBRARIES");
+  }
   [NSThread detachNewThreadWithBlock:^{ serve(own); }];
 }

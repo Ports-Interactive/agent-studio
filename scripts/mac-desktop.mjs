@@ -21,8 +21,19 @@ export function driver(folder = join(tmpdir(), 'agent-studio-mac-desktop')) {
     execFileSync(
       'clang',
       [
-        ...['-dynamiclib', '-fobjc-arc', '-Wno-deprecated-declarations', '-O1', source, '-o', library],
-        ...['AppKit', 'Carbon', 'CoreGraphics', 'ImageIO', 'QuartzCore'].flatMap((name) => ['-framework', name]),
+        ...[
+          '-dynamiclib',
+          '-fobjc-arc',
+          '-Wno-deprecated-declarations',
+          '-O1',
+          source,
+          '-o',
+          library,
+        ],
+        ...['AppKit', 'Carbon', 'CoreGraphics', 'ImageIO', 'QuartzCore'].flatMap((name) => [
+          '-framework',
+          name,
+        ]),
       ],
       { stdio: 'inherit' },
     );
@@ -49,7 +60,23 @@ const KEYS = {
   0x71: 120,
 };
 const LETTERS = {
-  ...{ A: 0, S: 1, D: 2, F: 3, H: 4, G: 5, Z: 6, X: 7, C: 8, V: 9, B: 11, Q: 12, W: 13, E: 14, R: 15 },
+  ...{
+    A: 0,
+    S: 1,
+    D: 2,
+    F: 3,
+    H: 4,
+    G: 5,
+    Z: 6,
+    X: 7,
+    C: 8,
+    V: 9,
+    B: 11,
+    Q: 12,
+    W: 13,
+    E: 14,
+    R: 15,
+  },
   ...{ Y: 16, T: 17, O: 31, U: 32, I: 34, P: 35, L: 37, J: 38, K: 40, N: 45, M: 46 },
   ...{ 1: 18, 2: 19, 3: 20, 4: 21, 6: 22, 5: 23, 9: 25, 7: 26, 8: 28, 0: 29 },
 };
@@ -57,7 +84,7 @@ const LETTERS = {
 const HELD = { 0x10: 'shift', 0xa0: 'shift', 0x11: 'cmd', 0xa2: 'cmd', 0x12: 'alt', 0xa4: 'alt' };
 
 /** What a part is called on Windows, by which the checks look for it. */
-function named({ role, subrole, title, value, ...part }) {
+function named({ role, subrole, title, value, expanded, ...part }) {
   const roles = {
     AXButton: 'Button',
     AXPopUpButton: 'ComboBox',
@@ -75,7 +102,15 @@ function named({ role, subrole, title, value, ...part }) {
     AXList: 'List',
     AXGroup: 'Group',
   };
-  const own = { ...part, role: roles[role] ?? role, name: title ?? '', native: `${role} ${subrole ?? ''}` };
+  const own = {
+    ...part,
+    role: roles[role] ?? role,
+    name: title ?? '',
+    native: `${role} ${subrole ?? ''}`,
+  };
+  // The one macOS draws itself.
+  if (subrole === 'AXCloseButton') own.name = 'Close window';
+  if (expanded !== undefined) own.expanded = expanded ? 'Expanded' : 'Collapsed';
   if (role === 'AXStaticText') own.name = value ?? title ?? '';
   else if (role === 'AXCheckBox') own.toggled = value ? 'On' : 'Off';
   else if (role === 'AXRadioButton') own.selected = Boolean(value);
@@ -91,6 +126,27 @@ export function macDesktop(env) {
   // The app whose windows were asked for last, which a press at a point of the screen goes to.
   let current;
 
+  /** How an app ended, if it did. One that macOS started is no child of the check, which cannot tell how. */
+  const over = (app) => {
+    if (!app || app.ended || !app.opened) return app?.ended;
+    try {
+      process.kill(app.opened, 0);
+    } catch {
+      app.ended = {};
+    }
+    return app.ended;
+  };
+  /** Knows the app that listens at `socket` by its process from now on, and answers that. */
+  const met = async (socket) => {
+    apps.set(socket, { socket });
+    const { process: id } = await ask(socket, 'app');
+    const app = apps.get(socket);
+    apps.delete(socket);
+    app.opened = id;
+    apps.set(id, app);
+    return id;
+  };
+
   /** Asks the app `process` something: answers come in the order of the requests. */
   const ask = (process, action, request = {}) => {
     const app = apps.get(process);
@@ -100,7 +156,7 @@ export function macDesktop(env) {
       .then(async () => {
         // It listens as soon as it has loaded, before it shows anything.
         for (let turn = 0; !app.link; turn++) {
-          if (app.ended) throw new Error(`${action}: the app has ended.`);
+          if (over(app)) throw new Error(`${action}: the app has ended.`);
           app.link = await new Promise((done) => {
             const link = connect(app.socket);
             link.once('connect', () => {
@@ -114,6 +170,8 @@ export function macDesktop(env) {
         }
         app.link.link.write(`${JSON.stringify({ action, ...request })}\n`);
         const { value, done } = await app.link.lines.next();
+        // What was pressed may have ended it, before it could answer.
+        if (done && /^(click|press|choose)$/.test(action)) return undefined;
         if (done) throw new Error(`${action}: the app has ended.`);
         const { result, error } = JSON.parse(value);
         if (error) throw new Error(`${action}: ${error}`);
@@ -136,25 +194,53 @@ export function macDesktop(env) {
       apps.set(child.pid, app);
       return child.pid;
     },
+    /**
+     * Starts the app `bundle` as the Finder does, in the home `folderOf`, and tells its process id. One that starts
+     * itself again is known by `follow`.
+     */
+    open: async (bundle, folderOf, args = []) => {
+      const socket = join(folder, `${apps.size}.sock`);
+      const own = {
+        HOME: folderOf,
+        DYLD_INSERT_LIBRARIES: library,
+        MAC_DESKTOP_SOCKET: socket,
+        MAC_DESKTOP_FOLLOWS: '1',
+      };
+      const given = Object.entries(own).flatMap(([name, value]) => ['--env', `${name}=${value}`]);
+      execFileSync('/usr/bin/open', [
+        '-n',
+        ...given,
+        bundle,
+        ...(args.length ? ['--args', ...args] : []),
+      ]);
+      return met(socket);
+    },
+    /** The process id of what the app `process` started in its own place as it ended. */
+    follow: async (process) => {
+      const { socket, link } = apps.get(process);
+      link?.link.destroy();
+      return met(socket);
+    },
     /** How an app ended, once it did. */
-    ended: (process) => apps.get(process)?.ended,
+    ended: (process) => over(apps.get(process)),
     /** The windows of a process, those that are hidden or in the Dock among them. */
     windows: async (process) => {
       current = process;
       return ask(process, 'windows').catch((error) => {
-        if (apps.get(process)?.ended) return [];
+        if (over(apps.get(process))) return [];
         throw error;
       });
     },
     activate: (window) => own('activate', { window }),
     type: (window, text, every = 40) => own('type', { window, text, every }),
     /** Presses a key by Windows' virtual code of it, with others held, such as 17 for what Ctrl is there. */
-    press: (window, key, held = []) =>
-      own('press', {
-        window,
-        key: KEYS[key] ?? LETTERS[String.fromCharCode(key)],
-        held: [...new Set(held.map((code) => HELD[code]))],
-      }),
+    press: async (window, key, held = []) => {
+      const code = KEYS[key] ?? LETTERS[String.fromCharCode(key)];
+      const unknown = [...(code === undefined ? [key] : []), ...held.filter((own) => !HELD[own])];
+      if (unknown.length)
+        throw new Error(`press: no key of a Mac is known for ${unknown.join(', ')}.`);
+      return own('press', { window, key: code, held: [...new Set(held.map((own) => HELD[own]))] });
+    },
     picture: (window, path) => own('picture', { window, path }),
     click: (x, y, more) => own('click', { x, y, ...more }),
     wheel: (x, y, notches) => own('wheel', { x, y, notches }),

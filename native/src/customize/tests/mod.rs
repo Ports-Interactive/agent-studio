@@ -450,6 +450,19 @@ fn a_key_is_pressed_anew(cx: &mut TestAppContext) {
     keys("ctrl-g", cx);
     assert_eq!(own(cx).keys.get("new"), None);
     assert_eq!(own(cx).keys["find"], "Ctrl G");
+    // What the app itself has a key for is told as well, and done only where nothing waits for it.
+    cx.update(|_, cx| crate::window::bind_keys(cx));
+    click("key/find", cx);
+    keys("ctrl-=", cx);
+    assert_eq!(
+        (own(cx).keys["find"].as_str(), own(cx).zoom),
+        ("Ctrl =", 1.)
+    );
+    keys("ctrl-+", cx);
+    assert_eq!(
+        (own(cx).keys["find"].as_str(), own(cx).zoom),
+        ("Ctrl =", 1.1)
+    );
 }
 
 #[gpui_kit::test]

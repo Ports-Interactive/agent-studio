@@ -265,6 +265,13 @@ pub fn show(cx: &mut App) {
     let _ = window.update(cx, |_, window, _| window.activate_window());
 }
 
+/// The window, shown in front, for what is asked of it while it is hidden.
+pub fn shown(cx: &mut App) -> Option<WindowHandle<Root>> {
+    cx.try_global::<Studio>()?;
+    show(cx);
+    cx.global::<Studio>().window
+}
+
 /// Builds the window again, on what it showed, with replies and everything else running on: the
 /// tray's Reload window and Ctrl+R, whatever froze its picture, and a window that stopped drawing.
 pub fn reload(cx: &mut App) {

@@ -1,7 +1,10 @@
 //! Where the keyboard is once the window shows something else: with what its user writes next.
 use super::{chat, chats_of, on, open};
 use crate::{
-    frame,
+    frame::{
+        self,
+        keys::{Does, Pressed},
+    },
     model::{HasModel, Place},
     testing::{choose, click, keys, place, places, reads, settle},
 };
@@ -149,6 +152,10 @@ fn what_option_writes_on_a_mac_is_the_messages(cx: &mut TestAppContext) {
         assert_eq!(next.location(cx), before);
     });
     assert_eq!(shown(cx), Place::NewChat);
+    // What is chosen in the menu bar right after one of them was not written by it.
+    cx.update(|window, cx| window.dispatch_action(Box::new(Pressed::from(Does::Now)), cx));
+    settle(cx);
+    assert_eq!(shown(cx), Place::Now);
     // On a page nothing is written.
     cx.update(|_, cx| super::go(is("first"), cx));
     settle(cx);

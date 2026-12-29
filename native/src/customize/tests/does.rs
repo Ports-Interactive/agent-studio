@@ -377,6 +377,38 @@ fn the_side_panel_is_of_each_chat_or_the_same_for_all(cx: &mut TestAppContext) {
     );
 }
 
+/// On a Mac Option writes something with most keys. One that was given to Steer writes it into the message.
+#[gpui_kit::test]
+fn a_key_that_writes_does_not_steer(cx: &mut TestAppContext) {
+    let (staged, cx) = working(cx);
+    frame::AS_ON_A_MAC.set(true);
+    cx.update(|_, cx| {
+        look::change(cx, |own| {
+            _ = own.keys.insert(Does::Steer.id().into(), "Alt L".into());
+        });
+    });
+    go(on("busy"), cx);
+    click("message", cx);
+    cx.simulate_input("Now");
+    let press = |writes: &str, cx: &mut VisualTestContext| {
+        let keystroke = gpui_kit::Keystroke {
+            modifiers: Modifiers::alt(),
+            key: "l".to_owned(),
+            key_char: Some(writes.to_owned()),
+        };
+        cx.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
+        settle(cx);
+    };
+    press("\u{ac}", cx);
+    assert_eq!(message(cx), "Now\u{ac}");
+    assert!(staged.asked("steer_run").is_empty());
+    press("", cx);
+    assert_eq!(
+        (message(cx).as_str(), staged.asked("steer_run").len()),
+        ("", 1)
+    );
+}
+
 #[gpui_kit::test]
 fn every_key_does_what_it_says_and_goes_where_it_is_put(cx: &mut TestAppContext) {
     let does_it = |which: Does, pressed: &str, cx: &mut VisualTestContext| {

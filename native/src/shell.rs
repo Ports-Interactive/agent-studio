@@ -213,8 +213,8 @@ impl Render for Shell {
         let page = page
             .track_focus(&self.focus)
             .on_action(keys::heard)
-            .capture_key_down(|event: &KeyDownEvent, window, cx| {
-                if keys::pressed(event, window, cx) {
+            .capture_key_down(|event: &KeyDownEvent, _, cx| {
+                if keys::pressed(event, cx) {
                     cx.stop_propagation();
                 }
             })

@@ -6,10 +6,11 @@ use crate::{
     look::{self, HasLook},
     menu_bar,
     model::{HasModel, Place, Start},
-    sidebar, ui,
+    sidebar, ui, window as app_window,
 };
 use gpui_kit::{
-    Action, App, Global, KeyBinding, KeyDownEvent, Keystroke, NoAction, SharedString, Window,
+    Action, App, Global, KeyBinding, KeyDownEvent, Keystroke, KeystrokeEvent, NoAction,
+    SharedString, Window,
 };
 use std::cell::{Cell, RefCell};
 
@@ -141,9 +142,9 @@ pub fn said(key: &Keystroke) -> Option<String> {
     Some(parts.join(" "))
 }
 
-/// Whether `key` is the one that does this now.
+/// Whether `key`, which is pressed now, is the one that does this.
 pub fn is(does: Does, key: &Keystroke, cx: &App) -> bool {
-    said(key).is_some_and(|told| told == kept(does, cx))
+    PRESS.get() == Press::Does && said(key).is_some_and(|told| told == kept(does, cx))
 }
 
 /// A key of the window was pressed, whatever has the keyboard, a web page too (src/web/page.rs).
@@ -198,19 +199,26 @@ pub fn follow(cx: &mut App) {
         return;
     }
     if before.is_empty() {
-        cx.intercept_keystrokes(|event, window, _| WRITES.set(writes(&event.keystroke, window)))
-            .detach();
-        // Where nothing in the window has the keyboard, nothing in it hears of an action either.
+        cx.intercept_keystrokes(first).detach();
         cx.on_action(|pressed: &Pressed, cx| {
             cx.propagate();
-            let (pressed, window) = (*pressed, cx.active_window());
-            cx.defer(move |cx| {
-                let Some(window) = window else { return };
-                let _ = window.update(cx, |_, window, cx| {
-                    if window.focused(cx).is_none() {
-                        act(pressed.0, window, cx);
+            let (does, window) = (pressed.0, cx.active_window());
+            cx.defer(move |cx| match window {
+                // Where nothing in the window has the keyboard, nothing in it hears of an action either.
+                Some(window) => {
+                    let _ = window.update(cx, |_, window, cx| {
+                        if window.focused(cx).is_none() {
+                            act(does, window, cx);
+                        }
+                    });
+                }
+                // The menu bar of a Mac is there while the window is not.
+                None if does == New => {
+                    if let Some(window) = app_window::shown(cx) {
+                        let _ = window.update(cx, |_, window, cx| act(does, window, cx));
                     }
-                });
+                }
+                None => {}
             });
         });
     }
@@ -230,7 +238,39 @@ pub fn follow(cx: &mut App) {
     }
 }
 
-thread_local!(static WRITES: Cell<bool> = const { Cell::new(false) });
+/// Whose a press of keys is.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Press {
+    /// That of what it does.
+    Does,
+    /// That of the field that has the keyboard, in which it writes something.
+    Writes,
+    /// That of whatever waited for it (`listen`).
+    Told,
+}
+
+thread_local!(static PRESS: Cell<Press> = const { Cell::new(Press::Does) });
+
+/// A press of keys begins, before anything in the window hears it or does what it is for.
+fn first(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    let key = &event.keystroke;
+    let press = if HEARS.with_borrow(Option::is_some) {
+        // One of Ctrl, Alt or Shift alone is only the beginning of it.
+        let Some(told) = said(key) else { return };
+        cx.stop_propagation();
+        if let Some(hears) = HEARS.take() {
+            hears(Some(told).filter(|told| told != "Escape"), window, cx);
+        }
+        Press::Told
+    } else if writes(key, window) {
+        Press::Writes
+    } else {
+        return;
+    };
+    PRESS.set(press);
+    // What is chosen later in the menu bar of a Mac was not pressed.
+    cx.defer(|_| PRESS.set(Press::Does));
+}
 
 /// Whether `key` writes something in the field that has the keyboard. With Option most do on a Mac, by its
 /// keyboard: `ñ` begins with that and an N on many, and brackets are on its digits on others. There it is the
@@ -243,7 +283,7 @@ fn writes(key: &Keystroke, window: &Window) -> bool {
 
 /// Does what the key is for, or leaves it to whatever else hears it.
 pub fn heard(pressed: &Pressed, window: &mut Window, cx: &mut App) {
-    if WRITES.get() || HEARS.with_borrow(Option::is_some) || !act(pressed.0, window, cx) {
+    if PRESS.get() != Press::Does || !act(pressed.0, window, cx) {
         cx.propagate();
     }
 }
@@ -339,20 +379,15 @@ fn run(does: Does, window: &mut Window, cx: &mut App) -> bool {
 
 /// A key was pressed in the window that is none of its own, before what has the keyboard hears it.
 /// Answers whether that did something.
-pub fn pressed(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
-    let key = &event.keystroke;
-    let told = said(key);
-    if HEARS.with_borrow(Option::is_some) {
-        let Some(told) = told else { return true };
-        if let Some(hears) = HEARS.take() {
-            hears(Some(told).filter(|told| told != "Escape"), window, cx);
-        }
-        return true;
+pub fn pressed(event: &KeyDownEvent, cx: &mut App) -> bool {
+    match PRESS.get() {
+        Press::Told => return true,
+        Press::Writes => return false,
+        Press::Does => {}
     }
-    let Some(told) = told else { return false };
-    if writes(key, window) {
+    let Some(told) = said(&event.keystroke) else {
         return false;
-    }
+    };
     let covered = cx.model().nav.read(cx).over().next().is_some();
     // Alt with a digit chooses a project for a new chat.
     let starts = *cx.model().nav.read(cx).place() == Place::NewChat && !covered;

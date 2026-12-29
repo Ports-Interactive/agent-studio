@@ -253,6 +253,7 @@ dependencies = [
  "flate2",
  "futures",
  "gpui-kit",
+ "gpui_platform_apple",
  "gpui_platform_windows",
  "html5ever",
  "http",

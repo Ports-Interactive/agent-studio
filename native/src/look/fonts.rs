@@ -375,3 +375,46 @@ impl Face {
         apart.with_letter_spacing(em)
     }
 }
+
+/// How macOS draws the fonts the app brings, most of which hold all of their weights in one file.
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tests {
+    use super::*;
+    use gpui_kit::{FontRun, GlyphId, PlatformTextSystem as _};
+    use gpui_platform_apple::AppleTextSystem;
+
+    /// macOS lists such a file as a font of the weight it was made around, and until 2.0.4 the window drew all of
+    /// its text in that: nothing was bold, Fira Code came out light and Saira as a hairline.
+    #[test]
+    fn each_is_as_heavy_as_it_is_asked_for() {
+        let fonts = AppleTextSystem::new();
+        for own in [&GEIST, &GEIST_MONO].into_iter().chain(&BUNDLED) {
+            let files = own.files.iter().map(|file| Cow::Borrowed(*file)).collect();
+            fonts.add_fonts(files).unwrap();
+            let features = drawn_for_text(own.family, &FontFeatures::default());
+            // How wide the stem of a letter is, which grows with its weight in every font, and what drew it.
+            let stem = |weight: f32| {
+                let font_id = fonts
+                    .font_id(&Font {
+                        family: own.family.into(),
+                        features: features.clone(),
+                        fallbacks: None,
+                        weight: FontWeight(weight),
+                        style: FontStyle::Normal,
+                    })
+                    .unwrap();
+                let runs = [FontRun { len: 1, font_id }];
+                let line = fonts.layout_line("|", px(14.), &runs);
+                assert_eq!(line.runs[0].font_id, font_id, "{} at {weight}", own.name);
+                let glyph: GlyphId = line.runs[0].glyphs[0].id;
+                fonts.typographic_bounds(font_id, glyph).unwrap().size.width
+            };
+            let [regular, medium, bold] = [400., 500., 700.].map(stem);
+            assert!(regular < bold, "{}: {regular} and {bold}", own.name);
+            let varies = own.files.len() < 3;
+            if varies {
+                assert!(regular < medium && medium < bold, "{}: {medium}", own.name);
+            }
+        }
+    }
+}

@@ -2276,6 +2276,10 @@ impl PlatformWindow for MacWindow {
         native_views::set_focused(&self.0, id);
     }
 
+    fn set_native_view_entry(&self, back: Option<bool>) {
+        self.0.lock().native_views.entry = back;
+    }
+
     fn on_hit_test_native_view(
         &self,
         callback: Box<dyn FnMut(Point<Pixels>) -> Option<gpui::NativeViewId>>,

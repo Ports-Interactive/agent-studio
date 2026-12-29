@@ -36,6 +36,9 @@ pub(crate) struct TestWindowState {
     hit_test_window_control_callback: Option<Box<dyn FnMut() -> Option<WindowControlArea>>>,
     attached_native_views: Rc<Cell<usize>>,
     focused_native_view: Option<NativeViewId>,
+    /// Where a native view that is focused now would be entered, and where the focused one was.
+    native_view_entry: Option<bool>,
+    native_view_entered: Option<bool>,
     hit_test_native_view_callback: Option<Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>>,
     native_view_focused_callback: Option<Box<dyn FnMut(NativeViewId)>>,
     key_down_before_native_view_callback: Option<Box<dyn FnMut(KeyDownEvent) -> bool>>,
@@ -162,6 +165,8 @@ impl TestWindow {
             appearance_change_callback: None,
             attached_native_views: Rc::new(Cell::new(0)),
             focused_native_view: None,
+            native_view_entry: None,
+            native_view_entered: None,
             hit_test_native_view_callback: None,
             native_view_focused_callback: None,
             key_down_before_native_view_callback: None,
@@ -313,6 +318,12 @@ impl TestWindow {
     /// The native view the window last gave keyboard input to.
     pub fn focused_native_view(&self) -> Option<NativeViewId> {
         self.0.lock().focused_native_view
+    }
+
+    /// The end at which the native view with keyboard input was entered, with `true` for its
+    /// last, or `None` if it was focused any other way.
+    pub fn native_view_entry(&self) -> Option<bool> {
+        self.0.lock().native_view_entered
     }
 
     /// Asks the window which native view a mouse event at `position` reaches.
@@ -708,7 +719,15 @@ impl PlatformWindow for TestWindow {
     }
 
     fn set_focused_native_view(&self, id: Option<NativeViewId>) {
-        self.0.lock().focused_native_view = id;
+        let mut lock = self.0.lock();
+        if id != lock.focused_native_view {
+            lock.native_view_entered = lock.native_view_entry;
+        }
+        lock.focused_native_view = id;
+    }
+
+    fn set_native_view_entry(&self, back: Option<bool>) {
+        self.0.lock().native_view_entry = back;
     }
 
     fn on_key_down_before_native_view(&self, callback: Box<dyn FnMut(KeyDownEvent) -> bool>) {

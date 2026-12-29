@@ -184,6 +184,20 @@ impl NativeView {
         self.0.window == window.handle && views.any(|view| view.id == self.0.id)
     }
 
+    /// Moves keyboard input into the view the way Tab does: to the first thing in it that
+    /// takes any, or to the last one with `back`, as Shift+Tab does.
+    ///
+    /// Where the platform doesn't enter views this way, the view is only focused. In another
+    /// window than its own nothing happens.
+    pub fn enter(&self, back: bool, window: &mut Window, cx: &mut App) {
+        if self.0.window != window.handle {
+            return;
+        }
+        window.platform_window.set_native_view_entry(Some(back));
+        window.focus(&self.0.focus_handle, cx);
+        window.platform_window.set_native_view_entry(None);
+    }
+
     /// Makes key bindings for `A` apply before the view sees the key.
     ///
     /// The view otherwise sees every key first and can keep any of them, so
@@ -478,6 +492,30 @@ mod tests {
             })
             .unwrap();
         assert_eq!(platform_window.focused_native_view(), None);
+    }
+
+    #[gpui::test]
+    fn a_native_view_is_entered_at_the_end_tab_comes_from(cx: &mut TestAppContext) {
+        let window = open_window(cx);
+        let platform_window = cx.test_window(window.into());
+        for back in [false, true] {
+            window
+                .update(cx, |view, window, cx| {
+                    window.focus(&view.other_focus, cx);
+                    view.native_view.clone().enter(back, window, cx);
+                    assert!(view.native_view.focus_handle(cx).is_focused(window));
+                })
+                .unwrap();
+            assert_eq!(platform_window.native_view_entry(), Some(back));
+            // Focused any other way it goes on where it was.
+            window
+                .update(cx, |view, window, cx| {
+                    window.focus(&view.other_focus, cx);
+                    window.focus(&view.native_view.focus_handle(cx), cx);
+                })
+                .unwrap();
+            assert_eq!(platform_window.native_view_entry(), None);
+        }
     }
 
     #[gpui::test]
@@ -838,6 +876,15 @@ mod tests {
         window
             .update(cx, |_, window, _| {
                 assert_eq!(window.rendered_frame.scene.native_views.len(), 1);
+            })
+            .unwrap();
+
+        // Nor does it take the keyboard there.
+        other_window
+            .update(cx, |view, window, cx| {
+                window.focus(&view.other_focus, cx);
+                view.native_view.enter(false, window, cx);
+                assert!(view.other_focus.is_focused(window));
             })
             .unwrap();
     }

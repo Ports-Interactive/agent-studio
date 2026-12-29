@@ -342,11 +342,11 @@ pub fn has_owned_work(app: &App) -> bool {
     !owned_tokens(app).is_empty()
         || !app.state::<pool::Pool>().is_empty()
         || app.state::<mcp::Management>().has_work()
-        || app
-            .state::<std::sync::Arc<screens::Screens>>()
-            .jobs
-            .running()
-            > 0
+        || {
+            let screens = app.state::<std::sync::Arc<screens::Screens>>();
+            screens.jobs.running() > 0 || screens.calls.has_work()
+        }
+        || providers::ending()
 }
 
 /// Lets the processes a measurement holds run again (reservations/hold.rs): what other chats'
@@ -372,10 +372,11 @@ pub async fn release_owned_work(app: &App) {
     app.state::<pool::Pool>().shutdown().await;
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-        let left = owned_tokens(app);
         // A reply that was cut short parks its CLI as it ends, which is after the others went.
-        app.state::<pool::Pool>().shutdown().await;
-        if left.is_empty() && !providers::ending() {
+        let pool = app.state::<pool::Pool>();
+        pool.shutdown().await;
+        let left = owned_tokens(app);
+        if left.is_empty() && pool.is_empty() && !providers::ending() {
             break;
         }
         // What began in the moment before, such as a turn a chat's CLI began by itself, ends too.

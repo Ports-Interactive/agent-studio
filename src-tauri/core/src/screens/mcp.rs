@@ -26,6 +26,8 @@ use tokio_util::sync::CancellationToken;
 /// How long a screen keeps its CLI after its last call ended. A page that calls again within
 /// it finds its servers connected; a quiet one frees the CLI and the servers it started.
 const IDLE: Duration = Duration::from_secs(5 * 60);
+/// How long ending a CLI waits for whoever writes to it, which takes a moment while it reads.
+const INPUT_WITHIN: Duration = Duration::from_secs(1);
 
 const ENDED: &str =
     "The CLI answering this screen's MCP calls ended before it answered. Try again.";
@@ -481,8 +483,10 @@ impl Session {
         let input = self.wire.input.clone();
         let ending = crate::providers::Ending::start();
         tokio::spawn(async move {
-            let input = input.lock().await.take();
-            ender(input).await;
+            // A CLI that reads nothing more keeps whoever writes to it, who holds its input, waiting for good. Its
+            // end does not wait for that.
+            let input = tokio::time::timeout(INPUT_WITHIN, input.lock()).await;
+            ender(input.ok().and_then(|mut input| input.take())).await;
             drop(ending);
         });
     }
@@ -754,6 +758,14 @@ pub struct Calls {
 }
 
 impl Calls {
+    /// Whether a CLI answers calls now, or waits for more.
+    pub(crate) fn has_work(&self) -> bool {
+        // One that is held is being started or ended.
+        self.sessions.try_lock().map_or(true, |sessions| {
+            let mut slots = sessions.values();
+            slots.any(|slot| slot.try_lock().map_or(true, |held| held.is_some()))
+        })
+    }
     /// `owner`'s session of an account in a place, started when it has none or its CLI ended.
     async fn session(
         &self,
@@ -1298,6 +1310,50 @@ mod tests {
         // A Codex agent's identifiers spell punctuation as _.
         assert_eq!(loose("dash-name"), loose("dash_name"));
         assert_ne!(loose("dash-name"), loose("dashname"));
+    }
+
+    /// A CLI that reads nothing more has whoever writes to it wait for good, and is ended all the same: the app
+    /// waits for that as it quits.
+    #[tokio::test(start_paused = true)]
+    async fn a_cli_that_reads_no_more_is_ended() {
+        let (input, _reads_none) = tokio::io::duplex(64);
+        let (_says_nothing, output) = tokio::io::duplex(64);
+        let ended = Arc::new(AtomicUsize::new(0));
+        let ender = counting(&ended);
+        let session = Session::open(Kind::Claude, Box::pin(input), output, None, ender);
+        let session = Arc::new(session);
+        let asks = session.clone();
+        tokio::spawn(async move {
+            asks.wire
+                .request("mcp_call", json!({"tool": "x".repeat(99)}))
+                .await
+        });
+        settle().await;
+        assert!(
+            session.wire.input.try_lock().is_err(),
+            "nobody writes to it"
+        );
+        session.finish();
+        tokio::time::sleep(INPUT_WITHIN * 2).await;
+        assert_eq!(ended.load(Ordering::SeqCst), 1);
+    }
+
+    /// A CLI kept for the next call is work the app owns, until it was ended.
+    #[tokio::test]
+    async fn a_kept_cli_is_work_until_it_ends() {
+        let (input, output, _cli) = pipes();
+        let ended = Arc::new(AtomicUsize::new(0));
+        let ender = counting(&ended);
+        let session = Session::open(Kind::Claude, input, output, None, ender);
+        let calls = Calls::default();
+        assert!(!calls.has_work());
+        let slot: Slot = Arc::new(Mutex::new(Some(Arc::new(session))));
+        calls.sessions.lock().await.insert("page".into(), slot);
+        assert!(calls.has_work());
+        calls.shutdown().await;
+        settle().await;
+        assert!(!calls.has_work());
+        assert_eq!(ended.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

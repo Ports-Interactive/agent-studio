@@ -764,6 +764,58 @@ pub(crate) mod tests {
         assert!(app.state::<Pool>().is_empty());
     }
 
+    /// A CLI takes a while to end, in which another reply can begin: it is stopped and waited for as well.
+    #[tokio::test]
+    async fn a_reply_that_begins_as_a_cli_still_ends_is_stopped_with_the_app() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = crate::App::headless(folder.path());
+        crate::manage_states(&app);
+        // It goes on for a moment once its input has ended.
+        let mut command = exe().command();
+        if cfg!(windows) {
+            command.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$null = [Console]::In.ReadToEnd(); Start-Sleep -Milliseconds 700",
+            ]);
+        } else {
+            command.args(["-c", "cat >/dev/null; sleep 0.7"]);
+        }
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let slow = Process::new(
+            exe(),
+            command.spawn().unwrap(),
+            "slow".into(),
+            "slow".into(),
+        );
+        let slow = slow.unwrap();
+        let (first, second) = (
+            tokio_util::sync::CancellationToken::new(),
+            tokio_util::sync::CancellationToken::new(),
+        );
+        let (runs, pool) = (app.state::<crate::runner::Runs>(), app.state::<Pool>());
+        runs.adopt("first", "chat", first.clone()).unwrap();
+        let replies = async {
+            first.cancelled().await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            pool.park("chat", slow).await;
+            runs.forget("first");
+            while !pool.is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            runs.adopt("second", "another", second.clone()).unwrap();
+            second.cancelled().await;
+            runs.forget("second");
+        };
+        let both = async { tokio::join!(crate::release_owned_work(&app), replies) };
+        let ended = tokio::time::timeout(Duration::from_secs(60), both).await;
+        assert!(ended.is_ok(), "the second reply was never stopped");
+    }
+
     #[tokio::test]
     async fn account_observer_receives_output_while_parked_without_replaying_chat_lines() {
         use tokio::io::AsyncWriteExt;

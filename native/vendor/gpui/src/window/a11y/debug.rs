@@ -6,6 +6,7 @@
 //! we capture extra info.
 
 use accesskit::{Action, NodeId, TreeUpdate};
+use std::rc::Rc;
 use gpui_util::collections::FxHashMap;
 
 use crate::{Pixels, SharedString, Size};
@@ -55,7 +56,9 @@ pub(crate) struct NodeCreator {
 
 #[derive(Default)]
 pub(crate) struct A11yDebug {
-    last_tree_update: Option<TreeUpdate>,
+    last_tree_update: Option<Rc<TreeUpdate>>,
+    /// The last one that was handed to the platform.
+    handed_over: Option<Rc<TreeUpdate>>,
     last_gpui_focus: Option<NodeId>,
     last_active_descendant: Option<NodeId>,
     /// Monotonic counter incremented on each captured frame, so a re-dump makes
@@ -76,7 +79,7 @@ impl A11yDebug {
         window_title: Option<&SharedString>,
         frame: FrameDebugInfo,
     ) {
-        self.last_tree_update = Some(update.clone());
+        self.last_tree_update = Some(Rc::new(update.clone()));
         self.last_gpui_focus = gpui_focus;
         self.last_active_descendant = active_descendant;
         self.frame_number += 1;
@@ -91,6 +94,18 @@ impl A11yDebug {
             viewport_size: frame.viewport_size,
             scale_factor: frame.scale_factor,
         });
+    }
+
+    /// The last tree was handed to the platform.
+    pub(crate) fn is_handed_over(&mut self) {
+        self.handed_over.clone_from(&self.last_tree_update);
+    }
+
+    /// A node as the tree has it that the platform was handed last, or as the first one that is to be has it.
+    pub(crate) fn known(&self, id: NodeId) -> Option<&accesskit::Node> {
+        let tree = self.handed_over.as_ref().or(self.last_tree_update.as_ref())?;
+        let mut nodes = tree.nodes.iter();
+        nodes.find(|(own, _)| *own == id).map(|(_, node)| node)
     }
 
     #[cfg(debug_assertions)]
@@ -196,6 +211,9 @@ fn node_to_json(
         .collect();
     if !children.is_empty() {
         map.insert("children".into(), json!(children));
+    }
+    if let Some(at) = node.bounds() {
+        map.insert("bounds".into(), json!([at.x0, at.y0, at.x1, at.y1]));
     }
 
     // Provenance (debug builds only), ordered before the accessibility section.

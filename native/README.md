@@ -160,7 +160,11 @@ were drawn; picture a page after dividing it, since margins no longer collapse a
 every chat of a copy of an app's data and holds the slowest to a budget.
 Milliseconds come from `scripts/native-speed.mjs` (the shell in a real window over real chats, a
 part for each action, `--pages` for the pages over a fleet, `--profile` for where the thread was,
-`--heap` for who holds the memory) and
+`--heap` for who holds the memory; `wheel=<how a chat's id begins>` scrolls that chat, `wheel-busy`
+and `busy` have fourteen others reply meanwhile, `news` tells what each thing the window is drawn
+from has drawn as it changes, and `wheel-heard` scrolls while something listens as assistive
+technology does; its `work` is what the window's thread did for each frame, which a full computer
+leaves as it is) and
 `scripts/native-start.mjs` (the app from its process to its chats), and
 `scripts/native-profile.mjs` reads their stacks. What they told and the rules drawn from it are in
 [PERFORMANCE.md](../docs/PERFORMANCE.md), The native window. Reserve the computer for them.

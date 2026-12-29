@@ -1,5 +1,40 @@
 # Verification — 2026-09-08
 
+## Scrolling keeps the pace of the display while other chats work, on 2.0 — 2026-12-29
+
+The user, on the beta 2.0.4 and a 4K display of 240 Hz: "I noticed the app specially on scrolling doesn't feel too smooth, it's like it's running on 30 fps rather than 240, can you investigate that?"
+
+- How it was found: the installed app was watched from outside for 15 minutes, nothing asked of its window. Its thread was busy 23% of the time at rest, about four times a second for over 8 ms at once and up to 672 ms, and while its user scrolled it showed 5 to 170 frames a second, with stalls of 40 to 90 ms. The same showed in the measuring window over a copy of the user's 2,619 chats, whose own chats have what the one measured until then had not: long replies above what is on screen, whose rows are measured as they come into sight, and replies at work whose steps show what they returned. Ruled out: the graphics card, the pace of Windows' compositor, a display that slows down, and Energy saver, which is off on this computer. The window's thread at a higher priority brought nothing that showed beside a full computer, and is as it was.
+- Causes and changes:
+  - Where the beginning of a chat lies is a guess until every row above was laid out, and with each that came into sight it turned out another part of a pixel. All rows in sight lay a hair elsewhere then and were drawn again, with most frames of the wheel. They go by whole pixels from where they were drawn now (`Column::nudges`), and stay where they are while nothing moves.
+  - What each step of a reply's work returned is read as the step comes into sight. An arrival moved a number of the whole reply, by which every row in sight was drawn again: 20 to 30 ms of work, some twenty times in three seconds of scrolling up through a reply at work. It is counted for its call now, and draws that step alone (`work::brings`, `Piece::told_of_work`). A reply was also copied whole each time to look up its pull requests, 2 ms for a long one.
+  - A row that came into sight was drawn twice, once to measure it. It slides from the first now, as long as it comes out no higher than two views.
+  - Pictures, comparisons, tables, documents, plans, answered questions and the cards of pages, screens and pull requests were drawn again with every frame. All that holds no live page or field moves as it was drawn.
+  - Whatever any chat did had every line of the sidebar, the side panel and the line over the message box drawn again, 15 to 30 ms in one frame, several times a second while agents work. Each of them is made again now and drawn only where it shows otherwise, and what is left takes turns while something moves: a quarter of a frame at a time, all of it within a quarter of a second, or 24 frames where those take longer.
+  - The board of the sidebar, the badge and the alerts went over all 2,619 chats through a hash table, seven times for each piece of news. They go over a list that says what is asked of all chats and what changed since when (`model/workspace/rows.rs`).
+  - Once any program reads the window through UI Automation, Windows has it told of the window for good, and nothing slid any more. Whether that was so in the user's app cannot be told from outside. While one scrolls nobody is told now, and views slide; a quarter of a second after that, every two seconds where it goes on, and as another chat or page shows, all of it is told.
+  - GPUI has a window at 30 frames a second while Windows saves energy. Nothing holds it back now.
+- Measured on the reserved computer, 5% busy meanwhile with a check of another chat that waited, over that copy at 4K and 150%, both versions by turns, three times each, the middle one of three. Late are the frames more than half a frame after their turn; the last column counts those of about 900 that kept the thread longer than a frame has:
+
+  | The wheel, up a chat and down again               | Late: before | now  | Longest gap: before | now    | Over 4 ms of work: before | now |
+  | ------------------------------------------------- | ------------ | ---- | ------------------- | ------ | ------------------------- | --- |
+  | a chat with a long reply at work                  | 9.3%         | 0.1% | 13.7 ms             | 8.8 ms | 116                       | 3   |
+  | another                                           | 7.3%         | 0%   | 18.6 ms             | 5.5 ms | 126                       | 12  |
+  | a third                                           | 2.1%         | 0%   | 19.9 ms             | 5.9 ms | 44                        | 6   |
+  | a fourth                                          | 2.5%         | 0%   | 17.4 ms             | 5.8 ms | 55                        | 5   |
+  | a long chat beside fourteen others that reply     | 1.3%         | 0%   | 15.1 ms             | 5.9 ms | 38                        | 18  |
+
+  Beside builds of other chats that had the whole processor for seven minutes, four times each: 99% of the gaps within 9 to 20 ms where they took 17 to 35, and still 15 to 24% of the frames late, before 14 to 44%. There a thread waits for its turn however little it has to do. In a calmer hour of the same night, late were 1.8 to 3.1%, before 12 to 17%.
+- Rows can lie up to one pixel of the display from where they lay before. That aside, all 179 places of the pictures are as they were in the look one starts with, and 193 in the seven others, but for the edge of a small picture in a dozen, by a few of 255 steps. With the change of the rows alone taken out 170 of the 179 were the same to the pixel.
+- Tests: twenty-five new ones, over the window, its column, the lists, the panel, the markup and the fork. Each fix was taken out by a switch in one build and one of them failed for it, 25 times in all. The column's simulated readers went on for 6,000 sessions each. One older test, which copies a whole chat, drew the column once more with each look at it and passed by luck: rows hopped by a pixel meanwhile, which hid that. They stay now, and the check knows of a copy in progress.
+- All 2,288 tests of `native` pass, 25 opt-in ones ignored, with 33 of its markup and GPUI's own 683 over the fork (its wgpu renderer, which this does not touch, ended once in eight runs beside a full computer); `cargo fmt --check`; Clippy with warnings denied on every target, with the speed check and as a Mac builds it; the unit tests that read these pages.
+- In real windows, on a desktop nobody sees: `native-web-smoke` with `whole`, `returns`, `colors`, `pages`, `made`, `chat`, `opens` and `files`, `native-window-smoke`, `native-composer-smoke` and `native-follow-smoke`, over a real reply of Haiku. `pace` holds every scroll to the display, 0 to 1% late, and finds a window that is drawn whole with every frame, under a dialog too, and a change of theme too slow, as before this change: a drawing of all takes the same work, 14 ms for 17 there.
+- Reviewed by GPT-6.3 Astra at max reasoning, from the request and the diff, and three times more after mends: ten findings, eight, seven and eight, each followed through the code first. Most were about what is told to assistive technology and when, and one would have ended the app. Not reviewed again are the mends of the last look, each with a test. Left as they are:
+  - A key pressed within the quarter of a second in which the side panel waits for its turn does what the window shows at that moment.
+  - Of two chats of one name, one of which takes the other's place in a tab, assistive technology can close the second where it was told of the first.
+  - A tree that was ready just before the wheel turns can go out with the frame after, so with places a frame old.
+- Not exercised: a Mac, and a screen reader.
+
 ## A new chat in a worktree shows as it is sent, on 2.0 — 2026-12-29
 
 The user, on 2026-12-28: "When creating a worktree or a chat, can it be immediate, so it feels more responsive? (you can still create the worktree in the background, and just show it as loading (doesn't even need to show a special status, it should be similar to the booting up a new session))"

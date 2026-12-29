@@ -1,6 +1,6 @@
 // Opt-in real-provider proof that the desktop app records where a reply's time went and shows
-// it (docs/USAGE.md). Run against the isolated QA build of scripts/native-time-report.tauri.json
-// (docs/VERIFICATION.md, 2026-11-24); only that identity's data is changed. Each provider named
+// it (docs/USAGE.md). Run against the isolated QA build of scripts/native-time-report.tauri.json:
+// only that identity's data is changed. Each provider named
 // in the arguments (default: codex claude) runs one real reply that plans two steps and runs a
 // four-second command in the first.
 import assert from 'node:assert/strict';

@@ -55,7 +55,7 @@
   const dark = $derived(appearance.resolved === 'dark');
   // What the pane shows, for its end to name. By then the view of the chat shown next has taken this
   // one's place, or none: reading it there failed, which cut short the drawing of that chat, or left
-  // the window following the view of the chat that was left (2026-12-22, docs/VERIFICATION.md).
+  // the window following the view of the chat that was left (2026-12-22).
   let last: { account: string; url: string; load: string; dark: boolean };
   $effect.pre(() => {
     last = { account: view.account, url: view.page.url, load: view.load, dark };

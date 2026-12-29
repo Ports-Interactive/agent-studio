@@ -185,8 +185,7 @@ window's thread to leaving nothing waiting meanwhile. `pace` holds the window to
 at most 1 frame of 100 late while text scrolls, a dialog blurs a 4K window or a theme changes, and 2
 while visuals or videos come and go. Reserve the computer for it.
 
-**macOS.** It runs on a Mac since 2026-12-29 (a MacBook Air M1 with macOS 26.6.2;
-[VERIFICATION.md](../docs/VERIFICATION.md)). The Command Line Tools are enough to build it, since its
+**macOS.** It runs on a Mac since 2026-12-29 (a MacBook Air M1 with macOS 26.6.2). The Command Line Tools are enough to build it, since its
 shaders are compiled as it starts. Where an Xcode is installed whose license nobody has accepted, set
 `DEVELOPER_DIR=/Library/Developer/CommandLineTools`. What is otherwise there:
 

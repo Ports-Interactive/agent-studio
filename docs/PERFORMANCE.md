@@ -1,6 +1,6 @@
 # Performance
 
-The app freezes whenever one of two threads stays busy: the page's main thread, which runs the Svelte app and Chromium's style and layout, or the native UI thread, which runs synchronous Tauri commands and also handles the window's input. The freezes found on 2026-09-24, 2026-09-26, 2026-10-13, 2026-12-07 and 2026-12-09, and the page that ran out of memory on 2026-11-10, show the patterns to avoid (details in [VERIFICATION.md](VERIFICATION.md)):
+The app freezes whenever one of two threads stays busy: the page's main thread, which runs the Svelte app and Chromium's style and layout, or the native UI thread, which runs synchronous Tauri commands and also handles the window's input. The freezes found on 2026-09-24, 2026-09-26, 2026-10-13, 2026-12-07 and 2026-12-09, and the page that ran out of memory on 2026-11-10, show the patterns to avoid:
 
 - **Saving while a reply streams.** `persist()` copied the whole workspace with `$state.snapshot` and then handed it to a save that serializes it again, and streamed reasoning asked for a save every second. At 16.6 MB that was 18 saves and 2.3 s of blocked main thread in 15 seconds of streaming, with no relay involved at all.
 - **Polls while a reply runs.** A reply in flight excluded its chat's polls from the settled state, so every 2.5 seconds each one downloaded, validated, merged and re-saved the whole workspace even while the reply only waited on a tool call. At 11.6 MB that dropped frames for 4.3 of every 12 seconds and wrote 35 MB of checkpoints.
@@ -133,7 +133,7 @@ Rules:
 - **What a chat needed goes as it is left.** Its text's layouts, its rows and what its work kept go with it (`let_go`), four chats are held whole, and a picture nothing shows goes after a minute.
 - **Lists read chats made light**, without the pages of their artifacts (`"listed": true`, 46 MB for 2,188 chats of 2 GB), which the app keeps beside the chats (`light-chats`, `light_chats.rs`). So does what the app looks out for in them by itself: its first look at the workflows and at the chats agents started read all 2.2 GB one chat after another until 2026-12-25, 57 s in a test's build for which the list of workflows waited, and takes 3.7 s there (`workflows/saved.rs`). It holds the chats agents started light too, and the settings are told to others meanwhile.
 
-Scrolling the owner's own chats at work, measured on 2026-12-29 (docs/VERIFICATION.md), had 2 to 9% of its frames late and gaps of 14 to 20 ms, which none of the chats below showed: 0 to 0.1% and 6 to 9 ms since. Ask it of a chat whose replies are long and at work (`wheel=<how its id begins>`).
+Scrolling the owner's own chats at work, measured on 2026-12-29, had 2 to 9% of its frames late and gaps of 14 to 20 ms, which none of the chats below showed: 0 to 0.1% and 6 to 9 ms since. Ask it of a chat whose replies are long and at work (`wheel=<how its id begins>`).
 
 Measured on 2026-12-23 on the reserved computer over a copy of the owner's 2,188 chats, in a window that fills a 4K display at 150% on a desktop nobody sees, two or three times each. Late are the frames that came more than half a frame after their turn; before is 2.0 without the rules above, and 1.x is its page in Edge. The last two columns say how much of its time the window's thread worked.
 

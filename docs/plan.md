@@ -73,15 +73,58 @@ Found on the way and mended by nobody. Most were seen in December 2026: look whe
   beside hundreds of tests. Count from its first output.
 - `scripts/native-web-smoke.mjs files`: 250 ms from a press to a video's picture, while another program holds the graphics card.
 - `scripts/native-window-smoke.mjs` stops at a menu that assistive technology is not told of, on a full computer.
-- Unit tests that start programs run past their five seconds on a full computer: `--testTimeout=60000` tells that from a fault.
+- Unit tests that start programs, and those that read the whole source, as `performance-guards.test.ts` (1 s alone, 5 to 8 s beside builds), run
+  past their five seconds on a full computer: `--testTimeout=60000` tells that from a fault.
 
 **Left as they are, with a review that named them**
 
+Rare, mostly older than the change whose review found them, and here so that the next review need not find them again.
+
+- **Sync and the relay:** a queued message can reach the computer that runs its chat before the account or model that was changed with it; 64
+  chats that wait for an image nobody here has, or one above 48 MB, hold back what else would be sent; settings changed during a first sync wait
+  for its end; Stop from another device reaches only replies asked for through the relay.
+- **Replies:** one that another turn follows within a second has no last reading of its account; a message that takes a waiting reply over and is
+  refused at the limit in that moment leaves its chat without a plan to go on; a chat moved to another account whose first reply there was
+  stopped before it began takes a message for the old account's session; a CLI that stops reading while it is written to hears no Stop.
+- **After a restart:** a reply that begins in the last moment before it is cut off as any other; a chat that saved for it can still be woken by its
+  own Monitor, and is told and waited for again.
+- **Worktrees:** one reached by hand through its real path is not known to be in use; two devices that act on one within the same moment.
+- **Artifacts and panels in 2.0:** a reply of another computer does not say which publish asked to be opened, nor their order; the panel over a
+  narrow page and the one beside a wide one are closed each for itself; where all chats share one panel, a file opened beside one chat keeps
+  another's artifact away.
+- **The sidebar of 2.0:** within the 180 ms in which rows slide a press may miss its row; a line whose chat goes during a drag is blank.
+- **The chat of 2.0:** text shown as it grows can be chosen from the line before for a frame or two; under 200 pixels of width a time leaves its
+  step's heading; whoever goes to another chat before their message shows is followed there slowly; a grouped label with a part in red can wrap
+  with room to spare.
+- **Marks and names:** a phone's row of a comparison goes by its first run alone; a session in a terminal with the very name of a chat is taken
+  for that chat; the badge is blurred on a second display of another scale until the next count.
+- **Reservations:** a Codex build whose question ran out of time holds no memory; what a sub-agent sends to the background after a message took
+  over its reply is followed by nobody.
+- **Workflows:** after a conflict the page's engine can leave an agent running which the app's does not, and a template writes an object's keys
+  sorted in the app and as they came in the page.
+- **On a Mac:** Stop ends a CLI that ignores it, but not a command that runs in a group of its own.
+- The core's own tests do not build on Linux (`wsl.rs`). Emphasis in Geist shows upright, since its italics are not bundled.
 - A chat's context (`context_history`): a record whose earlier lines were changed by hand is not read again until the app starts; two scripts of
   Codex that run at once are both called after the later one.
 - What agents are told (`context_files`): a file replaced by one as large and of the very same time counts as the same; between the last look at
   a file and its writing another program may still write it; the chats of all proposals share one folder, so one's script could change another's
   copies; instructions further down that git does not track are not found.
+
+**Never tried**
+
+What only tests, stand-ins or a hidden desktop have shown. Whoever has the thing at hand looks at it there once.
+
+- **A Mac:** 2.0 ran there first on 29 December 2026, on one MacBook with macOS 26. Never tried on it: alerts, a real reply from the check's own
+  login, a real touchpad, Split View, sleep, 2.0 installed over 1.x, an Intel Mac, an older macOS.
+- **2.0 on Linux;** a touch screen; a real screen reader; a second taskbar.
+- **A real iPhone** with most of what reaches the phone since December: WebKit on Windows stood for it.
+- **A real restart** of the computer by the app, and what Windows says to an app then.
+- The MSI of 2.0 over an installed 1.x MSI. A pull request changed on GitHub from the window.
+- **Another real computer over the real relay** for: what a chat's context holds, all that agents are told, skills and memories, live output of a
+  command, a started chat there.
+- **Codex and Gemini** in the restart's dialog, as agents of a workflow, and in a reply another device asks for. An orchestrator on a real model with
+  the app as its engine. A webhook and a Watch trigger's command on a real computer.
+- A real usage limit reached and reset, and a real compaction of an idle chat, in 2.0.
 
 ## Chosen by an agent, never confirmed
 

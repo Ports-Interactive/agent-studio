@@ -1,6 +1,6 @@
 // Opt-in real-provider proof of chats that start on a branch or in a git worktree
-// (docs/WORKTREES.md). Run against the isolated QA build of scripts/native-chat-worktrees.tauri.json
-// (docs/VERIFICATION.md, 2026-12-06); only that identity's data and disposable repositories change.
+// (docs/WORKTREES.md). Run against the isolated QA build of scripts/native-chat-worktrees.tauri.json:
+// only that identity's data and disposable repositories change.
 // With the Codex login: a chat starts in a worktree made from another branch, a second one puts
 // the folder on that branch with its changes stashed, the first one's worktree is removed and made
 // again for its next reply, and it goes for good when its chat is deleted. A managed WSL

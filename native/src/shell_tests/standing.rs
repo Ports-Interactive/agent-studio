@@ -203,6 +203,8 @@ fn a_page_beside_the_chat_shows_until_the_next_place_does(cx: &mut TestAppContex
     }
     let (staged, cx) = open(chats_of(chats, json!({})), at("one"), cx);
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1500.), gpui_kit::px(900.)));
+    // As on Windows, whose window alone has claude.ai's pages in it yet.
+    cx.update(|_, cx| panels::SidePanels::of(cx).update(cx, |sides, _| sides.shows_sites = true));
     let mut tour = Tour::new(cx);
     for (chat, id) in [("notes", ids[1]), ("report", ids[0])] {
         passes_by(&PLAIN, tour.cx);

@@ -1,4 +1,4 @@
-//! Workflow tools (docs/WORKFLOWS.md): SDK tools of Claude's agent_studio server and Codex
+//! Workflow tools: SDK tools of Claude's agent_studio server and Codex
 //! dynamic tools that build, run, read, pause and stop workflows, and for a dynamic workflow's
 //! orchestrator, drive it. The host only checks that a call is the conversation's own (Claude's
 //! registered parent tool use, Codex's parent thread, in no namespace or Agent Studio's own

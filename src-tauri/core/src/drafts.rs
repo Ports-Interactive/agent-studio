@@ -1,7 +1,8 @@
 //! Unsent composer drafts saved on this device. The window also sends them to the relay's drafts
 //! store, which shows them on the workspace's other devices (relay/drafts.ts); they are never part
-//! of the workspace, its exports, or its sync. They name the images attached to them, which stay
-//! on this device, in its image store (chat_images.rs).
+//! of the workspace, its exports, or its sync. They name the images attached to them, whose bytes
+//! are in this device's image store (chat_images.rs) for as long as a draft names them, and in the
+//! relay's for the other devices.
 use std::{collections::HashSet, io::Write, path::Path, sync::Mutex};
 
 const FILE: &str = "drafts.json";

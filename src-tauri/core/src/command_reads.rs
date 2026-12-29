@@ -11,6 +11,7 @@
 //!
 //! The page tells the same, statement by statement: `command_reads/cases.json` holds the two
 //! to one another. Change them together.
+//! In doubt it is a command: docs/decisions/commands-that-only-read.md.
 mod reader;
 mod scripts;
 mod shell;

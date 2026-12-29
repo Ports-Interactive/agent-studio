@@ -11,7 +11,7 @@
 //! window's order of its chats does not know of, and for the replicated settings, which come with
 //! every change it asks for.
 //!
-//! Each interface the app serves keeps a view of its own (docs/RUST-MIGRATION.md, ticket 11): what
+//! Each interface the app serves keeps a view of its own (docs/decisions/one-core.md): what
 //! another interface changes reaches it as what the sync saves does, so two that hold the chats at
 //! once each merge their changes with the other's rather than write over them.
 use super::{chats, json::same, settings};

@@ -1,4 +1,4 @@
-// What the native window's port of the look (native/src/look, docs/MIGRATION-2.0.md, ticket 3) is
+// What the native window's port of the look (native/src/look) is
 // compared with: the built-in themes, which it reads from here, and the tokens 1.x works out for
 // them. Recorded in the port's folder, where a change of themes.ts shows as a difference:
 //   UPDATE_NATIVE_LOOK=1 npx vitest run src/lib/native-look.test.ts

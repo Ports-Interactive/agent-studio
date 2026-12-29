@@ -30,7 +30,7 @@ export const chatEventLabels = {
 } as const;
 
 /**
- * What the workflow graph shows (docs/WORKFLOWS.md): a card per step, plan task, agent or
+ * What the workflow graph shows: a card per step, plan task, agent or
  * question, with its state, and the connections between them. A run's cards read their chats'
  * live state, so an agent's card says what it does now.
  */

@@ -3,6 +3,9 @@
 //! process is the chat's that started it (`jobs`), Agent Studio's own, the system's (Windows'
 //! services, outside the signed-in session; Linux's kernel threads) or the user's. Readings stay
 //! in memory; only a report's totals are kept.
+//!
+//! How busy a chat's work is only Windows' jobs tell, and a script inside WSL. So on Linux no work ever
+//! reads as idle, and macOS is not read at all: a window there waits for whatever other chats run.
 use super::jobs::{Ancestor, Members};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};

@@ -49,7 +49,7 @@ import { exhaustedUntil } from './workflow-usage';
 import type { PutResult } from './workflow-store';
 
 /**
- * The workflow engine (docs/WORKFLOWS.md). One desktop page drives each active run, the one
+ * The workflow engine. One desktop page drives each active run, the one
  * holding its lease (src/lib/workflow-client.svelte.ts), through a `RunDriver`: it keeps the run
  * in memory, advances it on every tick and writes it back with compare-and-set, merging what
  * others wrote meanwhile. Everything a run does to chats, accounts, screens and computers goes
@@ -95,8 +95,9 @@ export type CommandOutcome = {
   interrupted: boolean;
 };
 /**
- * A command that waits at its computer's reservations gate before it starts (docs/RESERVATIONS.md):
- * `computer` while a measurement holds it, `build` for a build slot, `room` for memory to run in.
+ * A command that waits at its computer's reservations gate before it starts
+ * (docs/promises/reservations.md): `computer` while a measurement holds it, `build` for a build
+ * slot, `room` for memory to run in.
  */
 export type CommandWait = { waiting: string };
 /** What a Command step's card says while its job waits at the reservations gate. */
@@ -122,8 +123,8 @@ export interface WorkflowHost {
   /**
    * Ends a chat's parked CLI process; its next message resumes its session. `closed`: its run is
    * done with it, so what its work held on its computer goes too (its lease folder, the turns it
-   * held or waited for, its place on a merge train; docs/RESERVATIONS.md), which it keeps between
-   * its replies while the run goes on.
+   * held or waited for, its place on a merge train; docs/promises/reservations.md), which it keeps
+   * between its replies while the run goes on.
    */
   releaseChat(conversationId: string, closed?: boolean): void;
   /** Moves a chat's next replies to another account of its agent. */
@@ -474,8 +475,8 @@ export class RunDriver {
   /**
    * Lets go of the chats of a run that ended: their processes, and what the work of the chats it
    * started held on their computers, which they keep between their replies while the run goes on
-   * (docs/RESERVATIONS.md). An orchestrator's chat, and a chat of yours a dynamic workflow wrote
-   * to, stay yours and keep theirs.
+   * (docs/promises/reservations.md). An orchestrator's chat, and a chat of yours a dynamic workflow
+   * wrote to, stay yours and keep theirs.
    */
   closeChats() {
     for (const agent of this.run.agents)

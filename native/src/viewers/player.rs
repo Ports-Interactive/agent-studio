@@ -1,4 +1,4 @@
-//! A sound as the design has it (docs/REVAMP.md, Chat): what plays it, how far it is in a wave, and its
+//! A sound as the design has it: what plays it, how far it is in a wave, and its
 //! time. One strip shows it in the chat, in the panel and in the viewer. The wave is drawn of the
 //! sound's name, not of what is heard: it says how far the sound is, and is what moves that.
 use super::{

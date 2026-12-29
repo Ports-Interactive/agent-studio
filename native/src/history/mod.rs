@@ -1,4 +1,4 @@
-//! What a chat was (docs/MIGRATION-2.0.md, ticket 16): rewinding and forking it, taking back the files a
+//! What a chat was: rewinding and forking it, taking back the files a
 //! reply edited, and importing chats of other apps.
 mod acts;
 mod forks;

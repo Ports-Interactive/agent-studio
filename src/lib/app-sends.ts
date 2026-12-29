@@ -1,8 +1,8 @@
 /**
- * The messages this window asks this computer's app to send (src-tauri/core/src/sends.rs, ticket 5 of
- * docs/RUST-MIGRATION.md): the app adds a message and the reply that answers it to the chat as it is
- * saved, starts the reply and answers at once, and the window follows the reply by its run. The app
- * sends queued messages, goes on after usage limits and compacts idle chats by itself.
+ * The messages this window asks this computer's app to send (src-tauri/core/src/sends.rs,
+ * docs/decisions/one-core.md): the app adds a message and the reply that answers it to the chat as
+ * it is saved, starts the reply and answers at once, and the window follows the reply by its run.
+ * The app sends queued messages, goes on after usage limits and compacts idle chats by itself.
  *
  * The window shows both at once, by the ids it gives them, and leaves them out of its changes of the
  * chat until the app answers (`createWithheld`), so they reach the saved chat once, from the app, and

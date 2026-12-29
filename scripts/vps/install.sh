@@ -7,7 +7,7 @@
 #
 # The relay service, its data, pairing configuration, releases and downloads stay unchanged. The
 # updater sets up the server's host with the next release it activates (AGENT_STUDIO_HOST_*
-# below), and installs betas too with AGENT_STUDIO_CHANNEL=beta. See docs/DEPLOYMENT.md.
+# below), and installs betas too with AGENT_STUDIO_CHANNEL=beta. See docs/standards/vps.md.
 set -euo pipefail
 source="$1"
 config="$2"

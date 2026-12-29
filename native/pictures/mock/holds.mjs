@@ -1,7 +1,7 @@
-// A chat of fourteen replies for the tab Context of the side panel (docs/REVAMP.md): what its context held along them, as
-// its computer tells of the record its CLI keeps, and the skills, memories and instructions they used. The design's own page
-// has none of it, so the window alone is pictured (window.mjs); how it looks was picked on 2026-12-28 from a page of ways
-// drawn over real chats.
+// A chat of fourteen replies for the tab Context of the side panel (docs/standards/native-window.md): what its context
+// held along them, as its computer tells of the record its CLI keeps, and the skills, memories and instructions they
+// used. The design's own page has none of it, so the window alone is pictured (window.mjs); how it looks was picked on
+// 2026-12-28 from a page of ways drawn over real chats.
 const FOLDER = 'C:\\Projects\\tidepool';
 const HOME = 'C:\\Users\\keeper\\.claude';
 const KEPT = `${HOME}\\projects\\C--Projects-tidepool\\memory`;

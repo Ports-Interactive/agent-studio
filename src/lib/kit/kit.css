@@ -1,4 +1,4 @@
-/* The parts screens and visuals are made of (docs/SCREENS.md, The kit): the same for every page an
+/* The parts screens and visuals are made of (docs/decisions/one-kit-for-screens-and-visuals.md): the same for every page an
    agent makes, in the look of whoever reads it. kit.js draws those that need measuring.
 
    Each rule weighs one class and no more, so that whatever a page says of a part itself wins, while

@@ -1,7 +1,7 @@
-// The kit screens and visuals are made with (docs/SCREENS.md, The kit): the parts in kit/kit.css, the
-// drawings of kit/kit.js as the global `kit`, and its icons, which a page that uses any of it starts
-// with, in the reader's own look. Nothing of it reaches a page made without it, whose own names stay
-// its own.
+// The kit screens and visuals are made with (docs/decisions/one-kit-for-screens-and-visuals.md): the
+// parts in kit/kit.css, the drawings of kit/kit.js as the global `kit`, and its icons, which a page
+// that uses any of it starts with, in the reader's own look. Nothing of it reaches a page made
+// without it, whose own names stay its own.
 import { textSizes, type AppearanceSettings } from './appearance-settings';
 import { fontStack } from './fonts';
 import type { ThemeLook, ThemeMode } from './themes';

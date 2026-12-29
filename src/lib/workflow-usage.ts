@@ -3,7 +3,7 @@ import { resetTime, visibleLimits, type UsageSnapshot } from './usage';
 import { quotaPace } from './pace';
 
 /**
- * Usage as workflows read it (docs/WORKFLOWS.md): an account at a limit makes its agents wait
+ * Usage as workflows read it: an account at a limit makes its agents wait
  * until the limit resets, and never stops a workflow. Limits come from the readings the chat's
  * usage bars show, and from Claude's own refusal over an account-wide limit.
  */

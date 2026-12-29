@@ -1,5 +1,5 @@
 // Opt-in check, in a real window, that the page reaches the app only through its one interface API
-// (docs/RUST-MIGRATION.md, ticket 11; src-tauri/core/src/api.rs): the window hands each call the
+// (docs/decisions/one-core.md; src-tauri/core/src/api.rs): the window hands each call the
 // page makes to the API by its name and as the page sent it (src-tauri/src/forward.rs), and keeps a
 // command only for what only a window has (src-tauri/src/surface.json). It watches every call the
 // page makes, through a reload, and checks each is one or the other; that calls read and act, with

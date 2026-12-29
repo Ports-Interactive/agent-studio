@@ -1,4 +1,4 @@
-//! A 3D model as the window shows it (docs/REVAMP.md, Chat): on its ground, over a bar of what can be done
+//! A 3D model as the window shows it: on its ground, over a bar of what can be done
 //! with it, in the chat, in the viewer and in a comparison, or the pictures another computer drew of it,
 //! which a drag or the arrows turn through.
 use super::{

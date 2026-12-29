@@ -1,5 +1,5 @@
 // CHANGELOG.md lists each release, newest first. Settings → About shows it, and each GitHub
-// release uses its section as notes. See docs/UPDATES.md.
+// release uses its section as notes. See docs/standards/releases.md.
 //
 //   ## 0.2.1 - 2026-09-24
 //

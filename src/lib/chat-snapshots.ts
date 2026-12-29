@@ -5,10 +5,10 @@
  * A conversation holds everything its replies recorded, and a long one runs to megabytes: the
  * largest here on 2026-10-13 held 10,038 calls in 9.8 MB. While a reply ran in it, every relay
  * poll validated all of it again, compared whole copies as JSON text and wrote all of it for the
- * upload, 430 ms of blocked page each time (docs/PERFORMANCE.md). A reply changes its own message
- * and a few of its calls between two polls, so a copy made here costs what changed: the rest is
- * the same objects as before, which a comparison passes over at once (`jsonEqual`) and whose
- * bytes are already written (src/lib/chat-bytes.ts).
+ * upload, 430 ms of blocked page each time (docs/standards/performance.md). A reply changes its own
+ * message and a few of its calls between two polls, so a copy made here costs what changed: the
+ * rest is the same objects as before, which a comparison passes over at once (`jsonEqual`) and
+ * whose bytes are already written (src/lib/chat-bytes.ts).
  *
  * A copy equals `conversationSchema.parse(conversation)`, the detached and validated form the
  * sync code has always read. It reuses:

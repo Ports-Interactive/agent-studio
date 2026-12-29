@@ -1,7 +1,8 @@
 /**
- * The workspace's workflow store on the relay (docs/WORKFLOWS.md): definitions and runs that
- * every device of the workspace reads and writes, kept in the workspace's own data directory so
- * a run goes on while any one computer is off. The store itself is src/lib/workflow-store.ts.
+ * The workspace's workflow store on the relay (docs/decisions/workflows-outside-chats.md):
+ * definitions and runs that every device of the workspace reads and writes, kept in the workspace's
+ * own data directory so a run goes on while any one computer is off. The store itself is
+ * src/lib/workflow-store.ts.
  */
 import {
   closeSync,
@@ -239,12 +240,12 @@ function signedWith(secret: string, body: Buffer, header: string | undefined) {
 }
 
 /**
- * Starts a run of the workflow whose webhook trigger a request names (docs/WORKFLOWS.md): the
- * stores of the workspaces are searched for it, the secret must match, and the run is recorded as
- * pending, for a computer that runs the workflow to build from the workflow and drive. `read`
- * reads the request's body only once it is known to be the webhook's. A trigger with a signing
- * secret takes only bodies signed with it, and a delivery its sender names (`X-GitHub-Delivery`)
- * starts one run however often it is sent.
+ * Starts a run of the workflow whose webhook trigger a request names
+ * (docs/decisions/workflows-outside-chats.md): the stores of the workspaces are searched for it,
+ * the secret must match, and the run is recorded as pending, for a computer that runs the workflow
+ * to build from the workflow and drive. `read` reads the request's body only once it is known to be
+ * the webhook's. A trigger with a signing secret takes only bodies signed with it, and a delivery
+ * its sender names (`X-GitHub-Delivery`) starts one run however often it is sent.
  */
 export async function startFromHook({
   stores,

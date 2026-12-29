@@ -1,5 +1,6 @@
-// A command that prints while it runs, in the chat whose reply is at work, on both sides of a picture (docs/REVAMP.md):
-// the page's own running command (dump.mjs), and the window's, whose computer answers what came so far (window.mjs).
+// A command that prints while it runs, in the chat whose reply is at work, on both sides of a picture
+// (docs/standards/native-window.md): the page's own running command (dump.mjs), and the window's,
+// whose computer answers what came so far (window.mjs).
 
 /** What it prints in all, of which so much is there. */
 const LINES = [

@@ -5,9 +5,10 @@
 //! Both CLIs give it anyway: Claude Code writes what a shell command prints to a file of its own as
 //! it is printed, and Codex sends it as it comes. So it costs the agent no token, and the command
 //! nothing: its output goes into a file or to its CLI whether or not somebody looks, and a reader
-//! here only reads along (docs/PERFORMANCE.md). A file is read while somebody has its command open
-//! and never otherwise. What a command that ended printed is its result, as ever (`tool_output`),
-//! and nothing of this is saved with a chat, synced, exported or replayed.
+//! here only reads along (docs/decisions/reading-along-with-a-command.md). A file is read while
+//! somebody has its command open and never otherwise. What a command that ended printed is its
+//! result, as ever (`tool_output`), and nothing of this is saved with a chat, synced, exported or
+//! replayed.
 use crate::{
     protocol::activity::{terminal_text, ToolActivity},
     tool_output::whole::exited,

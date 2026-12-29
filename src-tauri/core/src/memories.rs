@@ -123,7 +123,9 @@ pub fn is_list(path: &str) -> bool {
 }
 
 /// Whether a file is a memory: one of a memory folder, or a CLAUDE.md or CLAUDE.local.md, which
-/// Claude Code loads as memory wherever it is (`memoryFile` in src/lib/file-changes.ts).
+/// Claude Code loads as memory wherever it is (`memoryFile` in src/lib/file-changes.ts). A folder its user
+/// set for Claude Code (`autoMemoryDirectory`) is not known as one: what is written there counts among
+/// the files.
 pub fn is_memory(path: &str) -> bool {
     // Every file of every edit is asked after, and nearly none has either word.
     let holds = |word: &[u8]| {

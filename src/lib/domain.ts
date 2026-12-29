@@ -189,10 +189,10 @@ export const preferencesSchema = z.object({
   // device only.
   idleCompactTokens: z.number().int().positive().optional(),
   // The folders whose new chats start in a worktree of their own, as last chosen there, by
-  // `locationKey` (docs/WORKTREES.md). On this device only.
+  // `locationKey`. On this device only.
   worktreeFolders: z.array(z.string()).optional(),
   // The branch last chosen for a new chat in each folder, by `locationKey`, which the next ones
-  // there start from (docs/WORKTREES.md). On this device only.
+  // there start from. On this device only.
   branchByFolder: z.record(z.string(), lastBranchSchema).optional(),
 });
 export type Preferences = z.infer<typeof preferencesSchema>;
@@ -498,7 +498,7 @@ export const workspaceSchema = z.object({
   pins: pinsSchema.optional(),
   // The order the reader gave the sidebar's chats, folders and computers.
   sidebarOrder: sidebarOrderSchema.optional(),
-  // Tasks sent as several runs side by side, each a chat of its own (docs/COMPARISONS.md).
+  // Tasks sent as several runs side by side, each a chat of its own.
   comparisons: comparisonsSchema.optional(),
   // Messages waiting for their chat's running reply, which the computer running it sends.
   queuedMessages: queuedMessagesSchema.optional(),
@@ -622,7 +622,7 @@ export type RunRequest = {
   // in place of a turn of its own.
   goal?: GoalAction;
   review?: ReviewRequest;
-  // The mission this conversation orchestrates (docs/WORKFLOWS.md), which gives it the mission
+  // The mission this conversation orchestrates, which gives it the mission
   // tools; part of the parked process's identity.
   mission?: { runId: string; role: 'orchestrator' };
   // A static workflow's assistant, which reads and saves its workflow before every change, so a

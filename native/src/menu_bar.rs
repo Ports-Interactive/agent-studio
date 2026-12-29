@@ -1,7 +1,7 @@
-//! The menu bar every app has on macOS (docs/BACKGROUND.md), with what Tauri gives 1.x there: About, the system's
-//! services, Hide and Quit, Edit for fields and chosen text, and what one does to a window. An item shows
-//! the key that is bound to the same action, the one Customize gave it among them. What is on other systems
-//! above a window is its own head alone.
+//! The menu bar every app has on macOS (docs/promises/desktop.md), with what Tauri gives 1.x there: About,
+//! the system's services, Hide and Quit, Edit for fields and chosen text, and what one does to a window. An
+//! item shows the key that is bound to the same action, the one Customize gave it among them. What is on
+//! other systems above a window is its own head alone.
 use crate::{
     frame::keys::{Does, Pressed},
     identity::PRODUCT_NAME,

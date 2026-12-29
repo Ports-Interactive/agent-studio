@@ -1,5 +1,5 @@
 // Opt-in check, in a real build, of the app sending a chat's messages itself
-// (docs/RUST-MIGRATION.md, ticket 5; src-tauri/core/src/sends.rs): the window asks it to send one,
+// (docs/decisions/one-core.md; src-tauri/core/src/sends.rs): the window asks it to send one,
 // queues another behind the reply and then holds no page at all, and the app sends the queued one
 // once that reply ends. The window shows both once it loads again.
 //

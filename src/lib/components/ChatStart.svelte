@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Where a new chat in a git repository starts (docs/WORKTREES.md): the branch, and whether the
+  // Where a new chat in a git repository starts: the branch, and whether the
   // chat works in a worktree of its own or in the folder itself. One button in the composer's row,
   // where Claude's desktop app has Worktree, opens both: the branches, with Worktree below them.
   import { FolderGit2, GitBranch } from '@lucide/svelte';

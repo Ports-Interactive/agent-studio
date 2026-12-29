@@ -1,11 +1,12 @@
-// Screens in the native app (docs/SCREENS.md), against the installed CLIs. Each provider gets an
-// isolated account whose profile receives a local stdio probe server through MCP management; a
-// screen of that account calls the probe's tools, declared or not, at once, through manage_screen
+// Screens in the native app (docs/promises/screens.md), against the installed CLIs. Each provider
+// gets an isolated account whose profile receives a local stdio probe server through MCP management;
+// a screen of that account calls the probe's tools, declared or not, at once, through manage_screen
 // and from the screen's own page. A PowerShell action runs as a job whose output arrives as it
 // prints, which a stop ends; a screen's page stays loaded while Settings shows. When this
 // computer has a WSL distribution, a bash command runs there, and the distribution's MCP servers
 // are listed as a Windows screen reaches them (with SCREENS_QA_WSL_CALL=server/tool, that tool is
-// called there). Build and launch scripts/native-screens-mcp.tauri.json first (CDP 19891).
+// called there). Build and launch scripts/native-screens-mcp.tauri.json first (CDP 19891). An earlier
+// run left screens of the same names: remove that build's app data folder before the next.
 import assert from 'node:assert/strict';
 import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';

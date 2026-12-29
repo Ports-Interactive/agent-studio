@@ -1,7 +1,9 @@
 //! The icon a linked site serves for itself, read on the computer showing the reply so links
 //! can carry their site mark the way a browser shows one. Only bounded image bytes cross IPC,
 //! as a data URL, and readings stay in memory: no link, page or icon reaches the workspace,
-//! exports or the relay, and nothing but the icon addresses of the origin itself is requested.
+//! exports or the relay. Requested are the `/favicon.ico` of the origin and, without one, the beginning
+//! of its front page and up to three icons it names, which may lie on another host. Unlike the relay
+//! (relay/icons.ts) this refuses no address of the own network.
 use base64::Engine;
 use std::{
     collections::HashMap,

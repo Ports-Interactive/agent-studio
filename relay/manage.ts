@@ -1,3 +1,10 @@
+/**
+ * Workspaces from the server itself, for when nobody can administer them from the app: run it as the
+ * relay's own user with its AGENT_STUDIO_RELAY_DATA, while the relay runs. `role owner admin` gives the
+ * administration back to the first workspace, whose key only the relay's environment holds: changing
+ * that one signs out its devices alone. `create` and `rotate` print a key, so keep them out of logs.
+ * In Docker: `docker compose -f relay/compose.yml exec relay node relay/manage.ts list`.
+ */
 import { resolve } from 'node:path';
 import {
   createWorkspace,

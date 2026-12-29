@@ -7,7 +7,8 @@
 //! itself: whether the window was in front, how long since anyone used the keyboard or pointer,
 //! and how long the window thread took to answer. The record is written to `diagnostics/` when the
 //! app quits and whenever the window is built again, and a window that stops drawing while it is
-//! in front and in use is built again (watchdog.rs, window_recovery.rs). See docs/DIAGNOSTICS.md.
+//! in front and in use is built again (watchdog.rs, window_recovery.rs). See
+//! docs/standards/diagnostics.md.
 use serde::{Deserialize, Serialize, Serializer};
 use std::{collections::VecDeque, time::Duration};
 

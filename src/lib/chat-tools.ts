@@ -18,8 +18,8 @@ import { exhaustedUntil, usageReport } from './workflow-usage';
 /**
  * The tools an agent starts other chats with (src-tauri/core/src/providers/chat_calls.rs), as the
  * window of the computer running the agent answers them: which account, model, reasoning and folder
- * a chat starts with, what came of it, and what can be started (docs/CAPABILITIES.md, Chats agents
- * start). Only the chats an agent started itself are its to read, message or stop.
+ * a chat starts with, what came of it, and what can be started (docs/promises/agents-and-chats.md).
+ * Only the chats an agent started itself are its to read, message or stop.
  */
 
 export const chatTools = [

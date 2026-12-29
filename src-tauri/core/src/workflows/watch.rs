@@ -1,11 +1,11 @@
-//! Watch triggers and overlapping runs (docs/WORKFLOWS.md), as src/lib/workflow-watch.ts has them. A
+//! Watch triggers and overlapping runs, as src/lib/workflow-watch.ts has them. A
 //! Watch trigger runs a command every so often on the computer that runs its workflow's triggered
 //! runs, reads the list of items it prints and starts a run for each item that is new or changed
 //! since the last look. What it saw, the runs each trigger started and the events waiting for an
 //! earlier run to end are kept on that computer (`Memory`, app data `workflows/triggers.json`), so
 //! a restart compares with what it saw before and changes made while it was off still start runs.
-//! The window kept that file until ticket 7 of docs/RUST-MIGRATION.md, so a version is written as it
-//! wrote it, to the byte (`js::json`).
+//! The window kept that file before the app took it over (docs/decisions/one-core.md), so a version
+//! is written as it wrote it, to the byte (`js::json`).
 use super::{
     js,
     model::{self, Overlap, RunStatus, Slot},

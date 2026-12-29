@@ -11,7 +11,7 @@ import { generalCall, statusWait, type StoreAccess } from './workflow-tools';
 import { newMission, staticRun, type RunDriver, type WorkflowHost } from './workflow-engine';
 import { testHost } from './workflow-test-host';
 
-// The general workflow tools as an agent calls them (docs/WORKFLOWS.md), on a store in memory.
+// The general workflow tools as an agent calls them, on a store in memory.
 function setup() {
   let now = Date.parse('2026-10-19T12:00:00Z');
   const docs = new Map<string, { body: unknown; revision: number; kind: string }>();

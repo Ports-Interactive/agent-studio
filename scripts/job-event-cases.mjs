@@ -1,6 +1,6 @@
 // Records which events a relay request keeps of a reply by the window's rules (`retainRunEvent` in
 // src/lib/activity.ts), for the app's port of them to be compared with
-// (src-tauri/core/src/devices/differential_tests.rs, docs/RUST-MIGRATION.md):
+// (src-tauri/core/src/devices/differential_tests.rs, docs/decisions/one-core.md):
 //
 //   node scripts/job-event-cases.mjs <cases.jsonl>
 //   JOB_EVENT_CASES=<cases.jsonl> cargo test -p agent-studio-core devices::differential -- --ignored

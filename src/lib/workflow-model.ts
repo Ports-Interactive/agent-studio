@@ -2,10 +2,10 @@ import { z } from 'zod';
 import { locationSchema, providerIds, reasoningSchema } from './domain.ts';
 
 /**
- * Workflows (docs/WORKFLOWS.md): static workflows, graphs of steps you or an agent draw, and
- * dynamic workflows, which an orchestrator agent manages. Both are documents of the workflow store
- * (src/lib/workflow-store.ts), never of the workspace. This module is shared with the relay, so
- * it imports with extensions and keeps to what Node's type stripping runs.
+ * Workflows (docs/promises/workflows.md): static workflows, graphs of steps you or an agent draw,
+ * and dynamic workflows, which an orchestrator agent manages. Both are documents of the workflow
+ * store (src/lib/workflow-store.ts), never of the workspace. This module is shared with the relay,
+ * so it imports with extensions and keeps to what Node's type stripping runs.
  */
 
 const uuid = z.string().uuid();
@@ -68,9 +68,9 @@ const target = {
   conversationId: z.string().default(''),
 };
 /**
- * What a Command step or a Watch trigger runs (docs/WORKFLOWS.md): a script as written, never a
- * template, so nothing a run reads becomes shell code; a Command step's values reach it only as
- * environment variables, `PARAM_<NAME>`.
+ * What a Command step or a Watch trigger runs (docs/promises/workflows.md): a script as written,
+ * never a template, so nothing a run reads becomes shell code; a Command step's values reach it
+ * only as environment variables, `PARAM_<NAME>`.
  */
 export const shells = ['bash', 'powershell'] as const;
 const commandShape = {

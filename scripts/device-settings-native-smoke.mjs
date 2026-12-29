@@ -1,5 +1,5 @@
 // Opt-in check, in a real build, that this device's settings live in app data
-// (docs/RUST-MIGRATION.md, ticket 10; src-tauri/core/src/device_settings.rs): what an earlier release
+// (docs/decisions/one-core.md; src-tauri/core/src/device_settings.rs): what an earlier release
 // kept in WebView2's storage is copied over once, a fresh WebView2 profile then loses nothing, a
 // reload of the page and a window the app builds again show the latest choice, and what app data
 // holds as the app starts is what shows.

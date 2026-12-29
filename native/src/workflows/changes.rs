@@ -1,4 +1,4 @@
-//! What the window asks the workflow store to change (docs/WORKFLOWS.md). Every write names the
+//! What the window asks the workflow store to change. Every write names the
 //! revision it was made over. One that another device, an agent or the computer driving a run came
 //! before is made again over the newer copy: your edits of a workflow are merged with theirs, and a
 //! change of a run, as an answer or a pause, is applied again.

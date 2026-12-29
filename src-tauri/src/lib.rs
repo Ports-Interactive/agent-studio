@@ -1,6 +1,6 @@
-//! Agent Studio's desktop window: Tauri shows the app's core (core/, docs/RUST-MIGRATION.md),
+//! Agent Studio's desktop window: Tauri shows the app's core (core/, docs/decisions/one-core.md),
 //! implements what the core asks of the interface it runs in (interface.rs), hands every call its
-//! page makes of the app to the app's one interface API (forward.rs, ticket 11), and keeps what
+//! page makes of the app to the app's one interface API (forward.rs), and keeps what
 //! only a window has: the tray, the taskbar, the window's health and repair, claude.ai pages, its
 //! looks and app updates, with a command of its own for each (surface.json lists them).
 mod alerts;
@@ -161,7 +161,7 @@ pub fn run() {
     }
     session::started();
     // A server opens no window: the core alone does what the window did, with neither a webview nor
-    // a display (docs/RUST-MIGRATION.md, ticket 8).
+    // a display (docs/decisions/one-core.md).
     if server::active() {
         std::process::exit(server::serve(app::Config {
             identifier: context.config().identifier.clone(),

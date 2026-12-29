@@ -12,7 +12,7 @@ import { testHost } from './workflow-test-host';
 import { activationStatus, staticTimeline } from './workflow-view';
 
 /**
- * What workflows need to follow things up over many runs (docs/WORKFLOWS.md): a chat kept per
+ * What workflows need to follow things up over many runs: a chat kept per
  * value of a key, which stays the workflow's, Command steps, and what Watch triggers and webhooks
  * hand their runs.
  */

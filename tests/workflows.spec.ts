@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 
-// Workflows (docs/WORKFLOWS.md): the sidebar lists them, a workflow shows its graph with its chat
+// Workflows: the sidebar lists them, a workflow shows its graph with its chat
 // as a card beside it on demand and its run history as a popup, and a chat of yours can become
 // one, on the desktop mock, whose replies wait until a test finishes them and whose workflow store
 // lives in local storage.

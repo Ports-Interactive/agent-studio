@@ -1,6 +1,6 @@
-//! Signed updates of the app, from the releases 1.x follows (docs/UPDATES.md): the same feeds on
-//! GitHub Releases, Stable or Beta as this device chose (app data `updates.json`), the same key and
-//! the same installers, so 1.x updates itself to 2.0 and 2.0 to what follows it.
+//! Signed updates of the app, from the releases 1.x follows (docs/promises/updates.md): the same
+//! feeds on GitHub Releases, Stable or Beta as this device chose (app data `updates.json`), the
+//! same key and the same installers, so 1.x updates itself to 2.0 and 2.0 to what follows it.
 //!
 //! An installed release checks in the background and keeps a verified package in memory. Installing
 //! replaces the running app, so it waits for an explicit restart or an idle close, and never

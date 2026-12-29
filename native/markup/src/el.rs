@@ -1,5 +1,8 @@
 //! An element of the window as a page writes one: a tag, classes, what is in it. Where it stands and
 //! what it looks like is the sheet's.
+//!
+//! A value it says of itself (`own`, `style`) makes another element of it and of all in it, for which the sheet is asked
+//! anew. What changes with every frame goes through `adjust`.
 use crate::{
     computed::{Computed, Kind, White, within as length_within},
     css::{Declaration, Sheet, What},

@@ -1,4 +1,4 @@
-//! The app running workflows with no window (ticket 7 of docs/RUST-MIGRATION.md): each test is the
+//! The app running workflows with no window (docs/decisions/one-core.md): each test is the
 //! app alone over a data folder of its own, the sends tests' theater, whose stage answers the agents
 //! of its runs in the place of their CLIs.
 use super::{

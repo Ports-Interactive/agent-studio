@@ -1,7 +1,8 @@
-//! A look and a behavior: everything about the window that can be arranged (docs/REVAMP.md), as one
-//! value. The first is the design's own (`Arranged::default`); every other look and every change of
-//! the reader's is only what differs from it, which is what the device keeps. Choosing a look leaves
-//! what the window does (`acts`) and its keys alone.
+//! A look and a behavior: everything about the window that can be arranged
+//! (docs/standards/native-window.md), as one value. The first is the design's own
+//! (`Arranged::default`); every other look and every change of the reader's is only what differs
+//! from it, which is what the device keeps. Choosing a look leaves what the window does (`acts`)
+//! and its keys alone.
 use super::{
     appearance::{Appearance, PerRole, Preference},
     colors::Rgb,

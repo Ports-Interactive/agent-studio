@@ -1,4 +1,4 @@
-//! Reserving this computer for a performance measurement (docs/RESERVATIONS.md; requested
+//! Reserving this computer for a performance measurement (docs/promises/reservations.md; requested
 //! 2026-11-24, after chats threw benchmark results away because other chats started Unreal
 //! sessions while they measured). Chats work side by side as before; only a measurement takes the
 //! computer for itself, and it does so as a reservation rather than by waiting for quiet, which
@@ -21,7 +21,9 @@
 //! report: what kept the window closed and for how long, what else ran while it was open, what
 //! the computer did, whether the measurement ran beside other heavy work and whose, and how long
 //! the other chats waited and because of what. Each report is kept in app data
-//! `reservations/history.jsonl`. Reservations take turns, first come first served, and nothing is
+//! `reservations/history.jsonl`, and so is each turn, each wait for a slot or for room and each merge
+//! train as it ends (`kind`: `turn`, `wait`, `train`): what a change of these rules is replayed on
+//! before it is written. Reservations take turns, first come first served, and nothing is
 //! capped: a reservation, a wait and a queue last as long as their chats need.
 //!
 //! The same broker hands out build slots (`builds`): a chat's build waits at its gate while the

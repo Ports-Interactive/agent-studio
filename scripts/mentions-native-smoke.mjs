@@ -1,4 +1,7 @@
 // Opt-in real CLI checks in the isolated Mentions QA application. Consumes model usage.
+// Build it with scripts/native-mentions.tauri.json, which opens port 19661, into a target folder of
+// its own. `--apps-only` looks at Codex's apps again without another reply: they are only listed,
+// and the service has answered 403 for them on Windows.
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

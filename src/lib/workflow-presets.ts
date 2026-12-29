@@ -9,7 +9,7 @@ import {
 } from './workflow-model';
 
 /**
- * Ready-made workflows (docs/WORKFLOWS.md), which the welcome of a new static workflow offers:
+ * Ready-made workflows, which the welcome of a new static workflow offers:
  * each a definition saved as any other, for the user to change.
  */
 export const presets = [{ id: 'reviews', name: 'Review requests' }] as const;
@@ -77,7 +77,9 @@ export const POST_PROMPT = `Approved. Post what you drafted now with gh, as one 
 /**
  * Review requests: a Watch trigger that finds pull requests waiting for your review, looking only
  * from Monday to Friday, 08:00 to 20:00 on the clock of the computer that adds it (requested
- * 2026-12-03).
+ * 2026-12-03). It posts a review for the commit its draft covers, by `commit_id`: without one GitHub
+ * records the newest, and a pull request whose newest commit your latest review covers leaves the
+ * list, so what was pushed meanwhile would never be read.
  */
 function reviews(actor: Actor, now: string, timezone: string): WorkflowDefinition {
   const taken: string[] = [];

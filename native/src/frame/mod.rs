@@ -1,4 +1,4 @@
-//! What stands where in the window (docs/REVAMP.md, The frame): the sidebar's box, the tabs above, the
+//! What stands where in the window: the sidebar's box, the tabs above, the
 //! page on its sheet with the side panel beside it, and Customize at the end. This holds what is no
 //! part of the look (`look::Arranged`) and is no place (`Nav`): which list stands at the side, what
 //! each chat's side panel shows, and what lies over the page in a narrow window. `shell.rs` draws it.

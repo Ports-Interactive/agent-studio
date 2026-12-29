@@ -2,7 +2,7 @@ import { deviceStorage } from './device-storage';
 import { providerIds, reasoningSchema, type ProviderId, type Reasoning } from './domain';
 
 /**
- * The agent workflows start with on this device (docs/WORKFLOWS.md): Claude at its maximum
+ * The agent workflows start with on this device: Claude at its maximum
  * reasoning until you choose otherwise, then the agent, account, model and reasoning you chose
  * last, for new workflow and mission chats and for new Agent and Screen steps. Kept on this device
  * only (src/lib/device-storage.ts), never synced.

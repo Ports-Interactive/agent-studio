@@ -252,7 +252,7 @@ export function pushService({
   conversationTitle?: (conversationId: string) => string | undefined;
   // An alert held for a chat deleted meanwhile is dropped.
   conversationExists?: (conversationId: string) => boolean;
-  // A workflow's chat, whose end its workflow reports instead (docs/WORKFLOWS.md).
+  // A workflow's chat, whose end its workflow reports instead (docs/promises/workflows.md).
   quiet?: (conversationId: string) => boolean;
   // A chat that belongs to a workflow run, whose questions its run reports too.
   isolated?: (conversationId: string) => boolean;

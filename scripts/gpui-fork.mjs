@@ -1,4 +1,4 @@
-// The GPUI fork of the native app (docs/MIGRATION-2.0.md, ticket 1; native/FORK.md).
+// The GPUI fork of the native app (native/FORK.md).
 //
 // native/vendor is the tree of a history of its own, kept inside this repository's: its first
 // commit holds the crates as crates.io publishes them, and each commit after it one change Agent

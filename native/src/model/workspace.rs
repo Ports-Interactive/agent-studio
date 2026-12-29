@@ -1,8 +1,8 @@
-//! The chats and the workspace's settings as the window holds them (docs/RUST-MIGRATION.md): the app
-//! keeps and saves them, and the window reads them, shows them and asks for each change. It opens
-//! them a few megabytes at a time without the work of their replies (the core's light.rs), holds
-//! whole only the chats that are shown or that reply, and takes what the sync, the app or another
-//! interface saves as it is told of it (`studio-sync`).
+//! The chats and the workspace's settings as the window holds them (docs/decisions/one-core.md):
+//! the app keeps and saves them, and the window reads them, shows them and asks for each change. It
+//! opens them a few megabytes at a time without the work of their replies (the core's light.rs),
+//! holds whole only the chats that are shown or that reply, and takes what the sync, the app or
+//! another interface saves as it is told of it (`studio-sync`).
 //!
 //! A change shows at once and goes to the app in one line of saves, one after another. What the
 //! window builds a change on is the copy it last took, which it names (`adopted`), so the app

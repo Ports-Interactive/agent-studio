@@ -1,6 +1,6 @@
 //! When what the start goes through is there, counted from the process: scripts/native-start.mjs starts
-//! a build made with `checks` over a copy of the chats and reads it (docs/PERFORMANCE.md, The native
-//! window). Any other build does nothing here.
+//! a build made with `checks` over a copy of the chats and reads it (docs/standards/performance.md).
+//! Any other build does nothing here.
 
 /// Notes that `what` is there now.
 pub fn mark(what: &str) {

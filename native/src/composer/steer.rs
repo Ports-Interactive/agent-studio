@@ -1,5 +1,5 @@
 //! Steering: what is written while a reply runs, sent to that reply rather than after it
-//! (docs/STEERING.md; `steer` in src/routes/+page.svelte).
+//! (`steer` in src/routes/+page.svelte).
 use super::{images::Attached, send::Post, standing::Running};
 use crate::model::{HasModel, new_id};
 use gpui_kit::{App, SharedString, Task};

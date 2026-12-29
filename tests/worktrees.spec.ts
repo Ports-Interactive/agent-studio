@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 import { chooseTestFolder } from './folder-helper';
 
-// Where a new chat in a git repository starts (docs/WORKTREES.md): on a branch of its folder, or in
+// Where a new chat in a git repository starts: on a branch of its folder, or in
 // a worktree of its own.
 
 const studio = 'C:\\Projects\\studio';

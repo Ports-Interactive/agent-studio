@@ -1,4 +1,4 @@
-//! A server's life with no window (docs/RUST-MIGRATION.md, ticket 8): the app's core alone, with no
+//! A server's life with no window (docs/decisions/one-core.md): the app's core alone, with no
 //! interface to tell what changed, so it needs neither a webview nor a display. What the window did
 //! as it started and while it ran is the app's: it ends the replies its last stop interrupted before
 //! anything runs (restarted.rs), registers this computer and finds its CLIs and accounts (fleet.rs),
@@ -123,8 +123,8 @@ pub(super) fn go_on(app: &App) {
 }
 
 /// What a window that draws the chats and changes none of them as it starts leaves to the app
-/// (docs/MIGRATION-2.0.md): done before the app starts and any window reads them, the replies its last
-/// stop interrupted end, and this computer is in the registry, as for a server.
+/// (docs/decisions/native-window.md): done before the app starts and any window reads them, the
+/// replies its last stop interrupted end, and this computer is in the registry, as for a server.
 pub async fn settle_for_window(app: &App) -> Result<(), String> {
     settle(app, &crate::profiles::installation(app)?).await;
     Ok(())

@@ -42,7 +42,7 @@
     type TimelineEntry,
   } from '$lib/workflow-view';
   import type { QuestionAnswer } from '$lib/questions';
-  // A run beside its graph (docs/WORKFLOWS.md): what it waits for you to answer, what it set out
+  // A run beside its graph: what it waits for you to answer, what it set out
   // to do and what came of it, and its history, each step as it ran, in order.
   let {
     run,

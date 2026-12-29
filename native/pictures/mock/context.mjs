@@ -1,8 +1,9 @@
-// What the tab Context of Usage shows over the sample world (docs/REVAMP.md): the files its agents are told on each of
-// its computers, some of them opened, what there is to tidy up and what an agent proposes of it. The design's own page has
-// none of it, so the window alone is pictured (window.mjs); how it looks was picked on 2026-12-27 from a page of ways
-// drawn over the files of a real computer. `CONTEXT_LOOK` names what the app told of one's own (`CONTEXT_OUT` of the core's
-// `this_computers_own`), to picture that instead: such a picture shows private names and stays on the computer it is of.
+// What the tab Context of Usage shows over the sample world (docs/standards/native-window.md): the files its agents are
+// told on each of its computers, some of them opened, what there is to tidy up and what an agent proposes of it. The
+// design's own page has none of it, so the window alone is pictured (window.mjs); how it looks was picked on 2026-12-27
+// from a page of ways drawn over the files of a real computer. `CONTEXT_LOOK` names what the app told of one's own
+// (`CONTEXT_OUT` of the core's `this_computers_own`), to picture that instead: such a picture shows private names and
+// stays on the computer it is of.
 import { readFileSync } from 'node:fs';
 import process from 'node:process';
 

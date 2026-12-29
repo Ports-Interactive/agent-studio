@@ -4,7 +4,7 @@
 //! (`src/lib/shutdown-watch.ts`); this module keeps the watch on through reloads of the window,
 //! keeps the computer awake while it is on, and turns the computer off, never while a reply runs
 //! here; a debug build only records that it would (`DRY_RUN`). Nothing of it is saved: the app
-//! always starts with the watch off. See docs/BACKGROUND.md.
+//! always starts with the watch off. See docs/promises/desktop.md.
 use crate::App;
 use serde::Serialize;
 use std::{

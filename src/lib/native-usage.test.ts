@@ -1,6 +1,6 @@
-// What the native window's port of what accounts used (native/src/usage, docs/MIGRATION-2.0.md,
-// ticket 14) is compared with: what 1.x answers for readings, replies and chats made at random.
-// Recorded in the port's folder, where a change of the rules shows as a difference:
+// What the native window's port of what accounts used (native/src/usage) is compared with: what 1.x
+// answers for readings, replies and chats made at random. Recorded in the port's folder, where a
+// change of the rules shows as a difference:
 //   UPDATE_NATIVE_USAGE=1 npx vitest run src/lib/native-usage.test.ts
 //
 // Opt-in: many more of them.

@@ -1,5 +1,5 @@
 //! Noticing that PowerShell does not start on this computer any more, and which chats' commands wait
-//! for it (asked for on 2026-12-28; docs/DIAGNOSTICS.md, PowerShell does not start). That evening
+//! for it (asked for on 2026-12-28; docs/standards/diagnostics.md). That evening
 //! Windows' Defender crashed, and from then on every new PowerShell stood still before its first line,
 //! for good: a Codex chat runs every command in one, and a Claude chat those of its PowerShell tool, so
 //! eight chats waited for an hour and nothing said why. Only a restart of the computer helps, which its
@@ -13,7 +13,8 @@
 //! began after it got going: one that began before the trouble sleeps in its command, which nobody may
 //! take for hung, since its user can end what waits. Windows' own PowerShell and the newer one are told
 //! apart, each by its program file. While one does not start, the app asks it again now and then, so that
-//! all this ends by itself once it does.
+//! all this ends by itself once it does. Turning the computer off and on again may not mend it: fast startup
+//! keeps the kernel, in which the crashed Defender waits.
 use crate::reservations::{jobs::Birth, Broker};
 use crate::App;
 use serde::Serialize;

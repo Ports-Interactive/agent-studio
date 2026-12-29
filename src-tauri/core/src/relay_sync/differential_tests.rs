@@ -1,9 +1,10 @@
 //! The merge as the window's TypeScript makes it and as this module does, on the same copies: each
 //! case of a file holds the three copies a call of `mergeShared` (src/lib/sync.ts) was given, what
-//! the computer-dependent questions it asked answered, and what it gave (docs/RUST-MIGRATION.md).
-//! `node scripts/sync-merge-cases.mjs <file.jsonl>` records the merges the window's unit tests make,
-//! and `src/lib/sync-cases.test.ts` merges built from a copy of real chats; then
-//! `RELAY_SYNC_CASES=<file.jsonl> cargo test -p agent-studio-core differential -- --ignored`.
+//! the computer-dependent questions it asked answered, and what it gave
+//! (docs/decisions/one-core.md). `node scripts/sync-merge-cases.mjs <file.jsonl>` records the
+//! merges the window's unit tests make, and `src/lib/sync-cases.test.ts` merges built from a copy
+//! of real chats; then `RELAY_SYNC_CASES=<file.jsonl> cargo test -p agent-studio-core differential
+//! -- --ignored`.
 use super::{chats, json::same, settings};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};

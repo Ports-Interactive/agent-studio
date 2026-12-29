@@ -2,7 +2,7 @@
 //! so replies, relay jobs, parked CLIs and notifications carry on, unless this device turns that
 //! off (app data `tray.json`, which 1.x keeps too). The icon exists only while that is on: a click
 //! on it shows the window, Reload window builds the window again with everything running on, and
-//! Quit ends the app. See docs/BACKGROUND.md.
+//! Quit ends the app. See docs/promises/desktop.md.
 use crate::desktop::Desktop;
 use agent_studio_core::App as Core;
 use serde::{Deserialize, Serialize};

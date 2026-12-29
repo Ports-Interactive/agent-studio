@@ -1,11 +1,11 @@
-// Native check that 1.x updates itself to 2.0 and 2.0 to what follows it (docs/MIGRATION-2.0.md,
-// ticket 2), with an isolated QA identity. It installs a 1.x release of "Agent Studio Update QA"
-// that scripts/updates-native-smoke.mjs built, gives it chats, and publishes signed builds of the
-// native app to its feed: 1.x downloads 2.0 and restarts into it, the native window opens on the
-// same chats, updates itself by Restart to update, and installs the next one as it closes idle. Then
-// the 1.x release is installed over it, as one who goes back does, and opens on the chats again.
-// The native window is read and pressed as a screen reader does. All of it goes on on a Windows
-// desktop nobody sees (hidden-desktop.mjs), the installers and what they start again too.
+// Native check that 1.x updates itself to 2.0 and 2.0 to what follows it, with an isolated QA
+// identity. It installs a 1.x release of "Agent Studio Update QA" that
+// scripts/updates-native-smoke.mjs built, gives it chats, and publishes signed builds of the native
+// app to its feed: 1.x downloads 2.0 and restarts into it, the native window opens on the same
+// chats, updates itself by Restart to update, and installs the next one as it closes idle. Then the
+// 1.x release is installed over it, as one who goes back does, and opens on the chats again. The
+// native window is read and pressed as a screen reader does. All of it goes on on a Windows desktop
+// nobody sees (hidden-desktop.mjs), the installers and what they start again too.
 //
 // The QA app has its own identifier, product name, executable name and key, so its installers can
 // never close or replace the regular Agent Studio.

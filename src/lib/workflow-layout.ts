@@ -2,7 +2,7 @@ import { isNodeType, nodePorts } from './workflow-model';
 
 /**
  * Places a workflow's steps or a mission's tasks in rows from top to bottom, each below the steps
- * it follows (docs/WORKFLOWS.md). Connections back to an earlier step, such as a review loop,
+ * it follows. Connections back to an earlier step, such as a review loop,
  * leave the rows as they are. A connection's `slot` is where its port sits along the bottom of
  * its card (0 at the left, 1 at the right), so the branches of a step keep its ports' order.
  */

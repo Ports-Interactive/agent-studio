@@ -1,4 +1,4 @@
-//! The tools an agent starts other chats with (docs/CAPABILITIES.md, Chats agents start; requested
+//! The tools an agent starts other chats with (docs/promises/agents-and-chats.md; requested
 //! 2026-12-20: "I would like the agents to be able to start new chats, but they would show as
 //! subchats by default (associated), in this way they can start reviews, make assets or call other
 //! providers, use other account models when usage limit is near, without needing to use a entire

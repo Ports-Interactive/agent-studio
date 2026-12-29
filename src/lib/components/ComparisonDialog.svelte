@@ -1,6 +1,6 @@
 <script lang="ts">
   // Applying a picked run's changes to the comparison's folder, or removing its worktrees, on the
-  // computer that made them (docs/COMPARISONS.md).
+  // computer that made them.
   import { onMount } from 'svelte';
   import { comparisonChanges, removeComparisonWorktrees } from '$lib/transport';
   import ConnectionDialog from './ConnectionDialog.svelte';

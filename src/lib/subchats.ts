@@ -1,7 +1,7 @@
 /**
  * Where the sidebar shows the chats workflows start (requested 2026-12-20: "Show subchats on the
  * left sidemenu like it's a subitem of the chat, also count background/"hidden" workflows"). Every
- * chat a run starts belongs to the run and stays out of the chat lists (docs/WORKFLOWS.md), so
+ * chat a run starts belongs to the run and stays out of the chat lists, so
  * each run in progress lists its chats under the row it works for instead: in the Agent mode
  * under the chat of yours whose agent started it (workflow_run, dynamic_start), else under its
  * own row atop the Active tab; in the Workflow mode under its workflow's row. A run another run

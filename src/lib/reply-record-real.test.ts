@@ -1,5 +1,5 @@
 // Opt-in: what a real reply reported, applied by the window's rules, against what this computer's
-// app saved of it with no window (src-tauri/core/src/reply_record.rs, docs/RUST-MIGRATION.md).
+// app saved of it with no window (src-tauri/core/src/reply_record.rs, docs/decisions/one-core.md).
 // REPLY_RECORD_REAL names the folder `installed_claude_reply_is_saved_in_full_without_a_window`
 // wrote with REPLY_RECORD_REAL_OUT:
 //   REPLY_RECORD_REAL=<folder> npx vitest run src/lib/reply-record-real.test.ts

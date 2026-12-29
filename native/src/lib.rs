@@ -1,5 +1,5 @@
-//! Agent Studio's native window (docs/MIGRATION-2.0.md): GPUI draws it over the app's core, which
-//! does everything the app does (src-tauri/core).
+//! Agent Studio's native window (docs/decisions/native-window.md): GPUI draws it over the app's
+//! core, which does everything the app does (src-tauri/core).
 pub mod administration;
 pub mod alerts;
 pub mod assets;

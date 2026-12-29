@@ -1,4 +1,4 @@
-//! What opens beside the chat (docs/REVAMP.md, the side panel): a page an agent made, an artifact on
+//! What opens beside the chat: a page an agent made, an artifact on
 //! claude.ai, a visual, a file, a sub-agent's work. All of it stands in the side panel, one thing at a
 //! time (`panel/`), as large as the window (`viewers/`), or in a tab of its own.
 //!

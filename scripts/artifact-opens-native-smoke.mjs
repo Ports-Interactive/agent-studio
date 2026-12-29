@@ -1,5 +1,5 @@
-// Opt-in check, in a real window, of the artifacts a reply opens by itself (docs/CAPABILITIES.md):
-// as it makes one, changes it and makes another, while the
+// Opt-in check, in a real window, of the artifacts a reply opens by itself
+// (docs/promises/artifacts.md): as it makes one, changes it and makes another, while the
 // reader types, with the chat out of sight, and with the window unfocused, minimized or hidden.
 // Run it with the executable of the isolated QA build of scripts/native-artifact-opens.tauri.json:
 //   node scripts/artifact-opens-native-smoke.mjs <target>/debug/agent-studio.exe

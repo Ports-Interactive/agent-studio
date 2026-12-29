@@ -1,5 +1,6 @@
 //! Verify Windows' physical storage destination before Tauri or any provider starts.
 //! A child of an MSIX app can have no package identity and still inherit file redirection.
+//! A junction of the user's own that leads the data folder elsewhere fails the check as well: it looks the same.
 
 #[cfg(not(windows))]
 pub fn verify(_identifier: &str) -> Result<(), &'static str> {

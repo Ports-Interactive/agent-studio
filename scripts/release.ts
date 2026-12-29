@@ -1,4 +1,4 @@
-// Release tooling for signed desktop updates. See docs/UPDATES.md.
+// Release tooling for signed desktop updates. See docs/standards/releases.md.
 //
 //   node scripts/release.ts version                 Print the app version; fail if files disagree.
 //   node scripts/release.ts version <x.y.z|patch|minor|major>
@@ -66,7 +66,8 @@ const versionFiles: VersionFile[] = [
       /(\[\[package\]\]\r?\nname = "agent-studio-server"\r?\nversion = ")[^"]+(")/,
     ],
   },
-  // The native window (docs/MIGRATION-2.0.md) is a workspace of its own over the same core.
+  // The native window (docs/decisions/native-window.md) is a workspace of its own over the same
+  // core.
   {
     path: 'native/Cargo.toml',
     patterns: [/^(\[package\]\r?\nname = "agent-studio-native"\r?\nversion = ")[^"]+(")/m],
@@ -208,7 +209,7 @@ export type Systems = 'all' | 'windows';
 /**
  * Which desktops the releases of this tree have packages for: the workflow builds these, and a
  * release holds nothing else. 2.0's native window was only used on Windows so far, so its releases
- * are betas for Windows, none of which becomes the stable release (docs/UPDATES.md, Betas of 2.0).
+ * are betas for Windows, none of which becomes the stable release (docs/standards/releases.md).
  */
 export const systems: Systems = 'windows';
 const forWindows = new Set<Kind>(['nsis', 'msi', 'server']);
@@ -261,7 +262,7 @@ const kinds: {
   },
   {
     // The server built without a webview (src-tauri/server), which the VPS runs as its host
-    // (docs/DEPLOYMENT.md). No installed app updates from it, but the VPS accepts it only signed
+    // (docs/standards/vps.md). No installed app updates from it, but the VPS accepts it only signed
     // for its version, as it does the installer.
     kind: 'server',
     pattern: /^agent-studio-server$/,

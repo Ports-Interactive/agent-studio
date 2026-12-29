@@ -1,5 +1,9 @@
 //! Host-local bindings to CLI-owned transcripts. Never accept a transcript ID or
 //! path from a renderer/relay, and never put native transcripts in workspace sync.
+//!
+//! A rewind and a fork go on in a copy of Claude's transcript cut at a reply (`find_cut`). Claude Code's own
+//! `--resume-session-at` answers "No message found" for one from before a compaction (2.1.318), and a fork
+//! of a compacted session leaves out what came before, so the ones before it are kept too (`ancestors`).
 use super::RunRequest;
 use crate::canonical::Sorted;
 use base64::{engine::general_purpose::STANDARD, Engine};

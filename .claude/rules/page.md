@@ -5,12 +5,12 @@ paths:
   - "src/lib/components/**"
   - "src/lib/*.{css,html}"
   - "src/lib/{appearance.svelte,appearance-settings,themes,fonts,colors,anchorPopover,drawerSwipe}.ts"
-  - "docs/DESIGN-SYSTEM.md"
+  - "docs/standards/design-system.md"
 ---
 
 # The Svelte page: 1.x's window and the phone
 
-docs/DESIGN-SYSTEM.md has the whole of its look, docs/PERFORMANCE.md what each action may cost.
+docs/standards/design-system.md has how to choose a color, a length and a control, docs/standards/performance.md what was slow and how to measure. `src/` is 1.x's window on `development`, and the phone's page alone on `2.0`.
 
 **`+page.svelte` holds parts of many areas,** whose rules do not load for it: before you change one there read its rule (`chat-view.md`, `composer.md`, `toolbar-and-models.md`, `sends.md`, `sidebar.md` and `sidebar-states.md`, `sync.md`, `workflows.md`).
 

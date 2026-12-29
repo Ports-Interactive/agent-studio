@@ -1,4 +1,4 @@
-//! Screens (docs/MIGRATION-2.0.md, ticket 11): the pages agents keep for the user, their commands and
+//! Screens: the pages agents keep for the user, their commands and
 //! jobs, and the groups they are kept in.
 //!
 //! The computer that runs a screen's commands keeps it, and is asked for everything about it

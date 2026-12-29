@@ -3,8 +3,8 @@ import type { ToolActivity } from './activity.ts';
 import type { ChatSettings, Conversation, Message } from './domain.ts';
 
 /**
- * Codex's Persistent mode (requested 2026-12-16, docs/NATIVE-SESSIONS.md): a reply that goes on for
- * hours or days by itself. Its agent tells the user what it finds while it works, asks without
+ * Codex's Persistent mode (requested 2026-12-16, docs/promises/sessions.md): a reply that goes on
+ * for hours or days by itself. Its agent tells the user what it finds while it works, asks without
  * waiting for the answer, and rests between its checks until something is due or a message wakes
  * it. Codex names the mode as a reasoning effort, and the reader chooses it as one, past the model's
  * levels. A chat keeps it apart from its level (`ChatSettings.persistent`), since earlier releases

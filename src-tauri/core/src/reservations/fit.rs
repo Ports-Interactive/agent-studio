@@ -14,10 +14,11 @@
 //! that, which partly evens out: the squares add up, and `CARE` times the root stays free. A long test
 //! run after a short build so holds little, and a kind whose builds differ much keeps more free.
 //!
-//! What was tried and left out, on 4,028 recorded builds (docs/RESERVATIONS.md): a margin that grows as
-//! memory runs short and shrinks while it does not made builds wait up to nine times longer, as other
-//! programs take most of that memory, one that goes by how much those grow gained nothing, and builds that
-//! waited for idle threads waited up to eight times longer on a computer whose processor is often full.
+//! What was tried and left out, on 4,028 recorded builds
+//! (docs/decisions/builds-start-by-what-they-took.md): a margin that grows as memory runs short and
+//! shrinks while it does not made builds wait up to nine times longer, as other programs take most of
+//! that memory, one that goes by how much those grow gained nothing, and builds that waited for idle
+//! threads waited up to eight times longer on a computer whose processor is often full.
 
 use super::*;
 

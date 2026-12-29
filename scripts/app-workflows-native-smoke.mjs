@@ -1,5 +1,5 @@
 // Opt-in check, in a real build, of the app running a scheduled workflow from start to end with no
-// window (docs/RUST-MIGRATION.md, ticket 7; src-tauri/core/src/workflows/): the app starts with a
+// window (docs/decisions/one-core.md; src-tauri/core/src/workflows/): the app starts with a
 // page that runs no script at all, finds in this computer's own store a workflow whose schedule is
 // due, starts its run, whose agent, a real Claude, answers in a chat of the run's own, and ends the
 // run with what it said. Then it starts again with its window, which lists the run through the app,

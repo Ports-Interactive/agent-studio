@@ -1,4 +1,4 @@
-// Opt-in check, in a real build, of a server with no window (docs/RUST-MIGRATION.md, ticket 8;
+// Opt-in check, in a real build, of a server with no window (docs/decisions/one-core.md;
 // src-tauri/core/src/server.rs): the desktop app in server mode, or the server alone
 // (src-tauri/server), started as its service starts it, pairs with its relay by itself at once,
 // registers its computer and its Claude account, answers a chat a phone starts with the real

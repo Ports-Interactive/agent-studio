@@ -1,4 +1,4 @@
-//! Text as the chat shows it (docs/MIGRATION-2.0.md, ticket 7): Markdown with its code blocks, tables
+//! Text as the chat shows it: Markdown with its code blocks, tables
 //! and links, code in color, and choosing any of it across the chat.
 //!
 //! A text is read (`marked`, then `tree`, or `sanitize` where it holds HTML), laid out (`layout`,

@@ -5,7 +5,7 @@ description = "What Agent Studio does, without the interface that shows it"
 authors = ["Vinicius Portela <vinicius.portela.stm@gmail.com>"]
 edition = "2021"
 
-# Builds and runs its tests without Tauri (docs/RUST-MIGRATION.md, ticket 1): what it asks of the
+# Builds and runs its tests without Tauri (docs/decisions/one-core.md): what it asks of the
 # interface it runs under goes through `App` (src/app.rs), which the desktop window's crate
 # implements with Tauri.
 

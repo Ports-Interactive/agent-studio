@@ -11,7 +11,7 @@
 </script>
 
 <script lang="ts">
-  // The runs of a comparison a new chat will send (docs/COMPARISONS.md): each a choice of the
+  // The runs of a comparison a new chat will send: each a choice of the
   // Agent, Model and Reasoning pickers, run as many times as its count, the same one included.
   import { Minus, Plus } from '@lucide/svelte';
   import ModelMark from './ModelMark.svelte';

@@ -1,4 +1,4 @@
-//! The workflow store a computer uses (docs/WORKFLOWS.md): the relay's once its revision answer names
+//! The workflow store a computer uses: the relay's once its revision answer names
 //! one, this computer's own otherwise (store.rs). Both answer alike, as `src/lib/workflow-store.ts`
 //! answers on the relay and the window's `Backend` read it.
 use super::store::{Store, Write};

@@ -1,6 +1,6 @@
 //! What stops the chats of a computer from outside, and what their user does about it (asked for on
 //! 2026-12-28, after a restart of the computer, and picked as 1E, 2B and 3C of the ways drawn for it;
-//! docs/BACKGROUND.md, After a restart): the card at the end of a chat that a stop cut off, which has it
+//! docs/promises/desktop.md): the card at the end of a chat that a stop cut off, which has it
 //! go on from there, alone or with all the others (`cut_off`); the card below a command that waits for
 //! PowerShell, which does not start (`powershell`); and the restart of the computer, before which every
 //! chat saves where it stands (`restart`, `dialog`).

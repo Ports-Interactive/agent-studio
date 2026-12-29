@@ -5,11 +5,11 @@ paths:
 
 # The native window
 
-2.0's desktop window is drawn in Rust with GPUI, over the core 1.x uses. `native/README.md` says what is where and how to check it, `native/SCREENS.md` how a screen is made, `docs/REVAMP.md` how a part is drawn and proved.
+2.0's desktop window is drawn in Rust with GPUI, over the core 1.x uses. `native/README.md` says what is where and how to check it, `native/SCREENS.md` how a screen is made, `docs/standards/native-window.md` how a part is drawn and proved.
 
 - **A rewrite is welcome, a worse app is not.** What 1.x does 2.0 does too, unless the owner dropped it. While 1.x is released, a change to what both do goes into both. Take nothing from the branch `2.0-codex`, an experiment.
 - **Its own toolchain.** `native/rust-toolchain.toml` names it. Never change the computer's default, which `src-tauri` builds with.
-- **A screen owns nothing.** What the window does goes through the interface API (`src/client.rs`). A screen reads `cx.model()` and asks it for changes, copies nothing the model holds, and calls another area rather than draw anything of its. Lists read chats without their work and without their artifacts' pages: nothing reads a whole chat for a row.
+- **A screen owns nothing.** What the window does goes through the interface API (`native/src/client.rs`). A screen reads `cx.model()` and asks it for changes, copies nothing the model holds, and calls another area rather than draw anything of its. Lists read chats without their work and without their artifacts' pages: nothing reads a whole chat for a row.
 - **The window's thread never waits.** File, process and network work goes to the core's runtime and `panics::spawn_blocking`; WebView2 and Explorer's taskbar have a thread each.
 - **Drawn as its design.** Elements of `crate::kit`, laid out by the design's own stylesheets (`native/look`), the only place of colors, sizes and spaces; `cx.look()` has the same tokens for what is no element. What the picture check finds off by a pixel is a rule of Chromium's not found yet: never round or nudge it by hand.
 - **Presses.** What lies over content that scrolls and only stops presses is `.block_mouse_except_scroll()`: `.occlude()` eats the wheel as well. A control in a bar that drags the window does `.occlude()`, or the system takes a press on it for the bar's. The bar then gets none of its presses, so it answers the other button as the head does, and where the wheel has to pass it, `kit::across` lies over it. No test in a simulated window presses as the system does, so a click passes there though the real one moves the window: ask `Window::hovered_window_control`, as `shell_tests/buttons.rs` does of every control, and run `node scripts/native-web-smoke.mjs whole`.

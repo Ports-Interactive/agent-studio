@@ -1,5 +1,5 @@
 //! The window's start of a server and this module's, on the same registries and chats
-//! (docs/RUST-MIGRATION.md, ticket 8): each case of a file holds what `registerInstallation`,
+//! (docs/decisions/one-core.md): each case of a file holds what `registerInstallation`,
 //! `ensureEnvironmentConnections` or `restoreWorkspace` with the start's loop made of one, as
 //! `src/lib/server-start-cases.test.ts` records them on ones made at random:
 //!   SERVER_START_CASES_OUT=<file.jsonl> npx vitest run src/lib/server-start-cases.test.ts

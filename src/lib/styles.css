@@ -2979,7 +2979,7 @@ pre {
   margin-right: -6px;
 }
 /* The worktree a chat works in, which no longer changes, shows quietly where it was chosen and
-   names its branch on hover (docs/WORKTREES.md); a phone's composer keeps no room for it. */
+   names its branch on hover; a phone's composer keeps no room for it. */
 .composer-worktree {
   display: inline-flex;
   flex-shrink: 0;

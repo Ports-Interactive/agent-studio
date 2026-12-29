@@ -1,4 +1,4 @@
-//! The files of a reply as pieces of the chat (docs/REVAMP.md, Chat), where a marker of its answer places
+//! The files of a reply as pieces of the chat, where a marker of its answer places
 //! them or after it: pictures in rows, and every other file by itself. Each is a piece of its own, as
 //! are so many rows of pictures, so that a reply with a hundred of them costs what shows of it.
 use super::{

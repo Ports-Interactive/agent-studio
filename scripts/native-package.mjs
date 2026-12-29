@@ -1,6 +1,6 @@
-// Builds the installers of the native app (native/, docs/MIGRATION-2.0.md) with Tauri's own
-// bundler, as 1.x's are built: the same NSIS and MSI installers, macOS app and update signatures,
-// under the same names and identity, so that each replaces the other in place.
+// Builds the installers of the native app (native/, docs/decisions/native-window.md) with Tauri's
+// own bundler, as 1.x's are built: the same NSIS and MSI installers, macOS app and update
+// signatures, under the same names and identity, so that each replaces the other in place.
 //
 //   node scripts/native-package.mjs [--bundles nsis] [--config <file or JSON>] [--no-sign]
 //

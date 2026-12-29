@@ -1,7 +1,7 @@
 //! What Settings → Appearance keeps on this device beside Dark, Light or System, read and written
 //! as 1.x does (`src/lib/appearance-settings.ts`, compared by `differential_tests.rs`), and what it
 //! writes over the sheet. Only what differs from the app's own look is kept, so a later release's
-//! look reaches whoever left it alone. See docs/DESIGN-SYSTEM.md.
+//! look reaches whoever left it alone. See docs/standards/design-system.md.
 use super::{
     fonts::Role,
     sheet::{Mode, Values},

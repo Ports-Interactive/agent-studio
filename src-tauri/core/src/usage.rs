@@ -1,3 +1,8 @@
+//! What an account used of its limits and credits, as its CLI answers a query that only reads: no model
+//! is asked, and nothing is bought or redeemed. Claude's `get_usage` is experimental in its SDK: it can
+//! answer that limits are available and give none, which is a failed reading and no unused account, and
+//! its own names of buckets mean nothing documented, so Fable's week comes from `model_scoped`. Codex's
+//! windows are told by how long they last, never by standing as primary or secondary.
 use crate::cli_queries;
 use serde::Serialize;
 use serde_json::{json, Value};

@@ -1,4 +1,4 @@
-//! The chat (docs/MIGRATION-2.0.md, ticket 7): its toolbar, the messages of the chat the window shows,
+//! The chat: its toolbar, the messages of the chat the window shows,
 //! the composer under them, and the side panel beside.
 //!
 //! The messages are one column of pieces (column/), each laid out alone and only while it is on

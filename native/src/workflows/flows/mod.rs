@@ -1,4 +1,4 @@
-//! The workflow store as the window holds it (docs/WORKFLOWS.md). The app keeps the store, this
+//! The workflow store as the window holds it. The app keeps the store, this
 //! computer's own or the relay's, and drives the runs (src-tauri/core/src/workflows); the window
 //! reads it through the app, follows the documents it shows and asks for their changes (changes.rs),
 //! as `startOnApp` of src/lib/workflow-client.svelte.ts has 1.x's page do.

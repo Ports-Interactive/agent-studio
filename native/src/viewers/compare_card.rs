@@ -1,4 +1,4 @@
-//! A comparison as the window shows it (docs/REVAMP.md, Chat): its files side by side in the box a visual
+//! A comparison as the window shows it: its files side by side in the box a visual
 //! has, with what is done with all of them at once in its head, and each with its name below it.
 use super::{
     card::{Act, fails, round, waits, worked_with, works},

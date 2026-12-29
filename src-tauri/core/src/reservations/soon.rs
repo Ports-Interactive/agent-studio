@@ -4,8 +4,8 @@
 //! have built and tested all that time).
 //!
 //! It delays that window by what still runs as the older work ends, and spares the others the wait
-//! for all of it. docs/RESERVATIONS.md has what a month of real measurements says of both (Until the
-//! window opens), and what was tried instead.
+//! for all of it. docs/decisions/short-work-goes-on-before-a-measurement.md has what a month of
+//! real measurements says of both, and what was tried instead.
 //!
 //! Once the older work no longer keeps the window closed everything waits, as ever, and the window
 //! opens as the last of what was let in ends. So older work must count only while it works by itself.

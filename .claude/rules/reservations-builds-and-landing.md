@@ -6,7 +6,7 @@ paths:
   - "src/lib/pc-reservations.ts"
   - "src/lib/components/{HourglassMark,WorkMark,PcActiveCard,PcHoldCard}.svelte"
   - "native/src/reservations/**"
-  - "docs/RESERVATIONS.md"
+  - "docs/promises/reservations.md"
 ---
 
 # Builds, turns and landing
@@ -18,7 +18,7 @@ paths:
 - What a script, a game or a test run is granted is its ceiling. All of it counts against what Windows can still promise from the start, and against free RAM only as it takes it, or one script lets no other build begin.
 - A build counts from the moment the gate lets it start. One that waits for memory never reads that as much is free as it may need.
 - A project's own build script sizes its compilers by the grant (`AGENT_STUDIO_PC_GRANT`), and Unreal's tools by the memory free as they start, so these have no kind.
-- Judge a change of the rule on recorded builds before writing it, as docs/RESERVATIONS.md tells: several that seemed right cost more than they saved.
+- Judge a change of the rule on recorded builds before writing it, as docs/decisions/builds-start-by-what-they-took.md tells: several that seemed right cost more than they saved.
 - A grant belongs to the call that asked the gate. The computer's memory is granted to an agent, and what its chat used before does not count as its own.
 - "Run it now" starts one that waits at its user's word, but not while another chat measures.
 

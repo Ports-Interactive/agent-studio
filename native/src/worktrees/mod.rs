@@ -1,6 +1,6 @@
-//! Where a chat works (docs/WORKTREES.md): the branch a new one starts from, a git worktree of its own,
-//! and switching or removing them. The computer that has the folder does the work, in the core's
-//! worktrees.rs, here or through the relay.
+//! Where a chat works (docs/promises/worktrees.md): the branch a new one starts from, a git
+//! worktree of its own, and switching or removing them. The computer that has the folder does the
+//! work, in the core's worktrees.rs, here or through the relay.
 //!
 //! The message box calls `starts` for what stands under it, `branches` for their menu, `preparing` for
 //! its line while something is prepared, and `prepare` before a new chat's first message goes. The head

@@ -1,4 +1,6 @@
 //! Account observations, never a claim of per-chat billing attribution.
+//! A reply keeps what its account read before and after it, through the sync and an export too, and no
+//! model ever reads it. `run_duration_ms` leaves out the time those readings took.
 use crate::usage::{CreditUsage, UsageSnapshot};
 use serde::Serialize;
 use serde_json::Value;

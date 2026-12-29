@@ -1,4 +1,4 @@
-//! What an agent is given (docs/MIGRATION-2.0.md, ticket 16): its instruction files, skills, MCP servers,
+//! What an agent is given: its instruction files, skills, MCP servers,
 //! memories, hooks and plugins, and the instructions its session recorded. Each is a list that opens
 //! inside the side panel (`panel/details.rs`), over what `Reads` keeps while they show.
 mod fresh;

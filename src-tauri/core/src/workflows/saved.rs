@@ -1,4 +1,4 @@
-//! The saved chats as workflows read them (docs/WORKFLOWS.md): a chat a run follows, read whole once
+//! The saved chats as workflows read them: a chat a run follows, read whole once
 //! for each save of it, and what the lists show of every chat, read once for each save of each.
 //! A window held all of them in memory; the app reads them from their files (chat_files.rs), which a
 //! save never writes over, so a file's name tells one save of a chat from the next.

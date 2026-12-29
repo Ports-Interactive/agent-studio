@@ -4,7 +4,7 @@
 //!
 //! On Windows the badge is a taskbar overlay set through Explorer's taskbar (ITaskbarList3), which
 //! waits for Explorer to answer. The window's thread never makes that call: while it waits, the
-//! window draws nothing and hears no key (docs/DIAGNOSTICS.md). A thread of its own sets the newest
+//! window draws nothing and hears no key. A thread of its own sets the newest
 //! count; a count asked for while one is being set waits for that call, and the counts in between
 //! are skipped. One that Explorer refuses, as while it is busy, is tried again for a minute. The Dock
 //! of macOS draws a badge itself, in its one color.

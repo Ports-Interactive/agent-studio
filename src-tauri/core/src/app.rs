@@ -1,4 +1,4 @@
-//! The app as its core runs it, apart from the interfaces that show it (docs/RUST-MIGRATION.md,
+//! The app as its core runs it, apart from the interfaces that show it (docs/decisions/one-core.md,
 //! tickets 1 and 11): the work it keeps (`state`), its folders (`path`), its name (`config`), what
 //! it asks of the interface it runs in (`Interface`): opening a page in the browser, desktop alerts
 //! and whether anyone sees it, and the interfaces listening to what changed (`listen`), however

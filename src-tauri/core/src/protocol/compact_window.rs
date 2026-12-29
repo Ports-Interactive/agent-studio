@@ -11,6 +11,9 @@
 //! the model's own window, at the first request after a compaction and at one another model
 //! answers. An answer runs to some 35 KB, too much to ask at every request of a long reply.
 //!
+//! The size a chat is told to compact at (`--autocompact`) is such a window too, some 33K above the
+//! point where it does.
+//!
 //! A /compact reply makes no request of the conversation after its compaction, so it asks once
 //! the compaction is confirmed, and the CLI's count of what the compacted context holds is the
 //! reading it leaves (`measure`, requested 2026-12-20: "when it autocompacts it stops showing the

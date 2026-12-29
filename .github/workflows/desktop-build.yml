@@ -1,13 +1,13 @@
 name: Desktop builds
 
 # Hosted runs only package and publish releases and run no tests; the local pipeline documented
-# in docs/DEVELOPMENT.md verifies every push. A push to beta publishes its version as a beta, a
-# pre-release that only copies on the Beta channel install, and the VPS, which follows it. This is
-# the workflow of 2.0, whose native window (native/) has releases for Windows alone so far, beside
-# the server the VPS runs: they are betas, and a push of them to main publishes nothing
+# in docs/standards/development.md verifies every push. A push to beta publishes its version as a
+# beta, a pre-release that only copies on the Beta channel install, and the VPS, which follows it.
+# This is the workflow of 2.0, whose native window (native/) has releases for Windows alone so far,
+# beside the server the VPS runs: they are betas, and a push of them to main publishes nothing
 # (scripts/release.ts, `systems`). 1.x's stable releases come from its own workflow, which main
 # holds. Run by hand on another branch, it builds what a beta would and checks the signatures, and
-# publishes and keeps nothing. See docs/UPDATES.md.
+# publishes and keeps nothing. See docs/standards/releases.md.
 on:
   push:
     branches: [main, beta]
@@ -68,7 +68,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD repository secrets. See docs/UPDATES.md."
+            echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD repository secrets. See docs/standards/releases.md."
             exit 1
           fi
       - name: Build installers
@@ -97,7 +97,7 @@ jobs:
   server:
     name: Build the VPS's server
     # The server built without a webview (src-tauri/server), which the VPS runs as its host. It
-    # builds the relay and the Viewer itself, from this commit. See docs/DEPLOYMENT.md.
+    # builds the relay and the Viewer itself, from this commit. See docs/standards/vps.md.
     needs: [plan]
     if: needs.plan.outputs.action == 'publish' || needs.plan.outputs.action == 'try'
     timeout-minutes: 90
@@ -140,7 +140,7 @@ jobs:
   release:
     name: Publish release
     # Publish only after both builds succeed. The production VPS then installs it by itself; see
-    # docs/DEPLOYMENT.md.
+    # docs/standards/vps.md.
     needs: [plan, build, server]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.action != 'try' && needs.build.result != 'failure' && needs.server.result != 'failure' }}
     runs-on: ubuntu-latest
@@ -207,7 +207,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         # Copies on the Beta channel read the newest release, beta or stable, from the latest.json
-        # of this fixed pre-release, the only release asset the workflow replaces.
+        # of this fixed pre-release, the only release asset the workflow replaces. Its tag is never
+        # `beta`, the branch's name, or Git could not tell the two apart.
         run: |
           newest=$(node scripts/release.ts newest --repo "$GITHUB_REPOSITORY")
           gh release download "v$newest" --pattern latest.json --dir newest

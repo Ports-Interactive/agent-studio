@@ -1,7 +1,7 @@
 import type { InboxItem, RunNote, WorkflowRun } from './workflow-model';
 
 /**
- * What dynamic workflows tell their orchestrator and agents (docs/WORKFLOWS.md). The
+ * What dynamic workflows tell their orchestrator and agents. The
  * orchestrator's conversation keeps the instructions; each session begins with the brief, and
  * each later turn with what happened since.
  */

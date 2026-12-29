@@ -1,4 +1,4 @@
-//! One task by several runs (docs/COMPARISONS.md): choosing the runs, seeing them side by side, and
+//! One task by several runs: choosing the runs, seeing them side by side, and
 //! taking the changes of one. Each run is a chat of its own; there is no judge, the user reads the
 //! runs and picks one at most.
 //!

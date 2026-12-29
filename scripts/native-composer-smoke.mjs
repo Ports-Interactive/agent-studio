@@ -1,4 +1,4 @@
-// Native check of the 2.0 composer (docs/MIGRATION-2.0.md, ticket 9): the real app on a Windows
+// Native check of the 2.0 composer: the real app on a Windows
 // desktop of its own and in a home of its own (native-app.mjs), written in with real keys. What is
 // written stays in its chat, through a page and the end of the app a moment after the last letter;
 // commands and templates are used by the keyboard; and a draft's image is read from the app's store.

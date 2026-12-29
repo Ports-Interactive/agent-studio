@@ -7,6 +7,10 @@
 //! the conversation's own agent. `pc_wait` waits as long as the computer stays reserved, so every
 //! answer goes back through `Session::rx`, which the reply's loop writes to the CLI, and never
 //! holds up the loop meanwhile.
+//!
+//! A command whose hook Claude Code got its answer to after 70 seconds, and one after 660, ran once, and
+//! its model read nothing of the wait (2.1.358): so the gate may hold one (`HOLD`). A Gemini chat has
+//! neither these tools nor a gate: what it runs keeps a window closed, and never waits itself.
 use super::{Asker, Broker, Halt, Refusal, Start, Taken};
 use crate::{context_files, providers::Executable};
 use serde_json::{json, Value};

@@ -134,7 +134,8 @@ export function syncPlan({
   const sizes = new Map<string, number>();
   for (const [id, conversation] of result) {
     // Compared and measured without writing the conversation as text: its copies share what did
-    // not change, and three texts of a 9.8 MB chat took a poll 130 ms (docs/PERFORMANCE.md).
+    // not change, and three texts of a 9.8 MB chat took a poll 130 ms
+    // (docs/standards/performance.md).
     if (!jsonEqual(remoteChat(id), conversation)) {
       send.push(conversation);
       sizes.set(id, chatSize(conversation));

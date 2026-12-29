@@ -1,5 +1,10 @@
 //! Parts that stay as they were drawn while nothing they show has changed (`ui::kept`), nor where they
 //! stand: what an element looks like goes by what it is in.
+//!
+//! One that slides is drawn whole, out of sight too: it may hold no list that makes only its rows in sight (`ui::rows`).
+//! What answers the moving pointer in it asks where it is now (`Hitbox::current_bounds`), and what is cut to what shows
+//! takes `window.sight()`, not `content_mask()`. A state its page holds by itself notifies that page with every notch of
+//! the wheel: leave the page out of what the part reads (`slides_but_for`), and put the state in its number.
 use super::{Child, El, standing};
 use crate::ui;
 use agent_studio_markup::room;

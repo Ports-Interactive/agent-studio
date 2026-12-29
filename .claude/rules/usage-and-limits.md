@@ -9,7 +9,7 @@ paths:
   - "native/src/usage/state/**"
   - "native/src/composer/limits.rs"
   - "native/src/model/{limits,live_usage,rounds}.rs"
-  - "docs/USAGE.md"
+  - "docs/promises/usage.md"
 ---
 
 # Usage and limits
@@ -27,7 +27,7 @@ paths:
 **How it shows.**
 
 - In the page bars with two colored parts, the use and the even-use guide: green below, orange and red past it, without a marker, a label or a row for the guide. In 2.0 one fill in the color of its pace, with a mark at even use.
-- They stand by the message box, and a press leads to resets and advice. The page shows context as tokens against its window, 2.0 as a share, in the form its reader chose. No refresh button, no next-request estimate.
+- They stand by the message box, and a press leads to resets and advice. The page shows context as tokens against its window, 2.0 as a share, in the form its reader chose. No refresh button, no next-request estimate, and no border or ground around the arrows of the pace.
 - The Agent picker shows each account's limits in one row, a column for each kind, and keeps its width while readings arrive.
 - Credits show two decimals, cut and not rounded, with dollars at 0.04 a credit. Never take that for what a chat cost.
 
@@ -36,5 +36,5 @@ paths:
 - It shows the provider's own line in a card after its work, and Switch account. That line is never the answer.
 - It goes on by itself a minute after the limit resets, on the computer that runs it, unless its user cancels, writes, or retries. Forks, conflict copies, workflow chats and compactions never do.
 - **One its user archived or snoozed meanwhile never goes on by itself** (the owner's words): it waits under Limit reset, in 2.0 under Back again, to be continued or dismissed. The app's own move of chats to History as it starts leaves such a chat in use.
-- Until the limit lets go it shows a disc with the share of the wait that is left, and counts as pending nowhere.
+- Until the limit lets go it shows a disc with the share of the wait that is left, in 2.0 of its last five hours, and counts as pending nowhere.
 - `limit-resets.ts` is read by the relay too, so it imports only what runs there.

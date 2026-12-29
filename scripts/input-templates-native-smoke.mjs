@@ -1,4 +1,7 @@
 // Isolated native UI -> real workspace save/load -> draft insertion, with no chat submission.
+// Build it with scripts/native-input-templates.tauri.json, and open its WebView2 on port 9481 or
+// TEMPLATE_QA_PORT. After a reload wait for Templates to be enabled: the chat shows before the
+// workspace is read, and the library is empty until then.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { nativePage } from './native-page.mjs';

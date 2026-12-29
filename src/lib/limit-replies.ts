@@ -191,7 +191,7 @@ export type ChatReplies = { id: string; records: readonly ReplyRecord[] };
  *
  * Looking at every reply to find those takes long enough to see: 40 ms for 4,092 of them on
  * 2026-12-07, every few seconds while any reply ran, which made the window stutter
- * (docs/PERFORMANCE.md). So with `changed`, the chats that changed since the last reading
+ * (docs/standards/performance.md). So with `changed`, the chats that changed since the last reading
  * (src/lib/change-marks.ts), only those and the ones it never read are looked at, and the reading
  * stops after each chat it looked at, for the window to go on (`inSlices`).
  */

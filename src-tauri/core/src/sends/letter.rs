@@ -1,7 +1,8 @@
 //! What a send adds to its chat and asks of the chat's agent: the user's message, the reply that
 //! answers it, running, and the run request the reply is started with, each made from the chat as it
-//! is saved. The window made them until ticket 5 of docs/RUST-MIGRATION.md (`send`, `addUserMessage`
-//! and `startReply` in src/routes/+page.svelte), and still makes those of a chat another computer runs.
+//! is saved. The window made them before the app took it over (docs/decisions/one-core.md) (`send`,
+//! `addUserMessage` and `startReply` in src/routes/+page.svelte), and still makes those of a chat
+//! another computer runs.
 use super::{
     places::{self, Place},
     request::{self, UNREADABLE},

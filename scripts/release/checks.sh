@@ -1,8 +1,9 @@
 # RELEASE_BUILDS=<a folder with 60 GB free> bash scripts/release/checks.sh <part>...
 #
-# The full pipeline of a beta of 2.0 as parts with names, which run side by side (docs/UPDATES.md, The checks of a
-# beta). Each writes artifacts/release/<part>.log and, once it is over, <part>.exit with its exit code. What builds
-# into one folder comes one after another in one part. Ends with 1 when one of them failed.
+# The full pipeline of a beta of 2.0 as parts with names, which run side by side
+# (docs/standards/releases.md). Each writes artifacts/release/<part>.log and, once it is over,
+# <part>.exit with its exit code. What builds into one folder comes one after another in one part.
+# Ends with 1 when one of them failed.
 R=$(cd "$(dirname "$0")/../.." && (pwd -W 2>/dev/null || pwd))
 T=$R/scripts/release
 L=$R/artifacts/release

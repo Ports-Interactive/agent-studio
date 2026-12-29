@@ -1,4 +1,4 @@
-//! The sidebar (docs/MIGRATION-2.0.md, ticket 6): the wordmark, Agent and Workflow, the search, the
+//! The sidebar: the wordmark, Agent and Workflow, the search, the
 //! chats of Active and History, the screens, and the buttons at its foot. With it goes what the app
 //! follows of its chats whether or not a window shows them: which wait for the user, which finished
 //! meanwhile, and what the computer alerts about (watch.rs).

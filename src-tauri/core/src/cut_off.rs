@@ -1,7 +1,7 @@
 //! Replies the computer or Agent Studio cut off by stopping (asked for on 2026-12-28, after a restart
 //! of the computer: a chat cut off looked, once the app was open again, like one that had ended, and
-//! its user had to find each and tell it to continue; docs/BACKGROUND.md, After a restart). The app
-//! marks such a reply with what stopped, and when: as it ends the reply because it stops itself
+//! its user had to find each and tell it to continue; docs/decisions/a-cut-off-chat-waits.md). The
+//! app marks such a reply with what stopped, and when: as it ends the reply because it stops itself
 //! (`Stopping`), or at its next start, where nothing could be saved any more (server/restarted.rs).
 //! The chat then waits for its user, who has it go on from there (sends/after_stop.rs): nothing goes
 //! on by itself, since what a chat ran may be what stops the computer.

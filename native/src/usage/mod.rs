@@ -1,4 +1,4 @@
-//! What the accounts used (docs/MIGRATION-2.0.md, ticket 14): the bars of their limits and their pace,
+//! What the accounts used: the bars of their limits and their pace,
 //! the panel under the composer, and the reports of costs and of time.
 //!
 //! How much of each limit every chat and reply used is estimated (estimate/) from what the lists hold

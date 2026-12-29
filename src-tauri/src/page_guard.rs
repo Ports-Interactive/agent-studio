@@ -3,9 +3,9 @@
 //! variants, the keyboard's Refresh, Back and Forward keys and Alt+Left/Right still reach the page
 //! as keys, but the browser does nothing with them, and the right-click menu offers no Back,
 //! Forward or Reload. Replies run on through a reload anyway (reply_feed.rs); the window would
-//! still lose what only it holds, such as queued messages. Ctrl+R itself builds the window again
-//! (requested 2026-12-09): the app holds the key while its window is in front (reload_key.rs), and
-//! when another app holds it, the page's Ctrl+R does the same from here.
+//! still lose what only it holds. Ctrl+R itself builds the window again (requested 2026-12-09):
+//! the app holds the key while its window is in front (reload_key.rs), and when another app holds
+//! it, the page's Ctrl+R does the same from here.
 
 const VK_LEFT: u32 = 0x25;
 const VK_RIGHT: u32 = 0x27;

@@ -1,4 +1,4 @@
-//! What the computer has left (docs/MIGRATION-2.0.md, ticket 16): the CPU, memory and GPU meters, and what
+//! What the computer has left: the CPU, memory and GPU meters, and what
 //! uses them.
 //!
 //! The model reads the computer (`cx.model().resources`), only while something here shows it.

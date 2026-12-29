@@ -1,6 +1,6 @@
 // End-to-end check of the automatic VPS updater (scripts/vps/update.ts) on the production
 // server, using an isolated relay instance and a local stand-in for GitHub. Production releases,
-// data, services and downloads are only read. See docs/DEPLOYMENT.md.
+// data, services and downloads are only read. See docs/standards/vps.md.
 //
 //   node scripts/vps/smoke.mjs [--host agent-studio-vps] [--server <agent-studio-server for Linux>]
 //
@@ -818,7 +818,7 @@ await import('./relay-start.ts');
     expect(run.status === 0 && run.output.trim() === '', `idle check was not quiet: ${run.output}`);
     passed('seeds the trusted key and stays quiet without a release');
 
-    // What an updater before the server left, as on production until ticket 9: the AppImage it
+    // What an updater before the server left, as on production until December 2026: the AppImage it
     // unpacked, run as the host under a virtual display and a session bus of its own by the unit
     // it wrote, and its record of it, which says nothing of the server.
     const images = join(qa.root, 'host');

@@ -1,4 +1,4 @@
-//! The private workspaces of a relay (docs/MIGRATION-2.0.md, ticket 16; WorkspaceAdministration.svelte):
+//! The private workspaces of a relay (WorkspaceAdministration.svelte):
 //! its one administrator adds a workspace for each person, names it, hands the administration over,
 //! replaces its key and closes it. What the relay said holds for the connection it was asked over
 //! alone: another one, or an answer that this workspace is no administrator's, forgets all of it.

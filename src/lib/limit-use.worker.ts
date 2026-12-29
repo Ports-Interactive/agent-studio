@@ -1,4 +1,5 @@
-// The thread that works out the limit estimate (src/lib/limit-thread.ts).
+// The thread that works out the limit estimate (src/lib/limit-thread.ts). What this imports runs in the
+// thread too, and a thread takes plain values alone: limit-use.ts imports types, and nothing of the page.
 /// <reference lib="webworker" />
 import { createLimitEstimate, type LimitChange } from './limit-use';
 

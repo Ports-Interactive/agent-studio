@@ -1,4 +1,4 @@
-// Opt-in check of the skills and memories of a reply (docs/CAPABILITIES.md, What a reply knew) in the 2.0
+// Opt-in check of the skills and memories of a reply (docs/promises/replies.md) in the 2.0
 // window with a real agent: in a QA build on a Windows desktop nobody sees (native-app.mjs), a Claude
 // chat works in a project of its own with instructions, a rule, a skill and three memories. Its message
 // names the skill, one of its commands writes a memory, and it opens another. The app records what its

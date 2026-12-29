@@ -1,4 +1,4 @@
-//! Images in the chat (docs/REVAMP.md, Chat): those a reply shows and a call returned, in rows of one
+//! Images in the chat: those a reply shows and a call returned, in rows of one
 //! shape with what each is called below it, and the user's own in their message. Each has its place
 //! before it is read, so that nothing moves as it comes.
 use super::{

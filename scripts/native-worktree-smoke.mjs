@@ -1,11 +1,12 @@
-// Opt-in check of chats that start in a git worktree of their own (docs/WORKTREES.md) in the 2.0 window
-// with a real agent and a real repository, whose checkout is made to take seconds: the chat shows as it is
-// sent, as quickly as one that has none (asked for on 2026-12-28: "When creating a worktree or a chat, can
-// it be immediate, so it feels more responsive?"), its worktree is made as its reply begins, and that works
-// there. One is stopped while its worktree is made and goes on in it with the next message, a second chat
-// joins one on its branch while git is still at it, the app ends in the middle of another, one cannot be made
-// until its reply is tried again, and one is deleted while it is made and leaves nothing. In a QA build on a
-// Windows desktop nobody sees (native-app.mjs).
+// Opt-in check of chats that start in a git worktree of their own
+// (docs/decisions/a-chat-before-its-worktree.md) in the 2.0 window with a real agent and a real repository,
+// whose checkout is made to take seconds: the chat shows as it is sent, as quickly as one that has none
+// (asked for on 2026-12-28: "When creating a worktree or a chat, can it be immediate, so it feels more
+// responsive?"), its worktree is made as its reply begins, and that works there. One is stopped while its
+// worktree is made and goes on in it with the next message, a second chat joins one on its branch while git
+// is still at it, the app ends in the middle of another, one cannot be made until its reply is tried again,
+// and one is deleted while it is made and leaves nothing. In a QA build on a Windows desktop nobody sees
+// (native-app.mjs).
 //
 //   node scripts/native-worktree-smoke.mjs [--built] [--keep]
 //

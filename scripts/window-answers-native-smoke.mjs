@@ -1,6 +1,6 @@
 // Isolated native app -> freezes between the window and the app leave a record
-// (docs/DIAGNOSTICS.md): a session that answers writes no report, also while the window is
-// minimized; the page's record of the calls it waited on arrives as a windowCalls report; the
+// (docs/standards/diagnostics.md): a session that answers writes no report, also while the window
+// is minimized; the page's record of the calls it waited on arrives as a windowCalls report; the
 // taskbar overlay is set off the window thread; and the app's own --write-minidump helper saves a
 // dump of the running app while refusing other processes and names. Build with
 // scripts/native-answers.tauri.json and pass the executable in ANSWERS_QA_EXECUTABLE; the driver

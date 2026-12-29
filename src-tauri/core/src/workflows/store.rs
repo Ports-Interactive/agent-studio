@@ -1,8 +1,8 @@
-//! This computer's own workflow store (docs/WORKFLOWS.md), for a desktop without a relay that keeps
+//! This computer's own workflow store, for a desktop without a relay that keeps
 //! workflows: definitions and runs as documents with revisions, an append-only history per run, and
 //! the lease of the computer driving each run, in app data `workflows/`. It is the store the relay
-//! runs (src/lib/workflow-store.ts) over the same files, which a window kept until ticket 7 of
-//! docs/RUST-MIGRATION.md: change both together.
+//! runs (src/lib/workflow-store.ts) over the same files, which a window kept before the app took it
+//! over (docs/decisions/one-core.md): change both together.
 //!
 //! A document's file is the commit point of a write: history written past the `seq` it names, by a
 //! write that never reached it, is ignored and later written over. The index holds what no

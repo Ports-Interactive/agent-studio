@@ -3,13 +3,12 @@
 // world (`whole`): what moves and sizes it and its own buttons, an input method, menus, a page beneath
 // what opens, and displays of other scales. A chat whose reply goes on while its window is covered,
 // minimized or hidden, which is at its end as that comes back (`returns`). Then its web content, with
-// artifacts, visuals, screens, a model and a video in web views beneath windows (docs/MIGRATION-2.0.md,
-// ticket 5): colors, the pointer, the keyboard, the wheel, stills under dialogs and out of sight, whether
-// pages made with the kit follow another look, how a long chat of visuals scrolls, a visual that its reply
-// takes along, a page that comes back once its reader closed it and one on a claude.ai served here that
-// another chat publishes (`opens`), what the files of a reply do, how soon a video plays once it is
-// pressed, and how long a photo of 24 megapixels takes to show
-// (native/pictures/window/checks.rs).
+// artifacts, visuals, screens, a model and a video in web views beneath windows: colors, the pointer, the
+// keyboard, the wheel, stills under dialogs and out of sight, whether pages made with the kit follow
+// another look, how a long chat of visuals scrolls, a visual that its reply takes along, a page that
+// comes back once its reader closed it and one on a claude.ai served here that another chat publishes
+// (`opens`), what the files of a reply do, how soon a video plays once it is pressed, and how long a
+// photo of 24 megapixels takes to show (native/pictures/window/checks.rs).
 //
 //   node scripts/native-web-smoke.mjs [frame] [whole] [returns] [colors] [pages] [made] [chat] [opens]
 //     [files] [photo] [pace] [--scale 1.5] [--built]

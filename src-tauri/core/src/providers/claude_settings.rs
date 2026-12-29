@@ -1,5 +1,7 @@
 //! Apply reply settings on the owned Claude stream before submitting human input.
 //! Effort is a launch setting; a thinking-token budget is a separate native control.
+//! Fast mode is one of the launch too, and a session that an SDK starts has it only where its own
+//! `--settings` ask for it: a chat that leaves it to the CLI runs at the standard speed.
 use super::Agent;
 use crate::pool::Process;
 use serde_json::{json, Value};

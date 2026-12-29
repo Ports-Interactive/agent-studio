@@ -4,7 +4,7 @@
   import type { RunDriverChoice } from '$lib/workflow-model';
   import type { DriverChoice } from '$lib/workflow-view';
   // Where a workflow or mission runs, and which computers may continue it while that one is
-  // offline (docs/WORKFLOWS.md). `compact` shows a button that opens the same choices.
+  // offline. `compact` shows a button that opens the same choices.
   let {
     drivers,
     value,

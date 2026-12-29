@@ -5,7 +5,7 @@
  * runs. On the window's own thread that was what made 1.5.0 stutter (2026-12-07): with 4,092
  * replies it held the window for 64 ms about every five seconds, so that it froze for more than
  * 50 ms 9.1 times a minute where 1.4.8 did 2.4 times, and for longer the more replies there are
- * (docs/PERFORMANCE.md). The window now only reads the replies that changed
+ * (docs/standards/performance.md). The window now only reads the replies that changed
  * (src/lib/limit-replies.ts) and takes what changed of the estimate.
  */
 import type { ChatReplies } from './limit-replies';

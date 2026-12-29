@@ -1,3 +1,7 @@
+# The relay in Docker, for a server that scripts/vps does not set up. From the repository's root, with a random key of at
+# least 32 characters in AGENT_STUDIO_RELAY_TOKEN: docker compose -f relay/compose.yml up -d --build
+# Nothing from outside reaches it: put an HTTPS proxy before it, at the root of a domain and with its Host header kept,
+# or no phone can sign in (Caddyfile.example).
 services:
   relay:
     build:

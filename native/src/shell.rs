@@ -1,6 +1,7 @@
-//! What the window holds, laid out by the frame (`frame/`, docs/REVAMP.md): the sidebar in its box, the
-//! tabs above, the page on its sheet with the side panel beside it, and Customize. Each is a view of
-//! its own area; the shell only says where they go and lays over them what any of them opens.
+//! What the window holds, laid out by the frame (`frame/`, docs/standards/native-window.md): the
+//! sidebar in its box, the tabs above, the page on its sheet with the side panel beside it, and
+//! Customize. Each is a view of its own area; the shell only says where they go and lays over them
+//! what any of them opens.
 mod shown;
 
 use self::shown::Shown;

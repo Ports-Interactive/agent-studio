@@ -11,7 +11,7 @@
 //! follow one another closely wait longer each time, and none gives up. Reload window in the tray
 //! menu and Ctrl+R build the window again on purpose, at once (`reload`, requested 2026-12-09), and
 //! each repair and reload first lets a page that still runs save what it holds. See
-//! docs/DIAGNOSTICS.md.
+//! docs/standards/diagnostics.md.
 use crate::window_health::Reason;
 use serde::Serialize;
 use std::{

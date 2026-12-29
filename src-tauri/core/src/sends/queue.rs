@@ -1,7 +1,7 @@
 //! The messages written while a reply still runs (`queuedMessages`), which the app sends once that
-//! reply ends, by the rules of src/lib/queue.ts: the window followed them until ticket 5 of
-//! docs/RUST-MIGRATION.md, and still lists each chat's queue, adds to it and takes messages back.
-//! Change both together.
+//! reply ends, by the rules of src/lib/queue.ts: the window followed them before the app took it
+//! over (docs/decisions/one-core.md), and still lists each chat's queue, adds to it and takes
+//! messages back. Change both together.
 use crate::{
     cut_off,
     relay_sync::json::{get, list, same_opt, text, truthy},

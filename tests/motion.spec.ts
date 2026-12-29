@@ -1,9 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './desktop-helper';
 
-// The motion principle in docs/DESIGN-SYSTEM.md: what was just written fades in, what a chat
-// already holds shows at once, compact buttons give while pressed, and reduced motion stops all
-// of it, pseudo-elements included.
+// The motion principle in docs/standards/design-system.md: what was just written fades in, what a
+// chat already holds shows at once, compact buttons give while pressed, and reduced motion stops
+// all of it, pseudo-elements included.
 
 const input = (page: Page) => page.getByLabel('Message', { exact: true });
 const replies = (page: Page) => page.locator('.message:not(.user)');

@@ -1,4 +1,4 @@
-//! The composer (docs/MIGRATION-2.0.md, ticket 9): the message being written, with its mentions, images
+//! The composer: the message being written, with its mentions, images
 //! and commands, the tools beside it, the model and reasoning it goes to, and the button that sends
 //! it or stops the reply.
 //!

@@ -93,9 +93,9 @@ pub struct CommandOutcome {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Progress {
     Running,
-    /// It waits at its computer's reservations gate before it starts (docs/RESERVATIONS.md):
-    /// `computer` while a measurement holds it, `build` for a build slot, `room` for memory to run
-    /// in.
+    /// It waits at its computer's reservations gate before it starts
+    /// (docs/promises/reservations.md): `computer` while a measurement holds it, `build` for a
+    /// build slot, `room` for memory to run in.
     Waiting(String),
     Ended(CommandOutcome),
 }

@@ -1,7 +1,7 @@
-//! Agent Studio's own controls (docs/DESIGN-SYSTEM.md), drawn with the look's tokens on GPUI Kit's
-//! unstyled ones, which bring the keyboard, focus and what assistive technology reads. Each looks
-//! and moves as the 1.x component or class it names does; native/pictures sets the two side by
-//! side.
+//! Agent Studio's own controls (docs/standards/design-system.md), drawn with the look's tokens on
+//! GPUI Kit's unstyled ones, which bring the keyboard, focus and what assistive technology reads.
+//! Each looks and moves as the 1.x component or class it names does; native/pictures sets the two
+//! side by side.
 mod browser_box;
 mod choice;
 mod code_lines;

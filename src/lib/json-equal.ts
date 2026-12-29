@@ -4,7 +4,7 @@
  * did not change between them (src/lib/chat-snapshots.ts), and a part both copies share is equal
  * at once, so comparing two copies of a long conversation costs what differs between them. Two
  * such comparisons a poll, each writing megabytes of text twice, held the page for 180 ms of the
- * 430 ms a poll took in a 9.8 MB chat (docs/PERFORMANCE.md).
+ * 430 ms a poll took in a 9.8 MB chat (docs/standards/performance.md).
  *
  * Like the texts it stands for, it tells objects with their keys in another order apart, leaves
  * out keys without a value, and reads a missing array item and a number JSON cannot write as

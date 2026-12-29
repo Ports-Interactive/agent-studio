@@ -1,7 +1,7 @@
 //! Themes: the colors a theme names and the design tokens they become, as 1.x works them out
 //! (`src/lib/themes.ts`, compared by `differential_tests.rs`). The stylesheet holds the two
 //! built-in looks whole (`sheet.rs`), and every other theme writes over one of them only the tokens
-//! its colors decide. See docs/DESIGN-SYSTEM.md.
+//! its colors decide. See docs/standards/design-system.md.
 use super::{
     appearance::written,
     colors::{BLACK, Oklch, Rgb, WHITE, contrast, ink_on, readable},

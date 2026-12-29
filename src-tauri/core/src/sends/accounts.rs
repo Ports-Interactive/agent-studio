@@ -1,8 +1,8 @@
 //! What the app knows of the accounts its chats reply on: whether each can take a message now, how
 //! its CLI names its models, and how each was last found, which the other devices read
 //! (devices/presence.rs). The window knew it all alone until tickets 5 and 6 of
-//! docs/RUST-MIGRATION.md, so a queued message could go, and another device reach this computer's
-//! accounts, only while one was open.
+//! docs/decisions/one-core.md, so a queued message could go, and another device reach this
+//! computer's accounts, only while one was open.
 use crate::{models::ModelInfo, providers::ProviderStatus, App};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},

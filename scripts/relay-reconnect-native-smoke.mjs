@@ -64,7 +64,7 @@ async function attach() {
     window.__TAURI_INTERNALS__.invoke('plugin:app|identifier'),
   );
   expect(config).toBe(identifier);
-  // Closing must quit the app (docs/BACKGROUND.md); builds from before the tray quit anyway.
+  // Closing must quit the app (docs/promises/desktop.md); builds from before the tray quit anyway.
   await native.evaluate(() =>
     window.__TAURI_INTERNALS__.invoke('set_close_to_tray', { enabled: false }).catch(() => {}),
   );

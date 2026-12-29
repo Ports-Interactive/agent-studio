@@ -11,7 +11,7 @@ paths:
   - "relay/devices.ts"
   - "src/service-worker.ts"
   - "src/lib/components/{DesktopNotifications,PushNotifications}.svelte"
-  - "docs/NOTIFICATIONS.md"
+  - "docs/promises/notifications.md"
 ---
 
 # Alerts, the badge and the phone
@@ -20,7 +20,7 @@ paths:
 
 - One alert for each end of a reply and each question, but not for the chat somebody looks at in a focused window. What that held back is never told later.
 - Never told: how a chat ended that works for the agent that started it, a workflow's single chats, a compaction, what a start or a sync brings from before. Told later: a chat whose Monitor still works, once that is over, and a comparison, once its last run ends. What any of them asks its user, or answers them, is told at once, and so is a failure.
-- An alert carries the chat's title and one line of the reply. No account, no output of a CLI, no server's name. Only a delivery queue keeps that text.
+- An alert carries the chat's title and one line of the reply. No account, no server's name, and of a CLI only the error of a reply that failed. Only a delivery queue keeps that text.
 - **A test app tells its user nothing** (the owner's words). Only the released app alerts from the first. Any build with an identity of its own neither alerts nor chimes until that is chosen in it, and a check whose subject is alerts turns them on itself (`set_desktop_notifications`), with the chime off. Which app Windows ever showed an alert of has a key under `HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings`.
 
 **The badge** counts the chats in use whose turn is their user's. In 1.x it is the same number in the sidebar, on the icon and on the phone. In 2.0 the icon also counts the runs of workflows that ask, and the sidebar only what needs its user.

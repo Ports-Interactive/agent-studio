@@ -1,7 +1,8 @@
-//! The computer's side of workflows (docs/WORKFLOWS.md), which a window did until ticket 7 of
-//! docs/RUST-MIGRATION.md (`WorkflowClient` in src/lib/workflow-client.svelte.ts): which store it uses,
-//! this computer's own or the relay's once it has one, the runs it claims, drives and hands over,
-//! and the schedules and triggers it watches. Change both together.
+//! The computer's side of workflows (docs/decisions/workflows-outside-chats.md), which a window did
+//! before the app took it over (docs/decisions/one-core.md) (`WorkflowClient` in
+//! src/lib/workflow-client.svelte.ts): which store it uses, this computer's own or the relay's once
+//! it has one, the runs it claims, drives and hands over, and the schedules and triggers it
+//! watches. Change both together.
 //!
 //! One computer drives each active run, the one holding its lease: renewed every 15 seconds, lost
 //! after 60 without. A run goes to the computer it prefers, else, when that one is offline, to one it

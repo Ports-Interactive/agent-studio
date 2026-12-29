@@ -5,9 +5,9 @@
 //! `LoadCredential=relay-key:…` (or `AGENT_STUDIO_RELAY_KEY_FILE`), so the app pairs by itself at
 //! every start. `AGENT_STUDIO_COMPUTER_NAME` names the computer the first time it starts. The
 //! settings are read once, before any thread or process starts, and removed from this process's
-//! environment, so no CLI or command an agent runs inherits them. See docs/DEPLOYMENT.md.
+//! environment, so no CLI or command an agent runs inherits them. See docs/standards/vps.md.
 //!
-//! A server opens no window (docs/RUST-MIGRATION.md, ticket 8): `serve` runs the app with no
+//! A server opens no window (docs/decisions/one-core.md): `serve` runs the app with no
 //! interface, needing neither a webview nor a display, and does itself what the window did as it
 //! started and while it ran (serve.rs).
 use crate::App;

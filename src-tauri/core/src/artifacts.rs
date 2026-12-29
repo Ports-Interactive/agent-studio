@@ -1,3 +1,9 @@
+//! What chat agents are told of delivering a page, saving one to Downloads, and the two sandboxes
+//! pages, visuals and screens run in.
+//!
+//! In 1.x's window WebView2 puts Tauri's helper objects into subframes too, though only the main frame
+//! is asked for. That gives a page nothing: `connect-src` blocks the call and its origin is opaque. So
+//! a check of the sandbox has to try a call. Whether the objects are there says nothing.
 use std::io::Write;
 
 /// How a Codex chat delivers an artifact: a page it writes to a file and shows with

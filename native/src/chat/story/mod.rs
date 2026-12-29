@@ -1,4 +1,4 @@
-//! A reply as something to read (docs/REVAMP.md, Chat): who answers, its work on a line that hangs from
+//! A reply as something to read: who answers, its work on a line that hangs from
 //! the model's print, under headings from its plan, and its answer. While it runs, what is done and out
 //! of sight folds to a line; once it ended all of its work folds under `Work history`, and its answer
 //! stays with a card for all it made. Summed up instead of read, its calls stand together in lines, and

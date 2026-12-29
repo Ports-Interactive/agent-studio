@@ -1,4 +1,4 @@
-// Native check of the 2.0 window's drafts on every device (docs/MIGRATION-2.0.md, ticket 9): the real
+// Native check of the 2.0 window's drafts on every device: the real
 // app on a Windows desktop of its own (native-app.mjs) and 1.x's page, signed in as a phone, share a
 // workspace through the relay itself, started here. What either writes, attaches, changes at the
 // same moment as the other, takes away or empties is on both, through an end of the app too.

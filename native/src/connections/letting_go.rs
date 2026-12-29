@@ -1,5 +1,6 @@
 //! Letting go of an account on a computer, or everywhere. Its chats stay and so do its login files, so
-//! that it comes back as it was.
+//! that Undo brings it back as it was. Its CLI signs out nowhere. Connected again later the account gets
+//! another folder and signs in anew, and nothing takes the old folder with its login away.
 use super::standing::Standing;
 use crate::{
     kit,

@@ -1,4 +1,4 @@
-// What the native window's text (native/src/text, docs/MIGRATION-2.0.md, ticket 7) is compared with:
+// What the native window's text (native/src/text) is compared with:
 // what marked makes of the Markdown models write, odd as it may be, and the grammars highlight.js
 // colors code by, which it reads from here, with what they make of some code. Recorded in the port's
 // folder, where another marked or highlight.js shows as a difference:

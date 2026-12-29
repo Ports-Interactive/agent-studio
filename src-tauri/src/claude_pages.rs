@@ -7,7 +7,7 @@
 //! the app. An artifact is private to the account that published it, so each Claude account has
 //! a claude.ai session of its own, a WebView2 profile folder under app data `claude-ai/<account>/`,
 //! which the reader signs in to once. Windows only: elsewhere the link opens in the browser. See
-//! docs/CAPABILITIES.md.
+//! docs/decisions/pages-on-claude-ai.md.
 use serde::Deserialize;
 
 /// The event that tells the page whether a pane has keyboard focus, which the window still has.

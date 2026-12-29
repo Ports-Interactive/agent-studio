@@ -1,4 +1,4 @@
-// Opt-in check of the chats agents start (docs/CAPABILITIES.md, Chats agents start) in the 2.0 window
+// Opt-in check of the chats agents start (docs/promises/agents-and-chats.md) in the 2.0 window
 // with a real agent: in a QA build on a Windows desktop nobody sees (native-app.mjs), a Claude chat
 // starts another and ends its reply, which then names it in its Work history alone. While that one
 // works it lies under the chat's row, which waits for it, and neither has finished. As it ends its row

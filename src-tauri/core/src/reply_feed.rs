@@ -12,7 +12,7 @@
 //! so a message that never reached it costs a moment rather than the rest of the reply: Tauri's
 //! channel delivers its messages in order and waits for good for one that never comes.
 //!
-//! Every interface the app serves follows a reply on its own (docs/RUST-MIGRATION.md, ticket 11):
+//! Every interface the app serves follows a reply on its own (docs/decisions/one-core.md):
 //! each under the id it listens to the app with (app.rs), so two follow the same reply at once,
 //! and a reload of one, or a follower that replaces its own, leaves the other's as it was.
 use crate::protocol::RunEvent;

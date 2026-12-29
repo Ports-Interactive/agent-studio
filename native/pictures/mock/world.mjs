@@ -1,6 +1,6 @@
 // The design's sample world as a workspace of the app, so that the window over it can be set beside the page
-// (native/pictures/mock/README in docs/REVAMP.md): the same accounts, projects, chats, sessions and what each chat
-// has said and is doing as the page opens.
+// (native/pictures/mock/README in docs/standards/native-window.md): the same accounts, projects, chats,
+// sessions and what each chat has said and is doing as the page opens.
 //
 //   node native/pictures/mock/world.mjs [out file]
 import { writeFile } from 'node:fs/promises';

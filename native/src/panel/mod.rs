@@ -1,7 +1,7 @@
-//! Beside the chat (docs/REVAMP.md): its work with four small instruments, what it changed, the skills and
-//! memories it used, what it made with its pull requests, and what its model is given. Something of any of these opens inside it, one
-//! thing at a time, until one goes back. It stands beside the page, over it in a narrow window, or below
-//! it, as wide as its reader made whatever stands there.
+//! Beside the chat (docs/standards/native-window.md): its work with four small instruments, what it changed, the skills
+//! and memories it used, what it made with its pull requests, and what its model is given. Something of any of these
+//! opens inside it, one thing at a time, until one goes back. It stands beside the page, over it in a narrow window, or
+//! below it, as wide as its reader made whatever stands there.
 //!
 //! What stands in it is the frame's to say (`frame::Panel`), and what draws a page, a file or a
 //! sub-agent's work lives with its chat (`panels/`).

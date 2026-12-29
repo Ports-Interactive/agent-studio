@@ -1,6 +1,7 @@
-//! What every part of the window is made of, as the design's page has it (docs/REVAMP.md): elements by
-//! their tag and classes, which the window's sheets (native/look) lay out and color, and the small
-//! controls all parts share (its kit.js). A part writes no color, size or space of its own.
+//! What every part of the window is made of, as the design's page has it
+//! (docs/standards/native-window.md): elements by their tag and classes, which the window's sheets
+//! (native/look) lay out and color, and the small controls all parts share (its kit.js). A part
+//! writes no color, size or space of its own.
 mod afloat;
 mod dialog;
 mod drawings;

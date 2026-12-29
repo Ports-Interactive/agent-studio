@@ -1,4 +1,4 @@
-//! What this device keeps of its interface, in app data (docs/RUST-MIGRATION.md, ticket 10): the
+//! What this device keeps of its interface, in app data (docs/decisions/one-core.md): the
 //! look chosen in Settings → Appearance, the widths of the sidebar and the panels, the accounts'
 //! last usage readings, the agent workflows start with, and the other choices the page keeps for
 //! this device alone. Each is kept by the name the page gives it, as the text the page wrote, and

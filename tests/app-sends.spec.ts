@@ -3,7 +3,7 @@ import { called, desktop, loading, openChat } from './app-helper';
 import { installation } from './large-workspace';
 
 // A desktop whose app starts the replies of its chats itself (src-tauri/core/src/sends.rs,
-// docs/RUST-MIGRATION.md, ticket 5): the window asks it to send, shows the message at once and follows
+// docs/decisions/one-core.md): the window asks it to send, shows the message at once and follows
 // the reply by its run, and leaves it the queue, the chats a usage limit stopped and the idle ones.
 // The window hears of the replies the app begins by itself, takes their chats as the app saved them
 // and follows them too.

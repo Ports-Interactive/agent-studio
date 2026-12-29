@@ -1,4 +1,4 @@
-// The page reaches the app only through its one interface API (docs/RUST-MIGRATION.md, ticket 11;
+// The page reaches the app only through its one interface API (docs/decisions/one-core.md;
 // src-tauri/core/src/api.rs): every call it makes is one the API takes, or one of what only its
 // window has (src-tauri/src/forward.rs), and every event it listens to is one the API tells, or the
 // window's own. Both sides declare theirs in a surface.json, which their Rust tests keep current.

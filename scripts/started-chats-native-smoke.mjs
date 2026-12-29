@@ -1,7 +1,7 @@
-// Opt-in check, in a real build, of the chats agents start (docs/CAPABILITIES.md, Chats agents
-// start): a real Claude agent starts a chat, waits for it and reads its answer, sends it on, starts
-// one it does not wait for and is woken by its reply, and a real Codex agent starts a Claude one
-// and waits for it.
+// Opt-in check, in a real build, of the chats agents start (docs/promises/agents-and-chats.md): a
+// real Claude agent starts a chat, waits for it and reads its answer, sends it on, starts one it
+// does not wait for and is woken by its reply, and a real Codex agent starts a Claude one and waits
+// for it.
 //
 //   npm run build
 //   CARGO_TARGET_DIR=<scratch> npx tauri build --debug --no-bundle --config scripts/native-started-chats.tauri.json

@@ -13,7 +13,7 @@ paths:
 
 # What stops the chats from outside
 
-docs/BACKGROUND.md, After a restart, and docs/DIAGNOSTICS.md, PowerShell does not start, have the whole of it.
+docs/promises/desktop.md has what is promised, docs/standards/diagnostics.md why no PowerShell starts.
 
 **A chat a stop cut off waits for its user** (the owner's pick 1E: a card with Continue, and "All 5"). Nothing goes on by itself, which was drawn too and turned down: twice the same stop came again soon after the chats went on, and once one of them had caused it.
 

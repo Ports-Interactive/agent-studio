@@ -9,7 +9,7 @@ import { chooseTestFolder } from './folder-helper';
 import { seedAndPairPwa } from './pwa-helper';
 
 // Settings → Appearance: themes and their colors, fonts, sizes and layout, kept on this device and
-// shown before the app has loaded. See docs/DESIGN-SYSTEM.md.
+// shown before the app has loaded. See docs/standards/design-system.md.
 
 const settingsKey = 'agent-studio.appearance';
 const saved = (page: Page) =>

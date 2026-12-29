@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { FrameLook } from './frame-look.ts';
 
 /**
- * Screens (docs/SCREENS.md): lasting pages a chat saves in Agent Studio, kept on the computer
+ * Screens (docs/promises/screens.md): lasting pages a chat saves in Agent Studio, kept on the computer
  * that runs their commands (src-tauri/core/src/screens.rs). Nothing here reaches the workspace: windows
  * read a screen, run its actions and commands as jobs and call its MCP tools through transport,
  * and a reply keeps only the card of each screen it saved. Nothing waits for an approval.
@@ -77,7 +77,7 @@ export const screenRequestSchema = z.discriminatedUnion('op', [
       (request) =>
         !!request.action !== !!request.command && json(request.params ?? {}) !== undefined,
     ),
-  // A workflow's command (docs/WORKFLOWS.md), kept as a job of the run or workflow `id` names, in
+  // A workflow's command, kept as a job of the run or workflow `id` names, in
   // a folder of the computer the request reaches, or its home folder.
   z
     .object({
@@ -519,7 +519,7 @@ const screenThemes = {
     'color-scheme:light;--foreground:#27272a;--heading:#18181b;--card:#f4f4f5;--muted-foreground:#6b6b76;--border:#e2e2e6;--primary:#5f9a1f;--primary-foreground:#ffffff;--viz-series-1:#5f9a1f;--viz-series-2:#178f82;--viz-series-3:#d27a22;--viz-series-4:#7657c4;--viz-series-5:#cc4a6e;--viz-series-6:#3478d0',
 };
 
-/** The bridge every screen's page starts with: the global `studio` object (docs/SCREENS.md). */
+/** The bridge every screen's page starts with: the global `studio` object (docs/promises/screens.md). */
 function bridge(
   token: string,
   theme: 'dark' | 'light',

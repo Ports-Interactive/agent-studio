@@ -1,4 +1,4 @@
-// Opt-in check of the 2.0 window with a real agent (docs/MIGRATION-2.0.md, part 2): in a QA build on a
+// Opt-in check of the 2.0 window with a real agent: in a QA build on a
 // Windows desktop nobody sees (native-app.mjs), a new chat is written and sent, its reply runs a
 // command and answers, a message queued behind it goes by itself, and the window shows all of it, as
 // the app saved it. A window built again meanwhile shows the reply go on, and its command, opened, what

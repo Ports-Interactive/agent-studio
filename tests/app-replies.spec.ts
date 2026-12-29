@@ -3,7 +3,7 @@ import { installation, largeWorkspace } from './large-workspace';
 import { mockAppCalls } from './desktop-helper';
 
 // A desktop whose app records the replies it runs in their chats itself
-// (src-tauri/core/src/reply_record.rs, docs/RUST-MIGRATION.md, ticket 4): the window shows what a
+// (src-tauri/core/src/reply_record.rs, docs/decisions/one-core.md): the window shows what a
 // reply reports and leaves the reply out of the changes it asks for while it runs, a question
 // included, and sends its copy of the reply once it ended, which the app merges with its own.
 type Chat = { id: string; title: string; messages: any[] };

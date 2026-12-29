@@ -2,7 +2,7 @@
  * The changes this window asks this computer's app to make to its chats.
  *
  * The app keeps the chats and is the only one that saves them (src-tauri/core/src/chats.rs,
- * docs/RUST-MIGRATION.md): the window reads them, shows them and asks for each change. Of a
+ * docs/decisions/one-core.md): the window reads them, shows them and asks for each change. Of a
  * conversation the app took a change of from this window before, the window sends what changed
  * since that copy (`changeSince`): its fields beside its messages when they changed (`head`), the
  * order of its messages when messages came, went or moved (`messages`), and the messages that
@@ -14,8 +14,9 @@
  * Copies share every message that did not change with the copy before them
  * (src/lib/chat-snapshots.ts), so most messages are told apart from the earlier copy's at once, and
  * a running reply in a long chat sends its own message rather than the chat. A reply the app records
- * in its chat itself as it runs (src-tauri/core/src/reply_record.rs, docs/RUST-MIGRATION.md) is not
- * sent at all once the app holds it: the window shows what the reply reports, and the app saves it.
+ * in its chat itself as it runs (src-tauri/core/src/reply_record.rs, docs/decisions/one-core.md) is
+ * not sent at all once the app holds it: the window shows what the reply reports, and the app saves
+ * it.
  */
 import { chatParts, joinBytes, jsonWith, messageList, type JsonPart } from './chat-bytes';
 import type { Conversation, Message } from './domain';

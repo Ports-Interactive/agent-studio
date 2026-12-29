@@ -582,7 +582,7 @@ export function createRelay({
     };
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const sessions = sessionStore(directory, token, now);
-    // Definitions and runs of workflows, beside the workspace (docs/WORKFLOWS.md).
+    // Definitions and runs of workflows, beside the workspace.
     const workflows = relayWorkflows(directory, now);
     const images = imageStore(directory, now);
     // What the devices' composers hold and have not sent, beside it too (relay/drafts.ts).
@@ -1457,7 +1457,7 @@ export function createRelay({
         await sessions.handle(req, res);
         return;
       }
-      // A webhook trigger's request (docs/WORKFLOWS.md), made without signing in: the secret in
+      // A webhook trigger's request, made without signing in: the secret in
       // its address authorizes it, checked before its body is read.
       const hook = req.url?.split('?')[0].match(hookPath);
       if (hook) {

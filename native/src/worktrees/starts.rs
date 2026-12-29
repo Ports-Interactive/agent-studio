@@ -1,4 +1,4 @@
-//! Where new chats start (docs/WORKTREES.md): the repositories of their folders as their computers last
+//! Where new chats start: the repositories of their folders as their computers last
 //! read them (src/lib/repositories.svelte.ts), the branch and the worktree chosen for the new chat
 //! being written, and what is prepared before its first message goes (`prepareStart` in
 //! src/routes/+page.svelte). A chat in a worktree of its own goes at once: it works where that will be,

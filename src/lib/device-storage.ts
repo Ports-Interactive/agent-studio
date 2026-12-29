@@ -4,7 +4,7 @@
 //
 // The desktop app keeps them in app data (src-tauri/core/src/device_settings.rs) and hands them to
 // its window's page in a script that runs before the page's own (src-tauri/src/page_settings.rs),
-// so that a fresh WebView2 profile loses none of them (docs/RUST-MIGRATION.md, ticket 10). The page
+// so that a fresh WebView2 profile loses none of them (docs/decisions/one-core.md). The page
 // reads them from memory and asks the app to keep each change; a reload of the window keeps what
 // its page holds in the session's storage, since the script hands over what was kept when the
 // window was made. A browser, or an app that hands nothing over, keeps them in its local storage.

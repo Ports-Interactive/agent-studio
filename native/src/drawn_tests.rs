@@ -1,6 +1,6 @@
 //! What a frame of the whole window draws anew: what changed and nothing else (`ui::kept`,
-//! docs/PERFORMANCE.md). It counts the parts drawn rather than the time they take, so it tells the same
-//! on a busy computer. scripts/native-speed.mjs tells the time.
+//! docs/standards/performance.md). It counts the parts drawn rather than the time they take, so it
+//! tells the same on a busy computer. scripts/native-speed.mjs tells the time.
 use crate::{
     format, frame,
     identity::VERSION,

@@ -1,4 +1,4 @@
-//! What a reply shows (docs/MIGRATION-2.0.md, ticket 12): images, tables, documents, 3D models, videos,
+//! What a reply shows: images, tables, documents, 3D models, videos,
 //! sounds and visuals in the chat, each opened large, and files compared side by side.
 //!
 //! What a file holds, the rows of a table, a sound that plays, a model's page, lives on a shelf

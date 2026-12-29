@@ -1,5 +1,5 @@
 //! Two computers' apps syncing their chats through a relay with no window at all, as a server
-//! will (docs/RUST-MIGRATION.md, ticket 3): what one saves reaches the other, a reply going on
+//! will (docs/decisions/one-core.md): what one saves reaches the other, a reply going on
 //! makes no conflict copy, edits on both sides keep both, and a deletion goes everywhere.
 //!
 //! The relay here answers the routes the sync uses as relay/server.ts does: revisions that move

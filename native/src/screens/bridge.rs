@@ -1,6 +1,6 @@
-//! What a screen's page asks for with its `studio` object (docs/SCREENS.md, `answer` in
-//! ScreenView.svelte). The computer that keeps the screen runs, reads and calls, and checks every
-//! value against it; the window copies, opens links and begins chats.
+//! What a screen's page asks for with its `studio` object (src-tauri/core/src/screens/tools.rs,
+//! `answer` in ScreenView.svelte). The computer that keeps the screen runs, reads and calls, and
+//! checks every value against it; the window copies, opens links and begins chats.
 use super::{
     calls::{self, Job, JobState},
     page::{Listing, ScreenPage, Values},

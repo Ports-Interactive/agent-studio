@@ -1,8 +1,8 @@
 # The native window
 
 Agent Studio 2.0's desktop window: GPUI draws it, in Rust, over the same core as 1.x's
-(`src-tauri/core`). [docs/MIGRATION-2.0.md](../docs/MIGRATION-2.0.md) is the plan and says where it
-stands. The crate is a Cargo workspace of its own, since GPUI needs a newer compiler than
+(`src-tauri/core`). [docs/decisions/native-window.md](../docs/decisions/native-window.md) has why, [docs/plan.md](../docs/plan.md) what is
+next. The crate is a Cargo workspace of its own, since GPUI needs a newer compiler than
 `src-tauri`; `rust-toolchain.toml` names it, and `cargo` run in this folder takes it.
 
 ```bash
@@ -12,7 +12,7 @@ cd native && cargo run          # the window, on this computer's own app data
 
 A development build has the installed app's identity, so it hands over to a running app and ends.
 To run beside one, give it another: `TAURI_CONFIG='{"identifier":"…","productName":"…"}' cargo run`.
-Such a build neither alerts nor chimes until that is turned on in it ([NOTIFICATIONS.md](../docs/NOTIFICATIONS.md)).
+Such a build neither alerts nor chimes until that is turned on in it ([notifications.md](../docs/promises/notifications.md)).
 
 ## What is where
 
@@ -36,7 +36,7 @@ Such a build neither alerts nor chimes until that is turned on in it ([NOTIFICAT
 
 ## The look
 
-The window is drawn as its design: [docs/REVAMP.md](../docs/REVAMP.md) says where that is kept, how a part
+The window is drawn as its design: [docs/standards/native-window.md](../docs/standards/native-window.md) says where that is kept, how a part
 is written with `crate::kit`, and how it is proved. The design's own stylesheets (`look/*.css`) are the only
 place of colors, sizes and spaces; `look/arranged.rs` holds what a reader changes of them and of what the
 window does. `cx.look()` has the tokens of the same look for what is not drawn with elements: letters of
@@ -106,7 +106,7 @@ clips a page and menus lie over it; out of sight its last picture stands for it,
   every window's frames are late for it. So a page that opens takes the view of one out of sight, a
   view for visuals never gets smaller, and none is hidden while anything scrolls.
 - What the claude.ai pages do is written to `diagnostics/claude-pages.log` (`src/web/journal.rs`,
-  docs/DIAGNOSTICS.md).
+  docs/standards/diagnostics.md).
 - The page in every view (`web/`) builds 1.x's sandboxed frames with 1.x's modules from `src/lib`.
   Build it again after a change to either: `node scripts/native-web.mjs`.
 
@@ -143,7 +143,7 @@ npx vitest run src/lib/native-*.test.ts            # what 1.x answers, which the
 
 **Pictures.** `pictures/mock` pictures the window over the design's sample world
 (`pictures/workspaces/world.json`) beside the design's own page in Edge, at the same places and in every look:
-docs/REVAMP.md, The proof of a part. The `pictures` example draws it, headless, and fails a shot whose marks,
+docs/standards/native-window.md#proving-it. The `pictures` example draws it, headless, and fails a shot whose marks,
 drawn alone, leave other pixels than the whole window drawn again. Look at both pictures at full size: a new
 control or state comes with a place there.
 
@@ -170,7 +170,7 @@ technology does; its `work` is what the window's thread did for each frame, whic
 leaves as it is) and
 `scripts/native-start.mjs` (the app from its process to its chats), and
 `scripts/native-profile.mjs` reads their stacks. What they told and the rules drawn from it are in
-[PERFORMANCE.md](../docs/PERFORMANCE.md), The native window. Reserve the computer for them.
+[performance.md](../docs/standards/performance.md). Reserve the computer for them.
 
 **Real windows.** `scripts/native-web-smoke.mjs` runs `pictures/window` with what a user does sent
 as the system sends it. `whole` is the app's window over the sample world: what moves and sizes it, its own

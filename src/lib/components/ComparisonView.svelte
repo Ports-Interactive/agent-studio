@@ -15,7 +15,7 @@
 </script>
 
 <script lang="ts">
-  // A comparison's runs side by side (docs/COMPARISONS.md): a column per run, its model, time,
+  // A comparison's runs side by side: a column per run, its model, time,
   // tokens, cost and changed files at the top beside Pick, then the run's own messages as its chat
   // shows them, live while it runs.
   import type { Snippet } from 'svelte';

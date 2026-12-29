@@ -1,13 +1,12 @@
 # The screens
 
-How the native window's screens are built (part 2 of
-[docs/MIGRATION-2.0.md](../docs/MIGRATION-2.0.md)). [README.md](README.md) says what the crate holds;
+How the native window's screens are built. [README.md](README.md) says what the crate holds;
 this file says how an area of it is made, what it may take from the others, and when it is done.
 
 The user's rule comes first: a rewrite is welcome, a worse app is not. What a screen does is written down
 in `.claude/rules/`, a file for each area, and loses nothing of what 1.x does. How it looks and where
 things stand is the design of the revamp, whose page is the reference for every element, word and key:
-[docs/REVAMP.md](../docs/REVAMP.md) says where it is kept, how a part of it is written and how it is proved.
+[docs/standards/native-window.md](../docs/standards/native-window.md) says where it is kept, how a part of it is written and how it is proved.
 
 ## What stands beneath
 
@@ -52,26 +51,25 @@ does (`.claude/rules/interface-api.md`).
 
 ## The areas
 
-Each area is a folder of `src/`, owned by one ticket. Its `mod.rs` starts as a stub whose functions
-are what the other areas call, documented there: keep their names and meaning, make them real, and add
-what others need. An area draws nothing of another's: it calls it.
+Each area is a folder of `src/`. The functions of its `mod.rs` are what the other areas call, documented
+there: keep their names and meaning, and add what others need. An area draws nothing of another's: it calls it.
 
-| Area | Ticket | Replaces |
-|---|---|---|
-| `sidebar` | 6 | the sidebar in `+page.svelte`, `ConversationContextMenu`, `ChatUses`, the row marks, `MessageFlights`, `SidebarResize`, the deletion dialog |
-| `text` | 7 | `markdown.ts`, `code-blocks.ts`, `link-marks.ts`, the `.markdown` styles, `growing-text.ts`, selecting text |
-| `chat` | 7 | the chat in `+page.svelte`, `MessageView`, the toolbar and its pickers, `FolderBrowser`, `NewChatSettings`, `ChatInstructions`, following the end, reading positions, days |
-| `work` | 8 | `ToolActivity`, `ToolResult`, `FileChanges`, `ReplyFooter`, `BackgroundWork`, `RunningSubagents`, `PlanPanel`, `CompactionRow`, `NativeWorkflowPanel`, … |
-| `composer` | 9 | the composer in `+page.svelte`, `ComposerCommands`, `InputTemplates`, `PlanModePicker`, the model and reasoning pickers, `GoalBar`, `ImageAttachments`, drafts, the queue, steering, account balancing |
-| `questions` | 10 | `QuestionForm`, `ElicitationForm`, `PlanApproval`, `ProposedPlan`, `ImplementPlan` |
-| `panels`, `screens` | 11 | `SubagentPanel`, `ArtifactViewer`, `ClaudePageViewer`, the artifact cards, `ScreenView`, `ScreenJobs`, `ScreenTree`, `PanelResize` |
-| `viewers` | 12 | `FileViewer`, `ZoomableImage`, `TableView`, `DocumentView`, `ModelView`, `VideoView`, `AudioView`, `CompareView`, `SentFilesView`, `VisualizationView` |
-| `stops` | 2026-12-28 | nothing of 1.x: the card of a chat a stop cut off, that of a command which waits for PowerShell, and the restart before which every chat saves (docs/BACKGROUND.md, After a restart) |
-| `now` | the revamp | nothing of 1.x: what needs the user, works, waits and ended, answered in place, and what was read until it is put away |
-| `connections`, `settings` | 13 | `FleetManager` and its dialogs, `SettingsPage` and its cards: the pages of `Place::Settings` |
-| `usage` | 14 | `UsagePanel`, `QuotaBars`, `CostReport`, `TimeReport`, `limit-use.ts`, `pace.ts`; its `page` is `Place::Usage`: limits, costs, time, this computer and, 2.0's own, what its agents are told |
-| `workflows` | 15 | `WorkflowView` and everything under it |
-| `reservations`, `resources`, `worktrees`, `comparisons`, `context`, `history`, `administration` | 16 | `ReservationsDialog`, `ResourcesDialog`, `ChatStart`, `ComparisonView`, `ModelContext`, `RewindDialog`, `ImportChats`, `WorkspaceAdministration`, … |
+| Area | Replaces |
+|---|---|
+| `sidebar` | the sidebar in `+page.svelte`, `ConversationContextMenu`, `ChatUses`, the row marks, `MessageFlights`, `SidebarResize`, the deletion dialog |
+| `text` | `markdown.ts`, `code-blocks.ts`, `link-marks.ts`, the `.markdown` styles, `growing-text.ts`, selecting text |
+| `chat` | the chat in `+page.svelte`, `MessageView`, the toolbar and its pickers, `FolderBrowser`, `NewChatSettings`, `ChatInstructions`, following the end, reading positions, days |
+| `work` | `ToolActivity`, `ToolResult`, `FileChanges`, `ReplyFooter`, `BackgroundWork`, `RunningSubagents`, `PlanPanel`, `CompactionRow`, `NativeWorkflowPanel`, … |
+| `composer` | the composer in `+page.svelte`, `ComposerCommands`, `InputTemplates`, `PlanModePicker`, the model and reasoning pickers, `GoalBar`, `ImageAttachments`, drafts, the queue, steering, account balancing |
+| `questions` | `QuestionForm`, `ElicitationForm`, `PlanApproval`, `ProposedPlan`, `ImplementPlan` |
+| `panels`, `screens` | `SubagentPanel`, `ArtifactViewer`, `ClaudePageViewer`, the artifact cards, `ScreenView`, `ScreenJobs`, `ScreenTree`, `PanelResize` |
+| `viewers` | `FileViewer`, `ZoomableImage`, `TableView`, `DocumentView`, `ModelView`, `VideoView`, `AudioView`, `CompareView`, `SentFilesView`, `VisualizationView` |
+| `stops` | nothing of 1.x: the card of a chat a stop cut off, that of a command which waits for PowerShell, and the restart before which every chat saves (docs/promises/desktop.md) |
+| `now` | nothing of 1.x: what needs the user, works, waits and ended, answered in place, and what was read until it is put away |
+| `connections`, `settings` | `FleetManager` and its dialogs, `SettingsPage` and its cards: the pages of `Place::Settings` |
+| `usage` | `UsagePanel`, `QuotaBars`, `CostReport`, `TimeReport`, `limit-use.ts`, `pace.ts`; its `page` is `Place::Usage`: limits, costs, time, this computer and, 2.0's own, what its agents are told |
+| `workflows` | `WorkflowView` and everything under it |
+| `reservations`, `resources`, `worktrees`, `comparisons`, `context`, `history`, `administration` | `ReservationsDialog`, `ResourcesDialog`, `ChatStart`, `ComparisonView`, `ModelContext`, `RewindDialog`, `ImportChats`, `WorkspaceAdministration`, … |
 
 **The chat's column.** The chat lays out one column of `chat::Piece`s, each alone and only near the
 screen, so a reply of thousands of calls costs what is on screen of it. An area gives the pieces of
@@ -99,14 +97,14 @@ chat, says `.block_mouse_except_scroll()`.
 - Motion is the sheets': opacity, colors and the press scale, and none where the system asks for less.
 - The window's thread never waits and never reads much: parse, sort and search large things in
   `cx.background_spawn`, keep the result by what it was made of, and draw from it.
-  docs/PERFORMANCE.md holds: at 240 Hz a frame has 4 ms.
+  docs/standards/performance.md has what was slow: at 240 Hz a frame has 4 ms.
 - No artificial limits (CLAUDE.md). Nothing is cut short silently.
 - Split a file before it passes about 700 lines. Unit tests sit in the module; behaviour tests of a
   screen in its own `tests.rs`.
 
 ## How it is checked
 
-**Beside the design.** docs/REVAMP.md, The proof of a part: `pictures/mock` pictures the window over the
+**Beside the design.** docs/standards/native-window.md#proving-it: `pictures/mock` pictures the window over the
 sample world beside the design's page in Edge. A new control or state gets a place there; look at both
 pictures at full size, in more than one look. A difference is a rule not found yet, not a pixel to nudge: a
 collapsed margin, a line height, a parent's style, kerning.

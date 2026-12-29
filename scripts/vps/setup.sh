@@ -18,7 +18,7 @@
 #
 # The updater then installs the latest release, built and tested from source after checking its
 # signature, and the host, and keeps both current. Running this again keeps what is already set
-# up. See docs/DEPLOYMENT.md.
+# up. See docs/standards/vps.md.
 set -euo pipefail
 
 domain=''

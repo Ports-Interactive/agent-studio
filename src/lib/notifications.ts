@@ -4,7 +4,7 @@ export type NotificationKind = 'complete' | 'attention' | 'error' | 'cancelled' 
 export type PushNotice = {
   kind: NotificationKind;
   conversationId?: string;
-  // A workflow's alert opens the workflow (docs/WORKFLOWS.md).
+  // A workflow's alert opens the workflow (docs/promises/workflows.md).
   workflowId?: string;
   tag: string;
   pendingCount?: number;

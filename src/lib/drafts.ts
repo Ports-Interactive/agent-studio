@@ -46,7 +46,7 @@ export type ScratchChat = {
   lastBranch?: LastBranch;
   /**
    * A chat that starts a workflow or a mission with its first message, or becomes the assistant
-   * chat of the workflow `id` names (docs/WORKFLOWS.md).
+   * chat of the workflow `id` names.
    */
   workflow?: ScratchWorkflow;
 };

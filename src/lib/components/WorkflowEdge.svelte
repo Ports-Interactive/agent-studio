@@ -1,7 +1,7 @@
 <script lang="ts">
   import { BaseEdge, getSmoothStepPath, Position, useNodes, type EdgeProps } from '@xyflow/svelte';
   import { edgeDetour } from '$lib/workflow-layout';
-  // A connection of the workflow graph (docs/WORKFLOWS.md). Steps flow downwards, so one that
+  // A connection of the workflow graph. Steps flow downwards, so one that
   // skips rows would run straight behind the steps between its ends and seem to join them: it
   // goes around them instead, in a lane beside them.
   let {

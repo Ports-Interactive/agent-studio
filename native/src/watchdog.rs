@@ -1,12 +1,12 @@
 //! Keeps a record on this computer of what goes wrong with the window, in app data `diagnostics/`
-//! as 1.x does (src-tauri/src/watchdog.rs, docs/DIAGNOSTICS.md), so a freeze can be traced to what
-//! held it. A thread checks every second that the window's thread, GPUI's, runs a task posted to
-//! it: one that leaves it waiting for ten, counting only time the computer was awake, gets a report
-//! and a minidump saved by a helper process, and the report then records when the freeze ended.
-//! Every five seconds the window says how it fares (health.rs), and one that draws nothing for a
-//! minute while in front and in use gets a report and is built again. Allocations that waited for
-//! memory are reported once they got it (the core's memory.rs). Nothing here leaves this computer:
-//! not the workspace, sync, exports or prompts.
+//! as 1.x does (src-tauri/src/watchdog.rs, docs/standards/diagnostics.md), so a freeze can be
+//! traced to what held it. A thread checks every second that the window's thread, GPUI's, runs a
+//! task posted to it: one that leaves it waiting for ten, counting only time the computer was
+//! awake, gets a report and a minidump saved by a helper process, and the report then records when
+//! the freeze ended. Every five seconds the window says how it fares (health.rs), and one that
+//! draws nothing for a minute while in front and in use gets a report and is built again.
+//! Allocations that waited for memory are reported once they got it (the core's memory.rs). Nothing
+//! here leaves this computer: not the workspace, sync, exports or prompts.
 pub mod dump;
 
 use crate::{

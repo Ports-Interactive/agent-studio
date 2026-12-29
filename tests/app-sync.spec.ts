@@ -3,7 +3,7 @@ import { installation, largeWorkspace } from './large-workspace';
 import { mockAppCalls } from './desktop-helper';
 
 // A desktop whose app syncs the chats with the relay itself (src-tauri/core/src/relay_sync.rs,
-// docs/RUST-MIGRATION.md, ticket 3): the window sends only its heartbeat and takes its jobs, never
+// docs/decisions/one-core.md): the window sends only its heartbeat and takes its jobs, never
 // reads or writes the relay's chats or the sync checkpoint, and takes in what the app's sync saved,
 // naming each copy it took in its next change so the app merges any change built on an older one.
 const newChat = 'a1000000-0000-4000-8000-000000000001';

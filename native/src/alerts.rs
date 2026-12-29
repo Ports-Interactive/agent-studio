@@ -1,7 +1,8 @@
 //! The desktop's notifications, as the window shows them for the core (its notifications.rs): a
 //! banner of the system's own, whose click brings the window back and opens the chat or workflow
-//! it names, and the chime. The same banners as 1.x's, under the same identity, so what the user
-//! set for them in the system goes on.
+//! it names, and the chime, which `scripts/generate-notification-chime.mjs` makes. The same banners as
+//! 1.x's, under the same identity, so what the user set for them in the system goes on. The bundle asks for
+//! macOS 11, with which the way came that these banners show by while the app is in front.
 use crate::desktop::{Ask, Desktop};
 #[cfg(not(target_os = "macos"))]
 use crate::identity::IDENTIFIER;

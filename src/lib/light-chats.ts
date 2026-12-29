@@ -3,13 +3,14 @@ import { mergeActivityBlocks } from './activity.ts';
 import { latestMemoryUse } from './memory-use.ts';
 
 /**
- * Light chats for the Viewer (docs/MOBILE.md). Almost all of a workspace is the record of each
- * reply's work: its tool calls, reasoning and file diffs (57 of 59 MB on 2026-10-09), and what it
- * recorded of the memories it knew, with the lines of those a command wrote (`memory`). A light
- * message leaves those out and keeps everything else, including its text (the markdown blocks),
- * so a phone can list, search and sync every chat while holding only the one it shows in full.
- * A recorded reply never loses that work once it has it, which is what lets the relay put it
- * back into a light upload (`restoreChat`) instead of storing the upload as it came.
+ * Light chats for the Viewer (docs/decisions/the-phone-is-only-a-viewer.md). Almost all of a
+ * workspace is the record of each reply's work: its tool calls, reasoning and file diffs (57 of 59
+ * MB on 2026-10-09), and what it recorded of the memories it knew, with the lines of those a
+ * command wrote (`memory`). A light message leaves those out and keeps everything else, including
+ * its text (the markdown blocks), so a phone can list, search and sync every chat while holding
+ * only the one it shows in full. A recorded reply never loses that work once it has it, which is
+ * what lets the relay put it back into a light upload (`restoreChat`) instead of storing the upload
+ * as it came.
  *
  * `pages` also leaves out the source of the pages a reply showed (`artifacts`), which the Viewer
  * reads with the chat it shows, as it reads the rest of the work: on 2026-12-09 two such pages,

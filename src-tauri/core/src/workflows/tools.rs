@@ -1,4 +1,4 @@
-//! The workflow tools every saved Claude and Codex chat gets (docs/WORKFLOWS.md), as
+//! The workflow tools every saved Claude and Codex chat gets, as
 //! src/lib/workflow-tools.ts answers them: definitions to list, read and save, runs to start, follow
 //! and control, and dynamic workflows to start.
 use super::{

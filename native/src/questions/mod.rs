@@ -1,4 +1,4 @@
-//! What a reply asks its user (docs/MIGRATION-2.0.md, ticket 10): questions, the forms of MCP servers,
+//! What a reply asks its user: questions, the forms of MCP servers,
 //! and the plans it proposes. What waits stands at the end of the reply, and what was answered where it
 //! was asked (`chat::story`). What the user began to answer stays in the window's memory while its chat
 //! is left (`model::recall`), until it is sent. The message box answers what waits too (`waiting`).

@@ -1,6 +1,8 @@
 //! The desktop's notifications, as the window shows them for the core
 //! (core/src/notifications.rs): a banner of the system's own, whose click brings the window back
-//! and opens the chat or workflow it names, and the chime.
+//! and opens the chat or workflow it names, and the chime, which
+//! `scripts/generate-notification-chime.mjs` makes. The bundle asks for macOS 11, with which
+//! the way came that these banners show by while the app is in front.
 use agent_studio_core::app::Alert;
 use std::{
     sync::Mutex,

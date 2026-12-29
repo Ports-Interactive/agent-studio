@@ -1,9 +1,9 @@
-// Settings → Appearance in an isolated native app, with no provider (docs/DESIGN-SYSTEM.md): the
-// script in app.html runs under the shipped policy, the window is dark or light as chosen and under
-// System as Windows is, this computer's fonts are listed and one of them shows, a bundled font
-// reaches a visual's frame, Ctrl with + and 0 zooms the window, and the next starts open in the
-// chosen theme's background, at its zoom, without showing another color first. Last, the window that
-// WebView2's end makes the app build again has both too.
+// Settings → Appearance in an isolated native app, with no provider
+// (docs/standards/design-system.md): the script in app.html runs under the shipped policy, the
+// window is dark or light as chosen and under System as Windows is, this computer's fonts are listed
+// and one of them shows, a bundled font reaches a visual's frame, Ctrl with + and 0 zooms the
+// window, and the next starts open in the chosen theme's background, at its zoom, without showing
+// another color first. Last, the window that WebView2's end makes the app build again has both too.
 //
 //   npm run build
 //   npx tauri build --debug --no-bundle --config scripts/native-appearance.tauri.json

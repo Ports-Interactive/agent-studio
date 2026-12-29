@@ -4,8 +4,10 @@
 //! what the chat holds: bluevox's `Tools/Claim-Worktree.ps1` writes there its claim on a built
 //! worktree of its pool, which no other chat then takes. Agent Studio removes the folder when the
 //! chat is closed, moved to History or deleted (`release_conversation` with `closed`), and as it
-//! starts for every chat that is no longer open (`prune`), so what a chat held, and never gave
-//! back itself, is free for the others.
+//! starts for every chat that is gone (`prune`), so what a chat held, and never gave back itself, is
+//! free for the others. Only the user's own move to History lets go of it: the app's start puts nearly
+//! every chat there and takes nothing from them, nor does a move that comes by sync, so `prune` gets
+//! the chats of History among those that are left.
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 

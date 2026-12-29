@@ -1,4 +1,4 @@
-//! What a reply did (docs/MIGRATION-2.0.md, ticket 8): its live activity, Work history with every call
+//! What a reply did: its live activity, Work history with every call
 //! and its result, reasoning and hooks, the files it edited and the memories, background work, and
 //! the footer that says how long it took and what it used.
 //!

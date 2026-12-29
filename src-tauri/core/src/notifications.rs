@@ -48,7 +48,7 @@ pub struct Notifications(Mutex<Option<Saved>>);
 pub struct Notice {
     kind: Kind,
     conversation_id: Option<String>,
-    // A workflow run's alert (docs/WORKFLOWS.md), which opens the workflow.
+    // A workflow run's alert (docs/promises/workflows.md), which opens the workflow.
     #[serde(default)]
     workflow_id: Option<String>,
     tag: String,

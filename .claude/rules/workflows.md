@@ -9,12 +9,12 @@ paths:
   - "src-tauri/core/src/providers/workflow_calls.rs"
   - "native/src/workflows/**"
   - "tests/app-workflows.spec.ts"
-  - "docs/WORKFLOWS.md"
+  - "docs/promises/workflows.md"
 ---
 
 # Workflows
 
-A static workflow is a graph of steps that people and agents edit. A dynamic one gives an orchestrator agent a goal. Saved runs and the code still call the second a mission: never say that to the user. docs/WORKFLOWS.md has the whole of it.
+A static workflow is a graph of steps that people and agents edit. A dynamic one gives an orchestrator agent a goal. Saved runs and the code still call the second a mission: never say that to the user. docs/promises/workflows.md has what a user counts on.
 
 **Who runs them.**
 
@@ -31,12 +31,12 @@ A static workflow is a graph of steps that people and agents edit. A dynamic one
 
 - They stay out of Active, History, the badge and alerts, and are read only. The chat a workflow was started in, and its assistant, stay the user's to write in.
 - They show under the row of the chat they work for while they work, and Sub-chats lists the rest.
-- The run alerts once, for what its agents ask. A run that works for a chat or another run rings only for its questions, since whoever started it hears its end. One a trigger started never rings only because it ended.
+- The run alerts once, for what its agents ask. A static run that an agent started, and any run another run started, rings only for its questions. Nothing wakes an agent as its run ends: it has to wait for it. One a trigger started never rings only because it ended.
 
 **What a run may count on.**
 
 - Nothing is capped by count, size or time.
-- A limit, an offline computer, a signed-out account and an interrupted reply are waits, never failures. A step without an account takes the least used one and says which it waits for, never one that Settings leaves out of balancing, unless it keeps none there.
+- A limit, an offline computer, a signed-out account and an interrupted reply are waits, never failures. A step without an account takes the least used one and says which it waits for, never one that Settings leaves out of balancing, unless it keeps none there. An orchestrator at its limit goes on with another account, also where one was chosen.
 - Each run keeps the definition it began with. What is seen as watching begins fires nothing. Two computers derive a run's id from its event, so they start one.
 - A command runs as it is written, never as a template: values come as `PARAM_<NAME>` alone. A webhook checks its secret, and its signature where it has one.
 - Automatic runs off, and a trigger's days and hours, hold back what starts by itself, never what somebody starts.
@@ -49,3 +49,5 @@ A static workflow is a graph of steps that people and agents edit. A dynamic one
 - Texts show their values by name, while the workflow keeps `{{step.output}}`. Give a value a new step hands on a name in `values::gives`.
 - A run that failed goes on from its step by being written as running again, since a computer takes up only runs in progress.
 - There is no slash command: `/workflows` is Claude Code's.
+
+With a real CLI: `node scripts/app-workflows-native-smoke.mjs <a QA build>` after a change to who runs them or when they start, `node scripts/workflows-native-smoke.mjs` after one to the tools.

@@ -3,13 +3,13 @@
  *
  * Almost all of a workspace is the record of each reply's work, in chats nobody has open: 851 of
  * 878 MB on 2026-12-07, which the desktop window held several times over, as its state, as the
- * copies it saves and syncs from and as its sync baseline (docs/PERFORMANCE.md). The app keeps
- * every conversation whole in a file of its own (src-tauri/core/src/chat_files.rs), so the window
- * reads them light (src-tauri/core/src/light.rs) and holds whole only the ones it shows and those at
- * work. A message is *kept* while the window holds it without the work its file has: a save names
- * the kept messages of each conversation it sends, and the app puts their work back; a sync reads
- * them whole from the files; and a chat shown again gets its work from there (`attach`), and
- * leaves it there once it is saved and nobody looks (`release`).
+ * copies it saves and syncs from and as its sync baseline (docs/decisions/a-file-for-each-chat.md).
+ * The app keeps every conversation whole in a file of its own (src-tauri/core/src/chat_files.rs), so
+ * the window reads them light (src-tauri/core/src/light.rs) and holds whole only the ones it shows
+ * and those at work. A message is *kept* while the window holds it without the work its file has: a
+ * save names the kept messages of each conversation it sends, and the app puts their work back; a
+ * sync reads them whole from the files; and a chat shown again gets its work from there (`attach`),
+ * and leaves it there once it is saved and nobody looks (`release`).
  *
  * The live conversations are the page's deep `$state`. They are read here without making them
  * reactive (src/lib/detached.ts), and written through their proxies only where a message changes.

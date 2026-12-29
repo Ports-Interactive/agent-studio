@@ -2,12 +2,12 @@
 //!
 //! `workspace.json` and the sync checkpoint used to hold their conversations, so saving one wrote
 //! every one of them: on 2026-12-07, 914 MB for the 7 MB of the six chats that had changed, 340 to
-//! 390 GB an hour while those six replied (docs/PERFORMANCE.md). Each of the two files now lists
-//! its conversations beside everything else it holds, and a folder keeps each of them as the JSON
-//! text it was saved as. A save writes the conversations that changed to new files, and then the
-//! list, which takes the place of the list before in one step. Until that step the list on disk
-//! names the files it named, all of them still there, so a save that fails or is cut short changed
-//! nothing. After it, the files that only the list before named go.
+//! 390 GB an hour while those six replied (docs/decisions/a-file-for-each-chat.md). Each of the two
+//! files now lists its conversations beside everything else it holds, and a folder keeps each of
+//! them as the JSON text it was saved as. A save writes the conversations that changed to new
+//! files, and then the list, which takes the place of the list before in one step. Until that step
+//! the list on disk names the files it named, all of them still there, so a save that fails or is
+//! cut short changed nothing. After it, the files that only the list before named go.
 //!
 //! A file from before this holds its conversations itself (`Found::Whole`), and becomes a list
 //! with the next save. Releases up to 1.5.0 refuse to open a list, whose version they do not know,

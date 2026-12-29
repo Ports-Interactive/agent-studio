@@ -10,7 +10,7 @@
 //! work the app keeps running (the watchdog, the reservations gate, update checks, a parked CLI's
 //! reader) or in a task a reply or request spawned, still ends the app as the release build did
 //! before it unwound, since whatever it ended would otherwise be gone without a word. Each panic
-//! leaves a `panic` report in the diagnostics (docs/DIAGNOSTICS.md).
+//! leaves a `panic` report in the diagnostics (docs/standards/diagnostics.md).
 
 use serde::Serialize;
 use std::{

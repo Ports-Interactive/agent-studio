@@ -1,5 +1,5 @@
 //! What the cards of files and the viewer share: what stands in the place of a file until it was read, or
-//! says why it is not there, and who has the keyboard and the wheel (docs/REVAMP.md, Chat).
+//! says why it is not there, and who has the keyboard and the wheel.
 use crate::{
     kit::{self, El, el},
     look::{HasLook, arranged::Corners},

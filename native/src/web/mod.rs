@@ -1,4 +1,4 @@
-//! Web content in the window (docs/MIGRATION-2.0.md, ticket 5): artifacts, screens, visuals,
+//! Web content in the window: artifacts, screens, visuals,
 //! claude.ai pages, 3D models, videos and sounds, each in a web view that shows beneath the
 //! window's own drawing, so that the chat clips it and menus lie over it (the fork's native views).
 //!

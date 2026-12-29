@@ -1,10 +1,10 @@
-//! The page's calls, through the app's one interface API (core/src/api.rs, docs/RUST-MIGRATION.md
-//! ticket 11). The window keeps a command only for what only a window has, and hands every other
-//! call the page makes to the API, by the name the page gives it, as the page sent it: its arguments
-//! as JSON or the bytes of their JSON (sent.rs), its `onEvent` channel as the sink of what it
-//! reports, and its name for the call (calls.rs), so a copy Tauri sends again runs nothing twice.
-//! The answer goes back as JSON or as bytes. What the app tells reaches the page as Tauri events of
-//! the same names, since the window listens to the API for it (`connect`).
+//! The page's calls, through the app's one interface API (core/src/api.rs,
+//! docs/decisions/one-core.md). The window keeps a command only for what only a window has, and
+//! hands every other call the page makes to the API, by the name the page gives it, as the page
+//! sent it: its arguments as JSON or the bytes of their JSON (sent.rs), its `onEvent` channel as
+//! the sink of what it reports, and its name for the call (calls.rs), so a copy Tauri sends again
+//! runs nothing twice. The answer goes back as JSON or as bytes. What the app tells reaches the
+//! page as Tauri events of the same names, since the window listens to the API for it (`connect`).
 //!
 //! The handler runs on the window thread, inside WebView2's request handler: it only spawns the
 //! call, whose arguments are copied and read on the app's runtime, where the call runs.

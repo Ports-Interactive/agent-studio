@@ -1,7 +1,8 @@
-//! Shut down when chats finish (src/lib/shutdown-watch.ts, docs/BACKGROUND.md): while it is on, the
-//! app looks at the work this computer still has to do; once none is left it counts down for a
-//! minute, which new work or Cancel ends, then saves and asks the core to turn the computer off
-//! (shutdown.rs there), which refuses while a reply runs here. It is off whenever the app starts.
+//! Shut down when chats finish (src/lib/shutdown-watch.ts, docs/promises/desktop.md): while it is
+//! on, the app looks at the work this computer still has to do; once none is left it counts down
+//! for a minute, which new work or Cancel ends, then saves and asks the core to turn the computer
+//! off (shutdown.rs there), which refuses while a reply runs here. It is off whenever the app
+//! starts.
 use super::countdown::Countdown;
 use crate::{
     composer,

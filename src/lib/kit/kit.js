@@ -1,8 +1,9 @@
 // @ts-nocheck: it runs in a page's own frame, as it is written here (src/lib/kit.ts).
 //
-// The drawings of a page an agent made with the kit (docs/SCREENS.md, The kit), the global `kit` there:
-// each draws into an element from data, moves to other data when it is called again, and draws itself
-// anew as its element gets another width or the reader another look. Its parts are kit.css's.
+// The drawings of a page an agent made with the kit
+// (docs/decisions/one-kit-for-screens-and-visuals.md), the global `kit` there: each draws into an
+// element from data, moves to other data when it is called again, and draws itself anew as its
+// element gets another width or the reader another look. Its parts are kit.css's.
 
 // ---------- numbers ----------
 export const clamp = (value, least, most) => Math.max(least, Math.min(most, value));

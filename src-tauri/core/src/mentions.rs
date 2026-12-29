@@ -1,4 +1,8 @@
 //! Explicit composer discovery. Return names only; never read file bodies or invoke tools.
+//!
+//! Codex looks for files itself (`fuzzyFileSearch`). Claude's are looked for here, so that a chat with
+//! Claude needs no Codex. `app/list/updated` is opted out of: it carries Codex's whole directory of
+//! apps at once, with large pictures, while `app/list` answers page by page.
 use crate::{
     folders::ChatLocation,
     pool::{Line, Process},

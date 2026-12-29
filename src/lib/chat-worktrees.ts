@@ -2,10 +2,10 @@ import { z } from 'zod';
 import type { Mention } from './mentions.ts';
 
 /**
- * Where a new chat in a git repository starts (docs/WORKTREES.md): on the branch its folder has
- * or is put on, or in a git worktree of its own made from a branch. The computer that has the
- * folder reads and changes its repository (src-tauri/core/src/worktrees); other devices ask it
- * through the relay.
+ * Where a new chat in a git repository starts (docs/decisions/a-chat-before-its-worktree.md): on
+ * the branch its folder has or is put on, or in a git worktree of its own made from a branch. The
+ * computer that has the folder reads and changes its repository (src-tauri/core/src/worktrees);
+ * other devices ask it through the relay.
  */
 const uuid = z.string().uuid();
 const name = z.string().min(1);

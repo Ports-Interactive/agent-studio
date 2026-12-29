@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { files, plain } from './repository-files';
 
 // What an agent reads before it works here: CLAUDE.md in every chat, and the rules of an area (.claude/rules) as it touches a
 // file their `paths` name. A pattern that names no file loads nothing, without a word: most rules of the native window never
@@ -10,30 +11,6 @@ const LIMIT = 6_000;
 const ALWAYS = 1_500;
 /** As both CLIs' own warnings count them. */
 const tokens = (text: string) => Math.ceil(text.length / 4);
-
-const left = [
-  'node_modules',
-  'target',
-  'build',
-  'dist',
-  'artifacts',
-  'test-results',
-  '.git',
-  '.svelte-kit',
-];
-const files = (function walk(folder: string): string[] {
-  return readdirSync(folder || '.', { withFileTypes: true }).flatMap((entry) => {
-    const name = folder ? `${folder}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) return left.includes(entry.name) ? [] : walk(name);
-    return [name];
-  });
-})('');
-
-/** `a/{b,c}.ts` as `a/b.ts` and `a/c.ts`: each has to name a file of its own. */
-function plain(pattern: string): string[] {
-  const found = /^([^{]*)\{([^{}]*)\}(.*)$/s.exec(pattern);
-  return found ? found[2].split(',').flatMap((one) => plain(found[1] + one + found[3])) : [pattern];
-}
 
 function matcher(pattern: string): RegExp {
   const signs: Record<string, string> = {

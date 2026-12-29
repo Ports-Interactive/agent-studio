@@ -1,4 +1,4 @@
-//! Who holds the computer (docs/MIGRATION-2.0.md, ticket 16): reservations, turns, build slots and trains,
+//! Who holds the computer: reservations, turns, build slots and trains,
 //! in a dialog, and what a chat waits for or runs, on its reply.
 //!
 //! The model holds how all of it stands (`cx.model().reservations`), as the app tells it. The sidebar

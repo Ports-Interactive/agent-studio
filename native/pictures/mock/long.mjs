@@ -1,6 +1,6 @@
 // A reply whose words are longer than their lines, and which took hours: the steps of its plan, its commands and its
-// files (docs/REVAMP.md). What says how long something took keeps its room there. The design's page has short names
-// alone, so the window is pictured by itself (window.mjs).
+// files (docs/standards/native-window.md). What says how long something took keeps its room there. The design's page
+// has short names alone, so the window is pictured by itself (window.mjs).
 const MINUTE = 60_000;
 
 /** The steps of its plan, with the minutes each took and what was done for it. */

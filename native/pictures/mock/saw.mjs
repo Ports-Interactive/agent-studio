@@ -1,5 +1,6 @@
-// The pictures an agent looked at on its way, in a chat of their own (docs/REVAMP.md): one, several one after another,
-// one among files, and more than show at once. The design's page has none, so the window alone is pictured (window.mjs).
+// The pictures an agent looked at on its way, in a chat of their own (docs/standards/native-window.md): one, several
+// one after another, one among files, and more than show at once. The design's page has none, so the window alone is
+// pictured (window.mjs).
 
 /** The pictures of the sample world, by the place of each among those a reply shows (`novo`, `farol`, …). */
 const DRAWN = { novo: 0, farol: 1, before: 2, after: 3, icon: 4 };

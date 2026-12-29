@@ -1,4 +1,4 @@
-// Opt-in check of all that agents are told (docs/CAPABILITIES.md, All that agents are told) in the 2.0
+// Opt-in check of all that agents are told (docs/promises/context.md) in the 2.0
 // window with a real agent: in a QA build on a Windows desktop nobody sees (native-app.mjs). A project of
 // its own has instructions, a rule and three memories, one of which no list leads to, and a saved chat
 // that read one of them. The tab Context of Usage tells what a chat there starts with and how each file

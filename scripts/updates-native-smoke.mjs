@@ -6,7 +6,7 @@
 // download, Restart to update, a manifest pairing a newer version with an older signed
 // package, a beta reaching only the Beta channel, and installation on an idle close. The QA app
 // has its own identifier, product name, executable name, and key, so its installers can never
-// close or replace the regular Agent Studio. See docs/UPDATES.md.
+// close or replace the regular Agent Studio. See docs/standards/releases.md.
 //
 //   npm run build
 //   node scripts/updates-native-smoke.mjs                     The check: its windows open on your screen.

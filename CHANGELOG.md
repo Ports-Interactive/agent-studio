@@ -3,7 +3,7 @@
 Notable changes in each Agent Studio release, newest first. Settings → About shows this list, and
 each GitHub release uses its section as release notes. `npm run release:version` adds the new
 version's section from the commit subjects since the previous release; edit it before committing.
-See [automatic updates](docs/UPDATES.md#publishing-a-release).
+See [making a release](docs/standards/releases.md#the-steps).
 
 ## 2.0.4 - 2026-12-28
 

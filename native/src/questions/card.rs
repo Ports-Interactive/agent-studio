@@ -1,4 +1,4 @@
-//! The questions of one request, all of them in one card (docs/REVAMP.md, Chat). What is pressed is only
+//! The questions of one request, all of them in one card. What is pressed is only
 //! marked: any of it can be changed until Send, and nothing in the card moves. While its agent still
 //! writes a question the same card shows it, which answers nothing yet, so that it stays in place once
 //! it can be answered. Answered, it is a line for each question.

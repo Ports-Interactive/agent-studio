@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** Whether closing the desktop window keeps Agent Studio running. See docs/BACKGROUND.md. */
+/** Whether closing the desktop window keeps Agent Studio running. See docs/promises/desktop.md. */
 export const windowBehaviorSchema = z.object({
   closeToTray: z.boolean(),
   /** The system tray, or the menu bar on macOS. */

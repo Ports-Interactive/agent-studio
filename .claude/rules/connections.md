@@ -11,13 +11,13 @@ paths:
 
 # Computers, accounts and sign-in
 
-docs/MULTI-COMPUTER.md has the whole of it.
+docs/promises/accounts.md has what is promised.
 
 **Logins belong to the CLIs.**
 
 - **Never read, copy, renew or keep a Claude credential:** Anthropic's terms forbid it. A Codex token is read only through the Windows Codex, to lend its login to WSL, and is written nowhere.
 - What the app reads of a login is the identity the CLI reports, for this session only.
-- The app leaves every login as it is: it never signs one out, removes or renames it by itself. A terminal's login is added only while no account of that agent is there, so that a removed one stays removed.
+- The app leaves every login as it is: it never signs one out, removes or renames it by itself. A terminal's login is added only while no account of that agent is there, so a removed one stays away while another is there.
 - Never send a chat to another account because its own is missing or offline.
 
 **Claude logins end.**

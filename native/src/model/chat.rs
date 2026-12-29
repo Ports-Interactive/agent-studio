@@ -1,6 +1,7 @@
 //! A chat as the window holds it. Lists hold a `Row` of each, its fields and its newest messages
 //! without their work; one that is shown, or whose reply runs, is held whole in a `Chat`, which
-//! takes in what its running reply reports (docs/PERFORMANCE.md: one conversation moves, never all).
+//! takes in what its running reply reports (docs/standards/performance.md: one conversation moves,
+//! never all).
 use super::{
     events::{self, Applied, Event, Places},
     message::{self, *},

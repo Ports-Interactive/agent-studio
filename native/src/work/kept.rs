@@ -1,6 +1,6 @@
 //! What is worked out of the messages whose work shows, kept while their chats are held. A running
 //! reply reports many times a second and can hold thousands of calls, so each report moves what it
-//! concerns alone (docs/PERFORMANCE.md).
+//! concerns alone (docs/standards/performance.md).
 use super::{
     footer, known, outputs, printing,
     timeline::{Followed, Timeline, tool_at},

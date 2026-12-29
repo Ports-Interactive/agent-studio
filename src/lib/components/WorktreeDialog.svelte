@@ -1,6 +1,5 @@
 <script lang="ts">
-  // Removes the git worktree of a chat that stays, which the chat's next message makes again
-  // (docs/WORKTREES.md).
+  // Removes the git worktree of a chat that stays, which the chat's next message makes again.
   import { onMount } from 'svelte';
   import { lostWork, type ChatWorktree, type HeldWork } from '$lib/chat-worktrees';
   import { inspectWorktree, removeWorktree } from '$lib/transport';

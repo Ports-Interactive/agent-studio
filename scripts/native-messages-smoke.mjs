@@ -1,5 +1,5 @@
 // Opt-in check of what chats write to each other with Claude Code's own SendMessage
-// (docs/RESERVATIONS.md, Claude Code's own messages) in the 2.0 window with real agents: in a QA build
+// (docs/promises/agents-and-chats.md) in the 2.0 window with real agents: in a QA build
 // on a Windows desktop nobody sees (native-app.mjs), one Claude chat answers and rests, and another
 // writes to it by the name its CLI lists it under, once that is answered by its pipe, and then twice
 // at once. All are saved with their words and the chat they went to, both chats list them, and the one

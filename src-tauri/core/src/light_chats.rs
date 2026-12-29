@@ -2,10 +2,10 @@
 //! showed (`light::listed`), kept beside them.
 //!
 //! Making 2,188 chats of 2 GB light took 7 seconds with their files in the system's memory and 19
-//! without (2026-12-22, docs/PERFORMANCE.md), at each start and several times over: to end the replies
-//! the last stop interrupted, for the window, and for what the app looks out for in the chats. What
-//! is made of a chat is kept in a file of its own, named as the chat's, so that a start reads these
-//! and makes only what changed since.
+//! without (2026-12-22, docs/decisions/a-file-for-each-chat.md), at each start and several times
+//! over: to end the replies the last stop interrupted, for the window, and for what the app looks
+//! out for in the chats. What is made of a chat is kept in a file of its own, named as the chat's,
+//! so that a start reads these and makes only what changed since.
 //!
 //! It is a cache and nothing else reads the folder: a file is taken only where it says that it was made
 //! of the chat's file as it stands, by the rules this version of the app has, and holds what it was

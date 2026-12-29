@@ -5,7 +5,7 @@
 //! over in a script that runs before the page's own (src/lib/device-storage.ts), which a window
 //! made again carries as they are then, and a reload of the page takes from the page itself.
 //! Earlier releases kept them in WebView2's own storage, which a fresh WebView2 profile loses
-//! (docs/RUST-MIGRATION.md, ticket 10). The page keeps each change through the app's API
+//! (docs/decisions/one-core.md). The page keeps each change through the app's API
 //! (`change_device_settings`).
 use crate::interface::CoreExt;
 use agent_studio_core::device_settings::{self, Values};

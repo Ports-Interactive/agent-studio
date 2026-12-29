@@ -7,12 +7,12 @@ paths:
   - "native/src/reservations/**"
   - "native/src/model/reservations.rs"
   - "native/src/settings/reservations.rs"
-  - "docs/RESERVATIONS.md"
+  - "docs/promises/reservations.md"
 ---
 
 # Reserving the computer to measure
 
-Chats run side by side, and only a measurement takes the computer for itself. docs/RESERVATIONS.md has the whole of it and the figures behind each rule. Builds, landing and turns are in `reservations-builds-and-landing.md`.
+Chats run side by side, and only a measurement takes the computer for itself. docs/promises/reservations.md has the whole of what is promised, the decisions about reservations, waits, builds and landing the figures behind the rules. Builds, landing and turns are in `reservations-builds-and-landing.md`.
 
 **What it promises.**
 

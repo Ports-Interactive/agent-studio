@@ -1,5 +1,5 @@
 //! A part of a view that stays as it was drawn while nothing it shows has changed, so that a frame
-//! costs what changed in it and not all that is on screen (docs/PERFORMANCE.md, The native window).
+//! costs what changed in it and not all that is on screen (docs/standards/performance.md).
 use crate::model::Model;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EntityId, IntoElement, Pixels,

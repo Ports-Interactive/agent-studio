@@ -16,9 +16,10 @@
 //! read, not only while it runs (reported 2026-12-08, after a workflow's step ended completed with
 //! "Holding it until the type-design agent reports back."). One that finishes while the model
 //! writes the last message of its turn leaves its report in the CLI's queue, and the CLI begins
-//! the turn that reads it milliseconds after that turn's result. Claude Code says when nothing is
-//! queued for it any more (`rests`), so a report the model read in a way no line tells of, as a
-//! sub-agent reads those of its own agents, holds the reply no longer than that.
+//! the turn that reads it milliseconds after that turn's result, whose `queued_turn_count` is 0 all
+//! the same. Claude Code says when nothing is queued for it any more (`rests`), so a report the
+//! model read in a way no line tells of, as a sub-agent reads those of its own agents, holds the
+//! reply no longer than that.
 use serde_json::{json, Value};
 use std::collections::HashMap;
 

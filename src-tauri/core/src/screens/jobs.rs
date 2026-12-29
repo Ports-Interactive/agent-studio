@@ -1,4 +1,4 @@
-//! A screen's jobs (docs/SCREENS.md): every action or command a screen runs is a job on the
+//! A screen's jobs: every action or command a screen runs is a job on the
 //! computer that keeps the screen. Its output goes to a log in app data `screens/jobs/` as it
 //! arrives, and the job goes on while no page shows it, so a page that was closed and opened
 //! again, a reloaded window or another device finds it running or finds what it printed and how
@@ -99,11 +99,11 @@ pub struct Spec {
     pub gate: Option<Gate>,
 }
 
-/// The reservations gate a workflow's job waits at before it starts (docs/RESERVATIONS.md,
-/// requested 2026-12-03: "Are workflows aware of the reservations? It should"), as a chat's
-/// commands wait there: for a measurement holding the computer, a build slot or room for a run.
-/// Once it runs it counts among the work a measurement waits for, its processes in a job object of
-/// its own, and on Windows its commands find its grant as a chat's do.
+/// The reservations gate a workflow's job waits at before it starts (requested 2026-12-03: "Are
+/// workflows aware of the reservations? It should"), as a chat's commands wait there: for a
+/// measurement holding the computer, a build slot or room for a run. Once it runs it counts among
+/// the work a measurement waits for, its processes in a job object of its own, and on Windows its
+/// commands find its grant as a chat's do.
 pub struct Gate {
     pub broker: Arc<crate::reservations::Broker>,
     /// What its id at the gate starts with (`reservations::WORKFLOW`, `SCREEN`), before its

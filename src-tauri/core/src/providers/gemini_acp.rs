@@ -3,7 +3,7 @@
 //! (`session/resume`, bound host-locally by `sessions`), sends what the session lacks with images
 //! as image blocks, reports its context, thoughts, plan and tool calls as it goes, and calls Agent
 //! Studio's own tools through a loopback MCP server (`gemini_mcp`). Restricted background work
-//! keeps print mode.
+//! keeps print mode, which takes text alone: no images, no session and none of our tools.
 use super::sent_files::{FileSender, Staging};
 use super::visualize::Visualizer;
 use super::RunRequest;

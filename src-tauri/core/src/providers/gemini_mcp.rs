@@ -1,8 +1,8 @@
 //! Agent Studio's own tools for a Gemini chat (`gemini_acp`): send_files, compare_files and
 //! visualize, offered to Antigravity as a session MCP server over HTTP on loopback, for one reply.
 //! Requests carry a secret bearer token; each call goes to the reply, which answers it only for
-//! its own session. WSL does not share this computer's loopback, so only a native Antigravity
-//! gets the server.
+//! its own session. WSL does not share this computer's loopback: an Antigravity there starts this
+//! program as a stdio server, which hands each message on to the one here (`relay_main`).
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};

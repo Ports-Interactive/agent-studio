@@ -1,5 +1,5 @@
 // Opt-in check, in a real window, that the desktop window still drives the app's core now that the
-// core builds without Tauri (docs/RUST-MIGRATION.md, ticket 1): each command finds what it keeps in
+// core builds without Tauri (docs/decisions/one-core.md): each command finds what it keeps in
 // the core, what the core tells its interface reaches the page, a reply runs through it to its end,
 // and closing the window releases the core's work and ends the app.
 // Run it with the executable of the isolated QA build of scripts/native-core-split.tauri.json:

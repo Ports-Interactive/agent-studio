@@ -10,7 +10,8 @@
 //! Developer Mode on or for an administrator: Agent Studio asks Windows once to run this program
 //! elevated for that (`request_permission`, `elevated_main`), for every account that needs it,
 //! while Agent Studio itself keeps running as the user. Declined, those two files stay the
-//! account's own.
+//! account's own. A hard link needs no permission and does not do: Claude Code saves by putting a
+//! new file in the place of the old one, which ends it, while it follows a symbolic link first.
 //!
 //! Linking a profile that already holds such files moves them into the shared directory first,
 //! never replacing anything there: an identical copy is dropped, and a copy that differs stays in
@@ -21,7 +22,9 @@
 //! (requested 2026-12-16, `CODEX`): its settings, with their MCP servers, hooks and features
 //! (`config.toml`), its instructions (`AGENTS.md`), skills, rules and hook scripts. Its login
 //! (`auth.json`), threads, their databases, memories and caches stay its own: Codex indexes its
-//! threads and memories in SQLite databases beside them, whose journals a link would split.
+//! threads and memories in SQLite databases beside them, whose journals a link would split. It saves
+//! `config.toml` through a symbolic link into the file that names (`resolve_symlink_write_paths` in
+//! its own source), without which none of this would hold.
 use std::{
     collections::HashMap,
     future::Future,

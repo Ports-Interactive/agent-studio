@@ -1,6 +1,5 @@
-//! What the paired relay answers of its private workspaces (`v1/workspace-admin`,
-//! docs/PRIVATE-WORKSPACES.md). A new key comes with the answer that made it, and is asked for nowhere
-//! else.
+//! What the paired relay answers of its private workspaces (`v1/workspace-admin`).
+//! A new key comes with the answer that made it, and is asked for nowhere else.
 use crate::client::Client;
 use futures::future::BoxFuture;
 use gpui_kit::SharedString;

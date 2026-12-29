@@ -1,4 +1,4 @@
-//! A message the app sends to a chat whose account another computer runs (docs/WORKFLOWS.md): it adds
+//! A message the app sends to a chat whose account another computer runs: it adds
 //! the message and the running reply to the chat, publishes them and asks that computer through the
 //! relay for the reply, as a window does (`runAgent` in src/lib/transport.ts). That computer records
 //! the reply in its copy of the chat, which the sync brings here. A reply it never took, or lost,

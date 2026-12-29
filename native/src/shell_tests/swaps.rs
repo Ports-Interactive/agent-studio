@@ -1,5 +1,5 @@
 //! From one place of the window to the next: the first frame that shows a place is what it comes to,
-//! wherever that is known by then (docs/PERFORMANCE.md, The native window). Each frame drawn is noted,
+//! wherever that is known by then (docs/standards/performance.md). Each frame drawn is noted,
 //! and nothing that has a name, nor any letter or mark, may lie elsewhere, come or go in those after the
 //! first. Nor may anything with a name in those before it, in which the place before stands with what is
 //! beside it.

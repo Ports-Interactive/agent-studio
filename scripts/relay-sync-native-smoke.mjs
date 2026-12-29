@@ -1,5 +1,5 @@
 // Opt-in check, in a real build, of the app syncing the chats with the relay itself
-// (docs/RUST-MIGRATION.md, ticket 3; src-tauri/core/src/relay_sync.rs): a chat another device puts
+// (docs/decisions/one-core.md; src-tauri/core/src/relay_sync.rs): a chat another device puts
 // on the relay reaches the window, chats keep syncing while no page runs in the window at all, and
 // what the window changes reaches the relay.
 //

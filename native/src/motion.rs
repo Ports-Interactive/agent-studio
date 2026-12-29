@@ -1,4 +1,4 @@
-//! Motion as CSS gives it to 1.x (docs/DESIGN-SYSTEM.md, Motion is feedback): opacity, colors and
+//! Motion as CSS gives it to 1.x (docs/standards/design-system.md): opacity, colors and
 //! the press scale alone, so that nothing measured moves, and none at all where the system asks for
 //! less motion.
 use crate::look::{Curve, HasLook, crosses_since, mix};

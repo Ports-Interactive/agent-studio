@@ -1,4 +1,4 @@
-// What stops the chats of a computer from outside (native/src/stops; docs/BACKGROUND.md, After a restart): chats a
+// What stops the chats of a computer from outside (native/src/stops; docs/promises/desktop.md): chats a
 // restart cut off, one that went on after it, commands that wait for a PowerShell that does not start, and the restart
 // before which each chat saves where it stands. The design's own page has none of it, so the window alone is pictured
 // (window.mjs), beside the drawings picked for it on 2026-12-28.

@@ -1,4 +1,4 @@
-//! The app's window (docs/MIGRATION-2.0.md, ticket 2): opened, hidden in the tray as it closes,
+//! The app's window: opened, hidden in the tray as it closes,
 //! built again on demand, and what the app does as it quits or restarts to update. `Studio` holds
 //! what stands behind it, for the app's life, whichever window shows.
 mod alerted;

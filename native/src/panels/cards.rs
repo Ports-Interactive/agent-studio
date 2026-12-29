@@ -1,4 +1,4 @@
-//! The cards a reply opens its pages and screens by (docs/REVAMP.md, Chat): what it made by its name, and
+//! The cards a reply opens its pages and screens by: what it made by its name, and
 //! what that is.
 use super::{Beside, SidePanels, found::Found, open, whole as held};
 use crate::{

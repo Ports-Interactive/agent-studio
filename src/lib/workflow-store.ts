@@ -12,10 +12,10 @@ import {
 } from './workflow-model.ts';
 
 /**
- * The workflow store (docs/WORKFLOWS.md): definitions and runs as documents with revisions, an
- * append-only history per run, and the lease of the computer driving each run. The relay keeps
- * one per workspace (relay/workflows.ts) and a desktop without one keeps its own in app data, both
- * through this code over their own files.
+ * The workflow store (docs/decisions/workflows-outside-chats.md): definitions and runs as documents
+ * with revisions, an append-only history per run, and the lease of the computer driving each run.
+ * The relay keeps one per workspace (relay/workflows.ts) and a desktop without one keeps its own in
+ * app data, both through this code over their own files.
  *
  * A document's file is the commit point of a write: history written past the `seq` it names, by a
  * write that never reached it, is ignored and later written over. The index holds what no

@@ -8,7 +8,8 @@ rust-version = "1.100"
 publish = false
 
 # Agent Studio 2.0's window, drawn in Rust with GPUI over the same core as 1.x's
-# (docs/MIGRATION-2.0.md). A workspace of its own: GPUI needs a newer compiler than src-tauri.
+# (docs/decisions/native-window.md). A workspace of its own: GPUI needs a newer compiler than
+# src-tauri.
 [workspace]
 members = ["markup"]
 

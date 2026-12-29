@@ -1,5 +1,4 @@
-//! What this computer does for the other devices of its workspace (ticket 6 of
-//! docs/RUST-MIGRATION.md).
+//! What this computer does for the other devices of its workspace (docs/decisions/one-core.md).
 //!
 //! The app tells the relay that this computer is here, with its accounts as they were last found,
 //! the replies it runs and the chats its Monitors keep at work (presence.rs), and does what the

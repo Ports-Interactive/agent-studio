@@ -1,10 +1,9 @@
-// Opt-in real-provider proof of chats that start on a branch or in a git worktree
-// (docs/WORKTREES.md). Run against the isolated QA build of scripts/native-chat-worktrees.tauri.json:
-// only that identity's data and disposable repositories change.
-// With the Codex login: a chat starts in a worktree made from another branch, a second one puts
-// the folder on that branch with its changes stashed, the first one's worktree is removed and made
-// again for its next reply, and it goes for good when its chat is deleted. A managed WSL
-// distribution answers the same requests about a repository of its own.
+// Opt-in real-provider proof of chats that start on a branch or in a git worktree. Run against the
+// isolated QA build of scripts/native-chat-worktrees.tauri.json: only that identity's data and
+// disposable repositories change. With the Codex login: a chat starts in a worktree made from
+// another branch, a second one puts the folder on that branch with its changes stashed, the first
+// one's worktree is removed and made again for its next reply, and it goes for good when its chat
+// is deleted. A managed WSL distribution answers the same requests about a repository of its own.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';

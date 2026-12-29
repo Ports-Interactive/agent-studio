@@ -1,6 +1,6 @@
 // Opt-in: what the window's start made of a server's registry and chats, for the port of it in the
 // app's server with no window to be compared with (src-tauri/core/src/server/differential_tests.rs,
-// docs/RUST-MIGRATION.md, ticket 8): registering this computer (`registerInstallation`), adding its
+// docs/decisions/one-core.md): registering this computer (`registerInstallation`), adding its
 // CLIs' logins (`ensureEnvironmentConnections`), and what `restoreWorkspace` and the start's loop
 // change in a chat (`runsOn`, `conversationLocation`), on registries and chats made at random.
 //   SERVER_START_CASES_OUT=<file.jsonl> npx vitest run src/lib/server-start-cases.test.ts

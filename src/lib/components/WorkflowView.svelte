@@ -74,7 +74,7 @@
     staticRunCards,
     type WorkflowPickers,
   } from '$lib/workflow-view';
-  // A workflow or a run of one, static or dynamic (docs/WORKFLOWS.md): as a page of its own, or as
+  // A workflow or a run of one, static or dynamic: as a page of its own, or as
   // the panel beside the chat that changes it (a static workflow's assistant) or drives it (a
   // dynamic workflow's orchestrator). A workflow shows its graph, which you edit, and its runs in
   // a picker beside Run; a run opens in its place, its graph beside its history.

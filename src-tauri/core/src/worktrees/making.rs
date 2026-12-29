@@ -1,7 +1,8 @@
 //! What is asked of the chats' worktrees, one thing of each at a time: to have it there for a reply, to make
 //! it for a window that asks for one, to remove it. Whatever is asked next finds it as the one before left it,
 //! and goes on though nobody waits for it: a reply that is stopped leaves the worktree that is being made to
-//! the chat's next one.
+//! the chat's next one. Git that never ends, as at a filter that hangs, holds the turn: the messages of that
+//! chat wait until git or the app ends, while Stop ends the reply alone and the other chats go on.
 //!
 //! A chat shows as soon as it is sent, before its worktree is there, which its first reply has made
 //! (`chats::restore`), once, however many ask for it. Whatever reads its folder meanwhile waits for that

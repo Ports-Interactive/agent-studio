@@ -1,4 +1,4 @@
-// Native check of the 2.0 window (docs/MIGRATION-2.0.md, ticket 2): a build of native/ with a QA
+// Native check of the 2.0 window: a build of native/ with a QA
 // identity runs on a Windows desktop of its own and in a home of its own (native-app.mjs). It opens
 // on seeded chats, unfolds a day at the end of their list, shows one, opens and closes a call near the
 // end of another, has chats and pages take turns in the tab that shows, shows the pictures an agent looked

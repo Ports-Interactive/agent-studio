@@ -1,9 +1,8 @@
-//! Whether the worktrees a comparison or a chat asks for fit where they go (docs/COMPARISONS.md,
-//! docs/WORKTREES.md). A worktree is a whole checkout of its commit, the files Git LFS stores
-//! included, so a repository of 33 GB takes 33 GB a worktree. It is measured from git before
-//! anything is written: a start that cannot fit says so in seconds, rather than after copying
-//! until the disk is full (reported 2026-12-07, when three runs of a 33 GB Unreal project filled
-//! C: and git named each file it could not write).
+//! Whether the worktrees a comparison or a chat asks for fit where they go. A worktree is a whole
+//! checkout of its commit, the files Git LFS stores included, so a repository of 33 GB takes 33 GB
+//! a worktree. It is measured from git before anything is written: a start that cannot fit says so
+//! in seconds, rather than after copying until the disk is full (reported 2026-12-07, when three
+//! runs of a 33 GB Unreal project filled C: and git named each file it could not write).
 use super::{git, Place};
 use std::collections::HashMap;
 

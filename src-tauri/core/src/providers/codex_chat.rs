@@ -1,6 +1,9 @@
 //! CLI-owned persistent threads, resumed by host-local conversation bindings.
 //! Legacy callers without a conversation identity retain ephemeral execution.
 //! One app-server process serves a conversation's replies in turn until it is released.
+//!
+//! Not `codex exec --json`, which titles still use: it left out what sub-agents do (`subAgentActivity`,
+//! seen with 0.153.4), and tells neither how much context a request took nor which model answered.
 use super::RunRequest;
 use crate::pool::{Line, Process, INTERRUPT_GRACE};
 use crate::protocol::{activity::UP_NEXT, Decoder};

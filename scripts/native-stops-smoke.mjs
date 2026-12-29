@@ -1,4 +1,4 @@
-// Opt-in check of what stops the chats of a computer (docs/BACKGROUND.md, After a restart), in the
+// Opt-in check of what stops the chats of a computer (docs/promises/desktop.md), in the
 // real 2.0 window with a real agent, on a Windows desktop nobody sees (native-app.mjs): the app is
 // ended in the middle of a reply, and the next one has its chat go on from there. Then a command
 // waits for a PowerShell that does not start, a program of this check's own by that name, which

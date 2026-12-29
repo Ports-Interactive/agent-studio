@@ -1,5 +1,5 @@
 // Opt-in check, in a real build, of the app recording a reply in its chat itself
-// (docs/RUST-MIGRATION.md, ticket 4; src-tauri/core/src/reply_record.rs): a reply the window started
+// (docs/decisions/one-core.md; src-tauri/core/src/reply_record.rs): a reply the window started
 // goes on while the window holds no page at all, is saved as it goes and in full at its end, and the
 // window shows it whole once it loads again.
 //

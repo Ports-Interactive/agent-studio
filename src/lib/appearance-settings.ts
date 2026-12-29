@@ -1,6 +1,6 @@
 // What Settings → Appearance keeps on this device beside Dark, Light or System, and the design
 // tokens (theme.css) it becomes. Only what differs from the app's own look is written, so a later
-// release's look reaches whoever left it alone. See docs/DESIGN-SYSTEM.md.
+// release's look reaches whoever left it alone. See docs/standards/design-system.md.
 import { z } from 'zod';
 import { fontStack, type TextRole } from './fonts';
 import {

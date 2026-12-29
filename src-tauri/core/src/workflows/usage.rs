@@ -1,4 +1,4 @@
-//! Usage as workflows read it (docs/WORKFLOWS.md): an account at a limit makes its agents wait until
+//! Usage as workflows read it: an account at a limit makes its agents wait until
 //! the limit resets, and never stops a workflow (`Reading::exhausted_until`). Here is what the
 //! orchestrator reads of an account's limits, and which of a computer's accounts a step that names
 //! none takes: the rules of src/lib/workflow-usage.ts, src/lib/pace.ts (`quotaPace`) and

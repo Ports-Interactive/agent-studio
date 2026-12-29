@@ -1,6 +1,6 @@
 // Records what the window's workflow rules answer, and what its workflow engine does, in its unit
 // tests, for the app's port of both to be compared with
-// (src-tauri/core/src/workflows/differential_tests.rs, docs/RUST-MIGRATION.md):
+// (src-tauri/core/src/workflows/differential_tests.rs, docs/decisions/one-core.md):
 //
 //   node scripts/workflow-cases.mjs <cases.jsonl>
 //   WORKFLOW_CASES=<cases.jsonl> cargo test -p agent-studio-core workflows::differential -- --ignored

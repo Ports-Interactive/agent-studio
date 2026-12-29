@@ -1,5 +1,5 @@
 // Opt-in: what the window's rules make of real chats for a run request, for the app's port of them to
-// be compared with (src-tauri/core/src/sends/differential_tests.rs, docs/RUST-MIGRATION.md).
+// be compared with (src-tauri/core/src/sends/differential_tests.rs, docs/decisions/one-core.md).
 // SEND_CASES_REAL names a copy of an app data folder (its workspace.json and chats/, never the live
 // ones) and SEND_CASES_OUT the file of cases:
 //   SEND_CASES_REAL=<copy> SEND_CASES_OUT=<file.jsonl> npx vitest run src/lib/send-cases.test.ts

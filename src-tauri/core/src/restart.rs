@@ -1,5 +1,5 @@
 //! Restarting the computer with every chat at a point it can go on from (asked for on 2026-12-28, as
-//! 3C: "Restart has each chat save"; docs/BACKGROUND.md, Restarting the computer). Each agent that
+//! 3C: "Restart has each chat save"; docs/decisions/restart-saves-first.md). Each agent that
 //! replies here hears that the computer restarts, saves where it stands and ends its reply; one that
 //! cannot hear it, since its command hangs, or that its user does not wait for, is cut off. Once every
 //! chat is ready the interface that shows it counts down and has the computer restart (`now`), after

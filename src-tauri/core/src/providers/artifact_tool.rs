@@ -1,7 +1,8 @@
 //! Pages a Codex reply shows as artifacts (requested 2026-10-14; Claude chats publish to
 //! claude.ai instead since 2026-10-21, `published_artifacts.rs`). The agent writes a page to a
 //! file and names it in its show_artifact call, the conversation's own call alone (its parent
-//! thread without a namespace). The computer running the conversation reads the file whole, the
+//! thread, in Agent Studio's namespace, or in none where the thread began before 17 December
+//! 2026). The computer running the conversation reads the file whole, the
 //! reply keeps its source as a revision of the id, shown as a card at its <!-- artifact:ID -->
 //! marker, and the call's result shows the agent the page as the viewer renders it
 //! (`page_preview.rs`): a screenshot of each view with the problems found, so it can fix the file

@@ -42,7 +42,7 @@ paths:
 **Order.**
 
 - Chats, folders and computers move by hand within their own list, by drag, by Alt and the arrows, and on a phone through the menu, since a drag scrolls there. Nothing moves during a search.
-- **Never order a group by its latest chat** (the owner: "I want their position to be consistent"). Folders placed by hand come first, the others as they were first used, Standalone last. A move counts those out of sight too, so that it changes the place of the one moved alone.
+- **Never order a group by its latest chat** (the owner: "I want their position to be consistent"). Folders placed by hand come first, the others as they were first used, Standalone last. 1.x still has those by their latest chat. A move counts those out of sight too, so that it changes the place of the one moved alone.
 - Places are `{id, rank, at}` with ranks as fractional keys, so a move writes only what it moved and what had no place yet.
 
 **Merging.** `snoozes`, `pins` and `sidebarOrder` are optional synced fields: each side's changes since the base, the later one of the same item, and undoing yields to doing again. A side without the field, an older relay or app, removes nothing and is not written back after each foreign write. A sync applies every such setting through `applySharedMeta`: pins once stayed behind for want of it.

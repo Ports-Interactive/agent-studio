@@ -1,4 +1,4 @@
-//! Workflows (docs/MIGRATION-2.0.md, ticket 15; docs/WORKFLOWS.md): the canvas a static one is made on,
+//! Workflows (docs/promises/workflows.md): the canvas a static one is made on,
 //! its runs, and the dynamic ones an orchestrator drives. The app keeps the store and drives the runs;
 //! this shows them, and asks for what the user changes.
 mod begin;

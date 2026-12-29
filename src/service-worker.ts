@@ -1,4 +1,8 @@
 /// <reference lib="webworker" />
+/**
+ * The phone's page alone registers this, in a browser or installed (`BrowserStatus.svelte`): the desktop's
+ * window never does, since it brings its page itself.
+ */
 import { build, files, version } from '$service-worker';
 import {
   applyAppBadge,

@@ -75,10 +75,12 @@ pub(crate) mod a11y;
 pub(crate) mod content_zoom;
 mod native_view;
 mod prompts;
+mod turns;
 
 pub use a11y::A11ySubtreeBuilder;
 use native_view::NativeViewState;
 pub use native_view::{NativeView, NativeViewId};
+use turns::Turns;
 
 use self::a11y::A11y;
 #[cfg(not(target_family = "wasm"))]
@@ -1706,6 +1708,8 @@ pub struct Window {
     slid_in_sight: Vec<EntityId>,
     slid_rests: usize,
     slid_waits: bool,
+    /// Which of the views that news has out of date are drawn while something moves.
+    turns: Turns,
     /// What the view that is being rendered shows, by a number of its own (`Self::tell_shown`).
     pub(crate) shown: Option<u64>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
@@ -2614,8 +2618,8 @@ impl Window {
                 }
 
                 handle
-                    .update(&mut cx, |_, window, _| {
-                        window.frame_passed();
+                    .update(&mut cx, |_, window, cx| {
+                        window.frame_passed(cx);
                         if window.invalidator.is_dirty()
                             || !window.next_frame_callbacks.borrow().is_empty()
                             || window.scene_animation_interval.get().is_some()
@@ -2974,6 +2978,7 @@ impl Window {
             slid_in_sight: Vec::new(),
             slid_rests: 0,
             slid_waits: false,
+            turns: Turns::default(),
             shown: None,
             element_opacity: 1.0,
             requested_autoscroll: None,
@@ -3220,8 +3225,9 @@ impl Window {
     }
 
     /// A frame of the window was drawn, or there was nothing to draw for it.
-    fn frame_passed(&mut self) {
+    fn frame_passed(&mut self, cx: &App) {
         self.was_unseen = !self.visibility.is_visible();
+        self.ends_turns(cx);
     }
 
     /// Registers a callback to be invoked when the window's visibility changes.
@@ -3650,6 +3656,7 @@ impl Window {
     /// method directly for decorative motion, check [`App::reduce_motion`]
     /// and skip the frame request when it is set.
     pub fn request_animation_frame(&self) {
+        self.moves_on();
         let entity = self.current_view();
         self.on_next_frame(move |_, cx| cx.notify(entity));
     }
@@ -3748,7 +3755,7 @@ impl Window {
         for callback in callbacks {
             callback(self, cx);
         }
-        self.frame_passed();
+        self.frame_passed(cx);
         count
     }
 
@@ -7569,6 +7576,9 @@ impl Window {
             // Track the mouse position with our own state, since accessing the platform
             // API for the mouse position can only occur on the main thread.
             PlatformInput::MouseMove(mouse_move) => {
+                if mouse_move.pressed_button.is_some() {
+                    self.is_moved(cx);
+                }
                 self.mouse_position = mouse_move.position;
                 self.modifiers = mouse_move.modifiers;
                 PlatformInput::MouseMove(mouse_move)
@@ -7596,6 +7606,7 @@ impl Window {
                 PlatformInput::ModifiersChanged(modifiers_changed)
             }
             PlatformInput::Scroll(scroll_wheel) => {
+                self.is_moved(cx);
                 self.mouse_position = scroll_wheel.position;
                 self.modifiers = scroll_wheel.modifiers;
                 PlatformInput::Scroll(scroll_wheel)

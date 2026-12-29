@@ -390,19 +390,19 @@ fn a_key_that_writes_does_not_steer(cx: &mut TestAppContext) {
     go(on("busy"), cx);
     click("message", cx);
     cx.simulate_input("Now");
-    let press = |writes: &str, cx: &mut VisualTestContext| {
+    let press = |key: &str, writes: &str, cx: &mut VisualTestContext| {
         let keystroke = gpui_kit::Keystroke {
             modifiers: Modifiers::alt(),
-            key: "l".to_owned(),
+            key: key.to_owned(),
             key_char: Some(writes.to_owned()),
         };
         cx.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
         settle(cx);
     };
-    press("\u{ac}", cx);
+    press("l", "\u{ac}", cx);
     assert_eq!(message(cx), "Now\u{ac}");
     assert!(staged.asked("steer_run").is_empty());
-    press("", cx);
+    press("l", "", cx);
     assert_eq!(
         (message(cx).as_str(), staged.asked("steer_run").len()),
         ("", 1)
@@ -415,7 +415,7 @@ fn a_key_that_writes_does_not_steer(cx: &mut TestAppContext) {
     });
     settle(cx);
     cx.simulate_input("And");
-    keys("alt-enter", cx);
+    press("enter", "\n", cx);
     assert_eq!(
         (message(cx).as_str(), staged.asked("steer_run").len()),
         ("", 2)

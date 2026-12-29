@@ -288,7 +288,9 @@ fn first(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
 /// field's, whatever else it is for.
 fn writes(key: &Keystroke, window: &Window) -> bool {
     let held = key.modifiers;
-    let written = key.key_char.as_ref().is_some_and(|own| !own.is_empty());
+    // A line break is no letter, which Enter comes with there.
+    let writes = |own: &String| own.chars().any(|letter| !letter.is_control());
+    let written = key.key_char.as_ref().is_some_and(writes);
     on_mac() && held.alt && !held.platform && !held.control && written && ui::typing(window)
 }
 

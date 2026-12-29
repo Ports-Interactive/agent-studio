@@ -1,7 +1,7 @@
 //! The window's own buttons on macOS, which the system draws at its upper left over whatever stands there: the
 //! list, the prints alone, the tabs or the head of the page, as the window is arranged. That keeps clear of
 //! them, and they stand in the middle of its row. In full screen they are away, and so is their room.
-use super::{Fit, RAIL, on_mac, tabbed};
+use super::{Fit, RAIL, lay, on_mac, tabbed};
 use crate::{
     look::{
         HasLook,
@@ -18,6 +18,8 @@ const REACH: f32 = 88.;
 const HALF: f32 = 8.;
 /// What the rail leaves free beneath them, and the list where it begins there.
 const BENEATH: f32 = 8.;
+/// How far a button that begins a head reaches out of it (`.head > .ib:first-child`).
+const OUT: f32 = 8.;
 
 /// How far from the window's left they reach, in its own pixels, or nothing where there are none.
 fn reach(window: &Window) -> Option<f32> {
@@ -103,25 +105,37 @@ pub fn above_rail(window: &Window, cx: &App) -> f32 {
     if over { beneath(window, cx) } else { 0. }
 }
 
-/// How far from its own left what stands atop the page begins for them, be that the tabs or its head, or 0 where
-/// they are not over it. A list that lies over the page for a moment moves nothing in it.
-pub fn beside_page(window: &Window, cx: &App) -> f32 {
-    let Some(reach) = reach(window) else {
-        return 0.;
-    };
-    let (own, tabbed) = (cx.own(), tabbed(window, cx));
-    let phone = Fit::of(window).phone();
+/// How far they reach over what stands atop the page, from its left, or nothing where they do not. A list that lies
+/// over the page for a moment moves nothing in it.
+fn over_page(window: &Window, cx: &App) -> Option<f32> {
+    let own = cx.own();
     let begins = match own.side.kind {
-        _ if phone => 0.,
-        SideKind::List if own.side.at == Edge::Left => return 0.,
+        _ if Fit::of(window).phone() => 0.,
+        SideKind::List if own.side.at == Edge::Left => return None,
         SideKind::Rail if own.side.at == Edge::Left => RAIL,
         // The tabs begin at the edge of the window, and the sheet stands off it.
-        _ if tabbed || own.frame == arranged::Frame::Full => 0.,
+        _ if tabbed(window, cx) || own.frame == arranged::Frame::Full => 0.,
         _ => 7.,
     };
-    // The button that shows the list reaches out of the head it begins (`.head > .ib:first-child`).
-    let out = !tabbed && (phone || own.side.kind == SideKind::Hidden);
-    (reach - begins + if out { 8. } else { 0. }).max(0.)
+    let over = reach(window)? - begins;
+    (over > 0.).then_some(over)
+}
+
+/// How far from its own left what stands atop the page begins for them, be that the tabs or its head, or 0 where
+/// they are not over it.
+pub fn beside_page(window: &Window, cx: &App) -> f32 {
+    let lists = Fit::of(window).phone() || cx.own().side.kind == SideKind::Hidden;
+    // The button that shows the list.
+    let out = lists && !tabbed(window, cx);
+    over_page(window, cx).map_or(0., |over| over + if out { OUT } else { 0. })
+}
+
+/// The same for the head of what lies over the end of the page, `wide` of it: one that leaves little of a narrow
+/// page in sight lies under them as well.
+pub fn beside_over(wide: f32, window: &Window, cx: &App) -> f32 {
+    let over = over_page(window, cx).filter(|_| !tabbed(window, cx));
+    let free = (lay(window, cx).page - wide).max(0.);
+    over.map_or(0., |over| (over + OUT - free).max(0.))
 }
 
 /// Where the head of what fills the window begins for them, as that of a large picture does: how far from the

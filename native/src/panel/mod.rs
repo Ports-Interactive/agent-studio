@@ -558,7 +558,9 @@ impl Render for View {
         let lay = frame::lay(window, cx);
         let below = cx.own().panel.at == PanelAt::Bottom;
         let wide = match (over, below) {
-            (true, _) => Fit::of(window).wide.min(460.),
+            // As wide as `.panel-box.over`, which on a phone is all of the page.
+            (true, _) if Fit::of(window).phone() => lay.page,
+            (true, _) => lay.page.min(460.),
             (false, true) => lay.page,
             (false, false) => lay.right,
         };
@@ -592,9 +594,8 @@ impl Render for View {
         let keys = (over || !below) && !frame::tabbed(window, cx);
         let keys = keys.then(|| window_keys(window)).flatten();
         let whole_head = el("header.head").key("panel/head");
-        // On a phone it lies over all of the page.
-        let whole_head = match over && Fit::of(window).phone() {
-            true => frame::clear(whole_head, window, cx),
+        let whole_head = match over || !below {
+            true => frame::clear_over(whole_head, wide, window, cx),
             false => whole_head,
         };
         let head = whole_head

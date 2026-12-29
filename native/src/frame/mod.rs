@@ -8,7 +8,7 @@ pub mod mac_buttons;
 mod tabs;
 mod window_keys;
 
-pub use head::{clear, head_of, page_head, page_head_beneath};
+pub use head::{clear, clear_over, head_of, page_head, page_head_beneath};
 pub use tabs::{TopTabs, to_list};
 pub use window_keys::window_keys;
 

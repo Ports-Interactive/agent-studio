@@ -333,14 +333,14 @@ fn edge(at: f32, most: f32, window: &mut Window, cx: &mut App) -> El {
 }
 
 fn head(side: &Entity<Side>, stands: Stands, window: &mut Window, cx: &mut App) -> El {
-    /// How low a phone's window is all of which it lies over, rather than the lower part (`.w-side.over`).
-    const LOW: f32 = 460.;
-    let fit = Fit::of(window);
+    // Over a narrow page it lies at the end of that, which in a low window is all of it (`.w-side.over`).
+    let page = frame::lay(window, cx).page;
+    let fills = !stands.wide && page < 640. && Fit::of(window).high < 460.;
     let keys = stands.wide && !frame::tabbed(window, cx);
     let whole = el("header.head").key("side-head");
     let whole = match () {
         () if keys => crate::ui::Drags::drags_window(whole),
-        () if fit.phone() && fit.high < LOW => frame::clear(whole, window, cx),
+        () if fills => frame::clear_over(whole, page, window, cx),
         () => whole,
     };
     let keys = keys.then(|| frame::window_keys(window)).flatten();

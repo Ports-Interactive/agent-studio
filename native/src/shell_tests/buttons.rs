@@ -822,7 +822,8 @@ fn a_narrow_list_has_its_first_row_whole_with_those_of_macos(cx: &mut TestAppCon
                 let place = place(name, cx);
                 place.unwrap_or_else(|| panic!("{says}: no {name}"))
             });
-            beneath += usize::from(row[0].top() >= own.bottom());
+            let is_beneath = row[0].top() >= own.bottom();
+            beneath += usize::from(is_beneath);
             for part in &row {
                 assert!(!part.intersects(&own), "{says}: {part:?} under {own:?}");
                 assert!(part.right() <= side.right(), "{says}: {part:?} in {side:?}");
@@ -831,12 +832,10 @@ fn a_narrow_list_has_its_first_row_whole_with_those_of_macos(cx: &mut TestAppCon
                 let (one, next) = (row[one], row[next]);
                 assert!(one.right() <= next.left() + HAIR, "{says}: {row:?}");
             }
-            // What the field says is not cut.
-            if let Some(word) = place("search/word", cx) {
-                assert!(
-                    word.right() <= row[1].right(),
-                    "{says}: {word:?} in {row:?}"
-                );
+            // Beside them the field says what it has room for. Elsewhere it is as in any list as narrow.
+            if let Some(word) = place("search/word", cx).filter(|_| !is_beneath) {
+                let least = LETTER * "Search".len() as f32;
+                assert!(word.size.width >= px(least), "{says}: {word:?} is cut");
             }
         }
     }
@@ -861,7 +860,7 @@ fn what_fills_a_narrow_window_has_room_for_those_of_macos(cx: &mut TestAppContex
         );
     });
     begins_clear_of_them("a page an agent made", "to-list", cx);
-    cx.update(|_, cx| go(Place::Chat(chat), cx));
+    cx.update(|_, cx| go(Place::Chat(chat.clone()), cx));
     cx.simulate_resize(size(px(560.), px(860.)));
     begins_clear_of_them("a chat", "to-list", cx);
     cx.update(|_, cx| {
@@ -872,4 +871,14 @@ fn what_fills_a_narrow_window_has_room_for_those_of_macos(cx: &mut TestAppContex
         });
     });
     begins_clear_of_them("the side panel", "panel/tabs", cx);
+    // So it does over a page that a wide list at the right leaves narrow.
+    cx.update(|_, cx| {
+        look::set("side.kind", "list", cx);
+        look::set("side.at", "right", cx);
+        look::set("frame", "full", cx);
+        look::change(cx, |own| own.side.width = 380.);
+        panels::show(&chat, Tab::Details, Some(frame::At::new("time")), cx);
+    });
+    cx.simulate_resize(size(px(840.), px(860.)));
+    begins_clear_of_them("the side panel beside a list", "panel/back", cx);
 }

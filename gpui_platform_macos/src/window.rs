@@ -2280,6 +2280,10 @@ impl PlatformWindow for MacWindow {
         self.0.lock().native_views.entry = back;
     }
 
+    fn set_native_view_keeps_keys(&self, id: gpui::NativeViewId, keeps: bool) {
+        self.0.lock().native_views.set_keeps_keys(id, keeps);
+    }
+
     fn on_hit_test_native_view(
         &self,
         callback: Box<dyn FnMut(Point<Pixels>) -> Option<gpui::NativeViewId>>,

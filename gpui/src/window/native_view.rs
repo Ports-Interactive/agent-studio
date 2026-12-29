@@ -2,8 +2,8 @@ use crate::{Action, KeyBinding, KeyDownEvent, PlatformInput};
 use crate::{
     AnyWindowHandle, App, Bounds, Corners, Element, ElementId, FocusHandle, FocusId, Focusable,
     GlobalElementId, Hitbox, HitboxBehavior, HitboxId, Hsla, InspectorElementId,
-    InteractiveElement, IntoElement, LayoutId, PaintNativeView, ParentElement, Pixels, Point,
-    Style, Styled, Window, div,
+    InteractiveElement, IntoElement, Keystroke, LayoutId, PaintNativeView, ParentElement, Pixels,
+    Point, Style, Styled, Window, div,
 };
 use anyhow::{Context as _, Result};
 use gpui_util::collections::FxHashSet;
@@ -70,6 +70,10 @@ impl NativeViewId {
 /// The view may take a moment to leave a key, so the keys of any other
 /// multi-key binding can reach the view when they are typed quickly.
 ///
+/// A view that shows what the window knows nothing of, such as a page of the web, can
+/// [keep its keys](Self::keep_keys), so that one it has no use for does nothing in the
+/// window either.
+///
 /// The view stays attached to the window it was created in, hidden when it
 /// isn't painted, until the last clone of this handle is dropped. Painted more
 /// than once in a frame, it shows only where it was painted first. It shows
@@ -77,6 +81,8 @@ impl NativeViewId {
 /// view in another window takes dropping this handle and creating one there.
 #[derive(Clone)]
 pub struct NativeView(Rc<NativeViewState>);
+
+type OwnKeys = Rc<dyn Fn(&Keystroke, &App) -> bool>;
 
 pub(crate) struct NativeViewState {
     id: NativeViewId,
@@ -88,6 +94,8 @@ pub(crate) struct NativeViewState {
     /// painted first in a frame that paints the view more than once.
     shown_hitbox: Cell<Option<HitboxId>>,
     reserved_actions: RefCell<FxHashSet<TypeId>>,
+    /// Which keys the view has ahead of reserved actions.
+    own_keys: RefCell<Option<OwnKeys>>,
     _attachment: Box<dyn Any>,
 }
 
@@ -125,6 +133,7 @@ impl NativeView {
             corner_radii: Cell::new(Corners::default()),
             shown_hitbox: Cell::new(None),
             reserved_actions: RefCell::default(),
+            own_keys: RefCell::default(),
             _attachment: attachment,
         });
         window.native_views.push(Rc::downgrade(&state));
@@ -209,6 +218,25 @@ impl NativeView {
             .reserved_actions
             .borrow_mut()
             .insert(TypeId::of::<A>());
+    }
+
+    /// Has the keys pressed in the view stay with it, but for those of
+    /// [reserved actions](Self::reserve_action): one it doesn't use is dispatched to nothing
+    /// in the window, and only goes on to the platform, such as to the menu bar on macOS.
+    ///
+    /// In another window than the view's own nothing happens.
+    pub fn keep_keys(&self, window: &Window) {
+        if self.0.window == window.handle {
+            window
+                .platform_window
+                .set_native_view_keeps_keys(self.0.id, true);
+        }
+    }
+
+    /// Gives the view the keys that `are_own` names ahead of
+    /// [reserved actions](Self::reserve_action), such as those that write a letter in it.
+    pub fn own_keys(&self, are_own: impl Fn(&Keystroke, &App) -> bool + 'static) {
+        *self.0.own_keys.borrow_mut() = Some(Rc::new(are_own));
     }
 }
 
@@ -411,7 +439,9 @@ impl Window {
                 dispatch_tree.bindings_for_input(&input, &dispatch_path);
             is_pending || !bindings.is_empty()
         });
-        let is_reserved = !continues_pending && {
+        let own_keys = view.own_keys.borrow().clone();
+        let is_own = own_keys.is_some_and(|are_own| are_own(&event.keystroke, cx));
+        let is_reserved = !continues_pending && !is_own && {
             let input = std::slice::from_ref(&event.keystroke);
             let (bindings, _, context_stack) =
                 dispatch_tree.bindings_for_input(input, &dispatch_path);
@@ -606,6 +636,18 @@ mod tests {
 
         // The view never sees the first key of a reserved binding, which it
         // could otherwise keep.
+        assert!(platform_window.simulate_key_down_before_native_view(press("cmd-j")));
+        assert!(platform_window.simulate_key_down_before_native_view(press("r")));
+        assert_eq!(actions(cx), ["reserved"]);
+
+        // A view has the keys it says are its own, whatever they are bound to.
+        window
+            .update(cx, |view, _, _| {
+                let writes = |key: &Keystroke, _: &App| key.key == "r" && key.modifiers.platform;
+                view.native_view.own_keys(writes);
+            })
+            .unwrap();
+        assert!(!platform_window.simulate_key_down_before_native_view(press("cmd-r")));
         assert!(platform_window.simulate_key_down_before_native_view(press("cmd-j")));
         assert!(platform_window.simulate_key_down_before_native_view(press("r")));
         assert_eq!(actions(cx), ["reserved"]);
@@ -887,6 +929,22 @@ mod tests {
                 assert!(view.other_focus.is_focused(window));
             })
             .unwrap();
+
+        // Another view there may be known by the same number.
+        let keeps = |shown_in: AnyWindowHandle, cx: &mut TestAppContext| {
+            let id = window
+                .update(cx, |view, _, _| view.native_view.0.id)
+                .unwrap();
+            cx.test_window(shown_in).native_view_keeps_keys(id)
+        };
+        other_window
+            .update(cx, |view, window, _| view.native_view.keep_keys(window))
+            .unwrap();
+        assert!(!keeps(other_window.into(), cx) && !keeps(window.into(), cx));
+        window
+            .update(cx, |view, window, _| view.native_view.keep_keys(window))
+            .unwrap();
+        assert!(!keeps(other_window.into(), cx) && keeps(window.into(), cx));
     }
 
     #[gpui::test]

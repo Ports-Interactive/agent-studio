@@ -1405,6 +1405,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// at the first thing in the view that takes any for `Some(false)`, at the last for
     /// `Some(true)`, and wherever the view had it for `None`.
     fn set_native_view_entry(&self, _back: Option<bool>) {}
+    /// Sets whether a key press that this native view doesn't use goes no further in the
+    /// window, rather than arriving there as ordinary input.
+    fn set_native_view_keeps_keys(&self, _id: crate::NativeViewId, _keeps: bool) {}
     /// Registers the callback that decides whether a mouse event at a
     /// position belongs to a native view instead of the window's content.
     fn on_hit_test_native_view(

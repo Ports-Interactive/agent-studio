@@ -603,22 +603,21 @@ impl Scene {
     }
 
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
-        self.replay_moved(range, prev_scene, None, None);
+        self.replay_seen(range, prev_scene, Seen::AsItWas, None);
     }
 
-    /// As `replay`, with what was painted while there was a `clip` moved so far, by whole pixels of
-    /// the display, to show within another. What a `cut` leaves out of it is gone from there on, as if
-    /// it had been painted within that.
-    pub(crate) fn replay_moved(
+    /// As `replay`, with what was painted while there was a `clip` moved or stretched, to show within another.
+    /// What a `cut` leaves out of it is gone from there on, as if it had been painted within that.
+    pub(crate) fn replay_seen(
         &mut self,
         range: Range<usize>,
         prev_scene: &Scene,
-        moved: Option<SceneMove>,
+        seen: Seen,
         cut: Option<Bounds<ScaledPixels>>,
     ) {
         let replaying = std::mem::replace(&mut self.replaying, true);
         let clip = self.clip;
-        self.replay_operations(range, prev_scene, moved, cut);
+        self.replay_operations(range, prev_scene, seen, cut);
         self.clip = clip;
         self.replaying = replaying;
     }
@@ -627,7 +626,7 @@ impl Scene {
         &mut self,
         range: Range<usize>,
         prev_scene: &Scene,
-        moved: Option<SceneMove>,
+        seen: Seen,
         cut: Option<Bounds<ScaledPixels>>,
     ) {
         // The lights of the scene it comes from, with what they are called here.
@@ -635,10 +634,16 @@ impl Scene {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
                 PaintOperation::Primitive(primitive, clip) => {
-                    self.clip = moved.map_or(*clip, |moved| Some(moved.clip));
-                    let mut primitive = match moved {
-                        Some(moved) => primitive.clone().moved(moved.by),
-                        None => primitive.clone(),
+                    self.clip = match seen {
+                        Seen::AsItWas => *clip,
+                        Seen::Moved(moved) => Some(moved.clip),
+                        // What was painted within what clips it has nothing to show beyond that.
+                        Seen::Stretched(_, within) => clip.map(|_| within),
+                    };
+                    let mut primitive = match seen {
+                        Seen::AsItWas => primitive.clone(),
+                        Seen::Moved(moved) => primitive.clone().moved(moved.by),
+                        Seen::Stretched(to, _) => primitive.clone().stretched(&to),
                     };
                     let named = match &mut primitive {
                         Primitive::SubpixelSprite(sprite) => Some(&mut sprite.animation),
@@ -654,8 +659,10 @@ impl Scene {
                         *id = known.map(|(_, id)| *id).unwrap_or_else(|| {
                             let mut light = light.clone();
                             light.shows = false;
-                            if let Some(moved) = moved {
-                                light.from += moved.by.x;
+                            match seen {
+                                Seen::AsItWas => {}
+                                Seen::Moved(moved) => light.from += moved.by.x,
+                                Seen::Stretched(to, _) => light.stretch(&to),
                             }
                             let own = self.insert_light(light);
                             lights.push((at, own));
@@ -670,11 +677,19 @@ impl Scene {
                     {
                         let mut animation = *animation;
                         animation.sprite_index = usize::MAX;
-                        if let Some(moved) = moved {
-                            let scale = animation.scale_factor;
-                            animation.bounds.origin += moved.by.map(|by| Pixels(by.0 / scale));
-                            animation.around =
-                                animation.around.map(|around| around.moved(moved.by));
+                        match seen {
+                            Seen::AsItWas => {}
+                            Seen::Moved(moved) => {
+                                let scale = animation.scale_factor;
+                                animation.bounds.origin += moved.by.map(|by| Pixels(by.0 / scale));
+                                animation.around =
+                                    animation.around.map(|around| around.moved(moved.by));
+                            }
+                            Seen::Stretched(to, _) => {
+                                let around = animation.around;
+                                animation.around =
+                                    Some(around.map_or(to, |around| around.then(to)));
+                            }
                         }
                         self.insert_animated_sprite(*sprite, animation);
                     } else {
@@ -907,6 +922,15 @@ pub(crate) enum PaintOperation {
     EndLayer,
 }
 
+/// How what was painted shows in another frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Seen {
+    AsItWas,
+    Moved(SceneMove),
+    /// Larger or smaller and elsewhere, by what it is changed by, and within what it shows.
+    Stretched(ElementScale, Bounds<ScaledPixels>),
+}
+
 /// How what a view painted is moved, and where it shows now.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SceneMove {
@@ -1043,6 +1067,15 @@ impl Primitive {
         };
         bounds.origin += by;
         self
+    }
+
+    /// The same as another scale shows it. Letters and shapes keep the pixels they were drawn in, which are drawn
+    /// larger or smaller: they are drawn at that size once what they are of is painted again.
+    fn stretched(self, to: &ElementScale) -> Self {
+        match self {
+            Primitive::Path(path) => Primitive::Path(path.stretched(to)),
+            primitive => to.apply(primitive),
+        }
     }
 
     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
@@ -1924,8 +1957,9 @@ pub struct PaintedPath {
     order: DrawOrder,
     bounds: Bounds<ScaledPixels>,
     tiles: Rc<PathTiles>,
-    /// How far from where its tiles are it lies.
+    /// How far from where its tiles are it lies, once it is so many times as large.
     moved: Point<ScaledPixels>,
+    times: f32,
     paint: PathPaint,
 }
 
@@ -1953,8 +1987,19 @@ impl PaintedPath {
             bounds: tiles.painted_bounds(),
             tiles: Rc::new(tiles),
             moved: Point::default(),
+            times: 1.,
             paint,
         }
+    }
+
+    /// The same as another scale shows it, by the tiles it has.
+    fn stretched(mut self, to: &ElementScale) -> Self {
+        self.moved = to.point(self.moved);
+        self.times *= to.scale;
+        self.bounds = to.bounds(self.bounds);
+        self.paint.bounds = to.bounds(self.paint.bounds);
+        self.paint.content_mask = to.mask(self.paint.content_mask);
+        self
     }
 
     pub fn tile_count(&self) -> usize {
@@ -1970,22 +2015,25 @@ impl PaintedPath {
         let paint_index = paints.len() as u32;
         let curve_start = curves.len() as u32;
         paints.push(self.paint);
-        let by = self.moved.map(|by| by.0);
+        let (times, by) = (self.times, self.moved.map(|by| by.0));
+        let at = |place: Point<f32>| place.map(|own| own * times) + by;
         let own = self.tiles.curves().iter();
-        // The others are the curve's shape, wherever that is.
         curves.extend(own.map(|curve| PathCurve {
-            p0: curve.p0 + by,
-            p1: curve.p1 + by,
+            p0: at(curve.p0),
+            p1: at(curve.p1),
+            // These are the curve's shape, wherever that is.
+            a: curve.a.map(|own| own * times),
+            b: curve.b.map(|own| own * times),
             ..*curve
         }));
         tiles.extend(self.tiles.tiles().iter().map(|tile| PathTile {
             paint: paint_index,
             curve_start: curve_start + tile.curve_start,
-            top_left: tile.top_left + by,
-            bottom_right: tile.bottom_right + by,
-            reference: tile.reference + by,
-            curves_top_left: tile.curves_top_left + by,
-            curves_bottom_right: tile.curves_bottom_right + by,
+            top_left: at(tile.top_left),
+            bottom_right: at(tile.bottom_right),
+            reference: at(tile.reference),
+            curves_top_left: at(tile.curves_top_left),
+            curves_bottom_right: at(tile.curves_bottom_right),
             ..*tile
         }));
     }
@@ -2094,9 +2142,22 @@ mod tests {
         );
         let mut next = Scene::default();
         let by = at(3., 4.);
-        next.replay_moved(whole, &scene, Some(SceneMove { by, clip }), None);
+        next.replay_seen(whole, &scene, Seen::Moved(SceneMove { by, clip }), None);
         next.finish();
         assert!(near(lies(&mut next), due(30.5, 21.5)));
+        // Seen at another size as it was drawn, it goes on where that shows it.
+        let twice = ElementScale::around(at(10., 10.), 2.);
+        let mut seen = Scene::default();
+        seen.replay_seen(
+            0..scene.paint_operations.len(),
+            &scene,
+            Seen::Stretched(twice, clip),
+            None,
+        );
+        seen.finish();
+        let shown = lies(&mut seen);
+        let larger = Bounds::new(at(45., 25.), size(ScaledPixels(20.), ScaledPixels(20.)));
+        assert!(near(shown, larger), "{shown:?}");
     }
 
     #[test]

@@ -1,9 +1,11 @@
+use crate::element_scale::ElementScale;
 use crate::window::a11y::ViewNodes;
 use crate::{
     AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
     Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, PaintIndex, ParentElement, Pixels, PrepaintStateIndex, Render, RenderOnce, Slide,
-    Style, StyleRefinement, Styled, TakenOver, TextStyle, WeakEntity, div, size,
+    LayoutId, PaintIndex, ParentElement, Pixels, Point, PrepaintStateIndex, Render, RenderOnce,
+    ScaledPixels, Slide, Style, StyleRefinement, Styled, TakenOver, TextStyle, WeakEntity, div,
+    size,
 };
 use crate::{Empty, Window};
 use anyhow::Result;
@@ -312,6 +314,8 @@ pub struct ViewElement<V: View> {
     stands: bool,
     /// It is moved as it was drawn where it comes to lie elsewhere, while it is no higher than this.
     slides: Option<Pixels>,
+    /// It is drawn whole, to be seen as it was drawn at another size.
+    stretches: bool,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
@@ -347,6 +351,7 @@ impl<V: View> ViewElement<V> {
             but_for: SmallVec::new(),
             stands: false,
             slides: None,
+            stretches: false,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -410,6 +415,15 @@ impl<V: View> ViewElement<V> {
         self
     }
 
+    /// Draws the view whole, out of sight too, so that it can be seen from elsewhere and at another size
+    /// ([`Window::with_scale_between`]) as it was drawn, for as long as nothing else of it changes. Its letters are
+    /// stretched then, as a browser has them while something is on its way: give it another number once it is to be
+    /// read at that size.
+    pub fn stretches(mut self) -> Self {
+        self.stretches = true;
+        self
+    }
+
     /// As [`Self::cached`], `width` wide and as high as its contents ask for.
     pub(crate) fn kept(mut self, width: Pixels, of: u64) -> Self {
         self.keeps = Some(Keeps::Measured(width, of));
@@ -456,6 +470,10 @@ struct ViewElementState {
     shown: Option<u64>,
     /// It was drawn whole, to be moved so.
     whole: bool,
+    /// What it was painted at the size of.
+    scale: Option<ElementScale>,
+    /// As far as what it painted shows, which is told of what is seen at another size as it paints alone.
+    shown_in: Bounds<ScaledPixels>,
     /// It moved since it was drawn, or has more room than it had, or less, and how it did in this frame, for its paint.
     slid: bool,
     slide: Option<Slide>,
@@ -699,7 +717,7 @@ impl<V: View> Element for ViewElement<V> {
                 entity_id,
                 global_id,
                 (self.keeps.as_ref(), &self.but_for),
-                (self.stands, self.slides),
+                (self.stands, self.slides, self.stretches),
                 bounds,
                 element,
                 window,
@@ -908,7 +926,7 @@ fn prepaint_view(
     entity_id: EntityId,
     global_id: Option<&GlobalElementId>,
     (keeps, but_for): (Option<&Keeps>, &[EntityId]),
-    (stands, slides): (bool, Option<Pixels>),
+    (stands, slides, stretches): (bool, Option<Pixels>, bool),
     bounds: Bounds<Pixels>,
     layout: &mut ViewLayout,
     window: &mut Window,
@@ -938,6 +956,7 @@ fn prepaint_view(
         // One within another that slides moves with it.
         let slides = slides.is_some_and(|most| bounds.size.height <= most);
         let slides = slides && !window.is_sliding();
+        let whole = slides || stretches && !window.is_sliding();
         window.with_element_state::<ViewElementState, _>(
             global_id.unwrap(),
             |element_state, window| {
@@ -1087,7 +1106,7 @@ fn prepaint_view(
                 let mut shown = layout.shown;
                 let mut height = layout.height;
                 let (element, mut accessed_entities) = window.with_changes(changed, |window| {
-                    window.sliding(slides, bounds, |window| {
+                    window.sliding(whole, bounds, |window| {
                         cx.detect_accessed_entities(|cx| match laid_out {
                             Some(mut element) => {
                                 element.prepaint_at(bounds.origin, window, cx);
@@ -1157,7 +1176,9 @@ fn prepaint_view(
                         cut: false,
                         waits: None,
                         shown,
-                        whole: slides,
+                        whole,
+                        scale: None,
+                        shown_in: Bounds::default(),
                         slid: false,
                         slide: None,
                         recut: false,
@@ -1211,8 +1232,12 @@ fn paint_view(
 
                     let paint_start = window.paint_index();
                     let opacity = window.element_opacity();
-                    let is_cut = window.content_mask() != element_state.cache_key.content_mask;
+                    let scale = window.element_scale();
+                    // What is scaled is clipped as that shows it, of which its own mask says nothing.
+                    let mask = window.content_mask();
+                    let is_cut = scale.is_none() && mask != element_state.cache_key.content_mask;
                     let clip = window.slide_clip;
+                    let shown_in = window.shown_in();
 
                     // Prepaint can only predict the opacity paint applies: an ancestor's
                     // hover or drag-over style depends on this frame's hit test, which
@@ -1232,24 +1257,50 @@ fn paint_view(
                         let paint_range = element_state.paint_range.clone();
                         let mut slide = element_state.slide.take();
                         let shown = slide.as_ref().map(|slide| slide.clip);
-                        if clip.is_some() && shown.or(element_state.painted_clip) != clip {
+                        let painted = element_state.painted_clip;
+                        let was = element_state.scale;
+                        let by = slide.as_ref().map(|slide| slide.scene.by);
+                        let by = by.unwrap_or_default();
+                        let mut stretched = None;
+                        // Where it is seen now what was seen of it before.
+                        let mut to = ElementScale::moves(by);
+                        let is_scaled = was.is_some() || scale.is_some();
+                        if is_scaled {
+                            // Within what is scaled it is moved by as much as that shows of it, and has
+                            // the room that has as it paints.
+                            slide = None;
+                            let change = ElementScale::change(was, by, scale);
+                            let has_other_room = element_state.shown_in != shown_in;
+                            stretched = change.or(has_other_room.then_some(ElementScale::SAME));
+                            to = change.unwrap_or(ElementScale::SAME);
+                        } else if clip.is_some() && shown.or(painted) != clip {
                             slide = Some(window.shows_within_clip(slide));
                         }
-                        window.reuse_paint(paint_range.clone(), slide.as_ref(), is_cut);
+                        let room = slide.as_ref().map(|slide| (slide.clip, slide.scene.clip));
+                        let room = room.or(stretched.map(|_| (clip.unwrap_or(mask), shown_in)));
+                        window.reuse_paint(paint_range.clone(), slide.as_ref(), stretched, is_cut);
                         let repainted = TakenOver {
                             from: paint_range,
                             to: paint_start.clone(),
                         };
                         let frame = window.frame_number;
+                        let goes = by != Point::default() || to != ElementScale::SAME;
                         window.change_repainted(
                             &repainted.from,
                             |within: &mut ViewElementState| {
                                 if within.frame == frame && within.painted + 1 == frame {
                                     within.paint_range = repainted.moves(&within.paint_range);
                                     within.painted = frame;
+                                    // What it is seen by at another size went along, and it is seen
+                                    // elsewhere than it lies where what it is in is.
+                                    if is_scaled && goes && within.scale.is_none() {
+                                        within.scale = Some(ElementScale::SAME);
+                                    }
+                                    within.scale = within.scale.map(|own| own.went(by, to));
                                     within.cut |= is_cut;
-                                    if let Some(slide) = &slide {
-                                        within.painted_clip = Some(slide.clip);
+                                    if let Some((clip, shown_in)) = room {
+                                        within.painted_clip = Some(clip);
+                                        within.shown_in = shown_in;
                                     }
                                 }
                             },
@@ -1259,6 +1310,8 @@ fn paint_view(
                         }
                     }
 
+                    element_state.scale = scale;
+                    element_state.shown_in = shown_in;
                     let paint_end = window.paint_index();
                     element_state.paint_range = paint_start..paint_end;
                     element_state.painted = window.frame_number;

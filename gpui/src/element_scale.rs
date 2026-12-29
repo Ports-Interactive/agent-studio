@@ -17,6 +17,16 @@ pub(crate) struct ElementScale {
 }
 
 impl ElementScale {
+    /// As it was.
+    pub(crate) const SAME: Self = Self {
+        scale: 1.,
+        offset: Point {
+            x: ScaledPixels(0.),
+            y: ScaledPixels(0.),
+        },
+        clip: None,
+    };
+
     /// Scales by `scale` around `origin`.
     #[cfg(test)]
     pub(crate) fn around(origin: Point<ScaledPixels>, scale: f32) -> Self {
@@ -32,6 +42,32 @@ impl ElementScale {
         }
     }
 
+    /// What takes something from where `was` shows it to where `now` does, which lies `by` further where it was laid
+    /// out: nothing where it shows as it did.
+    pub(crate) fn change(
+        was: Option<Self>,
+        by: Point<ScaledPixels>,
+        now: Option<Self>,
+    ) -> Option<Self> {
+        let of =
+            |own: Option<Self>| own.map_or((1., Point::default()), |own| (own.scale, own.offset));
+        let ((before, from), (scale, to)) = (of(was), of(now));
+        let times = if before > 0. { scale / before } else { 1. };
+        let offset = to + by.map(|by| ScaledPixels(by.0 * scale))
+            - from.map(|at| ScaledPixels(at.0 * times));
+        let same = (times - 1.).abs() < 1e-6 && offset.x.0.abs() < 1e-3 && offset.y.0.abs() < 1e-3;
+        (!same).then_some(Self {
+            scale: times,
+            offset,
+            clip: None,
+        })
+    }
+
+    /// The same without what clips it, for what is painted beyond that.
+    pub(crate) fn whole(self) -> Self {
+        Self { clip: None, ..self }
+    }
+
     /// Shows what it scales within `clip` alone, which is told as it was before.
     fn within(self, clip: Bounds<ScaledPixels>) -> Self {
         Self {
@@ -41,7 +77,7 @@ impl ElementScale {
     }
 
     /// This scale followed by `outer`.
-    fn then(self, outer: Self) -> Self {
+    pub(crate) fn then(self, outer: Self) -> Self {
         Self {
             scale: self.scale * outer.scale,
             offset: outer.point(self.offset),
@@ -62,7 +98,7 @@ impl ElementScale {
         )
     }
 
-    fn bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+    pub(crate) fn bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
         Bounds {
             origin: self.point(bounds.origin),
             size: bounds.size.map(|length| self.length(length)),
@@ -95,6 +131,25 @@ impl ElementScale {
             clip,
             ..self
         }
+    }
+
+    /// What is painted `by` further.
+    pub(crate) fn moves(by: Point<ScaledPixels>) -> Self {
+        Self {
+            offset: by,
+            ..Self::SAME
+        }
+    }
+
+    /// The same for what lies `by` further by now than as it was painted by this, and was taken `to` where it shows as
+    /// it was.
+    pub(crate) fn went(self, by: Point<ScaledPixels>, to: Self) -> Self {
+        let lies = by.map(|by| ScaledPixels(by.0 * self.scale));
+        Self {
+            offset: self.offset - lies,
+            ..self
+        }
+        .then(to)
     }
 
     /// A sprite's own matrix, then this scale.
@@ -263,8 +318,96 @@ impl Window {
 mod tests {
     use super::*;
     use crate::{
-        Context, IntoElement, ParentElement, Render, Scene, Styled, canvas, div, fill, px, size,
+        AnyElement, App, AppContext as _, Context, Element, ElementId, Entity, GlobalElementId,
+        Hsla, InspectorElementId, IntoElement, LayoutId, ParentElement, Render, Scene,
+        StyleRefinement, Styled, VisualTestContext, canvas, div, fill, px, size,
     };
+    use std::{cell::Cell, rc::Rc};
+
+    /// How far to the right something is seen, and how large.
+    type Seen = Rc<Cell<(f32, f32)>>;
+
+    struct Boxes(Rc<Cell<usize>>);
+
+    impl Render for Boxes {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.0.set(self.0.get() + 1);
+            let draws = |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+                for (left, color) in [(0., crate::red()), (100., crate::blue())] {
+                    let origin = bounds.origin + point(px(left), px(0.));
+                    window.paint_quad(fill(Bounds::new(origin, size(px(10.), px(10.))), color));
+                }
+            };
+            canvas(|_, _, _| {}, draws).size_full()
+        }
+    }
+
+    /// Shows its child so far to the right and so large.
+    struct Looks(AnyElement, Seen);
+
+    impl Element for Looks {
+        type RequestLayoutState = ();
+        type PrepaintState = ();
+
+        fn id(&self) -> Option<ElementId> {
+            None
+        }
+
+        fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+            None
+        }
+
+        fn request_layout(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> (LayoutId, ()) {
+            (self.0.request_layout(window, cx), ())
+        }
+
+        fn prepaint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            bounds: Bounds<Pixels>,
+            _: &mut (),
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            window.with_mask_of_its_own(bounds, |window| self.0.prepaint(window, cx));
+        }
+
+        fn paint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            bounds: Bounds<Pixels>,
+            _: &mut (),
+            _: &mut (),
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            let ((left, times), from) = (self.1.get(), bounds.origin);
+            let to = from + point(px(left), px(0.));
+            window.with_scale_between(from, to, times, |window| self.0.paint(window, cx));
+        }
+    }
+
+    /// The boxes that show: the color of each, where it begins and how wide it is.
+    fn shown(cx: &mut VisualTestContext) -> Vec<(Hsla, f32, f32)> {
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let quads = window.painted_quads().into_iter();
+            let quads = quads.map(|own| {
+                let color = own.background.as_solid().unwrap();
+                let (left, wide) = (own.bounds.origin.x.0, own.bounds.size.width.0);
+                (color, left / scale, wide / scale)
+            });
+            quads.collect()
+        })
+    }
 
     fn device(x: f32, y: f32) -> Point<ScaledPixels> {
         point(ScaledPixels(x), ScaledPixels(y))
@@ -314,6 +457,247 @@ mod tests {
         // In another one it is where that shows it.
         let half = ElementScale::around(device(0., 0.), 0.5);
         assert_eq!(mask(twice.then(half), at(0., 0., 90.)), at(0., 0., 25.));
+    }
+
+    #[test]
+    fn what_was_drawn_goes_to_where_another_scale_shows_it() {
+        let half = ElementScale::between(device(0., 0.), device(20., 10.), 0.5);
+        let twice = ElementScale::between(device(0., 0.), device(-30., 4.), 2.);
+        let none = Point::default();
+        let to = |was, by, now| ElementScale::change(was, by, now).unwrap();
+        for at in [device(0., 0.), device(100., 40.)] {
+            assert_eq!(
+                to(Some(half), none, Some(twice)).point(half.point(at)),
+                twice.point(at)
+            );
+            assert_eq!(to(Some(half), none, None).point(half.point(at)), at);
+            assert_eq!(to(None, none, Some(half)).point(at), half.point(at));
+            // It lies further by then.
+            let (by, further) = (device(6., 2.), at + device(6., 2.));
+            assert_eq!(
+                to(Some(half), by, Some(twice)).point(half.point(at)),
+                twice.point(further)
+            );
+        }
+        assert_eq!(ElementScale::change(Some(half), none, Some(half)), None);
+        assert_eq!(ElementScale::change(None, none, None), None);
+    }
+
+    /// A kept view that is drawn whole is seen at any size and from anywhere as it was drawn, with what lay out of
+    /// sight then.
+    #[crate::test]
+    fn a_view_is_seen_at_another_size_as_it_was_drawn(cx: &mut crate::TestAppContext) {
+        struct Floor(Entity<Boxes>, Seen);
+
+        impl Render for Floor {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let style = StyleRefinement::default().w(px(200.)).h(px(20.));
+                let own = self.0.clone().cached_while(style, 1).stretches();
+                let looks = Looks(own.into_any_element(), self.1.clone());
+                div().w(px(50.)).h(px(20.)).overflow_hidden().child(looks)
+            }
+        }
+
+        let (drawn, seen): (Rc<Cell<usize>>, Seen) = (Rc::default(), Rc::new(Cell::new((0., 1.))));
+        let (count, looks) = (drawn.clone(), seen.clone());
+        let (floor, cx) = cx.add_window_view(|_, cx| Floor(cx.new(|_| Boxes(count)), looks));
+        let mut shows = |left: f32, times: f32| -> Vec<(Hsla, f32, f32)> {
+            seen.set((left, times));
+            floor.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            shown(cx)
+        };
+        assert_eq!(shows(0., 1.), [(crate::red(), 0., 10.)]);
+        // What was out of sight comes into it.
+        assert_eq!(shows(-90., 1.), [(crate::blue(), 10., 10.)]);
+        assert_eq!(shows(4., 2.), [(crate::red(), 4., 20.)]);
+        assert_eq!(
+            shows(0., 0.25),
+            [(crate::red(), 0., 2.5), (crate::blue(), 25., 2.5)]
+        );
+        assert_eq!(shows(0., 1.), [(crate::red(), 0., 10.)]);
+        assert_eq!(drawn.get(), 1, "it was drawn once");
+    }
+
+    /// One within it is taken over as it is drawn anew, and shows as far as it does by then, though it is seen where and
+    /// as large as before.
+    #[crate::test]
+    fn what_is_within_a_view_shows_as_far_as_that(cx: &mut crate::TestAppContext) {
+        struct Holds(Entity<Boxes>);
+
+        impl Render for Holds {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let style = StyleRefinement::default().w(px(200.)).h(px(20.));
+                div()
+                    .size_full()
+                    .child(self.0.clone().cached_while(style, 1))
+            }
+        }
+
+        struct Floor {
+            holds: Entity<Holds>,
+            of: u64,
+            wide: f32,
+            seen: Seen,
+        }
+
+        impl Render for Floor {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let style = StyleRefinement::default().w(px(200.)).h(px(20.));
+                let own = self.holds.clone().cached_while(style, self.of).stretches();
+                let looks = Looks(own.into_any_element(), self.seen.clone());
+                let clips = div().w(px(self.wide)).h(px(20.));
+                clips.overflow_hidden().child(looks)
+            }
+        }
+
+        let (drawn, seen): (Rc<Cell<usize>>, Seen) = (Rc::default(), Rc::new(Cell::new((0., 1.))));
+        let (count, looks) = (drawn.clone(), seen.clone());
+        let (floor, cx) = cx.add_window_view(|_, cx| {
+            let boxes = cx.new(|_| Boxes(count));
+            Floor {
+                holds: cx.new(|_| Holds(boxes)),
+                of: 1,
+                wide: 50.,
+                seen: looks,
+            }
+        });
+        let mut shows = |wide: f32, times: f32| {
+            seen.set((0., times));
+            floor.update(cx, |floor, cx| {
+                (floor.wide, floor.of) = (wide, floor.of + 1);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            shown(cx)
+        };
+        let [red, blue] = [(crate::red(), 0.), (crate::blue(), 100.)]
+            .map(|(color, left)| move |times: f32| (color, left * times, 10. * times));
+        assert_eq!(shows(50., 1.), [red(1.)]);
+        assert_eq!(shows(150., 1.), [red(1.), blue(1.)]);
+        assert_eq!(shows(150., 0.5), [red(0.5), blue(0.5)]);
+        assert_eq!(shows(30., 0.5), [red(0.5)]);
+        assert_eq!(shows(150., 0.5), [red(0.5), blue(0.5)]);
+        assert_eq!(drawn.get(), 1, "it was drawn once");
+    }
+
+    /// It shows as far as there is room for it, though nothing but that is another: it is as it was drawn, and seen from
+    /// where it was.
+    #[crate::test]
+    fn what_is_seen_shows_as_far_as_there_is_room(cx: &mut crate::TestAppContext) {
+        struct Floor(Entity<Boxes>, Seen, f32);
+
+        impl Render for Floor {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let style = StyleRefinement::default().w(px(200.)).h(px(20.));
+                let own = self.0.clone().cached_while(style, 1).stretches();
+                let looks = Looks(own.into_any_element(), self.1.clone());
+                let clips = div().w(px(self.2)).h(px(20.));
+                clips.overflow_hidden().child(looks)
+            }
+        }
+
+        for times in [1., 0.5, 2.] {
+            let drawn: Rc<Cell<usize>> = Rc::default();
+            let (count, seen) = (drawn.clone(), Rc::new(Cell::new((0., times))));
+            let (floor, cx) =
+                cx.add_window_view(|_, cx| Floor(cx.new(|_| Boxes(count)), seen, 30.));
+            let mut shows = |wide: f32| {
+                floor.update(cx, |floor, cx| {
+                    floor.2 = wide;
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                shown(cx)
+            };
+            let red = (crate::red(), 0., 10. * times);
+            let blue = (crate::blue(), 100. * times, 10. * times);
+            assert_eq!(shows(30.), [red]);
+            assert_eq!(shows(250.), [red, blue], "{times}");
+            assert_eq!(shows(40.), [red], "{times}");
+            assert_eq!(shows(260.), [red, blue]);
+            assert_eq!(drawn.get(), 1, "it was drawn once");
+        }
+    }
+
+    /// What is seen at another size goes along with a view that slides, once, whichever of them holds the other: it is
+    /// still there as that is drawn anew.
+    #[crate::test]
+    fn what_is_seen_smaller_goes_along_with_what_slides(cx: &mut crate::TestAppContext) {
+        fn seen_at(own: AnyElement, times: f32) -> AnyElement {
+            Looks(own, Rc::new(Cell::new((0., times)))).into_any_element()
+        }
+
+        struct Holds(Entity<Boxes>, f32);
+
+        impl Render for Holds {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let style = StyleRefinement::default().w(px(200.)).h(px(20.));
+                let own = self.0.clone().cached_while(style, 1).into_any_element();
+                match self.1 {
+                    1. => own,
+                    times => seen_at(own, times),
+                }
+            }
+        }
+
+        struct Page {
+            holds: Entity<Holds>,
+            of: u64,
+            left: f32,
+            times: f32,
+            /// It is seen in one place wherever it lies.
+            stays: bool,
+        }
+
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let style = StyleRefinement::default().w(px(200.)).h(px(20.));
+                let own = self.holds.clone().cached_while(style, self.of).slides();
+                let by = if self.stays { 80. - self.left } else { 0. };
+                let own = match (self.times, by) {
+                    (1., 0.) => own.into_any_element(),
+                    seen => {
+                        let seen = Rc::new(Cell::new((by, seen.0)));
+                        Looks(own.into_any_element(), seen).into_any_element()
+                    }
+                };
+                div().size_full().pl(px(self.left)).child(own)
+            }
+        }
+
+        let nested = [(1., 0.5), (0.5, 1.), (0.5, 0.5), (2., 0.5)];
+        let nested = nested.map(|own| [(own, false), (own, true)]);
+        for ((around, within), stays) in nested.into_iter().flatten() {
+            let (page, cx) = cx.add_window_view(|_, cx| {
+                let boxes = cx.new(|_| Boxes(Rc::default()));
+                Page {
+                    holds: cx.new(|_| Holds(boxes, within)),
+                    of: 1,
+                    left: 0.,
+                    times: around,
+                    stays,
+                }
+            });
+            let mut shows = |left: f32, of: u64| {
+                page.update(cx, |page, cx| {
+                    (page.left, page.of) = (left, of);
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                shown(cx)
+            };
+            let times = around * within;
+            let at = |left: f32| {
+                let left = if stays { 80. } else { left };
+                let blue = (crate::blue(), left + 100. * times, 10. * times);
+                [(crate::red(), left, 10. * times), blue]
+            };
+            for (left, of) in [(0., 1), (20., 1), (20., 2), (34., 2), (12., 2), (12., 3)] {
+                let of_these = format!("{left} {of}: {around} {within} {stays}");
+                assert_eq!(shows(left, of), at(left), "{of_these}");
+            }
+        }
     }
 
     #[crate::test]

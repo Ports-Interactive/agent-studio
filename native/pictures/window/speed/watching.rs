@@ -65,15 +65,23 @@ pub(super) fn holds() -> f64 {
 
 /// How often each part of the window was drawn.
 type Parts = BTreeMap<String, usize>;
-type Ticks = Vec<(Instant, Parts)>;
+
+/// When the window's thread was free to draw a frame, with the cycles it had worked until then and the parts
+/// of the window that were drawn since the one before.
+struct Tick {
+    at: Instant,
+    worked: u64,
+    drawn: Parts,
+}
+
+type Ticks = Vec<Tick>;
 /// The frames so far, and whether they go on.
 type Ticking = (Rc<RefCell<Ticks>>, Rc<Cell<bool>>);
 
 /// What was measured of something, from its beginning to its end.
 pub(super) struct Watching {
     began: Instant,
-    /// When the window's thread was free to draw a frame, for each the display showed, with the parts
-    /// of the window that were drawn since the one before.
+    /// One for each frame the display showed.
     ticks: Option<Ticking>,
     frames: FrameTimingCollector,
     used: [u64; 3],
@@ -123,7 +131,11 @@ impl Watching {
     /// `ticks` asks for every frame of the display, which a window at rest would not have.
     pub fn begin(stage: &Stage, ticks: bool, cx: &mut AsyncApp) -> Result<Self> {
         fn next(times: Rc<RefCell<Ticks>>, on: Rc<Cell<bool>>, window: &mut Window) {
-            times.borrow_mut().push((Instant::now(), ui::drawn()));
+            times.borrow_mut().push(Tick {
+                at: Instant::now(),
+                worked: used()[0],
+                drawn: ui::drawn(),
+            });
             if on.get() {
                 window.on_next_frame(move |window, _| next(times, on, window));
             }
@@ -144,11 +156,13 @@ impl Watching {
 
     pub fn end(mut self, part: &str) -> Value {
         let long = self.began.elapsed().as_secs_f64();
-        let [thread, process] = {
+        let [thread, process, went_by] = {
             let now = used();
-            let [thread, process, went_by] = [0, 1, 2].map(|at| (now[at] - self.used[at]) as f64);
-            [thread / went_by, process / went_by]
+            [0, 1, 2].map(|at| (now[at] - self.used[at]) as f64)
         };
+        // How many cycles go by in a millisecond.
+        let cycles = went_by / (long * 1000.);
+        let [thread, process] = [thread / went_by, process / went_by];
         let events = self.frames.collect_unseen();
         let (mut draws, mut phases, mut presents) = (Vec::new(), [0.; 3], Vec::new());
         for event in &events {
@@ -172,8 +186,8 @@ impl Watching {
         let count = draws.len().max(1) as f64;
         let mut parts = ui::drawn();
         let ticks = self.ticks.take().map(|(times, on)| (times.take(), on));
-        for (_, drawn) in ticks.iter().flat_map(|(times, _)| times) {
-            for (name, times) in drawn {
+        for tick in ticks.iter().flat_map(|(times, _)| times) {
+            for (name, times) in &tick.drawn {
                 *parts.entry(name.clone()).or_default() += times;
             }
         }
@@ -202,19 +216,28 @@ impl Watching {
             let refresh = refresh();
             let apart: Vec<f64> = times
                 .windows(2)
-                .map(|pair| milliseconds(pair[1].0 - pair[0].0))
+                .map(|pair| milliseconds(pair[1].at - pair[0].at))
                 .collect();
-            // What the longest of them drew.
-            let mut longest: Vec<_> = apart.iter().zip(&times[1..]).collect();
-            longest.sort_by(|a, b| b.0.total_cmp(a.0));
-            let longest = longest.into_iter().take(8).map(|(took, (_, drawn))| {
-                let drawn: Vec<String> = drawn
-                    .iter()
-                    .map(|(name, times)| format!("{name} {times}"))
-                    .collect();
-                format!("{took:.1}: {}", drawn.join(", "))
+            // How long the thread worked for each, wherever its core went meanwhile: what else the computer
+            // does makes a frame late, and leaves this as it is.
+            let worked: Vec<f64> = times
+                .windows(2)
+                .map(|pair| (pair[1].worked - pair[0].worked) as f64 / cycles)
+                .collect();
+            // What those drew that took the most work, with the time they took and that.
+            let mut longest: Vec<_> = apart.iter().zip(&worked).zip(&times[1..]).collect();
+            longest.sort_by(|((_, a), _), ((_, b), _)| b.total_cmp(a));
+            let longest = longest.into_iter().take(12);
+            let longest = longest.map(|((took, worked), tick)| {
+                let drawn = tick.drawn.iter();
+                let drawn = drawn.map(|(name, times)| format!("{name} {times}"));
+                let drawn: Vec<String> = drawn.collect();
+                format!("{took:.1}, {worked:.1} of work: {}", drawn.join(", "))
             });
             told_of["longest"] = longest.collect::<Vec<_>>().into();
+            let over = |most: f64| worked.iter().filter(|worked| **worked > most).count();
+            told_of["over 4 and 8 ms of work"] = json!([over(4.), over(8.)]);
+            told_of["work"] = told(worked);
             let late = apart.iter().filter(|took| **took > refresh * 1.5).count();
             let late = late as f64 * 1000. / apart.len().max(1) as f64;
             told_of["ticks"] = apart.len().into();

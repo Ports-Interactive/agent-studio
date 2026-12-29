@@ -27,9 +27,10 @@ use windows_sys::Win32::{
         Memory::{MEMORY_BASIC_INFORMATION, VirtualQueryEx},
         SystemInformation::IMAGE_FILE_MACHINE_AMD64,
         Threading::{
-            GetThreadTimes, OpenProcess, OpenThread, PROCESS_ALL_ACCESS,
-            QueryFullProcessImageNameW, ResumeThread, SuspendThread, THREAD_GET_CONTEXT,
-            THREAD_QUERY_INFORMATION, THREAD_SUSPEND_RESUME,
+            GetCurrentProcess, GetCurrentThread, GetThreadTimes, HIGH_PRIORITY_CLASS, OpenProcess,
+            OpenThread, PROCESS_ALL_ACCESS, QueryFullProcessImageNameW, ResumeThread,
+            SetPriorityClass, SetThreadPriority, SuspendThread, THREAD_GET_CONTEXT,
+            THREAD_PRIORITY_TIME_CRITICAL, THREAD_QUERY_INFORMATION, THREAD_SUSPEND_RESUME,
         },
     },
 };
@@ -275,10 +276,21 @@ fn opened(process: u32) -> Result<HANDLE> {
     Ok(handle)
 }
 
+/// Has this program go before what else the computer does: it may be taken off its core while it holds the
+/// thread, which would stand still for as long, and a full computer gives it that core back late.
+fn goes_first() {
+    // SAFETY: tells the system how this program and this thread of it stand among the others.
+    unsafe {
+        SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    }
+}
+
 /// How often the first thread of `process` was where, over `long`.
 pub fn sample(process: u32, long: Duration) -> Result<String> {
     let handle = opened(process)?;
     let thread = first_thread(process)?;
+    goes_first();
     // SAFETY: a structure of plain numbers.
     let mut registers = Registers(unsafe { zeroed() });
     let mut stacks: HashMap<Vec<u64>, u32> = HashMap::new();

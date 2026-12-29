@@ -3,7 +3,10 @@
 //! without anything being drawn again: the scene colors its letters before each present, as it moves its
 //! marks. A letter has the one color of its middle, since a light is many letters wide.
 
-use crate::{Bounds, Hsla, Pixels, Rgba, ScaledPixels, SpriteAnimationId, Window};
+use crate::{
+    Bounds, Hsla, Pixels, Rgba, ScaledPixels, SpriteAnimationId, Window,
+    element_scale::ElementScale,
+};
 use gpui_scheduler::Instant;
 use smallvec::SmallVec;
 use std::{rc::Rc, time::Duration};
@@ -91,6 +94,12 @@ impl SceneLight {
         let passes = self.passes.as_ref().map(|passes| passes.min_frame_interval);
         let fades = self.fades.map(|_| FADES);
         passes.into_iter().chain(fades).min().filter(|_| self.shows)
+    }
+
+    /// Has it lie where another scale shows it, over letters that are stretched to that.
+    pub(crate) fn stretch(&mut self, to: &ElementScale) {
+        self.from = to.point(crate::point(self.from, ScaledPixels::default())).x;
+        self.scale *= to.scale;
     }
 
     /// How it is once so much has passed.
@@ -217,7 +226,7 @@ mod tests {
     use crate::{
         AtlasTextureId, AtlasTextureKind, AtlasTile, ContentMask, Point, Scene, Size,
         SubpixelSprite, TileId, TransformationMatrix, black, point, px,
-        scene::SceneMove,
+        scene::{SceneMove, Seen},
         size, white,
     };
     use smallvec::smallvec;
@@ -399,10 +408,10 @@ mod tests {
         scene.insert_light(other);
         let by = point(ScaledPixels(30.), ScaledPixels(0.));
         let clip = Bounds::new(Point::default(), window());
-        scene.replay_moved(
+        scene.replay_seen(
             whole.clone(),
             &before,
-            Some(SceneMove { by, clip }),
+            Seen::Moved(SceneMove { by, clip }),
             None,
         );
         scene.replay(whole, &before);
@@ -414,5 +423,46 @@ mod tests {
         left.sort_by(f32::total_cmp);
         // Both by their own: the one that was moved took its light along.
         assert_eq!(left, [30., 40., 50., 60., 60., 70., 80., 90.]);
+    }
+
+    /// Seen at another size and from elsewhere as they were drawn, the same letters are lit as they would be there, and
+    /// what shows them again and again holds them where that is.
+    #[test]
+    fn letters_seen_at_another_size_stay_in_their_light() {
+        let mut before = lit(20);
+        before.finish();
+        let half = Duration::from_millis(500);
+        before.advance_animations(half);
+        let lit_before = bright(&before);
+        assert_eq!(lit_before, [3, 4, 5, 6]);
+        let clip = Bounds::new(Point::default(), window());
+        let at = |x: f32, y: f32| point(ScaledPixels(x), ScaledPixels(y));
+        for (to, times) in [
+            (at(100., 0.), 1.),
+            (at(-20., 40.), 1.5),
+            (at(60., 20.), 0.5),
+        ] {
+            let mut scene = Scene::default();
+            let to = ElementScale::between(Point::default(), to, times);
+            let whole = 0..before.paint_operations.len();
+            scene.replay_seen(whole, &before, Seen::Stretched(to, clip), None);
+            scene.finish();
+            scene.advance_animations(half);
+            assert_eq!(bright(&scene), lit_before, "{times} times as large");
+            let letters = scene.letters_in_light();
+            assert_eq!(letters[3].0.origin.x.0, to.point(at(30., 50.)).x.0);
+            let mut part = scene.moving_part(half, &[], window()).unwrap();
+            assert!(part.advance(half).is_empty());
+            let shown = part.scene.letters_in_light().into_iter();
+            let shown = shown.filter(|(_, color)| Rgba::from(*color).r > 0.01);
+            assert_eq!(shown.count(), 4, "{times} times as large, drawn alone");
+        }
+        // Where none of them shows any more, nothing asks for a frame.
+        let mut gone = Scene::default();
+        let whole = 0..before.paint_operations.len();
+        let by = at(0., 300.);
+        gone.replay_seen(whole, &before, Seen::Moved(SceneMove { by, clip }), None);
+        gone.finish();
+        assert_eq!(gone.animation_frame_interval(), None);
     }
 }

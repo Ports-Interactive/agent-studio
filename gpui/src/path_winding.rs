@@ -706,7 +706,8 @@ fn monotone_quadratic_root(a: f32, b: f32, c: f32, direction: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::{
-        ContentMask, Outline, PaintedPath, Path, PathBuilder, Pixels, Scene, black, px, size,
+        ContentMask, Outline, PaintedPath, Path, PathBuilder, Pixels, ScaledPixels, Scene, black,
+        element_scale::ElementScale, px, scene::Seen, size,
     };
     use gpui_util::collections::FxHashMap;
 
@@ -740,6 +741,50 @@ mod tests {
         scene.finish();
         let painted: usize = scene.paths.iter().map(PaintedPath::tile_count).sum();
         assert!(painted > 0 && painted < 20, "{painted} tiles");
+    }
+
+    /// One that is seen at another size as it was drawn has its tiles, and the curves in them, where that shows them.
+    #[test]
+    fn stretched_path_keeps_its_tiles() {
+        let mask = ContentMask {
+            bounds: Bounds {
+                origin: point(px(0.), px(0.)),
+                size: size(px(400.), px(400.)),
+            },
+        };
+        let mut drawn = Scene::default();
+        let path = square(10., 20., 130., 60.);
+        drawn.insert_primitive(PaintedPath::new(path, 1., mask, black().into()));
+        drawn.finish();
+        let twice = ElementScale::around(point(ScaledPixels(10.), ScaledPixels(20.)), 2.);
+        let mut seen = Scene::default();
+        let within = mask.scale(1.).bounds;
+        seen.replay_seen(0..drawn.len(), &drawn, Seen::Stretched(twice, within), None);
+        seen.finish();
+        let told = |scene: &Scene| {
+            let (mut paints, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
+            scene.paths[0].append_to(&mut paints, &mut curves, &mut tiles);
+            (paints, curves, tiles)
+        };
+        let ((paints, curves, tiles), (larger, bent, moved)) = (told(&drawn), told(&seen));
+        let at = |place: Point<f32>| point(place.x * 2. - 10., place.y * 2. - 20.);
+        assert!(!tiles.is_empty() && tiles.len() == moved.len());
+        for (one, other) in tiles.iter().zip(&moved) {
+            assert_eq!(other.top_left, at(one.top_left));
+            assert_eq!(other.bottom_right, at(one.bottom_right));
+            assert_eq!(other.reference, at(one.reference));
+        }
+        for (one, other) in curves.iter().zip(&bent) {
+            assert_eq!((other.p0, other.p1), (at(one.p0), at(one.p1)));
+            assert_eq!(
+                (other.a, other.b),
+                (one.a.map(|a| a * 2.), one.b.map(|b| b * 2.))
+            );
+        }
+        assert_eq!(
+            larger[0].bounds.size.width.0,
+            paints[0].bounds.size.width.0 * 2.
+        );
     }
 
     /// A path whose size overflows, at some scale or at any, is skipped.

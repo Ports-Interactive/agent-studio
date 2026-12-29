@@ -24,7 +24,9 @@ use objc2::{
     runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel},
     sel,
 };
-use objc2_app_kit::{NSColor, NSEventType, NSView, NSWindowOrderingMode, NSWorkspace};
+use objc2_app_kit::{
+    NSColor, NSEventType, NSSelectionDirection, NSView, NSWindowOrderingMode, NSWorkspace,
+};
 use objc2_foundation::{NSComparisonResult, NSPoint, NSRect, NSSize};
 use parking_lot::Mutex;
 use std::{
@@ -52,6 +54,9 @@ pub(super) struct NativeViews {
     /// Set while first responder is being matched to GPUI's focus, so that
     /// the requests this makes don't each start matching it again.
     reconciling: bool,
+    /// Where a view begins that is given first responder now: at its last element for
+    /// `Some(true)`, at its first for `Some(false)`, or wherever it had it.
+    pub(super) entry: Option<bool>,
     /// Set while AppKit delivers a mouse press over a native view that GPUI
     /// kept, so that the press, and with it the drag and release that follow,
     /// goes to the GPUI view. GPUI has already been told of the press.
@@ -848,6 +853,10 @@ pub(super) fn add_window_methods(decl: &mut ClassBuilder) {
             sel!(keyDown:),
             window_key_down as extern "C" fn(_, Sel, *mut AnyObject),
         );
+        decl.add_method(
+            sel!(keyViewSelectionDirection),
+            key_view_selection_direction as extern "C" fn(_, Sel) -> NSSelectionDirection,
+        );
     }
 }
 
@@ -1204,6 +1213,22 @@ extern "C" fn make_first_responder(this: &AnyObject, _: Sel, responder: *mut Any
         // asked again, and the GPUI view takes it.
         reconcile_first_responder(&window_state);
         accepted
+    }
+}
+
+/// Which way the user goes from view to view with Tab. A view that becomes first responder
+/// asks for this, and a web view then focuses the first or the last element of its page.
+extern "C" fn key_view_selection_direction(this: &AnyObject, _: Sel) -> NSSelectionDirection {
+    // SAFETY: `this` is a live GPUI window.
+    unsafe {
+        // The state is locked while a window is still being set up.
+        let entry = window_state_if_set(this)
+            .and_then(|window_state| window_state.try_lock()?.native_views.entry);
+        match entry {
+            Some(true) => NSSelectionDirection::SelectingPrevious,
+            Some(false) => NSSelectionDirection::SelectingNext,
+            None => msg_send![super(this, window_superclass(this)), keyViewSelectionDirection],
+        }
     }
 }
 

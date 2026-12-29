@@ -2,6 +2,26 @@
 
 # Verification — 2026-09-08
 
+## What changes on a computer in its first sync goes out meanwhile — 2026-12-29
+
+A chat was started on the user's new MacBook (1.5.11) from their PC, which showed its reply almost five minutes after it had ended there: "I think something broke because I already have the response on my laptop". Asked whether finished replies should be sent before the next part of the sync downloads, they answered "Yes".
+
+- Cause: the MacBook was in its first sync, of 2,630 chats and 2.3 GB, from 22:34 to 22:48. Each poll reads one part, which took 6 to 45 seconds there, and only then sends what changed on the computer. The relay refuses that once any device wrote since the poll began, whatever it wrote, and the PC's running chats write every few seconds. So the reply was refused after every part, until the last one had come.
+- Change (`relay_sync/poll.rs` for computers, `transport.ts` for the Viewer): an upload that is refused goes again at once, at most twice, without the chats that moved on the relay meanwhile, which wait to be read. One with settings still waits whole for the next poll.
+- Mended with it: a change was not sent where the poll that took it up ended early, as at a workspace file it could not read.
+- Measured on a real relay, in a first sync of 180 MB while another computer writes all the time: that computer had a reply that ended meanwhile after 22.0, 22.3 and 25.1 seconds before, as the whole sync ended, and after 2.4, 3.0, 3.3 and 3.5 now. The sync itself takes 20 to 26 seconds with and without the change.
+- Not as it was offered: such a reply goes right after the part under way, not before it. Sending it first took 0.3 seconds, but a message queued with it could then run with the account or model its chat had before, and each rule against that opened another way to it.
+- Reviewed by GPT-6.3-Astra at max reasoning thirteen times, over three designs. What it found led to this one, the smallest, in which it found nothing that `development` does not have.
+- Left as it is, all older than this change and found on the way:
+  - A queued message can reach the computer that runs its chat before the account or model that was changed with it, where a sync comes in parts or the chat waits for its turn to be sent. It then runs with the ones before.
+  - 64 chats that wait for an image this computer lacks, or one above 48 MB, hold back what else would be sent.
+  - An upload the relay took is not recorded where the next one of the same poll fails or its own answer is lost.
+  - Settings changed on a computer in such a first sync wait as its replies did, with the chats sent beside them.
+  - A chat that keeps changing on both sides can keep others from being read.
+- Tests: ten of the core's and three of the Viewer's sync fail on the code before, and so does `tests/viewer-catching-up.spec.ts`, in which a phone that was away sends what its user does before it has all that changed. An opt-in one takes the times above (`a_reply_that_ends_during_a_first_sync_comes_through_the_real_relay`).
+- Checks, on Windows 11 beside other chats' builds: `npm run check` without an error; 169 unit tests of what changed and 88 that read sources, rules or documents; 244 tests of the core around the sync, 164 of them also with the JSON of 2.0's window (`serde_json/preserve_order`); Clippy with warnings denied and `cargo fmt --check`; 68 browser tests of the Viewer, the sync and two computers over the built page.
+- Not exercised: the MacBook itself, which gets this with the next release.
+
 ## An answer shows from where it begins — 2026-12-27
 
 The user: "When "swapping" from the live chat history to a final agent reply instead of scrolling to the bottom of the agent reply, scroll it to the top (since I'll read top to bottom)". Asked for of the 2.0 window; the page a phone has did the same, and the branch `2.0` records the window's part.

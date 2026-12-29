@@ -57,6 +57,14 @@ impl Default for Marks {
         }
     }
 }
+impl Marks {
+    fn none() -> Self {
+        Self {
+            chats: Some(HashSet::new()),
+            meta: false,
+        }
+    }
+}
 
 /// The sync's state, kept for the app's life.
 #[derive(Default)]
@@ -107,15 +115,7 @@ impl Sync {
     fn take(&self) -> Marks {
         self.marks
             .lock()
-            .map(|mut marks| {
-                std::mem::replace(
-                    &mut *marks,
-                    Marks {
-                        chats: Some(HashSet::new()),
-                        meta: false,
-                    },
-                )
-            })
+            .map(|mut marks| std::mem::replace(&mut *marks, Marks::none()))
             .unwrap_or_default()
     }
     fn restore(&self, taken: Marks) {

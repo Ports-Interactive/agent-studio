@@ -54,7 +54,7 @@ use {
     std::sync::OnceLock,
 };
 
-use crate::open_type::apply_features_and_fallbacks;
+use crate::open_type::{apply_features_and_fallbacks, varied};
 
 #[allow(non_upper_case_globals)]
 const kCGImageAlphaOnly: u32 = 7;
@@ -203,6 +203,7 @@ impl PlatformTextSystem for AppleTextSystem {
             )?;
 
             let font_id = candidates[ix];
+            let font_id = lock.varied_font(font_id, font);
             lock.font_selections.insert(font.clone(), font_id);
             Ok(font_id)
         }
@@ -428,6 +429,22 @@ impl AppleTextSystemState {
         self.fonts[font_id.0].glyph_for_char(ch).map(GlyphId)
     }
 
+    /// `font_id` as `asked`: a font of its own where one file holds all weights of its family, of which
+    /// `load_family` has just one.
+    fn varied_font(&mut self, font_id: FontId, asked: &Font) -> FontId {
+        let font = varied(&self.fonts[font_id.0], asked.weight.0, &asked.features);
+        let Some(font) = font else {
+            return font_id;
+        };
+        let own = FontId(self.fonts.len());
+        self.fonts.push(font);
+        self.has_color_glyphs.push(self.has_color_glyphs[font_id.0]);
+        if let Some(letter_spacing) = self.letter_spacing_by_font_id.get(&font_id).copied() {
+            self.letter_spacing_by_font_id.insert(own, letter_spacing);
+        }
+        own
+    }
+
     fn id_for_native_font(&mut self, requested_font: CTFont) -> FontId {
         let postscript_name = requested_font.postscript_name();
         if let Some(font_id) = self.font_ids_by_postscript_name.get(&postscript_name) {
@@ -582,6 +599,8 @@ impl AppleTextSystemState {
         let mut string = CFMutableAttributedString::new();
         let mut max_ascent = 0.0f32;
         let mut max_descent = 0.0f32;
+        // Which font each run was set in: the weights of a variable font share a PostScript name.
+        let mut set_fonts = SmallVec::<[(CTFont, FontId); 4]>::new();
 
         {
             let mut text = text;
@@ -614,12 +633,12 @@ impl AppleTextSystemState {
                 } else {
                     font_size
                 };
+                let sized_font = self.sized_font(run.font_id, font_size);
                 unsafe {
-                    string.set_attribute(
-                        cf_range,
-                        kCTFontAttributeName,
-                        &self.sized_font(run.font_id, font_size),
-                    );
+                    string.set_attribute(cf_range, kCTFontAttributeName, &sized_font);
+                }
+                if !set_fonts.iter().any(|(own, _)| *own == sized_font) {
+                    set_fonts.push((sized_font, run.font_id));
                 }
                 if let Some(em) = self.letter_spacing_by_font_id.get(&run.font_id) {
                     let after = CFNumber::from((em * f32::from(font_size)) as f64);
@@ -690,7 +709,12 @@ impl AppleTextSystemState {
                     .downcast::<CTFont>()
                     .unwrap()
             };
-            let font_id = self.id_for_native_font(font);
+            let set_font = set_fonts.iter().find(|(own, _)| *own == font);
+            let font_id = match set_font {
+                Some((_, font_id)) => *font_id,
+                // The font of another lent it a letter that its own lacks.
+                None => self.id_for_native_font(font),
+            };
 
             let glyphs = match runs.last_mut() {
                 Some(run) if run.font_id == font_id => &mut run.glyphs,

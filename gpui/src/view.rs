@@ -434,6 +434,11 @@ struct ViewElementState {
     prepaint_range: Range<PrepaintStateIndex>,
     paint_range: Range<PaintIndex>,
     cache_key: ViewElementCacheKey,
+    /// Within a view that slides, what clips that, as far as it shows: its own mask says nothing of
+    /// it, since all of it is drawn.
+    clip: Option<ContentMask<Pixels>>,
+    /// The same as it was painted: less while something around both cuts them off as that paints.
+    painted_clip: Option<ContentMask<Pixels>>,
     /// The entities the view accessed while it was last drawn, in any phase,
     /// restored when its prepaint is reused so the window stays subscribed.
     accessed_entities: FxHashSet<EntityId>,
@@ -442,15 +447,21 @@ struct ViewElementState {
     /// It stood while something it was rendered from changed: the views within it, which were not
     /// asked meanwhile, are out of date too.
     missed: bool,
+    /// It was painted while something around it cut it off that says so as it paints alone, as what fades in shows
+    /// nothing at first: what it painted then is not all of it.
+    cut: bool,
     /// What news changed of what it is rendered from, for which it waits for its turn.
     waits: Option<Box<Waits>>,
     /// What it shows, by the number its rendering told (`Window::tell_shown`).
     shown: Option<u64>,
     /// It was drawn whole, to be moved so.
     whole: bool,
-    /// It moved since it was drawn, and in this frame by so much, for its paint.
+    /// It moved since it was drawn, or has more room than it had, or less, and how it did in this frame, for its paint.
     slid: bool,
     slide: Option<Slide>,
+    /// It lies where it did and shows another part of itself, since the view around it, which slides, was drawn anew with
+    /// more room, or less.
+    recut: bool,
 }
 
 impl ViewElementState {
@@ -466,16 +477,18 @@ impl ViewElementState {
             &TakenOver<PrepaintStateIndex>,
         ),
         told: (Option<&(u64, Range<usize>)>, Option<&ViewNodes>),
-        slide: Option<&Slide>,
+        (slide, is_recut): (Option<&Slide>, bool),
     ) {
         if self.frame + 1 != frame {
             return;
         }
         if let Some(slide) = slide {
             // What clips it is of the view around it, and moves too. It has to be drawn anew as that has.
-            self.slid = true;
+            self.slid |= !is_recut;
+            self.recut |= is_recut;
             self.cache_key.bounds.origin += slide.by;
             self.cache_key.content_mask.bounds.origin += slide.by;
+            self.clip = Some(slide.clip);
             if told.1.is_none()
                 && let Some(nodes) = &mut self.a11y_nodes
             {
@@ -497,11 +510,20 @@ impl ViewElementState {
         }
     }
 
+    /// Whether anything of it shows where it is now.
+    fn is_in_sight(&self) -> bool {
+        let key = &self.cache_key;
+        let shows = key.bounds.intersect(&key.content_mask.bounds);
+        let shows = self.clip.map_or(shows, |clip| shows.intersect(&clip.bounds));
+        !shows.is_empty()
+    }
+
     /// Whether what it drew is of the frame before this one, and still can be drawn from.
     fn can_stand(&self, window: &Window) -> bool {
         !window.is_tiles_stale
             && self.frame + 1 == window.frame_number
             && self.painted == self.frame
+            && !self.cut
     }
 
     /// Whether nothing the view was rendered from has changed since, but for the entities it is told
@@ -547,6 +569,7 @@ impl ViewElementState {
             // Its ranges are of the frame before.
             && self.frame + 1 == window.frame_number
             && self.painted == self.frame
+            && !self.cut
     }
 }
 
@@ -941,11 +964,19 @@ fn prepaint_view(
                 let text_style = window.text_style();
                 let opacity = window.element_opacity();
 
-                // Where it lies elsewhere, how what it drew comes there.
+                // Where it lies elsewhere, how what it drew comes there. Within a view that slides,
+                // which is drawn again, it is where it was, and another part of it may show: that is
+                // known of one alone that was drawn within such a view.
+                let clip = window.slide_clip;
                 let slide = element_state.as_ref().and_then(|state| {
                     let was = &state.cache_key;
                     let stays = was.bounds == bounds && was.content_mask == content_mask;
-                    let can = slides && state.whole && was.bounds.size == bounds.size && !stays;
+                    let can = match window.is_sliding() {
+                        true => stays && state.clip.is_some() && state.clip != clip,
+                        false => {
+                            slides && state.whole && was.bounds.size == bounds.size && !stays
+                        }
+                    };
                     let (from, to) = (was.bounds.origin, bounds.origin);
                     can.then(|| window.slide(from, to, &state.prepaint_range))?
                 });
@@ -956,7 +987,8 @@ fn prepaint_view(
                     && let Some(mut element_state) = element_state
                     && (slide.is_some()
                         || element_state.cache_key.bounds == bounds
-                            && element_state.cache_key.content_mask == content_mask)
+                            && element_state.cache_key.content_mask == content_mask
+                            && element_state.clip == clip)
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && element_state.width == width
                     && (stands && element_state.can_stand(window)
@@ -997,13 +1029,17 @@ fn prepaint_view(
                     };
                     let prepaint_start = window.prepaint_index();
                     window.reuse_prepaint(element_state.prepaint_range.clone(), slide.as_ref());
-                    element_state.slid |= slide.is_some();
-                    let in_sight = content_mask.bounds.intersects(&bounds);
-                    if element_state.slid {
-                        window.note_slid(entity_id, slide.is_some(), in_sight);
-                    }
+                    let is_recut = window.is_sliding();
+                    element_state.slid |= slide.is_some() && !is_recut;
+                    element_state.recut |= slide.is_some() && is_recut;
                     element_state.cache_key.bounds = bounds;
                     element_state.cache_key.content_mask = content_mask;
+                    element_state.clip = clip;
+                    // One that is to stay as it was drawn is not drawn anew for that, nor what is in it.
+                    if (element_state.slid || element_state.recut) && !stands {
+                        let noted = (element_state.slid, element_state.is_in_sight());
+                        window.note_slid(entity_id, slide.is_some(), noted);
+                    }
                     let told = element_state.a11y_nodes.take();
                     let before = told.as_ref().map(ViewNodes::told_in);
                     let by = slide.as_ref().map(|slide| slide.by).unwrap_or_default();
@@ -1023,15 +1059,14 @@ fn prepaint_view(
                     let mut slid = Vec::new();
                     window.change_taken_over(&prepainted.from, |within: &mut ViewElementState| {
                         let around = (&laid_out, &prepainted);
-                        within.taken_over(frame, around, (before.as_ref(), told), slide.as_ref());
-                        if within.slid && within.frame == frame {
-                            let key = &within.cache_key;
-                            let shows = key.content_mask.bounds.intersects(&key.bounds);
-                            slid.push((within.entity, in_sight && shows));
+                        let told = (before.as_ref(), told);
+                        within.taken_over(frame, around, told, (slide.as_ref(), is_recut));
+                        if (within.slid || within.recut) && within.frame == frame && !stands {
+                            slid.push((within.entity, (within.slid, within.is_in_sight())));
                         }
                     });
-                    for (view, in_sight) in slid {
-                        window.note_slid(view, false, in_sight);
+                    for (view, noted) in slid {
+                        window.note_slid(view, false, noted);
                     }
                     element_state.slide = slide;
                     cx.entities
@@ -1119,11 +1154,15 @@ fn prepaint_view(
                         accessed_entities,
                         a11y_nodes,
                         missed: false,
+                        cut: false,
                         waits: None,
                         shown,
                         whole: slides,
                         slid: false,
                         slide: None,
+                        recut: false,
+                        clip,
+                        painted_clip: None,
                         prepaint_range: prepaint_start..prepaint_end,
                         paint_range: PaintIndex::default()..PaintIndex::default(),
                         cache_key: ViewElementCacheKey {
@@ -1172,6 +1211,8 @@ fn paint_view(
 
                     let paint_start = window.paint_index();
                     let opacity = window.element_opacity();
+                    let is_cut = window.content_mask() != element_state.cache_key.content_mask;
+                    let clip = window.slide_clip;
 
                     // Prepaint can only predict the opacity paint applies: an ancestor's
                     // hover or drag-over style depends on this frame's hit test, which
@@ -1189,8 +1230,12 @@ fn paint_view(
                         element_state.cache_key.opacity = opacity;
                     } else {
                         let paint_range = element_state.paint_range.clone();
-                        let slide = element_state.slide.take();
-                        window.reuse_paint(paint_range.clone(), slide.as_ref());
+                        let mut slide = element_state.slide.take();
+                        let shown = slide.as_ref().map(|slide| slide.clip);
+                        if clip.is_some() && shown.or(element_state.painted_clip) != clip {
+                            slide = Some(window.shows_within_clip(slide));
+                        }
+                        window.reuse_paint(paint_range.clone(), slide.as_ref(), is_cut);
                         let repainted = TakenOver {
                             from: paint_range,
                             to: paint_start.clone(),
@@ -1202,6 +1247,10 @@ fn paint_view(
                                 if within.frame == frame && within.painted + 1 == frame {
                                     within.paint_range = repainted.moves(&within.paint_range);
                                     within.painted = frame;
+                                    within.cut |= is_cut;
+                                    if let Some(slide) = &slide {
+                                        within.painted_clip = Some(slide.clip);
+                                    }
                                 }
                             },
                         );
@@ -1213,6 +1262,8 @@ fn paint_view(
                     let paint_end = window.paint_index();
                     element_state.paint_range = paint_start..paint_end;
                     element_state.painted = window.frame_number;
+                    element_state.cut = is_cut;
+                    element_state.painted_clip = clip;
 
                     ((), element_state)
                 },

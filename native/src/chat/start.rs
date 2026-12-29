@@ -21,20 +21,25 @@ pub fn start(
     window: &mut Window,
     cx: &mut App,
 ) -> El {
-    let takes_drops = composer.read(cx).takes_drops(cx);
-    let text = composer.clone();
-    let drops = (takes_drops && cx.has_active_drag()).then(|| drops(composer, cx));
-    el("div.view")
+    let view = el("div.view")
         .key("chat")
         .role("region")
         .says("New chat")
-        // A field under the pointer takes the text before the chat does.
-        .can_drop(move |_, _, _| takes_drops)
+        .child(frame::page_head("New chat", None, Vec::new(), window, cx))
+        .child(begin(composer, wide, scroll, window, cx));
+    taking(view, composer, cx)
+}
+
+/// `view`, which shows a chat that has no message yet, with what is dropped on it taken into its message.
+pub fn taking(view: El, composer: &Entity<Composer>, cx: &mut App) -> El {
+    let takes_drops = composer.read(cx).takes_drops(cx);
+    let text = composer.clone();
+    let drops = (takes_drops && cx.has_active_drag()).then(|| drops(composer, cx));
+    // A field under the pointer takes the text before the chat does.
+    view.can_drop(move |_, _, _| takes_drops)
         .on_drop(move |own: &ExternalText, window, cx| {
             text.update(cx, |composer, cx| composer.drop_text(own, window, cx));
         })
-        .child(frame::page_head("New chat", None, Vec::new(), window, cx))
-        .child(begin(composer, wide, scroll, window, cx))
         .children(drops)
 }
 

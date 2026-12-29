@@ -256,6 +256,37 @@ fn one_can_write_in_the_chat_of_a_workflow_while_it_replies(cx: &mut TestAppCont
     assert!(says(&mut shown));
 }
 
+/// It is written beside its empty graph, and takes what is dropped there as any chat does.
+#[gpui_kit::test]
+fn a_new_workflow_takes_what_is_dropped_on_its_message(cx: &mut TestAppContext) {
+    use gpui_kit::{ExternalPaths, FileDropEvent, InputEvent as _};
+    let mut shown = open(workspace(|_| {}), cx);
+    shown.cx.update(|_, cx| workflows::new_chat(cx));
+    settle(shown.cx);
+    assert!(shown.has("workflow-side"));
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("sketch.png");
+    image::RgbaImage::new(1, 1).save(&path).unwrap();
+    let position = shown.place("message").unwrap().center();
+    let paths = ExternalPaths(vec![path].into());
+    for event in [
+        FileDropEvent::Entered { position, paths },
+        FileDropEvent::Pending { position },
+        FileDropEvent::Submit { position },
+    ] {
+        let event = event.to_platform_input();
+        shown
+            .cx
+            .update(|window, cx| _ = window.dispatch_event(event, cx));
+        settle(shown.cx);
+    }
+    let lines = crate::testing::reads(shown.cx);
+    assert!(
+        lines.iter().any(|line| line.contains("sketch.png")),
+        "{lines:#?}"
+    );
+}
+
 /// Its message box has the computer it runs on beside its tools, of which one can have many.
 #[gpui_kit::test]
 fn one_can_say_what_a_new_workflow_is_for_however_wide_its_panel_is(cx: &mut TestAppContext) {

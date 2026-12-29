@@ -283,7 +283,10 @@ impl Render for ChatPage {
         let Some(chat) = self.shown_chat(cx).cloned() else {
             let (composer, wide) = (&self.composer, self.column(window, cx));
             return match self.beside {
-                true => view.child(start::begin(composer, wide, &self.welcome, window, cx)),
+                true => {
+                    let begins = start::begin(composer, wide, &self.welcome, window, cx);
+                    start::taking(view.child(begins), composer, cx)
+                }
                 false => start::start(composer, wide, &self.welcome, window, cx),
             };
         };

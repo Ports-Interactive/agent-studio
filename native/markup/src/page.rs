@@ -11,7 +11,7 @@ use crate::{
     value::Own,
 };
 use gpui_kit::{App, Bounds, Font, Global, Hsla, Pixels, Point, Window, px, size};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::{
     cell::{Cell, RefCell},
@@ -372,6 +372,17 @@ pub fn standing(cx: &App) -> u64 {
     stirred(page.revision(), hash.finish())
 }
 
+/// How much room the element gives what is in it that what is drawn now stands in, where rules go by that
+/// (`container-type`): for what is to be as wide. Where it comes out otherwise, this is drawn again before the frame
+/// shows.
+pub fn room(cx: &App) -> Option<Pixels> {
+    let around = around()?;
+    let (wide, _) = own_room(&around, cx)?;
+    let rooms = cx.try_global::<Rooms>()?;
+    rooms.asked.borrow_mut().insert(around.path);
+    Some(px(wide))
+}
+
 /// Counts a child that is no element of the sheet's, such as a view, and tells which it is.
 pub fn pass_over() -> u32 {
     WALK.with_borrow(|walk| {
@@ -547,12 +558,14 @@ pub fn place(new: New, window: &mut Window, cx: &mut App) -> Rc<Placed> {
 }
 
 /// How wide the boxes are whose rules go by that, as they were laid out last: each by its path, and the last
-/// of those of a kind. And how wide some said that they would come out.
+/// of those of a kind. And how wide some said that they would come out, and those with something in them that is as
+/// wide as they are.
 #[derive(Default)]
 struct Rooms {
     own: RefCell<FxHashMap<u64, f32>>,
     kinds: RefCell<FxHashMap<u64, f32>>,
     said: RefCell<FxHashMap<u64, Pixels>>,
+    asked: RefCell<FxHashSet<u64>>,
 }
 
 impl Global for Rooms {}
@@ -614,6 +627,7 @@ pub fn note_room(placed: &Placed, width: f32, em: f32, window: &mut Window, cx: 
     if before != Some(width) {
         rooms.kinds.borrow_mut().insert(kind_of(placed), width);
     }
+    let is_asked = rooms.asked.borrow().contains(&placed.path);
     let page = cx.global::<Page>();
     let holds = |width: f32| {
         let asked = page.bounds.iter();
@@ -622,7 +636,7 @@ pub fn note_room(placed: &Placed, width: f32, em: f32, window: &mut Window, cx: 
             .collect::<Vec<_>>()
     };
     let changes = match before {
-        Some(before) => before != width && holds(before) != holds(width),
+        Some(before) => before != width && (is_asked || holds(before) != holds(width)),
         None => holds(width).contains(&true),
     };
     if changes {
@@ -814,15 +828,95 @@ fn look_for(
 #[cfg(test)]
 mod tests {
     use crate::{
-        el,
+        El, el,
         motion::tests::{passes, window},
-        standing,
+        room, standing,
     };
-    use gpui_kit::{AppContext as _, Context, IntoElement, Render, TestAppContext, Window, px};
+    use gpui_kit::{
+        App, AppContext as _, Context, IntoElement, ParentElement as _, Render, RenderOnce,
+        StatefulInteractiveElement as _, TestAppContext, Window, div, px,
+    };
     use std::{
         cell::{Cell, RefCell},
         rc::Rc,
     };
+
+    /// Notes how much room it is told there is around it as it is made.
+    #[derive(IntoElement)]
+    struct Fills(Rc<RefCell<Vec<Option<f32>>>>);
+
+    impl RenderOnce for Fills {
+        fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+            let wide = room(cx).map(|wide| wide.as_f32());
+            self.0.borrow_mut().push(wide);
+            div()
+        }
+    }
+
+    /// What is as wide as the room it stands in is put right before the frame shows where that came out otherwise than
+    /// it said, though no rule goes by the difference.
+    #[gpui_kit::test]
+    fn what_fills_a_room_is_as_wide_as_that_came_out(cx: &mut TestAppContext) {
+        let (says, told) = (Rc::new(Cell::new(0_f32)), Rc::new(RefCell::new(Vec::new())));
+        let (off, fills) = (says.clone(), told.clone());
+        let cx = window(
+            move || {
+                let room = el("div.room").style("width: 300px;padding: 0 20px");
+                let room = room.comes_out(px(300. + off.get()));
+                room.child(Fills(fills.clone()).into_any_element())
+            },
+            cx,
+        );
+        for (off, by) in [
+            (0., vec![Some(260.)]),
+            (3., vec![Some(263.), Some(260.)]),
+            // It says no more than it did.
+            (3., vec![Some(260.)]),
+        ] {
+            says.set(off);
+            told.borrow_mut().clear();
+            passes(cx, 0);
+            assert_eq!(*told.borrow(), by, "off by {off}");
+        }
+    }
+
+    #[test]
+    fn an_element_made_again_to_the_same_shows_the_same() {
+        let row = || {
+            let row = el("button.row").key("a").title("Go").press(|_, _, _| {});
+            row.child(el("b").child("One")).child("now")
+        };
+        let shows = |own: El| own.shows(false).unwrap();
+        let is = shows(row());
+        assert_eq!(is, shows(row()));
+        let others = [
+            row().class("on"),
+            row().key("b"),
+            row().title("Come"),
+            row().says("The first"),
+            row().style("left: 1px"),
+            row().disabled(true),
+            row().attr("data-at", "1"),
+            row().leads("there"),
+            row().child("more"),
+            row().child(el("i")),
+            el("button.row").key("a").title("Go").child("One"),
+        ];
+        for other in others {
+            assert_ne!(is, shows(other));
+        }
+        // What stands in another is no sibling of that.
+        let within = el("p").child(el("b").child(el("i")));
+        assert_ne!(shows(within), shows(el("p").child(el("b")).child(el("i"))));
+        // Only who listens hears of more.
+        let told = || row().aria_description("It leads on");
+        assert_eq!(shows(told()), is);
+        assert_ne!(told().shows(true), row().shows(true));
+        assert_eq!(told().shows(true), told().shows(true));
+        // Nothing is known of what draws itself, however far within.
+        let drawn = el("p").child(el("b").put(div().child("One")));
+        assert_eq!(drawn.shows(false), None);
+    }
 
     /// A room of another width is drawn by the rules of the one it was, and then again by its own. One that
     /// says how wide it comes out is by its own at once, and is put right where that was wrong.

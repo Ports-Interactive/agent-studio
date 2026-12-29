@@ -1,7 +1,7 @@
 //! The lines of the list as they are drawn: only those near the screen, what is dragged over the others.
 use super::{List, Shown, keyboard::card_focus};
 use crate::{
-    kit::{El, el, standing},
+    kit::{El, el, standing, tells_shown},
     look::HasLook,
     model::HasModel,
     motion::moving,
@@ -11,6 +11,7 @@ use crate::{
         lines::{BACKS, Empty, Line},
         rows::{self, Drawing},
         state::{folder_key, lists, section_key},
+        watch::watch,
     },
     ui::{Pass, faded, kept},
 };
@@ -71,6 +72,17 @@ impl Lines {
         }
         near
     }
+}
+
+/// Has the line that is drawn now made again as anything changes that the list is laid out for, but as its reader
+/// hovers it: what it tells it reads of the board and of lights as well, which tell nobody that they changed.
+fn goes_by_all(cx: &mut App) {
+    let (model, known, watch) = (cx.model().clone(), lists(cx), watch(cx));
+    let (_, _) = (known.read(cx), watch.read(cx));
+    let _ = (model.workspace.read(cx), model.background.read(cx));
+    let _ = (model.accounts.read(cx), model.nav.read(cx));
+    let _ = (model.next.read(cx), model.flows.read(cx));
+    let _ = (model.reservations.read(cx), model.clock.read(cx));
 }
 
 /// Draws the line `at`.
@@ -405,16 +417,24 @@ impl Element for Lines {
             let left = self.shown.left_of(placed);
             let (list, shown, stage) = (self.list.clone(), self.shown.clone(), self.stage.clone());
             let height = px(placed.height);
-            // A line stays as it was drawn while the pointer passes over another.
+            // A line stays as it was drawn while the pointer passes over another, and while it tells the same: each
+            // is made again for whatever goes on in any chat, which takes a tenth of what drawing it does.
             let line = kept(
                 "sidebar/line",
                 (ElementId::from(self.shown.key(at)), "line"),
                 bounds.size.width - px(left),
-                (self.shown.serial, at, standing(cx)),
+                (
+                    &placed.line,
+                    placed.height.to_bits(),
+                    (self.shown.scope, self.shown.boards),
+                    standing(cx),
+                ),
                 move |window, cx| {
+                    goes_by_all(cx);
                     // Each line is known by what it is of, wherever that lies.
                     let line = draw(&list, &shown, &stage, at, window, cx);
                     let line = el("div").key(shown.key(at)).child(line);
+                    tells_shown(&line, window);
                     div().h(height).child(line).into_any_element()
                 },
                 window,

@@ -35,9 +35,13 @@ const LEASE_EVERY: Duration = Duration::from_secs(5);
 pub struct Watch {
     finished: Finished,
     alerts: Tracker,
-    /// Each chat as it was last looked at, and whether something kept it at work then: only those
-    /// that changed since are looked at again.
-    looked: HashMap<SharedString, (Stamp, Option<bool>)>,
+    /// Each chat as it was last looked at: only those that changed since are looked at again, and those that
+    /// something keeps at work now and did not then, or the other way round.
+    looked: HashMap<SharedString, Stamp>,
+    /// The number of the last change of a chat until then.
+    looked_at: u64,
+    /// The chats whose computer had yet to say then whether something does.
+    awaited: HashSet<SharedString>,
     /// The chats a Monitor, or a chat they started, keeps at work though their reply ended.
     monitored: HashSet<SharedString>,
     /// The chats of other computers, by the last reply of theirs that this app saw complete.
@@ -130,6 +134,8 @@ impl Watch {
             finished: Finished::new(started),
             alerts: Tracker::new(started),
             looked: HashMap::new(),
+            looked_at: 0,
+            awaited: HashSet::new(),
             monitored: HashSet::new(),
             completed: HashMap::new(),
             asking: HashSet::new(),
@@ -269,20 +275,28 @@ impl Watch {
         // What ends behind another program is news, on screen there or not.
         let in_front = cx.active_window().is_some();
         let is_open = |id: &str| in_front && shown.iter().any(|open| open == id);
-        let mut count = 0;
-        let changed: Vec<&Row> = workspace
-            .rows()
+        let awaited: HashSet<SharedString> = background.awaited().cloned().collect();
+        let kept_then =
+            |id: &str| (!self.awaited.contains(id)).then(|| self.monitored.contains(id));
+        let either = (monitored.iter().chain(&self.monitored)).chain(&awaited);
+        let either = either.chain(&self.awaited);
+        let turned: HashSet<&SharedString> =
+            either.filter(|id| kept_then(id) != kept(id)).collect();
+        let all = workspace.all();
+        let since = std::mem::replace(&mut self.looked_at, all.changes());
+        let may_tell: Vec<&Row> = match turned.is_empty() {
+            true => all.at_work_or_changed_since(since).collect(),
+            false => all.iter().collect(),
+        };
+        let changed: Vec<&Row> = may_tell
+            .into_iter()
             .filter(|row| {
-                count += 1;
-                let held = kept(&row.id);
-                if let Some((stamp, before)) = self.looked.get(&row.id)
-                    && row.is_as(stamp)
-                    && *before == held
-                {
+                let known = self.looked.get(&row.id);
+                if known.is_some_and(|stamp| row.is_as(stamp)) && !turned.contains(&row.id) {
                     // One that replies may have something to tell with the time alone.
                     return row.running().is_some();
                 }
-                self.looked.insert(row.id.clone(), (row.stamp(), held));
+                self.looked.insert(row.id.clone(), row.stamp());
                 true
             })
             .collect();
@@ -291,7 +305,7 @@ impl Watch {
         let asking = &self.asking;
         let asks = |run: &str| asking.contains(run);
         let (notices, again) = self.alerts.look(chats(), kept, asks, now);
-        if count != self.looked.len() {
+        if all.len() != self.looked.len() {
             let held = |id: &str| workspace.row(id).is_some();
             self.looked.retain(|id, _| held(id));
             marks |= self.finished.keep(held);
@@ -331,7 +345,7 @@ impl Watch {
             .detach();
         }
         let changed = marks || monitored != self.monitored;
-        self.monitored = monitored;
+        (self.monitored, self.awaited) = (monitored, awaited);
         self.wake_next(again, cx);
         self.count(cx);
         if changed {
@@ -464,7 +478,7 @@ impl Watch {
         let model = cx.model().clone();
         let now = cx.now();
         let workspace = model.workspace.read(cx);
-        let ends = workspace.rows().flat_map(|row| {
+        let ends = workspace.all().limited().flat_map(|row| {
             let held = limits::held_until(row).filter(|_| row.archived);
             [limits::limited_until(row), held]
         });
@@ -561,7 +575,7 @@ fn kept_at_work(cx: &App) -> HashSet<SharedString> {
     let model = cx.model();
     let workspace = model.workspace.read(cx);
     let mut kept = model.background.read(cx).kept();
-    for row in workspace.rows() {
+    for row in workspace.all().started() {
         if let Some(starter) = started::starter(row)
             && !kept.contains(starter)
             && reports(row, cx)

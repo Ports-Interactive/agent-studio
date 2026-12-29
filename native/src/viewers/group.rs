@@ -7,7 +7,7 @@ use super::{
     image::{Pictured, thumb},
     model_card, player,
     shelf::{Kept, found, held},
-    shown::{self, Run, Shown, Together, is_comparison, pane_label, placed},
+    shown::{self, Run, Shown, Together, is_comparison, kind, pane_label, placed},
     surface::Stands,
     table_card, video, viewer,
 };
@@ -164,10 +164,18 @@ pub fn pieces(of: &Of, id: &str, cx: &mut App) -> Vec<Piece> {
 
 type Draw = Box<dyn Fn(&mut Window, &mut App) -> El>;
 
+struct Part {
+    key: SharedString,
+    version: u64,
+    /// It holds a page, which goes by where it lies: a model, a video or a sound.
+    has_page: bool,
+    draw: Draw,
+}
+
 struct Parts<'a> {
     of: &'a Of,
     set: Rc<Set>,
-    pieces: Vec<(SharedString, u64, Draw)>,
+    pieces: Vec<Part>,
 }
 
 impl Parts<'_> {
@@ -175,24 +183,29 @@ impl Parts<'_> {
         &mut self,
         name: impl std::fmt::Display,
         version: u64,
+        has_page: bool,
         draw: impl Fn(&mut Window, &mut App) -> El + 'static,
     ) {
-        let key = self.of.key(format!("files/{name}"));
-        self.pieces.push((key, version, Box::new(draw)));
+        self.pieces.push(Part {
+            key: self.of.key(format!("files/{name}")),
+            version,
+            has_page,
+            draw: Box::new(draw),
+        });
     }
 
     /// The pieces, the last with what the agent said of them all.
     fn ended(self, mut caption: Option<SharedString>) -> Vec<Piece> {
         let count = self.pieces.len();
         let pieces = self.pieces.into_iter().enumerate();
-        let piece = pieces.map(|(at, (key, version, draw))| {
+        let piece = pieces.map(|(at, part)| {
             let said = match at + 1 == count {
                 true => caption.take(),
                 false => None,
             };
-            let version = made_of((version, &said));
-            let own = key.clone();
-            Piece::new(key, version, move |window, cx| {
+            let version = made_of((part.version, &said));
+            let (own, draw) = (part.key.clone(), part.draw);
+            let piece = Piece::new(part.key, version, move |window, cx| {
                 let shown = draw(window, cx);
                 let said = said.clone().map(|said| {
                     let key = SharedString::from(format!("{own}/caption"));
@@ -202,7 +215,11 @@ impl Parts<'_> {
                     .child(shown)
                     .children(said)
                     .into_any_element()
-            })
+            });
+            match part.has_page {
+                true => piece,
+                false => piece.slides(),
+            }
         });
         piece.collect()
     }
@@ -210,8 +227,9 @@ impl Parts<'_> {
     fn comparison(&mut self) {
         let group = self.set.groups[0].clone();
         let key = comparison_key(&group);
+        let has_page = group.files.iter().any(|file| kind(file) == FileKind::Model);
         let of = self.of.clone();
-        self.push(key.clone(), made_of(&key), move |window, cx| {
+        self.push(key.clone(), made_of(&key), has_page, move |window, cx| {
             let File::Comparison(comparison) = File::compared(&of, &group, cx) else {
                 return el("div");
             };
@@ -242,7 +260,7 @@ impl Parts<'_> {
             let names: Vec<_> = tiles.iter().map(|(_, key, name)| (key, name)).collect();
             let (key, version) = (tiles[0].1.clone(), made_of(names));
             let of = self.of.clone();
-            self.push(key, version, move |_, cx| {
+            self.push(key, version, false, move |_, cx| {
                 let shown = tiles.iter().map(|(image, key, name)| {
                     let id = ElementId::from(of.key(key));
                     let open = Rc::new(opens(&of, key.clone()));
@@ -259,8 +277,9 @@ impl Parts<'_> {
         let kept = Kept::of_shown(self.of, shown, cx);
         let key = kept.key();
         let version = made_of((&key, standing(&self.of.chat_id, &key, cx)));
+        let has_page = !matches!(kind(shown.file()), FileKind::Table | FileKind::Document);
         let (of, shown, name) = (self.of.clone(), shown.clone(), key.clone());
-        self.push(&key, version, move |window, cx| {
+        self.push(&key, version, has_page, move |window, cx| {
             let Some(file) = File::of(&of, &shown, Stands::Over, cx) else {
                 return el("div");
             };
@@ -281,7 +300,7 @@ impl Parts<'_> {
         let file = shown.file().clone();
         let name = format!("unknown/{}/{}", shown.group.id, file.index);
         let key = self.of.key(&name);
-        self.push(name, made_of(&file.name), move |_, _| {
+        self.push(name, made_of(&file.name), false, move |_, _| {
             el("div.card")
                 .key(key.clone())
                 .title(crate::format::bytes(file.bytes))

@@ -118,7 +118,42 @@ impl Column {
     /// How far all of it is drawn from where it lies, so that it moves by whole pixels of the display
     /// and none of its rows against another.
     pub fn nudge(&self) -> f64 {
-        self.past - self.snapped(self.past)
+        self.nudge
+    }
+
+    /// Works out the nudge of a frame that shows `rows`. Rows the frame before showed too move by whole pixels from
+    /// where they were drawn, which is what they stay as they were drawn by. Others lie where the view being so far
+    /// from the beginning has them, as in a page. That is a guess until all above was laid out, and turns out another
+    /// part of a pixel with each row that comes into sight up there: whoever went by it had all in sight drawn again.
+    fn nudges(&mut self, rows: &[Spot]) {
+        let nudge = |(at, y): &Spot| {
+            let (_, was) = self.shown.iter().find(|(own, _)| own == at)?;
+            let drawn = was + self.nudge;
+            // One that did not move stays, though it lies just between two pixels.
+            let rests = (y - was).abs() < HAIR;
+            let by = if rests {
+                0.
+            } else {
+                self.snapped(y + self.phase - drawn)
+            };
+            Some(drawn + by - y)
+        };
+        // Those above and below one that came to be higher go apart by another part of a pixel: as many as can be stay
+        // as they were drawn.
+        let nudges: Vec<f64> = rows.iter().filter_map(nudge).collect();
+        let alike = |nudge: &f64| {
+            nudges
+                .iter()
+                .filter(|own| (*own - nudge).abs() < HAIR)
+                .count()
+        };
+        self.nudge = match nudges.iter().max_by_key(|nudge| alike(nudge)) {
+            Some(nudge) => *nudge,
+            None => {
+                self.phase = self.past - self.snapped(self.past);
+                self.phase
+            }
+        };
     }
 
     /// The rows on screen, with where each begins from the top of the view.
@@ -929,6 +964,7 @@ impl Column {
             Some((at, y)) => self.top_of(*at) - y,
             None => 0.,
         };
+        self.nudges(&laid.rows);
         if let Some(by) = moved {
             let drift = self.past - before - (by - laid.shift);
             if drift.abs() > HAIR {

@@ -23,7 +23,7 @@ use gpui_kit::{
     Overflow, Pixels, Point, Refineable, SharedString, StatefulInteractiveElement, Style,
     StyleRefinement, Window, point, px,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
 use std::{
     cell::RefCell,
@@ -71,7 +71,7 @@ impl From<AnyElement> for Child {
 
 /// An element that is drawn somewhere else: a long page is drawn a part at a time, and each part has to
 /// know what stands around it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Elsewhere {
     /// The rules see it, and nothing more.
     Seen,
@@ -111,6 +111,8 @@ pub struct El {
     scrolls: bool,
     still: Vec<AnyElement>,
     press: Option<Pressed>,
+    /// What that goes by beside what shows, by its number (`leads`).
+    leads: Option<u64>,
     /// What it is called, and what shows while the pointer rests on it.
     says: Option<SharedString>,
     title: Option<SharedString>,
@@ -212,6 +214,7 @@ impl El {
             scrolls: false,
             still: Vec::new(),
             press: None,
+            leads: None,
             says: None,
             title: None,
             tab: None,
@@ -289,6 +292,15 @@ impl El {
     pub fn press(mut self, press: impl Fn(&Press, &mut Window, &mut App) + 'static) -> Self {
         self.interactivity();
         self.press = Some(Rc::new(press));
+        self
+    }
+
+    /// What a press on it goes by beside what it shows and is known by, as the chat of a row that says no more than how
+    /// that is called: made again to the same, but for this, it is drawn anew (`shows`).
+    pub fn leads(mut self, to: impl Hash) -> Self {
+        let mut hash = FxHasher::default();
+        to.hash(&mut hash);
+        self.leads = Some(hash.finish());
         self
     }
 
@@ -373,6 +385,11 @@ impl El {
     pub fn key(mut self, key: impl Into<ElementId>) -> Self {
         self.key = Some(key.into());
         self
+    }
+
+    /// What it is known by, where that was said (`key`).
+    pub fn known_by(&self) -> Option<&ElementId> {
+        self.key.as_ref()
     }
 
     pub fn child(mut self, child: impl Into<Child>) -> Self {
@@ -510,6 +527,56 @@ impl El {
             }
         }
         hash.finish()
+    }
+
+    /// A number for all that it shows, itself and what is in it, and for all that it tells assistive technology where
+    /// that `listens`: one made the same again comes out the same, and is drawn for nothing. None where something in it
+    /// is drawn by itself or is told how to be as it is laid out, of which nothing is known here.
+    pub fn shows(&self, listens: bool) -> Option<u64> {
+        let mut hash = FxHasher::default();
+        self.adds_to(&mut hash, listens).then(|| hash.finish())
+    }
+
+    /// Adds that to `hash`, and answers whether all of it is known.
+    fn adds_to(&self, hash: &mut FxHasher, listens: bool) -> bool {
+        let is_told_later = self.adjust.is_some() || self.laid.is_some() || self.scrolls;
+        let draws_itself = !self.still.is_empty() || !self.beneath.is_empty();
+        if is_told_later || draws_itself || self.placed.is_some() {
+            return false;
+        }
+        self.sign.hash(hash);
+        self.states.hash(hash);
+        for own in &self.said {
+            (&own.what, &own.value, own.important).hash(hash);
+        }
+        (&self.key, &self.says, &self.title, &self.hint).hash(hash);
+        // A drawing is read once, and is the same for as long as the window is.
+        self.drawing.as_ref().map(Rc::as_ptr).hash(hash);
+        self.thumb.map(f32::to_bits).hash(hash);
+        self.comes_out
+            .map(|wide| wide.as_f32().to_bits())
+            .hash(hash);
+        (self.rows, self.tab, self.points, self.goes_on, self.hushed).hash(hash);
+        (self.press.is_some(), self.leads, self.focus.is_some()).hash(hash);
+        (self.lies.is_some(), self.elsewhere).hash(hash);
+        if let Some(own) = self.interactivity.as_ref().filter(|_| listens) {
+            use gpui_kit::accesskit::{Node, Role};
+            let mut node = Node::new(own.a11y_role().unwrap_or(Role::GenericContainer));
+            own.write_a11y_info(&mut node);
+            format!("{node:?}").hash(hash);
+        }
+        self.children.len().hash(hash);
+        self.children.iter().all(|child| match child {
+            Child::El(el) => {
+                0_u8.hash(hash);
+                el.adds_to(hash, listens)
+            }
+            Child::Text(text) => {
+                (1_u8, text).hash(hash);
+                true
+            }
+            Child::Any(_) => false,
+        })
     }
 
     /// Has the checks told where it lies, by `number` (`notes::taken`).

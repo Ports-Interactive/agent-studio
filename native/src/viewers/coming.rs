@@ -80,5 +80,5 @@ pub fn coming(of: &Of, tool: &Tool) -> Option<Piece> {
             .child(el("small").child(does));
         card.into_any_element()
     });
-    Some(piece)
+    Some(piece.slides())
 }

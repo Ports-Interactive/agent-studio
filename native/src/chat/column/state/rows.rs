@@ -74,6 +74,7 @@ impl Column {
     }
 
     /// How high a row is, once it was laid out.
+    #[cfg(test)]
     pub fn height(&self, at: At) -> Option<f64> {
         let row = &self.groups[at.message].rows[at.row];
         row.known.then_some(row.height)

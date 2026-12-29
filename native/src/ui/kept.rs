@@ -62,6 +62,21 @@ pub fn counts_on_the_model(cx: &App) {
     let _ = model.device.read(cx);
 }
 
+/// What every part counts on so, for one that was made of these before it is laid out: it is drawn again as the number
+/// of what it shows changes, and not as they do.
+pub fn counted_on(cx: &App) -> Vec<EntityId> {
+    let model = cx.try_global::<Model>();
+    let counted = model.map(|model| {
+        [
+            model.workspace.entity_id(),
+            model.accounts.entity_id(),
+            model.next.entity_id(),
+            model.device.entity_id(),
+        ]
+    });
+    counted.into_iter().flatten().collect()
+}
+
 /// What `draw` draws, the part `name`, `width` wide and as high as it asks for, drawn again only as an
 /// entity it reads changes, or `of` does: whatever else it is drawn from.
 pub fn kept(
@@ -98,6 +113,20 @@ pub fn sliding_but_for(
     name: &'static str,
     id: impl Into<ElementId>,
     width: Pixels,
+    of: (u64, &[EntityId]),
+    draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    sliding_up_to(name, id, [width, Pixels::MAX], of, draw, window, cx)
+}
+
+/// The same where it comes out no higher than `most`: what is much higher than shows of it is drawn anew at each
+/// place, of what is in sight alone.
+pub fn sliding_up_to(
+    name: &'static str,
+    id: impl Into<ElementId>,
+    [width, most]: [Pixels; 2],
     (of, but_for): (u64, &[EntityId]),
     draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
     window: &mut Window,
@@ -105,7 +134,7 @@ pub fn sliding_but_for(
 ) -> AnyElement {
     let (id, draw): (ElementId, Draw) = (id.into(), Rc::new(draw));
     let part = part(name, &id, draw, window, cx);
-    let part = part.kept(width, of).named(id).slides();
+    let part = part.kept(width, of).named(id).slides_up_to(most);
     part.but_for(but_for.iter().copied()).into_any_element()
 }
 

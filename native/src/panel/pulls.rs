@@ -695,12 +695,9 @@ impl Pulls {
     }
 }
 
-/// Those of the chat `chat` its reply `message` made, once they were read: the ones it told of, and the ones
-/// that were opened while it ran.
-pub fn made_by(chat: &str, message: &Message, cx: &mut App) -> Vec<Rc<Pull>> {
-    if !message.tools().any(makes_one) {
-        return Vec::new();
-    }
+/// Those `pulls` has of the chat `chat` that its reply `message` made, which made one: the ones it told of, and the
+/// ones that were opened while it ran.
+pub fn made_by(chat: &str, message: &Message, pulls: &Pulls) -> Vec<Rc<Pull>> {
     let told = made(std::slice::from_ref(message));
     let began = format::parse(&message.created_at);
     let ended = began
@@ -713,7 +710,7 @@ pub fn made_by(chat: &str, message: &Message, cx: &mut App) -> Vec<Rc<Pull>> {
         };
         opened >= began && (message.is_running() || ended.is_some_and(|ended| opened <= ended))
     };
-    let all = Pulls::of(cx).read(cx).of_chat(chat).iter();
+    let all = pulls.of_chat(chat).iter();
     all.filter(|pull| told.contains(&pull.url) || within(pull))
         .cloned()
         .collect()

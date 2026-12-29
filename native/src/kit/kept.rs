@@ -2,10 +2,20 @@
 //! stand: what an element looks like goes by what it is in.
 use super::{Child, El, standing};
 use crate::ui;
+use agent_studio_markup::room;
 use gpui_kit::{
     AnyElement, App, Context, ElementId, EntityId, IntoElement, Pixels, RenderOnce, Window,
 };
-use std::hash::Hash;
+use std::{cell::Cell, hash::Hash};
+
+/// Has the part that is drawn now, which is one `kept` as wide as it is told, stay as it was drawn where `whole` shows
+/// what it did, though something it reads changed (`Window::tell_shown`). What answers the pointer and the keyboard
+/// in it stays as well: it may go by nothing that `whole` does not show, is not known by or does not say (`El::leads`).
+pub fn tells_shown(whole: &El, window: &mut Window) {
+    if let Some(shows) = whole.shows(window.is_a11y_active()) {
+        window.tell_shown(shows);
+    }
+}
 
 /// A part made as it is laid out, by when it is known what it stands in: the width that has its rules
 /// hold, above all.
@@ -86,6 +96,51 @@ fn sliding_but_for(
     })
 }
 
+/// The `children` of an element, all `of` the same, each a part of its own (`sliding`): one that shows the same stays
+/// as it was drawn as another changes (`El::shows`). What answers the pointer and the keyboard in it stays as well, so
+/// that goes by nothing but what they are of, what shows there, what it is known by and what it says it `leads` to. The
+/// rules go by how wide the element is (`container-type`), and ask of a child no more than which of them it is.
+pub fn apart(
+    name: &'static str,
+    of: impl Hash,
+    children: Vec<Child>,
+    window: &Window,
+) -> Vec<Child> {
+    let (of, last) = (ui::made_of(of), children.len().saturating_sub(1));
+    let listens = window.is_a11y_active();
+    let children = children.into_iter().enumerate();
+    let apart = children.map(|(at, child)| match child {
+        Child::El(own) => match own.shows(listens) {
+            Some(shows) => alone(name, (of, shows), *own, (at, at == last)),
+            None => Child::El(own),
+        },
+        other => other,
+    });
+    apart.collect()
+}
+
+/// `own`, which `shows` something, as such a part at its place among the others.
+fn alone(name: &'static str, shows: (u64, u64), own: El, place: (usize, bool)) -> Child {
+    let id = match own.known_by() {
+        Some(key) => ElementId::from((key.clone(), "apart")),
+        None => ElementId::from((name, place.0)),
+    };
+    Part::of(move |window, cx| {
+        let Some(wide) = room(cx) else {
+            return own.into_any_element();
+        };
+        let of = ui::made_of((shows, place, standing(cx)));
+        let but_for = ui::counted_on(cx);
+        // It is drawn once at most: what it is made of is made anew each time what is around it is drawn.
+        let own = Cell::new(Some(own));
+        let draw = move |_: &mut Window, _: &mut App| {
+            let own = own.take().unwrap_or_else(|| super::el("div"));
+            own.into_any_element()
+        };
+        ui::sliding_but_for(name, id, wide, (of, &but_for), draw, window, cx)
+    })
+}
+
 /// As `kept`, for a part of the view that is drawn now, which `draw` draws: not drawn again as that view alone
 /// changes, of which `of` tells what the part shows.
 pub fn keeps<V: 'static>(
@@ -102,6 +157,22 @@ pub fn keeps<V: 'static>(
         move |window: &mut Window, cx: &mut App| view.update(cx, |view, cx| draw(view, window, cx));
     let own = [cx.entity_id()];
     kept_but_for(name, id, width, (ui::made_of(of), &own), draw, window, cx)
+}
+
+/// As `sliding`, for a part as large as the flex box it stands in has it, of which `of` tells all that `draw` shows.
+pub fn fills(
+    name: &'static str,
+    id: impl Into<ElementId>,
+    of: impl Hash,
+    draw: impl Fn() -> El + 'static,
+) -> Child {
+    let (id, of) = (id.into(), ui::made_of(of));
+    Part::of(move |window, cx| {
+        let but_for = ui::counted_on(cx);
+        let of = (ui::made_of((of, standing(cx))), but_for.as_slice());
+        let draw = move |_: &mut Window, _: &mut App| draw().into_any_element();
+        ui::sliding_in(name, id, of, draw, window, cx)
+    })
 }
 
 /// As `keeps`, for a part as large as the flex box it stands in has it, which is moved as it was drawn where

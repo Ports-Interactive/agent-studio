@@ -84,6 +84,7 @@ pub fn pieces(of: &Of, cx: &mut App) -> Vec<Piece> {
         Piece::new(key, version(&item), move |_, cx| {
             holds(&name, &item, cx).into_any_element()
         })
+        .slides()
     });
     let mut pieces: Vec<Piece> = held.collect();
     pieces.extend(shown.hold.map(|hold| {
@@ -92,6 +93,7 @@ pub fn pieces(of: &Of, cx: &mut App) -> Vec<Piece> {
         Piece::new(key, version(&hold), move |_, cx| {
             waits(&name, &hold, &own, cx).into_any_element()
         })
+        .slides()
     }));
     pieces
 }

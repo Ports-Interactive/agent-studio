@@ -292,6 +292,14 @@ impl Chat {
 
     /// Scrolls by `by` pixels, at once, as the wheel does: where the column ends is a guess until it
     /// was there.
+    /// The rows on screen, with where each is drawn.
+    fn drawn(&self) -> Vec<(String, f64)> {
+        let rows = self.column.shown().iter();
+        let nudge = self.column.nudge();
+        let drawn = rows.map(|(at, y)| (self.column.piece(*at).key.to_string(), y + nudge));
+        drawn.collect()
+    }
+
     fn scroll(&mut self, by: f64) {
         if by > 0. {
             self.column.asks_down(self.now());
@@ -4163,6 +4171,122 @@ fn a_column_laid_out_whole_is_as_long_as_its_rows_from_the_first() {
         chat.measured
             .is_subset(&chat.shows().into_iter().map(|(row, _)| row).collect())
     );
+}
+
+/// The rows that both frames had, by how many pixels of the display each was drawn further down.
+fn went(before: &[(String, f64)], after: &[(String, f64)], scale: f64) -> Vec<(String, f64)> {
+    let was = |row: &str| before.iter().find(|(own, _)| own == row);
+    let both = after.iter().filter_map(|(row, y)| {
+        let (_, was) = was(row)?;
+        Some((row.clone(), (y - was) * scale))
+    });
+    both.collect()
+}
+
+fn is_whole(pixels: f64) -> bool {
+    (pixels - pixels.round()).abs() < 1e-3
+}
+
+/// Only so does it stay as it was drawn: until 2026-12-28 every row in sight was drawn again as another came into
+/// sight above them, for all of them were moved by a part of a pixel.
+#[test]
+fn rows_go_by_whole_pixels_however_high_those_that_come_into_sight_above_turn_out() {
+    for scale in [1., 1.25, 1.5, 1.75] {
+        let mut chat = Chat::new(120);
+        chat.scale = scale;
+        for at in 0..120 {
+            chat.high(&format!("r{at}"), 30.13 + f64::from(at * 37 % 91) * 1.37);
+        }
+        chat.column.forget_heights();
+        chat.rest();
+        // Up through what nobody saw before, and down again.
+        for by in [-13.3; 200].into_iter().chain([21.7; 60]) {
+            let before = chat.drawn();
+            chat.scroll(by);
+            for (row, by) in went(&before, &chat.drawn(), scale) {
+                assert!(is_whole(by), "{row} went by {by} pixels at {scale}");
+            }
+            assert!(chat.column.nudge().abs() * scale <= 1. + 1e-6);
+        }
+    }
+}
+
+/// How much lies above them may turn out otherwise while nobody moves anything, as while all of a chat is gathered to
+/// be copied.
+#[test]
+fn rows_that_rest_stay_where_they_are_drawn_whatever_is_made_above_them() {
+    for scale in [1., 1.25, 1.5, 2.] {
+        let mut chat = Chat::new(60);
+        chat.scale = scale;
+        for at in 0..60 {
+            chat.high(&format!("r{at}"), 30.13 + f64::from(at * 37 % 91) * 1.37);
+        }
+        chat.column.forget_heights();
+        chat.rest();
+        chat.scroll(-333.3);
+        chat.rest();
+        let before = chat.drawn();
+        let past = chat.column.past();
+        for message in 0..40 {
+            chat.make(message);
+            chat.frame();
+            let went = went(&before, &chat.drawn(), scale);
+            assert!(went.iter().all(|(_, by)| by.abs() < 1e-6), "{went:?}");
+        }
+        assert!(
+            (chat.column.past() - past).abs() > 1.,
+            "it is another guess"
+        );
+        // From there they go on as ever.
+        chat.scroll(-13.3);
+        let went = went(&before, &chat.drawn(), scale);
+        assert!(went.iter().all(|(_, by)| is_whole(*by)), "{went:?}");
+        assert!(
+            went.iter()
+                .all(|(_, by)| (by / scale - 13.3).abs() <= 1. / scale)
+        );
+    }
+}
+
+/// Nor do they go the other way with the next small step, for what lies above them being another part of a pixel by then.
+#[test]
+fn rows_go_no_other_way_than_they_are_scrolled() {
+    for scale in [1., 1.25, 1.5, 2.] {
+        let mut chat = Chat::new(60);
+        chat.scale = scale;
+        chat.rest();
+        chat.scroll(-9.6875);
+        for message in 0..50 {
+            chat.make(message);
+            chat.frame();
+            let step = if message % 3 == 0 { 0.25 } else { -0.25 };
+            let before = chat.drawn();
+            chat.scroll(step);
+            for (row, by) in went(&before, &chat.drawn(), scale) {
+                assert!(
+                    by * step < 1e-6,
+                    "{row} went by {by} pixels for {step} at {scale}"
+                );
+            }
+        }
+    }
+}
+
+/// One that comes to be higher among them parts them by a part of a pixel: as many as can be stay as they were.
+#[test]
+fn most_rows_go_by_whole_pixels_as_one_among_them_comes_to_be_higher() {
+    let mut chat = Chat::new(40);
+    chat.rest();
+    chat.scroll(-1200.);
+    for turn in 0..12 {
+        let row = chat.shows()[if turn % 2 == 0 { 1 } else { 4 }].0.clone();
+        let before = chat.drawn();
+        chat.turns_out(&row, 100.31 + f64::from(turn) * 0.47);
+        chat.frame();
+        let went = went(&before, &chat.drawn(), chat.scale);
+        let whole = went.iter().filter(|(_, by)| is_whole(*by)).count();
+        assert!(whole * 2 >= went.len(), "{went:?}");
+    }
 }
 
 #[test]

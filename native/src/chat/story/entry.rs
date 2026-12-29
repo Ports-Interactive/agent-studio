@@ -23,6 +23,7 @@ use crate::{
         looks,
         outcome::{self, Outcome},
         tally::Kind,
+        timeline::tool_at,
     },
 };
 use agent_studio_core::command_reads::{Act, summary};
@@ -40,8 +41,15 @@ pub struct Shows {
 
 /// The entry `item` of a reply.
 pub fn entry(lane: &Rc<Lane>, item: &Item, shows: Shows, cx: &App) -> Leaf {
-    let generation = work::generation(&lane.of.message, cx);
-    let status = lane.message(cx).map(|message| message.status as u8);
+    let message = lane.message(cx);
+    let calls = match &item.what {
+        What::Looks(calls) | What::Step(calls) | What::Group(calls) => &calls[..],
+        _ => &[],
+    };
+    let calls = calls.iter().filter_map(|at| tool_at(message?, *at));
+    let calls = calls.map(|tool| tool.id.as_ref());
+    let generation = work::generation_of(&lane.of.message, calls, cx);
+    let status = message.map(|message| message.status as u8);
     let version = made_of((item.stamp, shows, generation, status, &lane.name));
     let sign: fn() -> El = match (&item.what, shows.free) {
         (What::Said(_), false) => || el("section.en.says-en"),
@@ -59,6 +67,7 @@ pub fn entry(lane: &Rc<Lane>, item: &Item, shows: Shows, cx: &App) -> Leaf {
         move |section, window, cx| draw(&own, &what, shows, section, window, cx),
     )
     .told_whole()
+    .told_of_work()
     .words(says)
     .begins(says.then(|| item.key.clone()))
     .goes_on(prints_on(lane, &item.what, cx))

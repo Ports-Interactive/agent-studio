@@ -22,7 +22,7 @@ use crate::{
     workflows::{self, Listed},
 };
 use gpui_kit::{App, Entity, SharedString, Window, base::input::InputState};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// How many that have finished show until all of them are asked for, and from how many on they have a
 /// field to find one.
@@ -178,10 +178,14 @@ fn of_run(run: &Listed) -> Entry {
     }
 }
 
-/// Everything but the sub-agents: the chats the agent of `chat` started and those theirs started, and
-/// the workflows they started with the chats of each.
-fn chats_and_runs(chat: &str, rows: &[&Row], runs: &[Listed]) -> Vec<Entry> {
-    let by_id: HashMap<&str, &Row> = rows.iter().map(|row| (row.id.as_ref(), *row)).collect();
+/// Everything but the sub-agents: the chats the agent of `chat` started and those theirs started, of all that
+/// agents `began`, and the workflows they started with the chats of each.
+fn chats_and_runs<'a>(
+    chat: &'a str,
+    began: &[&'a Row],
+    runs: &'a [Listed],
+    find: impl Fn(&str) -> Option<&'a Row>,
+) -> Vec<Entry> {
     let mut listed: HashSet<&str> = HashSet::from([chat]);
     // One that stands apart is listed, but what its own agent started is its own.
     let mut started: Vec<Entry> = Vec::new();
@@ -189,7 +193,7 @@ fn chats_and_runs(chat: &str, rows: &[&Row], runs: &[Listed]) -> Vec<Entry> {
     let mut next = 0;
     while let Some(caller) = callers.get(next).copied() {
         next += 1;
-        for row in rows {
+        for row in began {
             let by = row.started_by.as_ref().filter(|by| by.chat_id == caller);
             let Some(by) = by.filter(|_| listed.insert(&row.id)) else {
                 continue;
@@ -213,7 +217,7 @@ fn chats_and_runs(chat: &str, rows: &[&Row], runs: &[Listed]) -> Vec<Entry> {
         started.push(of_run(run));
         for id in &run.chats {
             // A chat a step keeps for every run about its subject is listed with the first of them.
-            if let Some(row) = by_id.get(id.as_ref())
+            if let Some(row) = find(id)
                 && listed.insert(&row.id)
             {
                 started.push(of_chat(row));
@@ -319,8 +323,9 @@ fn native_runs(chat: &Chat) -> Vec<Entry> {
 /// All that the chat ever started.
 pub fn started(id: &str, chat: Option<&Chat>, cx: &App) -> Vec<Entry> {
     let workspace = cx.model().workspace.read(cx);
-    let rows: Vec<&Row> = workspace.rows().collect();
-    let mut all = chats_and_runs(id, &rows, &workflows::all_runs(cx));
+    let (began, runs) = (workspace.all().started(), workflows::all_runs(cx));
+    let began: Vec<&Row> = began.collect();
+    let mut all = chats_and_runs(id, &began, &runs, |id| workspace.row(id));
     if let Some(chat) = chat {
         all.extend(sub_agents(chat));
         all.extend(native_runs(chat));

@@ -12,7 +12,7 @@ use crate::{
     ui::{Code, Lines},
 };
 use futures::{StreamExt, channel::mpsc};
-use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
+use gpui_kit::{App, AppContext as _, Context, Entity, EntityId, Global, SharedString, Task};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -112,7 +112,18 @@ struct Entry {
     read: Read,
     used: Instant,
     bytes: usize,
+    /// Those whose work shows it once it arrives: a reply and the same one in a copy of its chat, for two.
+    waits: Vec<Rc<Lane>>,
     _reading: Option<Task<()>>,
+}
+
+impl Entry {
+    fn waits_for(&mut self, lane: &Rc<Lane>) {
+        let same = |own: &Rc<Lane>| own.of.message == lane.of.message && own.agent == lane.agent;
+        if matches!(self.read, Read::Reading) && !self.waits.iter().any(same) {
+            self.waits.push(lane.clone());
+        }
+    }
 }
 
 pub struct Outputs {
@@ -126,6 +137,12 @@ pub struct Outputs {
 struct Kept(Entity<Outputs>);
 
 impl Global for Kept {}
+
+/// All of them, for whoever hears of what arrived otherwise.
+pub(super) fn id(cx: &App) -> Option<EntityId> {
+    let Kept(outputs) = cx.try_global::<Kept>()?;
+    Some(outputs.entity_id())
+}
 
 fn outputs(cx: &mut App) -> Entity<Outputs> {
     if let Some(Kept(outputs)) = cx.try_global::<Kept>() {
@@ -150,6 +167,7 @@ pub fn read(asked: &Asked, reads: Reads, lane: &Rc<Lane>, cx: &mut App) -> Read 
         outputs.update(cx, |outputs, _| {
             if let Some(entry) = outputs.entries.get_mut(asked) {
                 entry.used = now;
+                entry.waits_for(lane);
             }
         });
         return read;
@@ -179,10 +197,13 @@ pub fn forget_failed(of: impl Fn(&Asked) -> bool, cx: &mut App) {
     });
 }
 
-/// Asks again for a result that could not be read.
+/// Asks again for a result that could not be read, unless that was asked for since.
 pub fn retry(asked: &Asked, of: &Of, cx: &mut App) {
     outputs(cx).update(cx, |outputs, _| {
-        outputs.entries.remove(asked);
+        let entry = outputs.entries.get(asked);
+        if entry.is_some_and(|entry| matches!(entry.read, Read::Failed(_))) {
+            outputs.entries.remove(asked);
+        }
     });
     opened::moved(of, cx);
 }
@@ -217,7 +238,7 @@ impl Outputs {
         }
         let turn = (host != Host::Here).then(|| self.turn()).flatten();
         let away = host != Host::Here;
-        let (key, lane) = (asked.clone(), lane.clone());
+        let key = asked.clone();
         let reading = cx.spawn(async move |outputs, cx| {
             if let Some(mut turn) = turn {
                 turn.next().await;
@@ -233,15 +254,20 @@ impl Outputs {
             let made = made.await;
             // At once: whoever shows it has to know, as it grows, whether its reader waited for it.
             cx.update(|cx| {
-                let _ = outputs.update(cx, |outputs, cx| {
+                let waits = outputs.update(cx, |outputs, cx| {
                     if away {
                         outputs.turn_over();
                     }
-                    outputs.arrived(&key, made, cx);
+                    outputs.arrived(&key, made, cx)
                 });
-                match key.full || lane.has_opened(&key.tool, cx) {
-                    true => opened::moved(&lane.of, cx),
-                    false => opened::comes(&lane.of, cx),
+                for lane in waits.unwrap_or_default() {
+                    let opened = key.full || lane.has_opened(&key.tool, cx);
+                    match (&lane.agent, opened) {
+                        (None, opened) => opened::brings(&lane.of, &key.tool, opened, cx),
+                        // What a sub-agent's call returned shows within the step that started it too.
+                        (Some(_), true) => opened::moved(&lane.of, cx),
+                        (Some(_), false) => opened::comes(&lane.of, cx),
+                    }
                 }
             });
         });
@@ -249,6 +275,7 @@ impl Outputs {
             read: Read::Reading,
             used: cx.background_executor().now(),
             bytes: 0,
+            waits: vec![lane.clone()],
             _reading: Some(reading),
         };
         self.entries.insert(asked.clone(), entry);
@@ -274,14 +301,17 @@ impl Outputs {
         }
     }
 
+    /// Answers whose work shows it.
     fn arrived(
         &mut self,
         asked: &Asked,
         made: Result<(Output, Code, Code), String>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Vec<Rc<Lane>> {
         let now = cx.background_executor().now();
+        let mut waits = Vec::new();
         if let Some(entry) = self.entries.get_mut(asked) {
+            waits = std::mem::take(&mut entry.waits);
             entry.used = now;
             entry._reading = None;
             entry.read = match made {
@@ -298,6 +328,7 @@ impl Outputs {
         }
         self.trim(now);
         cx.notify();
+        waits
     }
 
     /// Lets go of what was shown longest ago, past what is kept.
@@ -318,5 +349,71 @@ impl Outputs {
             self.entries.remove(&asked);
             bytes -= size;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        model::{Chat, Model},
+        work::kept::Work,
+    };
+    use gpui_kit::TestAppContext;
+    use std::cell::RefCell;
+
+    /// The reply of a chat and that of a copy of it have the same calls. What one of these returned is read once,
+    /// whoever asks for it meanwhile, and both hear of it.
+    #[gpui_kit::test]
+    fn a_result_is_read_once_for_everybody_who_shows_it(cx: &mut TestAppContext) {
+        let staged = cx.update(|cx| Model::stage(json!({ "conversations": [] }), 0, cx));
+        staged.holds("read_tool_output");
+        let lanes = ["reply", "its-copy"].map(|message| {
+            let of = Of {
+                chat: cx.new(|_| Chat::default()),
+                chat_id: format!("chat-of-{message}").into(),
+                message: message.into(),
+                last: true,
+                read_only: false,
+            };
+            let work = Rc::new(RefCell::new(Work::new(of.chat.downgrade())));
+            Lane::reading(&of, &work, "history".into(), false)
+        });
+        let asked = Asked {
+            run: "run".into(),
+            tool: "call".into(),
+            full: false,
+            size: 12,
+        };
+        let reads = |cx: &mut TestAppContext| {
+            let read = |lane| cx.update(|cx| read(&asked, Reads::default(), lane, cx));
+            let read = [&lanes[0], &lanes[1], &lanes[0]].map(read);
+            cx.run_until_parked();
+            (read, staged.asked("read_tool_output").len())
+        };
+        let heard = |cx: &mut TestAppContext| {
+            let of = |message| cx.update(|cx| opened::came(message, cx));
+            ["reply", "its-copy"].map(of)
+        };
+        let (read, count) = reads(cx);
+        assert!(read.iter().all(|read| matches!(read, Read::Reading)) && count == 1);
+        // A button from before asks for nothing that is on its way.
+        cx.update(|cx| retry(&asked, &lanes[0].of, cx));
+        assert_eq!(reads(cx).1, 1);
+        staged.release("read_tool_output", Err("It is off.".into()));
+        cx.run_until_parked();
+        assert_eq!(heard(cx), [1, 1]);
+        let (read, count) = reads(cx);
+        assert!(read.iter().all(|read| matches!(read, Read::Failed(_))) && count == 1);
+        cx.update(|cx| retry(&asked, &lanes[1].of, cx));
+        assert_eq!(reads(cx).1, 2);
+        let output = json!({ "truncated": false, "images": [],
+            "stdout": { "text": "Done.", "bytes": 5, "complete": true },
+            "stderr": { "text": "", "bytes": 0, "complete": true } });
+        staged.release("read_tool_output", Ok(output));
+        cx.run_until_parked();
+        assert_eq!(heard(cx), [2, 2]);
+        let (read, count) = reads(cx);
+        assert!(read.iter().all(|read| matches!(read, Read::Ready(_))) && count == 2);
     }
 }

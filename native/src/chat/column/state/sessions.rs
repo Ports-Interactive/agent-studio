@@ -304,6 +304,7 @@ impl Session {
         let jumps = moved || self.column.comes || self.column.goes.is_some();
         let rises = self.column.rise.is_some();
         let (stood, left) = (self.shows(), self.left());
+        let drawn = self.drawn();
         if self.quick > 0 && (self.column.is_pressed() || self.column.goes.is_some()) {
             self.quick = QUICK;
         }
@@ -363,6 +364,7 @@ impl Session {
         let pages = pages && self.pages();
         let wrong = self.looks(was, pages);
         let wrong = wrong.or_else(|| self.leaps(&stood, left, took).filter(|_| !jumps));
+        let wrong = wrong.or_else(|| self.is_drawn_anew(&drawn));
         if let Some(wrong) = wrong
             && self.wrong.is_none()
         {
@@ -555,6 +557,32 @@ impl Session {
         shown
             .map(|(at, y)| (self.column.piece(*at).key.to_string(), *y))
             .collect()
+    }
+
+    /// The same, with where each is drawn.
+    fn drawn(&self) -> Vec<(String, f64)> {
+        let nudge = self.column.nudge();
+        self.shows()
+            .into_iter()
+            .map(|(row, y)| (row, y + nudge))
+            .collect()
+    }
+
+    /// Whether most of the rows that were drawn so before went by something else than whole pixels of the display:
+    /// none of them stays as it was drawn then. The words that another row has by now count for it as well, by one
+    /// more than is seen here.
+    fn is_drawn_anew(&self, before: &[(String, f64)]) -> Option<String> {
+        let drawn = self.drawn();
+        let went = before.iter().filter_map(|(key, was)| {
+            let (_, y) = drawn.iter().find(|(own, _)| own == key)?;
+            Some((y - was) * self.scale)
+        });
+        let went: Vec<f64> = went.collect();
+        let whole = went.iter().filter(|by| (*by - by.round()).abs() < 1e-4);
+        // Those above and below one that came to be higher go apart, and so they do for each such.
+        let alike = |by: &f64| went.iter().filter(|own| (*own - by).abs() < HAIR).count();
+        let most = went.iter().map(alike).max()?;
+        (whole.count() + 1 < most).then(|| format!("its rows went by {went:?} pixels"))
     }
 
     fn at(&self, key: &str) -> Option<f64> {

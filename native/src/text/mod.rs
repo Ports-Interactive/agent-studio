@@ -73,6 +73,12 @@ pub fn is_choosing(window: &Window, cx: &mut App) -> bool {
     chosen::of(window, cx).drags
 }
 
+/// Whether text of `window` that is out of sight is gathered to be copied, with which each drawing goes on.
+#[cfg(test)]
+pub fn is_gathering(window: &Window, cx: &mut App) -> bool {
+    chosen::of(window, cx).gathering.is_some()
+}
+
 /// Has windows opened from now on choose text, and what draws it ready: labels take the letters their
 /// font lacks from where an answer takes them, whose signs stay text where Windows would draw emoji.
 pub fn init(cx: &mut App) {

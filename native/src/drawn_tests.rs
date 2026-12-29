@@ -9,19 +9,25 @@ use crate::{
     model::{HasModel, How, Model, Place, Reading, staged::Staged},
     settings::Played,
     shell::Shell,
-    testing::{button, place, settle, shapes, stage},
-    ui::{self, Measures, drawn, icon, kept, made_of, measured, scroll_box, sliding_but_for},
+    testing::{
+        button, node_called, place, presses_aloud, presses_node, settle, shapes, stage, times_told,
+        told_at,
+    },
+    ui::{
+        self, Measures, drawn, icon, kept, made_of, measured, scroll_box, sliding_but_for,
+        sliding_up_to,
+    },
     usage,
 };
 use gpui_kit::{
-    App, AppContext as _, IntoElement as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement as _, PathBuilder, Pixels, Point, ScrollDelta, ScrollEvent, ScrollHandle,
-    Styled as _, TestAppContext, VisualTestContext, Window, WindowControlArea, base::Root, black,
-    canvas, div, point, px, size,
+    AnyElement, App, AppContext as _, Entity, IntoElement as _, Modifiers, MouseButton,
+    MouseDownEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Point, ScrollDelta,
+    ScrollEvent, ScrollHandle, Styled as _, TestAppContext, VisualTestContext, Window,
+    WindowControlArea, base::Root, black, canvas, div, point, px, size,
 };
 use serde_json::{Value, json};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
     time::Duration,
@@ -289,23 +295,495 @@ fn a_tab_that_is_pressed_twice_comes_into_sight(cx: &mut TestAppContext) {
     assert!((lies(cx).1 - covers).abs() < px(1.), "{:?}", lies(cx).1);
 }
 
-/// Assistive technology is told where everything is, so nothing slides while it listens, and nothing
-/// is drawn beyond what shows either.
+/// Once something asked for what assistive technology reads, a window is told of for as long as it is there: that
+/// has nothing drawn again as the wheel turns, and all of it is told where it came to once that rests.
 #[gpui_kit::test]
-fn what_is_read_aloud_is_drawn_where_it_shows(cx: &mut TestAppContext) {
+fn what_is_read_aloud_slides_and_is_told_where_it_came_to(cx: &mut TestAppContext) {
     let (_, cx) = over(sample("world"), Place::Usage, cx);
     cx.update(|_, cx| frame::go_usage("costs", cx));
     settle(cx);
-    // How much the frame draws, in sight or not.
-    let draws = |cx: &mut VisualTestContext| {
-        scrolled(40., cx);
-        cx.update(|window, _| window.rendered_scene().len())
+    let beside = point(px(296.), px(500.));
+    let next = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_millis(5));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
     };
-    let whole = draws(cx);
+    // The parts drawn while the wheel turns, a frame after another.
+    let turns = |cx: &mut VisualTestContext| {
+        frames(cx);
+        drawn();
+        for _ in 0..8 {
+            turned_once(beside, 24., cx);
+            next(cx);
+        }
+        counts()
+    };
+    let unheard = turns(cx);
     cx.simulate_accessibility_activation();
     settle(cx);
-    let in_sight = draws(cx);
-    assert!(in_sight * 5 < whole * 4, "{in_sight} of {whole}");
+    let was = told_at(cx);
+    assert_eq!(turns(cx), unheard);
+    assert_eq!(told_at(cx), was, "nobody is told while it moves");
+    frames(cx);
+    let came = told_at(cx);
+    let moved = |(line, at): &&(String, Vec<i64>)| !was.contains(&(line.clone(), at.clone()));
+    assert!(came.iter().filter(moved).count() > 20, "{came:#?}");
+    // As one drawn there from the first tells it.
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let whole = told_at(cx);
+    let near = |a: &[i64], b: &[i64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 1);
+    assert_eq!(whole.len(), came.len());
+    for (is, was) in came.iter().zip(&whole) {
+        assert!(is.0 == was.0 && near(&is.1, &was.1), "{is:?} for {was:?}");
+    }
+}
+
+/// What a reader of the window presses is where it came to, though that slid there.
+#[gpui_kit::test]
+fn what_slid_is_pressed_where_it_is(cx: &mut TestAppContext) {
+    let (scroll, pressed) = (ScrollHandle::new(), Rc::new(RefCell::new(Vec::new())));
+    let (handle, presses) = (scroll.clone(), pressed.clone());
+    let (view, cx) = stage(cx, move |window, cx| {
+        let parts = (0..12usize).map(|at| {
+            let presses = presses.clone();
+            let draw = move |window: &mut Window, cx: &mut App| {
+                let presses = presses.clone();
+                let draw = move |_: &mut Window, _: &mut App| {
+                    let presses = presses.clone();
+                    let named = button(("press", at), format!("Press {at}"));
+                    let named = named.press(move |_, _, _| presses.borrow_mut().push(at));
+                    named.into_any_element()
+                };
+                // Every other one is within a part of its own, which moves with the one around it.
+                let own = match at % 2 {
+                    0 => draw(window, cx),
+                    _ => kept("within", ("within", at), px(400.), (), draw, window, cx),
+                };
+                div().h(px(90.)).child(own).into_any_element()
+            };
+            let of = (made_of(()), &[][..]);
+            sliding_but_for("part", ("part", at), px(400.), of, draw, window, cx)
+        });
+        let parts: Vec<_> = parts.collect();
+        scroll_box("page")
+            .track(&handle)
+            .h(px(320.))
+            .child(div().flex().flex_col().children(parts))
+            .into_any_element()
+    });
+    cx.simulate_accessibility_activation();
+    settle(cx);
+    let at = |name: &str, cx: &mut VisualTestContext| {
+        let told = told_at(cx).into_iter();
+        let mut named = told.filter(|(line, _)| line == name);
+        named.next().map(|(_, at)| at)
+    };
+    let before = at("Button Press 5", cx).unwrap();
+    let scale = cx.update(|window, _| window.scale_factor());
+    drawn();
+    scroll.set_offset(point(px(0.), px(-300. / scale)));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(drawn().get("part"), None);
+    let after = at("Button Press 5", cx).unwrap();
+    assert_eq!(after[1], before[1] - 300);
+    presses_aloud("Press 5", cx);
+    assert_eq!(pressed.take(), [5]);
+    settle(cx);
+    // Its user goes on, of which nobody is told yet: another one lies there by now.
+    let before = at("Button Press 5", cx).unwrap();
+    turned_once(point(px(100.), px(100.)), 90., cx);
+    assert_eq!(at("Button Press 5", cx).unwrap(), before);
+    presses_aloud("Press 5", cx);
+    assert_eq!(pressed.take(), [5]);
+    let after = at("Button Press 5", cx).unwrap();
+    assert_eq!(after[1], before[1] - (90. * scale) as i64);
+    // Those that slid out of sight, where the pointer reaches nothing, by itself or with what is around it.
+    for (own, name) in [(4, "Button Press 4"), (5, "Button Press 5")] {
+        scroll.set_offset(point(px(0.), px(-(own as f32) * 90.)));
+        view.update(cx, |_, cx| cx.notify());
+        settle(cx);
+        drawn();
+        scroll.set_offset(point(px(0.), px(-(own as f32) * 90. - 80.)));
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(drawn().get("part"), None);
+        assert!(at(name, cx).unwrap()[3] < 0);
+        presses_aloud(name.strip_prefix("Button ").unwrap(), cx);
+        assert_eq!(pressed.take(), [own]);
+    }
+}
+
+/// What assistive technology presses amid a glide has it told of the window as that is then, and not with every frame
+/// from there on.
+#[gpui_kit::test]
+fn a_press_aloud_amid_a_glide_is_told_of_once(cx: &mut TestAppContext) {
+    let (glides, pressed) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
+    let (goes, presses) = (glides.clone(), pressed.clone());
+    let (view, cx) = stage(cx, move |window, _| {
+        if goes.get() {
+            window.request_animation_frame();
+        }
+        let presses = presses.clone();
+        let named = button("press", "Press").press(move |_, _, _| presses.set(presses.get() + 1));
+        named.into_any_element()
+    });
+    cx.simulate_accessibility_activation();
+    settle(cx);
+    let next = |cx: &mut VisualTestContext| {
+        for _ in 0..20 {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
+    };
+    glides.set(true);
+    view.update(cx, |_, cx| cx.notify());
+    turned_once(point(px(400.), px(300.)), 3., cx);
+    let before = times_told(cx);
+    next(cx);
+    assert_eq!(times_told(cx), before, "it glides");
+    presses_aloud("Press", cx);
+    assert_eq!(pressed.get(), 1);
+    assert!(times_told(cx) > before);
+    next(cx);
+    let told = times_told(cx) - before;
+    assert!(told <= 3, "{told} times");
+}
+
+/// What it knows a button as may be something else by the time assistive technology presses that, as the one that
+/// stops a reply and sends a message: then nothing is pressed, and it hears of the other.
+#[gpui_kit::test]
+fn what_is_something_else_by_now_is_not_pressed(cx: &mut TestAppContext) {
+    let (name, pressed) = (cx.new(|_| "Stop"), Rc::new(RefCell::new(Vec::new())));
+    let (called, presses) = (name.clone(), pressed.clone());
+    let (_, cx) = stage(cx, move |_, cx| {
+        let (is, presses) = (*called.read(cx), presses.clone());
+        let named = button("send", is).press(move |_, _, _| presses.borrow_mut().push(is));
+        named.into_any_element()
+    });
+    cx.simulate_accessibility_activation();
+    settle(cx);
+    turned_once(point(px(400.), px(300.)), 3., cx);
+    name.update(cx, |name, cx| {
+        *name = "Send";
+        cx.notify();
+    });
+    cx.run_until_parked();
+    // However often: it hears of the other as the next frame shows.
+    let node = node_called("Stop", cx);
+    for _ in 0..2 {
+        presses_node(node, cx);
+        assert!(pressed.take().is_empty());
+    }
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    assert_eq!(node_called("Send", cx), node);
+    presses_node(node, cx);
+    assert_eq!(pressed.take(), ["Send"]);
+}
+
+/// Has a thing change by itself, as a chat elsewhere does.
+fn changes(news: &Entity<usize>, cx: &mut VisualTestContext) {
+    news.update(cx, |news, cx| {
+        *news += 1;
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+/// A button that says how often `news` changed, `high` by that, and takes so many milliseconds to make.
+fn says(
+    at: usize,
+    news: &Entity<usize>,
+    (high, takes): (fn(usize) -> f32, u64),
+) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+    let news = news.clone();
+    move |_, cx| {
+        std::thread::sleep(Duration::from_millis(takes));
+        let says = *news.read(cx);
+        let named = button(("says", at), format!("The {at} says {says}"));
+        div().h(px(high(says))).child(named).into_any_element()
+    }
+}
+
+/// What the buttons of `says` say in the window, and what assistive technology was told of them, each with how far its
+/// top lies below the first one's in the display's pixels.
+fn says_and_told(cx: &mut VisualTestContext) -> [Vec<(String, i64)>; 2] {
+    let scale = cx.update(|window, _| window.scale_factor());
+    let texts = cx.update(|window, _| window.drawn_texts()).into_iter();
+    let drawn = texts.map(|(text, at)| (text.to_string(), (at.top().as_f32() * scale) as i64));
+    let told = told_at(cx).into_iter();
+    let told = told.filter_map(|(line, at)| {
+        let (_, text) = line.split_once(' ')?;
+        Some((text.to_owned(), at[1]))
+    });
+    [drawn.collect::<Vec<_>>(), told.collect()].map(|mut all| {
+        all.retain(|(text, _)| text.contains(" says "));
+        let first = all.first().map_or(0, |(_, at)| *at);
+        all.iter_mut().for_each(|(_, at)| *at -= first);
+        all
+    })
+}
+
+/// Whoever goes on turning the wheel keeps assistive technology waiting for two seconds and a few frames. What was
+/// drawn meanwhile is drawn again for it a little with each frame, parts within others too, and it is told once that
+/// is all of it, whatever else changes on the way, and however often a frame is drawn before it shows.
+#[gpui_kit::test]
+fn a_window_that_never_rests_is_told_whole(cx: &mut TestAppContext) {
+    const ALL: usize = 6;
+    let [news, others, stays] = [(); 3].map(|()| cx.new(|_| 0usize));
+    let told_of = [news.clone(), others.clone(), stays];
+    cx.update(|cx| {
+        cx.tell_as_news(&news);
+        cx.tell_as_news(&others);
+    });
+    let (view, cx) = stage(cx, move |window, cx| {
+        let [news, others, stays] = told_of.clone();
+        // Two of them take longer than a frame has for all.
+        let first = says(0, &others, (|_| 40., 6));
+        let around = move |window: &mut Window, cx: &mut App| {
+            let within = [
+                (&news, 6),
+                (&stays, 2),
+                (&news, 2),
+                (&others, 2),
+                (&stays, 2),
+            ];
+            let parts = within.into_iter().enumerate().map(|(at, (of, takes))| {
+                let draw = says(at + 1, of, (|_| 40., takes));
+                kept("within", ("within", at), px(300.), (), draw, window, cx)
+            });
+            let parts: Vec<_> = parts.collect();
+            div().flex().flex_col().children(parts).into_any_element()
+        };
+        let parts = [
+            kept("first", "first", px(300.), (), first, window, cx),
+            kept("around", "around", px(300.), (), around, window, cx),
+        ];
+        div().flex().flex_col().children(parts).into_any_element()
+    });
+    cx.simulate_accessibility_activation();
+    settle(cx);
+    let (mut last, mut told) = (times_told(cx), vec![0]);
+    let mut looks = |frame: usize, cx: &mut VisualTestContext| {
+        if times_told(cx) != last {
+            last = times_told(cx);
+            let [drawn, heard] = says_and_told(cx);
+            assert_eq!(drawn.len(), ALL);
+            assert_eq!(heard, drawn, "after {frame} frames");
+            told.push(frame * 5);
+        }
+    };
+    // Six and a half seconds of it.
+    for frame in 1..1300 {
+        match frame % 80 {
+            0 => changes(&news, cx),
+            40 => changes(&others, cx),
+            _ => {}
+        }
+        looks(frame, cx);
+        turned_once(point(px(400.), px(300.)), 3., cx);
+        looks(frame, cx);
+        cx.executor().advance_clock(Duration::from_millis(5));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        looks(frame, cx);
+        // Once more before it shows, as for what is found out as a frame is laid out.
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        looks(frame, cx);
+    }
+    // It may be told of one frame as often as that is drawn.
+    told.dedup_by(|late, early| *late - *early < 10);
+    let waits: Vec<usize> = told.windows(2).map(|two| two[1] - two[0]).collect();
+    assert_eq!(waits.len(), 3, "at {told:?} ms");
+    assert!(
+        waits.iter().all(|wait| (1950..2200).contains(wait)),
+        "{waits:?} ms"
+    );
+}
+
+/// What waits for its turn and has to be drawn before it, for where it lies by now, comes out as high as what it
+/// shows, and not as it was. Assistive technology is told of all of them where they come to lie, and not of how they
+/// lay before the frame was drawn once more for that.
+#[gpui_kit::test]
+fn what_waits_never_keeps_a_height_it_had(cx: &mut TestAppContext) {
+    const PARTS: usize = 8;
+    fn high(says: usize) -> f32 {
+        40. + 7. * says as f32
+    }
+    let news = cx.new(|_| 0usize);
+    let told = news.clone();
+    cx.update(|cx| cx.tell_as_news(&news));
+    let (_, cx) = stage(cx, move |window, cx| {
+        let parts = (0..PARTS).map(|at| {
+            let draw = says(at, &told, (high, 2));
+            kept("news", ("news", at), px(300.), (), draw, window, cx)
+        });
+        let parts: Vec<_> = parts.collect();
+        let end = div().child("The end says nothing");
+        let all = div().flex().flex_col().children(parts).child(end);
+        all.into_any_element()
+    });
+    cx.simulate_accessibility_activation();
+    settle(cx);
+    let turns = |after: u64, cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_millis(after));
+        turned_once(point(px(400.), px(300.)), 3., cx);
+    };
+    for round in 1..4 {
+        // They change just as it is time to tell of the window, though the wheel turned a moment ago.
+        for _ in 0..19 {
+            turns(100, cx);
+        }
+        turns(60, cx);
+        let before = times_told(cx);
+        cx.executor().advance_clock(Duration::from_millis(60));
+        drawn();
+        changes(&news, cx);
+        let drew = drawn()["news"];
+        assert!(drew > PARTS, "some of them waited, of {drew}");
+        assert!(times_told(cx) > before);
+        let [lie, heard] = says_and_told(cx);
+        assert_eq!(lie.len(), PARTS + 1);
+        let scale = cx.update(|window, _| window.scale_factor());
+        for (at, (text, top)) in lie.iter().enumerate() {
+            assert!(at == PARTS || text.ends_with(&format!(" says {round}")));
+            assert_eq!(*top, (high(round) * scale) as i64 * at as i64, "{lie:?}");
+        }
+        assert_eq!(heard, lie[..PARTS]);
+        settle(cx);
+    }
+}
+
+/// What goes on by itself elsewhere is drawn a little at a time while something moves, all of it before long, and at
+/// once where nothing does.
+#[gpui_kit::test]
+fn news_waits_its_turn_while_something_moves(cx: &mut TestAppContext) {
+    const PARTS: usize = 12;
+    let news = cx.new(|_| 0usize);
+    let told = news.clone();
+    cx.update(|cx| cx.tell_as_news(&news));
+    let (_, cx) = stage(cx, move |window, cx| {
+        let parts = (0..PARTS).map(|at| {
+            let news = told.clone();
+            let draw = move |_: &mut Window, cx: &mut App| {
+                // About as long as a part of the window takes: a few of them are more than a frame has room for.
+                std::thread::sleep(Duration::from_millis(2));
+                let says = format!("The {at} says {}", news.read(cx));
+                div().h(px(20.)).child(says).into_any_element()
+            };
+            kept("news", ("news", at), px(300.), (), draw, window, cx)
+        });
+        let parts: Vec<_> = parts.collect();
+        div().flex().flex_col().children(parts).into_any_element()
+    });
+    settle(cx);
+    drawn();
+    let tells = |cx: &mut VisualTestContext| {
+        news.update(cx, |news, cx| {
+            *news += 1;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        drawn().get("news").copied().unwrap_or(0)
+    };
+    let says = |cx: &mut VisualTestContext, last: &str| {
+        let texts = cx.update(|window, _| window.drawn_texts()).into_iter();
+        texts.filter(|(text, _)| text.ends_with(last)).count()
+    };
+    assert_eq!(tells(cx), PARTS, "nothing moves");
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    turned_once(point(px(400.), px(300.)), 24., cx);
+    drawn();
+    let mut count = tells(cx);
+    assert!((1..PARTS / 2).contains(&count), "{count} at once");
+    assert_eq!(says(cx, "says 2"), count);
+    for _ in 0..PARTS {
+        cx.executor().advance_clock(Duration::from_millis(4));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        let now = drawn().get("news").copied().unwrap_or(0);
+        assert!(now < PARTS / 2, "{now} at once");
+        count += now;
+    }
+    assert_eq!((count, says(cx, "says 2")), (PARTS, PARTS), "each once");
+    // It rested by the next.
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    assert_eq!(tells(cx), PARTS);
+}
+
+/// A part that is made again to the same is neither laid out nor painted for it, however often what it reads tells
+/// that it changed, and goes on hearing of that.
+#[gpui_kit::test]
+fn a_part_that_shows_the_same_stays_as_it_was_drawn(cx: &mut TestAppContext) {
+    let news = cx.new(|_| 0u64);
+    let painted = Rc::new(Cell::new(0));
+    let (told, paints) = (news.clone(), painted.clone());
+    let (_, cx) = stage(cx, move |window, cx| {
+        let (news, paints) = (told.clone(), paints.clone());
+        let draw = move |window: &mut Window, cx: &mut App| {
+            let tens = *news.read(cx) / 10;
+            window.tell_shown(tens);
+            let paints = paints.clone();
+            let pen = canvas(|_, _, _| {}, move |_, _, _, _| paints.set(paints.get() + 1));
+            let says = div().child(format!("{tens} tens")).child(pen.size_4());
+            says.into_any_element()
+        };
+        kept("tens", "tens", px(300.), (), draw, window, cx)
+    });
+    settle(cx);
+    for (at, shows) in [(1, "0 tens"), (9, "0 tens"), (10, "1 tens"), (11, "1 tens")] {
+        let (was, _) = (painted.get(), drawn());
+        let before = cx.update(|window, _| window.drawn_texts());
+        news.update(cx, |news, cx| {
+            *news = at;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            drawn().get("tens"),
+            Some(&1),
+            "{at}: it is asked what it shows"
+        );
+        let after = cx.update(|window, _| window.drawn_texts());
+        assert!(after.iter().any(|(text, _)| text == shows), "{after:?}");
+        assert_eq!(painted.get() > was, before != after, "at {at}");
+    }
+}
+
+/// One much higher than what shows of it is made anew where it lies, of what is in sight.
+#[gpui_kit::test]
+fn a_part_slides_up_to_a_height(cx: &mut TestAppContext) {
+    let scroll = ScrollHandle::new();
+    let handle = scroll.clone();
+    let (view, cx) = stage(cx, move |window, cx| {
+        let part = |name: &'static str, high: f32, window: &mut Window, cx: &mut App| {
+            let draw =
+                move |_: &mut Window, _: &mut App| div().h(px(high)).child(name).into_any_element();
+            let of = (made_of(()), &[][..]);
+            sliding_up_to(name, name, [px(400.), px(300.)], of, draw, window, cx)
+        };
+        let parts = [
+            part("low", 300., window, cx),
+            part("high", 301., window, cx),
+        ];
+        scroll_box("page")
+            .track(&handle)
+            .h(px(320.))
+            .child(div().flex().flex_col().children(parts))
+            .into_any_element()
+    });
+    settle(cx);
+    drawn();
+    let scale = cx.update(|window, _| window.scale_factor());
+    scroll.set_offset(point(px(0.), px(-30. / scale)));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let drew = drawn();
+    assert_eq!((drew.get("low"), drew.get("high")), (None, Some(&1)));
 }
 
 /// What a page shows of the accounts is drawn anew as they change, and not as chats do, which is all
@@ -425,16 +903,87 @@ fn scrolling_the_chat_draws_its_messages_alone(cx: &mut TestAppContext) {
     let (_, cx) = open(cx);
     let messages = place("messages", cx).unwrap().center();
     cx.simulate_mouse_move(messages, None, Modifiers::default());
-    frames(cx);
+    let up = |cx: &mut VisualTestContext| {
+        cx.simulate_event(ScrollEvent {
+            position: messages,
+            delta: ScrollDelta::Pixels(point(px(0.), px(120.))),
+            ..ScrollEvent::default()
+        });
+        frames(cx);
+    };
+    // What leads back to its end comes over the message box as one leaves that.
+    up(cx);
     parts();
-    cx.simulate_event(ScrollEvent {
-        position: messages,
-        delta: ScrollDelta::Pixels(point(px(0.), px(120.))),
-        ..ScrollEvent::default()
-    });
+    up(cx);
+    // The line over the message box tells which part of the reply is on screen, where that is another.
+    let mut drew = parts();
+    drew.remove("strip");
+    assert_eq!(drew, are(&["messages", "row"]));
+}
+
+/// What a reply shows is moved with it as the chat scrolls, but for a page, which goes by where it lies.
+#[gpui_kit::test]
+fn a_chat_moves_what_its_replies_show(cx: &mut TestAppContext) {
+    let file = |at: usize, name: &str, kind: &str| {
+        json!({ "index": at, "name": name, "mediaType": kind, "bytes": 2048, "width": 400,
+            "height": 200 })
+    };
+    let group = |id: String, compare: bool, files: Vec<Value>| {
+        json!({ "id": id, "revision": 1, "runId": "run", "toolId": format!("call-{id}"),
+            "files": files, "compare": compare })
+    };
+    let mut shows = chat("c0", 12);
+    for (at, message) in shows["messages"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        if message["role"] == "assistant" {
+            message["laterSentFiles"] = json!([
+                group(
+                    format!("{at}-a"),
+                    false,
+                    vec![file(0, "one.png", "image/png")]
+                ),
+                group(
+                    format!("{at}-b"),
+                    false,
+                    vec![file(1, "of.csv", "text/csv")]
+                ),
+                group(
+                    format!("{at}-c"),
+                    false,
+                    vec![file(2, "note.md", "text/markdown")]
+                ),
+                group(
+                    format!("{at}-d"),
+                    true,
+                    vec![file(3, "a.png", "image/png"), file(4, "b.png", "image/png")]
+                ),
+            ]);
+            message["questions"] = json!([{ "id": format!("{at}-q"), "revision": 1,
+                "status": "answered", "questions": [{ "id": "a", "question": "Which one?",
+                "options": [] }], "response": { "answers": [{ "id": "a", "values": ["This"] }] } }]);
+        }
+    }
+    let workspace = json!({ "version": 3, "conversations": [shows, chat("c1", 1)] });
+    let (_, cx) = over(workspace, Place::Chat("c0".into()), cx);
+    let messages = place("messages", cx).unwrap().center();
+    cx.simulate_mouse_move(messages, None, Modifiers::default());
+    turned_once(messages, -300., cx);
     frames(cx);
-    // The line over the message box tells which part of the reply is on screen.
-    assert_eq!(parts(), are(&["messages", "row", "strip"]));
+    drawn();
+    for _ in 0..10 {
+        turned_once(messages, -16., cx);
+        cx.executor().advance_clock(Duration::from_millis(5));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+    let counts = drawn();
+    assert!(counts["messages"] >= 10, "{counts:?}");
+    // Those that came into sight.
+    assert!(counts["row"] <= 6, "{counts:?}");
 }
 
 #[gpui_kit::test]
@@ -481,6 +1030,50 @@ fn a_call_draws_its_own_line_alone(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let counts = counts();
     assert!(counts["row"] <= 4, "only what it is about: {counts:?}");
+}
+
+/// What calls returned arrives one after another as a reader comes by their steps, and each draws its own alone.
+#[gpui_kit::test]
+fn what_a_call_returned_draws_its_own_step_alone(cx: &mut TestAppContext) {
+    let (staged, cx) = open(cx);
+    staged.holds("read_tool_output");
+    let ran = |at: usize| {
+        json!({ "kind": "tool", "tool": {
+            "id": format!("call-{at}"), "revision": 1, "category": "tool", "status": "complete",
+            "name": "Bash", "operation": "command", "commandRun": true,
+            "command": format!("npm run part-{at}"), "detail": format!("Run part {at}"),
+            "output": { "lines": 3, "bytes": 60 + at }, "facts": [], "sources": [], "agents": [],
+            "elapsedMs": 50, "startMs": at * 25,
+        } })
+    };
+    staged.says("run", (0..8).map(ran).collect());
+    for _ in 0..12 {
+        frames(cx);
+    }
+    let waits = staged.asked("read_tool_output").len();
+    let mut shown = 0;
+    for at in 0..waits {
+        parts();
+        let text = format!("It ran.\nAll of part {at} is there.\nDone.\n");
+        let output = json!({ "truncated": false, "images": [], "imagesOmitted": 0,
+            "stdout": { "text": text, "bytes": text.len(), "complete": true },
+            "stderr": { "text": "", "bytes": 0, "complete": true } });
+        staged.release("read_tool_output", Ok(output));
+        cx.run_until_parked();
+        let counts = counts();
+        let texts = cx.update(|window, _| window.drawn_texts()).into_iter();
+        let shows = format!("All of part {at} is there.");
+        let drew = counts.get("row").copied().unwrap_or(0);
+        // Once more where it comes out as high as it is only then, and never where it is out of sight by now.
+        assert_eq!(
+            texts.filter(|(text, _)| *text == *shows).count(),
+            drew.min(1)
+        );
+        assert!(drew <= 2, "of {waits}: {counts:?}");
+        shown += drew.min(1);
+    }
+    assert!(shown >= 4, "those in sight were read: {shown} of {waits}");
+    settle(cx);
 }
 
 /// Rows that come for the first time are drawn with the room they have, not without it and then again.

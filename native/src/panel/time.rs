@@ -20,7 +20,7 @@ use crate::{
     work::{action, outcome, plan, visual},
 };
 use gpui_kit::{
-    App, Bounds, ClipboardItem, Entity, InteractiveElement as _, MouseMoveEvent, Pixels,
+    App, Bounds, ClipboardItem, ElementId, Entity, InteractiveElement as _, MouseMoveEvent, Pixels,
     SharedString, StatefulInteractiveElement as _, Window, px,
 };
 use std::{cell::Cell, collections::HashSet, rc::Rc};
@@ -272,7 +272,7 @@ pub struct Bar<'a> {
     line: &'a Line,
     scale: Option<f64>,
     tall: bool,
-    view: Option<[f64; 2]>,
+    view: Option<Option<[f64; 2]>>,
     leads: Option<(Said, Goes)>,
 }
 
@@ -309,9 +309,9 @@ impl Bar<'_> {
         self
     }
 
-    /// The part of the reply that is on screen, from and to so many milliseconds into it.
+    /// The part of the reply that is on screen, from and to so many milliseconds into it, where one is.
     pub fn view(mut self, view: Option<[f64; 2]>) -> Self {
-        self.view = view;
+        self.view = Some(view);
         self
     }
 
@@ -331,17 +331,37 @@ impl Bar<'_> {
         let share = move |ms: f64| ms / all * 100.;
         let parts = self.line.parts.iter().map(|(family, from, to)| {
             let wide = share(to.min(took) - from).max(0.15);
-            let style = format!("left:{}%;width:{wide}%", share(*from));
-            el("i").class(class(*family)).style(style)
+            (class(*family), share(*from), wide)
         });
+        let parts: Vec<(&'static str, f64, f64)> = parts.collect();
         let steps = self.line.steps.iter();
         let steps = steps.map(|at| el("u").style(format!("left:{}%", share(*at))));
-        let view = self.view.map(|[from, to]| {
-            let wide = share(to - from).max(0.8);
-            el("b.tb-view").style(format!("left:{}%;width:{wide}%", share(from)))
+        // It stands there whether anything is on screen or not: the parts would be drawn again as it comes and goes,
+        // as rules may ask which of the children of a bar they are.
+        let view = self.view.map(|view| match view {
+            Some([from, to]) => {
+                let wide = share(to - from).max(0.8);
+                el("b.tb-view").style(format!("left:{}%;width:{wide}%", share(from)))
+            }
+            None => el("b.tb-view").style("display:none"),
         });
         let whole = el("div.tb").class_if(self.tall, "tb-tall");
-        let line = el("span.tb-line").children(parts);
+        // A long reply has hundreds of parts, which stay as they are while what shows of it changes, or the pointer
+        // goes along it.
+        let of: Vec<_> = (parts.iter())
+            .map(|(class, from, wide)| (*class, from.to_bits(), wide.to_bits()))
+            .collect();
+        let id = ElementId::from((ElementId::from(self.id.clone()), "line"));
+        let line = kit::fills("time/line", id, of, move || {
+            let parts = parts.iter().map(|(class, from, wide)| {
+                let style = format!("left:{from}%;width:{wide}%");
+                el("i").class(class).style(style)
+            });
+            el("span.tb-line").children(parts)
+        });
+        let line = el("span")
+            .style("position:absolute;inset:0;display:flex")
+            .child(line);
         let Some((said, goes)) = self.leads else {
             return whole
                 .key(self.id)

@@ -299,6 +299,11 @@ impl Background {
         kept.map(|(chat, _)| chat)
     }
 
+    /// The chats whose computer has yet to say whether it does (`keeps`).
+    pub fn awaited(&self) -> impl Iterator<Item = &SharedString> {
+        self.awaited.keys()
+    }
+
     /// Every chat that Monitors keep at work.
     pub fn kept(&self) -> HashSet<SharedString> {
         let elsewhere = self.words.values().flat_map(|word| &word.chats);

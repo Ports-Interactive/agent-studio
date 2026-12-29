@@ -47,8 +47,10 @@ fn run(id: &str, status: &str, caller: Option<&str>, chats: &[&str], ended: u32)
 /// What the list of `chat` holds, a line for each: `+` for what goes on, its key, and what it says.
 fn shown(chat: &str, rows: &[Row], runs: &[Listed], cx: &mut TestAppContext) -> Vec<String> {
     cx.update(|_| {
-        let rows: Vec<&Row> = rows.iter().collect();
-        let mut all = chats_and_runs(chat, &rows, runs);
+        let began = rows.iter().filter(|row| row.started_by.is_some());
+        let began: Vec<&Row> = began.collect();
+        let find = |id: &str| rows.iter().find(|row| row.id == id);
+        let mut all = chats_and_runs(chat, &began, runs, find);
         all.sort_by(newest);
         let line = |one: &Entry| {
             let key = one.what.key();

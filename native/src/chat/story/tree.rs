@@ -37,6 +37,7 @@ pub struct Leaf {
     draw: Draws,
     says: Option<Texts>,
     whole: bool,
+    told_of_work: bool,
     words: bool,
     goes_on: bool,
     text: Option<SharedString>,
@@ -73,6 +74,7 @@ pub fn leaf(
         draw: Rc::new(move |window, cx| draw(own(), window, cx)),
         says: None,
         whole: false,
+        told_of_work: false,
         words: false,
         goes_on: false,
         text: None,
@@ -229,6 +231,12 @@ impl Leaf {
         self.whole = true;
         self
     }
+
+    /// Its version tells what is open of it, and what its calls returned (`Piece::told_of_work`).
+    pub fn told_of_work(mut self) -> Self {
+        self.told_of_work = true;
+        self
+    }
 }
 
 impl Node {
@@ -302,6 +310,7 @@ impl Leaf {
         piece.slides = self.of.as_ref().is_none_or(|of| of.slides);
         piece.words = self.words || self.of.as_ref().is_some_and(|of| of.words);
         piece.goes_on = self.goes_on;
+        piece.told_of_work = self.told_of_work;
         (piece.text, piece.begins) = match (self.text, &self.of) {
             (None, Some(of)) => (of.text.clone(), of.begins),
             (text, _) => (text.clone(), text.is_some()),

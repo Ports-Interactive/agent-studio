@@ -44,8 +44,9 @@ use std::{
 /// The lines as they were laid out last.
 #[derive(Clone)]
 pub struct Shown {
-    /// Which laying out of them it is.
-    pub serial: u64,
+    /// How often another board than the one before took over, as the lists' own does once a drag is over: what the
+    /// lines tell of it is known of them anew.
+    pub boards: u64,
     /// Where each lies, with the blank room there is among them, and how high they are with it.
     pub lines: Rc<Vec<Placed>>,
     pub height: f32,
@@ -163,7 +164,7 @@ impl List {
             stage: stage.clone(),
             laid_with: None,
             shown: Rc::new(Shown {
-                serial: 0,
+                boards: 0,
                 lines: Rc::default(),
                 height: 0.,
                 scope: Scope::Active,

@@ -75,6 +75,7 @@ pub fn mini(of: &Of, pull: &Rc<Pull>, now: Millis) -> El {
     el("button.pr-mini")
         .class(pull.state.word())
         .key(SharedString::from(format!("pull/{}", pull.number)))
+        .leads(&pull.url)
         .says(format!("Pull request {}, {says}", pull.title))
         .child(mark(pull, 15.))
         .child(el("span.name").child(el("span").child(pull.title.clone())))

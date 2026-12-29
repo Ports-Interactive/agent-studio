@@ -165,6 +165,7 @@ fn begin(
     // Active begins empty with each start of the app, once its chats are read.
     let ready = sidebar::begin(cx);
     composer::follow_queues(cx);
+    window::draws_news_in_turns(cx);
     customize::begin(cx);
     let (changed, mut heard) = mpsc::unbounded();
     let updates = Updates::new(&core, move |status| {

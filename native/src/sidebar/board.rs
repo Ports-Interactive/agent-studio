@@ -71,6 +71,8 @@ struct Inputs {
 #[derive(Clone, Default)]
 pub struct Board {
     seen: HashMap<SharedString, Seen>,
+    /// The number of the last change of a chat it read.
+    read_to: u64,
     by: Inputs,
     pub groups: Groups,
     /// The folders of Active as one list, whichever computer each is on, by the places of its section and
@@ -120,9 +122,10 @@ impl Board {
         let settings = workspace.settings();
         let now = cx.now();
         let nests = look::settings(cx).subchats != "off";
-        let changed = self.read(workspace.rows());
-        let hidden = workspace.rows().filter(|row| workflows::owns(&row.id, cx));
-        let hidden = hidden.map(|row| row.id.clone()).collect();
+        let changed = self.read(workspace);
+        let hidden = workflows::owned(cx).iter();
+        let hidden = hidden.filter(|id| workspace.row(id).is_some());
+        let hidden = hidden.cloned().collect();
         let mut drafts: Vec<_> = model
             .next
             .read(cx)
@@ -168,11 +171,10 @@ impl Board {
 
     /// Reads the chats that changed since the last look. Answers whether one did in what groups go
     /// by.
-    fn read<'a>(&mut self, rows: impl Iterator<Item = &'a Row> + Clone) -> bool {
+    fn read(&mut self, workspace: &Workspace) -> bool {
         let mut changed = false;
-        let mut count = 0;
-        for row in rows.clone() {
-            count += 1;
+        let all = workspace.all();
+        for row in all.changed_since(std::mem::replace(&mut self.read_to, all.changes())) {
             let known = self.seen.get_mut(&row.id);
             let Some(seen) = known else {
                 changed = true;
@@ -199,10 +201,9 @@ impl Board {
                 || before.settings.connection_id != after.settings.connection_id;
             *seen = is;
         }
-        if count != self.seen.len() {
+        if all.len() != self.seen.len() {
             changed = true;
-            let left: HashSet<&str> = rows.map(|row| row.id.as_ref()).collect();
-            self.seen.retain(|id, _| left.contains(id.as_ref()));
+            self.seen.retain(|id, _| all.holds(id));
         }
         changed
     }
@@ -303,8 +304,8 @@ impl Board {
             let mut waits = snoozed.iter().filter(|own| own.1 == Standing::Snoozed);
             waits.any(|own| own.0 == *id)
         };
-        let mut reset: Vec<(Millis, &Row)> = workspace
-            .rows()
+        let limited = workspace.all().limited();
+        let mut reset: Vec<(Millis, &Row)> = limited
             .filter(|row| row.archived)
             .filter_map(|row| Some((limits::held_until(row)?, row)))
             .filter(|(_, row)| !self.hidden.contains(&row.id))

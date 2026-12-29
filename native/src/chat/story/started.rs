@@ -35,8 +35,9 @@ fn started_by(of: &Of, cx: &App) -> Vec<SharedString> {
         return Vec::new();
     };
     let workspace = cx.model().workspace.read(cx);
-    let mut started: Vec<&Row> = workspace
-        .rows()
+    let all = workspace.all();
+    let mut started: Vec<&Row> = all
+        .started()
         .filter(|row| {
             let by = row.started_by.as_ref();
             by.is_some_and(|by| by.chat_id == of.chat_id && by.run_id.as_ref() == Some(&run))

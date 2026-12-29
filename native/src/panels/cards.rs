@@ -6,7 +6,7 @@ use crate::{
     format,
     kit::{El, Press, el, icon},
     model::{Block, HasModel, Message, Place, PublishedArtifact, ScreenCard},
-    panel::pulls,
+    panel::{Pulls, pulls},
     text::{
         artifacts::{Artifact, Fence, Language, of_message},
         marked::{Kind, lex},
@@ -93,15 +93,12 @@ pub fn card(of: &Of, id: &str, cx: &mut App) -> Option<Piece> {
     let revision = Found::shown(message, id)?.artifact.revision;
     let (of, id) = (of.clone(), SharedString::from(id.to_owned()));
     let key = of.key(format!("artifact/{id}"));
-    Some(Piece::new(
-        key.clone(),
-        revision.unwrap_or_default(),
-        move |_, cx| {
-            let found = of.read(cx).and_then(|message| Found::shown(message, &id));
-            let card = found.map(|found| written(key.clone(), found));
-            card.unwrap_or_else(|| el("div")).into_any_element()
-        },
-    ))
+    let card = Piece::new(key.clone(), revision.unwrap_or_default(), move |_, cx| {
+        let found = of.read(cx).and_then(|message| Found::shown(message, &id));
+        let card = found.map(|found| written(key.clone(), found));
+        card.unwrap_or_else(|| el("div")).into_any_element()
+    });
+    Some(card.slides())
 }
 
 /// The claude.ai artifact a reply published or opened: it opens beside the chat, in the window's own
@@ -178,6 +175,9 @@ fn following(message: &Message) -> Vec<Artifact> {
 
 /// The cards of the pages, screens and pull requests a reply made that its answer does not place itself.
 pub fn cards(of: &Of, cx: &mut App) -> Vec<(Made, Piece)> {
+    let in_window = SidePanels::of(cx).read(cx).shows_sites;
+    let makes = |message: &Message| message.tools().any(pulls::makes_one);
+    let pulls = of.read(cx).is_some_and(makes).then(|| Pulls::of(cx));
     let Some(message) = of.read(cx) else {
         return Vec::new();
     };
@@ -187,14 +187,9 @@ pub fn cards(of: &Of, cx: &mut App) -> Vec<(Made, Piece)> {
         false => following(message),
     };
     let (pages, screens) = (message.published_artifacts.clone(), message.screens.clone());
-    let in_window = SidePanels::of(cx).read(cx).shows_sites;
-    let pulls = {
-        let chat = of.chat.clone();
-        let message = chat.read(cx).message(&of.message).cloned();
-        message.map_or(Vec::new(), |message| {
-            pulls::made_by(&of.chat_id, &message, cx)
-        })
-    };
+    // Read where it is: a reply can hold thousands of calls, and is made again with whatever arrives for one.
+    let pulls = pulls.map(|own| pulls::made_by(&of.chat_id, message, own.read(cx)));
+    let pulls = pulls.unwrap_or_default();
     let mut cards = Vec::new();
     for page in pages {
         let key = of.key(format_args!("page/{}", page.id));
@@ -204,7 +199,8 @@ pub fn cards(of: &Of, cx: &mut App) -> Vec<(Made, Piece)> {
             Made::Page,
             Piece::new(key, version, move |_, _| {
                 page_card(name.clone(), &of, &page, in_window).into_any_element()
-            }),
+            })
+            .slides(),
         ));
     }
     for screen in screens {
@@ -215,7 +211,8 @@ pub fn cards(of: &Of, cx: &mut App) -> Vec<(Made, Piece)> {
             Made::Screen,
             Piece::new(key, version, move |_, _| {
                 screen_card(name.clone(), &screen).into_any_element()
-            }),
+            })
+            .slides(),
         ));
     }
     for pull in pulls {
@@ -227,7 +224,8 @@ pub fn cards(of: &Of, cx: &mut App) -> Vec<(Made, Piece)> {
             Made::Pull,
             Piece::new(key, version, move |_, _| {
                 pulls::card(name.clone(), &chat, &pull).into_any_element()
-            }),
+            })
+            .slides(),
         ));
     }
     for artifact in artifacts {
@@ -238,7 +236,8 @@ pub fn cards(of: &Of, cx: &mut App) -> Vec<(Made, Piece)> {
             Made::Page,
             Piece::new(key, version, move |_, _| {
                 written(name.clone(), Found::written(artifact.clone())).into_any_element()
-            }),
+            })
+            .slides(),
         ));
     }
     cards

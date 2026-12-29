@@ -11,7 +11,7 @@ use crate::{
     chat::Of,
     model::{Model, Told},
 };
-use gpui_kit::{App, AppContext as _, Entity, Global, SharedString};
+use gpui_kit::{App, AppContext as _, Entity, EntityId, Global, SharedString};
 use std::collections::HashMap;
 
 /// What is open of one message.
@@ -23,6 +23,9 @@ struct Left {
     /// how often what shows by itself did.
     arrived: u64,
     came: u64,
+    /// How often something arrived that the entry of a call alone shows, by the call, and of all of them.
+    brought: HashMap<SharedString, u64>,
+    all_brought: u64,
     /// Whether each thing is open, by the part of the message it is in and its name there. What
     /// was closed stays known: a Work history can begin open.
     open: HashMap<SharedString, HashMap<SharedString, bool>>,
@@ -61,6 +64,13 @@ pub fn opened(cx: &mut App) -> Entity<Opened> {
     opened
 }
 
+/// What tells of everything that is opened and of all that arrives, in whichever message: whoever goes by
+/// `generation_of` hears of what concerns it by that.
+pub fn told_of(cx: &App) -> impl Iterator<Item = EntityId> + use<> {
+    let opened = cx.try_global::<Kept>().map(|Kept(own)| own.entity_id());
+    opened.into_iter().chain(super::outputs::id(cx))
+}
+
 fn known<'a>(message: &str, cx: &'a App) -> Option<&'a Left> {
     let Kept(opened) = cx.try_global::<Kept>()?;
     opened.read(cx).messages.get(message)
@@ -70,6 +80,14 @@ fn known<'a>(message: &str, cx: &'a App) -> Option<&'a Left> {
 /// the message itself holds.
 pub fn generation(id: &str, cx: &App) -> u64 {
     known(id, cx).map_or(0, |left| left.generation)
+}
+
+/// The same for an entry of these `calls`: it moves with what they returned, and not with what any other did.
+pub fn generation_of<'a>(id: &str, calls: impl Iterator<Item = &'a str>, cx: &App) -> u64 {
+    known(id, cx).map_or(0, |left| {
+        let own = calls.filter_map(|call| left.brought.get(call));
+        left.generation - left.all_brought + own.sum::<u64>()
+    })
 }
 
 /// How often its reader opened or closed something in the message `id`, or something they opened arrived.
@@ -120,6 +138,19 @@ pub fn moved(of: &Of, cx: &mut App) {
 /// Something the message shows by itself did: nobody opened that, whatever was pressed before.
 pub fn comes(of: &Of, cx: &mut App) {
     change(of, cx, |left| left.came += 1);
+}
+
+/// What the call `call` of the message returned arrived, which its own entry alone shows: as `moved` where its reader
+/// opened that, and as `comes` where nobody did.
+pub fn brings(of: &Of, call: &SharedString, opened: bool, cx: &mut App) {
+    change(of, cx, |left| {
+        match opened {
+            true => left.arrived += 1,
+            false => left.came += 1,
+        }
+        *left.brought.entry(call.clone()).or_default() += 1;
+        left.all_brought += 1;
+    });
 }
 
 /// Opens all there is in the work of a message, and its files under it.
@@ -179,6 +210,24 @@ mod tests {
             comes(&of, cx);
             assert_eq!((generation("reply", cx), arrived("reply", cx)), (4, 1));
             assert_eq!((opens("reply", cx), came("reply", cx)), (3, 1));
+            // What a call returned is counted as those are, and moves the entry of that call alone.
+            let entry =
+                |call: &'static str, cx: &App| generation_of("reply", [call].into_iter(), cx);
+            let before = [entry("a", cx), entry("b", cx)];
+            brings(&of, &"a".into(), false, cx);
+            brings(&of, &"a".into(), true, cx);
+            assert_eq!([entry("a", cx), entry("b", cx)], [before[0] + 2, before[1]]);
+            let all = (
+                generation("reply", cx),
+                arrived("reply", cx),
+                came("reply", cx),
+            );
+            assert_eq!(all, (6, 2, 2));
+            set_open(&of, &part, &name, true, cx);
+            assert_eq!(
+                [entry("a", cx), entry("b", cx)],
+                [before[0] + 3, before[1] + 1]
+            );
             let workspace = cx.model().workspace.clone();
             workspace.update(cx, |workspace, cx| {
                 workspace.remove_chats(&["chat".into()], cx)

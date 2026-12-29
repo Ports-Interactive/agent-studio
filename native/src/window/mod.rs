@@ -145,6 +145,27 @@ impl Studio {
     }
 }
 
+/// Has what goes on by itself, in other chats above all, drawn a little at a time while something moves in the window
+/// (`App::tell_as_news`). None of these tells of where its user goes or what they open there, which shows at once, and
+/// of which assistive technology hears at once.
+pub fn draws_news_in_turns(cx: &mut App) {
+    let (model, watch) = (cx.model().clone(), sidebar::pending_watch(cx));
+    cx.tell_as_news(&model.workspace);
+    cx.tell_as_news(&model.replies);
+    cx.tell_as_news(&watch);
+    cx.tell_as_news(&model.accounts);
+    cx.tell_as_news(&model.background);
+    cx.tell_as_news(&model.reservations);
+    cx.tell_as_news(&model.resources);
+    cx.tell_as_news(&model.clock);
+    cx.tell_as_news(&model.flows);
+    cx.tell_as_news(&model.link);
+    cx.tell_as_news(&model.clis);
+    cx.tell_as_news(&model.cli_updates);
+    cx.tell_as_news(&model.sources);
+    cx.tell_at_once(&model.nav);
+}
+
 /// The keys that work whatever the window shows, web pages included (src/web/page.rs).
 pub fn bind_keys(cx: &mut App) {
     cx.on_action(|_: &ZoomIn, cx| look::step_zoom(Some(true), cx));
@@ -205,8 +226,10 @@ fn open_as(opening: Opening, cx: &mut App) -> Task<anyhow::Result<()>> {
         show: opening.shown,
         window_min_size: Some(size(px(SMALLEST.0), px(SMALLEST.1))),
         app_id: Some(IDENTIFIER.into()),
-        // One that stands beside the window its user is in moves as smoothly, as a page does.
+        // One that stands beside the window its user is in moves as smoothly, as a page does, and so does it all
+        // while the computer saves energy: GPUI has it at 30 frames a second then.
         inactive_frame_interval: None,
+        low_power_frame_interval: None,
         ..WindowOptions::default()
     };
     let made = Rc::new(RefCell::new(None));

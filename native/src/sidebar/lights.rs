@@ -456,7 +456,7 @@ fn told(id: &SharedString, what: For, cx: &mut App) -> Light {
     // Its agent goes on by itself as the chats it started end.
     if is_kept {
         let of_it = |row: &&Row| started::starter(row).is_some_and(|by| runs.contains(by));
-        let awaited = workspace.rows().filter(of_it);
+        let awaited = workspace.all().started().filter(of_it);
         let awaited: Vec<&Row> = awaited.filter(|row| watch::reports(row, cx)).collect();
         let why = match awaited[..] {
             [] => None,

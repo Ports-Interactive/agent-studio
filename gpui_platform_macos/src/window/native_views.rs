@@ -337,11 +337,13 @@ pub(super) unsafe fn attach(
         container.setHidden(true);
         container.addSubview(&view);
         let content_view: *mut AnyObject = msg_send![gpui_view, superview];
+        // Beneath the views that show: the app may show this one unseen, where it
+        // would take the pointer from them.
         let _: () = msg_send![
             content_view,
             addSubview: &*container,
             positioned: NSWindowOrderingMode::Below,
-            relativeTo: gpui_view
+            relativeTo: ptr::null::<AnyObject>()
         ];
         container
     };
@@ -574,6 +576,8 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
                     standing.setFrame(to_rect(placement.view));
                 }
                 round_corners(&container, &placement);
+                // The app may have shown it unseen until now.
+                container.setAlphaValue(1.);
                 container.setHidden(false);
             }
             None => {
@@ -583,8 +587,10 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
             }
         }
     }
+    // One view alone has its place as well: before those the app shows unseen, which would
+    // take the pointer from it, and what else lies behind the GPUI view.
     if let Some(mut stacking) = stacking
-        && stacking.front_to_back.len() > 1
+        && !stacking.front_to_back.is_empty()
     {
         // SAFETY: The GPUI view is live and in the content view, the comparison
         // function only reads `stacking`, which outlives the call, and sorting

@@ -1060,6 +1060,8 @@ pub struct App {
     pub(crate) reduce_motion: bool,
     /// What tells of news alone, which may wait while something moves.
     pub(crate) news: FxHashSet<EntityId>,
+    /// What assistive technology hears of at once, though something moves.
+    pub(crate) told_at_once: FxHashSet<EntityId>,
     /// Origin of the shared clock that phase-locks synced repeating animations.
     pub(crate) synced_animation_epoch: Instant,
     power_mode: PowerMode,
@@ -1180,6 +1182,7 @@ impl App {
                 cursor_hide_mode: CursorHideMode::default(),
                 reduce_motion: false,
                 news: FxHashSet::default(),
+                told_at_once: FxHashSet::default(),
                 synced_animation_epoch,
                 power_mode,
                 accessibility_force_disabled: false,
@@ -2122,6 +2125,12 @@ impl App {
     /// of them at once would have the window miss some.
     pub fn tell_as_news<T: 'static>(&mut self, entity: &Entity<T>) {
         self.news.insert(entity.entity_id());
+    }
+
+    /// Has assistive technology told of a window as `entity` changes, though something moves there, which it hears of
+    /// later otherwise: where its user is, by which the controls it knows there are those of something else from then on.
+    pub fn tell_at_once<T: 'static>(&mut self, entity: &Entity<T>) {
+        self.told_at_once.insert(entity.entity_id());
     }
 
     /// Returns the operating system's power mode, or [`PowerMode::Unknown`]

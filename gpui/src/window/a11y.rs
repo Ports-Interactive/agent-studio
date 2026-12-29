@@ -104,11 +104,12 @@ use crate::*;
 
 pub(crate) mod debug;
 
-use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
-use accesskit::{Action, NodeId, TreeUpdate};
+use crate::{App, Bounds, FocusId, Pixels, Point, SharedString, Window};
+use accesskit::{Action, NodeId, Role, TreeUpdate};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
+use std::mem;
 use std::ops::Range;
 use std::sync::{
     Arc,
@@ -131,12 +132,17 @@ pub(crate) struct ViewNodes {
     nodes: Range<usize>,
     /// Those of them that are children of the node the view lies in.
     children: SmallVec<[NodeId; 4]>,
+    /// How far it moved since, in frames nobody was told of.
+    moved: Point<Pixels>,
+    /// None of the views in it has yet to tell its own.
+    whole: bool,
 }
 
-/// Where the nodes of a view begin, while it is drawn.
+/// Where the nodes of a view begin, while it is drawn, and how many in the frame lacked theirs until then.
 pub(crate) struct ViewNodesStart {
     nodes: usize,
     children: usize,
+    lacking: usize,
 }
 
 /// What the last frame told, kept for the views the next one reuses.
@@ -178,6 +184,13 @@ pub(crate) struct A11y {
     /// At the end of the frame, we re-call [`Self::sync_active_flag`] to
     /// determine whether we should actually send the finished [`TreeUpdate`].
     active_this_frame: bool,
+    /// Whether something listens as this frame begins, though it may be told of a later one.
+    wanted_this_frame: bool,
+    /// Nobody is told of this frame, but of one after it: something moves in the window.
+    pub(crate) later: bool,
+    /// How many views in this frame have yet to tell what they are: they stay as they were drawn while nobody was told,
+    /// or only stand there until what takes their place can be seen.
+    pub(crate) lacking: usize,
     /// What is told now lies within something disabled (`Window::with_a11y_disabled`).
     pub(crate) within_disabled: bool,
     pub(crate) nodes: A11yNodeBuilder,
@@ -208,22 +221,36 @@ pub(crate) struct ToldBefore {
     active_descendant: Option<NodeId>,
 }
 
+/// The role of a node and what it is called.
+fn called(node: &accesskit::Node) -> (Role, String) {
+    (node.role(), node.label().unwrap_or_default().to_owned())
+}
+
 impl ViewNodes {
-    /// These, which were told again with those of the view around them: `from`, which are `to` now.
-    /// None where not all of those were.
-    pub(crate) fn told_with(&self, from: &Range<usize>, to: &Self) -> Option<Self> {
-        let is_whole = from.len() == to.nodes.len();
+    /// These, which were told again with those of the view around them: `from` what frame and place, which are `to`
+    /// now. None where not all of those were.
+    pub(crate) fn told_with(&self, from: &(u64, Range<usize>), to: &Self) -> Option<Self> {
+        let (frame, from) = from;
+        let is_whole = self.frame == *frame && from.len() == to.nodes.len();
         let is_within = from.start <= self.nodes.start && self.nodes.end <= from.end;
         let moved = |at: usize| at - from.start + to.nodes.start;
         (is_whole && is_within).then(|| Self {
             frame: to.frame,
             nodes: moved(self.nodes.start)..moved(self.nodes.end),
             children: self.children.clone(),
+            moved: to.moved,
+            whole: self.whole,
         })
     }
 
-    pub(crate) fn nodes(&self) -> Range<usize> {
-        self.nodes.clone()
+    /// The frame they were told in, and where among its nodes they are.
+    pub(crate) fn told_in(&self) -> (u64, Range<usize>) {
+        (self.frame, self.nodes.clone())
+    }
+
+    /// It moves with the view around it, which has nothing to tell yet itself.
+    pub(crate) fn moves(&mut self, by: Point<Pixels>) {
+        self.moved += by;
     }
 }
 
@@ -237,6 +264,9 @@ impl A11y {
             force_disabled,
             active_flag,
             active_this_frame: false,
+            wanted_this_frame: false,
+            later: false,
+            lacking: 0,
             within_disabled: false,
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
@@ -277,7 +307,13 @@ impl A11y {
     /// See the docs for [`Self::active_flag`] and [`Self::active_this_frame`]
     /// for more commentary.
     pub(crate) fn sync_active_flag(&mut self) {
-        self.active_this_frame = self.is_enabled() && self.active_flag.load(Ordering::SeqCst);
+        self.wanted_this_frame = self.is_enabled() && self.active_flag.load(Ordering::SeqCst);
+        self.active_this_frame = self.wanted_this_frame && !self.later;
+    }
+
+    /// Whether something listens, be it told of this frame or of a later one.
+    pub(crate) fn is_wanted(&self) -> bool {
+        self.wanted_this_frame
     }
 
     pub(crate) fn is_enabled(&self) -> bool {
@@ -341,6 +377,7 @@ impl A11y {
     /// Clear per-frame state and push the root node to start a new frame.
     pub(crate) fn begin_frame(&mut self) {
         self.frame += 1;
+        self.lacking = 0;
         self.last = LastFrame {
             nodes: std::mem::take(&mut self.nodes.told),
             focus: self.nodes.focus,
@@ -363,6 +400,7 @@ impl A11y {
                 .nodes_stack
                 .last()
                 .map_or(0, |node| node.children().len()),
+            lacking: self.lacking,
         })
     }
 
@@ -375,6 +413,8 @@ impl A11y {
             frame: self.frame,
             nodes: start.nodes..self.nodes.all_nodes.len(),
             children: children.iter().copied().collect(),
+            moved: Point::default(),
+            whole: self.lacking == start.lacking,
         })
     }
 
@@ -433,32 +473,70 @@ impl A11y {
         }
         self.nodes.focus = before.focus;
         self.nodes.active_descendant = before.active_descendant;
+        self.lacking = before.start.lacking;
     }
 
-    /// Whether a view that told `nodes` can be reused: they are still here to be told again, or
-    /// nobody listens.
+    /// Whether a view that told `nodes` can be reused: all of them are still here to be told again,
+    /// or nobody listens.
     pub(crate) fn can_retell(&self, nodes: Option<&ViewNodes>) -> bool {
-        !self.is_active() || nodes.is_some_and(|nodes| nodes.frame + 1 == self.frame)
+        !self.is_active() || nodes.is_some_and(|nodes| nodes.whole && self.holds(nodes))
     }
 
-    /// Tells again what a view that is reused told in the last frame. Focus moving draws every view
-    /// anew, so what of it had the focus still has it.
-    pub(crate) fn retell(&mut self, view: Option<ViewNodes>) -> Option<ViewNodes> {
+    /// Whether the last frame told these.
+    fn holds(&self, nodes: &ViewNodes) -> bool {
+        nodes.frame + 1 == self.frame
+    }
+
+    /// Something in this frame has yet to tell what it is, for which nobody is told of the window.
+    pub(crate) fn lacks(&mut self) {
+        self.lacking += usize::from(self.is_active());
+    }
+
+    /// Tells again what a view that is reused told in the last frame, which lies `by` so much elsewhere now, in a
+    /// window of that `scale`. One that told nothing then has yet to. Focus moving draws every view anew, so what of it
+    /// had the focus still has it.
+    pub(crate) fn retell(
+        &mut self,
+        view: Option<ViewNodes>,
+        by: Point<Pixels>,
+        scale: f32,
+    ) -> Option<ViewNodes> {
+        let Some(mut view) = view.filter(|view| !self.is_active() || self.holds(view)) else {
+            self.lacks();
+            return None;
+        };
+        view.moved += by;
         if !self.is_active() {
-            return view;
+            return Some(view);
         }
-        let view = view?;
+        let by = view.moved;
+        let moved = by.map(|by| f64::from(by.0 * scale));
         let start = self.begin_view();
+        if !view.whole {
+            // Those in it that told theirs are told again, or each frame would lose what the one before came to.
+            self.lacks();
+        }
         for at in view.nodes {
-            let (id, node) = self.last.nodes[at].clone();
+            let (id, mut node) = self.last.nodes[at].clone();
             if !self.nodes.can_push(id) {
                 continue;
+            }
+            if by != Point::default()
+                && let Some(bounds) = node.bounds()
+            {
+                node.set_bounds(accesskit::Rect {
+                    x0: bounds.x0 + moved.x,
+                    y0: bounds.y0 + moved.y,
+                    x1: bounds.x1 + moved.x,
+                    y1: bounds.y1 + moved.y,
+                });
             }
             self.nodes.all_nodes.push((id, node));
             if let Some(focus_id) = self.last.focus_ids.remove(&id) {
                 self.focus_ids.insert(id, focus_id);
             }
-            if let Some(bounds) = self.last.node_bounds.remove(&id) {
+            if let Some(mut bounds) = self.last.node_bounds.remove(&id) {
+                bounds.origin += by;
                 self.node_bounds.insert(id, bounds);
             }
             if let Some(listeners) = self.last.action_listeners.remove(&id) {
@@ -483,8 +561,30 @@ impl A11y {
         self.end_view(start)
     }
 
-    /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
-    pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> TreeUpdate {
+    /// The last tree is that which assistive technology was handed.
+    pub(crate) fn is_handed_over(&mut self) {
+        self.debug.is_handed_over();
+    }
+
+    /// What assistive technology knows the node `id` as: its role and what it is called, by the tree it was handed
+    /// last.
+    pub(crate) fn known_as(&self, id: NodeId) -> Option<(Role, String)> {
+        self.debug.known(id).map(called)
+    }
+
+    /// Whether the last frame has the same there, be it told of that or not.
+    pub(crate) fn is_still(&self, id: NodeId, known: &Option<(Role, String)>) -> bool {
+        let is = self.nodes.told.iter().find(|(own, _)| *own == id);
+        id == ROOT_NODE_ID || is.map(|(_, node)| called(node)) == *known
+    }
+
+    /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter: none while something in it has yet to
+    /// tell what it is, for which more frames follow.
+    pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> Option<TreeUpdate> {
+        if self.lacking > 0 {
+            self.nodes.keep();
+            return None;
+        }
         let update = self.nodes.finalize();
         self.debug.capture(
             &update,
@@ -495,7 +595,7 @@ impl A11y {
         );
         #[cfg(debug_assertions)]
         self.debug.capture_node_info(&self.nodes.node_info);
-        update
+        Some(update)
     }
 
     pub(crate) fn debug_tree_json(&self) -> Option<String> {
@@ -748,6 +848,11 @@ impl A11yNodeBuilder {
         self.focus = Some(id);
     }
 
+    /// Keeps the nodes of a frame that is told of with the next, for the views that reuses.
+    fn keep(&mut self) {
+        self.told = mem::take(&mut self.all_nodes);
+    }
+
     fn finalize(&mut self) -> TreeUpdate {
         // Stack should contain only the root node
         debug_assert_eq!(self.ids_stack.len(), 1);
@@ -847,7 +952,7 @@ mod tests {
     // Import specific items rather than glob-importing `super`, which would pull
     // in gpui's own `test` attribute macro and shadow the standard one.
     use super::{A11y, A11yNodeBuilder, ROOT_NODE_ID};
-    use crate::FocusId;
+    use crate::{Bounds, FocusId, Pixels, Point};
     use accesskit::{NodeId, Role};
     use std::sync::{Arc, atomic::AtomicBool};
 
@@ -881,7 +986,7 @@ mod tests {
         a11y.nodes.pop();
         let mut view = a11y.end_view(start);
         a11y.nodes.push_leaf(after, test_node());
-        let drawn = a11y.end_frame(Default::default());
+        let drawn = a11y.end_frame(Default::default()).unwrap();
         assert_eq!(drawn.focus, own);
 
         // However often it is reused, whatever is drawn before it.
@@ -890,10 +995,10 @@ mod tests {
             assert!(a11y.can_retell(view.as_ref()));
             a11y.nodes.push_leaf(NodeId(extra), test_node());
             a11y.nodes.push_leaf(before, test_node());
-            view = a11y.retell(view);
+            view = a11y.retell(view, Point::default(), 1.);
             a11y.nodes.push_leaf(after, test_node());
             assert!(a11y.focus_ids.contains_key(&own));
-            let reused = a11y.end_frame(Default::default());
+            let reused = a11y.end_frame(Default::default()).unwrap();
             assert_eq!(reused.focus, own);
             let mut expected = shape(&drawn);
             expected.push((extra, vec![]));
@@ -907,6 +1012,83 @@ mod tests {
         a11y.begin_frame();
         assert!(!a11y.can_retell(view.as_ref()));
         assert!(!a11y.can_retell(None));
+    }
+
+    /// What moved while nobody was told is told where it came to, and what was drawn meanwhile, or what missed a frame,
+    /// has yet to: nothing is told of the window until it did, nor are those around it to be reused as if they were
+    /// told, though what else is in them stays so however often they are.
+    #[test]
+    fn test_what_nobody_was_told_of_is_told_before_the_tree_goes_out() {
+        let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
+        let (around, own, beside) = (NodeId(1), NodeId(2), NodeId(3));
+        let at = |x: f64| accesskit::Rect::new(x, 0., x + 10., 10.);
+        let draws = |a11y: &mut A11y| {
+            let start = a11y.begin_view();
+            let mut node = test_node();
+            node.set_bounds(at(0.));
+            if a11y.is_active() {
+                a11y.nodes.push_leaf(own, node);
+                a11y.node_bounds.insert(own, Bounds::default());
+            }
+            a11y.end_view(start)
+        };
+        a11y.sync_active_flag();
+        a11y.begin_frame();
+        let mut view = draws(&mut a11y);
+        assert!(a11y.end_frame(Default::default()).is_some());
+        // Two frames nobody is told of, in which it moved.
+        a11y.later = true;
+        a11y.sync_active_flag();
+        assert!(a11y.is_wanted() && !a11y.is_active());
+        let by = Point {
+            x: Pixels(3.),
+            y: Pixels(0.),
+        };
+        for _ in 0..2 {
+            assert!(a11y.can_retell(view.as_ref()));
+            view = a11y.retell(view, by, 2.);
+        }
+        a11y.later = false;
+        a11y.sync_active_flag();
+        a11y.begin_frame();
+        view = a11y.retell(view, by, 2.);
+        assert_eq!(a11y.node_bounds[&own].origin.x, Pixels(9.));
+        let update = a11y.end_frame(Default::default()).unwrap();
+        let told = update.nodes.iter().find(|(id, _)| *id == own).unwrap();
+        assert_eq!(told.1.bounds(), Some(at(18.)));
+        // One that was drawn while nobody was told, and one that stayed out of a frame.
+        a11y.begin_frame();
+        a11y.end_frame(Default::default());
+        for missed in [None, view] {
+            a11y.begin_frame();
+            let start = a11y.begin_view();
+            a11y.nodes.push(around, test_node());
+            a11y.nodes.push_leaf(beside, test_node());
+            assert!(a11y.retell(missed, by, 2.).is_none());
+            a11y.nodes.pop();
+            let mut half = a11y.end_view(start);
+            assert!(a11y.end_frame(Default::default()).is_none());
+            for _ in 0..2 {
+                a11y.begin_frame();
+                assert!(!a11y.can_retell(half.as_ref()));
+                half = a11y.retell(half, Point::default(), 2.);
+                assert!(a11y.nodes.has_node(beside));
+                assert!(a11y.end_frame(Default::default()).is_none());
+            }
+        }
+        // What was laid out for nothing, and is discarded, keeps nobody waiting.
+        a11y.begin_frame();
+        let start = a11y.begin_view();
+        a11y.nodes.push(around, test_node());
+        let before = a11y.told_before();
+        assert!(a11y.retell(None, by, 2.).is_none());
+        a11y.take_back(before);
+        assert!(draws(&mut a11y).is_some());
+        a11y.nodes.pop();
+        let whole = a11y.end_view(start);
+        assert!(a11y.end_frame(Default::default()).is_some());
+        a11y.begin_frame();
+        assert!(a11y.can_retell(whole.as_ref()));
     }
 
     #[test]
@@ -928,7 +1110,7 @@ mod tests {
         a11y.read_in_order(&mut parts);
         a11y.nodes.push_leaf(NodeId(8), test_node());
         a11y.nodes.pop();
-        let update = a11y.end_frame(Default::default());
+        let update = a11y.end_frame(Default::default()).unwrap();
         assert_eq!(shape(&update)[1], (1, vec![2, 3, 4, 5, 6, 7, 8]));
     }
 
@@ -954,7 +1136,7 @@ mod tests {
             }
         }
         a11y.nodes.pop();
-        let update = a11y.end_frame(Default::default());
+        let update = a11y.end_frame(Default::default()).unwrap();
         assert_eq!(update.focus, tried);
         let expected = [
             (0, vec![1]),
@@ -1219,7 +1401,7 @@ mod tests {
         a11y.nodes.pop(); // c
         a11y.nodes.pop(); // b
 
-        let update = a11y.end_frame(Default::default());
+        let update = a11y.end_frame(Default::default()).unwrap();
         assert_eq!(update.focus, a);
     }
 }

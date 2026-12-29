@@ -129,45 +129,57 @@ mod windows {
 #[cfg(not(windows))]
 mod other {
     use gpui_kit::{Context, Window};
-    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::{
+        collections::BTreeMap,
+        sync::{Mutex, MutexGuard, PoisonError},
+    };
 
-    /// The window that can be seen and the one the keyboard goes to, or 0 for none.
-    static SEEN: AtomicIsize = AtomicIsize::new(0);
-    static IN_FRONT: AtomicIsize = AtomicIsize::new(0);
+    /// How a window was last.
+    #[derive(Clone, Copy, Default)]
+    struct Stands {
+        seen: bool,
+        in_front: bool,
+    }
 
-    /// Keeps that `own` is so now, or no longer is.
-    fn tell(place: &AtomicIsize, own: isize, is: bool) {
-        if is {
-            place.store(own, Ordering::SeqCst);
-        } else {
-            let _ = place.compare_exchange(own, 0, Ordering::SeqCst, Ordering::SeqCst);
-        }
+    /// Those that are open, by their numbers. One is built beside another before that goes (window/mod.rs).
+    static OPEN: Mutex<BTreeMap<isize, Stands>> = Mutex::new(BTreeMap::new());
+
+    fn open() -> MutexGuard<'static, BTreeMap<isize, Stands>> {
+        OPEN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn of(window: isize) -> Stands {
+        open().get(&window).copied().unwrap_or_default()
     }
 
     /// The number of a window that was just opened, and has what becomes of it told from now on.
     pub fn follow<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Option<isize> {
         let own = super::system::number(window)?;
         let tells = move |window: &Window| {
-            tell(&SEEN, own, window.is_visible());
-            tell(&IN_FRONT, own, window.is_window_active());
+            let stands = Stands {
+                seen: window.is_visible(),
+                in_front: window.is_window_active(),
+            };
+            open().insert(own, stands);
         };
         tells(window);
         cx.observe_window_visibility(window, move |_, _, window, _| tells(window))
             .detach();
         cx.observe_window_activation(window, move |_, window, _| tells(window))
             .detach();
+        cx.on_release(move |_, _| _ = open().remove(&own)).detach();
         Some(own)
     }
 
     /// Whether the window is in front with the keyboard, in the app that is.
     pub fn in_front(window: isize) -> bool {
-        IN_FRONT.load(Ordering::SeqCst) == window
+        of(window).in_front
     }
 
     /// Whether anybody can see some of the window: it is not hidden, in the Dock or beneath others, and the
     /// display is on.
     pub fn shown(window: isize) -> bool {
-        SEEN.load(Ordering::SeqCst) == window
+        of(window).seen
     }
 }
 

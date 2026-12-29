@@ -1,5 +1,31 @@
 # Verification — 2026-09-08
 
+## A new chat in a worktree shows as it is sent, on 2.0 — 2026-12-29
+
+The user, on 2026-12-28: "When creating a worktree or a chat, can it be immediate, so it feels more responsive? (you can still create the worktree in the background, and just show it as loading (doesn't even need to show a special status, it should be similar to the booting up a new session))"
+
+- Before: a press on Send asked the folder's computer for the worktree, and the message stood in its box under "Making the worktree…" until git was done, seconds for a small repository and minutes for one of many GB.
+- Now: beside a folder's branches its computer tells where a chat's worktree goes (`apart`), and the window knows what it is called. So the chat has its folder and its worktree from the first moment, and is saved, synced and sent as every other. Its reply has the worktree made before its CLI starts, and looks like any reply whose CLI starts ([WORKTREES.md](WORKTREES.md), The chat shows at once). The page does the same, so the Viewer does too for a computer of this version.
+- In the real window, on a desktop nobody sees, with real Claude replies (Haiku) and a repository whose checkout is made to take six seconds, or eighteen where a second chat joins (`scripts/native-worktree-smoke.mjs`, new):
+  - The window had the chat as the button of the mouse was let go, and the check saw it 40 ms later, one with no worktree after 205: a look takes it 40 ms or more. The worktree was there after 6.8 s, the reply worked in it, and the folder stayed on `main`.
+  - A chat stopped after half a second went on in the worktree that was made meanwhile. A second chat on the branch of another was there 0.3 s after its press, with git still at that worktree, and both replies worked in it.
+  - The app was ended in the middle of a checkout, and the worktree was whole for the chat after the next start. One git could not check out said so in its reply, and Try again made it. A chat deleted while its worktree was made left neither folder nor branch.
+- Faults of before that came to light, and are mended with it:
+  - Moving a chat to a worktree twice, by a second press or from another device, could remove the finished one.
+  - A worktree was removed under the reply of another chat that worked in it, and one that was to go with the app's next start took along what had been written in it since.
+  - A message sent while its chat's worktree was being removed worked in a folder that went.
+- Tests: the core has 71 of worktrees, 34 of them new and most with a real git. They go through what a chat's own can meet: each state of its record, git ended half way, a second chat on its branch, a reply and a removal by turns, somebody else's folder in its place. Four more run in a real Ubuntu of WSL. The five safeguards of a worktree's folder were left out in turn, and one test failed for each.
+- GPT-6.3 Astra reviewed it at max reasoning, from the user's words and the diff. A first design, in which the window held a chat back until its computer said where it works, was given up after two looks with 38 faults, nearly all in what a chat can do in the meantime. This one had ten looks. The first three found 42 faults, the next six 28 more, ever rarer and mostly in the mends of the look before, and the last found none.
+- Left as they are:
+  - The first new chat in a folder since the window opened waits for the reading of its repository, some tenths of a second, if it is sent before that is there.
+  - What cannot be made, as for want of room, says so in the reply of its chat, with Try again. The message is no longer in the box of a new chat then, where another branch could be chosen for it.
+  - A worktree reached by hand through its real path, where the folder for worktrees is a link, is not known to be in use, and a turn a waiting CLI begins by itself does not keep a worktree that was to go with the next start. Either loses work only after a deletion with work agreed to be lost that a program held up, and a restart.
+  - Two devices that act on one worktree within the same moment, as one that deletes a chat while the other puts the folder on its branch.
+  - Older: 2.0's window does not have worktrees removed no chat works in as it starts, nor what deleted chats hold of reservations, as 1.x's page does (`prune_worktrees`, `prune_leases`).
+- Mine, not confirmed: Stop leaves the worktree that is being made to the chat's next message; Compare's runs, Move to a worktree and a folder that is put on another branch wait as before, the last since it may have a question; 1.x's stable release has none of it.
+- Checks before the push, on Windows 11 beside other chats' builds: the core's 1,727 tests, as 1.x and as the window has it, with 118 opt-in ones left out; the window's 2,271, with 25 left out; Clippy with warnings denied on all of `src-tauri`, on every target of `native`, with the speed check and for `aarch64-apple-darwin`; `cargo fmt --check`; 1,959 unit tests; the 27 browser tests of worktrees, after all 787 had passed on a version before the last mends; and in real windows `native-reply-smoke` and `native-window-smoke` as well.
+- Not exercised: the app on a Mac, where only the shell line that looks for programs at work in a folder was tried (macOS 26.6.2: found, and gone after, in 0.13 s), a real phone through the relay, and an app of before on another device.
+
 ## A workflow's chat is as wide as its panel, on 2.0 — 2026-12-28
 
 Found while Templates came beside + (below) and told with it: where a workflow's chat stands beside its graph, its message box was wider than its column, so that Send was cut off. The user, asked whether to fix that next: "Yes".

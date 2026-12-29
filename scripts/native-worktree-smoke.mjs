@@ -142,6 +142,14 @@ try {
   failed = () => picture('failed');
   const shows = async (text) => (await window.parts(/./, text)).some(({ width }) => width);
   const label = (text) => new RegExp(text.slice(0, 40).replace(/[^\w ]/g, '.'));
+  /** Chooses the branch the new chat starts from, which the next ones go on from. */
+  const chooses = async (branch) => {
+    await window.click('Button', /^Branch: /);
+    await window.find('Edit', 'Find a branch');
+    await window.type(branch);
+    await window.key(0x0d);
+    await window.find('Button', `Branch: ${branch}`);
+  };
   /**
    * Writes `text` in a new chat and sends it, in a worktree of its own unless it is `plain`, and then on the
    * branch `on` where that is given. Answers when the button of the mouse was let go of over Send, and how long
@@ -150,15 +158,9 @@ try {
    */
   const sends = async (text, plain = false, on = undefined) => {
     await window.key(0x4e, [0x11, 0xa2]);
-    const from = await window.find('Button', /^Branch: main/, 60_000);
+    await window.find('Button', /^Branch: main/, 60_000);
     if (plain) await window.click(/./, 'Worktree');
-    if (on) {
-      await window.press(from);
-      await window.find('Edit', 'Find a branch');
-      await window.type(on);
-      await window.key(0x0d);
-      await window.find('Button', `Branch: ${on}`);
-    }
+    if (on) await chooses(on);
     await window.press(await window.find('Edit', 'Message'));
     await window.type(text);
     const send = await window.find('Button', 'Send', 60_000);
@@ -277,6 +279,7 @@ try {
   checksOut(`sleep ${SECONDS}; cat`);
   await window.key(0x4e, [0x11, 0xa2]);
   await window.click(/./, 'Worktree');
+  await chooses('main');
 
   // The app ends while git checks one out, and goes on with it after its next start.
   const cut = 'Answer with exactly the word Boia.';

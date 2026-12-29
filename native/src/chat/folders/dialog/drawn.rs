@@ -193,7 +193,12 @@ impl FolderDialog {
             .child(el("span.name").child(el("span").child(entry.name.clone())))
             .children(entry.repository.then(|| el("small").child("git")))
             .child(icon("chevron-right", 13.))
-            .press(move |_, window, cx| opens(window, cx))
+            // The system's own windows open one by two presses. The second would open what is in its place by then.
+            .press(move |press, window, cx| {
+                if press.event.click_count() < 2 {
+                    opens(window, cx);
+                }
+            })
     }
 
     fn line(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

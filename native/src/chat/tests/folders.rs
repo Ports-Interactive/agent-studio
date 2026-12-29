@@ -134,6 +134,35 @@ fn a_long_way_to_a_folder_is_told_whole(cx: &mut TestAppContext) {
     assert!(first.left() < up.left(), "it is longer than there is room");
 }
 
+/// As one opens a folder in the system's own windows: one within it stands under the pointer by the second press.
+#[gpui_kit::test]
+fn a_folder_pressed_twice_is_opened_once(cx: &mut TestAppContext) {
+    let mut shown = browse(cx);
+    keys("alt-up alt-up", shown.cx);
+    let position = shown.place(&row(r"C:\Projects")).unwrap().center();
+    let (button, modifiers) = (gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
+    for click_count in [1, 2] {
+        shown.cx.simulate_event(gpui_kit::MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        });
+        shown.cx.simulate_event(gpui_kit::MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+        });
+        settle(shown.cx);
+        let inside = shown.place(&row(r"C:\Projects\archive"));
+        assert!(inside.is_some_and(|inside| inside.contains(&position)));
+    }
+    let last = shown.app.asked("list_folders").pop().unwrap();
+    assert_eq!(last["path"], r"C:\Projects");
+}
+
 #[gpui_kit::test]
 fn the_folder_dialog_goes_by_the_keyboard(cx: &mut TestAppContext) {
     let mut shown = browse(cx);

@@ -39,6 +39,7 @@ pub(crate) struct TestWindowState {
     /// Where a native view that is focused now would be entered, and where the focused one was.
     native_view_entry: Option<bool>,
     native_view_entered: Option<bool>,
+    native_views_keeping_keys: Vec<NativeViewId>,
     hit_test_native_view_callback: Option<Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>>,
     native_view_focused_callback: Option<Box<dyn FnMut(NativeViewId)>>,
     key_down_before_native_view_callback: Option<Box<dyn FnMut(KeyDownEvent) -> bool>>,
@@ -167,6 +168,7 @@ impl TestWindow {
             focused_native_view: None,
             native_view_entry: None,
             native_view_entered: None,
+            native_views_keeping_keys: Vec::new(),
             hit_test_native_view_callback: None,
             native_view_focused_callback: None,
             key_down_before_native_view_callback: None,
@@ -324,6 +326,11 @@ impl TestWindow {
     /// last, or `None` if it was focused any other way.
     pub fn native_view_entry(&self) -> Option<bool> {
         self.0.lock().native_view_entered
+    }
+
+    /// Whether the keys that native view `id` has no use for stay with it.
+    pub fn native_view_keeps_keys(&self, id: NativeViewId) -> bool {
+        self.0.lock().native_views_keeping_keys.contains(&id)
     }
 
     /// Asks the window which native view a mouse event at `position` reaches.
@@ -728,6 +735,14 @@ impl PlatformWindow for TestWindow {
 
     fn set_native_view_entry(&self, back: Option<bool>) {
         self.0.lock().native_view_entry = back;
+    }
+
+    fn set_native_view_keeps_keys(&self, id: NativeViewId, keeps: bool) {
+        let views = &mut self.0.lock().native_views_keeping_keys;
+        views.retain(|view| *view != id);
+        if keeps {
+            views.push(id);
+        }
     }
 
     fn on_key_down_before_native_view(&self, callback: Box<dyn FnMut(KeyDownEvent) -> bool>) {
